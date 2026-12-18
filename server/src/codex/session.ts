@@ -5,9 +5,13 @@ import { limits, notification, type Answer, type EngineEvent, type FileAction } 
 import { askTool, consultTool, Requests, type LocalTool } from './requests.ts';
 import { IntentCheck } from './intent.ts';
 import { NativeActivity } from './native.ts';
+import { registeredTools } from './registered.ts';
+import { ResumeTools } from './resume-tools.ts';
 
 export type SessionOptions = {
   nativeId?: string;
+  /** Opt in on managed resumption. Only persistent names, never relay tools. */
+  resumeTools?: string[];
   model?: string;
   ephemeral?: boolean;
   instructions?: string;
@@ -171,6 +175,17 @@ export class CodexSession {
     return this.review.check(this.wire, this.model, text, signal);
   }
   private readonly native = new NativeActivity();
+  private registered: string[] = [];
+  private bridge?: ResumeTools;
+  get dynamicToolNames() {
+    return this.registered.slice();
+  }
+
+  private bridgeLost() {
+    if (this.closed) return;
+    if (this.connected) this.emit({ type: 'engine.failed', code: 'resume_tools_unavailable' });
+    void this.close();
+  }
 
   private constructor(launch: Launch, emit: (event: EngineEvent) => void, tools?: LocalTool[]) {
     this.host = new Host(launch);
@@ -213,9 +228,38 @@ export class CodexSession {
           deferLoading: false,
         })),
       ];
+      const names = [...new Set(dynamicTools.map(({ name }) => name))];
+      let config: Dict | undefined;
+      if (!options.nativeId) session.registered = names;
+      else if (options.resumeTools) {
+        const saved = options.resumeTools;
+        // An ordinary binding with all its tools has zero extra RPCs or processes.
+        const registered = names.every((name) => saved.includes(name))
+          ? saved
+          : await registeredTools(session.wire, launch, options.nativeId, saved);
+        session.registered = names.filter((name) => registered.includes(name));
+        const missing = names
+          .filter((name) => !session.registered.includes(name))
+          .map((name) => dynamicTools.find((t) => t.name === name)!);
+        if (missing.length) {
+          session.bridge = new ResumeTools(
+            session.host,
+            options.nativeId,
+            missing,
+            session.requests,
+            () => (session.closed || session.running?.stopping ? undefined : session.running?.id),
+            () => session.bridgeLost(),
+          );
+          config = await session.bridge.config();
+        }
+      }
       const reply = object(
         options.nativeId
-          ? await session.wire.request('thread/resume', { ...base, threadId: options.nativeId })
+          ? await session.wire.request('thread/resume', {
+              ...base,
+              threadId: options.nativeId,
+              ...(config ? { config, excludeTurns: true } : {}),
+            })
           : await session.wire.request('thread/start', {
               ...base,
               ephemeral: options.ephemeral ?? false,
@@ -262,6 +306,7 @@ export class CodexSession {
       if (options.nativeId && session.current !== options.nativeId) throw new Fault('wrong_thread');
       if (record(thread.status) && thread.status.type === 'active') throw new Fault('thread_busy', 409);
       session.selectedModel = string(reply.model);
+      if (session.bridge) await session.bridge.verify(session.wire);
       session.connected = true;
       return session;
     } catch (e) {
@@ -385,13 +430,18 @@ export class CodexSession {
           else run.commands.delete(item.processId);
         }
       }
-      if (['commandExecution', 'mcpToolCall', 'fileChange'].includes(String(item.type))) run.effects = true;
+      if (item.type === 'mcpToolCall' && this.bridge?.observe(item, event.type === 'tool.started')) {
+        if (item.tool !== askTool.name && item.tool !== consultTool.name && !this.requests.tracked(item.tool))
+          run.effects = true;
+      } else if (['commandExecution', 'mcpToolCall', 'fileChange'].includes(String(item.type)))
+        run.effects = true;
     }
     if (event.type === 'turn.completed') {
       this.finished.add(event.turnId);
       if (this.finished.size > 32) this.finished.delete(this.finished.values().next().value!);
       run.status = event.status;
       this.requests.cancel(run.id);
+      this.bridge?.reset();
       this.running = undefined;
       run.complete();
     }
@@ -440,7 +490,10 @@ export class CodexSession {
       run.id = id;
       return id;
     } catch (e) {
-      if (this.running === run) this.running = undefined;
+      if (this.running === run) {
+        this.running = undefined;
+        this.bridge?.reset();
+      }
       run.complete();
       throw e;
     }
@@ -476,6 +529,7 @@ export class CodexSession {
   async interrupt(turnId: string): Promise<StopResult> {
     const run = this.target(turnId);
     run.stopping = true;
+    this.bridge?.reset();
     this.host.capture();
     const commands = [...run.commands];
     const interrupt = this.wire.request('turn/interrupt', { threadId: this.current, turnId }, 1500);
@@ -504,6 +558,7 @@ export class CodexSession {
       this.closed = true;
       this.host.capture();
       this.requests.cancel();
+      this.bridge?.close();
       this.wire.end();
       this.closing = this.host.close();
     }
