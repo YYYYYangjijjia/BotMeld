@@ -1,0 +1,614 @@
+import { useLayoutEffect, useState, useRef } from 'react';
+import { ArrowLeft, ArrowUp, ChevronRight, Eye, Link2, RefreshCw, SquareTerminal } from 'lucide-react';
+import type { Member, NativePage, NativeRow, NativeRun } from './api.ts';
+import { teamBots, useUI, useRead } from './context.ts';
+import { tr, translated } from './locale.ts';
+import { Icon, Loading, Row, Empty, Time } from './shared.tsx';
+import { explain } from './errors.ts';
+import {
+  canWrite,
+  draftKey,
+  draftPrefix,
+  inProgress,
+  sending,
+  type NativeDraft,
+  type NativePanel,
+  type NativeRelay,
+} from './native-state.ts';
+import { useNative } from './useNative.ts';
+import {
+  Access,
+  NativeToolbar,
+  NativeControl,
+  ManagedHandoff,
+  type NativeActions,
+} from './NativeActions.tsx';
+import './native.css';
+
+const engines = { codex: 'Codex', claude: 'Claude Code', antigravity: 'Antigravity' };
+const phases: Record<NativeRun['phase'], string> = translated({
+  opening: '正在打开原生会话',
+  submitted: '已提交',
+  running: '执行中',
+  paused: '已暂停',
+  interrupting: '正在中断',
+  completed: '已完成',
+  interrupted: '已中断',
+  failed: '执行失败',
+  uncertain: '结果待核对',
+  rejected: '请求已拒绝',
+});
+const tools: Record<string, string> = translated({
+  running: '执行中',
+  completed: '已完成',
+  failed: '执行失败',
+  unknown: '状态未知',
+});
+function state(row: NativeRow) {
+  if (inProgress(row.run)) return phases[row.run!.phase];
+  if (row.managed) return row.controller === 'other' ? tr('已交给原生端') : tr('受管会话');
+  return row.state === 'busy' ? tr('原生端忙碌') : row.state === 'idle' ? tr('空闲') : tr('状态未知');
+}
+function meta(row: NativeRow) {
+  return (
+    <>
+      {engines[row.engine]}
+      {row.model ? ' · ' + row.model : ''} · {state(row)}
+    </>
+  );
+}
+
+function Directory({
+  page,
+  select,
+  bots,
+}: {
+  page: NativePanel;
+  select: (row: NativeRow) => void;
+  bots: Member[];
+}) {
+  const { api, home, online, data } = useUI();
+  const project = home.projects.find((p) => p.id === page.projectId)!;
+  const list = useRead('native:' + page.projectId, () =>
+    api.call('native', { kind: 'list', projectId: page.projectId }),
+  );
+  const name = bots.find((b) => b.id === page.relay?.botId)?.name;
+  const rows = list.value?.items.filter((r) => !page.relay || !r.managed) ?? [];
+  const drafts = Object.keys(data.nativeDrafts);
+  const groups = [
+    [tr('已关联'), rows.filter((r) => r.linked && !r.managed)],
+    [tr('同目录的会话'), rows.filter((r) => !r.linked && !r.managed)],
+    [tr('受管会话'), rows.filter((r) => r.managed)],
+  ] as const;
+  return (
+    <div className="native-directory">
+      <div className="native-bar">
+        <strong className="clip fill">{project.name}</strong>
+        <Icon label={tr('刷新原生会话')} icon={RefreshCw} disabled={!online} onClick={list.retry} />
+      </div>
+      <small>
+        {name
+          ? tr('选择目标，编辑后由 {0} 代发。', name)
+          : tr('关联后可按需查阅。原生历史保留在原引擎，不自动加入团队。')}
+      </small>
+      {!list.value ? (
+        <Loading error={list.error} retry={list.retry} />
+      ) : (
+        <>
+          {groups.map(
+            ([label, items]) =>
+              !!items.length && (
+                <section key={label}>
+                  <h3>{label}</h3>
+                  {items.map((row) => (
+                    <Row
+                      key={row.key}
+                      icon={row.linked ? Link2 : SquareTerminal}
+                      className="native-entry"
+                      titleText={row.title}
+                      detail={
+                        <>
+                          {meta(row)} · <Time at={row.updatedAt} />
+                        </>
+                      }
+                      tail={
+                        <>
+                          {drafts.some((id) => id.startsWith(draftPrefix(page.projectId, row.key))) && (
+                            <small>{tr('草稿')}</small>
+                          )}
+                          {row.following && <small className="accent">{tr('跟进中')}</small>}
+                          <ChevronRight size={15} />
+                        </>
+                      }
+                      onClick={() => select(row)}
+                    />
+                  ))}
+                </section>
+              ),
+          )}
+          {!rows.length && <Empty>{tr('没有找到可用的原生会话。')}</Empty>}
+          {list.value.issues?.map((i) => (
+            <small key={i.engine} className="block">
+              {engines[i.engine]} · {explain(i.reason)}
+            </small>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+function receipt(run: NativeRun, bots: Member[]) {
+  return (
+    <div className="native-receipt" key={run.id}>
+      <strong>
+        {run.botId ? tr('{0} · 代发', bots.find((b) => b.id === run.botId)?.name ?? 'Bot') : tr('我直接发')}
+      </strong>
+      <small>
+        {phases[run.phase]}
+        {run.source ? ' · ' + tr('来源 v{0}', run.source.version) : ''}
+      </small>
+      <Time at={run.endedAt ?? run.at} />
+      {run.reason && <small>{explain(run.reason)}</small>}
+    </div>
+  );
+}
+
+function History({
+  page,
+  row,
+  bots,
+  preview,
+  older,
+  loading,
+}: {
+  page: NativePage;
+  row: NativeRow;
+  bots: Member[];
+  preview: boolean;
+  older: () => void;
+  loading: boolean;
+}) {
+  const log = useRef<HTMLDivElement>(null);
+  const pin = useRef(true);
+  const height = useRef<number>(0);
+  const run = row.run;
+  const live = !preview && run && (inProgress(run) || run.phase === 'uncertain');
+  const history = page.messages ?? [];
+  useLayoutEffect(() => {
+    const el = log.current;
+    if (!el) return;
+    if (height.current && !loading) {
+      el.scrollTop += el.scrollHeight - height.current;
+      height.current = 0;
+    } else if (pin.current) el.scrollTop = el.scrollHeight;
+  }, [history, run, loading, preview]);
+  const records = page.receipts?.filter((r) => r.id !== run?.id) ?? [];
+  return (
+    <div
+      ref={log}
+      className="native-log scroll"
+      role="log"
+      aria-label={tr('原生会话历史')}
+      tabIndex={0}
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        pin.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+      }}
+    >
+      {page.more && !!history.length && (
+        <button
+          className="link"
+          disabled={loading}
+          onClick={() => {
+            height.current = log.current!.scrollHeight;
+            pin.current = false;
+            older();
+          }}
+        >
+          {tr('更早的消息')}
+        </button>
+      )}
+      {!preview && records.length > 0 && (
+        <details className="native-records">
+          <summary>
+            {tr('历史回执')} · {records.length}
+          </summary>
+          {records.map((r) => receipt(r, bots))}
+        </details>
+      )}
+      {history.map((m) => (
+        <article key={m.id} className={'native-message ' + m.role}>
+          <div className="native-label">
+            <b>{m.role === 'user' ? tr('用户') : m.role === 'tool' ? tr('工具') : engines[row.engine]}</b>
+            {m.at && <Time at={m.at} />}
+          </div>
+          {m.role === 'tool' ? (
+            <details>
+              <summary>{tr('查看工具记录')}</summary>
+              <div>{m.text}</div>
+            </details>
+          ) : (
+            <div className="native-body">{m.text}</div>
+          )}
+        </article>
+      ))}
+      {!history.length && !live && (loading ? <Loading /> : <Empty>{tr('暂无可显示的原生消息。')}</Empty>)}
+      {run && !preview && (
+        <>
+          {receipt(run, bots)}
+          {run.phase === 'interrupted' && <small>{tr('已有输出和文件改动仍保留。')}</small>}
+          {live && run.text && (
+            <article className="native-message assistant">
+              <div className="native-body">{run.text}</div>
+            </article>
+          )}
+          {!!run.tools?.length && (
+            <details className="native-tools" open={!!live}>
+              <summary>
+                {tr('工具活动')} · {run.tools.length}
+              </summary>
+              {run.tools.map((t) => (
+                <div key={t.id} className="native-bar">
+                  <span className="clip fill">{t.name}</span>
+                  <small>{tools[t.state] ?? t.state}</small>
+                </div>
+              ))}
+            </details>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+type Sender = { via: string; choose: (id: string) => void };
+function Editor({
+  projectId,
+  props,
+  bots,
+  relay,
+  grant,
+  via,
+  choose,
+}: {
+  projectId: string;
+  props: NativeActions;
+  bots: Member[];
+  relay?: NativeRelay;
+  grant: () => void;
+} & Sender) {
+  const { row, disabled, change } = props;
+  const { data, client, open } = useUI();
+  const slot = draftKey(projectId, row.key, via);
+  const draft: NativeDraft = data.nativeDrafts[slot] ?? { text: '' };
+  const actor = bots.find((b) => b.id === via);
+  const source = draft.source;
+  const selected = draft.selected ?? [];
+  const allowed = !via || (!!actor && row.allowedBots.includes(via));
+  const current =
+    source &&
+    data.timeline?.messages.find((m) => m.id === source.messageId && m.sessionId === source.sessionId);
+  const stale =
+    source &&
+    (actor?.sessionId !== source.sessionId ||
+      (current && (current.version !== source.version || current.withdrawn)));
+  const ack = row.run?.commandId === draft.pending ? row.run : undefined;
+  const pending = !!draft.pending;
+  const delivered = pending && ack?.received && inProgress(ack);
+  const write = (next?: NativeDraft) => client.nativeDraft(slot, next);
+  const ready =
+    canWrite(row, via) &&
+    allowed &&
+    !disabled &&
+    !pending &&
+    !stale &&
+    !!draft.text.trim() &&
+    (!selected.length || row.features.images);
+  const blocked = !row.writable || !allowed;
+  return (
+    <div className="native-editor">
+      {blocked && (
+        <div className="native-alert">
+          <span>{allowed ? tr('此会话目前只读。') : tr('请先授权 {0} 代发。', actor?.name ?? 'Bot')}</span>
+          <button className="link" onClick={grant}>
+            {tr('设置权限')}
+          </button>
+        </div>
+      )}
+      {source && (
+        <div className="native-origin">
+          <span>
+            {stale ? tr('来源已撤回或修改，请重新选择。') : tr('转达单条消息 · v{0}', source.version)}
+          </span>
+          {!pending && (
+            <button
+              className="link"
+              onClick={() =>
+                open({
+                  kind: 'confirm',
+                  title: tr('放弃转达'),
+                  description: tr('将清除此条转达草稿，不影响来源消息。'),
+                  action: tr('放弃转达'),
+                  onConfirm: async () => write(),
+                })
+              }
+            >
+              {tr('放弃转达')}
+            </button>
+          )}
+          {!!draft.images?.length && (
+            <div className="native-bar">
+              {draft.images.map((file) => (
+                <label key={file.id} className="row">
+                  <input
+                    type="checkbox"
+                    disabled={pending || !row.features.images}
+                    checked={selected.includes(file.id)}
+                    onChange={(e) =>
+                      write({
+                        ...draft,
+                        selected: e.target.checked
+                          ? [...selected, file.id]
+                          : selected.filter((id) => id !== file.id),
+                      })
+                    }
+                  />
+                  <span className="clip">{file.name}</span>
+                </label>
+              ))}
+              {!row.features.images && <small>{tr('此会话不支持图片。')}</small>}
+            </div>
+          )}
+        </div>
+      )}
+      <textarea
+        rows={2}
+        aria-label={tr('发往原生会话的正文')}
+        value={delivered ? '' : draft.text}
+        disabled={pending && !delivered}
+        placeholder={via ? tr('编辑代发内容…') : tr('直接发给 {0}…', engines[row.engine])}
+        onChange={(e) => write(delivered ? { text: e.target.value } : { ...draft, text: e.target.value })}
+      />
+      <div className="native-bar">
+        <select aria-label={tr('发送方式')} value={via} onChange={(e) => choose(e.target.value)}>
+          <option value="">
+            {tr('我直接发')}
+            {via && data.nativeDrafts[draftKey(projectId, row.key, '')] ? ' · ' + tr('草稿') : ''}
+          </option>
+          {via && !actor && (
+            <option value={via} disabled>
+              {tr('未授权任何 Bot')}
+            </option>
+          )}
+          {bots
+            .filter(
+              (b) =>
+                row.allowedBots.includes(b.id) ||
+                b.id === relay?.botId ||
+                b.id === via ||
+                data.nativeDrafts[draftKey(projectId, row.key, b.id)],
+            )
+            .map((b) => (
+              <option key={b.id} value={b.id}>
+                {tr('{0} 代发', b.name)}
+                {b.id !== via && data.nativeDrafts[draftKey(projectId, row.key, b.id)]
+                  ? ' · ' + tr('草稿')
+                  : ''}
+              </option>
+            ))}
+        </select>
+        <small className="fill">
+          {via ? tr('只发正文及勾选的图片') : tr('沿用原生设置，不附加团队上下文')}
+        </small>
+        <Icon
+          label={tr('发送至原生会话')}
+          className="native-send"
+          icon={ArrowUp}
+          disabled={!ready}
+          onClick={() => void change(sending(draft, via), slot)}
+        />
+      </div>
+      {pending && !ack && !disabled && (
+        <div className="native-alert">
+          <span>{tr('未找到对应回执。请核对原生历史，不会自动重发。')}</span>
+          <button
+            className="link"
+            onClick={() =>
+              open({
+                kind: 'confirm',
+                title: tr('核对执行结果'),
+                description: tr('确认已核查原生端。保留草稿，之后仍需手动发送。'),
+                action: tr('已核对结果'),
+                onConfirm: async () => write({ ...draft, pending: undefined }),
+              })
+            }
+          >
+            {tr('我已核对')}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Detail({
+  page,
+  selected,
+  seed,
+  bots,
+  back,
+  via,
+  choose,
+  used,
+}: {
+  page: NativePanel;
+  selected: string;
+  seed?: NativeRow;
+  bots: Member[];
+  back: () => void;
+  used: Set<string>;
+} & Sender) {
+  const { online, client, open } = useUI();
+  const { projectId, relay } = page;
+  const { row, page: record, busy, loading, error, load, change } = useNative(projectId, selected, seed);
+  const [preview, view] = useState(false);
+  const [access, show] = useState(false);
+  useLayoutEffect(() => {
+    if (!relay || !row?.linked || row.managed || !row.features.send || used.has(selected)) return;
+    used.add(selected);
+    const key = draftKey(projectId, selected, relay.botId);
+    const existing = client.snapshot().nativeDrafts[key];
+    const next = { text: relay.text, source: relay.source, images: relay.images };
+    if (!existing) client.nativeDraft(key, next);
+    else if (
+      !existing.pending &&
+      (existing.source?.messageId !== relay.source.messageId ||
+        existing.source.version !== relay.source.version)
+    )
+      open({
+        kind: 'confirm',
+        title: tr('替换转达草稿'),
+        description: tr('此 Bot 已有一条草稿。替换后仍需编辑并手动发送。'),
+        action: tr('替换草稿'),
+        onConfirm: async () => client.nativeDraft(key, next),
+      });
+  }, [row, relay]);
+  const reload = () => void load();
+  const props = row && { row, change, disabled: busy || loading || !online || !!error };
+  return (
+    <div className="native-detail">
+      <div className="native-bar native-heading">
+        <Icon label={tr('返回外部会话')} icon={ArrowLeft} disabled={busy} onClick={back} />
+        <div className="fill">
+          <strong className="clip">{row?.title ?? tr('原生会话')}</strong>
+          {row && <small>{meta(row)}</small>}
+        </div>
+        {row?.linked && !row.managed && row.features.read && !access && (
+          <Icon
+            label={preview ? tr('返回 BotMeld') : tr('原生端预览')}
+            icon={Eye}
+            aria-pressed={preview}
+            onClick={() => view(!preview)}
+          />
+        )}
+        <Icon
+          label={tr('刷新原生会话')}
+          icon={RefreshCw}
+          disabled={busy || loading || !online}
+          onClick={reload}
+        />
+      </div>
+      {!online && <small role="status">{tr('连接中断。草稿保留，恢复后请核对回执。')}</small>}
+      {error && (
+        <div className="native-alert" role="alert">
+          {error}
+        </div>
+      )}
+      {!row || !record || !props ? (
+        !error && online ? (
+          <Loading />
+        ) : null
+      ) : (
+        <>
+          {row.reason && <small className="native-hint">{explain(row.reason)}</small>}
+          {row.managed ? (
+            <ManagedHandoff {...props} />
+          ) : !row.linked ? (
+            <div className="native-info">
+              <strong>{tr('发现同目录会话')}</strong>
+              <p>{tr('关联后可查阅历史。发送和 Bot 代发需要另行授权。')}</p>
+              <button
+                className="primary"
+                disabled={!row.features.read || props.disabled}
+                onClick={() => void change({ kind: 'link' })}
+              >
+                {tr('关联只读')}
+              </button>
+            </div>
+          ) : access ? (
+            <Access key={row.version} props={props} bots={bots} done={() => show(false)} />
+          ) : (
+            <>
+              {!preview ? (
+                <NativeToolbar props={props} show={() => show(true)} />
+              ) : (
+                <small>{tr('原生端预览 · 只显示引擎历史')}</small>
+              )}
+              {row.features.read ? (
+                <History
+                  page={record}
+                  row={row}
+                  bots={bots}
+                  preview={preview}
+                  loading={loading}
+                  older={() => void load('older')}
+                />
+              ) : (
+                <Empty>{tr('此引擎当前不支持查阅历史。')}</Empty>
+              )}
+              {!preview && (
+                <>
+                  <NativeControl {...props} />
+                  {row.features.send ? (
+                    <Editor
+                      projectId={projectId}
+                      props={props}
+                      bots={bots}
+                      relay={relay}
+                      grant={() => show(true)}
+                      via={via}
+                      choose={choose}
+                    />
+                  ) : (
+                    <small>{tr('此引擎当前未开放原生发送。')}</small>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function NativeSessions({ page }: { page: NativePanel }) {
+  const { home, data } = useUI();
+  const [selected, select] = useState<{ key: string; seed?: NativeRow; scope?: number } | undefined>(
+    page.key ? { key: page.key } : undefined,
+  );
+  const [via, choose] = useState(page.relay?.botId ?? '');
+  const [used] = useState(() => new Set<string>());
+  const project = home.projects.find((p) => p.id === page.projectId);
+  if (!project || !home.nativeSessions || !data.account?.manage)
+    return <Empty>{tr('无法访问此项目的原生会话。')}</Empty>;
+  const bots = teamBots(home, project);
+  if (
+    page.relay &&
+    !bots.some((b) => b.id === page.relay?.botId && b.sessionId === page.relay.source.sessionId)
+  )
+    return <Empty>{tr('来源已撤回或修改，请重新选择。')}</Empty>;
+  return selected ? (
+    <Detail
+      key={selected.key + ':' + data.scopeVersion}
+      page={page}
+      selected={selected.key}
+      seed={selected.scope === data.scopeVersion ? selected.seed : undefined}
+      bots={bots}
+      back={() => {
+        select(undefined);
+        choose(page.relay?.botId ?? '');
+      }}
+      via={via}
+      choose={choose}
+      used={used}
+    />
+  ) : (
+    <Directory
+      page={page}
+      select={(item) => select({ key: item.key, seed: item, scope: data.scopeVersion })}
+      bots={bots}
+    />
+  );
+}

@@ -27,6 +27,8 @@ import {
 } from './shared.tsx';
 import { Handoff, HistoryList, QuickMenu, RenameQuick } from './QuickChats.tsx';
 import { HarnessPanel } from './Harness.tsx';
+import { NativeSessions } from './NativeSessions.tsx';
+import { nativeTarget } from './native-state.ts';
 import { VoiceSettings } from './VoiceSettings.tsx';
 import { ProfileEditor, ProjectEditor, StartChat } from './Profiles.tsx';
 import { Repositories } from './Repositories.tsx';
@@ -53,6 +55,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   search: '搜索',
   engine: '引擎与模型',
   harness: '工作能力与 Skills',
+  native: '外部会话',
   create: '新建独立对话',
   newProject: '新建项目',
   repositories: '接入已有项目',
@@ -83,6 +86,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   attachment: '附件详情',
 });
 function title(page: Sheet) {
+  if (page.kind === 'native' && page.relay) return tr('转达给原生会话');
   if (page.kind === 'routineEdit' && page.routine) return tr('编辑周期任务');
   if (page.kind === 'repositories' && page.project) return tr('项目集成与 Git');
   if (page.kind === 'repositories' && page.folderKey) return tr('核对服务器目录');
@@ -202,7 +206,8 @@ function Search() {
     </div>
   );
 }
-const labels: Record<Attention['kind'], string> = translated({
+const labels: Record<Attention['kind'] | 'native', string> = translated({
+  native: '原生会话有新进展',
   question: '待回答',
   approval: '待审批',
   review: '执行结果待核对',
@@ -216,7 +221,8 @@ const labels: Record<Attention['kind'], string> = translated({
   goal: '已达复核限制',
 });
 function Mail({ item: i }: { item: Attention }) {
-  const { go, jump, members, api, open, client } = useUI();
+  const { go, jump, members, api, open, client, home } = useUI();
+  const external = nativeTarget(i);
   const m = members.find((m) => m.sessionId === i.sessionId);
   const monitor = useMonitors().items.find((t) => t.id === i.monitorId);
   const { busy, run } = useAction();
@@ -234,13 +240,15 @@ function Mail({ item: i }: { item: Attention }) {
         className={i.readAt ? '' : 'unread'}
         detail={
           <>
-            {i.monitorId ? monitor?.name ?? tr('监控目标') : m?.name} · <Time at={i.at} />
-            {i.reason === 'routine_invalid' ? tr(' · 来源或项目授权已变更') : i.reason && !i.monitorId ? ' · ' + i.reason : ''}
+            {external ? home.projects.find((p) => p.id === external.projectId)?.name ?? tr('外部会话')
+              : i.monitorId ? monitor?.name ?? tr('监控目标') : m?.name} · <Time at={i.at} />
+            {i.reason === 'routine_invalid' ? tr(' · 来源或项目授权已变更') : i.reason && !i.monitorId && !external ? ' · ' + i.reason : ''}
           </>
         }
         onClick={() => {
           void run(mark);
-          if (i.monitorId) open({ kind: 'monitorDetail', id: i.monitorId });
+          if (external) open({ kind: 'native', ...external });
+          else if (i.monitorId) open({ kind: 'monitorDetail', id: i.monitorId });
           else if (i.kind === 'quota') open({ kind: 'engine' });
           else if (m && i.reason === 'routine_invalid') open({ kind: 'routines', member: m });
           else if (m && i.taskId && m.role === 'bot') open({ kind: 'task', botId: m.id, taskId: i.taskId });
@@ -421,6 +429,8 @@ function Confirm({ page }: { page: Extract<Sheet, { kind: 'confirm' }> }) {
 function View({ page }: { page: Sheet }) {
   const { client, home } = useUI();
   switch (page.kind) {
+    case 'native':
+      return <NativeSessions page={page} />;
     case 'quick':
     case 'quickRename':
     case 'handoff': {

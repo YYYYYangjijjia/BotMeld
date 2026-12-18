@@ -1,4 +1,5 @@
 import { tr, translated } from './locale.ts';
+import type { NativeDraft } from './native-state.ts';
 import {
   Api,
   value,
@@ -48,6 +49,7 @@ export type Data = {
   presets: Presets;
   pendingLibrary?: Presets;
   drafts: Record<string, Draft>;
+  nativeDrafts: Record<string, NativeDraft>;
   outbox: Outgoing[];
   staged: Record<string, Picked[]>;
   transfers: Record<string, number>;
@@ -71,6 +73,7 @@ const fresh = (): Data => ({
   outbox: [],
   presets: blankPresets(),
   drafts: {},
+  nativeDrafts: {},
   staged: {},
   transfers: {},
   notify: false,
@@ -94,6 +97,7 @@ const labels: Record<string, string> = translated({
   result: '有新的工作成果',
   reminder: '提醒时间到了',
   monitor: '监控状态发生变化',
+  native: '原生会话有新进展',
   handoff: '助手已收到独立对话的交接',
   device: '有设备操作待处理',
   goal: '工作已达停止条件',
@@ -200,6 +204,7 @@ export class Client {
           presets: saved.presets ?? blankPresets(),
           pendingLibrary: undefined,
           drafts: saved.drafts ?? {},
+          nativeDrafts: saved.nativeDrafts ?? {},
           outbox: saved.outbox ?? [],
         });
       }
@@ -585,6 +590,14 @@ export class Client {
     this.saveSoon();
     this.schedule(0);
   }
+  // Local only. A native draft must never join the normal chat replay queue.
+  nativeDraft(id: string, value?: NativeDraft) {
+    const nativeDrafts = { ...this.data.nativeDrafts };
+    if (value && (value.text || value.source || value.pending)) nativeDrafts[id] = value;
+    else delete nativeDrafts[id];
+    this.patch({ nativeDrafts });
+    this.saveSoon();
+  }
   draft(id: string, text: string, quote?: Ref, paste?: string) {
     const drafts = { ...this.data.drafts };
     if (text || quote || paste) drafts[id] = { text, quote, paste };
@@ -673,6 +686,7 @@ export class Client {
       JSON.stringify({
         device: account.deviceId,
         drafts,
+        nativeDrafts: this.data.nativeDrafts,
         presets: presets.serverVersion === undefined ? presets : this.data.pendingLibrary,
         selected,
         outbox: outbox.filter((i) => i.accepted === undefined),
@@ -688,7 +702,7 @@ export class Client {
     if (status === 'connecting' || status === 'boot') return tr('请等连接完成后再试。');
     if (Object.keys(transfers).length || Object.values(staged).some((files) => files.length))
       return tr('请先发送或移除待发附件，并等待文件传输完成。');
-    if (account && !account.persistent && (Object.keys(drafts).length || outbox.length))
+    if (account && !account.persistent && (Object.keys(drafts).length || Object.keys(this.data.nativeDrafts).length || outbox.length))
       return tr('本机安全存储不可用，请先处理草稿和待发消息。');
     if (account && !(await this.persist())) return tr('无法保存本机草稿，请稍后重试。');
   }

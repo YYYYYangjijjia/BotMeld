@@ -2,11 +2,13 @@ import { tr, translated, locale } from './locale.ts';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Chips } from './Attachments.tsx';
 import { MonitorProposals } from './Monitors.tsx';
+import { relayFrom } from './native-state.ts';
 import {
   ArrowDown,
   ChevronDown,
   ChevronRight,
   CornerUpLeft,
+  Forward,
   FileText,
   Pencil,
   RefreshCw,
@@ -138,6 +140,9 @@ function Bubble({ m }: { m: Message }) {
   const latest = m.delivery === 'received' || m.delivery === 'sending';
   const canEdit = mine && !m.requestId && !m.taskId && !m.withdrawn;
   const canQuote = !m.withdrawn && !who?.taskId && m.status !== 'streaming' && !!m.text;
+  const projectId = who?.scope.kind === 'project' && who.role === 'bot' ? who.scope.id : undefined;
+  const relay = projectId && ui.home.nativeSessions && ui.data.account?.manage && !m.hidden &&
+    !m.withdrawn && !m.requestId && !who?.nativeAway && (mine || (m.direction === 'out' && m.status === 'complete'));
   const [full, setFull] = useState(false);
   const tall = mine && (m.text.length > 1200 || m.text.split('\n').length > 18);
   function quote() {
@@ -248,6 +253,12 @@ function Bubble({ m }: { m: Message }) {
           <button className="reply" onClick={quote}>
             <CornerUpLeft size={13} />
             {tr("引用")}
+          </button>
+        )}
+        {relay && projectId && who && (
+          <button className="reply" title={tr('转达给原生会话')}
+            onClick={() => open({ kind: 'native', projectId, relay: relayFrom(m, who.id) })}>
+            <Forward size={13} />{tr('转达')}
           </button>
         )}
         {!m.withdrawn && (

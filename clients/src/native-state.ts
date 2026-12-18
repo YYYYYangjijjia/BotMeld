@@ -1,0 +1,94 @@
+import type {
+  Attention,
+  Message,
+  NativeCommand,
+  NativePage,
+  NativeRow,
+  NativeRun,
+  NativeSource,
+} from './api.ts';
+
+export type NativeTarget = { projectId: string; key: string };
+export type NativeRelay = {
+  botId: string;
+  source: NativeSource;
+  text: string;
+  images: { id: string; name: string }[];
+};
+export type NativeDraft = {
+  text: string;
+  source?: NativeSource;
+  images?: NativeRelay['images'];
+  selected?: string[];
+  pending?: string;
+};
+export type NativePanel = { kind: 'native'; projectId: string; key?: string; relay?: NativeRelay };
+type Edit = Extract<NativeCommand, { commandId: string }>;
+type Payload<T> = T extends Edit ? Omit<T, 'projectId' | 'key' | 'version' | 'commandId'> : never;
+export type NativeEdit = Payload<Edit>;
+
+export function nativeTarget(item?: Attention) {
+  const target = (item as (Attention & { native?: NativeTarget }) | undefined)?.native;
+  return target && { projectId: target.projectId, key: target.key };
+}
+
+export function relayFrom(m: Message, botId: string): NativeRelay {
+  return {
+    botId,
+    source: { sessionId: m.sessionId, messageId: m.id, version: m.version },
+    text: m.text,
+    images: (m.attachments ?? [])
+      .filter((file) => !file.removed && /\.(png|jpe?g|webp|gif)$/i.test(file.name))
+      .map(({ id, name }) => ({ id, name })),
+  };
+}
+
+export const draftPrefix = (projectId: string, key: string) => JSON.stringify([projectId, key]) + ':';
+export const draftKey = (projectId: string, key: string, via: string) => draftPrefix(projectId, key) + via;
+
+export function inProgress(run?: NativeRun) {
+  return !!run && ['opening', 'submitted', 'running', 'paused', 'interrupting'].includes(run.phase);
+}
+
+export function controlFor(row: NativeRow) {
+  const run = row.run;
+  if (!run?.turnId || row.controller === 'other' || !['running', 'paused'].includes(run.phase)) return;
+  return { runId: run.id, turnId: run.turnId, control: run.control };
+}
+
+export function canWrite(row: NativeRow, via: string) {
+  return (
+    row.linked &&
+    !row.managed &&
+    row.features.send &&
+    row.writable &&
+    row.state === 'idle' &&
+    row.controller !== 'other' &&
+    !inProgress(row.run) &&
+    row.run?.phase !== 'uncertain' &&
+    (!via || row.allowedBots.includes(via))
+  );
+}
+
+export function sending(draft: NativeDraft, via: string): Extract<NativeEdit, { kind: 'send' }> {
+  if (!via && draft.source) throw Error('native_source_changed');
+  if (draft.selected?.some((id) => !draft.images?.some((file) => file.id === id)))
+    throw Error('native_attachment_unavailable');
+  return {
+    kind: 'send',
+    text: draft.text,
+    ...(via && { botId: via }),
+    ...(draft.source && { source: draft.source }),
+    ...(draft.source && draft.selected?.length && { attachments: draft.selected }),
+  };
+}
+
+// A command is never retried by the draft store. Resolve it only by its exact
+// receipt, even if a second device has already started another turn.
+export function reconcile(draft: NativeDraft, page: NativePage) {
+  if (!draft.pending) return draft;
+  const run = [page.items[0]?.run, ...(page.receipts ?? [])].find((r) => r?.commandId === draft.pending);
+  if (!run || run.phase === 'uncertain' || inProgress(run)) return draft;
+  if (run.received && ['completed', 'interrupted'].includes(run.phase)) return;
+  return { ...draft, pending: undefined };
+}

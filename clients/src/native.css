@@ -1,0 +1,278 @@
+.sheet.sheet-native {
+  width: min(744px, 94vw);
+}
+.native-directory,
+.native-access,
+.native-detail,
+.native-editor,
+.native-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.native-detail {
+  height: clamp(380px, calc(var(--content-height) - 194px), 686px);
+}
+.native-directory h3 {
+  margin: 13px 0 6px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.native-entry > small {
+  flex: none;
+}
+.native-bar,
+.native-label,
+.native-receipt,
+.native-alert,
+.native-origin,
+.native-command,
+.native-away {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.native-bar > .fill,
+.native-command code,
+.native-origin .row {
+  min-width: 0;
+  max-width: 100%;
+}
+.native-bar .link,
+.native-access .link {
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.native-heading {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+.native-heading strong,
+.native-heading small {
+  display: block;
+}
+.native-heading small {
+  margin-top: 3px;
+}
+.native-alert,
+.native-origin,
+.native-receipt {
+  flex-wrap: wrap;
+}
+.native-alert,
+.native-hint {
+  background: var(--soft);
+  color: var(--warn);
+  border-radius: 11px;
+  padding: 9px 12px;
+  font-size: 13px;
+}
+.native-alert > span {
+  flex: 1 1 175px;
+  max-height: 12vh;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.native-info {
+  padding: 26px;
+  margin: auto;
+  max-width: 480px;
+  align-items: center;
+  text-align: center;
+  line-height: 1.55;
+}
+.native-info p {
+  margin: 4px 0;
+  color: var(--dim);
+}
+.native-command {
+  width: 100%;
+  justify-content: space-between;
+  background: var(--soft);
+  padding: 8px;
+  border-radius: 10px;
+}
+.native-command code {
+  text-align: left;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.native-access {
+  overflow: auto;
+  padding: 0 5px 8px 0;
+}
+.native-access > button {
+  align-self: flex-start;
+}
+.native-access > details {
+  border-top: 1px solid var(--line);
+  padding-block: 14px;
+}
+.native-access .row.fill {
+  min-width: 0;
+}
+.native-access summary,
+.native-log summary {
+  cursor: pointer;
+}
+.native-access .field {
+  margin-block: 12px;
+}
+.native-log {
+  flex: 1 1 240px;
+  min-height: 130px;
+  overflow: auto;
+  padding: 4px 10px 0 4px;
+  border-block: 1px solid var(--line);
+  overscroll-behavior: contain;
+  user-select: text;
+  overflow-anchor: none;
+}
+.native-label {
+  color: var(--dim);
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.native-message {
+  margin: 16px 0;
+}
+.native-body,
+.native-log details > div {
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+.native-message.user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.native-message.user .native-body {
+  border-radius: 15px;
+  padding: 9px 14px;
+  background: var(--tint);
+  max-width: 92%;
+}
+.native-records,
+.native-tools,
+.native-message.tool details {
+  font-size: 13px;
+  border-radius: 10px;
+  color: var(--dim);
+  background: var(--soft);
+  padding: 10px 12px;
+}
+.native-log details[open] summary {
+  margin-bottom: 8px;
+}
+.native-receipt {
+  font-size: 12px;
+  color: var(--dim);
+  padding-block: 8px;
+}
+.native-receipt strong {
+  color: var(--ink);
+}
+.native-receipt time {
+  margin-inline-start: auto;
+}
+.native-controls {
+  justify-content: flex-end;
+}
+.native-controls:empty {
+  display: none;
+}
+.native-editor {
+  gap: 8px;
+  border: 1px solid var(--line2);
+  border-radius: 15px;
+  padding: 10px 12px;
+}
+.native-editor:focus-within {
+  border-color: var(--accent);
+}
+.native-editor textarea,
+.native-editor textarea:focus {
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 2px;
+  resize: none;
+  field-sizing: content;
+  min-height: 46px;
+  max-height: 16vh;
+}
+.native-editor select {
+  width: auto;
+  max-width: min(50%, 220px);
+  padding: 5px 9px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.native-editor .native-send {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: white;
+}
+.native-editor .native-send:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(0.93);
+}
+.native-origin {
+  font-size: 13px;
+  color: var(--dim);
+}
+.native-origin > .native-bar {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  max-height: 76px;
+  overflow: auto;
+}
+.native-away {
+  justify-content: space-between;
+  padding: 16px;
+  background: var(--soft);
+  border-radius: 13px;
+}
+.native-away button {
+  flex: none;
+}
+@media (max-width: 759px) {
+  .sheet.sheet-native {
+    width: 100%;
+  }
+  .native-detail {
+    height: max(420px, calc(var(--content-height) - 140px));
+    gap: 9px;
+  }
+  .native-info {
+    padding: 14px;
+  }
+  .native-editor {
+    padding: 8px;
+  }
+  .native-editor .native-bar {
+    flex-wrap: wrap;
+  }
+  .native-editor .native-bar > small {
+    order: 3;
+    flex: 1 1 100%;
+  }
+  .native-editor .native-send {
+    margin-inline-start: auto;
+  }
+  .native-bar {
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .native-heading {
+    flex-wrap: nowrap;
+  }
+}

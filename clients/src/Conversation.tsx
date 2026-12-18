@@ -730,7 +730,7 @@ export function Conversation({
   toggleLeft: () => void;
   toggleRight: () => void;
 }) {
-  const { current, data, session, pending, tasks, answer, show, api, online } = useUI();
+  const { current, data, session, pending, tasks, answer, show, api, online, open, home } = useUI();
   const { busy, run } = useAction();
   const m = current!;
   const task = m.taskId ? tasks.find((t) => m.taskId === t.taskId) : undefined;
@@ -765,7 +765,16 @@ export function Conversation({
               {tr("暂停后续投递")}
             </button>
           ) : null}
-          <Composer key={m.sessionId} {...{ m, task, answer }} />
+          {m.nativeAway ? (
+            <div className="native-away" role="status">
+              <span>{tr('此会话已交给原生端，取回后才能继续聊天。')}</span>
+              {home.nativeSessions && data.account?.manage && (
+                <button className="secondary" onClick={() => open({ kind: 'native', ...m.nativeAway! })}>
+                  {tr('查看交接')}
+                </button>
+              )}
+            </div>
+          ) : <Composer key={m.sessionId} {...{ m, task, answer }} />}
         </div>
       </div>
     </div>

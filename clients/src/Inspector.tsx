@@ -20,6 +20,7 @@ import {
   Plus,
   Settings2,
   SquareStack,
+  SquareTerminal,
   UserPlus,
   UsersRound,
   Workflow,
@@ -190,6 +191,10 @@ function Overview({ read }: { read: (t: Task) => void }) {
   return (
     <>
       <Roster />
+      {project && home.nativeSessions && data.account?.manage && (
+        <Row icon={SquareTerminal} titleText={tr('外部会话')} detail={tr('查阅或继续原生会话')}
+          onClick={() => open({ kind: 'native', projectId: project.id })} />
+      )}
       <Pending />
       {current?.quick && (
         <Row

@@ -52,6 +52,7 @@ export type Sheet =
   | { kind: 'handoff'; sessionId: string }
   | { kind: 'project'; project: Project }
   | { kind: 'repositories'; project?: Project; folderKey?: string }
+  | import('./native-state.ts').NativePanel
   | { kind: 'connectProject'; repository: import('./Repositories.tsx').Preview }
   | { kind: 'newBot'; project?: Project; starter?: true }
   | { kind: 'newWorker'; bot: Member }
@@ -225,6 +226,7 @@ export function caption(m: Member) {
 }
 export function status(m: Member, s?: Session) {
   if (m.archived) return tr('已归档');
+  if (m.nativeAway) return tr('已交给原生端');
   if (s?.review || m.taskStatus === 'needs_check') return tr('需核对');
   if (m.needsHuman) return tr('等你回复');
   if (m.taskStatus && m.taskStatus !== 'running') return taskLabels[m.taskStatus];

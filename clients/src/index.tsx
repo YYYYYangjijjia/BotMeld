@@ -13,6 +13,7 @@ import { PanelScope } from './PanelScope.tsx';
 import { useNavigation } from './useNavigation.ts';
 import { MonitorProvider } from './monitorState.tsx';
 import { Sheets } from './Sheets.tsx';
+import { nativeTarget } from './native-state.ts';
 import { useLayout } from './layout.tsx';
 import './palette.css';
 import './app.css';
@@ -149,7 +150,8 @@ function Workspace(props: Props) {
     const member = members.find((m) => m.sessionId === item?.sessionId);
     const request = pending.find((i) => i.requestId === item?.requestId);
     client.handled();
-    if (!item || (!member && !item.monitorId) || (item.requestId && !request)) {
+    const native = nativeTarget(item);
+    if (!item || (!member && !item.monitorId && !native) || (item.requestId && !request)) {
       open({ kind: 'inbox' });
       return;
     }
@@ -159,7 +161,8 @@ function Workspace(props: Props) {
         .then(() => client.schedule(0))
         .catch(client.warn);
     }
-    if (item.monitorId) open({ kind: 'monitorDetail', id: item.monitorId });
+    if (native) open({ kind: 'native', ...native });
+    else if (item.monitorId) open({ kind: 'monitorDetail', id: item.monitorId });
     else if (request) open({ kind: 'issue', issue: request });
     else if (item.kind === 'quota') open({ kind: 'engine' });
     else if (item.taskId && member?.role === 'bot')
