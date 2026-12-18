@@ -261,7 +261,7 @@ export function NativeToolbar({ props, show }: { props: NativeActions; show: () 
         <Settings2 size={15} />
         {tr('访问权限')}
       </button>
-      {(row.features.observe || row.following) && (
+      {((row.features.observe && row.features.read) || row.following) && (
         <button
           className="link"
           disabled={disabled}

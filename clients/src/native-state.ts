@@ -7,6 +7,7 @@ import type {
   NativeRun,
   NativeSource,
 } from './api.ts';
+import { tr } from './locale.ts';
 
 export type NativeRelay = {
   botId: string;
@@ -29,6 +30,27 @@ export type NativeEdit = Payload<Edit>;
 export function nativeTarget(item?: Attention) {
   const target = item?.native;
   return target && { projectId: target.projectId, key: target.key };
+}
+
+// Desktop notifications never include transcript text, a prompt, or a title.
+export function nativeNotice(reason?: string) {
+  switch (reason) {
+    case 'approval':
+      return tr('原生会话等待审批');
+    case 'uncertain':
+    case 'native_changed':
+    case 'native_not_found':
+      return tr('原生会话需要核对');
+    case 'failed':
+    case 'rejected':
+      return tr('原生会话执行失败');
+    case 'completed':
+      return tr('原生会话本轮已完成');
+    case 'interrupted':
+      return tr('原生会话本轮已中断');
+    default:
+      return tr('原生会话有新进展');
+  }
 }
 
 export function relayFrom(m: Message, botId: string): NativeRelay {

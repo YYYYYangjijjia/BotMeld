@@ -142,7 +142,8 @@ function Bubble({ m }: { m: Message }) {
   const canQuote = !m.withdrawn && !who?.taskId && m.status !== 'streaming' && !!m.text;
   const projectId = who?.scope.kind === 'project' && who.role === 'bot' ? who.scope.id : undefined;
   const relay = projectId && ui.home.nativeSessions && ui.data.account?.manage && !m.hidden &&
-    !m.withdrawn && !m.requestId && !who?.nativeAway && (mine || (m.direction === 'out' && m.status === 'complete'));
+    !m.withdrawn && !m.requestId && !who?.nativeAway && m.delivery !== 'refused' && m.delivery !== 'cancelled' &&
+    (mine || (m.source === 'bot' && m.direction === 'out' && m.status === 'complete'));
   const [full, setFull] = useState(false);
   const tall = mine && (m.text.length > 1200 || m.text.split('\n').length > 18);
   function quote() {

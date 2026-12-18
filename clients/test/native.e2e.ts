@@ -1,6 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { connected } from '../../server/test/connected.ts';
+import { Fault } from '../../server/src/common.ts';
 import type { NativeMessage, NativeProvider, NativeThread } from '../../server/src/native/provider.ts';
 import { desktop, pair } from './desktop.ts';
 
@@ -19,6 +20,7 @@ function personal() {
   let busy = false;
   let externalTurn: string | undefined;
   let profile = 'b'.repeat(64);
+  let missing = false;
   let revision = 1;
   const thread = (cwd: string): NativeThread => ({
     cwd,
@@ -52,6 +54,7 @@ function personal() {
     },
     read: async (key, before) => {
       reads.push(before);
+      if (missing && !before) throw new Fault('native_not_found', 409);
       const end = before ? transcript.findIndex((m) => m.id === before) : transcript.length;
       return { thread: thread(key.cwd), messages: transcript.slice(before ? 0 : 1, end), more: !before };
     },
@@ -132,6 +135,9 @@ function personal() {
       busy = true;
       externalTurn = 'active-measurement';
       revision++;
+    },
+    disappear: () => {
+      missing = true;
     },
     rebind: () => {
       profile = 'c'.repeat(64);
@@ -293,7 +299,7 @@ test(
       .locator('nav')
       .getByRole('button', { name: /收件箱/ })
       .click();
-    await sheet.getByText('原生会话有新进展', { exact: true }).click();
+    await sheet.getByText('原生会话等待审批', { exact: true }).click();
     await button('批准本次').click();
     await sheet.getByText('已核对本轮样本 2').waitFor();
     assert.equal(fixture.actions.at(-1), 'approved');
@@ -474,32 +480,36 @@ test(
   },
 );
 
-test(
-  'an expired native identity permits an explicit unlink while keeping the uncertain receipt',
-  { timeout: 42000 },
-  async (t) => {
-    const { button, sheet, fixture, link, authorize, entry, editor, send, store } = await launch(t);
-    await link();
-    await authorize();
-    await editor.fill('unverified');
-    await send.click();
-    await button('我已核对').waitFor();
-    await button('访问权限').click();
-    assert.ok(await button('解除关联').isDisabled());
-    fixture.rebind();
-    await button('返回外部会话').click();
-    await entry().click();
-    await button('解除关联').click();
-    await sheet.getByText(/原生端的工作仍可能继续/).waitFor();
-    await button('确认放弃核对并解除关联').click();
-    await entry().waitFor();
-    assert.equal(store.db.prepare('SELECT count(*) n FROM native_links').get()?.n, 0);
-    assert.equal(
-      store.db
-        .prepare("SELECT count(*) n FROM native_receipts WHERE json_extract(data,'$.phase')='uncertain'")
-        .get()?.n,
-      1,
-    );
-    assert.equal(fixture.sent.length, 1);
-  },
-);
+for (const change of ['rebind', 'disappear'] as const)
+  test(
+    'an expired native identity permits an explicit unlink while keeping the uncertain receipt after ' +
+      change,
+    { timeout: 42000 },
+    async (t) => {
+      const { button, sheet, fixture, link, authorize, entry, editor, send, store } = await launch(t);
+      await link();
+      await authorize();
+      await editor.fill('unverified');
+      await send.click();
+      await button('我已核对').waitFor();
+      await button('访问权限').click();
+      assert.ok(await button('解除关联').isDisabled());
+      fixture[change]();
+      await button('返回会话').click();
+      await button('刷新原生会话').click();
+      await sheet.getByText('会话无法核实，本轮可能仍在运行。').waitFor();
+      assert.equal(await sheet.locator('.native-message').count(), 0);
+      await button('解除关联').click();
+      await sheet.getByText(/原生端的工作仍可能继续/).waitFor();
+      await button('确认放弃核对并解除关联').click();
+      await entry().waitFor();
+      assert.equal(store.db.prepare('SELECT count(*) n FROM native_links').get()?.n, 0);
+      assert.equal(
+        store.db
+          .prepare("SELECT count(*) n FROM native_receipts WHERE json_extract(data,'$.phase')='uncertain'")
+          .get()?.n,
+        1,
+      );
+      assert.equal(fixture.sent.length, 1);
+    },
+  );

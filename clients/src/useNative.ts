@@ -110,7 +110,21 @@ export function useNative(projectId: string, key: string, unlinked: () => void, 
         !lostBinding(observed) &&
         (mode !== 'poll' || ended)
       ) {
-        const next = await call({ kind: 'read', projectId, key, before });
+        const next = await call({ kind: 'read', projectId, key, before }).catch(async (error) => {
+          // A failed first page may invalidate the binding. Only the server's
+          // fresh status can authorize abandoning an unresolved turn.
+          if (before || !valid() || !['native_changed', 'native_not_found'].includes(code(error)))
+            throw error;
+          const status = await call({ kind: 'status', projectId, key });
+          const entry = status.items[0];
+          if (
+            entry &&
+            !entry.features.read &&
+            ['native_changed', 'native_not_found'].includes(entry.reason ?? '')
+          )
+            return status;
+          throw error;
+        });
         if (!valid()) return;
         if (before && next.messages && previous?.messages && next.items[0]?.linked) {
           const ids = new Set(previous.messages.map((m) => m.id));

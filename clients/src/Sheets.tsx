@@ -28,7 +28,7 @@ import {
 import { Handoff, HistoryList, QuickMenu, RenameQuick } from './QuickChats.tsx';
 import { HarnessPanel } from './Harness.tsx';
 import { NativeSessions } from './NativeSessions.tsx';
-import { nativeTarget } from './native-state.ts';
+import { nativeNotice, nativeTarget } from './native-state.ts';
 import { VoiceSettings } from './VoiceSettings.tsx';
 import { ProfileEditor, ProjectEditor, StartChat } from './Profiles.tsx';
 import { Repositories } from './Repositories.tsx';
@@ -235,7 +235,8 @@ function Mail({ item: i }: { item: Attention }) {
     <div className="row mail">
       <Row
         icon={i.kind === 'reminder' ? Clock : i.kind === 'result' ? FileCheck : Bell}
-        titleText={i.monitorId ? (i.reason === 'recovered' ? tr('监控已恢复') : tr('监控异常'))
+        titleText={external ? nativeNotice(i.reason)
+          : i.monitorId ? (i.reason === 'recovered' ? tr('监控已恢复') : tr('监控异常'))
           : i.reason === 'routine_invalid' ? tr('周期任务已停止') : typeof i.reminder === 'string' ? i.reminder : labels[i.kind]}
         className={i.readAt ? '' : 'unread'}
         detail={

@@ -1,5 +1,5 @@
 import { tr, translated } from './locale.ts';
-import type { NativeDraft } from './native-state.ts';
+import { nativeNotice, type NativeDraft } from './native-state.ts';
 import {
   Api,
   value,
@@ -536,7 +536,8 @@ export class Client {
       this.seen.add(i.notificationId);
       const account = this.data.account;
       void this.bridge
-        .notify(i.id, 'BotMeld', i.kind === 'monitor'
+        .notify(i.id, 'BotMeld', i.kind === 'native' ? nativeNotice(i.reason)
+          : i.kind === 'monitor'
           ? (i.reason === 'recovered' ? tr('监控已恢复') : tr('有监控项异常'))
           : (labels[i.kind] ?? tr('有新的待办')))
         .then((ok) => {
