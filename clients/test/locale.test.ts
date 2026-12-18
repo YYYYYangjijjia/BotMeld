@@ -11,7 +11,10 @@ test('labels update at access time, untranslated text and substitutions stay lit
     setLocale('en');
     assert.equal(words.settings, 'Settings');
     assert.equal(tr('向{0}添加 Bot', '我的{0}$&'), 'Add Bot to 我的{0}$&');
-    assert.doesNotMatch(explain('speech_timeout'), /\p{Script=Han}/u);
+    assert.equal(tr('记忆整理'), 'Memory review');
+    assert.equal(tr('{0} 条待核对', 2), '2 to review');
+    for (const code of ['speech_timeout', 'stale_memory', 'dream_busy', 'memory_unavailable'])
+      assert.doesNotMatch(explain(code), /\p{Script=Han}/u);
     for (const [key, copy] of Object.entries(english)) {
       assert.ok(copy.trim(), key);
       assert.deepEqual(copy.match(/\{\d+\}/g)?.sort(), key.match(/\{\d+\}/g)?.sort(), key);

@@ -5,6 +5,7 @@ import { listen } from '../src/http.ts';
 import { Client } from '../scripts/client.ts';
 import { Fault } from '../src/common.ts';
 import type { Target } from '../src/monitors/probes.ts';
+import type { NativeProvider } from '../src/native/provider.ts';
 import type { Device } from '../src/devices.ts';
 export async function request<T>(c: Client, path: string, data?: unknown, publicRoute = false) {
   const response = await fetch(c.root + path, {
@@ -16,8 +17,13 @@ export async function request<T>(c: Client, path: string, data?: unknown, public
   if (!response.ok) throw new Fault((result as { error: string }).error, response.status);
   return result;
 }
-export async function connected(t: TestContext, clock = Date.now, monitorTargets: Target[] = []) {
-  const suite = team(t, { clock, monitorTargets });
+export async function connected(
+  t: TestContext,
+  clock = Date.now,
+  monitorTargets: Target[] = [],
+  nativeProviders?: NativeProvider[],
+) {
+  const suite = team(t, { clock, monitorTargets, nativeProviders });
   const token = randomBytes(32).toString('hex');
   const server = await listen(suite.app, { token });
   const admin = new Client(server.port, token);

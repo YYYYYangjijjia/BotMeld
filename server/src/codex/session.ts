@@ -57,7 +57,7 @@ async function catalog(wire: Wire) {
   return list;
 }
 
-async function initialize(wire: Wire) {
+export async function initialize(wire: Wire) {
   await wire.request('initialize', {
     clientInfo: { name: 'botmeld', title: 'BotMeld', version: '0.1.0' },
     capabilities: { experimentalApi: true },
@@ -98,7 +98,7 @@ export async function discoverSkills(launch: Launch) {
   }
 }
 
-async function accountKey(wire: Wire) {
+export async function accountKey(wire: Wire) {
   const { account } = object(await wire.request('account/read', { refreshToken: false }));
   if (!record(account)) throw new Fault('login_required', 409);
   // Only use a verifiable, locally logged-in profile for persistent conversations.

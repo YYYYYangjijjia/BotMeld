@@ -1,0 +1,303 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Runtime } from '../src/runtime.ts';
+import { Store } from '../src/store.ts';
+import type { State } from '../src/store.ts';
+import { consolidate } from '../src/codex/consolidate.ts';
+import { team } from './team.ts';
+import { connected, request } from './connected.ts';
+import { fixture, until } from './util.ts';
+
+type Page = ReturnType<Runtime['notes']['list']>;
+const alice = { botId: 'alice' };
+const project = { projectId: 'p' };
+function tools(app: Runtime, session: string) {
+  const state: State = {
+    id: session,
+    role: 'bot',
+    paused: false,
+    archived: false,
+    queue: [],
+    active: { turnId: 'turn1', phase: 'running', questions: [] },
+  };
+  const [index, read] = app.notes.tools(state);
+  const signal = new AbortController().signal;
+  return {
+    index: async (args = {}) =>
+      (JSON.parse(await index!.run(args, signal)) as { items: { preview: string; handle: string }[] }).items,
+    read: async (handle: string) => JSON.parse(await read!.run({ handle }, signal)).text,
+    state,
+  };
+}
+
+test('memory_index exposes only opted-in snippets via live Codex RPC and respects private owner scope', async (t) => {
+  const { cmd, app, script, chat, replies } = team(t);
+  cmd('alice', 'bot', { name: 'Alice' });
+  cmd('bob', 'bot', { name: 'Bob' });
+  cmd('room', 'chat', { name: '独立' });
+  const worker = cmd('alice', 'worker', { name: 'worker' });
+  app.notes.save({ ...alice, text: 'private' });
+  const text = '项目列表' + 'x'.repeat(300);
+  const shared = app.notes.save({ ...alice, text, visibility: 'scope' });
+  const result = JSON.parse(await script('alice', 'memory_index', { query: '列表' }));
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].preview, text.slice(0, 80));
+  assert(!JSON.stringify(result).includes('private'));
+  await chat('alice', 'Test memory retrieval');
+  await until(() => replies('alice').length === 2 && replies('alice')[1]?.status === 'complete');
+  assert.equal(JSON.parse(replies('alice')[1]!.text).text, text);
+  assert.deepEqual(await tools(app, 'bob').index(), []);
+  await assert.rejects(tools(app, 'room').index(), /memory_unavailable/);
+  assert.throws(() => app.notes.save({ ...alice, visibility: 'grant', text: 'leak' }), /invalid_scope/);
+  const t1 = tools(app, worker.sessionId);
+  const hit = (await t1.index())[0]!;
+  assert.equal(await t1.read(hit.handle), text);
+  await assert.rejects(tools(app, 'bob').read(hit.handle), /memory_unavailable/);
+  app.notes.save({ ...alice, memoryId: shared.memoryId, text: 'changed', version: 1 });
+  await assert.rejects(t1.read(hit.handle), /stale_memory/);
+  const second = (await t1.index())[0]!;
+  assert.equal(await t1.read(second.handle), 'changed');
+  t1.state.active!.turnId = 'different';
+  await assert.rejects(t1.read(second.handle), /memory_unavailable/);
+  for (let i = 0; i < 20; i++) app.notes.save({ ...alice, text: 'hello' + i, visibility: 'scope' });
+  assert.equal((await t1.index()).length, 8);
+});
+
+test('project memory is independent of private profiles, external grants and joined Worker epochs are checked on every read', async (t) => {
+  const { cmd, app, l } = team(t);
+  cmd('alice', 'bot', { name: 'Alice' });
+  const room = cmd('alice', 'project', { ...project, name: 'Paper' });
+  const worker = cmd(room.sessionId, 'worker', { name: 'Worker' });
+  const external = tools(app, 'alice');
+  const grant = (mode: string) => cmd('alice', 'access', { ...project, mode });
+  app.notes.save({ ...project, text: 'local', visibility: 'scope' });
+  app.notes.save({ ...project, text: 'selected', visibility: 'grant' });
+  app.notes.save({ botId: room.memberId, text: 'coordinator', visibility: 'scope' });
+  app.notes.save({ ...alice, text: 'personal', visibility: 'scope' });
+  const previews = async (sid: string) => (await tools(app, sid).index()).map((i) => i.preview).sort();
+  assert.deepEqual(await previews(room.sessionId), ['coordinator', 'local', 'selected']);
+  assert.deepEqual(await previews(worker.sessionId), ['local', 'selected']);
+  await assert.rejects(external.index(project), /memory_unavailable/);
+  const shared = () => app.notes.list({ ...alice, sharedProject: 'p', details: '1' });
+  assert.throws(shared, /memory_unavailable/);
+  grant('view');
+  assert.equal(shared().dream, undefined);
+  assert.deepEqual(
+    shared().items.map((n) => n.text),
+    ['selected'],
+  );
+  const before = shared().epoch;
+  assert.deepEqual(await previews('alice'), ['personal']);
+  const hits = await external.index(project);
+  assert.deepEqual(
+    hits.map((r) => r.preview),
+    ['selected'],
+  );
+  grant('none');
+  await assert.rejects(external.read(hits[0]!.handle), /memory_unavailable/);
+  assert.throws(shared, /memory_unavailable/);
+  grant('view');
+  assert.notEqual(before, shared().epoch);
+  await assert.rejects(external.read(hits[0]!.handle), /memory_unavailable/);
+  const shadow = l.member(grant('join').memberId!);
+  const assistant = cmd(shadow.sessionId, 'worker', { name: 'Local' });
+  assert.deepEqual(await previews(shadow.sessionId), ['local', 'selected']);
+  const shadowTools = tools(app, assistant.sessionId);
+  const shadowHits = await shadowTools.index();
+  assert.equal(shadowHits.length, 2);
+  grant('none');
+  await assert.rejects(shadowTools.read(shadowHits[0]!.handle), /memory_unavailable/);
+  await assert.rejects(tools(app, shadow.sessionId).index(), /memory_unavailable/);
+});
+
+test('paired devices review one bounded human selection, dismiss, adopt, undo and reject a stale concurrent write', async (t) => {
+  const { app, admin, cmd, server, pair, l, replies } = await connected(t);
+  t.after(() => server.close());
+  const { c } = await pair('windows');
+  cmd('alice', 'bot', { name: 'Alice' });
+  cmd('room', 'chat', { name: '独立' });
+  const page = () => request<Page>(admin, '/memory?botId=alice&details=1');
+  const send = async (sessionId: string, id: string, text: string) => {
+    const before = replies(sessionId).length;
+    await request(c, '/messages', { sessionId, id, text });
+    await until(() => !l.state(sessionId)?.active && replies(sessionId).length > before);
+  };
+  await send('room', 'private', 'private');
+  await send('alice', 'one', '先展示样本量。');
+  await send('alice', 'two', '表格使用 Markdown。');
+  await send('alice', 'three', '报告用中文。');
+  await send('alice', 'skip', '密码短语');
+  assert.equal((await page()).dream?.mode, 'off');
+  const dream = { ...alice, id: 'organize', action: 'dream' };
+  await request(c, '/memory', dream);
+  await request(admin, '/memory', dream);
+  await until(() => !app.notes.dreams.busy);
+  const view = await page();
+  assert.equal(view.items.length, 0);
+  assert.equal(view.dream?.status, 'review');
+  const [a, b, d] = view.dream!.pending;
+  assert.deepEqual(
+    view.dream!.pending.map((p) => p.text).sort(),
+    ['报告用中文。', '表格使用 Markdown。', '先展示样本量。'].sort(),
+  );
+  assert.equal(a!.text, a!.source.text);
+  const accept = { ...alice, action: 'accept', candidateId: a!.id, id: 'adopt', text: '核对后的偏好' };
+  await request(c, '/memory', accept);
+  await request(c, '/memory', accept);
+  await assert.rejects(request(admin, '/memory', { ...accept, id: 'duplicate' }), /stale_memory/);
+  await request(admin, '/memory', { ...alice, action: 'dismiss', candidateId: b!.id, id: 'dismiss' });
+  const item = (await page()).items[0]!;
+  assert.equal(item.text, '核对后的偏好');
+  assert.equal(item.source?.valid, true);
+  const undo = { ...alice, memoryId: item.id, version: item.version, id: 'undo', action: 'undo' };
+  await request(c, '/memory', undo);
+  assert.equal((await page()).items.length, 0);
+  await request(c, '/memory', { ...accept, candidateId: d!.id, id: 'adopt2' });
+  const revised = (await page()).items[0]!;
+  await request(c, '/memory', {
+    ...alice,
+    memoryId: revised.id,
+    version: 1,
+    text: '手动更新',
+    id: 'revision',
+  });
+  await assert.rejects(
+    request(admin, '/memory', { ...undo, memoryId: revised.id, id: 'undo2' }),
+    /stale_memory/,
+  );
+  await request(c, '/memory', { ...dream, id: 'retry' });
+  assert.equal((await page()).dream?.status, 'empty');
+  assert.equal((await page()).items[0]?.text, '手动更新');
+  assert.equal(replies('alice').length, 4);
+  const before = tools(app, 'alice');
+  const handle = (await before.index())[0]!.handle;
+  await request(c, '/messages', {
+    sessionId: 'alice',
+    kind: 'withdraw',
+    messageId: d!.source.messageId,
+    version: d!.source.version,
+    id: 'withdraw-source',
+  });
+  await assert.rejects(before.read(handle), /stale_memory/);
+  assert.equal((await page()).items[0]?.source?.valid, false);
+  assert.deepEqual(await before.index(), []);
+  await assert.rejects(request(admin, '/memory', { ...dream, id: 'quick', botId: 'room' }), /bot_required/);
+});
+
+test('automatic adoption is opt-in and restricted to a current verbatim human decision; replacement invalidates the handle', async (t) => {
+  let now = 1_000_000_000;
+  const { app, w, cmd } = team(t, { clock: () => now });
+  cmd('alice', 'bot', { name: 'Alice' });
+  const room = cmd('alice', 'project', { ...project, name: 'Paper' });
+  const post = (id: string, text: string, replaces?: object) =>
+    w.board.command({
+      id,
+      sessionId: room.sessionId,
+      kind: 'decision',
+      confirmed: true,
+      text,
+      replaces,
+    }).post!;
+  const first = post('policy', '采用作者年份制。');
+  const view = () => app.notes.list({ ...project, details: '1' });
+  assert.throws(
+    () => app.notes.save({ ...alice, id: 'bad', action: 'schedule', mode: 'auto', revision: 1 }),
+    /invalid_option/,
+  );
+  app.notes.save({ ...project, id: 'daily', action: 'schedule', mode: 'auto', revision: 1 });
+  assert.throws(
+    () => app.notes.save({ ...project, id: 'stale', action: 'schedule', mode: 'off', revision: 1 }),
+    /stale_memory/,
+  );
+  await app.sweep();
+  assert.equal(view().dream!.status, 'idle');
+  await until(() => {
+    const state = app.work.ledger.state(room.sessionId);
+    return state && !state.active && !state.queue.length;
+  });
+  now += 86_400_000;
+  await app.sweep();
+  await until(() => !app.notes.dreams.busy);
+  assert.equal(view().dream!.status, 'accepted');
+  const n = view().items[0]!;
+  assert.equal(n.visibility, 'scope');
+  assert.equal(n.source?.automatic, true);
+  const recall = tools(app, room.sessionId);
+  const hit = (await recall.index())[0]!;
+  assert.equal(await recall.read(hit.handle), '采用作者年份制。');
+  post('revision', '采用数字编号制。', first);
+  await assert.rejects(recall.read(hit.handle), /stale_memory/);
+  assert.deepEqual(await recall.index(), []);
+  assert.equal(view().items[0]?.source?.valid, false);
+  app.notes.save({ ...project, action: 'undo', memoryId: n.id, version: 1, id: 'revert' });
+  assert.equal(view().items.length, 0);
+});
+
+test('a slow background selection leaves a Bot slot free, drops stale sources and respects pressure', async (t) => {
+  let pressure = false;
+  const { app, w, cmd, chat, replies } = team(t, { maxHosts: 2, pressure: () => pressure });
+  cmd('alice', 'bot', { name: 'Alice' });
+  const room = cmd('alice', 'project', { ...project, name: 'Paper' });
+  const decision = { sessionId: room.sessionId, kind: 'decision', confirmed: true };
+  const first = w.board.command({ ...decision, id: 'init', text: 'slow decision' }).post;
+  const start = { ...project, id: 'run', action: 'dream' };
+  pressure = true;
+  assert.throws(() => app.notes.save(start), /dream_busy/);
+  pressure = false;
+  app.notes.save(start);
+  assert.equal(app.notes.dreams.busy, true);
+  await assert.rejects(app.inspect(), /server_busy/);
+  assert.throws(() => app.notes.save({ ...start, id: 'again' }), /dream_busy/);
+  w.board.command({ ...decision, id: 'change', text: 'replacement', replaces: first });
+  await chat('alice', 'hello');
+  await until(() => replies('alice').length === 1);
+  await until(() => !app.notes.dreams.busy);
+  assert.equal(app.notes.list({ ...project, details: '1' }).dream!.pending.length, 0);
+  assert.throws(() => app.notes.save({ ...start, id: 'last_slot' }), /dream_busy/);
+});
+
+test('isolated selection refuses wrong policy, account, insufficient quota, tool attempts and fabricated excerpts', async () => {
+  const run = (record: string, env = {}, account?: string) =>
+    consolidate(
+      { ...fixture, env },
+      {
+        automatic: true,
+        account,
+        records: [record],
+        current: () => true,
+        signal: new AbortController().signal,
+      },
+    );
+  await assert.rejects(run('candidate', { WRONG_BOUNDARY: '1' }), /native_policy_mismatch/);
+  await assert.rejects(run('candidate', {}, 'other'), /profile_changed/);
+  await assert.rejects(run('candidate', { LOW_QUOTA: '1' }), /dream_quota/);
+  await assert.rejects(run('blocked tool'), /intent_unavailable/);
+  await assert.rejects(run('invent'), /invalid_selection/);
+});
+
+test('existing notes migrate as human-only and never silently change visibility', async (t) => {
+  const store = new Store(':memory:', 'memory-schema');
+  store.db.exec(`CREATE TABLE notes(
+      scope TEXT NOT NULL,id TEXT NOT NULL,text TEXT NOT NULL,updatedAt INTEGER NOT NULL,
+      version INTEGER NOT NULL,PRIMARY KEY(scope,id)) STRICT;
+    INSERT INTO notes VALUES('bot:alice','legacy','private',11,4);`);
+  const app = new Runtime(store, { launch: fixture });
+  t.after(async () => {
+    await app.shutdown();
+    store.close();
+  });
+  app.work.register('alice');
+  const notes = app.notes;
+  const recall = tools(app, 'alice');
+  const previous = notes.list(alice).items[0]!;
+  assert.equal(previous.visibility, 'human');
+  assert.equal(previous.version, 4);
+  assert.deepEqual(await recall.index(), []);
+  notes.save({ ...alice, memoryId: 'legacy', version: 4, text: 'edit' });
+  assert.deepEqual(await recall.index(), []);
+  notes.save({ ...alice, memoryId: 'legacy', version: 5, text: 'shared', visibility: 'scope' });
+  const item = (await recall.index())[0]!;
+  assert.equal(await recall.read(item.handle), 'shared');
+  notes.save({ ...alice, memoryId: 'legacy', version: 6, text: 'retracted', visibility: 'human' });
+  await assert.rejects(recall.read(item.handle), /stale_memory/);
+});

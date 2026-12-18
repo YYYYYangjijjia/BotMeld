@@ -11,12 +11,22 @@ export type NativeRun = {
   endedAt?: number;
   botId?: string;
   source?: NativeSource;
-  phase: 'opening'|'submitted'|'running'|'paused'|'interrupting'|'completed'|'interrupted'|'failed'|'uncertain'|'rejected';
+  phase:
+    | 'opening'
+    | 'submitted'
+    | 'running'
+    | 'paused'
+    | 'interrupting'
+    | 'completed'
+    | 'interrupted'
+    | 'failed'
+    | 'uncertain'
+    | 'rejected';
   reason?: string;
   received: boolean;
   text?: string;
-  tools?: { id:string; name:string; state:string }[];
-  approval?: {id:string; description:string};
+  tools?: { id: string; name: string; state: string }[];
+  approval?: { id: string; description: string };
 };
 export type NativeRow = {
   key: string;
@@ -36,27 +46,27 @@ export type NativeRow = {
   following: boolean;
   followers: string[];
   run?: NativeRun;
-  managed?: { sessionId:string; name:string; command?:string };
+  managed?: { sessionId: string; name: string; command?: string };
 };
 export type NativePage = {
   items: NativeRow[]; // single row on detail, status and mutation
-  issues?: {engine: NativeEngine; reason:string}[];
+  issues?: { engine: NativeEngine; reason: string }[];
   messages?: NativeMessage[];
   more?: boolean;
   receipts?: NativeRun[];
-  convertedSession?:string;
+  convertedSession?: string;
 };
 
-export type NativeCommand = {projectId:string} & (
-  | {kind:'list'}
-  | {kind:'read'|'status'; key:string; before?:string}
-  | ({key:string;version:string;commandId:string} & (
-    | {kind:'link'|'unlink'|'claim'|'release'|'review'}
-    | {kind:'follow'; enabled:boolean; botId?:string}
-    | {kind:'grant'; writable:boolean; allowedBots:string[]}
-    | {kind:'send'; text:string; botId?:string; source?:NativeSource; attachments?:string[]}
-    | {kind:'interrupt'|'pause'|'resume'; runId:string; turnId:string; control:number}
-    | {kind:'approval'; runId:string; turnId:string; control:number; id:string; approve:boolean}
-    | {kind:'convert'; name:string; confirm:true}
-  ))
+export type NativeCommand = { projectId: string } & (
+  | { kind: 'list' }
+  | { kind: 'read' | 'status'; key: string; before?: string }
+  | ({ key: string; version: string; commandId: string } & (
+      | { kind: 'link' | 'unlink' | 'claim' | 'release' | 'review' }
+      | { kind: 'follow'; enabled: boolean; botId?: string }
+      | { kind: 'grant'; writable: boolean; allowedBots: string[] }
+      | { kind: 'send'; text: string; botId?: string; source?: NativeSource; attachments?: string[] }
+      | { kind: 'interrupt' | 'pause' | 'resume'; runId: string; turnId: string; control: number }
+      | { kind: 'approval'; runId: string; turnId: string; control: number; id: string; approve: boolean }
+      | { kind: 'convert'; name: string; confirm: true }
+    ))
 );

@@ -69,6 +69,8 @@ export type NativeResult = {
 };
 export type NativeProvider = {
   engine: NativeEngine;
+  // Identify a managed session by exact binding. Never expose it as a candidate.
+  inspectManaged?(cwd: string, id: string): Promise<NativeThread>;
   scan(cwd: string): Promise<NativeThread[]>;
   read(key: NativeIdentity, before?: string): Promise<NativeHistory>;
   run?(input: NativeExecution): Promise<NativeResult>;

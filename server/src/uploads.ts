@@ -369,6 +369,19 @@ export class Uploads {
     );
     for (const f of files) claim.run(messageId, at, at, f.id);
   }
+  // Direct native inputs accept only specifically selected images from the
+  // referenced message, with no managed text preamble or user-supplied paths.
+  nativeImages(files: Attachment[], sessionId: string, messageId: string, ids: string[]) {
+    const selected = ids.map((id) => {
+      const file = files.find((f) => f.id === id);
+      if (!file) throw new Fault('native_attachment_unavailable', 409);
+      return file;
+    });
+    const paths: string[] = [];
+    this.prompt(selected, sessionId, messageId, paths);
+    if (paths.length !== ids.length) throw new Fault('native_attachment_unavailable', 409);
+    return paths;
+  }
   // Resolve paths only at dispatch. No cache paths or file bytes in message events.
   prompt(files: Attachment[], sessionId: string, messageId: string, images: string[]) {
     let imageBytes = 0;

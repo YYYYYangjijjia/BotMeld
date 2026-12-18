@@ -207,6 +207,17 @@ export class Messages {
   device(session: string, ref: Ref) {
     return this.get(session, ref.messageId, ref.version)?.message.sourceDevice;
   }
+  relaySource(session: string, ref: Ref) {
+    const row = this.get(session, ref.messageId);
+    if (
+      !row ||
+      !this.valid(row.message, ref) ||
+      row.message.status === 'partial' ||
+      (row.message.source !== 'user' && (row.message.direction !== 'out' || row.message.source !== 'bot'))
+    )
+      throw new Fault('native_source_changed', 409);
+    return row.message;
+  }
   sourceCurrent(session: string, ref: Ref) {
     const m = this.get(session, ref.messageId)?.message;
     return !!m && m.source === 'user' && this.valid(m, ref);

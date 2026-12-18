@@ -1,0 +1,56 @@
+.dreams {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.dreams > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink);
+}
+.dreams > summary svg:first-child {
+  color: var(--accent);
+}
+.dreams > summary span {
+  flex: none;
+  font-weight: 500;
+}
+.dreams > summary small {
+  margin-inline-start: auto;
+  text-align: end;
+}
+.dreams[open] > summary svg:last-child {
+  transform: rotate(180deg);
+}
+.dreams > .wrap {
+  margin: 10px 0 6px;
+}
+.dreams select {
+  flex: 1 1 146px;
+  max-width: 100%;
+  font-size: 12px;
+}
+.dreams .memory-candidate {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+  padding: 10px 0 0;
+}
+.memory-candidate summary,
+.memory-candidate p {
+  font-size: 12px;
+}
+.memory-candidate textarea {
+  background: var(--paper);
+  font-size: 13px;
+  margin: 6px 0;
+}
+.notes .row {
+  flex-wrap: wrap;
+}
+.memory-candidate select {
+  width: 100%;
+  margin-bottom: 8px;
+}

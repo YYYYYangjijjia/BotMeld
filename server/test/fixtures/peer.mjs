@@ -158,6 +158,11 @@ input.on('close', () => {
 for await (const line of input) {
   const { id, method, params: p, result: value, error } = JSON.parse(line);
   if (!method) {
+    if (id === 'memory-preview' && value?.success) {
+      const { items } = JSON.parse(value.contentItems[0].text);
+      call('memory-full', 'memory_read', { handle: items[0]?.handle });
+      continue;
+    }
     if (id === 'expand' && value?.success) {
       call('expanded', 'quick_read', {});
       continue;
@@ -265,7 +270,7 @@ for await (const line of input) {
         result(id, {
           rateLimits: {
             primary: { usedPercent: 17, windowDurationMins: 300 },
-            secondary: { usedPercent: 100 },
+            secondary: { usedPercent: process.cwd().includes('botmeld-memory-') && !process.env.LOW_QUOTA ? 10 : 100 },
           },
         });
       break;
@@ -276,6 +281,21 @@ for await (const line of input) {
       result(id, {data:[{cwd:process.cwd(),skills:[{name:'example',enabled:true,scope:'user',path:'PRIVATE',description:'PRIVATE'}],errors:[]}]});
       break;
     case 'thread/start':
+      if (p.ephemeral && p.baseInstructions?.startsWith('Consolidate')) {
+        if (p.dynamicTools?.length || p.approvalPolicy !== 'never' || p.sandbox !== 'read-only' ||
+            p.config?.['features.shell_tool'] !== false || p.config?.['features.memories'] !== false ||
+            p.config?.['features.apps'] !== false || p.config?.['features.multi_agent'] !== false ||
+            p.config?.web_search !== 'disabled' || p.config?.project_doc_max_bytes !== 0) {
+          reject(id);
+          break;
+        }
+        threadId = 'dream';
+        result(id, {
+          thread: { id: threadId }, approvalPolicy: 'never',
+          sandbox: { type: 'readOnly', networkAccess: !!process.env.WRONG_BOUNDARY },
+        });
+        break;
+      }
       if (p.ephemeral && p.dynamicTools?.length === 0 && p.baseInstructions?.includes('Classify')) {
         result(id, { thread: { id: 'intent' }, model: 'small' });
         break;
@@ -303,6 +323,21 @@ for await (const line of input) {
     }
     case 'turn/start': {
       const text = p.input[0].text;
+      if (p.threadId === 'dream') {
+        const { records } = JSON.parse(text);
+        result(id, { turn: { id: 'selection' } });
+        if (records.includes('blocked tool')) item('started', { type: 'commandExecution' });
+        const items = records.slice(0, 4).map((record, source) => ({
+          source, text: record === 'invent' ? 'a hallucinated value' : record.slice(0, 240),
+        }));
+        const emit = () => {
+          item('completed', { text: JSON.stringify({ items }) });
+          complete();
+        };
+        if (records.some(s => s.startsWith('slow'))) setTimeout(emit, 250);
+        else emit();
+        break;
+      }
       if (p.threadId === 'intent') {
         const { utterance } = JSON.parse(text);
         const verdict = {
@@ -432,6 +467,10 @@ for await (const line of input) {
       }
       if (text.startsWith('来自独立对话的交接') && text.endsWith('找独立对话中睡眠分期的讨论')) {
         call('bad_transfer', 'quick_search', {});
+        break;
+      }
+      if (text === 'Test memory retrieval') {
+        call('memory-preview', 'memory_index', { query: '列表' });
         break;
       }
       if (text.startsWith('Test tool:')) {

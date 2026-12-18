@@ -11,7 +11,7 @@ const maxBody = 512 * 1024;
 const queries = new Map<string, string[]>([
   ['/v1/harness', ['memberId', 'projectId']],
   ['/v1/skills', ['memberId', 'projectId']],
-  ['/v1/memory', ['botId', 'projectId']],
+  ['/v1/memory', ['botId', 'projectId', 'details', 'sharedProject']],
   ['/v1/project-files', ['projectId', 'path', 'offset', 'revision']],
   ['/v1/events', ['after', 'limit', 'watch']],
   ['/v1/messages', ['after', 'limit', 'sessionId']],
@@ -224,6 +224,12 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
       const data = await body(request);
       // A revoke may race a slow upload. Do not trust the check before await.
       authenticate(request);
+      if (pathname === '/v1/native') {
+        if (!app.native) throw new Fault('native_unavailable', 409);
+        const result = await app.native.command(peer, data);
+        authenticate(request);
+        return json(response, 200, result);
+      }
       if (pathname === '/v1/repositories') {
         const result = await app.work.files.repositories.command(data, () => authenticate(request));
         authenticate(request);

@@ -40,7 +40,7 @@ export function registrations(home = process.env.CODEX_HOME || join(homedir(), '
 
 // Preserve the host's login. Never place a token or the Server's environment
 // in an engine process. Unmanaged sessions and discovery keep the old limits.
-export function localCodex(cwd: string, nativeSubagents = false, policy?: NativePolicy): Launch {
+export function codexEnvironment() {
   const env: NodeJS.ProcessEnv = {};
   for (const key of [
     'HOME',
@@ -62,6 +62,11 @@ export function localCodex(cwd: string, nativeSubagents = false, policy?: Native
   ]) {
     if (process.env[key]) env[key] = process.env[key];
   }
+  return env;
+}
+
+export function localCodex(cwd: string, nativeSubagents = false, policy?: NativePolicy): Launch {
+  const env = codexEnvironment();
   const settings = [
     'features.apps=' + String(policy?.apps === true),
     'features.memories=' + String(policy?.memory === true),
