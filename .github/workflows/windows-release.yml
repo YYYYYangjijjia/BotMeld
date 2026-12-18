@@ -2,6 +2,11 @@ name: Windows client
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      verify_published:
+        description: Run only the installed Windows client's public update check
+        type: boolean
+        default: false
   push:
     branches: ['**']
     tags: ['v*']
@@ -9,11 +14,24 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: windows-${{ github.ref }}
+  group: windows-${{ github.ref }}${{ inputs.verify_published && '-published' || '' }}
   cancel-in-progress: false
 
 jobs:
+  published-update:
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_published
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify automatic download from the public release
+        shell: pwsh
+        run: ./clients/scripts/verify-published.ps1
+
   test:
+    if: ${{ !inputs.verify_published }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -55,7 +73,7 @@ jobs:
         run: xvfb-run -a --server-args="-screen 0 1640x1100x24" npm run test:desktop --prefix clients
 
   windows:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag')
+    if: (github.event_name == 'workflow_dispatch' && !inputs.verify_published) || (github.event_name == 'push' && github.ref_type == 'tag')
     needs: test
     runs-on: windows-2025
     timeout-minutes: 25
