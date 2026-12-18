@@ -107,6 +107,9 @@ input.on('line', async (line) => {
       return ok();
     case 'account/read':
       return ok({ account: { type: 'chatgpt', email: 'fixture@example.invalid' } });
+    case 'thread/inject_items':
+      assert.equal(params.threadId, threadId);
+      return ok();
     case 'thread/read':
       return output({ id, error: { code: -32601, message: 'unsupported' } });
     case 'thread/start':

@@ -15,7 +15,7 @@
 如需在 PowerShell 校验下载，将安装包与对应的摘要文件放在同一个目录，将下方文件名改为实际版本。摘要只能核对文件内容，请另行确认来源。
 
 ```powershell
-$package = "BotMeld-Setup-0.3.3-x64.exe"
+$package = "BotMeld-Setup-0.3.4-x64.exe"
 $expected = ((Get-Content -LiteralPath "$package.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath $package -ErrorAction Stop).Hash -ne $expected) {
     throw "SHA-256 校验不符，请重新获取两个文件。"
@@ -131,7 +131,7 @@ Windows v0.3.1 的[功能核对与引擎支持表](../docs/desktop-parity-v0.3.1
 | 工作和干预 | 自动或手动派工、独立执行、续作与复核、暂停和补充、成果版本、验收和返工。Worker 归档与唤醒。收件箱按请求去重，入口对话及执行者可处理同一提问 | 只呈现服务与引擎实际提供的能力。后台工作需保持 Server 运行 |
 | 项目 | 共享板、提及、决定与更正、订阅、提醒，项目授权与全局助手加入，成员工位、组织图及协作图 | 协作图基于能读取的任务关系和板上提及，不能还原不可见的引擎内部活动 |
 | 外部会话 | [发现、关联、原文直发、转达、跟进、接管与中断](../docs/desktop-native-sessions.md) | Claude Code 可续聊，Antigravity 只读。原生端已开始的轮次仅在专用 Codex 宿主可接管 |
-| 引擎 | 查看 Codex 登录、实际模型、思考强度和可用额度窗口。选择从下一轮生效 | [受管 Bot 和 Worker](../docs/desktop-v0.3.3.md) 可选择 Codex、Claude Code 或 Antigravity，默认允许写入托管工作区。外部目录需要逐个确认读写，详见[原生工作能力](../docs/native-harness.md)。不自动提交 Git |
+| 引擎 | 查看 Codex 登录、实际模型、思考强度和可用额度窗口。选择从下一轮生效 | [受管 Bot 和 Worker](../docs/desktop-v0.3.4.md) 可选择 Codex、Claude Code 或 Antigravity，默认允许写入托管工作区。外部目录需要逐个确认读写，详见[原生工作能力](../docs/native-harness.md)。不自动提交 Git |
 | 附件 | Bot 私聊和独立对话可选择、粘贴截图、拖入文件，发前看缩略图。对话内及右栏查看，筛选、保留和批量清理。可把原件与报告保存到本机 | [独立上传缓存](../server/README.md#上传缓存)当前每份 32 MiB、每条 8 份、总计 512 MiB。未发文件随页面关闭丢失。已发的历史文件名在清理后保留。原件不自动广播给团队。支持[图片、PDF、文本、表格等预览](../docs/file-previews.md)，其他格式可保存。能上传不代表模型可解析 |
 | 桌面 | 收件箱、设备配对与撤销、可选通知、三套色系、明暗切换、拖动与吸附、侧栏展开、弹窗返回、窄屏抽屉 | 通知依赖系统支持及应用仍在运行。已支持配置豆包听写、状态概览与监控置顶。网盘归档和移动端系统操作需另行接入 |
 

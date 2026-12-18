@@ -1215,7 +1215,15 @@ test(
           document.querySelector<HTMLInputElement>('.web-location input')?.value === addr &&
           document.querySelector('.web-surface')?.getAttribute('aria-busy') === 'false',
         url + path,
-      );
+      ).catch(async e => {
+        const state = await p.evaluate(() => ({
+          url: document.querySelector<HTMLInputElement>('.web-location input')?.value,
+          active: document.querySelector('.web-tab.active [role=tab]')?.getAttribute('aria-label'),
+          loading: document.querySelector('.web-surface')?.getAttribute('aria-busy'),
+          problem: document.querySelector('.web-problem')?.textContent,
+        }));
+        throw new Error('Navigation to ' + path + ' failed ' + JSON.stringify(state), { cause: e });
+      });
     };
     const view = () =>
       instance.evaluate(({ BrowserWindow, WebContentsView }) => {
@@ -1348,7 +1356,11 @@ test(
     await p.locator('.web-tab.active .icon').click();
     await loaded('/two');
     await button('新建标签页').click();
-    await p.waitForFunction(()=>document.activeElement===document.querySelector('.web-location input'));
+    await p.waitForFunction(() => {
+      const input = document.querySelector<HTMLInputElement>('.web-location input');
+      return input && input === document.activeElement && input.value === '' &&
+        document.querySelector('.web-tab.active [role=tab]')?.getAttribute('aria-label') === '新标签页';
+    });
     await navigate(url+'/three');
     await loaded('/three');
     await p.locator('.web-tab.active .icon').click();
@@ -1590,4 +1602,24 @@ test('session recovery keeps chat available and separates retry, recheck and con
   assert.doesNotMatch(await notice.innerText(), /\p{Script=Han}|engine_rpc_error|thread_busy|private/u);
   assert.ok(await notice.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await shot('recovery-mobile-en');
+});
+
+test('vertical wheel over a Markdown table scrolls chat, horizontal wheel scrolls the table', async t => {
+  const {p,send} = await open(t);
+  const row = '| ' + Array.from({length:20},(_,i)=>'Column'+i).join(' | ') + ' |';
+  const text = [row,'|'+'---|'.repeat(20),...Array(22).fill(row)].join('\n');
+  await send(text);
+  const table = p.locator('.theirs .table-scroll').last();
+  await table.waitFor();
+  const log = p.locator('.bubbles');
+  await p.waitForFunction(()=>!!document.querySelector('.theirs table tbody tr:nth-child(22)'));
+  await table.evaluate(el=>el.scrollIntoView({block:'center'}));
+  const rect = await table.boundingBox();
+  assert.ok(rect);
+  await p.mouse.move(rect.x+100,rect.y+rect.height/2);
+  const start = await log.evaluate(el=>el.scrollTop);
+  await p.mouse.wheel(0,-160);
+  await p.waitForFunction(y=>document.querySelector('.bubbles')!.scrollTop < y-20,start);
+  await p.mouse.wheel(150,0);
+  await p.waitForFunction(()=>document.querySelector('.theirs .table-scroll')!.scrollLeft>0);
 });

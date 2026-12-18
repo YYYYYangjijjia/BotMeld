@@ -123,6 +123,18 @@ export function workspaceKey(options: Options) {
   return digest(['codex-stdio-1', cwd, bin, args, env?.CODEX_HOME ?? env?.HOME, options.session]);
 }
 
+// Use the same data for host invalidation, initial instructions and resumed
+// threads. Explicit nulls clear fields set by an earlier profile.
+function managedProfile(member?: Member) {
+  if (!member || member.quick) return;
+  return JSON.stringify({
+    name: member.name,
+    title: member.title ?? null,
+    instructions: member.instructions ?? null,
+    delegationPreference: member.delegation ?? null,
+  });
+}
+
 export class Runtime {
   readonly store: Store;
   readonly messages: Messages;
@@ -1362,6 +1374,8 @@ export class Runtime {
     const retries = state.recovery ? state.recovery.retries + 1 : 0;
     let stage: Diagnostic['stage'] = 'launch';
     const member = this.work.ledger.actor(state.id);
+    const profile = managedProfile(member);
+    const profileHash = profile && digest(profile);
     // The executor owns its engine for every input, including work and reports.
     const provider = member?.provider;
     state.active = { turnId: work.id, phase: 'starting', questions: [], taskId: work.taskId, provider };
@@ -1383,10 +1397,7 @@ export class Runtime {
         launch.args,
         policy,
         projectInstructions,
-        member?.name,
-        member?.title,
-        member?.instructions,
-        member?.delegation,
+        profileHash,
       ]);
       if (s.host && s.launchKey !== launchKey) {
         if (!(await this.checkBackground(s)) || !(await this.closeHost(s, 'settings_changed')))
@@ -1424,14 +1435,7 @@ export class Runtime {
           projectInstructions,
           member?.role === 'bot' && !member.quick && member.scope.kind === 'private' &&
             'Use available BotMeld tools for requested settings, never edit server configuration directly. For monitoring use monitor_list then monitor_propose. A draft needs confirmation on a management device.',
-          member &&
-            'Your BotMeld profile, set by the user: ' +
-              JSON.stringify({
-                name: member.name,
-                title: member.title,
-                instructions: member.instructions,
-                delegationPreference: member.delegation,
-              }),
+          profile && 'Your BotMeld profile, set by the user: ' + profile,
           member && !member.quick ? (member.role === 'bot' ? botRules : workerRules) : undefined,
           !provider && member?.role === 'bot' ? (member.quick ? transferRules : lookupRules) : undefined,
           this.options.session?.instructions,
@@ -1480,6 +1484,9 @@ export class Runtime {
                 member?.scope.kind === 'private' &&
                 this.options.sharedCodex?.workspaceWrite === true,
               instructions,
+              profileUpdate: state.binding && profile && state.binding.profileHash !== profileHash
+                ? 'Current BotMeld member profile set by the user. Supersedes all earlier BotMeld profiles for this member. Null clears a field. Preferences do not grant permissions. Use these values from now on: ' + profile
+                : undefined,
               nativeId: state.binding?.nativeId,
               accountKey: state.binding?.accountKey,
             },
@@ -1490,6 +1497,7 @@ export class Runtime {
             accountKey: s.host.accountKey,
             model: s.host.model,
             toolNames: s.host.dynamicToolNames,
+            profileHash,
           };
         }
         const resumed = !!saved;
@@ -1509,6 +1517,8 @@ export class Runtime {
       const nativeTurnId = await s.host.send(
         () => {
           if (state.queue[0] !== work || this.closing) throw new Fault('input_superseded', 409);
+          if (profile && managedProfile(this.work.ledger.actor(state.id)) !== profile)
+            throw new Fault('input_superseded', 409);
           if (
             member &&
             (this.work.files.workspace(member.scope) !== cwd ||
@@ -1620,6 +1630,9 @@ export class Runtime {
       state.active?.phase === 'running' &&
       !state.active.silent &&
       s.finalizing !== state.active.turnId &&
+      // A message after a profile edit belongs to the next independent turn.
+      (!state.binding?.profileHash ||
+        state.binding.profileHash === digest(managedProfile(this.work.ledger.actor(state.id)) ?? '')) &&
       !state.active.questions.some((q) => q.request.kind === 'approval' || q.request.blocking)
     );
   }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { team } from './team.ts';
 import { fixture, until } from './util.ts';
@@ -223,4 +223,55 @@ test('external grants identify their blocking scope, stay below write limits and
   const locked = new Harness(app.work, {apps:false}, ()=>true, 'never');
   assert.equal(locked.read({memberId}).items[4]!.blockedBy,'server');
   assert.throws(()=>locked.save({version:locked.read({}).version,flags:{},review:'auto'}), /native_capability_denied/);
+});
+
+test('profile changes update one bound thread once, even with intervening changes during a turn', async t => {
+  const env: Record<string, string> = {};
+  const { root, app, cmd, l, chat, replies, store } = team(t, {launch:{...fixture,env},harness:{}});
+  const trace = env.PROFILE_TRACE = join(root,'updates');
+  cmd('member','bot',{name:'Alice',instructions:'Original'});
+  const state = () => l.state('member')!;
+  const ask = async (text:string) => {
+    const count = replies('member').length;
+    await chat('member',text);
+    await until(()=>replies('member').length>count && !state().active);
+  };
+  await ask('first');
+  const native = state().binding!.nativeId;
+  assert.equal(existsSync(trace),false);
+  await chat('member','hold','running');
+  await until(()=>state().active?.phase==='running');
+  cmd('member','profile',{name:'Intermediate'});
+  cmd('member','profile',{name:'Astra',title:'Research',instructions:'Decision rules',delegation:'Prioritize fast execution'});
+  await chat('member','followup','next');
+  assert.equal(state().active?.turnId,'running');
+  assert.equal(state().queue[0]?.id,'next');
+  await app.command({kind:'stop',sessionId:'member',turnId:'running',id:'end-running'});
+  if (state().paused) await app.command({kind:'resume',sessionId:'member',id:'continue'});
+  await until(()=>!state().active && !state().queue.length);
+  const updates = ()=>readFileSync(trace,'utf8').trim().split('\n').map(line=>JSON.parse(line.slice(line.indexOf('{'))));
+  assert.deepEqual(updates(),[{name:'Astra',title:'Research',instructions:'Decision rules',delegationPreference:'Prioritize fast execution'}]);
+  await ask('again');
+  assert.equal(updates().length,1);
+  cmd('member','profile',{instructions:null,title:null,delegation:null});
+  await ask('cleared');
+  assert.deepEqual(updates()[1],{name:'Astra',title:null,instructions:null,delegationPreference:null});
+  assert.equal(store.sessions()[0]!.binding!.nativeId,native);
+  assert.doesNotMatch(JSON.stringify(app.messages.page('member')), /Decision rules|Prioritize fast execution/);
+});
+
+test('a rejected profile update keeps the original message queued without an outdated turn',async t=>{
+  const {cmd,chat,l,replies}=team(t,{launch:{...fixture,env:{REJECT_PROFILE:'1'}}});
+  cmd('owner','bot',{name:'One'});
+  await chat('owner','first');
+  await until(()=>replies('owner').length===1&&!l.state('owner')?.active);
+  const old=l.state('owner')!.binding!.profileHash;
+  cmd('owner','profile',{name:'Two'});
+  await chat('owner','not sent','saved');
+  await until(()=>!!l.state('owner')?.recovery);
+  const state=l.state('owner')!;
+  assert.equal(state.queue[0]?.id,'saved');
+  assert.equal(state.review,undefined);
+  assert.equal(state.binding!.profileHash,old);
+  assert.equal(replies('owner').length,1);
 });

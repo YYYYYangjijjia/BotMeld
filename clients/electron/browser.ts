@@ -250,7 +250,7 @@ export class Browser {
     this.active = tab;
     this.place(rect);
     this.notify(tab, tab.problem);
-    if (!tab.url) this.emit({ ...this.state(), focusAddress: true });
+    // Focus a fresh address bar in the renderer after it commits the new tab.
   }
   private add(url?: URL, background = false) {
     if (this.tabs.length >= 12) return this.notify(this.active, 'limit');

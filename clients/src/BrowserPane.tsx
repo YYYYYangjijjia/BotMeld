@@ -120,7 +120,10 @@ export function BrowserPane({ close, controls }: { close: () => void; controls: 
     strip.current
       ?.querySelector('[aria-selected=true]')
       ?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    if (state && !state.url && state.tabs.length > 1) bar.current?.focus();
+    if (state && !state.url && state.tabs.length > 1) {
+      bar.current?.focus();
+      bar.current?.select();
+    }
   }, [state?.active]);
   const remove = (tab: number) => {
     if (state?.tabs.length === 1) close();
@@ -192,7 +195,7 @@ export function BrowserPane({ close, controls }: { close: () => void; controls: 
         className="web-bar"
         onSubmit={(e) => {
           e.preventDefault();
-          const target = address(edit ?? url);
+          const target = address(bar.current?.value ?? edit ?? url);
           if (!target) {
             mark(tr('请输入有效的网址。'));
             return;
@@ -237,6 +240,7 @@ export function BrowserPane({ close, controls }: { close: () => void; controls: 
             spellCheck={false}
             autoComplete="off"
             ref={bar}
+            disabled={!state}
             inputMode="url"
             dir="ltr"
             placeholder={tr('输入网址')}

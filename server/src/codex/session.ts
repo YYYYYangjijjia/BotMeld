@@ -22,6 +22,8 @@ export type SessionOptions = {
   model?: string;
   ephemeral?: boolean;
   instructions?: string;
+  /** Changed managed profile only. Never used for direct native sessions. */
+  profileUpdate?: string;
   reviewer?: 'user' | 'auto_review';
   approvalPolicy?: 'never' | 'on-request' | 'untrusted';
   sandbox?: 'read-only' | 'workspace-write';
@@ -374,6 +376,18 @@ export class CodexSession {
       if (record(thread.status) && thread.status.type === 'active') throw new Fault('thread_busy', 409);
       session.selectedModel = string(reply.model);
       if (session.bridge) await session.bridge.verify(session.wire);
+      if (options.nativeId && options.profileUpdate) {
+        // Resume parameters alone may leave an older developer message in
+        // model-visible history. Update it on this verified, idle thread.
+        if (session.shared) await session.shared.idle();
+        await session.wire.request('thread/inject_items', {
+          threadId: session.current,
+          items: [{
+            type: 'message', role: 'developer',
+            content: [{ type: 'input_text', text: options.profileUpdate }],
+          }],
+        });
+      }
       session.connected = true;
       return session;
     } catch (e) {

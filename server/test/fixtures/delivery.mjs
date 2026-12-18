@@ -21,6 +21,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     response({});
   } else if (method === 'account/read') {
     response({ account: mode === 'login' ? null : { type: 'chatgpt', email: 'test@example.invalid' } });
+  } else if (method === 'thread/inject_items') {
+    response({});
   } else if (method === 'thread/start' || method === 'thread/resume') {
     threadId = params.threadId ?? 'owned-' + randomBytes(6).toString('hex');
     log(method);

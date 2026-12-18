@@ -53,6 +53,22 @@ async function reopen() {
 }
 
 async function run() {
+  const verifyProfile = async (phase: string, original: string) => {
+    const name = 'Test' + randomBytes(4).toString('hex');
+    const title = 'Role' + randomBytes(4).toString('hex');
+    const code = 'Code' + randomBytes(4).toString('hex');
+    service.work.command({
+      sessionId: memberId, kind: 'profile', id: 'profile_' + phase, name, title,
+      instructions: 'Your personal test code is ' + code + '.',
+    });
+    await send('identity_' + phase,
+      'No tools. Give only your current BotMeld name, role title and personal test code as three strings.');
+    await until(idle, 'profile_' + phase);
+    const text = service.messages.page(memberId).messages.at(-1)?.text ?? '';
+    check(state().binding?.nativeId === original && [name, title, code].every(value => text.includes(value)),
+      'updated_profile_' + phase);
+    console.log('PASS  current profile on original thread', phase);
+  };
   const marker = randomBytes(6).toString('hex');
   const prompt = 'No tools. Reply with only the first hexadecimal identifier I asked you to remember.';
   await send('first', 'No tools. Remember this hexadecimal identifier and reply only with it: ' + marker);
@@ -69,6 +85,7 @@ async function run() {
   await until(idle, 'cold');
   const answer = () => service.messages.page(memberId).messages.at(-1)?.text.includes(marker);
   check(answer() && state().binding?.nativeId === id, 'cold_context');
+  await verifyProfile('independent', id);
   await delay(150);
   await service.sweep();
   check(!snapshot().loaded, 'second_release');
@@ -167,6 +184,8 @@ async function run() {
       'proof',
     );
     console.log('PASS  detached mid-turn, recovered by native ID without replay');
+    await verifyProfile('shared', id);
+    check(snapshot().shared, 'shared_identity');
   });
 }
 

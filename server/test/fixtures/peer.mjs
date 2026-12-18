@@ -2,7 +2,7 @@
 import { createInterface } from 'node:readline';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 const send = (frame) => process.stdout.write(JSON.stringify(frame) + '\n');
 const result = (id, value = {}) => send({ id, result: value });
 const reject = (id, code = -32601) => send({ id, error: { code, message: 'PRIVATE raw error' } });
@@ -280,6 +280,18 @@ for await (const line of input) {
           },
         });
       break;
+    case 'thread/inject_items': {
+      const update = p.items?.[0];
+      if (p.threadId !== threadId || update?.type !== 'message' || update.role !== 'developer' ||
+          update.content?.[0]?.type !== 'input_text' || process.env.REJECT_PROFILE) {
+        reject(id);
+        break;
+      }
+      if (process.env.PROFILE_TRACE)
+        appendFileSync(process.env.PROFILE_TRACE, update.content[0].text + '\n');
+      result(id);
+      break;
+    }
     case 'thread/unsubscribe':
       result(id);
       break;
