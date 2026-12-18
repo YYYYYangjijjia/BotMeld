@@ -1,3 +1,4 @@
+import { tr, translated } from './locale.ts';
 import { useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
@@ -16,8 +17,9 @@ import type { Post, Ref } from './api.ts';
 import { memberName, postRef, useAction, useUI } from './context.ts';
 import { Avatar, Empty, Field, Footer, Icon, Loading, Time } from './shared.tsx';
 import { Rich } from './Rich.tsx';
+import { useVoice } from './Voice.tsx';
 
-const states: Record<string, string> = {
+const states: Record<string, string> = translated({
   pending: '待投递',
   queued: '已排队',
   recorded: '已记录',
@@ -29,7 +31,7 @@ const states: Record<string, string> = {
   revoked: '访问已撤销',
   cancelled: '已取消',
   suppressed: '静默',
-};
+});
 function BoardPost({ post: p, quote }: { post: Post; quote: (r: Ref) => void }) {
   const { home, open, bot, data } = useUI();
   const author = home.members.find((m) => m.id === p.senderId);
@@ -46,20 +48,20 @@ function BoardPost({ post: p, quote }: { post: Post; quote: (r: Ref) => void }) 
         <strong className="clip">{memberName(home, p.senderId)}</strong>
         {decision && (
           <span className="caution">
-            <Star size={12} /> {active ? '全队决定' : '历史决定'}
+            <Star size={12} /> {active ? tr('全队决定') : tr('历史决定')}
           </span>
         )}
         <span className="fill" />
-        {p.version > 1 && !p.withdrawn && '已编辑'}
+        {p.version > 1 && !p.withdrawn && tr('已编辑')}
         <Time at={p.at} />
       </div>
       {p.withdrawn ? (
-        <small>消息已撤回</small>
+        <small>{tr("消息已撤回")}</small>
       ) : (
         <>
           {p.reply && (
             <div className="citation">
-              <span>{previous?.text ?? '引用的消息已变化'}</span>
+              <span>{previous?.text ?? tr('引用的消息已变化')}</span>
             </div>
           )}
           {p.mentions.length > 0 && (
@@ -69,18 +71,18 @@ function BoardPost({ post: p, quote }: { post: Post; quote: (r: Ref) => void }) 
           {p.report && bot && (
             <button className="chip" onClick={() => open({ kind: 'report', botId: bot.id, ...p.report! })}>
               <FileText size={14} />
-              关联报告 v{p.report.version}
+              {tr("关联报告 v")}{p.report.version}
             </button>
           )}
           <div className="row board-buttons">
             <button onClick={() => quote(postRef(p))}>
               <CornerUpLeft size={14} />
-              引用
+              {tr("引用")}
             </button>
             {bot && (
               <button onClick={() => open({ kind: 'delegate', bot, board: postRef(p) })}>
                 <Workflow size={14} />
-                据此派工
+                {tr("据此派工")}
               </button>
             )}
             <span className="fill" />
@@ -88,13 +90,13 @@ function BoardPost({ post: p, quote }: { post: Post; quote: (r: Ref) => void }) 
               <>
                 <Icon
                   size={14}
-                  label="修改公告"
+                  label={tr("修改公告")}
                   icon={Pencil}
                   onClick={() => open({ kind: 'revisePost', post: p })}
                 />
                 <Icon
                   size={14}
-                  label="撤回公告"
+                  label={tr("撤回公告")}
                   icon={Undo2}
                   onClick={() => open({ kind: 'revisePost', post: p, withdraw: true })}
                 />
@@ -105,7 +107,7 @@ function BoardPost({ post: p, quote }: { post: Post; quote: (r: Ref) => void }) 
       )}
       {!!p.receipts?.length && (
         <details className="receipts">
-          <summary>投递详情 · {p.receipts.length}</summary>
+          <summary>{tr("投递详情 ·")} {p.receipts.length}</summary>
           {p.receipts.map((r, n) => (
             <div key={n}>
               {memberName(home, r.memberId)} · {states[r.state] ?? r.state}
@@ -133,6 +135,7 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
   const quote = (r?: Ref) => client.draft(key, text, r);
   const area = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const voice=useVoice({input:field,draftKey:key,member:current,project,onlyFocused:true,disabled:busy||!b||panel!=='board'});
   const position = 'board:' + project!.id;
   const follow = useRef(!offsets.has(position));
   const last = b?.items.at(-1)?.seq;
@@ -164,20 +167,20 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
     if (decision)
       open({
         kind: 'confirm',
-        title: '发布全队决定',
-        description: '这条决定会通知相关成员，取代本项目的现行决定。\n\n' + text,
-        action: '确认发布',
+        title: tr('发布全队决定'),
+        description: tr('这条决定会通知相关成员，取代本项目的现行决定。\n\n') + text,
+        action: tr('确认发布'),
         onConfirm: send,
       });
-    else void run(send, '已发布到共享板');
+    else void run(send, tr('已发布到共享板'));
   }
   return (
     <>
       <div className="board-scope">
         <span className="clip">{project!.name}</span>
-        <button title={'管理 ' + current!.name + ' 的订阅'} onClick={() => open({ kind: 'subscribe' })}>
+        <button title={tr('管理 ') + current!.name + tr(' 的订阅')} onClick={() => open({ kind: 'subscribe' })}>
           <Bell size={14} />
-          {b.subscription && b.subscription.mode !== 'off' ? '已订阅' : '订阅'}
+          {b.subscription && b.subscription.mode !== 'off' ? tr('已订阅') : tr('订阅')}
         </button>
       </div>
       <div
@@ -201,16 +204,16 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
             }}
           />
         ))}
-        {!b.items.length && <Empty>在这里分享进展或文件结论。用 @ 唤醒需要回应的成员。</Empty>}
+        {!b.items.length && <Empty>{tr("在这里分享进展或文件结论。用 @ 唤醒需要回应的成员。")}</Empty>}
       </div>
       <div className="board-footer">
         <div className={'composer' + (decision ? ' mandate-mode' : '')}>
           {reply && (
             <div className="preface">
               <span className="clip">
-                {source ? memberName(home, source.senderId) + ' · ' + source.text : '引用已失效'}
+                {source ? memberName(home, source.senderId) + ' · ' + source.text : tr('引用已失效')}
               </span>
-              <Icon label="取消引用" icon={X} onClick={() => quote(undefined)} />
+              <Icon label={tr("取消引用")} icon={X} onClick={() => quote(undefined)} />
             </div>
           )}
           {!decision && (choose || mentions.length > 0) && (
@@ -236,16 +239,18 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
                     {m.name}
                   </button>
                 ))}
-              {choose && <Icon label="完成提及" icon={Check} onClick={() => pick(false)} />}
+              {choose && <Icon label={tr("完成提及")} icon={Check} onClick={() => pick(false)} />}
             </div>
           )}
+          {voice.strip}
           <textarea
             ref={field}
-            aria-label="共享板消息"
+            aria-label={tr("共享板消息")}
             maxLength={4000}
             rows={2}
-            placeholder={decision ? '写下新的全队决定…' : '发到共享板…'}
-            value={text}
+            placeholder={decision ? tr('写下新的全队决定…') : tr('发到共享板…')}
+            value={voice.text}
+            readOnly={voice.active}
             onChange={(e) => client.draft(key, e.target.value, reply)}
             onKeyDown={(e) => {
               if (
@@ -260,16 +265,17 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
             }}
           />
           <div className="row">
-            {!decision && <Icon label="提及团队成员" icon={AtSign} onClick={() => pick(!choose)} />}
+            {!decision && <Icon label={tr("提及团队成员")} icon={AtSign} onClick={() => pick(!choose)} />}
             <button className="compact-action" aria-pressed={decision} onClick={() => decide(!decision)}>
               <Star size={14} />
-              {decision ? '作为全队决定' : '全队决定'}
+              {decision ? tr('作为全队决定') : tr('全队决定')}
             </button>
             <span className="fill" />
+            {voice.button}
             <button
               className="send"
-              aria-label={decision ? '发布决定' : '发布消息'}
-              disabled={!online || busy || !text.trim() || (!!reply && !source)}
+              aria-label={decision ? tr('发布决定') : tr('发布消息')}
+              disabled={voice.active || !online || busy || !text.trim() || (!!reply && !source)}
               onClick={publish}
             >
               <ArrowUp size={18} />
@@ -305,28 +311,28 @@ export function Subscription() {
             author: author || undefined,
           });
           back();
-        }, '订阅已更新');
+        }, tr('订阅已更新'));
       }}
     >
       <div className="row">
         <Avatar member={current} />
         {current?.name} · {project?.name}
       </div>
-      <Field label="接收频率" hint="手动设置后，此成员不能自行覆盖该订阅。">
+      <Field label={tr("接收频率")} hint={tr("手动设置后，此成员不能自行覆盖该订阅。")}>
         <select value={mode} onChange={(e) => change(e.target.value)}>
-          <option value="always">持续订阅</option>
-          <option value="once">仅下一次</option>
-          <option value="off">关闭订阅</option>
+          <option value="always">{tr("持续订阅")}</option>
+          <option value="once">{tr("仅下一次")}</option>
+          <option value="off">{tr("关闭订阅")}</option>
         </select>
       </Field>
       {mode !== 'off' && (
         <>
           <div className="wrap">
             {[
-              ['message', '普通消息'],
-              ['decision', '全队决定'],
-              ['result', '成果'],
-              ['exception', '异常'],
+              ['message', tr('普通消息')],
+              ['decision', tr('全队决定')],
+              ['result', tr('成果')],
+              ['exception', tr('异常')],
             ].map(([v, t]) => (
               <label key={v} className="check">
                 <input
@@ -340,10 +346,10 @@ export function Subscription() {
               </label>
             ))}
           </div>
-          <Field label="来源">
+          <Field label={tr("来源")}>
             <select value={author} onChange={(e) => filter(e.target.value)}>
-              <option value="">所有人</option>
-              <option value="user">仅我</option>
+              <option value="">{tr("所有人")}</option>
+              <option value="user">{tr("仅我")}</option>
               {home.members
                 .filter((m) => m.scope.kind === 'project' && m.scope.id === project?.id)
                 .map((m) => (
@@ -355,7 +361,7 @@ export function Subscription() {
           </Field>
           <label className="check">
             <input type="checkbox" checked={wake} onChange={(e) => setWake(e.target.checked)} />
-            有匹配消息时唤醒 {current?.name}
+            {tr("有匹配消息时唤醒")} {current?.name}
           </label>
         </>
       )}

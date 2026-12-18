@@ -1,3 +1,4 @@
+import { tr, translated } from './locale.ts';
 import { useState } from 'react';
 import { BookOpen, ChevronDown, FolderOpen, MoonStar, Pencil, Plus, Trash2, Undo2 } from 'lucide-react';
 import type { Params, Results } from './api.ts';
@@ -10,7 +11,7 @@ type Dream = NonNullable<Results['memory']['dream']>;
 type Candidate = Dream['pending'][number];
 type Draft = { note?: Note; text: string; visibility: Note['visibility'] };
 
-const status = {
+const status = translated({
   idle: '尚未整理',
   running: '整理中…',
   empty: '没有新的建议',
@@ -19,18 +20,18 @@ const status = {
   interrupted: '整理已中断',
   quota: '额度不足，已跳过',
   failed: '整理未完成，请检查 Codex 登录和用量',
-};
+});
 
 function useLabels() {
   const { project, bot } = useUI();
   return {
-    human: '仅自己可见',
+    human: tr('仅自己可见'),
     scope: project
-      ? '项目成员可检索'
+      ? tr('项目成员可检索')
       : bot?.scope.kind === 'private'
-        ? '此助手和私有 Worker 可检索'
-        : '仅此成员可检索',
-    grant: '项目成员和获授权的全局助手可检索',
+        ? tr('此助手和私有 Worker 可检索')
+        : tr('仅此成员可检索'),
+    grant: tr('项目成员和获授权的全局助手可检索'),
   };
 }
 function Visibility({
@@ -46,7 +47,7 @@ function Visibility({
   const labels = useLabels();
   return (
     <select
-      aria-label="检索范围"
+      aria-label={tr('检索范围')}
       value={value}
       disabled={disabled}
       onChange={(e) => change(e.target.value as Note['visibility'])}
@@ -74,13 +75,14 @@ function Suggestion({
     <article className="memory-candidate">
       <details>
         <summary>
-          {project ? '共享板决策' : '你的消息'} · <Time at={entry.source.at} full /> · v{entry.source.version}
+          {project ? tr('共享板决策') : tr('你的消息')} · <Time at={entry.source.at} full /> · v
+          {entry.source.version}
         </summary>
         <p className="plain">{entry.source.text}</p>
       </details>
       <textarea
         value={text}
-        aria-label="整理建议"
+        aria-label={tr('整理建议')}
         rows={3}
         maxLength={6000}
         disabled={disabled}
@@ -93,7 +95,7 @@ function Suggestion({
           disabled={disabled}
           onClick={() => save({ action: 'dismiss', candidateId: entry.id })}
         >
-          忽略
+          {tr('忽略')}
         </button>
         <span className="fill" />
         <button
@@ -101,7 +103,7 @@ function Suggestion({
           disabled={disabled || !text.trim()}
           onClick={() => save({ action: 'accept', candidateId: entry.id, text: text.trim(), visibility })}
         >
-          采纳
+          {tr('采纳')}
         </button>
       </div>
     </article>
@@ -123,35 +125,35 @@ function DreamReview({
     <details className="dreams">
       <summary>
         <MoonStar size={16} />
-        <span>记忆整理</span>
+        <span>{tr('记忆整理')}</span>
         <small aria-live="polite">
-          {dream.pending.length ? dream.pending.length + ' 条待核对' : status[dream.status]}
+          {dream.pending.length ? tr('{0} 条待核对', dream.pending.length) : status[dream.status]}
         </small>
         <ChevronDown size={14} />
       </summary>
       <small>
-        {project ? '只检查共享板最新的人工决策。' : '只检查你直接发给此成员的近期短消息。'}
-        使用服务器的 Codex 额度。采纳后可撤销。
+        {project ? tr('只检查共享板最新的人工决策。') : tr('只检查你直接发给此成员的近期短消息。')}{' '}
+        {tr('使用服务器的 Codex 额度。采纳后可撤销。')}
       </small>
       <div className="wrap">
         <select
-          aria-label="自动整理"
+          aria-label={tr('自动整理')}
           value={dream.mode}
           disabled={disabled}
           onChange={(e) => save({ action: 'schedule', mode: e.target.value, revision: dream.revision })}
         >
-          <option value="off">仅手动</option>
-          <option value="review">每天空闲时整理</option>
-          {project && <option value="auto">每天整理并采纳短决策</option>}
+          <option value="off">{tr('仅手动')}</option>
+          <option value="review">{tr('每天空闲时整理')}</option>
+          {project && <option value="auto">{tr('每天整理并采纳短决策')}</option>}
         </select>
         <button className="link" disabled={disabled || running} onClick={() => save({ action: 'dream' })}>
-          {running ? '整理中…' : '立即整理'}
+          {running ? tr('整理中…') : tr('立即整理')}
         </button>
       </div>
       <small>
         {dream.mode === 'auto'
-          ? '仅自动采纳与原文相同的单行短决策，限项目内检索。其他建议仍需核对。'
-          : '建议可先修改，采纳前不会进入检索结果。'}
+          ? tr('仅自动采纳与原文相同的单行短决策，限项目内检索。其他建议仍需核对。')
+          : tr('建议可先修改，采纳前不会进入检索结果。')}
       </small>
       {!!dream.at && (
         <small className="block">
@@ -188,7 +190,8 @@ function SharedNotes() {
     )
       throw Error('stale_memory');
     const draft = state.drafts[sid];
-    const excerpt = '「' + project!.name + '」 · v' + n.version + '\n> ' + n.text.replaceAll('\n', '\n> ');
+    const excerpt =
+      tr('「{0}」', project!.name) + ' · v' + n.version + '\n> ' + n.text.replaceAll('\n', '\n> ');
     const text = [draft?.text, excerpt].filter(Boolean).join('\n\n');
     if (text.length + (draft?.paste?.length ?? 0) + 2 > 128000) throw Error('invalid_text');
     client.draft(sid, text, draft?.quote, draft?.paste);
@@ -203,17 +206,17 @@ function SharedNotes() {
     >
       <summary>
         <FolderOpen size={16} />
-        <span>引用项目记忆</span>
-        <small>按需查看</small>
+        <span>{tr('引用项目记忆')}</span>
+        <small>{tr('按需查看')}</small>
         <ChevronDown size={14} />
       </summary>
       <select
-        aria-label="选择授权项目"
+        aria-label={tr('选择授权项目')}
         value={projectId}
         onChange={(e) => select(e.target.value)}
         disabled={!online}
       >
-        <option value="">选择授权项目</option>
+        <option value="">{tr('选择授权项目')}</option>
         {projects.map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}
@@ -231,15 +234,15 @@ function SharedNotes() {
                   <button
                     className="link"
                     disabled={!online || busy}
-                    onClick={() => void run(() => add(n), '已引用到草稿')}
+                    onClick={() => void run(() => add(n), tr('已引用到草稿'))}
                   >
-                    引用到草稿
+                    {tr('引用到草稿')}
                   </button>
                 </div>
               </article>
             ))
           ) : (
-            <Empty>还没有分享给全局助手的记忆</Empty>
+            <Empty>{tr('还没有分享给全局助手的记忆')}</Empty>
           )
         ) : (
           <Loading {...shared} />
@@ -275,7 +278,7 @@ export function Memory() {
       <div className="section-title">
         <h3>
           <BookOpen size={16} />
-          {project ? '项目记忆' : '成员记忆'}
+          {project ? tr('项目记忆') : tr('成员记忆')}
         </h3>
         <button
           className="link"
@@ -283,13 +286,13 @@ export function Memory() {
           onClick={() => edit({ text: '', visibility: 'human' })}
         >
           <Plus size={14} />
-          添加笔记
+          {tr('添加笔记')}
         </button>
       </div>
       <small>
         {enabled
-          ? '默认仅自己可见。可为每条笔记设置检索范围。'
-          : '手动记录，跨设备同步。不会自动加入模型上下文。'}
+          ? tr('默认仅自己可见。可为每条笔记设置检索范围。')
+          : tr('手动记录，跨设备同步。不会自动加入模型上下文。')}
       </small>
       {draft && (
         <form
@@ -305,10 +308,10 @@ export function Memory() {
                 visibility: enabled ? draft.visibility : undefined,
               });
               edit(undefined);
-            }, '笔记已保存');
+            }, tr('笔记已保存'));
           }}
         >
-          <Field label={note ? '编辑笔记' : '新笔记'}>
+          <Field label={note ? tr('编辑笔记') : tr('新笔记')}>
             <textarea
               rows={4}
               value={draft.text}
@@ -319,7 +322,7 @@ export function Memory() {
             />
           </Field>
           {enabled && (
-            <Field label="检索范围">
+            <Field label={tr('检索范围')}>
               <Visibility
                 value={draft.visibility}
                 disabled={busy}
@@ -327,14 +330,14 @@ export function Memory() {
               />
             </Field>
           )}
-          {note?.source && note.version === 1 && <small>保存修改后无法一键撤销采纳。</small>}
-          {changed && <small className="caution">该笔记已变更，请复制草稿后重新打开。</small>}
+          {note?.source && note.version === 1 && <small>{tr('保存修改后无法一键撤销采纳。')}</small>}
+          {changed && <small className="caution">{tr('该笔记已变更，请复制草稿后重新打开。')}</small>}
           <div className="row">
             <button type="button" className="link" onClick={() => edit(undefined)}>
-              取消
+              {tr('取消')}
             </button>
             <button className="primary" disabled={locked || changed || !draft.text.trim()}>
-              保存笔记
+              {tr('保存笔记')}
             </button>
           </div>
         </form>
@@ -346,21 +349,22 @@ export function Memory() {
       {!notes ? (
         <Loading {...query} />
       ) : !notes.length && !draft && !dream?.pending.length ? (
-        <Empty>还没有笔记</Empty>
+        <Empty>{tr('还没有笔记')}</Empty>
       ) : (
         notes.map((n) => (
           <article key={n.id}>
             {enabled &&
               (n.source?.valid === false ? (
-                <small className="caution">来源已变更，已停止检索</small>
+                <small className="caution">{tr('来源已变更，已停止检索')}</small>
               ) : (
                 <small>{labels[n.visibility]}</small>
               ))}
             <p className="plain">{n.text}</p>
             {n.source && (
               <small>
-                {n.source.automatic ? '自动采纳' : '已采纳'} · {project ? '共享板决策' : '你的消息'} ·{' '}
-                <Time at={n.source.at} /> · v{n.source.version}
+                {n.source.automatic ? tr('自动采纳') : tr('已采纳')} ·{' '}
+                {project ? tr('共享板决策') : tr('你的消息')} · <Time at={n.source.at} /> · v
+                {n.source.version}
               </small>
             )}
             <div className="row">
@@ -369,32 +373,35 @@ export function Memory() {
               {n.source && n.version === 1 && (
                 <Icon
                   icon={Undo2}
-                  label="撤销采纳"
+                  label={tr('撤销采纳')}
                   size={14}
                   disabled={!!draft || locked}
                   onClick={() =>
-                    void run(() => save({ action: 'undo', memoryId: n.id, version: n.version }), '已撤销采纳')
+                    void run(
+                      () => save({ action: 'undo', memoryId: n.id, version: n.version }),
+                      tr('已撤销采纳'),
+                    )
                   }
                 />
               )}
               <Icon
                 icon={Pencil}
                 size={14}
-                label="编辑笔记"
+                label={tr('编辑笔记')}
                 disabled={!!draft || locked || n.source?.valid === false}
                 onClick={() => edit({ note: n, text: n.text, visibility: n.visibility ?? 'human' })}
               />
               <Icon
                 icon={Trash2}
                 size={14}
-                label="删除笔记"
+                label={tr('删除笔记')}
                 disabled={!!draft || locked}
                 onClick={() =>
                   open({
                     kind: 'confirm',
-                    title: '删除笔记？',
+                    title: tr('删除笔记？'),
                     description: n.text,
-                    action: '删除',
+                    action: tr('删除'),
                     danger: true,
                     onConfirm: () => save({ memoryId: n.id, version: n.version, remove: true }),
                   })

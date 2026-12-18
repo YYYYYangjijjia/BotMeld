@@ -1,7 +1,9 @@
+import { tr } from './locale.ts';
 import { memo, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ExternalLink, FileText } from 'lucide-react';
+import { ExternalLink, FileText, Globe } from 'lucide-react';
+import { address, isLocal } from './browser.ts';
 import { CopyButton } from './shared.tsx';
 import { useUI } from './context.ts';
 import { value } from './api.ts';
@@ -25,21 +27,28 @@ function ReportLink({ name, fallback }: { name: string; fallback: ReactNode }) {
   );
 }
 function External({ href, children }: { href?: string; children?: ReactNode }) {
-  const { api, notifyError } = useUI();
+  const { api, notifyError, show } = useUI();
   if (href?.endsWith('.md') && !href.includes(':'))
     return <ReportLink name={href.split('/').at(-1)!} fallback={children} />;
   if (!href || !/^https?:\/\//i.test(href)) return <span>{children}</span>;
+  const url = address(href);
+  const inside = api.platform.browser && url?.protocol === 'https:' && !isLocal(url);
   return (
     <a
       href={href}
       title={href}
       onClick={(e) => {
         e.preventDefault();
+        if (inside && !e.ctrlKey && !e.metaKey && !e.currentTarget.closest('dialog')) {
+          show('web');
+          void api.platform.browser!({ action: 'go', address: href }).then(value).catch(notifyError);
+          return;
+        }
         void api.platform.external(href).then(value).catch(notifyError);
       }}
     >
       {children}
-      <ExternalLink size={12} />
+      {inside ? <Globe size={12} /> : <ExternalLink size={12} />}
     </a>
   );
 }
@@ -53,7 +62,7 @@ const components: Components = {
     ),
   // Never request tracking pixels or dereference a Server path in a renderer.
   img: ({ src, alt }) => (
-    <External href={typeof src === 'string' ? src : undefined}>{alt || '图片链接'}</External>
+    <External href={typeof src === 'string' ? src : undefined}>{alt || tr('图片链接')}</External>
   ),
   table: ({ children }) => (
     <div className="table-scroll scroll">
@@ -66,7 +75,7 @@ const components: Components = {
     const text = first?.type === 'text' ? first.value : '';
     return (
       <div className="source">
-        {text && <CopyButton text={text} label="复制代码" />}
+        {text && <CopyButton text={text} label={tr("复制代码")} />}
         <pre>{children}</pre>
       </div>
     );

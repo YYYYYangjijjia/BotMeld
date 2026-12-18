@@ -1,7 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { Platform, Frame, UpdateStatus } from '../src/platform.ts';
+import type { PageState } from '../src/browser.ts';
 
 const platform: Platform = {
+  voice: frame=>ipcRenderer.invoke('bm:voice',frame),
+  setLocale: (language) => ipcRenderer.send('bm:locale', language),
   setCaptionColors: (background, symbols) => ipcRenderer.send('bm:caption', background, symbols),
   sshProfile: () => ipcRenderer.invoke('bm:ssh-profile'),
   update: (command) => ipcRenderer.invoke('bm:update', command),
@@ -30,5 +33,11 @@ const platform: Platform = {
   notify: (item, title, body) => ipcRenderer.invoke('bm:notify', item, title, body),
   testNotification: () => ipcRenderer.invoke('bm:testNotification'),
   external: (url) => ipcRenderer.invoke('bm:external', url),
+  browser: (command) => ipcRenderer.invoke('bm:browser', command),
+  onBrowser: (fn) => {
+    const listener = (_: unknown, page: PageState) => fn(page);
+    ipcRenderer.on('bm:browser-state', listener);
+    return () => ipcRenderer.removeListener('bm:browser-state', listener);
+  },
 };
 contextBridge.exposeInMainWorld('botmeld', platform);

@@ -1,6 +1,9 @@
 // Implement this interface once in Electron and later with a Capacitor plugin.
 // No URL/token-bearing requests or Node primitives in the React component tree.
+import type { PageCommand, PageState } from './browser.ts';
 export const routes = {
+  native: 'native',
+  speech: 'speech',
   workspace: 'workspace',
   presets: 'presets',
   savePresets: 'presets',
@@ -77,6 +80,7 @@ export function connectionLabel(connection: Connection) {
   return connection.sshHost ? 'SSH · ' + connection.sshHost : connection.origin;
 }
 export type Frame =
+  | { kind:'voice'; event:import('./speech.ts').VoiceOutput }
   | { kind: 'ready'; key: string }
   | { kind: 'batch'; key: string; entries: unknown[] }
   | { kind: 'closed'; key: string; error: string }
@@ -100,6 +104,7 @@ export type UpdateStatus = UpdatePreferences & {
 };
 export type UpdateCommand = 'status' | 'check' | 'download' | 'install' | UpdatePreferences;
 export interface Platform {
+  voice?(frame:import('./speech.ts').VoiceInput):Promise<Reply<null>>;
   sshProfile?(): Promise<Reply<string>>;
   update?(command: UpdateCommand): Promise<Reply<UpdateStatus>>;
   onUpdate?(listen: (state: UpdateStatus) => void): () => void;
@@ -116,8 +121,11 @@ export interface Platform {
   saveFile?(name: string, bytes: Uint8Array): Promise<Reply<boolean>>;
   notify(item: string, title: string, body: string): Promise<boolean>;
   testNotification?(): Promise<Reply<boolean>>;
+  setLocale?(language: 'zh-CN' | 'en'): void;
   setCaptionColors?(background: string, symbols: string): void;
   external(url: string): Promise<Reply<null>>;
+  browser?(command: PageCommand): Promise<Reply<PageState>>;
+  onBrowser?(listen: (page: PageState) => void): () => void;
   onBack?(handler: () => boolean): () => void;
 }
 declare global {

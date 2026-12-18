@@ -1,0 +1,33 @@
+.routine-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 15px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--soft);
+}
+.routine-card > .row > svg {
+  color: var(--accent);
+}
+.routine-card > .wrap {
+  margin-top: 5px;
+}
+.routine-card > p {
+  white-space: pre-wrap;
+}
+.routine-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.routine-days button {
+  border-radius: 9px;
+  min-height: 34px;
+  background: var(--soft);
+}
+.routine-days button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}

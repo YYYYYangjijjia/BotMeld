@@ -1,3 +1,4 @@
+import { tr,locale } from './locale.ts';
 import { useState, type ReactNode } from 'react';
 import {
   Archive,
@@ -21,6 +22,7 @@ import { pets, shape, workerTools } from './portraits.ts';
 import { Appearance } from './PetStudio.tsx';
 import { ModelPicker } from './Preferences.tsx';
 import { HarnessLink } from './Harness.tsx';
+import { VoiceLink } from './VoiceSettings.tsx';
 import { RepositoryAccess, type Preview } from './Repositories.tsx';
 import { presetLocation, type Choice, type Spec, type Role } from './presets.ts';
 import { person, starters } from './starterPresets.ts';
@@ -47,7 +49,7 @@ function Preset({
   const exists = items.some((item) => item.name === name);
   const stored = presetLocation(home.serverPresets, data.account?.persistent);
   const commit = async () => {
-    if (await save(name)) say('已保存到' + stored);
+    if (await save(name)) say(tr('已保存到') + stored);
   };
   const change = (drop: boolean) => {
     if (busy || !name || (!drop && !valid)) return;
@@ -55,14 +57,14 @@ function Preset({
       void run(commit);
       return;
     }
-    const action = drop ? '删除' : '更新';
+    const action = drop ? tr('删除') : tr('更新');
     open({
       kind: 'confirm',
-      title: action + label,
+      title: tr('{0}{1}',action,locale()==='en'?label.toLowerCase():label),
       action,
       allowOffline: !home.serverPresets,
       danger: drop,
-      description: '「' + name + '」只影响' + stored + '的预设，已经创建的成员不会改变。',
+      description: tr('「{0}」只影响{1}的预设，已经创建的成员不会改变。',name,stored),
       onConfirm: async () => {
         if (drop) {
           if (await remove(name)) edit('');
@@ -95,8 +97,8 @@ function Preset({
       )}
       <div className="row">
         <input
-          aria-label={label + '名称'}
-          placeholder={label + '名称'}
+          aria-label={tr('{0}名称',label)}
+          placeholder={tr('{0}名称',label)}
           maxLength={48}
           value={input}
           onChange={(e) => edit(e.target.value)}
@@ -113,12 +115,11 @@ function Preset({
           disabled={busy || !name || !valid}
           onClick={() => change(false)}
         >
-          {exists ? '更新' : '保存'}
-          {label}
+          {tr('{0}{1}',exists ? tr('更新') : tr('保存'),locale()==='en'?label.toLowerCase():label)}
         </button>
         {exists && (
           <button type="button" className="link danger" disabled={busy} onClick={() => change(true)}>
-            删除
+            {tr("删除")}
           </button>
         )}
       </div>
@@ -146,8 +147,8 @@ function Identity({
   }
   return (
     <>
-      <div className="wrap role-starters" role="group" aria-label="常用角色">
-        <small>常用角色</small>
+      <div className="wrap role-starters" role="group" aria-label={tr("常用角色")}>
+        <small>{tr("常用角色")}</small>
         {starters().roles.map((role) => (
           <button
             type="button"
@@ -163,7 +164,7 @@ function Identity({
         {previous && (
           <Icon
             icon={RotateCcw}
-            label="还原职责与指令"
+            label={tr("还原职责与指令")}
             size={14}
             onClick={() => {
               update({ ...spec, ...previous });
@@ -173,35 +174,35 @@ function Identity({
         )}
       </div>
       <div className="fields">
-        <Field label="名字">
+        <Field label={tr("名字")}>
           <input
             required
             maxLength={120}
             value={spec.name}
             onChange={(e) => update({ ...spec, name: e.target.value })}
-            placeholder="给成员起个名字"
+            placeholder={tr("给成员起个名字")}
           />
         </Field>
-        <Field label="职责">
+        <Field label={tr("职责")}>
           <input
             maxLength={60}
             value={spec.title}
             onChange={(e) => update({ ...spec, title: e.target.value })}
-            placeholder="可选，如文献评审"
+            placeholder={tr("可选，如文献评审")}
           />
         </Field>
       </div>
-      <Field label="工作指令">
+      <Field label={tr("工作指令")}>
         <textarea
           rows={3}
           maxLength={4000}
           value={spec.instructions}
           onChange={(e) => update({ ...spec, instructions: e.target.value })}
-          placeholder="可选。希望它遵循哪些原则，交付什么？"
+          placeholder={tr("可选。希望它遵循哪些原则，交付什么？")}
         />
       </Field>
       <Preset
-        label="角色预设"
+        label={tr("角色预设")}
         items={presets.roles}
         valid={!!(spec.title.trim() || spec.instructions.trim())}
         apply={(i) => applyRole(presets.roles[i])}
@@ -229,7 +230,7 @@ function metadata(s: Spec) {
 function projectStyle(icon: string, set: (s: string) => void, color: string, choose: (s: string) => void) {
   return (
     <details className="more-options">
-      <summary>项目图标与颜色</summary>
+      <summary>{tr("项目图标与颜色")}</summary>
       <div className="wrap">
         {Object.entries(projectIcons).map(([key, Glyph]) => (
           <button
@@ -340,7 +341,7 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
               go(r.sessionId, 'overview', true);
             }
           },
-          project ? '已保存项目设置' : repository ? '已接入项目，原有文件保持不变' : '项目团队已创建',
+          project ? tr('已保存项目设置') : repository ? tr('已接入项目，原有文件保持不变') : tr('项目团队已创建'),
         );
       }}
     >
@@ -349,18 +350,18 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
       ) : !project && data.account?.manage ? (
         <Row
           icon={FolderPlus}
-          titleText="接入已有项目"
-          detail="在服务器上选择工作目录"
+          titleText={tr("接入已有项目")}
+          detail={tr("在服务器上选择工作目录")}
           onClick={() => open({ kind: 'repositories' })}
         />
       ) : null}
-      <Field label="项目名称">
+      <Field label={tr("项目名称")}>
         <input
           required
           maxLength={120}
           value={name}
           onChange={(e) => rename(e.target.value)}
-          placeholder="例如，睡眠与记忆"
+          placeholder={tr("例如，睡眠与记忆")}
         />
       </Field>
       {project ? (
@@ -369,24 +370,24 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
             <Row
               lead={<Avatar member={manager} />}
               titleText={manager.name}
-              detail="项目协调者"
+              detail={tr("项目协调者")}
               onClick={() => {
                 close();
                 showBot(manager);
               }}
             />
           )}
-          <Row icon={UserPlus} titleText="添加项目 Bot" onClick={() => open({ kind: 'newBot', project })} />
+          <Row icon={UserPlus} titleText={tr("添加项目 Bot")} onClick={() => open({ kind: 'newBot', project })} />
           <Row
             icon={FolderPlus}
-            titleText="项目集成与 Git"
-            detail="工作目录、当前分支与项目指令"
+            titleText={tr("项目集成与 Git")}
+            detail={tr("工作目录、当前分支与项目指令")}
             onClick={() => open({ kind: 'repositories', project })}
           />
           {manager && (
             <Row
               icon={MessageSquare}
-              titleText="打开共享板"
+              titleText={tr("打开共享板")}
               onClick={() => {
                 close();
                 showProject(project, 'board');
@@ -396,7 +397,7 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
         </>
       ) : (
         <>
-          <Field label="团队模板">
+          <Field label={tr("团队模板")}>
             <select value={selected} onChange={(e) => loadTemplate(e.target.value)}>
               {options.map((o, i) => (
                 <option key={i} value={i}>
@@ -404,7 +405,7 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
                 </option>
               ))}
               {!!templates.length && (
-                <optgroup label="我的模板">
+                <optgroup label={tr("我的模板")}>
                   {templates.map((o) => (
                     <option key={o.name} value={'saved:' + o.name}>
                       {o.name}
@@ -418,8 +419,8 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
             <button type="button" aria-pressed={index === 0} onClick={() => pick(0)}>
               <Avatar pet={coordinator.pet} size={39} />
               <span className="clip">
-                {coordinator.name || '未命名'}
-                <small>协调者</small>
+                {coordinator.name || tr('未命名')}
+                <small>{tr("协调者")}</small>
               </span>
             </button>
             <div className="branch-row">
@@ -427,8 +428,8 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
                 <button type="button" key={n} aria-pressed={index === n + 1} onClick={() => pick(n + 1)}>
                   <Avatar pet={s.pet} size={31} />
                   <span className="clip">
-                    {s.name || '未命名'}
-                    <small>{s.title || '成员'}</small>
+                    {s.name || tr('未命名')}
+                    <small>{s.title || tr('成员')}</small>
                   </span>
                 </button>
               ))}
@@ -441,16 +442,16 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
                   }}
                 >
                   <Plus size={17} />
-                  添加成员
+                  {tr("添加成员")}
                 </button>
               )}
             </div>
           </div>
           <div className="section-title">
-            <b>{index ? '编辑成员' : '编辑协调者'}</b>
+            <b>{index ? tr('编辑成员') : tr('编辑协调者')}</b>
             {index > 0 && (
               <Icon
-                label="移除成员"
+                label={tr("移除成员")}
                 icon={X}
                 onClick={() => {
                   change(team.filter((_, i) => i !== index));
@@ -470,7 +471,7 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
             )}
           </Identity>
           <Preset
-            label="团队模板"
+            label={tr("团队模板")}
             items={templates}
             valid={team.every((m) => !!m.name.trim())}
             apply={(i) => loadTemplate('saved:' + templates[i].name)}
@@ -490,8 +491,9 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
       )}
       {projectStyle(icon, symbol, color, tint)}
       {project && <HarnessLink projectId={project.id}/>}
+      {project && <VoiceLink projectId={project.id}/>}
       <Footer
-        label={project ? '保存' : repository ? (writable ? '确认读写接入' : '确认只读接入') : '创建项目'}
+        label={project ? tr('保存') : repository ? (writable ? tr('确认读写接入') : tr('确认只读接入')) : tr('创建项目')}
         busy={busy}
         disabled={!name.trim() || team.some((m) => !m.name.trim())}
       />
@@ -512,10 +514,11 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
       ? (home.members.find((v) => v.id === page.bot.id) ?? page.bot)
       : home.members.find((v) => v.id === (m?.creatorId ?? m?.globalId ?? project?.coordinatorId));
   const session = home.sessions.find((s) => s.id === m?.sessionId);
+  const starter=page.kind==='newBot' && page.starter ? starters().roles[0] : undefined;
   const [spec, update] = useState<Spec>({
-    name: m?.name ?? '',
-    title: m?.title ?? '',
-    instructions: m?.instructions ?? '',
+    name: m?.name ?? (starter ? tr('日常助手') : ''),
+    title: m?.title ?? starter?.title ?? '',
+    instructions: m?.instructions ?? starter?.instructions ?? '',
     pet: shape(m?.pet ?? (worker && parent ? parent.pet : pets[0])),
   });
   const [inherit, link] = useState(m?.inherits ?? worker);
@@ -532,8 +535,8 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
   if (m?.direct)
     return (
       <div className="form">
-        <p>{m.name} · 独立引擎会话</p>
-        <small>保留原有会话，未绑定 BotMeld 成员设置。</small>
+        <p>{m.name} {tr("· 独立引擎会话")}</p>
+        <small>{tr("保留原有会话，未绑定 BotMeld 成员设置。")}</small>
       </div>
     );
   return (
@@ -556,25 +559,25 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
             if (m) back();
             else go(result.sessionId, undefined, true);
           },
-          m ? '成员设置已保存' : '已创建 ' + spec.name,
+          m ? tr('成员设置已保存') : tr('已创建 ') + spec.name,
         );
       }}
     >
       <div className="profile-hero">
         <Avatar pet={portrait} size={63} prop={prop} />
         <div>
-          <h2>{spec.name || (worker ? '新 Worker' : project ? '项目成员' : '全局助手')}</h2>
+          <h2>{spec.name || (worker ? tr('新 Worker') : project ? tr('项目成员') : locale()==='en'?'Global Bot':tr('全局助手'))}</h2>
           <small>
             {m
               ? caption(m)
               : parent
-                ? parent.name + (worker ? ' 的 Worker' : ' · ' + project?.name)
-                : '常驻助手'}
+                ? parent.name + (worker ? tr(' 的 Worker') : ' · ' + project?.name)
+                : tr('常驻助手')}
           </small>
         </div>
         {m && !same && (
           <button type="button" className="link" onClick={() => go(m.sessionId)}>
-            打开对话
+            {tr("打开对话")}
             <ArrowRight size={14} />
           </button>
         )}
@@ -582,7 +585,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
       {parent && (worker || m?.globalId) && (
         <label className="check">
           <input type="checkbox" checked={inherit} onChange={(e) => link(e.target.checked)} />
-          {inherit ? '跟随' : '恢复跟随'} {parent.name} 的头像
+          {tr(inherit ? '跟随 {0} 的头像' : '恢复跟随 {0} 的头像',parent.name)}
         </label>
       )}
       <Appearance
@@ -601,10 +604,10 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
           change={(v) => update({ ...spec, model: v.model, effort: v.effort })}
         />
       )}
-      {session?.loaded && <small>工作指令会在下次启动此会话的引擎进程时加载。</small>}
+      {session?.loaded && <small>{tr("工作指令会在下次启动此会话的引擎进程时加载。")}</small>}
       {worker && (
         <>
-          <Field label="随身工具">
+          <Field label={tr("随身工具")}>
             <select value={tool} onChange={(e) => pick(e.target.value as Prop)}>
               {Object.entries(workerTools).map(([k, label]) => (
                 <option key={k} value={k}>
@@ -617,7 +620,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
             <label className="check">
               <input type="checkbox" checked={pinned} onChange={(e) => pin(e.target.checked)} />
               <Pin size={14} />
-              置顶在侧栏
+              {tr("置顶在侧栏")}
             </label>
           )}
         </>
@@ -627,12 +630,12 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
           {!worker && !m.quick && (
             <button type="button" className="secondary" onClick={() => open({ kind: 'newWorker', bot: m })}>
               <UserPlus size={15} />
-              新建 Worker
+              {tr("新建 Worker")}
             </button>
           )}
           {global && !m.quick && (
             <button type="button" className="secondary" onClick={() => open({ kind: 'access', member: m })}>
-              跨项目协作
+              {tr("跨项目协作")}
             </button>
           )}
           {!worker && !m.quick && session && (
@@ -651,7 +654,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
                 }
               >
                 {session.paused ? <Play size={15} /> : <Pause size={15} />}
-                {session.paused ? '恢复' : '暂停'}
+                {session.paused ? tr('恢复') : tr('暂停')}
               </button>
               {session.active && (
                 <button
@@ -669,7 +672,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
                   }
                 >
                   <Square size={15} />
-                  停止本轮
+                  {tr("停止本轮")}
                 </button>
               )}
             </>
@@ -683,7 +686,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
                 showBot(m);
               }}
             >
-              工作面板
+              {tr("工作面板")}
             </button>
           )}
           {worker && (
@@ -700,12 +703,12 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
                     });
                     back();
                   },
-                  m.archived ? '已唤醒' : '已归档',
+                  m.archived ? tr('已唤醒') : tr('已归档'),
                 )
               }
             >
               {m.archived ? <RotateCcw size={15} /> : <Archive size={15} />}
-              {m.archived ? '唤醒' : '归档'}
+              {m.archived ? tr('唤醒') : tr('归档')}
             </button>
           )}
           {session?.loaded && (
@@ -716,18 +719,18 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
               onClick={() =>
                 void run(
                   () => api.post('command', { kind: 'release', sessionId: m.sessionId }),
-                  '已释放空闲进程',
+                  tr('已释放空闲进程'),
                 )
               }
             >
-              释放进程
+              {tr("释放进程")}
             </button>
           )}
         </div>
       )}
       {m && !m.direct && <HarnessLink memberId={m.id}/>}
       <Footer
-        label={m ? '保存' : worker ? '创建 Worker' : '创建助手'}
+        label={m ? tr('保存') : worker ? tr('创建 Worker') : tr('创建助手')}
         busy={busy}
         disabled={!spec.name.trim()}
       />
@@ -753,7 +756,7 @@ export function StartChat() {
               id: sessionId,
               sessionId,
               ...choice,
-              name: '独立对话',
+              name: locale()==='en'?'Independent chat':tr('独立对话'),
               pet: shape(pets[1]),
             });
             if (client.snapshot().account?.deviceId !== data.account?.deviceId) return;
@@ -763,10 +766,10 @@ export function StartChat() {
           });
         }}
       >
-        <Field label="独立对话" hint="首条消息发出后保留记录，不加入常驻助手的上下文。">
+        <Field label={tr("独立对话")} hint={tr("首条消息发出后保留记录，不加入常驻助手的上下文。")}>
           <textarea
-            aria-label="独立对话 · 快速对话"
-            placeholder="想聊什么？"
+            aria-label={tr("独立对话 · 快速对话")}
+            placeholder={tr("想聊什么？")}
             disabled={busy}
             rows={3}
             required
@@ -786,23 +789,23 @@ export function StartChat() {
             }}
           />
         </Field>
-        <small>引擎 · Codex</small>
+        <small>{tr("引擎 · Codex")}</small>
         {data.engine && <ModelPicker engine={data.engine} value={choice} change={choose} />}
         <button className="primary" type="submit" disabled={!message.trim() || !online || busy}>
-          发送并开始
+          {tr("发送并开始")}
           <ArrowRight size={15} />
         </button>
       </form>
       <Row
         icon={CirclePlus}
-        titleText="新建全局助手"
-        detail="保留独立身份，长期跟进工作"
+        titleText={tr("新建全局助手")}
+        detail={tr("保留独立身份，长期跟进工作")}
         onClick={() => open({ kind: 'newBot' })}
       />
       <Row
         icon={FolderPlus}
-        titleText="新建项目"
-        detail="选择团队，创建共享板"
+        titleText={tr("新建项目")}
+        detail={tr("选择团队，创建共享板")}
         onClick={() => open({ kind: 'newProject' })}
       />
     </div>

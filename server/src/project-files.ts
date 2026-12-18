@@ -1,19 +1,19 @@
-import { constants } from 'node:fs';
+import { constants, type Stats } from 'node:fs';
 import { open, opendir, lstat, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Fault } from './common.ts';
+import { digest, Fault } from './common.ts';
 import { displayable, identity, trusted } from './repositories/paths.ts';
 
 const maxBytes = 256 * 1024;
+const maxDownload = 32 * 1024 * 1024;
 const directory = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
-const allowed = (name: string) =>
-  !!name &&
-  !name.startsWith('.') &&
-  name !== 'node_modules' &&
-  !/[\\/\x00-\x1f]/u.test(name) &&
-  !/\.(pem|key|p12|pfx|kdbx)$/i.test(name);
-type Child = { name: string; folder: boolean; bytes: number; updatedAt: number };
-type Result = { items: Child[]; limited: boolean } | { text: string };
+type Child = { name: string; folder: boolean; bytes: number; updatedAt: number; revision?: string };
+export type ReadChunk = { offset: number; revision: string };
+type Result =
+  | { items: Child[]; limited: boolean }
+  | { text: string }
+  | (ReadChunk & { content: string; bytes: number });
+const revision = (s: Stats) => digest([identity(s), s.size, s.mtimeMs, s.ctimeMs, s.nlink]);
 
 // Linux Server only. Resolve each child relative to an open directory,
 // including the generated project path, so renaming an ancestor cannot
@@ -23,14 +23,19 @@ export async function projectFiles(
   projectId: string,
   path: string,
   externalId?: string,
+  chunk?: ReadChunk,
 ): Promise<Result> {
   const parts = path ? path.split('/') : [];
-  const visible = (name: string) => allowed(name) && (!externalId || displayable(name));
   if (
     path.length > 1300 ||
     parts.length > 18 ||
     (!externalId && parts[0] === 'reports') ||
-    parts.some((n) => !visible(n))
+    parts.some((n) => !displayable(n)) ||
+    (chunk &&
+      (!path ||
+        !Number.isSafeInteger(chunk.offset) ||
+        chunk.offset < 0 ||
+        !/^[a-f0-9]{64}$/.test(chunk.revision)))
   )
     throw new Fault('invalid_project_path', 400);
   const handles: FileHandle[] = [];
@@ -55,10 +60,23 @@ export async function projectFiles(
       if (externalId ? !trusted(info) : info.uid !== owner || info.mode & 0o022)
         throw new Fault('project_file_unavailable', 404);
       if (info.isDirectory()) {
+        if (last && chunk) throw new Fault('project_file_changed', 409);
         dir = child;
         continue;
       }
       if (!last || !info.isFile() || info.nlink !== 1) throw new Fault('project_file_unavailable', 404);
+      // Open and authorize each chunk independently. A rename or in-place edit
+      // must invalidate the reader, including one racing this individual read.
+      if (chunk) {
+        if (info.size > maxDownload) throw new Fault('project_file_too_large', 409);
+        if (revision(info) !== chunk.revision || chunk.offset >= Math.max(1, info.size))
+          throw new Fault('project_file_changed', 409);
+        const bytes = Buffer.alloc(Math.min(info.size - chunk.offset, maxBytes));
+        const { bytesRead } = await child.read(bytes, 0, bytes.length, chunk.offset);
+        if (bytesRead !== bytes.length || revision(await child.stat()) !== chunk.revision)
+          throw new Fault('project_file_changed', 409);
+        return { ...chunk, bytes: info.size, content: bytes.toString('base64') };
+      }
       if (info.size > maxBytes) throw new Fault('preview_unsupported', 409);
       const bytes = Buffer.alloc(info.size);
       const read = await child.read(bytes, 0, bytes.length, 0);
@@ -79,7 +97,7 @@ export async function projectFiles(
         break;
       }
       if (
-        !visible(row.name) ||
+        !displayable(row.name) ||
         (!externalId && !path && row.name === 'reports') ||
         (!row.isDirectory() && !row.isFile())
       )
@@ -95,6 +113,7 @@ export async function projectFiles(
         folder: info.isDirectory(),
         bytes: info.size,
         updatedAt: Math.floor(info.mtimeMs),
+        revision: info.isFile() ? revision(info) : undefined,
       });
     }
     items.sort((a, b) => Number(b.folder) - Number(a.folder) || a.name.localeCompare(b.name));

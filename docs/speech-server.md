@@ -2,6 +2,13 @@
 
 听写默认关闭。服务端使用火山引擎的[新版实时语音识别接口](https://docs.volcengine.com/docs/doubao-voice/real-time-speech-recognition?lang=zh)。启用前请核对自己的服务授权、收费和数据处理约定。配置成功仅表示凭据已保存。首次真正开始听写才联系服务商，可能产生费用。
 
+## Windows 上开始听写
+
+1. 在「设置 → 语音输入 → 豆包流式语音识别」配置并启用服务。配对设备共用凭据、精度、全局词和项目词。没有密钥时可以先用键盘聊天，首次设置不用提供任何付费凭据。
+2. 在「语音输入」允许此设备听写。默认在 BotMeld 前台按住 Ctrl+Shift+M 说话，松开结束。点快捷键可重新录入，例如 F8，退格可清除。也可改成按一次开始、再按一次结束。麦克风按钮可直接开关，右键进设置。
+3. 识别中的文字会在当前选区实时更新。可以暂停或继续。Esc 取消并恢复，Enter 结束后留在草稿。断线或定稿失败时保留已显示的文字供核对。
+4. 「定稿后自动发送」默认关闭。手动开启后，只有在空白私聊明确结束且收到完整定稿时生效。已有草稿、引用、附件、任务干预和共享板内容均留待确认。切换对话、失焦或失去连接不会自动发信。麦克风许可、按键和结束行为只作用于当前设备。
+
 ## 凭据和范围
 
 - 只有已配对的管理设备能保存设置。服务器管理员也可在受保护的运行环境提供 `BOTMELD_DOUBAO_API_KEY`。环境值优先，客户端不能替换或清除它。移除环境配置前请检查此前保存在本机的凭据。
@@ -24,7 +31,7 @@
 1. 客户端发送 JSON 控制帧 `{"kind":"start"}`，可附 `projectHotwords`、`hotwords` 或 `useHotwords:false`。当全局开关启用时，以项目词、全局词、本轮额外词的优先级去重。每词最多 32 个字符，取前 32 个词，忽略大小写、全半角和多余空白。添加项目名、成员名和经用户允许的文件主名由客户端控制，不能传路径。遵循[热词与上下文指南](https://docs.volcengine.com/docs/doubao-voice/hotwords-and-context?lang=zh)，只用 keywords，不发送对话上下文。
 2. 收到 `{"kind":"ready"}` 后按实时节奏上传 16 kHz、单声道、16 位小端有符号 PCM 二进制帧。推荐每帧 100 毫秒即 3200 字节。尾帧可短，单帧非空、偶数字节且不超过 6400 字节。服务端等上游 session.created 后才允许上传。
 3. 上游使用 seed-asr-realtime-2.0，自动分句阈值 800 毫秒。按 item_id 更新临时句子并去重定稿。发给客户端的 `{"kind":"partial","text":"…"}` 是本轮完整暂存文字，每次整体替换。原生定稿直接使用，无二次模型改写。
-4. 完成时发 `{"kind":"finish"}`，Server 发送 session.close，收齐尾句并等 session.closed 后返回 `{"kind":"final","text":"…"}`。取消发 `{"kind":"cancel"}`。服务中断、撤权、轮换密钥、关闭服务会停止上游会话。一般热词或精度调整从下次开始生效。
+4. 完成时发 `{"kind":"finish"}`，Server 发送 session.close，收齐尾句并等 session.closed 后返回 `{"kind":"final","text":"…"}`。取消发 `{"kind":"cancel"}`。暂停和继续使用 `pause`、`resume` 控制帧，暂停时客户端停采，服务端暂缓检查音频空闲时间，整轮时限仍然有效。服务中断、撤权、轮换密钥、关闭服务会停止上游会话。一般热词或精度调整从下次开始生效。
 5. 错误帧只带 kind 为 error 和稳定的 error 代码。speech_auth 表示凭据或授权异常，speech_busy 和 speech_rate_limited 表示并发或发送频率限制，speech_incomplete 和 speech_timeout 表示本次没有完整定稿。保留已显示的草稿供用户校对，不得把未确认的片段当作最终结果自动发送。
 
 每设备一路，全服务最多三路，每设备每分钟最多十次连接。开场控制帧限时五秒，上游建连限时十秒。连续十五秒无音频或结束后十五秒没有定稿时终止。每轮最多五分钟，另限制帧率、音频速率及积压量。音频不经过聊天重放和离线队列。
@@ -34,3 +41,5 @@
 参考 [T3 Code](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/server/src/speech/SpeechService.ts#L894-L928) 的词表合并与独立处理阶段。其本机模型加载器不适用本服务。参考 [Agentix](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/app/Swarm/Web/composer.js#L2854) 的完成与取消，以及 [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/src/lib/use-composer-dictation.ts) 的草稿会话隔离。三个固定版本均未确认有可直接复用的此版豆包适配器。
 
 在 server 目录运行 `node --test test/speech.test.ts`。测试以真实设备协议和回环 WebSocket 模拟上游，覆盖权限、撤权、私有文件、词表、流式更新、尾句、异常与并发。测试不调用付费服务，不能证明真实账号可用、收音质量、延迟或口语整理效果。
+
+在 clients 目录先执行 `npm run build`，再执行 `node --test test/voice.test.ts test/voice.e2e.ts`。桌面回归需要图形环境。使用 Chromium 虚拟麦克风和隔离的模拟上游验证快捷键、流式选区、暂停、取消、自动发送和失败保留草稿。

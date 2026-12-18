@@ -211,6 +211,10 @@ export class Inbox {
           close('goal:' + e.taskId);
         }
         return;
+      case 'board.routine':
+        if (e.status === 'invalid') open('routine:' + e.id, 'reminder', { reason: 'routine_invalid' });
+        else close('routine:' + e.id);
+        return;
       case 'board.reminder':
         if (e.mode === 'alert') {
           if (e.status === 'fired') open('reminder:' + e.id, 'reminder', { reminderId: String(e.id) });

@@ -931,6 +931,370 @@ test(
 );
 
 test(
+  'Global Bot desk schedules, tests and edits a recurring check across authorized projects',
+  { timeout: 40000 },
+  async (t) => {
+    const { p, sheet, button, contact, cmd, app, mark, size, shot, see } = await open(t);
+    cmd('home', 'project', { projectId: 'review', name: '审阅组' });
+    cmd('home', 'project', { projectId: 'hidden', name: '未授权组' });
+    for (const projectId of ['sample', 'review']) cmd('papers', 'access', { projectId, mode: 'view' });
+    await contact('论文助手').click();
+    await mark('论文助手');
+    await p.locator('.who').click();
+    await p.locator('.right').getByText('定时任务', { exact: true }).click();
+    await button('新建周期任务').click();
+    await sheet.getByLabel('内容').fill('整理近期成果');
+    await sheet.getByLabel('重复').selectOption('weekly');
+    await button('周五').click();
+    await sheet.getByLabel('执行时间').fill('08:37');
+    await sheet.getByLabel('执行时区').selectOption('Asia/Shanghai');
+    await sheet.getByRole('checkbox', { name: '课题组' }).check();
+    await sheet.getByRole('checkbox', { name: '审阅组' }).check();
+    assert.equal(await sheet.getByText('未授权组').count(), 0);
+    await shot('routine-new');
+    await button('保存周期任务').click();
+    const card = sheet.locator('.routine-card');
+    await card.getByText('整理近期成果').waitFor();
+    const plan = () => app.work.desk('papers').routines[0]!;
+    const next = plan().nextAt;
+    assert.ok(next);
+    assert.deepEqual(plan().weekdays, [1, 5]);
+    assert.deepEqual(plan().projectIds.sort(), ['review', 'sample']);
+    await card.getByText('试运行', { exact: true }).click();
+    await see('Scheduled check for this Bot.');
+    assert.equal(plan().nextAt, next);
+    await button('暂停计划').click();
+    await button('恢复计划').waitFor();
+    await card.getByText('编辑').click();
+    await sheet.getByLabel('内容').fill('先核实会议日期');
+    await button('保存周期任务').click();
+    await card.getByText('先核实会议日期').waitFor();
+    assert.equal(plan().status, 'paused');
+    await button('恢复计划').click();
+    await button('暂停计划').waitFor();
+    await size(390, 844);
+    await shot('routine-card');
+    assert.equal(await sheet.evaluate((n) => n.scrollWidth <= n.clientWidth + 1), true);
+    await button('取消周期任务').click();
+    await button('确认取消').click();
+    await card.waitFor({ state: 'hidden' });
+    assert.equal(app.work.desk('papers').routines.length, 0);
+  },
+);
+
+// Two vector pages. Include a real cross-reference table so the renderer
+// never has to guess or repair this test document.
+function samplePdf() {
+  const draw = (color: string) => {
+    const data = color + ' rg 10 10 180 160 re f';
+    return '<< /Length ' + data.length + ' >>\nstream\n' + data + '\nendstream';
+  };
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /MediaBox [0 0 200 180] /Resources << >> /Kids [3 0 R 4 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>',
+    draw('0.1 0.4 0.8'),
+    draw('0.9 0.2 0.1'),
+  ];
+  let result = '%PDF-1.6\n';
+  const offsets = objects.map((object, i) => {
+    const offset = result.length;
+    result += i + 1 + ' 0 obj\n' + object + '\nendobj\n';
+    return String(offset).padStart(10, '0') + ' 00000 n \n';
+  });
+  const xref = result.length;
+  return Buffer.from(
+    result +
+      'xref\n0 7\n0000000000 65535 f \n' +
+      offsets.join('') +
+      'trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n' +
+      xref +
+      '\n%%EOF\n',
+  );
+}
+
+test(
+  'project previews display PDF, quoted tables and safe HTML and can stage a verified file in the current draft',
+  { timeout: 32000 },
+  async (t) => {
+    const { p, app, root, instance, button, tab, shot, size } = await open(t);
+    const dir = app.work.files.workspace({ kind: 'project', id: 'sample' });
+    const pdf = samplePdf();
+    writeFileSync(join(dir, 'chart.pdf'), pdf, { mode: 0o600 });
+    writeFileSync(
+      join(dir, 'read.html'),
+      '<h1>静态报告</h1><script>window.bad = true</script><img src="https://invalid.test/x" onerror="window.bad = true"><a href="javascript:window.bad=true">结果</a>',
+      { mode: 0o600 },
+    );
+    const csv = '项目,状态,记录数,备注\n示例 A,完成,140,"保留, 已校对"\n示例 B,待核对,19,"待访谈"\n';
+    writeFileSync(join(dir, 'sample.csv'), csv, { mode: 0o600 });
+    const view = p.locator('.right .project-file');
+    const files = p.locator('.right');
+    const back = () => button('返回文件列表').click();
+    await p.locator('.project-route').click();
+    await tab('文件').click();
+    await files.getByText('chart.pdf', { exact: true }).click();
+    const canvas = view.locator('canvas:visible');
+    await canvas.waitFor();
+    const pixel = () =>
+      canvas.evaluate((c) =>
+        Array.from((c as HTMLCanvasElement).getContext('2d')!.getImageData(100, 100, 1, 1).data),
+      );
+    assert.ok((await pixel())[2] > 160);
+    await view.getByLabel('下一页').click();
+    await view.getByLabel('PDF 第 2 页').waitFor();
+    assert.ok((await pixel())[0] > 180);
+    await shot('project-pdf');
+    const saved = join(root, 'chart.pdf');
+    await instance.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    }, saved);
+    await view.getByText('保存副本').click();
+    await p.getByText('已保存副本').last().waitFor();
+    assert.deepEqual(readFileSync(saved), pdf);
+    await back();
+    await files.getByText('read.html', { exact: true }).click();
+    await view.getByRole('heading', { name: '静态报告' }).waitFor();
+    assert.equal(await view.locator('img, a, script').count(), 0);
+    assert.equal(await p.evaluate(() => 'bad' in window), false);
+    await back();
+    await files.getByText('sample.csv', { exact: true }).click();
+    await view.getByRole('cell', { name: '保留, 已校对' }).waitFor();
+    await shot('project-csv');
+    await view.getByText('查看原文').click();
+    await view.locator('pre').filter({ hasText: '示例 A,完成,140' }).waitFor();
+    await view.getByText('添加到消息').click();
+    await button('移除 sample.csv').waitFor();
+    assert.equal(await view.getByText('已添加到草稿').isDisabled(), true);
+    assert.equal(app.uploads.list('server').used, 0);
+    await back();
+    await files
+      .getByLabel('选择本地预览文件')
+      .setInputFiles({ name: 'draft.md', mimeType: 'text/markdown', buffer: Buffer.from('# 本地草稿') });
+    await view.getByRole('heading', { name: '本地草稿' }).waitFor();
+    assert.equal(app.uploads.list('server').used, 0);
+    await size(390, 830);
+    assert.ok(await view.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  },
+);
+
+test(
+  'private browser isolates guest pages, preserves forms across Bots and clears site data on close',
+  { timeout: 34000 },
+  async (t) => {
+    const { createServer } = await import('node:http');
+    const { setTimeout: pause } = await import('node:timers/promises');
+    let otherOriginRequests = 0,
+      pageTwoRequests = 0;
+    const other = createServer((_req, res) => {
+      otherOriginRequests++;
+      res.end('blocked');
+    });
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    t.after(() => {
+      other.closeAllConnections();
+      other.close();
+    });
+    const target = other.address();
+    assert.ok(target && typeof target !== 'string');
+    const endpoint = 'http://127.0.0.1:' + target.port;
+    const site = createServer((req, res) => {
+      if (req.url === '/two') pageTwoRequests++;
+      if (req.url === '/cross') {
+        res.writeHead(302, { location: endpoint });
+        res.end();
+        return;
+      }
+      if (req.url === '/redirect') {
+        res.writeHead(302, { location: 'botmeld://workspace/' });
+        res.end();
+        return;
+      }
+      if (req.url === '/download') {
+        res.writeHead(200, { 'Content-Disposition': 'attachment; filename="download.txt"' });
+        res.end('sample');
+        return;
+      }
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.end(
+        '<!doctype html><title>Reading list</title><style>body{background:#edfafc;color:#223651;font:15px sans-serif;margin:26px} input{padding:8px;border-radius:8px;border:1px solid #abc}a{display:inline-block;margin:16px 16px 0 0;color:#073b80}</style><h1>Reading list</h1><input placeholder="Title" id="field"><p><a href="/two" id="more">Next</a><a href="/download" id="file">Save</a></p>',
+      );
+    });
+    await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
+    t.after(() => {
+      site.closeAllConnections();
+      site.close();
+    });
+    const info = site.address();
+    assert.ok(info && typeof info !== 'string');
+    const url = 'http://127.0.0.1:' + info.port;
+    const { p, instance, shot, tab, button, contact, mark, close } = await open(t);
+    const bar = p.getByLabel('网页地址');
+    const navigate = async (target: string) => {
+      await bar.fill(target);
+      await bar.press('Enter');
+    };
+    const loaded = async (path: string) => {
+      await p.waitForFunction(
+        (addr) =>
+          document.querySelector<HTMLInputElement>('.web-location input')?.value === addr &&
+          document.querySelector('.web-surface')?.getAttribute('aria-busy') === 'false',
+        url + path,
+      );
+    };
+    const view = () =>
+      instance.evaluate(({ BrowserWindow, WebContentsView }) => {
+        const host = BrowserWindow.getAllWindows()[0];
+        const child = host.contentView.children.find(
+          (c): c is Electron.WebContentsView => c instanceof WebContentsView,
+        );
+        if (!child) return;
+        return {
+          visible: child.getVisible(),
+          bounds: child.getBounds(),
+          isolated: child.webContents.session !== host.webContents.session,
+          count: BrowserWindow.getAllWindows().length,
+        };
+      });
+    const expectView = async (expected: boolean | undefined) => {
+      for (let i = 0; i < 75; i++) {
+        if ((await view())?.visible === expected) return;
+        await pause(30);
+      }
+      assert.equal((await view())?.visible, expected);
+    };
+    const guest = (script: string) =>
+      instance.evaluate(({ BrowserWindow, WebContentsView }, js) => {
+        const child = BrowserWindow.getAllWindows()[0].contentView.children.find(
+          (c): c is Electron.WebContentsView => c instanceof WebContentsView,
+        );
+        return child!.webContents.executeJavaScript(js, true);
+      }, script);
+
+    await button('打开网页').click();
+    await shot('browser-start');
+    await navigate('file:///not-a-web-page');
+    await p.getByText('请输入有效的网址。').waitFor();
+    assert.equal(await view(), undefined);
+    for (const address of [
+      'javascript:alert(1)',
+      'botmeld://workspace/',
+      'file:///not-a-web-page',
+      'http://example.org/',
+    ]) {
+      assert.equal(
+        await p.evaluate(
+          async (address) => (await window.botmeld!.browser!({ action: 'go', address })).ok,
+          address,
+        ),
+        false,
+      );
+    }
+    await navigate(url + '/one');
+    await loaded('/one');
+    await expectView(true);
+    const first = await view();
+    assert.ok(first?.isolated);
+    assert.ok(first.bounds.y > 100 && first.bounds.width > 220);
+    assert.deepEqual(
+      await guest(
+        '[typeof window.botmeld,typeof require,typeof process,typeof window.ipcRenderer,typeof window.opener]',
+      ),
+      ['undefined', 'undefined', 'undefined', 'undefined', 'object'],
+    );
+    assert.equal(await guest('window.opener===null'), true);
+    assert.equal(await guest('Notification.requestPermission()'), 'denied');
+    assert.equal(await guest("fetch('" + endpoint + "',{mode:'no-cors'}).then(()=>true,()=>false)"), false);
+    assert.equal(otherOriginRequests, 0);
+    await guest("document.getElementById('more').click()");
+    await loaded('/two');
+    await button('网页后退').click();
+    await loaded('/one');
+    await button('网页前进').click();
+    await loaded('/two');
+    const seen = pageTwoRequests;
+    await button('刷新网页').click();
+    await until(() => pageTwoRequests > seen);
+    await loaded('/two');
+    await guest(
+      "localStorage.setItem('test','temporary');document.cookie='demo=1';document.getElementById('field').value='remember me'",
+    );
+    await instance.evaluate(({ BrowserWindow, WebContentsView }) => {
+      const child = BrowserWindow.getAllWindows()[0].contentView.children.find(
+        (c): c is Electron.WebContentsView => c instanceof WebContentsView,
+      );
+      child!.webContents.focus();
+      child!.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'L', modifiers: ['control'] });
+    });
+    await p.waitForFunction(() => document.activeElement === document.querySelector('.web-location input'));
+    await bar.press('Escape');
+    await tab('文件').click();
+    await expectView(false);
+    await p.getByLabel('选择本地预览文件').setInputFiles({
+      name: 'work.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from('# Saved draft'),
+    });
+    const draft = p.getByRole('heading', { name: 'Saved draft' });
+    await draft.waitFor();
+    await button('打开网页').click();
+    await expectView(true);
+    await loaded('/two');
+    await button('打开网页').click();
+    await expectView(false);
+    await draft.waitFor();
+    await button('打开网页').click();
+    await expectView(true);
+    await button('关闭右栏').click();
+    await expectView(false);
+    await button('切换工作栏').click();
+    await expectView(true);
+    await contact('论文助手').click();
+    await mark('论文助手');
+    await loaded('/two');
+    await expectView(true);
+    assert.equal(await guest("document.getElementById('field').value"), 'remember me');
+    await button('论文助手 的成员设置').click();
+    await expectView(false);
+    await close();
+    await expectView(true);
+    await button('展开右栏').click();
+    for (let i = 0; i < 50 && ((await view())?.bounds.width ?? 0) < 680; i++) await pause(30);
+    assert.ok(((await view())?.bounds.width ?? 0) > 680);
+    await button('还原右栏').click();
+    await guest("window.open('/popup');true");
+    await p.getByText('网站尝试打开新窗口，请在系统浏览器继续。').waitFor();
+    assert.equal((await view())?.count, 1);
+    await guest("document.getElementById('file').click()");
+    await p.getByText('下载已拦截。请在系统浏览器下载文件。').waitFor();
+    await navigate(url + '/cross');
+    await p.getByText(/已拦截此跳转|无法加载网页/).waitFor();
+    assert.equal(otherOriginRequests, 0);
+    await navigate(url + '/redirect');
+    await p.locator('.web-problem').waitFor();
+    assert.equal(p.url(), 'botmeld://workspace/');
+    assert.ok(!(await bar.inputValue()).includes('botmeld:'));
+    await button('关闭网页').click();
+    await expectView(undefined);
+    await button('打开网页').click();
+    await navigate(url + '/one');
+    await loaded('/one');
+    assert.deepEqual(await guest("[localStorage.getItem('test'),document.cookie]"), [null, '']);
+    await navigate(endpoint + '/explicit');
+    await p.waitForFunction(
+      (target) => document.querySelector<HTMLInputElement>('.web-location input')?.value === target,
+      endpoint + '/explicit',
+    );
+    await button('网页后退').click();
+    await loaded('/one');
+    await expectView(true);
+    await p.reload();
+    await expectView(undefined);
+  },
+);
+
+test(
   'scoped memory controls, Dreaming proposals, source validity and reversible adoption',
   { timeout: 40000 },
   async (t) => {

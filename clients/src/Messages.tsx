@@ -1,3 +1,4 @@
+import { tr, translated, locale } from './locale.ts';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Chips } from './Attachments.tsx';
 import { MonitorProposals } from './Monitors.tsx';
@@ -19,7 +20,7 @@ import { Avatar, CopyButton, Icon, Loading, Time, day } from './shared.tsx';
 import { Rich } from './Rich.tsx';
 import type { Outgoing } from './client.ts';
 
-const states: Record<NonNullable<Message['delivery']>, string> = {
+const states: Record<NonNullable<Message['delivery']>, string> = translated({
   received: '已接收',
   sending: '投递中',
   submitted: '已提交',
@@ -29,15 +30,15 @@ const states: Record<NonNullable<Message['delivery']>, string> = {
   uncertain: '送达待核对',
   superseded: '已更正',
   refused: '未送达',
-};
+});
 function receipt(m: Message) {
-  if (m.withdrawn) return '已撤回';
-  if (m.status === 'partial') return '已中止';
-  if (m.status === 'streaming') return '正在回复';
-  if (m.observedAt) return '引擎已响应';
+  if (m.withdrawn) return tr('已撤回');
+  if (m.status === 'partial') return tr('已中止');
+  if (m.status === 'streaming') return tr('正在回复');
+  if (m.observedAt) return tr('引擎已响应');
   return m.delivery ? states[m.delivery] : null;
 }
-const tools: Record<string, string> = {
+const tools: Record<string, string> = translated({
   quick_search: '检索独立对话',
   quick_read: '核对来源原文',
   quick_handoff: '转交给助手',
@@ -58,7 +59,7 @@ const tools: Record<string, string> = {
   board_post: '发布共享板消息',
   botmeld_ask: '向你提问',
   botmeld_consult: '征询委派方',
-};
+});
 function Tools({ items }: { items: Tool[] }) {
   const [expanded, set] = useState(false);
   const latest = items.at(-1)!;
@@ -70,9 +71,9 @@ function Tools({ items }: { items: Tool[] }) {
       <button className="tool-bar" aria-expanded={expanded} onClick={() => set(!expanded)}>
         <SquareTerminal size={15} />
         <span className="clip">
-          {active ? '正在执行' : `${items.length} 项操作`}
-          {commands ? ` · ${commands} 条命令` : ''}
-          {files ? ` · ${files} 个文件` : ''}
+          {active ? tr('正在执行') : tr("{0} 项操作", items.length)}
+          {commands ? tr(" · {0} 条命令", commands) : ''}
+          {files ? tr(" · {0} 个文件", files) : ''}
           {!files && !commands
             ? ' · ' + (Object.hasOwn(tools, latest.tool) ? tools[latest.tool] : latest.tool)
             : ''}
@@ -85,8 +86,8 @@ function Tools({ items }: { items: Tool[] }) {
           <div className="tool" key={t.itemId}>
             <div className="row caption">
               <strong>{t.tool}</strong>
-              {t.type === 'tool.started' ? '进行中' : (t.status ?? '已结束')}
-              {t.exitCode != null && <span>退出码 {t.exitCode}</span>}
+              {t.type === 'tool.started' ? tr('进行中') : (t.status ?? tr('已结束'))}
+              {t.exitCode != null && <span>{tr("退出码")} {t.exitCode}</span>}
               <span className="fill" />
               <Time at={t.at} />
             </div>
@@ -104,11 +105,11 @@ function Tools({ items }: { items: Tool[] }) {
             ))}
             {t.agents?.map((a, i) => (
               <p key={i}>
-                原生子代理 {i + 1} · {a.status}
+                {tr("原生子代理")} {i + 1} · {a.status}
               </p>
             ))}
             {t.output && <pre className="scroll">{t.output}</pre>}
-            {t.truncated && <small>仅展示部分输出</small>}
+            {t.truncated && <small>{tr("仅展示部分输出")}</small>}
           </div>
         ))}
     </div>
@@ -184,23 +185,23 @@ function Bubble({ m }: { m: Message }) {
               >
                 {valid ? (
                   <>
-                    <strong>{src ? memberName(ui.home, src.senderId) : '引用消息'}</strong>
-                    <span>{src?.text || '查看原文'}</span>
+                    <strong>{src ? memberName(ui.home, src.senderId) : tr('引用消息')}</strong>
+                    <span>{src?.text || tr('查看原文')}</span>
                   </>
                 ) : (
-                  '引用的消息已更正或撤回'
+                  tr('引用的消息已更正或撤回')
                 )}
               </button>
             );
           })}
         {m.withdrawn ? (
-          '你撤回了一条消息'
+          tr('你撤回了一条消息')
         ) : mine ? (
           <div className="plain">
             {tall && !full ? m.text.slice(0, 320) + '…' : m.text}
             {tall && (
               <button className="link" onClick={() => setFull(!full)}>
-                {full ? '收起' : '展开全文'}
+                {full ? tr('收起') : tr('展开全文')}
               </button>
             )}
           </div>
@@ -208,7 +209,7 @@ function Bubble({ m }: { m: Message }) {
           <Rich text={m.text} />
         )}
         {!m.withdrawn && <Chips files={m.attachments} />}
-        {m.status === 'streaming' && <span className="pulse" aria-label="正在输入" />}
+        {m.status === 'streaming' && <span className="pulse" aria-label={tr("正在输入")} />}
       </div>
       {mine && !m.withdrawn && <MonitorProposals message={m} />}
       {source && !m.withdrawn && (
@@ -219,49 +220,49 @@ function Bubble({ m }: { m: Message }) {
         >
           <CornerUpLeft size={13} />
           {!origin
-            ? '来源已删除'
+            ? tr('来源已删除')
             : !source.valid
-              ? '来源已更正或撤回'
-              : (source.kind === 'lookup' ? '查阅 · ' : '来源 · ') + origin.name}
+              ? tr('来源已更正或撤回')
+              : (source.kind === 'lookup' ? tr('查阅 · ') : tr('来源 · ')) + origin.name}
         </button>
       )}
       {forwarded && recipient && (
         <button className="chip provenance" onClick={() => jump(forwarded.sessionId, forwarded.messageId)}>
-          已转交 · {recipient.name}
+          {tr("已转交 ·")} {recipient.name}
           <ChevronRight size={13} />
         </button>
       )}
       <div className="message-meta">
         {(mine || !worker) && <Time at={m.at} />}
-        {m.version > 1 && !m.withdrawn && <span title={new Date(m.updatedAt).toLocaleString()}>已编辑</span>}
+        {m.version > 1 && !m.withdrawn && <span title={new Date(m.updatedAt).toLocaleString(locale())}>{tr("已编辑")}</span>}
         {!m.withdrawn && (
           <span
             className={latest ? 'accent' : ''}
-            title={m.deliveredAt ? '投递于 ' + new Date(m.deliveredAt).toLocaleString() : undefined}
+            title={m.deliveredAt ? tr('投递于 ') + new Date(m.deliveredAt).toLocaleString(locale()) : undefined}
           >
             {receipt(m)}
           </span>
         )}
-        {m.needsNotice && <span>已通知相关成员</span>}
+        {m.needsNotice && <span>{tr("已通知相关成员")}</span>}
         {canQuote && (
           <button className="reply" onClick={quote}>
             <CornerUpLeft size={13} />
-            引用
+            {tr("引用")}
           </button>
         )}
         {!m.withdrawn && (
           <div className="inline-actions">
-            <CopyButton text={m.text} label="复制消息" />
+            <CopyButton text={m.text} label={tr("复制消息")} />
             {canEdit && (
               <>
                 <Icon
-                  label="修改消息"
+                  label={tr("修改消息")}
                   size={13}
                   icon={Pencil}
                   onClick={() => open({ kind: 'revise', message: m })}
                 />
                 <Icon
-                  label="撤回消息"
+                  label={tr("撤回消息")}
                   size={14}
                   icon={Undo2}
                   onClick={() => open({ kind: 'revise', message: m, withdraw: true })}
@@ -285,10 +286,10 @@ function LocalMessage({ m }: { m: Outgoing }) {
       </div>
       <div className="message-meta">
         <Time at={m.at} />
-        <span>{m.error || (m.accepted ? '已接收' : online ? '发送中' : '等待连接')}</span>
-        {m.error && <Icon label="重试" size={14} icon={RefreshCw} onClick={() => client.retry(m.id)} />}
+        <span>{m.error || (m.accepted ? tr('已接收') : online ? tr('发送中') : tr('等待连接'))}</span>
+        {m.error && <Icon label={tr("重试")} size={14} icon={RefreshCw} onClick={() => client.retry(m.id)} />}
         {!m.accepted && (m.error || !online) && (
-          <Icon label="移出待发送列表" icon={X} size={14} onClick={() => client.discard(m.id)} />
+          <Icon label={tr("移出待发送列表")} icon={X} size={14} onClick={() => client.discard(m.id)} />
         )}
       </div>
     </article>
@@ -303,14 +304,14 @@ function Greeting() {
       <p>
         {m?.title ||
           (m?.role === 'worker'
-            ? '直接交代任务或补充要求。'
+            ? tr('直接交代任务或补充要求。')
             : m?.quick
-              ? '随时提问，开始这段对话。'
-              : '直接说说你的想法，我会跟进后续工作。')}
+              ? tr('随时提问，开始这段对话。')
+              : tr('直接说说你的想法，我会跟进后续工作。'))}
       </p>
       {!!m && !m.direct && !m.quick && (
         <button className="link" onClick={() => open({ kind: 'profile', member: m })}>
-          编辑{m.role === 'worker' ? ' Worker' : '助手'} <ChevronRight size={14} />
+          {tr("编辑")}{m.role === 'worker' ? ' Worker' : tr('助手')} <ChevronRight size={14} />
         </button>
       )}
     </div>
@@ -326,13 +327,13 @@ function Milestone({ event: e }: { event: Moment }) {
   const person = ui.members.find((m) => m.id === (requested ? t.executor?.id : t.ownerId));
   const label = requested
     ? t.executor
-      ? '已委派'
-      : '已发起'
+      ? tr('已委派')
+      : tr('已发起')
     : completed
-      ? '提交成果'
+      ? tr('提交成果')
       : e.kind === 'accepted'
-        ? '验收通过'
-        : '收到任务';
+        ? tr('验收通过')
+        : tr('收到任务');
   return (
     <div className="milestone">
       <button className="milestone-info" onClick={() => openTask(ui, t)}>
@@ -356,7 +357,7 @@ function Milestone({ event: e }: { event: Moment }) {
         >
           <FileText size={16} />
           <span>{t.report.summary}</span>
-          <span className="link">阅读报告</span>
+          <span className="link">{tr("阅读报告")}</span>
         </button>
       )}
       {!requested && !completed && e.kind === 'assigned' && t.progress && !t.report && <p>{t.progress}</p>}
@@ -475,7 +476,7 @@ export function Messages() {
       } else if (!data.moreBusy) {
         if (timeline.more) older();
         else {
-          ui.say('原消息已不可见');
+          ui.say(tr('原消息已不可见'));
           clearJump();
         }
       }
@@ -497,7 +498,7 @@ export function Messages() {
         ref={area}
         className="bubbles scroll"
         role="log"
-        aria-label="消息记录"
+        aria-label={tr("消息记录")}
         aria-live="off"
         onScroll={scroll}
       >
@@ -508,10 +509,10 @@ export function Messages() {
             <>
               {timeline.more && (
                 <button className="link earlier" disabled={data.moreBusy} onClick={older}>
-                  {data.moreBusy ? '正在加载…' : '查看更早的消息'}
+                  {data.moreBusy ? tr('正在加载…') : tr('查看更早的消息')}
                 </button>
               )}
-              {timeline.limited && <small>操作记录仅显示最近一部分</small>}
+              {timeline.limited && <small>{tr("操作记录仅显示最近一部分")}</small>}
               {!items.length && !pending.length && !active && <Greeting />}
               {items.map((b, i) => (
                 <div key={b.message?.id ?? 'step' + b.seq}>
@@ -534,19 +535,19 @@ export function Messages() {
             <div className="thinking" role="status">
               <Avatar member={current} size={25} mood={active.questions.length ? 'asking' : 'working'} />
               {active.phase === 'stopping'
-                ? '正在停止'
+                ? tr('正在停止')
                 : active.questions.length
-                  ? '等待处理'
+                  ? tr('等待处理')
                   : active.phase === 'starting'
-                    ? '正在启动'
-                    : '正在处理'}
+                    ? tr('正在启动')
+                    : tr('正在处理')}
               <span className="dots" />
             </div>
           )}
           {session?.queue.length ? (
             <div className="thinking">
               <FileText size={14} />
-              {session.queue.length} 条待投递{session.waiting ? ' · 正在等候引擎资源' : ''}
+              {session.queue.length} {tr("条待投递")}{session.waiting ? tr(' · 正在等候引擎资源') : ''}
             </div>
           ) : null}
         </div>
@@ -554,7 +555,7 @@ export function Messages() {
       {down && (
         <Icon
           className="down"
-          label="回到最新消息"
+          label={tr("回到最新消息")}
           icon={ArrowDown}
           onClick={() => {
             atEnd.current = true;

@@ -2,7 +2,8 @@ import { Fault, safeId, type Dict } from '../common.ts';
 import { refs } from '../commands.ts';
 import type { LocalTool } from '../codex/requests.ts';
 import type { State } from '../store.ts';
-import { actions, fields, localId, positive, tools, type Member } from './model.ts';
+import { actions, fields, localId, positive, tools, type Member, type Scope } from './model.ts';
+import { routineActions } from './routines.ts';
 import type { WorkService } from './service.ts';
 
 const str = (description: string) => ({ type: 'string', description });
@@ -60,8 +61,15 @@ export function workTools(work: WorkService, m: Member, state: State) {
     if (!turn || turn.phase !== 'running') throw new Fault('stale_turn', 409);
     return turn.turnId;
   }
+  const selected = (turnId: string) => work.board.routines.scope(m, turnId);
+  const includes = (projects: Set<string>, scope: Scope) =>
+    scope.kind === 'project' ? projects.has(scope.id) : !projects.size && scope.id === m.id;
+  function requireInteractive(turnId: string) {
+    if (selected(turnId)) throw new Fault('routine_read_only', 403);
+  }
   function run(kind: string, args: Dict) {
     const turnId = current();
+    requireInteractive(turnId);
     const inputs = m.role === 'bot' ? work.messages.deliveredInputs(m.sessionId, turnId) : [];
     const basis = refs(args.basedOn) ?? inputs;
     if (basis.some((r) => !inputs.some((i) => i.messageId === r.messageId && i.version === r.version)))
@@ -85,6 +93,7 @@ export function workTools(work: WorkService, m: Member, state: State) {
   }
   function board(kind: string, args: Dict) {
     const turnId = current();
+    requireInteractive(turnId);
     const { key: op, ...rest } = args;
     const id = localId('tool', m.id, turnId, 'board', kind, safeId(op));
     return work.board.command(
@@ -100,7 +109,10 @@ export function workTools(work: WorkService, m: Member, state: State) {
       [],
       (a) => {
         const caller = { member: m, turnId: current(), basedOn: [] };
-        return work.board.page(m.id, safeId(a.projectId ?? m.scope.id), Number(a.after ?? 0), caller);
+        const project = safeId(a.projectId ?? m.scope.id);
+        const projects = selected(caller.turnId);
+        if (projects && !projects.has(project)) throw new Fault('project_not_found', 404);
+        return work.board.page(m.id, project, Number(a.after ?? 0), caller);
       },
     ),
     localTool(
@@ -199,6 +211,37 @@ export function workTools(work: WorkService, m: Member, state: State) {
         (a) => run('submit', a),
       ),
     ];
+  if (m.scope.kind === 'private')
+    shared.push(
+      localTool(
+        'work_routine',
+        'Manage this Bot’s recurring checks only on direct human request. List first for IDs and revisions. Mutations require key. For create/edit supply full schedule, text and selected authorized projectIds. Use alert for inbox only, followup for a model check. Return immediately.',
+        {
+          action: { type: 'string', enum: ['list', ...routineActions] },
+          key,
+          routineId: str('Exact ID from list'),
+          revision: { type: 'integer', minimum: 1 },
+          text: str('What to check or remind'),
+          time: str('Local HH:mm'),
+          timeZone: str('IANA time zone, ask if unknown'),
+          weekdays: {
+            type: 'array',
+            items: { type: 'integer', minimum: 1, maximum: 7 },
+            description: 'Mon=1 to Sun=7. All seven for daily.',
+          },
+          projectIds: { type: 'array', items: projectId },
+          mode: { type: 'string', enum: ['alert', 'followup'] },
+          until: { type: 'integer', description: 'Optional exclusive end, Unix milliseconds' },
+          basedOn,
+        },
+        ['action'],
+        (a) => {
+          requireInteractive(current());
+          if (a.action === 'list') return work.board.routines.list(m);
+          return board('routine', a);
+        },
+      ),
+    );
   return [
     ...shared,
     localTool(
@@ -232,13 +275,19 @@ export function workTools(work: WorkService, m: Member, state: State) {
         const desk = work.desk(m.id);
         const offset = a.offset === undefined ? 0 : Number(a.offset);
         if (!Number.isSafeInteger(offset) || offset < 0) throw new Fault('invalid_offset', 400);
-        const rows = a.history ? desk.history : desk.current;
+        const projects = selected(turnId);
+        const all = a.history ? desk.history : desk.current;
+        const rows = projects ? all.filter((t) => includes(projects, t.scope)) : all;
         return {
-          directory: desk.directory,
-          workers: desk.members
-            .filter((w) => w.role === 'worker')
-            .slice(0, 24)
-            .map(({ id, name, busy, archived }) => ({ id, name, busy, archived })),
+          directory: projects
+            ? { bots: [], projects: desk.directory.projects.filter((p) => projects.has(p.id)) }
+            : desk.directory,
+          workers: projects
+            ? []
+            : desk.members
+                .filter((w) => w.role === 'worker')
+                .slice(0, 24)
+                .map(({ id, name, busy, archived }) => ({ id, name, busy, archived })),
           inputs: work.messages.deliveredInputs(m.sessionId, turnId, true),
           tasks: rows.slice(offset, offset + 20),
           more: rows.length > offset + 20,
@@ -251,8 +300,9 @@ export function workTools(work: WorkService, m: Member, state: State) {
       { taskId, reportVersion: version },
       ['taskId'],
       (a) => {
-        current();
+        const projects = selected(current());
         const id = safeId(a.taskId);
+        if (projects && !includes(projects, l.require(m, id).scope)) throw new Fault('task_not_found', 404);
         if (a.reportVersion === undefined) return work.detail(m.id, id);
         return work.read(m.id, id, positive(a.reportVersion));
       },
@@ -321,6 +371,7 @@ export function workTools(work: WorkService, m: Member, state: State) {
       },
       ['key', 'action'],
       (a) => {
+        requireInteractive(current());
         if (!a.taskId)
           return {
             clarificationRequired: true,

@@ -1,5 +1,7 @@
+import { tr, translated, locale } from './locale.ts';
 import {ProjectFiles} from './ProjectFiles.tsx';
 import { Memory } from './Memory.tsx';
+import { BrowserPane } from './BrowserPane.tsx';
 import { Relationships } from './Relationships.tsx';
 import { useState, useRef, useLayoutEffect, type ReactNode } from 'react';
 import {
@@ -9,6 +11,7 @@ import {
   ChevronRight,
   ChevronDown,
   FileText,
+  Globe,
   History,
   Maximize2,
   Minimize2,
@@ -30,14 +33,15 @@ import { BoardPanel } from './Board.tsx';
 import { ReportView } from './Work.tsx';
 import { AttachmentShelf } from './Attachments.tsx';
 
-const tabs: Record<Panel, string> = {
+const tabs: Record<Panel, string> = translated({
   overview: '总览',
   work: '工作',
   board: '共享板',
   members: '成员',
   files: '文件',
   memory: '记忆',
-};
+  web: '网页',
+});
 function Page({
   visible,
   children,
@@ -96,7 +100,7 @@ export function Job({ t }: { t: Task }) {
           {t.executor?.name ?? memberName(home, t.ownerId)} · <Time at={t.updatedAt} />
         </>
       }
-      tail={<span className={'job-status ' + t.status}>{t.stale ? '依据变更' : taskLabels[t.status]}</span>}
+      tail={<span className={'job-status ' + t.status}>{t.stale ? tr('依据变更') : taskLabels[t.status]}</span>}
       onClick={() => openTask(ui, t)}
     />
   );
@@ -126,12 +130,12 @@ function Pending() {
     <Group
       name={
         <>
-          待处理 <small>{relevant.length}</small>
+          {tr("待处理")} <small>{relevant.length}</small>
         </>
       }
       action={
         <button className="link" onClick={() => open({ kind: 'inbox' })}>
-          收件箱
+          {tr("收件箱")}
         </button>
       }
     >
@@ -146,10 +150,10 @@ function Roster() {
   if (!project) return null;
   return (
     <Group
-      name="项目成员"
+      name={tr("项目成员")}
       action={
         <button className="link" onClick={() => show('members')}>
-          全部 <ChevronRight size={13} />
+          {tr("全部")} <ChevronRight size={13} />
         </button>
       }
     >
@@ -159,15 +163,15 @@ function Roster() {
             key={m.id}
             onClick={() => go(m.sessionId)}
             aria-current={m.sessionId === data.selected}
-            title={'与 ' + m.name + ' 聊天'}
+            title={tr('与 ') + m.name + tr(' 聊天')}
           >
             <Avatar member={m} size={37} />
             <span className="clip">{m.name}</span>
-            <small className="clip">{project.coordinatorId === m.id ? '协调者' : caption(m)}</small>
+            <small className="clip">{project.coordinatorId === m.id ? tr('协调者') : caption(m)}</small>
             <Badge count={home.counts.sessions[m.sessionId]} />
           </button>
         ))}
-        <Icon label="添加成员" icon={Plus} onClick={() => open({ kind: 'newBot', project })} />
+        <Icon label={tr("添加成员")} icon={Plus} onClick={() => open({ kind: 'newBot', project })} />
       </div>
     </Group>
   );
@@ -180,7 +184,7 @@ function Overview({ read }: { read: (t: Task) => void }) {
   const active = tasks.toSorted((a, b) => b.updatedAt - a.updatedAt).slice(0, 4);
   const taskLink = (
     <button className="link" onClick={() => show('work')}>
-      任务看板 <ChevronRight size={13} />
+      {tr("任务看板")} <ChevronRight size={13} />
     </button>
   );
   return (
@@ -189,7 +193,7 @@ function Overview({ read }: { read: (t: Task) => void }) {
       <Pending />
       {current?.quick && (
         <Row
-          titleText="管理独立对话"
+          titleText={tr("管理独立对话")}
           icon={Settings2}
           onClick={() => open({ kind: 'quick', sessionId: current.sessionId })}
         />
@@ -198,7 +202,7 @@ function Overview({ read }: { read: (t: Task) => void }) {
         <Group
           name={
             <>
-              进行中 <small>{currentTasks.length}</small>
+              {tr("进行中")} <small>{currentTasks.length}</small>
             </>
           }
           action={taskLink}
@@ -209,8 +213,8 @@ function Overview({ read }: { read: (t: Task) => void }) {
           {!currentTasks.length && (
             <Row
               icon={Workflow}
-              titleText="派发工作"
-              detail={'交给 ' + bot.name + ' 跟进'}
+              titleText={tr("派发工作")}
+              detail={tr('交给 ') + bot.name + tr(' 跟进')}
               onClick={() => open({ kind: 'delegate', bot })}
             />
           )}
@@ -218,10 +222,10 @@ function Overview({ read }: { read: (t: Task) => void }) {
       )}
       {files.length > 0 && (
         <Group
-          name={project ? '项目成果' : '最近成果'}
+          name={project ? tr('项目成果') : tr('最近成果')}
           action={
             <button className="link" onClick={() => show('files')}>
-              全部 <ChevronRight size={13} />
+              {tr("全部")} <ChevronRight size={13} />
             </button>
           }
         >
@@ -231,7 +235,7 @@ function Overview({ read }: { read: (t: Task) => void }) {
         </Group>
       )}
       {active.length > 0 && (
-        <Group name="最近动态" action={<History size={15} />}>
+        <Group name={tr("最近动态")} action={<History size={15} />}>
           <div className="activity-list">
             {active.map((t) => (
               <button key={t.taskId} onClick={() => openTask(ui, t)}>
@@ -250,7 +254,7 @@ function Overview({ read }: { read: (t: Task) => void }) {
       {project && bot && (
         <Row
           lead={<Avatar member={bot} size={27} />}
-          titleText={'查看 ' + bot.name + ' 的工作'}
+          titleText={tr('查看 ') + bot.name + tr(' 的工作')}
           onClick={() => ui.showBot(bot)}
         />
       )}
@@ -264,7 +268,7 @@ function Seat({ m }: { m: Member }) {
   return (
     <div className={'seat' + (data.selected === m.sessionId ? ' active' : '')}>
       <button
-        title={'打开 ' + m.name + ' 的会话'}
+        title={tr('打开 ') + m.name + tr(' 的会话')}
         onClick={() => go(m.sessionId)}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -276,7 +280,7 @@ function Seat({ m }: { m: Member }) {
         <strong className="clip">{m.name}</strong>
         <small className="clip">
           {m.role === 'worker' && m.creatorId && !m.title
-            ? memberName(home, m.creatorId) + ' 的 Worker'
+            ? memberName(home, m.creatorId) + tr(' 的 Worker')
             : caption(m)}
         </small>
         <small
@@ -289,11 +293,11 @@ function Seat({ m }: { m: Member }) {
       </button>
       {m.role === 'bot' && (
         <button className="link seat-work" onClick={() => showBot(m)}>
-          查看工作
+          {tr("查看工作")}
         </button>
       )}
       <Icon
-        label={'编辑 ' + m.name}
+        label={tr('编辑 ') + m.name}
         icon={Settings2}
         size={13}
         onClick={() => open({ kind: 'profile', member: m })}
@@ -313,7 +317,7 @@ function People() {
   return (
     <>
       <div className="section-title">
-        <h3>{project ? '项目团队' : bot.name + ' 的工作组'}</h3>
+        <h3>{project ? tr('项目团队') : bot.name + tr(' 的工作组')}</h3>
         <div className="row">
           {project && (
             <button className="link" onClick={() => open({ kind: 'newBot', project })}>
@@ -330,14 +334,14 @@ function People() {
       <div className="segments">
         <button aria-pressed={mode === 'seats'} onClick={() => setMode('seats')}>
           <UsersRound size={14} />
-          工位
+          {tr("工位")}
         </button>
         <button aria-pressed={mode === 'org'} onClick={() => setMode('org')}>
-          组织结构
+          {tr("组织结构")}
         </button>
         <button aria-pressed={mode === 'live'} onClick={() => setMode('live')}>
           <Network size={14} />
-          协作
+          {tr("协作")}
         </button>
       </div>
       {mode === 'seats' && (
@@ -357,7 +361,7 @@ function People() {
           name={
             <button onClick={() => setPast(!showPast)}>
               <ChevronDown size={13} />
-              已归档 · {archived.length}
+              {tr("已归档 ·")} {archived.length}
             </button>
           }
         >
@@ -386,7 +390,9 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
             ? bot.scope.id === p.id
             : desk?.directory.projects.some((d) => d.id === p.id && d.mode !== 'none'),
         );
-  const count = home.reminders.filter((r) => r.sessionId === bot?.sessionId).length;
+  const count =
+    home.reminders.filter((r) => r.sessionId === bot?.sessionId).length +
+    (desk?.routines?.filter((r) => r.status === 'active' || r.status === 'paused').length ?? 0);
   const matches = (t: Task) =>
     scope === 'all' || (scope === 'private' && t.scope.kind === 'private') || scope === t.scope.id;
   const current = desk?.current.filter(matches) ?? [],
@@ -399,9 +405,9 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
         ))}
       <Pending />
       {desk?.directory.projects.some((p) => p.mode !== 'none') && (
-        <select aria-label="工作范围" value={scope} onChange={(e) => choose(e.target.value)}>
-          <option value="all">全部工作</option>
-          <option value="private">私下委派及助手协作</option>
+        <select aria-label={tr("工作范围")} value={scope} onChange={(e) => choose(e.target.value)}>
+          <option value="all">{tr("全部工作")}</option>
+          <option value="private">{tr("私下委派及助手协作")}</option>
           {desk.directory.projects
             .filter((p) => p.mode !== 'none')
             .map((p) => (
@@ -412,16 +418,16 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
         </select>
       )}
       <Group
-        name={(project ? '全队进行中 · ' : '进行中 · ') + current.length}
+        name={(project ? tr('全队进行中 · ') : tr('进行中 · ')) + current.length}
         action={
           bot && (
             <button
               className="link"
-              aria-label={'交给 ' + bot.name + ' 派工'}
+              aria-label={tr('交给 ') + bot.name + tr(' 派工')}
               onClick={() => open({ kind: 'delegate', bot })}
             >
               <Plus size={15} />
-              派工
+              {tr("派工")}
             </button>
           )
         }
@@ -429,15 +435,15 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
         {current.map((t) => (
           <Job key={t.taskId} t={t} />
         ))}
-        {!current.length && <Empty>暂时没有进行中的任务</Empty>}
+        {!current.length && <Empty>{tr("暂时没有进行中的任务")}</Empty>}
       </Group>
       {half && (
         <button className="item all-work" onClick={expand}>
-          全部工作与 Worker <ChevronUp size={16} />
+          {tr("全部工作与 Worker")} <ChevronUp size={16} />
         </button>
       )}
       {!half && !!history.length && (
-        <Group name={'历史任务 · ' + history.length}>
+        <Group name={tr('历史任务 · ') + history.length}>
           {history.map((t) => (
             <Job key={t.taskId} t={t} />
           ))}
@@ -446,10 +452,10 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
       {!project && bot && !half && (
         <>
           <Group
-            name={'Worker · ' + workers.length}
+            name={(locale()==='en'?tr('工作者'):'Worker')+' · ' + workers.length}
             action={
               <button className="link" onClick={() => open({ kind: 'newWorker', bot })}>
-                添加
+                {tr("添加")}
               </button>
             }
           >
@@ -464,7 +470,7 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
             ))}
           </Group>
           {bot.scope.kind === 'private' && (
-            <Group name="相关项目">
+            <Group name={tr("相关项目")}>
               {relatedProjects.map((p) => (
                 <Row
                   key={p.id}
@@ -475,14 +481,14 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
               ))}
               <Row
                 icon={SquareStack}
-                titleText="跨项目协作"
+                titleText={tr("跨项目协作")}
                 onClick={() => open({ kind: 'access', member: bot })}
               />
               <Row
                 icon={BellPlus}
-                titleText="定时任务"
-                detail={count + ' 项计划'}
-                onClick={() => open({ kind: 'remind' })}
+                titleText={tr("定时任务")}
+                detail={count + tr(' 项计划')}
+                onClick={() => open({ kind: 'routines', member: bot })}
               />
             </Group>
           )}
@@ -497,7 +503,7 @@ function Grip({ full, change, hide }: { full: boolean; change: (full: boolean) =
   return (
     <button
       className="grip"
-      aria-label={full ? '缩小工作面板' : '展开工作面板'}
+      aria-label={full ? tr('缩小工作面板') : tr('展开工作面板')}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -535,7 +541,7 @@ function Attachments() {
     <>
       <div className="row attachment-source">
         <Avatar member={actor} size={24} />
-        <select aria-label="查看成员的对话附件" value={actor.id} onChange={(e) => pick(e.target.value)}>
+        <select aria-label={tr("查看成员的对话附件")} value={actor.id} onChange={(e) => pick(e.target.value)}>
           {team.map((m) => (
             <option key={m.id} value={m.id}>
               {m.name}
@@ -568,14 +574,20 @@ export function Inspector({
   setFull: (value: boolean) => void;
   fallback: ReactNode;
 }) {
-  const { panel, show, project, bot, tasks, current, open } = useUI();
+  const { panel, show, project, bot, tasks, current, open, api } = useUI();
   const [file, select] = useState<{ taskId: string; version: number }>();
   const options: Panel[] = !bot
     ? ['overview', 'files']
     : project
       ? ['overview', 'board', 'members', 'work', 'files', 'memory']
       : ['work', 'members', 'files', 'memory'];
-  const tab = options.includes(panel) ? panel : options[0];
+  const available = !!api.platform.browser;
+  const web = available && panel === 'web';
+  const tab = web || options.includes(panel) ? panel : options[0];
+  const previous = useRef(options[0]);
+  useLayoutEffect(() => {
+    if (!web) previous.current = tab;
+  }, [tab, web]);
   const half = phone && !full && !!bot && !project;
   const reports = tasks.filter((t) => t.report);
   const read = (t: Task) => {
@@ -586,18 +598,22 @@ export function Inspector({
     <>
       {phone && bot && !project && <Grip full={full} change={setFull} hide={hide} />}
       <header className="panel-caption">
-        {phone && project && <Icon label="返回" icon={ArrowLeft} onClick={hide} />}
+        {phone && project && <Icon label={tr("返回")} icon={ArrowLeft} onClick={hide} />}
         {project ? <ProjectIcon p={project} /> : bot && <Avatar member={bot} size={28} />}
         <strong className="clip">
-          {project ? project.name : bot ? bot.name + ' 的工作' : current?.name}
+          {project ? project.name : bot ? bot.name + tr(' 的工作') : current?.name}
         </strong>
         <span className="fill" />
+        {available && (
+          <Icon label={tr('打开网页')} icon={Globe} aria-pressed={web}
+            onClick={() => web ? show(previous.current) : show('web')} />
+        )}
         {project ? (
-          <Icon label="项目设置" icon={Settings2} onClick={() => open({ kind: 'project', project })} />
+          <Icon label={tr("项目设置")} icon={Settings2} onClick={() => open({ kind: 'project', project })} />
         ) : (
           bot && (
             <Icon
-              label={bot.name + ' 的成员设置'}
+              label={bot.name + tr(' 的成员设置')}
               icon={Settings2}
               onClick={() => open({ kind: 'profile', member: bot })}
             />
@@ -605,16 +621,16 @@ export function Inspector({
         )}
         {!narrow && (
           <Icon
-            label={expanded ? '还原右栏' : '展开右栏'}
+            label={expanded ? tr('还原右栏') : tr('展开右栏')}
             size={15}
             icon={expanded ? Minimize2 : Maximize2}
             onClick={expand}
           />
         )}
-        <Icon label="关闭右栏" size={16} icon={X} onClick={hide} />
+        <Icon label={tr("关闭右栏")} size={16} icon={X} onClick={hide} />
       </header>
       <header className="panel-head" hidden={half}>
-        <div className="tabs scroll" role="group" aria-label="工作栏页面">
+        <div className="tabs scroll" role="group" aria-label={tr("工作栏页面")}>
           {options.map((p) => (
             <button
               key={p}
@@ -624,12 +640,13 @@ export function Inspector({
                 show(p);
               }}
             >
-              {!project && p === 'members' ? 'Worker' : tabs[p]}
+              {!project && p === 'members' ? (locale()==='en'?tr('工作者'):'Worker') : tabs[p]}
             </button>
           ))}
         </div>
       </header>
-      {fallback || (
+      {web && <BrowserPane close={() => show(previous.current)} />}
+      {(!web && fallback) || (
         <>
           <Page offsets={offsets} visible={tab === 'overview'}>
             <Overview read={read} />
@@ -654,23 +671,22 @@ export function Inspector({
               <>
                 <button className="link" onClick={() => select(undefined)}>
                   <ArrowLeft size={15} />
-                  全部成果
+                  {tr("全部成果")}
                 </button>
                 <ReportView key={file.taskId + file.version} {...file} botId={bot.id} />
               </>
-            ) : (
-              <>
-                {tab === 'files' && project && <ProjectFiles key={project.id} projectId={project.id}/>}
-                {tab === 'files' && <Attachments />}
+            ) : (tab === 'files' || (web && previous.current === 'files')) && (
+              <ProjectFiles key={project?.id} projectId={project?.id}>
+                <Attachments />
                 {bot && (
-                  <Group name="成果文件">
+                  <Group name={tr("成果文件")}>
                     {reports.map((t) => (
                       <FileRow key={t.taskId} t={t} read={() => read(t)} />
                     ))}
-                    {!reports.length && <Empty>Worker 提交的报告会出现在这里。</Empty>}
+                    {!reports.length && <Empty>{tr("Worker 提交的报告会出现在这里。")}</Empty>}
                   </Group>
                 )}
-              </>
+              </ProjectFiles>
             )}
           </Page>
           {project && (

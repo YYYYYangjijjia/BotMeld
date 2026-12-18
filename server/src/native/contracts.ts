@@ -1,0 +1,62 @@
+import type { NativeEngine, NativeFeatures, NativeMessage } from './provider.ts';
+
+export type NativeSource = { sessionId: string; messageId: string; version: number };
+export type NativeRun = {
+  id: string;
+  commandId: string;
+  // Opaque per-turn handle, never a process id.
+  turnId?: string;
+  control: number;
+  at: number;
+  endedAt?: number;
+  botId?: string;
+  source?: NativeSource;
+  phase: 'opening'|'submitted'|'running'|'paused'|'interrupting'|'completed'|'interrupted'|'failed'|'uncertain'|'rejected';
+  reason?: string;
+  received: boolean;
+  text?: string;
+  tools?: { id:string; name:string; state:string }[];
+  approval?: {id:string; description:string};
+};
+export type NativeRow = {
+  key: string;
+  engine: NativeEngine;
+  title: string;
+  model?: string;
+  updatedAt: number;
+  state: 'idle' | 'busy' | 'unknown';
+  version: string;
+  features: NativeFeatures;
+  reason?: string;
+  linked: boolean;
+  controller: 'none' | 'mine' | 'other';
+  // Native access is a distinct grant, never inferred from team membership.
+  writable: boolean;
+  allowedBots: string[];
+  following: boolean;
+  followers: string[];
+  run?: NativeRun;
+  managed?: { sessionId:string; name:string; command?:string };
+};
+export type NativePage = {
+  items: NativeRow[]; // single row on detail, status and mutation
+  issues?: {engine: NativeEngine; reason:string}[];
+  messages?: NativeMessage[];
+  more?: boolean;
+  receipts?: NativeRun[];
+  convertedSession?:string;
+};
+
+export type NativeCommand = {projectId:string} & (
+  | {kind:'list'}
+  | {kind:'read'|'status'; key:string; before?:string}
+  | ({key:string;version:string;commandId:string} & (
+    | {kind:'link'|'unlink'|'claim'|'release'|'review'}
+    | {kind:'follow'; enabled:boolean; botId?:string}
+    | {kind:'grant'; writable:boolean; allowedBots:string[]}
+    | {kind:'send'; text:string; botId?:string; source?:NativeSource; attachments?:string[]}
+    | {kind:'interrupt'|'pause'|'resume'; runId:string; turnId:string; control:number}
+    | {kind:'approval'; runId:string; turnId:string; control:number; id:string; approve:boolean}
+    | {kind:'convert'; name:string; confirm:true}
+  ))
+);

@@ -1,0 +1,75 @@
+// Personal engine sessions stay outside the managed Runtime. The service retains
+// opaque bindings and receipts only. Native histories never become Bot messages.
+export type NativeEngine = 'codex' | 'claude' | 'antigravity';
+export type NativeIdentity = {
+  engine: NativeEngine;
+  id: string;
+  cwd: string;
+  // Digests, never credentials, account names or raw configuration.
+  account: string;
+  profile: string;
+};
+export type NativeFeatures = {
+  read: boolean;
+  send: boolean;
+  observe: boolean;
+  interrupt: boolean;
+  // Taking over another client's live turn and pausing in place are separate
+  // capabilities. No inference from send, history or successful cancellation.
+  takeover: boolean;
+  pause: boolean;
+  convert: boolean;
+  images?: boolean;
+};
+export type NativeThread = NativeIdentity & {
+  title: string;
+  updatedAt: number; // ms
+  model?: string;
+  state: 'idle' | 'busy' | 'unknown';
+  version: string; // changes if the observed tail or runtime binding changes
+  features: NativeFeatures;
+  reason?: string;
+};
+export type NativeMessage = {
+  id: string;
+  turnId?: string;
+  role: 'user' | 'assistant' | 'tool';
+  text: string;
+  at?: number;
+  status?: string;
+};
+export type NativeHistory = {
+  thread: NativeThread;
+  messages: NativeMessage[];
+  more?: boolean;
+};
+export type NativeTurn = {
+  id: string;
+  interrupt?: () => Promise<void>;
+  pause?: () => Promise<void>;
+  resume?: () => Promise<void>;
+};
+export type NativeOutput =
+  | { kind: 'delta'; text: string }
+  | { kind: 'tool'; id: string; name: string; state: 'running' | 'completed' | 'failed' | 'unknown' };
+export type NativeExecution = {
+  thread: NativeThread;
+  text: string; // exact user input, including leading/trailing whitespace
+  images?: string[]; // verified local image paths selected by the user
+  // Revalidate device, grant, source and expected revision immediately
+  // before the one irreversible send. An exception means do not send.
+  commit: () => void;
+  started: (turn: NativeTurn) => void;
+  output: (event: NativeOutput) => void;
+  approval?: (id: string, description: string) => Promise<boolean>;
+};
+export type NativeResult = {
+  status: 'completed' | 'interrupted' | 'failed' | 'uncertain';
+  reason?: string;
+};
+export type NativeProvider = {
+  engine: NativeEngine;
+  scan(cwd: string): Promise<NativeThread[]>;
+  read(key: NativeIdentity, before?: string): Promise<NativeHistory>;
+  run?(input: NativeExecution): Promise<NativeResult>;
+};

@@ -167,6 +167,7 @@ export class WorkService {
       .prepare('INSERT OR REPLACE INTO project_grants VALUES(?,?,?)')
       .run(b.id, projectId, JSON.stringify(g));
     l.store.append(b.sessionId, { type: 'task.access', projectId, mode, epoch: g.epoch });
+    if (prior.epoch !== g.epoch) this.board.routines.reconcile(b.sessionId);
     return g;
   }
 
@@ -963,6 +964,7 @@ export class WorkService {
   }
   invalidated(session: string, message: string, version: number) {
     const l = this.ledger;
+    this.board.routines.reconcile(session, message);
     for (const row of l.db
       .prepare('SELECT task FROM task_sources WHERE session=? AND message=? AND version<?')
       .all(session, message, version)) {
@@ -1146,6 +1148,7 @@ export class WorkService {
       cursor: l.store.latest(),
       botId,
       directory: l.directory(b),
+      routines: this.board.routines.list(b),
       members: l.roster(b, viewing),
       pending: this.decisions.list(b.sessionId).items.length,
       current: tasks.filter((t) => !terminal(t)).map((t) => this.summary(b, t)),

@@ -1,3 +1,4 @@
+import { tr, translated } from './locale.ts';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { AtSign, MessageCircle, Minus, Plus, Scan, UserRound } from 'lucide-react';
 import type { Member } from './api.ts';
@@ -19,7 +20,7 @@ import './relationships.css';
 type Touch = Point & { vertex?: string };
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const midpoint = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-const kinds = { team: '项目团队', worker: '创建', delegate: '委托', execute: '执行', mention: '点名' };
+const kinds = translated({ team: '项目团队', worker: '创建', delegate: '委托', execute: '执行', mention: '点名' });
 const center = { x: 0, y: 0 };
 
 // Two repeating paths instead of a DOM element or a timer for every star.
@@ -236,8 +237,8 @@ export function Relationships({ stars, leader, group }: { stars: boolean; leader
     const trim = Math.min(6 + detail * (Math.max(0.6, scale) * 28 - 6), len * 0.4);
     return `M${a.x + trim * dx} ${a.y + trim * dy} Q${(a.x + b.x) / 2 - bend * dy} ${(a.y + b.y) / 2 + bend * dx} ${b.x - trim * dx} ${b.y - trim * dy}`;
   }
-  if (empty) return <Empty>有委派或共享板点名后，这里会显示协作关系。</Empty>;
-  const name = (id: string) => (id === human ? '我' : memberName(home, id));
+  if (empty) return <Empty>{tr("有委派或共享板点名后，这里会显示协作关系。")}</Empty>;
+  const name = (id: string) => (id === human ? tr('我') : memberName(home, id));
   const matching = tasks.filter((t) => !focused || participants(t).includes(focused));
   const mentions = posts.filter(
     (p) =>
@@ -252,7 +253,7 @@ export function Relationships({ stars, leader, group }: { stars: boolean; leader
           ref={canvas}
           className="space"
           role="group"
-          aria-label={stars ? '协作关系图' : '组织结构图'}
+          aria-label={stars ? tr('协作关系图') : tr('组织结构图')}
           onPointerDown={down}
           onPointerMove={drag}
           onLostPointerCapture={(e) => {
@@ -311,10 +312,10 @@ export function Relationships({ stars, leader, group }: { stars: boolean; leader
             const tag =
               m?.id === leader.id
                 ? m.globalId
-                  ? '全局助手'
+                  ? tr('全局助手')
                   : m.scope.kind === 'project'
-                    ? '项目协调'
-                    : '全局助手'
+                    ? tr('项目协调')
+                    : tr('全局助手')
                 : m
                   ? caption(m)
                   : '';
@@ -364,14 +365,14 @@ export function Relationships({ stars, leader, group }: { stars: boolean; leader
           })}
         </div>
         <div className="zoom-controls">
-          <Icon icon={Minus} label="缩小关系图" size={14} onClick={() => camera.step(0.8)} />
-          <button className="zoom-label" title="还原缩放" onClick={() => move(initialView)}>
+          <Icon icon={Minus} label={tr("缩小关系图")} size={14} onClick={() => camera.step(0.8)} />
+          <button className="zoom-label" title={tr("还原缩放")} onClick={() => move(initialView)}>
             {Math.round(view.scale * 100)}%
           </button>
-          <Icon icon={Plus} label="放大关系图" size={14} onClick={() => camera.step(1.25)} />
-          <Icon icon={Scan} label="重置关系图" size={15} onClick={reset} />
+          <Icon icon={Plus} label={tr("放大关系图")} size={14} onClick={() => camera.step(1.25)} />
+          <Icon icon={Scan} label={tr("重置关系图")} size={15} onClick={reset} />
         </div>
-        {stars && <span className="orbit-label">协作关系</span>}
+        {stars && <span className="orbit-label">{tr("协作关系")}</span>}
       </div>
       {active && (
         <div className="selected-peer row">
@@ -382,11 +383,11 @@ export function Relationships({ stars, leader, group }: { stars: boolean; leader
           </div>
           <Icon
             icon={MessageCircle}
-            label={'打开 ' + active.name + ' 的会话'}
+            label={tr('打开 ') + active.name + tr(' 的会话')}
             onClick={() => go(active.sessionId)}
           />
           <button className="link" onClick={() => open({ kind: 'profile', member: active })}>
-            设置
+            {tr("设置")}
           </button>
         </div>
       )}

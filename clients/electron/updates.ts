@@ -1,3 +1,4 @@
+import { tr } from '../src/locale.ts';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { releaseChannel, sha512, verifyRelease, type Source, type Release } from './release.ts';
@@ -84,7 +85,7 @@ export class Updates {
         Object.assign(this.state, preferences(JSON.parse(readFileSync(this.file, 'utf8'))));
       } catch {
         this.state.autoCheck = this.state.autoDownload = false;
-        this.state.problem = '更新偏好无法读取，已关闭自动检查和下载。';
+        this.state.problem = tr('更新偏好无法读取，已关闭自动检查和下载。');
       }
     }
   }
@@ -147,7 +148,7 @@ export class Updates {
   }
   installError() {
     if (this.state.phase === 'installing')
-      this.set({ phase: 'error', problem: '无法校验或启动安装包，请重新检查更新。' });
+      this.set({ phase: 'error', problem: tr('无法校验或启动安装包，请重新检查更新。') });
   }
   private async check() {
     this.release = this.downloaded = undefined;
@@ -167,10 +168,10 @@ export class Updates {
         phase: 'error',
         problem:
           code === 'incompatible_update'
-            ? '新版本需要不同的 Server 协议，请先查看发布说明。'
+            ? tr('新版本需要不同的 Server 协议，请先查看发布说明。')
             : ['untrusted_update', 'invalid_version'].includes(code)
-              ? '无法验证更新来源或版本，已拒绝下载。'
-              : '检查更新失败，请确认网络和发布源后重试。',
+              ? tr('无法验证更新来源或版本，已拒绝下载。')
+              : tr('检查更新失败，请确认网络和发布源后重试。'),
       });
     }
     return this.state;
@@ -186,7 +187,7 @@ export class Updates {
       this.downloaded = path;
       this.set({ phase: 'ready', percent: 100 });
     } catch {
-      this.set({ phase: 'error', problem: '下载或校验失败，请检查网络和可用空间后重试。' });
+      this.set({ phase: 'error', problem: tr('下载或校验失败，请检查网络和可用空间后重试。') });
     }
   }
 }

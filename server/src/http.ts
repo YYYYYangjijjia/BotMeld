@@ -11,8 +11,8 @@ const maxBody = 512 * 1024;
 const queries = new Map<string, string[]>([
   ['/v1/harness', ['memberId', 'projectId']],
   ['/v1/skills', ['memberId', 'projectId']],
-  ['/v1/memory', ['botId', 'projectId', 'details','sharedProject']],
-  ['/v1/project-files', ['projectId', 'path']],
+  ['/v1/memory', ['botId', 'projectId', 'details', 'sharedProject']],
+  ['/v1/project-files', ['projectId', 'path', 'offset', 'revision']],
   ['/v1/events', ['after', 'limit', 'watch']],
   ['/v1/messages', ['after', 'limit', 'sessionId']],
   ['/v1/timeline', ['before', 'limit', 'sessionId']],
@@ -165,7 +165,10 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
         return json(response, 200, app.work.read(bot(), task(), number(searchParams.get('version'), 0)));
       if (pathname === '/v1/project-files') {
         const project = app.work.ledger.project(safeId(searchParams.get('projectId')));
-        const page = await app.work.files.browse(project.id, searchParams.get('path') ?? '');
+        const chunk = searchParams.has('offset') || searchParams.has('revision')
+          ? { offset: number(searchParams.get('offset'), -1), revision: searchParams.get('revision') ?? '' }
+          : undefined;
+        const page = await app.work.files.browse(project.id, searchParams.get('path') ?? '', chunk);
         authenticate(request);
         return json(response, 200, page);
       }
@@ -227,9 +230,9 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
         return json(response, 200, result);
       }
       const result = await app.store.fromDevice(peer.id, () => {
-        if (pathname === '/v1/speech') return speech.command(peer, data);
         if (pathname === '/v1/presets') return app.presets.save(data,peer.id);
         if (pathname === '/v1/harness' && app.harness) return app.harness.save(data);
+        if (pathname === '/v1/speech') return speech.command(peer, data);
         if (pathname === '/v1/handoff') return app.independent.handoff(data, peer.id);
         if (pathname === '/v1/monitors') return app.monitors.command(peer, data);
         if (pathname === '/v1/memory') return app.notes.save(data);

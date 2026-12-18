@@ -1,0 +1,159 @@
+import { operationId, value, type Api } from './api.ts';
+import { keywords, type VoiceInput } from './speech.ts';
+import { code } from './errors.ts';
+
+export type Phase = 'starting' | 'recording' | 'paused' | 'finishing';
+type RecordingOptions = {
+  projectId?: string;
+  names: string[];
+  files: string[];
+  change: (phase: Phase, peak: number, text: string) => void;
+  done: (text: string, reason?: string) => void;
+};
+
+// One microphone at a time, even when the board and private chat are both visible.
+let owner: string | undefined;
+export function recordVoice(api: Api, options: RecordingOptions) {
+  if (owner || !api.platform.voice) throw Error('speech_busy');
+  const id = operationId();
+  owner = id;
+  let phase: Phase = 'starting',
+    transcript = '',
+    peak = 0;
+  let input: MediaStream | undefined, context: AudioContext | undefined, node: AudioWorkletNode | undefined;
+  let timer: ReturnType<typeof setTimeout>;
+  const alive = () => owner === id;
+  const draw = () => options.change(phase, peak, transcript);
+  const release = () => {
+    if (node) {
+      node.port.onmessage = null;
+      node.disconnect();
+      node = undefined;
+    }
+    if (input)
+      for (const track of input.getTracks()) {
+        track.onended = null;
+        track.stop();
+      }
+    if (context) void context.close().catch(() => {});
+    context = undefined;
+    input = undefined;
+  };
+  const done = (reason?: string) => {
+    if (!alive()) return;
+    owner = undefined;
+    clearTimeout(timer);
+    off();
+    release();
+    if (reason) void api.platform.voice!({ action: 'cancel', id }).catch(() => {});
+    options.done(transcript, reason);
+  };
+  const send = async (frame: VoiceInput) => {
+    if (!alive()) return;
+    try {
+      value(await api.platform.voice!(frame));
+    } catch (e) {
+      done(code(e));
+    }
+  };
+  const off = api.platform.subscribe((frame) => {
+    if (!alive() || frame.kind !== 'voice' || frame.event.id !== id) return;
+    const event = frame.event;
+    if (event.kind === 'error') return done(event.error);
+    if (event.kind === 'ready') return;
+    if (event.kind === 'partial') {
+      transcript = event.text;
+      draw();
+      return;
+    }
+    if (event.kind === 'final') {
+      if (!event.text.trim()) return done('speech_no_text');
+      transcript = event.text;
+      done();
+    }
+  });
+  const finish = () => {
+    if (!alive() || phase === 'finishing') return;
+    if (!node) return done('speech_no_audio');
+    phase = 'finishing';
+    peak = 0;
+    draw();
+    clearTimeout(timer);
+    timer = setTimeout(() => done('speech_incomplete'), 32000);
+    node.port.postMessage('finish');
+    for (const track of input?.getTracks() ?? []) track.enabled = false;
+  };
+  const pause = () => {
+    if (!alive() || !node || phase === 'finishing') return;
+    const paused = phase !== 'paused';
+    phase = paused ? 'paused' : 'recording';
+    for (const track of input?.getTracks() ?? []) track.enabled = !paused;
+    node.port.postMessage(paused ? 'pause' : 'resume');
+    void send({ action: paused ? 'pause' : 'resume', id });
+    peak = 0;
+    draw();
+  };
+  async function start() {
+    const status = await api.call('speech', { kind: 'status', projectId: options.projectId });
+    if (!alive()) return;
+    if (!status.configured || !status.enabled)
+      return done(status.configured ? 'speech_disabled' : 'speech_not_configured');
+    const words = keywords([...options.names, ...(status.includeFilenames ? options.files : [])]);
+    await send({
+      action: 'open',
+      id,
+      hotwords: status.useHotwords ? words.slice(0, 32) : [],
+      projectHotwords: status.useHotwords ? (status.projectWords ?? []) : [],
+      useHotwords: status.useHotwords,
+    });
+    if (!alive()) return;
+    if (!navigator.mediaDevices?.getUserMedia) return done('speech_microphone');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+        video: false,
+      });
+      if (!alive()) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      input = stream;
+      const mic = stream.getAudioTracks()[0];
+      mic.onended = () => done('speech_microphone');
+      const ctx = (context = new AudioContext({ sampleRate: 16000 }));
+      await ctx.audioWorklet.addModule(new URL('./microphone.js', document.baseURI).href);
+      if (!alive()) return;
+      await ctx.resume();
+      if (!alive()) return;
+      if (ctx.sampleRate !== 16000) return done('speech_invalid_audio');
+      const recorder = (node = new AudioWorkletNode(ctx, 'microphone', {
+        channelCount: 1,
+        channelCountMode: 'explicit',
+      }));
+      recorder.onprocessorerror = () => done('speech_invalid_audio');
+      recorder.port.onmessage = (e) => {
+        if (!alive()) return;
+        if (e.data.done) {
+          release();
+          void send({ id, action: 'finish' });
+          return;
+        }
+        void send({ id, action: 'audio', bytes: e.data.bytes });
+        peak = e.data.peak;
+        draw();
+      };
+      ctx.createMediaStreamSource(stream).connect(recorder);
+      // The worklet only consumes frames, the output is silent.
+      recorder.connect(ctx.destination);
+      phase = 'recording';
+      draw();
+      clearTimeout(timer);
+      timer = setTimeout(finish, 295000);
+    } catch {
+      done('speech_microphone');
+    }
+  }
+  timer = setTimeout(() => done('speech_timeout'), 20000);
+  void start().catch((e) => done(code(e)));
+  return { finish, pause, abort: (reason: string) => done(reason) };
+}

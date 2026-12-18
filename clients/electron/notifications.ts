@@ -1,3 +1,4 @@
+import { tr } from '../src/locale.ts';
 import { app, dialog, Notification, shell, type BrowserWindow } from 'electron';
 import { existsSync } from 'node:fs';
 import { join, win32 } from 'node:path';
@@ -50,12 +51,10 @@ export async function testNotice(win: BrowserWindow, activate: () => void) {
       const choice = await dialog.showMessageBox(win, {
         type: 'question',
         title: 'BotMeld',
-        message: '为 Windows 通知添加开始菜单快捷方式？',
+        message: tr('为 Windows 通知添加开始菜单快捷方式？'),
         detail:
-          '仅为当前用户' +
-          (info.previous ? '更新' : '创建') +
-          ' BotMeld 快捷方式并发送测试通知。不会设为开机启动。',
-        buttons: ['取消', '继续'],
+          tr(info.previous ? '仅为当前用户更新 BotMeld 快捷方式并发送测试通知。不会设为开机启动。' : '仅为当前用户创建 BotMeld 快捷方式并发送测试通知。不会设为开机启动。'),
+        buttons: [tr('取消'), tr('继续')],
         defaultId: 1,
         cancelId: 0,
         noLink: true,
@@ -69,7 +68,7 @@ export async function testNotice(win: BrowserWindow, activate: () => void) {
         throw Error('shortcut_failed');
     }
   }
-  if (!(await showNotice('测试通知', '桌面提醒已就绪。点击返回 BotMeld。', activate)))
+  if (!(await showNotice(tr('测试通知'), tr('桌面提醒已就绪。点击返回 BotMeld。'), activate)))
     throw Error('notice_failed');
   return true;
 }

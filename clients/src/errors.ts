@@ -1,4 +1,25 @@
-const errors: Record<string, string> = {
+import { tr, translated } from './locale.ts';
+const errors: Record<string, string> = translated({
+  speech_not_configured: '请先配置豆包语音识别密钥。',
+  speech_disabled: '豆包语音识别尚未开启。',
+  speech_microphone: '无法开启麦克风，请检查设备和系统麦克风权限。',
+  speech_busy: '语音服务正在使用中，请稍后重试。',
+  speech_rate_limited: '听写请求太频繁，请稍后重试。',
+  speech_auth: '语音服务认证失败，请检查服务器上的密钥。',
+  speech_open_failed: '无法连接语音服务，请检查网络与服务配置。',
+  speech_timeout: '语音服务响应超时，请重试。',
+  speech_no_audio: '未采集到声音，请在听写开始后说话。',
+  speech_invalid_audio: '音频格式不可用，请检查麦克风。',
+  speech_no_text: '未识别出文字，请靠近麦克风后再试。',
+  speech_incomplete: '未收到完整定稿，请核对文字。',
+  speech_protocol: '语音服务与当前版本不兼容。',
+  speech_duration: '已达到五分钟上限，请分段听写。',
+  speech_provider: '语音识别服务暂时不可用。',
+  speech_cancelled: '已停止听写。',
+  speech_invalid_settings: '请检查语音密钥和热词。',
+  speech_stale_settings: '语音设置已变更，请重新打开核对。',
+  speech_key_managed: '密钥由服务器环境管理。',
+  speech_storage: '服务器无法安全读写语音设置。',
   stale_settings: '其他设备已修改设置。请重新打开后再试。',
   invalid_preset: '请检查预设的名称、成员和内容。',
   preset_capacity: '个人预设已满，请删除不再使用的模板后重试。',
@@ -18,7 +39,18 @@ const errors: Record<string, string> = {
   repository_read_only: '该项目只读，不能添加或移除项目指令。',
   repository_busy: '正在核对其他目录，请稍后重试。',
   bridge_conflict: '项目指令或生成文件存在冲突。已保留现场，请核对文件后刷新。',
+  invalid_routine_schedule: '请检查重复日期、时间和时区。',
+  invalid_routine: '请检查任务内容及所选项目。仅提醒模式不能关联项目。',
+  stale_routine: '周期任务已变化或失效，请返回后重新查看。',
+  routine_limit: '周期任务已达上限，请先移除不再需要的计划。',
+  routine_not_found: '找不到该周期任务，可能已被取消。',
+  routine_busy: '本次跟进仍在处理中，请稍后再试。',
+  project_not_found: '项目不存在或当前助手无访问权限，请重新核对授权。',
   project_file_unavailable: '文件已移动或不可访问，请返回上一级刷新。',
+  project_file_changed: '文件在读取期间已变化，请重新打开。',
+  invalid_link: '无法打开此网址。',
+  browser_cleanup_failed: '未能清理上次的网页数据。请退出并重新打开应用。',
+  project_file_too_large: '此文件超过 32 MiB，暂不支持下载。',
   preview_unsupported: '只支持预览 256 KiB 以内的 UTF-8 文本。',
   stale_memory: '笔记、来源或整理设置已变化，请刷新后重试。',
   dream_busy: '当前没有可用于整理的空闲引擎名额，请稍后重试。',
@@ -127,13 +159,13 @@ const errors: Record<string, string> = {
   login_required: '请在服务器登录 Codex。',
   no_credential: '缺少配对记录。',
   invalid_cursor: '历史位置已变动，正在重新同步。',
-};
+});
 export function code(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 export function explain(error: unknown) {
   const key = code(error);
-  return errors[key] ?? (/^[a-z0-9_]+$/.test(key) ? '操作未完成（' + key + '）' : '操作未完成，请稍后重试。');
+  return errors[key] ?? (/^[a-z0-9_]+$/.test(key) ? tr('操作未完成（{0}）',key) : tr('操作未完成，请稍后重试。'));
 }
 export const networkProblem = (e: unknown) =>
   [

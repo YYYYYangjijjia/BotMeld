@@ -34,6 +34,9 @@ export type Timer = {
   taskId?: string;
   version?: number;
   accessEpoch?: number;
+  routineId?: string;
+  routineRevision?: number;
+  trial?: boolean;
 };
 
 type Row = Record<string, unknown>;
@@ -175,6 +178,15 @@ export class Notices {
       status,
       mode: timer.mode,
     });
+  }
+  fire(timer: Timer, m: Member) {
+    this.setState(timer, 'fired');
+    this.deliver(
+      m,
+      timer.id,
+      { source: 'reminder', timerId: timer.id, taskId: timer.taskId, version: timer.version },
+      timer.mode === 'alert' ? 'recorded' : 'pending',
+    );
   }
   due(now: number) {
     return this.l.db

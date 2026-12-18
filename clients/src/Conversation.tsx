@@ -1,3 +1,4 @@
+import { tr, locale } from './locale.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   ArrowLeft,
@@ -41,6 +42,7 @@ import { Avatar, Badge, Icon, ProjectIcon, Time } from './shared.tsx';
 import { Messages } from './Messages.tsx';
 import { Picker, Picks } from './Attachments.tsx';
 import { QuestionCards } from './Questions.tsx';
+import { useVoice } from './Voice.tsx';
 
 function EngineButton() {
   const { current, open, data, session, online } = useUI();
@@ -49,8 +51,8 @@ function EngineButton() {
   return (
     <button
       className="engine"
-      aria-label="查看 Codex 模型与额度"
-      title={['Codex', m.model || session?.model, m.effort, '切换模型与推理强度'].filter(Boolean).join(' · ')}
+      aria-label={tr("查看 Codex 模型与额度")}
+      title={['Codex', m.model || session?.model, m.effort, tr('切换模型与推理强度')].filter(Boolean).join(' · ')}
       onClick={() => open({ kind: 'engine' })}
     >
       <span className="clip">
@@ -101,7 +103,7 @@ function ProjectRoute({ project }: { project: Project }) {
     <>
       <button
         className="project-route"
-        title={'打开 ' + project.name + '，右键或长按切换项目成员'}
+        title={tr('打开 ') + project.name + tr('，右键或长按切换项目成员')}
         onClick={(e) => {
           if (!held.current || !e.detail) showProject(project);
           held.current = false;
@@ -149,7 +151,7 @@ function ProjectRoute({ project }: { project: Project }) {
           ref={dialog}
           onClose={() => show(false)}
           className="sheet quick-members"
-          aria-label="切换项目成员"
+          aria-label={tr("切换项目成员")}
           onKeyDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             if (e.target === dialog.current) dialog.current?.close();
@@ -158,7 +160,7 @@ function ProjectRoute({ project }: { project: Project }) {
           <header>
             <strong className="clip">{project.name}</strong>
             <span className="fill" />
-            <Icon label="关闭成员列表" icon={X} onClick={() => dialog.current?.close()} />
+            <Icon label={tr("关闭成员列表")} icon={X} onClick={() => dialog.current?.close()} />
           </header>
           <div className="sheet-body scroll">
             {teamBots(home, project).map((m) => (
@@ -174,11 +176,11 @@ function ProjectRoute({ project }: { project: Project }) {
                 <Avatar member={m} />
                 <span className="item-copy">
                   <strong className="clip">{m.name}</strong>
-                  <small>{m.id === project.coordinatorId ? '协调者' : caption(m)}</small>
+                  <small>{m.id === project.coordinatorId ? tr('协调者') : caption(m)}</small>
                 </span>
                 <Badge count={home.counts.sessions[m.sessionId]} />
                 {m.sessionId === data.selected && (
-                  <Check size={16} className="accent" aria-label="当前成员" />
+                  <Check size={16} className="accent" aria-label={tr("当前成员")} />
                 )}
               </button>
             ))}
@@ -200,9 +202,9 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
   return (
     <header className={'chat-head conversation-head' + (assistant ? ' pet-head' : '')}>
       <div className="head-tools">
-        <Icon label="切换导航" className="desktop-only" icon={PanelLeft} onClick={toggleLeft} />
-        <Icon label="返回" className="mobile-only" icon={ArrowLeft} onClick={navigateBack} />
-        <Icon label="打开导航" className="mobile-only" icon={Menu} onClick={toggleLeft} />
+        <Icon label={tr("切换导航")} className="desktop-only" icon={PanelLeft} onClick={toggleLeft} />
+        <Icon label={tr("返回")} className="mobile-only" icon={ArrowLeft} onClick={navigateBack} />
+        <Icon label={tr("打开导航")} className="mobile-only" icon={Menu} onClick={toggleLeft} />
       </div>
       <div className="identity">
         <h1 className="chat-name">
@@ -212,7 +214,7 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
             <button
               className="who"
               title={caption(m) + ' · ' + state}
-              aria-label={assistant ? '查看 ' + m.name + ' 的工作' : '管理 ' + m.name}
+              aria-label={assistant ? tr('查看 ') + m.name + tr(' 的工作') : tr('管理 ') + m.name}
               onClick={() => (assistant ? showBot(m) : profile())}
               onContextMenu={(e) => {
                 e.preventDefault();
@@ -231,7 +233,7 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
         {m.quick && <EngineButton />}
         <div className="route-line">
           {project && assistant && <ProjectRoute key={project.id} project={project} />}
-          {(worker || state !== '空闲') && !m.quick && (
+          {(worker || state !== tr('空闲')) && !m.quick && (
             <small className="state" role="status">
               <i className={m.needsHuman ? 'ask' : 'ok'} />
               {worker ? 'Worker · ' : ''}
@@ -245,7 +247,7 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
           <Icon
             icon={Square}
             size={13}
-            label="停止回复"
+            label={tr("停止回复")}
             disabled={!online || busy || session.active.phase === 'stopping'}
             onClick={() =>
               void run(() =>
@@ -256,7 +258,7 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
         )}
         {worker && !m.taskId && !m.archived && (
           <Icon
-            label={session?.paused ? '恢复 Worker' : '暂停 Worker'}
+            label={session?.paused ? tr('恢复 Worker') : tr('暂停 Worker')}
             icon={session?.paused ? Play : Pause}
             disabled={!online || busy}
             onClick={() =>
@@ -268,14 +270,14 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
         )}
         {m.quick ? (
           <Icon
-            label="管理独立对话"
+            label={tr("管理独立对话")}
             icon={Ellipsis}
             onClick={() => open({ kind: 'quick', sessionId: m.sessionId })}
           />
         ) : (
-          assistant && <Icon label="成员设置" icon={Settings2} onClick={profile} />
+          assistant && <Icon label={tr("成员设置")} icon={Settings2} onClick={profile} />
         )}
-        <Icon label="切换工作栏" icon={PanelRight} onClick={toggleRight} />
+        <Icon label={tr("切换工作栏")} icon={PanelRight} onClick={toggleRight} />
       </div>
     </header>
   );
@@ -297,8 +299,8 @@ function TaskBar({ t }: { t: Task }) {
       {owner && (
         <button
           className="return-to"
-          aria-label={'回到 ' + owner.name + ' 的对话'}
-          title={'回到 ' + owner.name + ' 的对话'}
+          aria-label={tr('回到 ') + owner.name + tr(' 的对话')}
+          title={tr('回到 ') + owner.name + tr(' 的对话')}
           onClick={() => ui.go(owner.sessionId)}
         >
           <Avatar member={owner} size={22} />
@@ -309,7 +311,7 @@ function TaskBar({ t }: { t: Task }) {
       <Time at={t.updatedAt} />
       {action && (
         <Icon
-          label={action === 'pause' ? '暂停任务' : '继续任务'}
+          label={action === 'pause' ? tr('暂停任务') : tr('继续任务')}
           icon={action === 'pause' ? Pause : Play}
           size={15}
           disabled={!ui.online || busy}
@@ -328,21 +330,21 @@ function SessionNotice({ m }: { m: Member }) {
   if (reviewed)
     return (
       <div className="notice caution">
-        上轮执行结果不确定（{reviewed.reason}）
+        {tr('上轮执行结果不确定（{0}）', reviewed.reason)}
         <button
           className="link"
           disabled={!online}
           onClick={() =>
             open({
               kind: 'confirm',
-              title: '已核对执行结果？',
-              description: '请先检查实际产物和活动记录。确认会清除待核对标记，暂停的工作仍需手动恢复。',
-              action: '已核对',
+              title: tr('已核对执行结果？'),
+              description: tr('请先检查实际产物和活动记录。确认会清除待核对标记，暂停的工作仍需手动恢复。'),
+              action: tr('已核对'),
               onConfirm: () => command('confirm'),
             })
           }
         >
-          核对结果
+          {tr("核对结果")}
         </button>
       </div>
     );
@@ -352,9 +354,9 @@ function SessionNotice({ m }: { m: Member }) {
     <div className="notice">
       {archive
         ? m.quick
-          ? '已归档。查看记录不会唤醒，再发言自动恢复。'
-          : '这个 Worker 已归档。'
-        : '已暂停新的执行。'}
+          ? tr('已归档。查看记录不会唤醒，再发言自动恢复。')
+          : tr('这个 Worker 已归档。')
+        : tr('已暂停新的执行。')}
       <button
         className="link"
         disabled={!online || busy}
@@ -364,7 +366,7 @@ function SessionNotice({ m }: { m: Member }) {
           )
         }
       >
-        {archive ? (m.quick ? '恢复对话' : '唤醒 Worker') : '恢复'}
+        {archive ? (m.quick ? tr('恢复对话') : tr('唤醒 Worker')) : tr('恢复')}
       </button>
     </div>
   );
@@ -404,10 +406,10 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
   const files = supports ? data.staged[sid] : undefined;
   const progress = supports ? data.transfers[sid] : undefined;
   const finalText =
-    [pasted, text].filter(Boolean).join('\n\n').trim() || (files?.length ? '请查看附件。' : '');
+    [pasted, text].filter(Boolean).join('\n\n').trim() || (files?.length ? tr('请查看附件。') : '');
   function add(files: File[]) {
     if (!supports || busy || progress !== undefined) {
-      say('请在空闲的 Bot 私聊输入框添加附件');
+      say(tr('请在空闲的 Bot 私聊输入框添加附件'));
       return;
     }
     client.selectFiles(sid, files);
@@ -421,7 +423,11 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
   const invalidAnswer =
     answer && !ui.pending.some((i) => i.requestId === answer.requestId && i.revision === answer.revision);
   const invalidTask = !!m.taskId && !team && !answer && !task?.actions.includes('add');
+  const voice=useVoice({input, draftKey:key,member:m,project,
+    direct:!team&&!answer&&!m.taskId,
+    disabled:busy||progress!==undefined||invalidTask||!!invalidAnswer||!!(m.archived&&!m.quick&&!answer&&!team)});
   const allowed =
+    !voice.active &&
     !busy &&
     progress === undefined &&
     (!files?.length || online) &&
@@ -459,7 +465,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
       return;
     }
     if (finalText.length > limit) {
-      say('此处最多发送 ' + limit.toLocaleString() + ' 个字符');
+      say(tr('此处最多发送 ') + limit.toLocaleString(locale()) + tr(' 个字符'));
       return;
     }
     if (!team && !answer && !m.taskId) {
@@ -507,7 +513,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
         }
         if (client.snapshot().drafts[key] === draft) client.draft(key, '');
       },
-      answer ? '回答已提交' : team ? '已发到共享板' : '补充要求已提交',
+      answer ? tr('回答已提交') : team ? tr('已发到共享板') : tr('补充要求已提交'),
     );
   }
   function handleKey(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -523,25 +529,25 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     }
   }
   const hint = invalidAnswer
-    ? '原问题已处理或有更新'
+    ? tr('原问题已处理或有更新')
     : answer
-      ? '回答这条问题…'
+      ? tr('回答这条问题…')
       : team
-        ? '发到「' + project.name + '」共享板…'
+        ? tr('发到「') + project.name + tr('」共享板…')
         : task
-          ? '补充任务要求…'
-          : '发消息给 ' + m.name + '…';
+          ? tr('补充任务要求…')
+          : tr('发消息给 ') + m.name + '…';
   const label = canStop
     ? task
-      ? '暂停任务'
-      : '停止回复'
+      ? tr('暂停任务')
+      : tr('停止回复')
     : answer
-      ? '提交回答'
+      ? tr('提交回答')
       : team
-        ? '发到共享板'
+        ? tr('发到共享板')
         : task
-          ? '补充要求'
-          : '发送消息';
+          ? tr('补充要求')
+          : tr('发送消息');
   return (
     <div
       className={'composer' + (team ? ' public' : '')}
@@ -563,22 +569,22 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
         <div className="preface">
           <span className="clip">
             {invalidAnswer
-              ? '问题已更新或已处理'
-              : '回答 ' + memberName(ui.home, answer.executorSession) + ' · ' + issueText(answer)}
+              ? tr('问题已更新或已处理')
+              : tr('回答 ') + memberName(ui.home, answer.executorSession) + ' · ' + issueText(answer)}
           </span>
-          <Icon label="取消回答" icon={X} size={14} onClick={() => reply()} />
+          <Icon label={tr("取消回答")} icon={X} size={14} onClick={() => reply()} />
         </div>
       )}
       {quote && (
         <div className="preface">
           <span className="clip">
-            引用 ·{' '}
+            {tr("引用 ·")}{' '}
             {source && !source.withdrawn && source.version === quote.version
               ? source.text
-              : '原消息已更改或未加载'}
+              : tr('原消息已更改或未加载')}
           </span>
           <Icon
-            label="取消引用"
+            label={tr("取消引用")}
             icon={X}
             size={14}
             onClick={() => client.draft(key, text, undefined, pasted)}
@@ -589,9 +595,9 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
         <div className="preface">
           <button onClick={() => open({ kind: 'paste', text: pasted })}>
             <FileText size={15} />
-            <span className="clip">粘贴文字 · {pasted.length.toLocaleString()} 字</span>
+            <span className="clip">{tr("粘贴文字 ·")} {pasted.length.toLocaleString(locale())} {tr("字")}</span>
           </button>
-          <Icon label="移除粘贴文字" icon={X} size={14} onClick={() => clip('')} />
+          <Icon label={tr("移除粘贴文字")} icon={X} size={14} onClick={() => clip('')} />
         </div>
       )}
       {team && (choosing || !!mentions.length) && (
@@ -613,21 +619,23 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
                 {r.name}
               </button>
             ))}
-          {choosing && <Icon label="完成选择" icon={Check} onClick={() => setChoosing(false)} />}
+          {choosing && <Icon label={tr("完成选择")} icon={Check} onClick={() => setChoosing(false)} />}
         </div>
       )}
+      {voice.strip}
       <textarea
         id="message"
         ref={input}
         rows={1}
         maxLength={limit}
-        value={text}
+        value={voice.text}
         placeholder={hint}
-        aria-label="消息"
-        readOnly={busy || progress !== undefined}
+        aria-label={tr("消息")}
+        readOnly={busy || progress !== undefined || voice.active}
         disabled={m.archived && !m.quick && !answer && !team}
         onKeyDown={handleKey}
         onPaste={(e) => {
+          if (voice.active){e.preventDefault();return;}
           if (e.clipboardData.files.length) {
             e.preventDefault();
             add(Array.from(e.clipboardData.files));
@@ -642,7 +650,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
         onChange={(e) => typing(e.target.value)}
       />
       <div className="composer-buttons row">
-        {supports && <Picker sid={sid} disabled={busy || progress !== undefined} />}
+        {supports && <Picker sid={sid} disabled={voice.active || busy || progress !== undefined} />}
         {!answer && !team && !m.direct && !m.quick && bot && (
           <button
             type="button"
@@ -652,13 +660,13 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
             }
           >
             <Workflow size={16} />
-            派工
+            {tr("派工")}
           </button>
         )}
         {!answer && !team && m.role === 'bot' && !m.direct && !m.quick && (
-          <Icon label="定时提醒" icon={BellPlus} onClick={() => open({ kind: 'remind' })} />
+          <Icon label={tr("定时提醒")} icon={BellPlus} onClick={() => open({ kind: 'remind' })} />
         )}
-        {team && <Icon label="提及成员" icon={AtSign} onClick={() => setChoosing(!choosing)} />}
+        {team && <Icon label={tr("提及成员")} icon={AtSign} onClick={() => setChoosing(!choosing)} />}
         {project && !answer && (
           <button
             type="button"
@@ -668,32 +676,33 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
               toTeam(!all);
               ui.focus();
             }}
-            title={team ? '切换到私聊' : '切换到共享板'}
+            title={team ? tr('切换到私聊') : tr('切换到共享板')}
           >
             {team ? (
               <span key="all">
                 <UsersRound size={15} />
-                全队共享板
+                {tr("全队共享板")}
               </span>
             ) : (
               <span key="one">
                 <Avatar member={m} size={22} />
-                <span className="clip">仅 {m.name}</span>
+                <span className="clip">{tr("仅")} {m.name}</span>
               </span>
             )}
           </button>
         )}
         {!project && !answer && bot && !m.quick && (
-          <Icon label="工作面板" icon={Clock3} onClick={() => show('work')} />
+          <Icon label={tr("工作面板")} icon={Clock3} onClick={() => show('work')} />
         )}
         <span className="fill" />
         {!m.quick && !team && !answer && <EngineButton />}
+        {voice.button}
         {invalidTask && (
           <button className="link" onClick={() => show('work')}>
-            查看任务
+            {tr("查看任务")}
           </button>
         )}
-        {!online && !team && !answer && !m.taskId && <small>{files?.length ? '等待联网' : '离线暂存'}</small>}
+        {!online && !team && !answer && !m.taskId && <small>{files?.length ? tr('等待联网') : tr('离线暂存')}</small>}
         <button
           type="button"
           disabled={!allowed}
@@ -740,7 +749,7 @@ export function Conversation({
           {decision && (
             <button className="mandate" onClick={() => show('board')}>
               <MessagesSquare size={15} />
-              <b>全队决定</b>
+              <b>{tr("全队决定")}</b>
               <span className="clip">{decision.text}</span>
               <ChevronRight size={14} />
             </button>
@@ -753,7 +762,7 @@ export function Conversation({
               onClick={() => void run(() => api.post('command', { kind: 'pause', sessionId: m.sessionId }))}
             >
               <Pause size={13} />
-              暂停后续投递
+              {tr("暂停后续投递")}
             </button>
           ) : null}
           <Composer key={m.sessionId} {...{ m, task, answer }} />

@@ -1,3 +1,4 @@
+import { tr, setLocale } from '../src/locale.ts';
 import {
   app,
   BrowserWindow,
@@ -20,6 +21,9 @@ import { LocalVault } from './vault.ts';
 import { sshProfile } from './ssh.ts';
 import { desktopUpdates } from './desktop-updates.ts';
 import type { Frame, UpdateCommand } from '../src/platform.ts';
+import type { VoiceInput } from '../src/speech.ts';
+import { Browser } from './browser.ts';
+import type { PageCommand } from '../src/browser.ts';
 
 const home = 'botmeld://workspace/';
 const overlay = process.platform === 'win32' || process.platform === 'linux';
@@ -27,6 +31,7 @@ const mime: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css',
   '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.woff2': 'font/woff2',
@@ -53,8 +58,6 @@ function allowed(e: IpcMainInvokeEvent | IpcMainEvent) {
 }
 async function launch() {
   Menu.setApplicationMenu(null);
-  session.defaultSession.setPermissionCheckHandler(() => false);
-  session.defaultSession.setPermissionRequestHandler((_wc, _perm, done) => done(false));
   protocol.handle('botmeld', async (req) => {
     const url = new URL(req.url);
     const local = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
@@ -63,7 +66,7 @@ async function launch() {
       url.host !== 'workspace' ||
       req.method !== 'GET' ||
       !type ||
-      !/^([a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/.test(local)
+      !/^([a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+$/.test(local)
     )
       return new Response(null, { status: 404 });
     try {
@@ -80,6 +83,14 @@ async function launch() {
       win.webContents.send('bm:frame', frame);
   };
   const link = new Link(new LocalVault(app.getPath('userData')), send);
+  const recording=(wc:Electron.WebContents|null)=>!!win && !win.isDestroyed() && win.isFocused() &&
+    wc===win.webContents && wc.getURL()===home && link.speech.active;
+  session.defaultSession.setPermissionCheckHandler((wc,perm,origin,info)=>
+    perm==='media' && info.mediaType==='audio' && recording(wc) &&
+      (origin===home || origin===home.slice(0,-1)));
+  session.defaultSession.setPermissionRequestHandler((wc,perm,done,info)=>
+    done(perm==='media' && recording(wc) && info.requestingUrl===home && info.isMainFrame &&
+      'mediaTypes' in info && info.mediaTypes?.length===1 && info.mediaTypes[0]==='audio'));
   app.on('will-quit', () => link.disconnect());
   const bind = <T extends unknown[]>(name: string, fn: (...args: T) => unknown) => {
     ipcMain.handle('bm:' + name, (e, ...args) =>
@@ -94,8 +105,17 @@ async function launch() {
   });
   bind('update', (command: UpdateCommand) => update(win!, command));
   bind('pair', link.pair.bind(link));
-  bind('forget', () => link.forget());
+  let browser: Browser;
+  bind('browser', (command: PageCommand) => browser.command(command));
+  bind('forget', () => {
+    browser.close();
+    return link.forget();
+  });
   bind('call', link.call.bind(link));
+  bind('voice',(frame:VoiceInput)=>{
+    if(frame?.action==='open' && !win?.isFocused()) throw Error('speech_cancelled');
+    return link.voice(frame);
+  });
   bind('watch', link.watch.bind(link));
   bind('unwatch', () => link.unwatch());
   bind('readDrafts', () => link.drafts());
@@ -113,7 +133,7 @@ async function launch() {
       name
         .replace(/[\x00-\x1f/\\:*?"<>|\u202a-\u202e\u2066-\u2069]/gu, '_')
         .replace(/^[. ]+|[. ]+$/g, '')
-        .slice(0, 180) || '附件';
+        .slice(0, 180) || tr('附件');
     if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(safe)) safe = '_' + safe;
     if (
       !/\.(jpe?g|png|gif|webp|bmp|tiff?|heic|md|txt|pdf|docx?|xlsx?|pptx?|csv|tsv|json|mp4|mp3|wav|aac|zip)$/i.test(
@@ -122,7 +142,7 @@ async function launch() {
     )
       safe += '.bin';
     const selected = await dialog.showSaveDialog(win, {
-      title: '保存附件副本',
+      title: tr('保存附件副本'),
       defaultPath: join(app.getPath('downloads'), safe),
     });
     if (selected.canceled || !selected.filePath) return false;
@@ -148,9 +168,9 @@ async function launch() {
     const answer = await dialog.showMessageBox(win!, {
       type: 'question',
       title: 'BotMeld',
-      message: '在系统浏览器中打开？',
+      message: tr('在系统浏览器中打开？'),
       detail: url.href,
-      buttons: ['取消', '打开'],
+      buttons: [tr('取消'), tr('打开')],
       defaultId: 0,
       cancelId: 0,
       noLink: true,
@@ -159,6 +179,9 @@ async function launch() {
     return null;
   });
   bind('testNotification', () => testNotice(win!, focus));
+  ipcMain.on('bm:locale', (e, language: unknown) => {
+    if (allowed(e) && (language === 'zh-CN' || language === 'en')) setLocale(language);
+  });
   // Only the local main frame can change the two colours. Electron owns all window controls.
   ipcMain.on('bm:caption', (e, color: unknown, symbolColor: unknown) => {
     if (!overlay || !allowed(e)) return;
@@ -203,10 +226,15 @@ async function launch() {
         spellcheck: false,
       },
     }));
+    browser = new Browser(w, (page) => {
+      if (!w.isDestroyed() && !w.webContents.isDestroyed() && w.webContents.getURL() === home)
+        w.webContents.send('bm:browser-state', page);
+    });
     w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     w.webContents.on('will-navigate', (e) => e.preventDefault());
     w.webContents.on('will-attach-webview', (e) => e.preventDefault());
     w.webContents.on('did-start-navigation', () => link.unwatch());
+    w.on('blur',()=>link.speech.stop('speech_cancelled'));
     w.once('ready-to-show', () => w.show());
     w.on('closed', () => {
       link.unwatch();
@@ -227,7 +255,7 @@ else {
     .whenReady()
     .then(launch)
     .catch(() => {
-      dialog.showErrorBox('BotMeld', '无法启动工作台，请确认已完整解压客户端。');
+      dialog.showErrorBox('BotMeld', tr('无法启动工作台，请确认已完整解压客户端。'));
       app.exit(1);
     });
 }

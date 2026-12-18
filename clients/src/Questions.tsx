@@ -1,3 +1,4 @@
+import { tr, translated } from './locale.ts';
 import { useState } from 'react';
 import { Check, ChevronRight, MessageCircleReply, MessageSquareText, ShieldCheck } from 'lucide-react';
 import type { Issue } from './api.ts';
@@ -17,7 +18,7 @@ export function IssueRow({ issue: i }: { issue: Issue }) {
       detail={
         <>
           {i.path.map((s) => memberName(home, s)).join(' → ')} ·{' '}
-          {i.request.kind === 'approval' ? '审批' : '提问'} · {phases[i.phase]} <Time at={i.updatedAt} />
+          {i.request.kind === 'approval' ? tr('审批') : tr('提问')} · {phases[i.phase]} <Time at={i.updatedAt} />
         </>
       }
       onClick={() => open({ kind: 'issue', issue: i })}
@@ -28,7 +29,7 @@ export function IssueRow({ issue: i }: { issue: Issue }) {
 export function QuestionCards({ questions }: { questions: Issue[] }) {
   const { home, open, reply, answer } = useUI();
   return (
-    <div className="requests scroll" aria-label="待处理请求">
+    <div className="requests scroll" aria-label={tr("待处理请求")}>
       {questions.map((i) => {
         const worker = home.members.find((m) => m.sessionId === i.executorSession);
         const approval = i.request.kind === 'approval';
@@ -45,19 +46,19 @@ export function QuestionCards({ questions }: { questions: Issue[] }) {
               <span>
                 <small>
                   <b>{worker?.name}</b>
-                  {via.length > 0 && <span>经 {via.join(' → ')}</span>}
-                  <span className={approval ? 'caution' : 'accent'}>{approval ? '申请授权' : '提问'}</span>
+                  {via.length > 0 && <span>{tr("经")} {via.join(' → ')}</span>}
+                  <span className={approval ? 'caution' : 'accent'}>{approval ? tr('申请授权') : tr('提问')}</span>
                   <Time at={i.at} />
                 </small>
                 <span className="clip">{issueText(i)}</span>
               </span>
             </button>
             <button className={approval ? 'primary' : 'subtle'} onClick={read}>
-              {approval ? '查看审批' : '回答'}
+              {approval ? tr('查看审批') : tr('回答')}
             </button>
             {single && (
               <Icon
-                label="在输入框回答"
+                label={tr("在输入框回答")}
                 icon={MessageCircleReply}
                 aria-pressed={answer?.requestId === i.requestId}
                 onClick={() => reply(i)}
@@ -70,7 +71,7 @@ export function QuestionCards({ questions }: { questions: Issue[] }) {
   );
 }
 
-const responses: Record<string, string> = { accept: '批准本次', decline: '拒绝', cancel: '取消执行' };
+const responses: Record<string, string> = translated({ accept: '批准本次', decline: '拒绝', cancel: '取消执行' });
 export function Question({ issue: i }: { issue: Issue }) {
   const { home, api, data, pending, back, online, go, reply, current } = useUI();
   const [answers, edit] = useState<Map<string, string>>(new Map());
@@ -92,7 +93,7 @@ export function Question({ issue: i }: { issue: Issue }) {
       });
       finish(true);
       back();
-    }, '已提交，可在收件箱查看处理状态');
+    }, tr('已提交，可在收件箱查看处理状态'));
   };
   function choose(id: string, value: string) {
     edit((v) => new Map(v).set(id, value));
@@ -102,7 +103,7 @@ export function Question({ issue: i }: { issue: Issue }) {
   if (!history && !live)
     return (
       <div role="alert" className="notice">
-        请求已更新或已被处理，请在收件箱查看最新状态。
+        {tr("请求已更新或已被处理，请在收件箱查看最新状态。")}
       </div>
     );
   return (
@@ -122,22 +123,22 @@ export function Question({ issue: i }: { issue: Issue }) {
         })}
       </div>
       <div className="caption">
-        发起于 <Time at={i.at} full />
-        {i.taskVersion && ' · 任务 v' + i.taskVersion}
+        {tr("发起于")} <Time at={i.at} full />
+        {i.taskVersion && tr(' · 任务 v') + i.taskVersion}
       </div>
       {q.kind === 'approval' ? (
         <>
-          <h3>{q.operation === 'command' ? '执行命令' : '写入文件'}</h3>
+          <h3>{q.operation === 'command' ? tr('执行命令') : tr('写入文件')}</h3>
           <p>{q.detail}</p>
           {q.command && <pre>{q.command}</pre>}
-          {q.cwd && <small>工作目录 · {q.cwd}</small>}
+          {q.cwd && <small>{tr("工作目录 ·")} {q.cwd}</small>}
           {q.files?.map((f, n) => (
             <div key={n}>
               {f.operation} · {f.path} {f.movedTo && ' → ' + f.movedTo}
             </div>
           ))}
-          {q.grantRoot && <p>申请范围 · {q.grantRoot}</p>}
-          {q.restriction && <p className="caution">该请求超出本次可授权范围，只能拒绝或取消。</p>}
+          {q.grantRoot && <p>{tr("申请范围 ·")} {q.grantRoot}</p>}
+          {q.restriction && <p className="caution">{tr("该请求超出本次可授权范围，只能拒绝或取消。")}</p>}
           {live && (
             <div className="actions">
               {q.choices
@@ -187,9 +188,9 @@ export function Question({ issue: i }: { issue: Issue }) {
                 {a.allowOther && live && (
                   <textarea
                     maxLength={8192}
-                    aria-label={'回答 ' + a.text}
+                    aria-label={tr('回答 ') + a.text}
                     rows={3}
-                    placeholder={a.options.length ? '或输入自己的回答…' : '请输入回答…'}
+                    placeholder={a.options.length ? tr('或输入自己的回答…') : tr('请输入回答…')}
                     value={a.options.includes(answer) ? '' : answer}
                     onChange={(e) => choose(a.id, e.target.value)}
                   />
@@ -200,7 +201,7 @@ export function Question({ issue: i }: { issue: Issue }) {
           {live && (
             <Footer
               busy={busy}
-              label="提交回答"
+              label={tr("提交回答")}
               disabled={disabled || q.questions.some((a) => !answers.get(a.id)?.trim())}
             >
               {q.questions.length === 1 && q.questions[0].allowOther && (
@@ -212,7 +213,7 @@ export function Question({ issue: i }: { issue: Issue }) {
                     reply(i);
                   }}
                 >
-                  在对话中回答
+                  {tr("在对话中回答")}
                 </button>
               )}
             </Footer>
@@ -221,14 +222,14 @@ export function Question({ issue: i }: { issue: Issue }) {
       )}
       {live && i.expiresAt && (
         <small>
-          有效期至 <Time at={i.expiresAt} />
+          {tr("有效期至")} <Time at={i.expiresAt} />
         </small>
       )}
       {history && (
         <>
           <div className="notice">
             {phases[i.phase]}
-            {i.actor === 'member' ? ' · 助手处理' : i.actor === 'user' ? ' · 人工处理' : ''}
+            {i.actor === 'member' ? tr(' · 助手处理') : i.actor === 'user' ? tr(' · 人工处理') : ''}
             {i.answer && 'decision' in i.answer && ' · ' + responses[i.answer.decision]}
           </div>
           {i.answer && 'answers' in i.answer && <p>{Object.values(i.answer.answers).flat().join('\n')}</p>}
@@ -243,7 +244,7 @@ export function Question({ issue: i }: { issue: Issue }) {
         </>
       )}
       {i.taskId && data.desk && home.members.find((m) => m.sessionId === i.sessionId) && (
-        <small>回报给 {memberName(home, i.sessionId)}</small>
+        <small>{tr("回报给")} {memberName(home, i.sessionId)}</small>
       )}
     </div>
   );
