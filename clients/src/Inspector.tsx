@@ -1,5 +1,6 @@
 import {ProjectFiles} from './ProjectFiles.tsx';
 import { Memory } from './Memory.tsx';
+import { BrowserPane } from './BrowserPane.tsx';
 import { Relationships } from './Relationships.tsx';
 import { useState, useRef, useLayoutEffect, type ReactNode } from 'react';
 import {
@@ -9,6 +10,7 @@ import {
   ChevronRight,
   ChevronDown,
   FileText,
+  Globe,
   History,
   Maximize2,
   Minimize2,
@@ -37,6 +39,7 @@ const tabs: Record<Panel, string> = {
   members: '成员',
   files: '文件',
   memory: '记忆',
+  web: '网页',
 };
 function Page({
   visible,
@@ -568,14 +571,20 @@ export function Inspector({
   setFull: (value: boolean) => void;
   fallback: ReactNode;
 }) {
-  const { panel, show, project, bot, tasks, current, open } = useUI();
+  const { panel, show, project, bot, tasks, current, open, api } = useUI();
   const [file, select] = useState<{ taskId: string; version: number }>();
   const options: Panel[] = !bot
     ? ['overview', 'files']
     : project
       ? ['overview', 'board', 'members', 'work', 'files', 'memory']
       : ['work', 'members', 'files', 'memory'];
-  const tab = options.includes(panel) ? panel : options[0];
+  const available = !!api.platform.browser;
+  const web = available && panel === 'web';
+  const tab = web || options.includes(panel) ? panel : options[0];
+  const previous = useRef(options[0]);
+  useLayoutEffect(() => {
+    if (!web) previous.current = tab;
+  }, [tab, web]);
   const half = phone && !full && !!bot && !project;
   const reports = tasks.filter((t) => t.report);
   const read = (t: Task) => {
@@ -592,6 +601,10 @@ export function Inspector({
           {project ? project.name : bot ? bot.name + ' 的工作' : current?.name}
         </strong>
         <span className="fill" />
+        {available && (
+          <Icon label="打开网页" icon={Globe} aria-pressed={web}
+            onClick={() => web ? show(previous.current) : show('web')} />
+        )}
         {project ? (
           <Icon label="项目设置" icon={Settings2} onClick={() => open({ kind: 'project', project })} />
         ) : (
@@ -629,7 +642,8 @@ export function Inspector({
           ))}
         </div>
       </header>
-      {fallback || (
+      {web && <BrowserPane close={() => show(previous.current)} />}
+      {(!web && fallback) || (
         <>
           <Page offsets={offsets} visible={tab === 'overview'}>
             <Overview read={read} />
@@ -658,7 +672,7 @@ export function Inspector({
                 </button>
                 <ReportView key={file.taskId + file.version} {...file} botId={bot.id} />
               </>
-            ) : tab === 'files' && (
+            ) : (tab === 'files' || (web && previous.current === 'files')) && (
               <ProjectFiles key={project?.id} projectId={project?.id}>
                 <Attachments />
                 {bot && (

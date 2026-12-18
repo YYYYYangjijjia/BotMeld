@@ -1,0 +1,76 @@
+.web-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.web-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 7px;
+  border-bottom: 1px solid var(--line);
+}
+.web-bar .icon {
+  width: 28px;
+  height: 28px;
+}
+.web-location {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 9px;
+  border-radius: 9px;
+  color: var(--dim);
+  background: var(--soft);
+}
+.web-location:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.web-bar .web-location input {
+  flex: 1;
+  min-width: 0;
+  height: 31px;
+  font-size: 13px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-overflow: ellipsis;
+  unicode-bidi: isolate;
+}
+.web-bar .web-location input:focus {
+  outline: none;
+  box-shadow: none;
+}
+.web-problem {
+  padding: 6px 12px;
+  color: var(--warn);
+}
+.web-surface {
+  margin-inline-start: 4px;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  overflow: auto;
+}
+.web-start {
+  display: grid;
+  gap: 9px;
+  justify-items: center;
+  max-width: 310px;
+  padding: 24px;
+  text-align: center;
+}
+.web-start > svg {
+  color: var(--accent);
+  margin-bottom: 5px;
+}
+.web-start > small {
+  line-height: 1.65;
+}

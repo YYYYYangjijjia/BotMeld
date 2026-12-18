@@ -1,5 +1,6 @@
 // Implement this interface once in Electron and later with a Capacitor plugin.
 // No URL/token-bearing requests or Node primitives in the React component tree.
+import type { PageCommand, PageState } from './browser.ts';
 export const routes = {
   workspace: 'workspace',
   timeline: 'timeline',
@@ -112,6 +113,8 @@ export interface Platform {
   testNotification?(): Promise<Reply<boolean>>;
   setCaptionColors?(background: string, symbols: string): void;
   external(url: string): Promise<Reply<null>>;
+  browser?(command: PageCommand): Promise<Reply<PageState>>;
+  onBrowser?(listen: (page: PageState) => void): () => void;
   onBack?(handler: () => boolean): () => void;
 }
 declare global {

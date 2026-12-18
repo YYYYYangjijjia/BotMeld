@@ -57,6 +57,9 @@ type Props = Pick<ReturnType<typeof useUI>, 'client' | 'home' | 'theme' | 'dark'
 };
 function Workspace(props: Props) {
   const { client, data, home } = props;
+  useEffect(() => {
+    return () => { void client.api.platform.browser?.({ action: 'close' }); };
+  }, [client]);
   const members = home.members;
   const current = members.find((m) => m.sessionId === data.selected);
   const project =

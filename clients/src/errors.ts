@@ -16,6 +16,8 @@ const errors: Record<string, string> = {
   bridge_conflict: '项目指令或生成文件存在冲突。已保留现场，请核对文件后刷新。',
   project_file_unavailable: '文件已移动或不可访问，请返回上一级刷新。',
   project_file_changed: '文件在读取期间已变化，请重新打开。',
+  invalid_link: '无法打开此网址。',
+  browser_cleanup_failed: '未能清理上次的网页数据。请退出并重新打开应用。',
   project_file_too_large: '此文件超过 32 MiB，暂不支持下载。',
   preview_unsupported: '只支持预览 256 KiB 以内的 UTF-8 文本。',
   stale_memory: '笔记已由其他设备更改，请刷新后再试。',

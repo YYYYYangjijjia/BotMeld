@@ -929,3 +929,218 @@ test(
     assert.ok(await view.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
   },
 );
+
+test(
+  'private browser isolates guest pages, preserves forms across Bots and clears site data on close',
+  { timeout: 34000 },
+  async (t) => {
+    const { createServer } = await import('node:http');
+    const { setTimeout: pause } = await import('node:timers/promises');
+    let otherOriginRequests = 0,
+      pageTwoRequests = 0;
+    const other = createServer((_req, res) => {
+      otherOriginRequests++;
+      res.end('blocked');
+    });
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    t.after(() => {
+      other.closeAllConnections();
+      other.close();
+    });
+    const target = other.address();
+    assert.ok(target && typeof target !== 'string');
+    const endpoint = 'http://127.0.0.1:' + target.port;
+    const site = createServer((req, res) => {
+      if (req.url === '/two') pageTwoRequests++;
+      if (req.url === '/cross') {
+        res.writeHead(302, { location: endpoint });
+        res.end();
+        return;
+      }
+      if (req.url === '/redirect') {
+        res.writeHead(302, { location: 'botmeld://workspace/' });
+        res.end();
+        return;
+      }
+      if (req.url === '/download') {
+        res.writeHead(200, { 'Content-Disposition': 'attachment; filename="download.txt"' });
+        res.end('sample');
+        return;
+      }
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.end(
+        '<!doctype html><title>Reading list</title><style>body{background:#edfafc;color:#223651;font:15px sans-serif;margin:26px} input{padding:8px;border-radius:8px;border:1px solid #abc}a{display:inline-block;margin:16px 16px 0 0;color:#073b80}</style><h1>Reading list</h1><input placeholder="Title" id="field"><p><a href="/two" id="more">Next</a><a href="/download" id="file">Save</a></p>',
+      );
+    });
+    await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
+    t.after(() => {
+      site.closeAllConnections();
+      site.close();
+    });
+    const info = site.address();
+    assert.ok(info && typeof info !== 'string');
+    const url = 'http://127.0.0.1:' + info.port;
+    const { p, instance, shot, tab, button, contact, mark, close } = await open(t);
+    const bar = p.getByLabel('网页地址');
+    const navigate = async (target: string) => {
+      await bar.fill(target);
+      await bar.press('Enter');
+    };
+    const loaded = async (path: string) => {
+      await p.waitForFunction(
+        (addr) =>
+          document.querySelector<HTMLInputElement>('.web-location input')?.value === addr &&
+          document.querySelector('.web-surface')?.getAttribute('aria-busy') === 'false',
+        url + path,
+      );
+    };
+    const view = () =>
+      instance.evaluate(({ BrowserWindow, WebContentsView }) => {
+        const host = BrowserWindow.getAllWindows()[0];
+        const child = host.contentView.children.find(
+          (c): c is Electron.WebContentsView => c instanceof WebContentsView,
+        );
+        if (!child) return;
+        return {
+          visible: child.getVisible(),
+          bounds: child.getBounds(),
+          isolated: child.webContents.session !== host.webContents.session,
+          count: BrowserWindow.getAllWindows().length,
+        };
+      });
+    const expectView = async (expected: boolean | undefined) => {
+      for (let i = 0; i < 75; i++) {
+        if ((await view())?.visible === expected) return;
+        await pause(30);
+      }
+      assert.equal((await view())?.visible, expected);
+    };
+    const guest = (script: string) =>
+      instance.evaluate(({ BrowserWindow, WebContentsView }, js) => {
+        const child = BrowserWindow.getAllWindows()[0].contentView.children.find(
+          (c): c is Electron.WebContentsView => c instanceof WebContentsView,
+        );
+        return child!.webContents.executeJavaScript(js, true);
+      }, script);
+
+    await button('打开网页').click();
+    await shot('browser-start');
+    await navigate('file:///not-a-web-page');
+    await p.getByText('请输入有效的网址。').waitFor();
+    assert.equal(await view(), undefined);
+    for (const address of [
+      'javascript:alert(1)',
+      'botmeld://workspace/',
+      'file:///not-a-web-page',
+      'http://example.org/',
+    ]) {
+      assert.equal(
+        await p.evaluate(
+          async (address) => (await window.botmeld!.browser!({ action: 'go', address })).ok,
+          address,
+        ),
+        false,
+      );
+    }
+    await navigate(url + '/one');
+    await loaded('/one');
+    await expectView(true);
+    const first = await view();
+    assert.ok(first?.isolated);
+    assert.ok(first.bounds.y > 100 && first.bounds.width > 220);
+    assert.deepEqual(
+      await guest(
+        '[typeof window.botmeld,typeof require,typeof process,typeof window.ipcRenderer,typeof window.opener]',
+      ),
+      ['undefined', 'undefined', 'undefined', 'undefined', 'object'],
+    );
+    assert.equal(await guest('window.opener===null'), true);
+    assert.equal(await guest('Notification.requestPermission()'), 'denied');
+    assert.equal(await guest("fetch('" + endpoint + "',{mode:'no-cors'}).then(()=>true,()=>false)"), false);
+    assert.equal(otherOriginRequests, 0);
+    await guest("document.getElementById('more').click()");
+    await loaded('/two');
+    await button('网页后退').click();
+    await loaded('/one');
+    await button('网页前进').click();
+    await loaded('/two');
+    const seen = pageTwoRequests;
+    await button('刷新网页').click();
+    await until(() => pageTwoRequests > seen);
+    await loaded('/two');
+    await guest(
+      "localStorage.setItem('test','temporary');document.cookie='demo=1';document.getElementById('field').value='remember me'",
+    );
+    await instance.evaluate(({ BrowserWindow, WebContentsView }) => {
+      const child = BrowserWindow.getAllWindows()[0].contentView.children.find(
+        (c): c is Electron.WebContentsView => c instanceof WebContentsView,
+      );
+      child!.webContents.focus();
+      child!.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'L', modifiers: ['control'] });
+    });
+    await p.waitForFunction(() => document.activeElement === document.querySelector('.web-location input'));
+    await bar.press('Escape');
+    await tab('文件').click();
+    await expectView(false);
+    await p.getByLabel('选择本地预览文件').setInputFiles({
+      name: 'work.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from('# Saved draft'),
+    });
+    const draft = p.getByRole('heading', { name: 'Saved draft' });
+    await draft.waitFor();
+    await button('打开网页').click();
+    await expectView(true);
+    await loaded('/two');
+    await button('打开网页').click();
+    await expectView(false);
+    await draft.waitFor();
+    await button('打开网页').click();
+    await expectView(true);
+    await button('关闭右栏').click();
+    await expectView(false);
+    await button('切换工作栏').click();
+    await expectView(true);
+    await contact('论文助手').click();
+    await mark('论文助手');
+    await loaded('/two');
+    await expectView(true);
+    assert.equal(await guest("document.getElementById('field').value"), 'remember me');
+    await button('论文助手 的成员设置').click();
+    await expectView(false);
+    await close();
+    await expectView(true);
+    await button('展开右栏').click();
+    for (let i = 0; i < 50 && ((await view())?.bounds.width ?? 0) < 680; i++) await pause(30);
+    assert.ok(((await view())?.bounds.width ?? 0) > 680);
+    await button('还原右栏').click();
+    await guest("window.open('/popup');true");
+    await p.getByText('网站尝试打开新窗口，请在系统浏览器继续。').waitFor();
+    assert.equal((await view())?.count, 1);
+    await guest("document.getElementById('file').click()");
+    await p.getByText('下载已拦截。请在系统浏览器下载文件。').waitFor();
+    await navigate(url + '/cross');
+    await p.getByText(/已拦截此跳转|无法加载网页/).waitFor();
+    assert.equal(otherOriginRequests, 0);
+    await navigate(url + '/redirect');
+    await p.locator('.web-problem').waitFor();
+    assert.equal(p.url(), 'botmeld://workspace/');
+    assert.ok(!(await bar.inputValue()).includes('botmeld:'));
+    await button('关闭网页').click();
+    await expectView(undefined);
+    await button('打开网页').click();
+    await navigate(url + '/one');
+    await loaded('/one');
+    assert.deepEqual(await guest("[localStorage.getItem('test'),document.cookie]"), [null, '']);
+    await navigate(endpoint + '/explicit');
+    await p.waitForFunction(
+      (target) => document.querySelector<HTMLInputElement>('.web-location input')?.value === target,
+      endpoint + '/explicit',
+    );
+    await button('网页后退').click();
+    await loaded('/one');
+    await expectView(true);
+    await p.reload();
+    await expectView(undefined);
+  },
+);
