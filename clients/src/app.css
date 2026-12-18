@@ -577,8 +577,28 @@ button.primary.wide {
   box-shadow: var(--raised);
   text-align: center;
 }
-.connect > .brand {
+.connect-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-bottom: 23px;
+}
+.language {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.language.compact {
+  color: var(--dim);
+  gap: 2px;
+}
+.language.compact select {
+  border: 0;
+  width: auto;
+  padding: 6px 2px;
+  background: transparent;
+  font-size: 13px;
 }
 .connect h1 {
   margin: 11px 0 6px;

@@ -1,3 +1,4 @@
+import { tr, translated, locale } from './locale.ts';
 import { useEffect, useState } from 'react';
 import { ArrowUpCircle, CheckCircle2, Download, ExternalLink, RefreshCw } from 'lucide-react';
 import type { UpdateCommand, UpdateStatus } from './platform.ts';
@@ -22,14 +23,14 @@ function useUpdateStatus() {
 }
 function headline(s: UpdateStatus) {
   return {
-    idle: '尚未检查更新',
-    current: '已是最新版本',
-    checking: '正在检查更新…',
-    available: '发现新版本 v' + s.next,
-    downloading: '正在下载 · ' + s.percent + '%',
-    ready: '可重启更新至 v' + s.next,
-    installing: '正在准备重启…',
-    error: '更新未完成',
+    idle: tr('尚未检查更新'),
+    current: tr('已是最新版本'),
+    checking: tr('正在检查更新…'),
+    available: tr('发现新版本 v') + s.next,
+    downloading: tr('正在下载 · ') + s.percent + '%',
+    ready: tr('可重启更新至 v') + s.next,
+    installing: tr('正在准备重启…'),
+    error: tr('更新未完成'),
   }[s.phase];
 }
 export function UpdateEntry({ compact = false }: { compact?: boolean }) {
@@ -47,18 +48,18 @@ export function UpdateEntry({ compact = false }: { compact?: boolean }) {
   return (
     <Row
       icon={ArrowUpCircle}
-      titleText="关于与更新"
+      titleText={tr("关于与更新")}
       detail={`v${s.version}` + (s.next ? ' · ' + headline(s) : '')}
       onClick={show}
     />
   );
 }
-const modes = {
+const modes = translated({
   development: '开发环境已关闭自动更新。',
   portable: '便携版只支持手动升级。安装正式发布的 Windows 安装版后可自动更新。',
   local: '本地安装包尚未绑定发布源。首次正式发布后，请手动安装一次以启用自动更新。',
   installed: '',
-};
+});
 export function UpdatesPanel({ client }: { client: Client }) {
   const s = useUpdateStatus();
   const [message, show] = useState('');
@@ -74,9 +75,9 @@ export function UpdatesPanel({ client }: { client: Client }) {
         if (warning) return show(warning);
       }
       const result = await client.api.platform.update!(command);
-      if (!result.ok) show('操作失败，请重试。');
+      if (!result.ok) show(tr('操作失败，请重试。'));
     } catch {
-      show('无法完成操作，请检查本机存储后重试。');
+      show(tr('无法完成操作，请检查本机存储后重试。'));
     } finally {
       wait(false);
     }
@@ -93,7 +94,7 @@ export function UpdatesPanel({ client }: { client: Client }) {
           <strong>BotMeld</strong>
           <small>
             v{s.version} ·{' '}
-            {s.mode === 'portable' ? '便携版' : s.mode === 'development' ? '开发版' : 'Windows x64'}
+            {s.mode === 'portable' ? tr('便携版') : s.mode === 'development' ? tr('开发版') : 'Windows x64'}
           </small>
         </div>
         {s.mode !== 'installed' ? (
@@ -104,10 +105,10 @@ export function UpdatesPanel({ client }: { client: Client }) {
               {s.phase === 'current' || ready ? <CheckCircle2 size={18} /> : <ArrowUpCircle size={18} />}
               <div>
                 {headline(s)}
-                {s.checked && <small>上次检查 · {new Date(s.checked).toLocaleString()}</small>}
+                {s.checked && <small>{tr("上次检查 ·")} {new Date(s.checked).toLocaleString(locale())}</small>}
               </div>
             </div>
-            {s.phase === 'downloading' && <progress max={100} value={s.percent} aria-label="下载进度" />}
+            {s.phase === 'downloading' && <progress max={100} value={s.percent} aria-label={tr("下载进度")} />}
             {(message || s.problem) && (
               <p role="alert" className="caution">
                 {message || s.problem}
@@ -121,7 +122,7 @@ export function UpdatesPanel({ client }: { client: Client }) {
                   void client.api.platform.external(`https://github.com/${s.repository}/releases`)
                 }
               >
-                版本记录 <ExternalLink size={13} />
+                {tr("版本记录")} <ExternalLink size={13} />
               </button>
               <button
                 className="primary"
@@ -130,12 +131,12 @@ export function UpdatesPanel({ client }: { client: Client }) {
               >
                 <Action size={15} />
                 {ready
-                  ? '重启并安装'
+                  ? tr('重启并安装')
                   : available
-                    ? '下载更新'
+                    ? tr('下载更新')
                     : s.phase === 'error'
-                      ? '重新检查'
-                      : '检查更新'}
+                      ? tr('重新检查')
+                      : tr('检查更新')}
               </button>
             </div>
           </>
@@ -144,7 +145,7 @@ export function UpdatesPanel({ client }: { client: Client }) {
       {s.mode === 'installed' && (
         <section>
           <label className="setting">
-            更新通道
+            {tr("更新通道")}
             <select
               value={channel}
               disabled={frozen}
@@ -152,15 +153,15 @@ export function UpdatesPanel({ client }: { client: Client }) {
                 void send({ ...prefs, channel: e.target.value === 'beta' ? 'beta' : 'stable' })
               }
             >
-              <option value="stable">稳定版</option>
-              <option value="beta">测试版 Beta</option>
+              <option value="stable">{tr("稳定版")}</option>
+              <option value="beta">{tr("测试版 Beta")}</option>
             </select>
           </label>
           {(channel === 'beta' || s.version.includes('-beta')) && (
-            <small>测试版可能不稳定。切回稳定版后会等待更高版本，不会降级。</small>
+            <small>{tr("测试版可能不稳定。切回稳定版后会等待更高版本，不会降级。")}</small>
           )}
           <label className="setting">
-            自动检查更新
+            {tr("自动检查更新")}
             <input
               type="checkbox"
               role="switch"
@@ -170,7 +171,7 @@ export function UpdatesPanel({ client }: { client: Client }) {
             />
           </label>
           <label className="setting">
-            发现新版本时自动下载
+            {tr("发现新版本时自动下载")}
             <input
               type="checkbox"
               role="switch"
@@ -179,7 +180,7 @@ export function UpdatesPanel({ client }: { client: Client }) {
               onChange={(e) => void send({ ...prefs, autoDownload: e.target.checked })}
             />
           </label>
-          <small>仅在确认重启后安装。更新客户端不会重启服务器。</small>
+          <small>{tr("仅在确认重启后安装。更新客户端不会重启服务器。")}</small>
         </section>
       )}
     </div>
@@ -190,7 +191,7 @@ export function UpdateOnConnect({ client }: { client: Client }) {
   return s ? (
     <details className="connect-help">
       <summary>
-        关于与更新 · v{s.version}
+        {tr("关于与更新 · v")}{s.version}
         {s.next ? ' · ' + headline(s) : ''}
       </summary>
       <UpdatesPanel client={client} />

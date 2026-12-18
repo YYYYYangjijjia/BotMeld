@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 import { useState } from 'react';
 import { BookOpen, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useAction, useRead, useUI } from './context.ts';
@@ -19,14 +20,14 @@ export function Memory() {
       <div className="section-title">
         <h3>
           <BookOpen size={16} />
-          {project ? '项目记忆' : '成员记忆'}
+          {project ? tr('项目记忆') : tr('成员记忆')}
         </h3>
         <button className="link" disabled={!!draft || !online} onClick={() => edit({ text: '' })}>
           <Plus size={14} />
-          添加笔记
+          {tr("添加笔记")}
         </button>
       </div>
-      <small>手动记录，跨设备同步。不会自动加入模型上下文。</small>
+      <small>{tr("手动记录，跨设备同步。不会自动加入模型上下文。")}</small>
       {draft && (
         <form
           className="form"
@@ -42,10 +43,10 @@ export function Memory() {
               });
               edit(undefined);
               query.retry();
-            }, '笔记已保存');
+            }, tr('笔记已保存'));
           }}
         >
-          <Field label={note ? '编辑笔记' : '新笔记'}>
+          <Field label={note ? tr('编辑笔记') : tr('新笔记')}>
             <textarea
               rows={4}
               value={draft.text}
@@ -55,13 +56,13 @@ export function Memory() {
               onChange={(e) => edit({ ...draft, text: e.target.value })}
             />
           </Field>
-          {changed && <small className="caution">该笔记已变更，请复制草稿后重新打开。</small>}
+          {changed && <small className="caution">{tr("该笔记已变更，请复制草稿后重新打开。")}</small>}
           <div className="row">
             <button type="button" className="link" onClick={() => edit(undefined)}>
-              取消
+              {tr("取消")}
             </button>
             <button className="primary" disabled={!online || busy || changed || !draft.text.trim()}>
-              保存笔记
+              {tr("保存笔记")}
             </button>
           </div>
         </form>
@@ -69,7 +70,7 @@ export function Memory() {
       {!notes ? (
         <Loading {...query} />
       ) : !notes.length && !draft ? (
-        <Empty>还没有笔记</Empty>
+        <Empty>{tr("还没有笔记")}</Empty>
       ) : (
         notes.map((n) => (
           <article key={n.id}>
@@ -80,21 +81,21 @@ export function Memory() {
               <Icon
                 icon={Pencil}
                 size={14}
-                label="编辑笔记"
+                label={tr("编辑笔记")}
                 disabled={!!draft || !online}
                 onClick={() => edit({ note: n, text: n.text })}
               />
               <Icon
                 icon={Trash2}
                 size={14}
-                label="删除笔记"
+                label={tr("删除笔记")}
                 disabled={!!draft || !online}
                 onClick={() =>
                   open({
                     kind: 'confirm',
-                    title: '删除笔记？',
+                    title: tr('删除笔记？'),
                     description: n.text,
-                    action: '删除',
+                    action: tr('删除'),
                     danger: true,
                     onConfirm: async () => {
                       await api.post('saveMemory', {

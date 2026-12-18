@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 import { ArrowLeft, Download, FileText, Folder, FolderOpen, Paperclip, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { value } from './api.ts';
@@ -43,15 +44,15 @@ function Document({ source }: { source: Source }) {
       active = false;
     };
   }, [source, size, load, api, client, data.account, data.scopeVersion]);
-  if (size > maxFile) return <Empty>文件超过 32 MiB，暂不支持在这里打开。</Empty>;
+  if (size > maxFile) return <Empty>{tr("文件超过 32 MiB，暂不支持在这里打开。")}</Empty>;
   if (error) return <Empty>{error}</Empty>;
   if (!load)
     return (
       <button type="button" className="secondary" onClick={() => start(true)}>
-        读取文件 · {sizeLabel(size)}
+        {tr("读取文件 ·")} {sizeLabel(size)}
       </button>
     );
-  if (!bytes) return <progress aria-label="正在读取文件" max={size || 1} value={progress} />;
+  if (!bytes) return <progress aria-label={tr("正在读取文件")} max={size || 1} value={progress} />;
   const save = api.platform.saveFile;
   return (
     <>
@@ -64,12 +65,12 @@ function Document({ source }: { source: Source }) {
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                if (value(await save(name, bytes))) say('已保存副本');
+                if (value(await save(name, bytes))) say(tr('已保存副本'));
               })
             }
           >
             <Download size={14} />
-            保存副本
+            {tr("保存副本")}
           </button>
         )}
         {current?.sessionId === data.selected && current && !audience.team && !!size && (
@@ -77,7 +78,7 @@ function Document({ source }: { source: Source }) {
             type="button"
             className="link"
             disabled={added || Object.hasOwn(data.transfers, current.sessionId)}
-            title={'添加到与 ' + current.name + ' 的对话草稿'}
+            title={tr('添加到与 ') + current.name + tr(' 的对话草稿')}
             onClick={() => {
               const file = 'file' in source ? source.file : new File([bytes], name);
               remember(file);
@@ -85,7 +86,7 @@ function Document({ source }: { source: Source }) {
             }}
           >
             <Paperclip size={14} />
-            {added ? '已添加到草稿' : '添加到消息'}
+            {added ? tr('已添加到草稿') : tr('添加到消息')}
           </button>
         )}
       </div>
@@ -113,7 +114,7 @@ export function ProjectFiles({ projectId, children }: { projectId?: string; chil
         <div className="section-title">
           {heading && (
             <Icon
-              label={source ? '返回文件列表' : '上一级目录'}
+              label={source ? tr('返回文件列表') : tr('上一级目录')}
               icon={ArrowLeft}
               onClick={() => {
                 if (source) {
@@ -124,14 +125,14 @@ export function ProjectFiles({ projectId, children }: { projectId?: string; chil
             />
           )}
           <h3 className="clip fill" title={heading}>
-            {heading || (projectId ? '项目文件' : '查看文件')}
+            {heading || (projectId ? tr('项目文件') : tr('查看文件'))}
           </h3>
           {!source && (
             <>
               <input
                 type="file"
                 hidden
-                aria-label="选择本地预览文件"
+                aria-label={tr("选择本地预览文件")}
                 ref={local}
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -141,9 +142,9 @@ export function ProjectFiles({ projectId, children }: { projectId?: string; chil
               />
               <button type="button" className="link" onClick={() => local.current?.click()}>
                 <FolderOpen size={15} />
-                本地预览
+                {tr("本地预览")}
               </button>
-              {projectId && <Icon label="刷新项目文件" icon={RefreshCw} onClick={result.retry} />}
+              {projectId && <Icon label={tr("刷新项目文件")} icon={RefreshCw} onClick={result.retry} />}
             </>
           )}
         </div>
@@ -177,8 +178,8 @@ export function ProjectFiles({ projectId, children }: { projectId?: string; chil
                   }}
                 />
               ))}
-              {!v.items.length && <Empty>此目录暂无可查看的文件。</Empty>}
-              {v.limited && <small>仅展示部分条目。可在服务器上查看完整目录。</small>}
+              {!v.items.length && <Empty>{tr("此目录暂无可查看的文件。")}</Empty>}
+              {v.limited && <small>{tr("仅展示部分条目。可在服务器上查看完整目录。")}</small>}
             </>
           )
         )}

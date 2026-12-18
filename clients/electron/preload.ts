@@ -3,6 +3,7 @@ import type { Platform, Frame, UpdateStatus } from '../src/platform.ts';
 
 const platform: Platform = {
   voice: frame=>ipcRenderer.invoke('bm:voice',frame),
+  setLocale: (language) => ipcRenderer.send('bm:locale', language),
   setCaptionColors: (background, symbols) => ipcRenderer.send('bm:caption', background, symbols),
   sshProfile: () => ipcRenderer.invoke('bm:ssh-profile'),
   update: (command) => ipcRenderer.invoke('bm:update', command),

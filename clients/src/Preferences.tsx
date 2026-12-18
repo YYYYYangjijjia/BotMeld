@@ -1,3 +1,5 @@
+import { Language } from './Language.tsx';
+import { tr, translated } from './locale.ts';
 import { copyText, connectionLabel } from './platform.ts';
 import { UpdateEntry } from './Updates.tsx';
 import { useEffect, useState } from 'react';
@@ -32,23 +34,23 @@ function ArchivePolicy() {
   const days = Number(value);
   return (
     <section>
-      <h3>独立对话</h3>
+      <h3>{tr("独立对话")}</h3>
       <form
         className="row archive-policy"
         onSubmit={(e) => {
           e.preventDefault();
           void run(
             () => api.call('quick', { commandId: operationId(), kind: 'settings', days }),
-            '自动归档设置已保存',
+            tr('自动归档设置已保存'),
           );
         }}
       >
         <label className="fill" htmlFor="archive-days">
-          闲置后自动归档
+          {tr("闲置后自动归档")}
         </label>
         <input
           id="archive-days"
-          aria-label="自动归档天数"
+          aria-label={tr("自动归档天数")}
           type="number"
           min={0}
           max={3650}
@@ -56,16 +58,16 @@ function ArchivePolicy() {
           value={value}
           onChange={(e) => set(e.target.value)}
         />{' '}
-        天
+        {tr("天")}
         <button
           className="secondary"
           type="submit"
           disabled={busy || !online || !value || days === home.quickArchiveDays}
         >
-          保存
+          {tr("保存")}
         </button>
       </form>
-      <small>设为 0 关闭。所有设备共用，跳过置顶、未完成的工作和未发内容。</small>
+      <small>{tr("设为 0 关闭。所有设备共用，跳过置顶、未完成的工作和未发内容。")}</small>
     </section>
   );
 }
@@ -81,51 +83,52 @@ export function Settings() {
       if (ack && !ack.data) return;
       if (data.account === client.snapshot().account) {
         client.setNotify(true);
-        if (test) say('系统已接受测试通知');
+        if (test) say(tr('系统已接受测试通知'));
       }
     });
   return (
     <div className="form">
+      <section><Language /></section>
       <section>
-        <h3>连接</h3>
+        <h3>{tr("服务器与工作台")}</h3>
         <Row
           icon={Monitor}
-          titleText="服务器与设备"
+          titleText={tr("服务器与设备")}
           detail={data.account && connectionLabel(data.account)}
           onClick={() => open({ kind: 'devices' })}
         />
         <Row
           icon={Activity}
-          titleText="服务与状态"
-          detail="状态概览、监控提醒与服务连接"
+          titleText={tr("服务与状态")}
+          detail={tr("状态概览、监控提醒与服务连接")}
           onClick={() => open({ kind: 'monitors' })}
         />
         <Row
           icon={Cloud}
-          titleText="Codex 与用量"
-          detail={data.engine ? (data.engine.signedIn ? '服务器已登录' : '未登录') : '查看登录状态与模型'}
+          titleText={tr("Codex 与用量")}
+          detail={data.engine ? (data.engine.signedIn ? tr('服务器已登录') : tr('未登录')) : tr('查看登录状态与模型')}
           onClick={() => open({ kind: 'engine' })}
         />
         <HarnessLink />
       </section>
       <ArchivePolicy key={home.quickArchiveDays} />
       <section>
-        <h3>此设备</h3>
+        <h3>{tr("此设备")}</h3>
         <VoiceLink/>
         <UpdateEntry />
         <div className="setting">
           <label className="check">
             <Bell size={16} />
-            桌面通知
+            {tr("桌面通知")}
           </label>
           <div className="row">
             {data.notify && test && (
               <button className="link" disabled={busy} onClick={check}>
-                测试通知
+                {tr("测试通知")}
               </button>
             )}
             <input
-              aria-label="桌面通知"
+              aria-label={tr("桌面通知")}
               type="checkbox"
               role="switch"
               disabled={busy}
@@ -134,27 +137,27 @@ export function Settings() {
             />
           </div>
         </div>
-        <small>窗口不在前台时提醒待办，不显示消息正文。退出应用后将停止通知。</small>
+        <small>{tr("窗口不在前台时提醒待办，不显示消息正文。退出应用后将停止通知。")}</small>
         <div className="setting">
-          配色
+          {tr("配色")}
           <Swatches />
         </div>
         <div className="setting">
-          显示模式
+          {tr("显示模式")}
           <button className="secondary" onClick={() => setDark(!dark)}>
             {dark ? <Moon size={14} /> : <Sun size={14} />}
-            {dark ? '深色' : '浅色'}
+            {dark ? tr('深色') : tr('浅色')}
           </button>
         </div>
       </section>
       <section>
-        <h3>键盘操作</h3>
+        <h3>{tr("键盘操作")}</h3>
         {[
-          ['全局搜索', 'Ctrl K'],
-          ['新建对话', 'Ctrl N'],
-          ['打开收件箱', 'Ctrl I'],
-          ['切换导航栏', 'Ctrl B'],
-          ['输入换行', 'Shift Enter'],
+          [tr('全局搜索'), 'Ctrl K'],
+          [tr('新建对话'), 'Ctrl N'],
+          [tr('打开收件箱'), 'Ctrl I'],
+          [tr('切换导航栏'), 'Ctrl B'],
+          [tr('输入换行'), 'Shift Enter'],
         ].map(([k, v]) => (
           <div className="setting" key={k}>
             {k}
@@ -181,10 +184,10 @@ export function Devices() {
   const disconnect = () =>
     open({
       kind: 'confirm',
-      title: '清除此设备的连接',
+      title: tr('清除此设备的连接'),
       description:
-        '本机配对记录、本地草稿和未发送的消息会被清除。服务器上的会话会保留。如需撤销设备权限，请从另一台管理设备移除这台电脑。',
-      action: '清除连接',
+        tr('本机配对记录、本地草稿和未发送的消息会被清除。服务器上的会话会保留。如需撤销设备权限，请从另一台管理设备移除这台电脑。'),
+      action: tr('清除连接'),
       danger: true,
       allowOffline: true,
       onConfirm: () => client.forget(),
@@ -199,19 +202,19 @@ export function Devices() {
         </div>
       </div>
       {!self.persistent && (
-        <small className="caution">系统安全存储不可用。配对、草稿和离线消息仅在本次运行期间保留。</small>
+        <small className="caution">{tr("系统安全存储不可用。配对、草稿和离线消息仅在本次运行期间保留。")}</small>
       )}
-      <Row icon={Activity} titleText="服务连接" onClick={() => open({ kind: 'monitors', connections: true })} />
-      <h3>已连接设备</h3>
+      <Row icon={Activity} titleText={tr("服务连接")} onClick={() => open({ kind: 'monitors', connections: true })} />
+      <h3>{tr("已连接设备")}</h3>
       {info ? (
         info.devices.map((d) => (
           <div key={d.id} className="row device">
             {d.platform === 'windows' ? <Monitor size={18} /> : <Smartphone size={18} />}
             <div className="fill">
               <strong>{d.name}</strong>
-              {self.deviceId === d.id && <small> · 当前设备</small>}
+              {self.deviceId === d.id && <small> {tr("· 当前设备")}</small>}
               <small className="block">
-                {d.manage ? '管理设备' : '普通设备'} · 配对于 <Time at={d.createdAt} />
+                {d.manage ? tr('管理设备') : tr('普通设备')} {tr("· 配对于")} <Time at={d.createdAt} />
               </small>
             </div>
             {self.manage && self.deviceId !== d.id && (
@@ -221,9 +224,9 @@ export function Devices() {
                 onClick={() =>
                   open({
                     kind: 'confirm',
-                    title: '移除 ' + d.name,
-                    description: '此设备将断开连接，已有凭据失效。需要重新配对才能再次访问。',
-                    action: '撤销访问',
+                    title: tr('移除 ') + d.name,
+                    description: tr('此设备将断开连接，已有凭据失效。需要重新配对才能再次访问。'),
+                    action: tr('撤销访问'),
                     danger: true,
                     onConfirm: async () => {
                       await api.call('device', { kind: 'revoke', deviceId: d.id });
@@ -232,7 +235,7 @@ export function Devices() {
                   })
                 }
               >
-                移除
+                {tr("移除")}
               </button>
             )}
           </div>
@@ -242,7 +245,7 @@ export function Devices() {
       )}
       {self.manage && (
         <section className="form">
-          <h3>配对另一台设备</h3>
+          <h3>{tr("配对另一台设备")}</h3>
           <label className="check">
             <input
               type="checkbox"
@@ -252,26 +255,26 @@ export function Devices() {
                 setManage(e.target.checked);
               }}
             />
-            允许新设备管理其他设备
+            {tr("允许新设备管理其他设备")}
           </label>
           {invite ? (
             <>
-              <small>三分钟内可用一次。仅在你自己的设备上输入。</small>
+              <small>{tr("三分钟内可用一次。仅在你自己的设备上输入。")}</small>
               <div className="row">
                 <input
-                  aria-label="新配对码"
+                  aria-label={tr("新配对码")}
                   readOnly
                   type="password"
                   value={invite}
                   onClick={(e) => e.currentTarget.select()}
                 />
                 <Icon
-                  label="复制配对码"
+                  label={tr("复制配对码")}
                   icon={Copy}
                   onClick={() =>
                     void copyText(invite).then(
-                      () => say('配对码已复制'),
-                      () => say('复制失败，可选中后手动复制'),
+                      () => say(tr('配对码已复制')),
+                      () => say(tr('复制失败，可选中后手动复制')),
                     )
                   }
                 />
@@ -288,13 +291,13 @@ export function Devices() {
               })
             }
           >
-            生成一次性配对码
+            {tr("生成一次性配对码")}
           </button>
         </section>
       )}
       <button type="button" className="link danger" onClick={disconnect}>
         <LogOut size={15} />
-        清除本机连接
+        {tr("清除本机连接")}
       </button>
     </div>
   );
@@ -304,35 +307,35 @@ function Meter({ q, label }: { q: Quota; label: string }) {
   if (!q) return null;
   const period = q.minutes
     ? q.minutes % 1440 === 0
-      ? q.minutes / 1440 + ' 天'
+      ? q.minutes / 1440 + tr(' 天')
       : q.minutes % 60 === 0
-        ? q.minutes / 60 + ' 小时'
-        : q.minutes + ' 分钟'
+        ? q.minutes / 60 + tr(' 小时')
+        : q.minutes + tr(' 分钟')
     : label;
   return (
     <div className="meter">
       <div className="row">
         <strong>{period}</strong>
         <span className="fill" />
-        <span>剩余 {Math.floor(q.remainingPercent)}%</span>
+        <span>{tr("剩余")} {Math.floor(q.remainingPercent)}%</span>
       </div>
       <progress max={100} value={q.remainingPercent} />
       {q.resetsAt && (
         <small>
-          <Time at={q.resetsAt * 1000} /> 重置
+          <Time at={q.resetsAt * 1000} /> {tr("重置")}
         </small>
       )}
     </div>
   );
 }
-const levels: Record<string, string> = {
+const levels: Record<string, string> = translated({
   none: '无',
   minimal: '最低',
   low: '低',
   medium: '中',
   high: '高',
   xhigh: '极高',
-};
+});
 import type { Choice } from './presets.ts';
 export function ModelPicker({
   engine,
@@ -347,32 +350,32 @@ export function ModelPicker({
   const current = engine.models.find((v) => v.id === model);
   return (
     <div className="fields model-fields">
-      <Field label="模型">
+      <Field label={tr("模型")}>
         <select
-          aria-label="模型"
+          aria-label={tr("模型")}
           value={model}
           onChange={(e) => {
             change({ model: e.target.value || undefined });
           }}
         >
-          <option value="">跟随引擎</option>
+          <option value="">{tr("跟随引擎")}</option>
           {model && !current && (
             <option value={model} disabled>
-              {model} · 暂不可用
+              {model} {tr("· 暂不可用")}
             </option>
           )}
           {engine.models.map((v) => (
             <option key={v.id} value={v.id}>
               {v.name}
-              {v.isDefault ? ' · 默认' : ''}
+              {v.isDefault ? tr(' · 默认') : ''}
             </option>
           ))}
         </select>
       </Field>
       {!!current?.efforts.length && (
-        <Field label="推理强度">
+        <Field label={tr("推理强度")}>
           <select value={effort} onChange={(e) => change({ model, effort: e.target.value || undefined })}>
-            <option value="">默认</option>
+            <option value="">{tr("默认")}</option>
             {current.efforts.map((l) => (
               <option key={l} value={l}>
                 {levels[l] ?? l}
@@ -414,30 +417,30 @@ export function Models() {
             effort: effort || null,
           });
           back();
-        }, '已保存，下轮执行生效');
+        }, tr('已保存，下轮执行生效'));
       }}
     >
       <div className="row">
         <Cloud size={19} />
         <strong>Codex</strong>
-        <small>{engine && (engine.signedIn ? '已登录' : '未登录')}</small>
+        <small>{engine && (engine.signedIn ? tr('已登录') : tr('未登录'))}</small>
         <span className="fill" />
-        <Icon label="刷新引擎" icon={RefreshCw} onClick={retry} />
+        <Icon label={tr("刷新引擎")} icon={RefreshCw} onClick={retry} />
       </div>
       {(!engine || error) && <Loading error={error} retry={retry} />}
       {engine && (
         <>
           <div className="quota">
-            <Meter q={engine.quota?.primary ?? null} label="主要额度" />
-            <Meter q={engine.quota?.secondary ?? null} label="次要额度" />
-            {!engine.quota && <small>本次未获得用量信息</small>}
+            <Meter q={engine.quota?.primary ?? null} label={tr("主要额度")} />
+            <Meter q={engine.quota?.secondary ?? null} label={tr("次要额度")} />
+            {!engine.quota && <small>{tr("本次未获得用量信息")}</small>}
           </div>
           {m && !m.direct ? (
             <>
               <div className="row">
                 {!m.quick && <Avatar member={m} />}
                 <b className="clip">{m.name}</b>
-                <small>{m.quick ? '独立对话' : '当前会话'}</small>
+                <small>{m.quick ? tr('独立对话') : tr('当前会话')}</small>
               </div>
               <ModelPicker
                 engine={engine}
@@ -448,7 +451,7 @@ export function Models() {
                 }}
               />
               <small>
-                {blocked ? '请在当前任务和待处理请求结束后更改模型。' : '下轮生效，沿用当前 Codex 会话。'}
+                {blocked ? tr('请在当前任务和待处理请求结束后更改模型。') : tr('下轮生效，沿用当前 Codex 会话。')}
               </small>
               <Footer busy={busy} disabled={blocked || (!!model && !current) || !engine.signedIn} />
             </>
@@ -478,7 +481,7 @@ export function Access({ member }: { member?: Member }) {
         <b>{b.name}</b>
         <Settings2 size={15} />
       </div>
-      {!home.projects.length && <Empty>创建项目后，可以在这里授权。</Empty>}
+      {!home.projects.length && <Empty>{tr("创建项目后，可以在这里授权。")}</Empty>}
       {!value ? (
         <Loading error={error} retry={retry} />
       ) : (
@@ -490,12 +493,12 @@ export function Access({ member }: { member?: Member }) {
               <ProjectIcon p={project} />
               <b className="clip fill">{project.name}</b>
               {joined && (
-                <Icon label="进入项目会话" icon={ChevronRight} onClick={() => go(joined.sessionId)} />
+                <Icon label={tr("进入项目会话")} icon={ChevronRight} onClick={() => go(joined.sessionId)} />
               )}
               <select
                 disabled={!online}
                 value={grant?.mode ?? 'none'}
-                aria-label={project.name + ' 的访问范围'}
+                aria-label={project.name + tr(' 的访问范围')}
                 onChange={(e) => {
                   const mode = e.target.value;
                   const perform = async () => {
@@ -509,19 +512,19 @@ export function Access({ member }: { member?: Member }) {
                   };
                   open({
                     kind: 'confirm',
-                    title: e.target.selectedOptions[0].textContent ?? '更改权限',
+                    title: e.target.selectedOptions[0].textContent ?? tr('更改权限'),
                     description:
-                      b.name + ' · ' + project.name + '。权限调整后会重新核对任务和订阅的可见范围。',
-                    action: '确认更改',
+                      b.name + ' · ' + project.name + tr('。权限调整后会重新核对任务和订阅的可见范围。'),
+                    action: tr('确认更改'),
                     onConfirm: perform,
                     danger: mode === 'none',
                   });
                 }}
               >
-                <option value="none">无权限</option>
-                <option value="view">只读访问</option>
-                <option value="delegate">访问并委派</option>
-                <option value="join">加入项目</option>
+                <option value="none">{tr("无权限")}</option>
+                <option value="view">{tr("只读访问")}</option>
+                <option value="delegate">{tr("访问并委派")}</option>
+                <option value="join">{tr("加入项目")}</option>
               </select>
             </div>
           );
@@ -554,7 +557,7 @@ export function Reminders({ member }: { member?: Member }) {
             mode: follow ? 'followup' : 'alert',
           });
           back();
-        }, '提醒已保存');
+        }, tr('提醒已保存'));
       }}
     >
       <div className="row">
@@ -565,20 +568,20 @@ export function Reminders({ member }: { member?: Member }) {
       {!member && bot?.scope.kind === 'private' && (
         <Row
           icon={CalendarClock}
-          titleText="周期任务"
-          detail="每日、每周或跨项目简报"
+          titleText={tr("周期任务")}
+          detail={tr("每日、每周或跨项目简报")}
           onClick={() => open({ kind: 'routines', member: bot })}
         />
       )}
-      <Field label="时间" hint="使用本机时区。到时由服务器触发，客户端关闭期间的提醒可以在收件箱查看。">
+      <Field label={tr("时间")} hint={tr("使用本机时区。到时由服务器触发，客户端关闭期间的提醒可以在收件箱查看。")}>
         <input type="datetime-local" required value={when} onChange={(e) => schedule(e.target.value)} />
       </Field>
-      <Field label="内容">
+      <Field label={tr("内容")}>
         <textarea maxLength={600} rows={3} required value={text} onChange={(e) => edit(e.target.value)} />
       </Field>
       <label className="check">
         <input type="checkbox" checked={follow} onChange={(e) => activate(e.target.checked)} />
-        到时唤醒 {bot?.name} 跟进
+        {tr("到时唤醒")} {bot?.name} {tr("跟进")}
       </label>
       {home.reminders
         .filter((t) => t.sessionId === sessionId)
@@ -589,14 +592,14 @@ export function Reminders({ member }: { member?: Member }) {
             <span className="fill" />
             <Time at={t.at} />
             <Icon
-              label="取消提醒"
+              label={tr("取消提醒")}
               icon={Trash2}
               onClick={() =>
                 open({
                   kind: 'confirm',
-                  title: '取消提醒',
+                  title: tr('取消提醒'),
                   description: t.text,
-                  action: '取消提醒',
+                  action: tr('取消提醒'),
                   onConfirm: () =>
                     api.post('postBoard', { kind: 'cancelReminder', sessionId, reminderId: t.id }),
                 })
@@ -604,7 +607,7 @@ export function Reminders({ member }: { member?: Member }) {
             />
           </div>
         ))}
-      <Footer busy={busy} label="添加提醒" disabled={!text.trim()} />
+      <Footer busy={busy} label={tr("添加提醒")} disabled={!text.trim()} />
     </form>
   );
 }

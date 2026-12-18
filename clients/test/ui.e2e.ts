@@ -65,6 +65,10 @@ test(
       await start();
       await p.locator('.fresh').waitFor();
       await shot('empty');
+      await p.locator('.fresh .primary').click();
+      assert.equal(await sheet.getByLabel('名字', { exact: true }).inputValue(), '日常助手');
+      assert.equal(await sheet.getByLabel('职责', { exact: true }).inputValue(), '日常助理');
+      await button('取消').click();
       await button('新建全局助手').click();
       await sheet.getByLabel('名字').fill('论文助手');
       await sheet.getByLabel('职责').fill('跟进文献');

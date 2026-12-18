@@ -1,3 +1,4 @@
+import { tr, translated } from './locale.ts';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Mic, Pause, Play, Square, X } from 'lucide-react';
 import { type Member, type Project } from './api.ts';
@@ -16,12 +17,12 @@ type Props = {
   direct?: boolean;
   disabled?: boolean;
 };
-const hints: Record<Phase, string> = {
+const hints: Record<Phase, string> = translated({
   starting: '正在连接',
   recording: '听写中',
   paused: '已暂停',
   finishing: '等待定稿',
-};
+});
 type Active = ReturnType<typeof recordVoice> & { held?: string; auto: boolean; stopping?: boolean };
 
 export function useVoice({ input, draftKey, member, project, onlyFocused, direct, disabled }: Props) {
@@ -128,8 +129,8 @@ export function useVoice({ input, draftKey, member, project, onlyFocused, direct
                   field.setSelectionRange(from + text.length, from + text.length);
                   field.scrollTop = field.scrollHeight;
                 });
-                if (!within) say('草稿超出长度限制，请删减后发送');
-                if (reason) say('听写中断，已保留未确认的文字');
+                if (!within) say(tr('草稿超出长度限制，请删减后发送'));
+                if (reason) say(tr('听写中断，已保留未确认的文字'));
               }
             } else if (reason && reason !== 'speech_cancelled') {
               if (reason === 'speech_not_configured' || reason === 'speech_disabled') open({ kind: 'voice' });
@@ -223,8 +224,8 @@ export function useVoice({ input, draftKey, member, project, onlyFocused, direct
       supported && !preview ? (
         <Icon
           icon={Mic}
-          label="语音输入"
-          title={['语音输入', preferences.shortcut].filter(Boolean).join(' · ')}
+          label={tr("语音输入")}
+          title={[tr('语音输入'), preferences.shortcut].filter(Boolean).join(' · ')}
           disabled={!online || disabled}
           onClick={() => start()}
           onContextMenu={(e) => {
@@ -246,12 +247,12 @@ export function useVoice({ input, draftKey, member, project, onlyFocused, direct
         {!ending && preview.phase !== 'starting' && (
           <Icon
             icon={preview.phase === 'paused' ? Play : Pause}
-            label={preview.phase === 'paused' ? '继续听写' : '暂停听写'}
+            label={preview.phase === 'paused' ? tr('继续听写') : tr('暂停听写')}
             onClick={() => current.current?.pause()}
           />
         )}
-        <Icon icon={X} label="取消听写" onClick={() => current.current?.abort('discard')} />
-        <Icon icon={Square} label="结束听写" disabled={ending} onClick={() => stop(true)} />
+        <Icon icon={X} label={tr("取消听写")} onClick={() => current.current?.abort('discard')} />
+        <Icon icon={Square} label={tr("结束听写")} disabled={ending} onClick={() => stop(true)} />
       </div>
     ),
   };

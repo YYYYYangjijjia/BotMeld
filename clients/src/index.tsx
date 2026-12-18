@@ -1,3 +1,4 @@
+import { tr, setLocale, onLocaleChange, locale } from './locale.ts';
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChevronRight, PanelLeft, RefreshCw, X } from 'lucide-react';
@@ -23,7 +24,9 @@ import './panels.css';
 import './responsive.css';
 import './workbench.css';
 
+setLocale(localStorage.getItem('language') === 'en' ? 'en' : 'zh-CN');
 function App({ client }: { client: Client }) {
+  useSyncExternalStore(onLocaleChange,locale);
   const data = useSyncExternalStore(client.subscribe, client.snapshot);
   useEffect(() => client.start(), [client]);
   const [theme, setTheme] = useState<Theme>(() => {
@@ -246,10 +249,10 @@ function Workspace(props: Props) {
       <div className="shell">
         {!online && (
           <div role="status" className="network">
-            {data.problem ?? '正在重新连接…'}
-            <span>普通私聊可暂存，恢复后自动发送</span>
+            {data.problem ?? tr('正在重新连接…')}
+            <span>{tr("普通私聊可暂存，恢复后自动发送")}</span>
             <button className="link" onClick={() => void client.connect()}>
-              <RefreshCw size={13} /> 重连
+              <RefreshCw size={13} /> {tr("重连")}
             </button>
           </div>
         )}
@@ -262,12 +265,12 @@ function Workspace(props: Props) {
           {panes.drawer && (
             <button
               type="button"
-              aria-label="收起菜单"
+              aria-label={tr("收起菜单")}
               className="scrim"
               onClick={panes.drawer === 'right' && phone ? hide : panes.read}
             />
           )}
-          <nav aria-label="会话" className="left" inert={!panes.left}>
+          <nav aria-label={tr("会话")} className="left" inert={!panes.left}>
             <Navigation close={panes.read} />
           </nav>
           {panes.separator('left')}
@@ -275,7 +278,7 @@ function Workspace(props: Props) {
             {current ? <Conversation {...{ toggleLeft, toggleRight }} /> : <Fresh start={toggleLeft} />}
           </main>
           {panes.separator('right')}
-          <aside className="right" aria-label="工作台侧栏" inert={!panes.right}>
+          <aside className="right" aria-label={tr("工作台侧栏")} inert={!panes.right}>
             {route && (
               <PanelScope
                 {...{ route, setRoute, narrow, phone, hide }}
@@ -298,21 +301,22 @@ function Fresh({ start }: { start: () => void }) {
   const { open, data } = useUI();
   return (
     <div className="fresh">
-      <Icon label="切换导航" icon={PanelLeft} onClick={start} />
+      <Icon label={tr("切换导航")} icon={PanelLeft} onClick={start} />
       <Companions />
-      <h1>{data.selected ? '正在打开对话…' : '从哪儿开始？'}</h1>
+      <h1>{data.selected ? tr('正在打开对话…') : tr('从哪儿开始？')}</h1>
       {!data.selected && (
         <>
-          <p>和一个常驻助手聊聊，或让一支团队持续跟进项目。</p>
+          <p>{tr("和一个常驻助手聊聊，或让一支团队持续跟进项目。")}</p>
           <div className="row">
-            <button className="primary" onClick={() => open({ kind: 'newBot' })}>
-              创建全局助手
+            <button className="primary" onClick={() => open({ kind: 'newBot', starter:true })}>
+              {tr("创建全局助手")}
               <ChevronRight size={15} />
             </button>
             <button className="secondary" onClick={() => open({ kind: 'newProject' })}>
-              新建项目
+              {tr("新建项目")}
             </button>
           </div>
+          <button className="link" onClick={() => open({kind:'create'})}>{tr('简短的问答可以直接开始独立对话。')}</button>
         </>
       )}
     </div>
@@ -325,8 +329,8 @@ else
     <main className="welcome">
       <div className="connect">
         <Logo />
-        <h1>请从 BotMeld 客户端打开</h1>
-        <p>此页面需要使用设备端的安全连接。</p>
+        <h1>{tr("请从 BotMeld 客户端打开")}</h1>
+        <p>{tr("此页面需要使用设备端的安全连接。")}</p>
       </div>
     </main>,
   );

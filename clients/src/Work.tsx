@@ -1,3 +1,4 @@
+import { tr, translated, locale } from './locale.ts';
 import { useState } from 'react';
 import { ChevronRight, FileText, MessageSquare, RefreshCw, Send } from 'lucide-react';
 import type { Member } from './api.ts';
@@ -13,13 +14,13 @@ function WorkerField({ bot, id, onPick }: { bot: Member; id: string; onPick: (s:
     (m) => m.scope.kind === bot.scope.kind && m.scope.id === bot.scope.id && m.role === 'worker',
   );
   return (
-    <Field label="执行者">
+    <Field label={tr("执行者")}>
       <select value={id} onChange={(e) => onPick(e.target.value)}>
-        <option value="">新建独立 Worker</option>
+        <option value="">{tr("新建独立 Worker")}</option>
         {workers.map((w) => (
           <option value={w.id} key={w.id} disabled={!!w.busy}>
             {w.name}
-            {w.busy ? ' · 执行中' : w.archived ? ' · 唤醒复用' : ' · 复用'}
+            {w.busy ? tr(' · 执行中') : w.archived ? tr(' · 唤醒复用') : tr(' · 复用')}
           </option>
         ))}
       </select>
@@ -28,7 +29,7 @@ function WorkerField({ bot, id, onPick }: { bot: Member; id: string; onPick: (s:
 }
 export function Delegate({ bot, workerId, previous, board, basis }: Extract<Sheet, { kind: 'delegate' }>) {
   const { api, data, open, close, show, tasks, home } = useUI();
-  const [title, setTitle] = useState(previous ? previous.title + ' · 复核' : '');
+  const [title, setTitle] = useState(previous ? previous.title + tr(' · 复核') : '');
   const [brief, write] = useState('');
   const [receiver, select] = useState(bot.id);
   const [worker, pick] = useState(workerId ?? '');
@@ -71,51 +72,51 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
           close();
           show('work');
           if (result.taskId) open({ kind: 'task', taskId: result.taskId, botId: bot.id });
-        }, '任务已创建');
+        }, tr('任务已创建'));
       }}
     >
       <div className="row">
         <Avatar member={bot} />
         <strong>{bot.name}</strong>
-        <small>结果将回到此对话</small>
+        <small>{tr("结果将回到此对话")}</small>
       </div>
       {(board || basis) && (
         <div className="citation">
-          <b>{board ? '关联共享板' : '关联原消息'}</b>
-          <span>{snippet || '引用已更新，请重新选择'}</span>
+          <b>{board ? tr('关联共享板') : tr('关联原消息')}</b>
+          <span>{snippet || tr('引用已更新，请重新选择')}</span>
         </div>
       )}
-      <Field label="任务名称">
+      <Field label={tr("任务名称")}>
         <input
           required
           maxLength={120}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="例如，复核实验结论"
+          placeholder={tr("例如，复核实验结论")}
         />
       </Field>
-      <Field label="要求和交付物">
+      <Field label={tr("要求和交付物")}>
         <textarea
           rows={4}
           required
           maxLength={8000}
           value={brief}
-          placeholder="说明要解决的问题，以及怎样算完成"
+          placeholder={tr("说明要解决的问题，以及怎样算完成")}
           onChange={(e) => write(e.target.value)}
         />
       </Field>
       {previous ? (
-        <Field label={'关联 T-' + previous.number + ' · ' + previous.title}>
+        <Field label={tr('关联 T-') + previous.number + ' · ' + previous.title}>
           <select value={mode} onChange={(e) => choose(e.target.value)}>
-            <option value="independent">独立复核 · 新建隔离会话</option>
+            <option value="independent">{tr("独立复核 · 新建隔离会话")}</option>
             {previous.status === 'accepted' && previous.executor && !previous.stale && (
-              <option value="continue">继续工作 · 复用原 Worker</option>
+              <option value="continue">{tr("继续工作 · 复用原 Worker")}</option>
             )}
           </select>
         </Field>
       ) : (
         <>
-          <Field label="负责人">
+          <Field label={tr("负责人")}>
             <select
               value={receiver}
               onChange={(e) => {
@@ -124,7 +125,7 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
                 depends('');
               }}
             >
-              <option value={bot.id}>{bot.name} · 当前助手</option>
+              <option value={bot.id}>{bot.name} {tr("· 当前助手")}</option>
               {directory?.bots
                 .filter((m) => m.id !== bot.id)
                 .map((b) => (
@@ -135,7 +136,7 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
                 ))}
               {projects?.map((p) => (
                 <option value={'project:' + p.id} key={p.id}>
-                  {p.name} · 项目
+                  {p.name} {tr("· 项目")}
                 </option>
               ))}
             </select>
@@ -143,14 +144,14 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
           {receiver === bot.id && <WorkerField bot={bot} id={worker} onPick={pick} />}
         </>
       )}
-      {blocked && <small className="caution">这个 Worker 正忙，可改为新建或向当前任务补充要求。</small>}
+      {blocked && <small className="caution">{tr("这个 Worker 正忙，可改为新建或向当前任务补充要求。")}</small>}
       <details className="more-options">
-        <summary>依赖、工具与验收</summary>
+        <summary>{tr("依赖、工具与验收")}</summary>
         <div className="form">
           {receiver === bot.id && (
-            <Field label="前置任务">
+            <Field label={tr("前置任务")}>
               <select value={need} onChange={(e) => depends(e.target.value)}>
-                <option value="">立即开始</option>
+                <option value="">{tr("立即开始")}</option>
                 {tasks
                   .filter((t) => t.scope.id === bot.scope.id && !t.stale && t.status !== 'cancelled')
                   .map((t) => (
@@ -161,7 +162,7 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
               </select>
             </Field>
           )}
-          <Field label="工作形象">
+          <Field label={tr("工作形象")}>
             <select value={prop} onChange={(e) => setProp(e.target.value)}>
               {Object.entries(workerTools)
                 .filter(([v]) => v !== 'auto')
@@ -172,7 +173,7 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
                 ))}
             </select>
           </Field>
-          <Field label="自动复核的报告数上限">
+          <Field label={tr("自动复核的报告数上限")}>
             <input
               type="number"
               min={1}
@@ -185,28 +186,28 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
       </details>
       <Footer
         busy={busy}
-        label="确认派工"
+        label={tr("确认派工")}
         disabled={!title.trim() || !brief.trim() || blocked || (!!(board || basis) && !snippet)}
       />
     </form>
   );
 }
 
-const outcomes: Record<string, string> = {
+const outcomes: Record<string, string> = translated({
   received: '已接收',
   delivered: '已送达',
   applied: '已生效',
   uncertain: '待核对',
   refused: '未执行',
   superseded: '已被替代',
-};
-const origins: Record<string, string> = {
+});
+const origins: Record<string, string> = translated({
   worker: '执行会话',
   bot: '助手',
   panel: '工作面板',
   board: '共享板',
-};
-const logs: Record<string, string> = {
+});
+const logs: Record<string, string> = translated({
   requested: '收到委派',
   assigned: '分配执行者',
   ready: '依赖已就绪',
@@ -225,7 +226,7 @@ const logs: Record<string, string> = {
   project_decision: '全队决定',
   subagent: '原生子代理活动',
   upstream_changed: '前置任务已变更',
-};
+});
 
 export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
   const ui = useUI();
@@ -260,7 +261,7 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
     input('');
     change(undefined);
     retry();
-    say(result.outcome ? outcomes[result.outcome] : '已提交');
+    say(result.outcome ? outcomes[result.outcome] : tr('已提交'));
   };
   const begin = (action: string) => {
     if (needsText(action)) {
@@ -279,9 +280,9 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
           ' · ' +
           t.title +
           (action === 'cancel'
-            ? '\n将停止这项工作的后续执行，已完成的外部操作不会撤销。'
+            ? tr('\n将停止这项工作的后续执行，已完成的外部操作不会撤销。')
             : action === 'resume'
-              ? '\n请先核对中断前的执行结果。'
+              ? tr('\n请先核对中断前的执行结果。')
               : ''),
         danger: action === 'cancel',
         onConfirm: () => control(action),
@@ -298,7 +299,7 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
         <Time at={t.updatedAt} />
       </div>
       <h2>{t.title}</h2>
-      {t.stale && <div className="notice caution">这项工作所依据的消息已更正或撤回。</div>}
+      {t.stale && <div className="notice caution">{tr("这项工作所依据的消息已更正或撤回。")}</div>}
       {d.brief && <p className="plain">{d.brief}</p>}
       <div className="route">
         {[t.originalRequester, t.ownerId, t.executor?.id]
@@ -319,7 +320,7 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
       {link && owner && (
         <Row
           icon={MessageSquare}
-          titleText="打开原工作范围"
+          titleText={tr("打开原工作范围")}
           detail={owner.name}
           onClick={() => go(owner.sessionId, 'work')}
         />
@@ -327,20 +328,20 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
       {!link && owner && owner.id !== botId && (
         <Row
           icon={MessageSquare}
-          titleText={'在 ' + owner.name + ' 处管理任务'}
+          titleText={tr('在 {0} 处管理任务',owner.name)}
           onClick={() => open({ kind: 'task', taskId, botId: owner.id })}
         />
       )}
       {executor && t.executor?.sessionId && executor.sessionId !== ui.current?.sessionId && (
         <Row
           lead={<Avatar member={executor} size={27} />}
-          titleText="打开执行会话"
+          titleText={tr("打开执行会话")}
           detail={executor.name}
           onClick={() => go(executor.sessionId)}
         />
       )}
       {t.progress && <div className="notice plain">{t.progress}</div>}
-      {d.reason && <small className="caution">执行记录 · {d.reason}</small>}
+      {d.reason && <small className="caution">{tr("执行记录 ·")} {d.reason}</small>}
       {d.requests
         .filter((i) => i.available && !i.automatic)
         .map((i) => (
@@ -348,14 +349,14 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
         ))}
       {t.report && (
         <div className="report-box">
-          <strong>成果 · v{t.report.version}</strong>
+          <strong>{tr("成果 · v")}{t.report.version}</strong>
           <p>{t.report.summary}</p>
           {(d.reports ?? [t.report]).map((r) => (
             <Row
               icon={FileText}
               title={r.name}
               titleText={t.title + '.md'}
-              detail={'v' + r.version + ' · ' + r.bytes.toLocaleString() + ' 字节'}
+              detail={'v' + r.version + ' · ' + r.bytes.toLocaleString(locale()) + tr(' 字节')}
               key={r.version}
               onClick={() => open({ kind: 'report', botId, taskId, version: r.version })}
             />
@@ -364,7 +365,7 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
       )}
       {t.review.stopped && (
         <small className="caution">
-          {t.review.stopped === 'unchanged' ? '连续报告内容相同' : '已达报告数上限'}，等你决定。
+          {t.review.stopped === 'unchanged' ? tr('连续报告内容相同') : tr('已达报告数上限')}{tr("，等你决定。")}
         </small>
       )}
       <div className="wrap">
@@ -385,7 +386,7 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
           ))}
         {manage && t.status === 'accepted' && (
           <button className="secondary" onClick={() => open({ kind: 'delegate', bot, previous: t })}>
-            延续或独立复核
+            {tr("延续或独立复核")}
           </button>
         )}
       </div>
@@ -408,14 +409,14 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
           </Field>
           <div className="row">
             <button type="button" className="link" onClick={() => change(undefined)}>
-              取消
+              {tr("取消")}
             </button>
             {edit.version !== t.version ? (
-              <span className="caution">版本已变化，重新选择操作</span>
+              <span className="caution">{tr("版本已变化，重新选择操作")}</span>
             ) : (
               <button type="submit" className="primary" disabled={!online || !text.trim() || busy}>
                 <Send size={15} />
-                提交
+                {tr("提交")}
               </button>
             )}
           </div>
@@ -423,7 +424,7 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
       )}
       {assignable && (
         <details className="more-options">
-          <summary>{t.executor ? '改派任务' : '手动分派'}</summary>
+          <summary>{t.executor ? tr('改派任务') : tr('手动分派')}</summary>
           <WorkerField bot={bot} id={worker} onPick={pick} />
           <button
             className="secondary"
@@ -438,17 +439,17 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
                   taskId,
                 });
                 retry();
-              }, '已分派')
+              }, tr('已分派'))
             }
           >
             <RefreshCw size={15} />
-            确认分派
+            {tr("确认分派")}
           </button>
         </details>
       )}
       {d.interventions?.length ? (
         <section>
-          <h3>干预记录</h3>
+          <h3>{tr("干预记录")}</h3>
           {d.interventions.toReversed().map((i) => (
             <div key={i.id} className="record">
               <span>
@@ -462,11 +463,11 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
       ) : null}
       {d.outcomes.length > 0 && (
         <section>
-          <h3>请求处理</h3>
+          <h3>{tr("请求处理")}</h3>
           {d.outcomes.map((i) => (
             <div className="record" key={i.requestId}>
               <span>
-                {i.kind === 'approval' ? '审批' : '问题'} · {phases[i.phase]}
+                {i.kind === 'approval' ? tr('审批') : tr('问题')} · {phases[i.phase]}
               </span>
               <Time at={i.updatedAt} />
             </div>
@@ -475,12 +476,12 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
       )}
       {d.activity?.length ? (
         <details>
-          <summary>活动记录</summary>
+          <summary>{tr("活动记录")}</summary>
           <div className="milestones">
             {d.activity.toReversed().map((a) => (
               <div key={a.seq}>
                 <span>
-                  {logs[String(a.kind)] ?? '状态变更'} · v{String(a.version)}
+                  {logs[String(a.kind)] ?? tr('状态变更')} · v{String(a.version)}
                 </span>
                 <Time at={a.at} full />
               </div>
@@ -502,7 +503,7 @@ export function ReportView({ taskId, version, botId }: { taskId: string; version
     true,
   );
   if (!online || !value) return <Loading error={error} retry={retry} />;
-  const title = tasks.find((t) => t.taskId === taskId)?.title ?? '成果报告';
+  const title = tasks.find((t) => t.taskId === taskId)?.title ?? tr('成果报告');
   return (
     <article className="report">
       <div className="row">
@@ -520,14 +521,14 @@ export function ReportView({ taskId, version, botId }: { taskId: string; version
                 const file = Array.from(title).slice(0, 64).join('') + '-v' + version + '.md';
                 const result = await save(file, new TextEncoder().encode(value.markdown));
                 if (!result.ok) throw Error(result.error);
-                if (result.data) say('已保存报告');
+                if (result.data) say(tr('已保存报告'));
               })
             }
           >
-            另存为
+            {tr("另存为")}
           </button>
         )}
-        <CopyButton label="复制报告" text={value.markdown} />
+        <CopyButton label={tr("复制报告")} text={value.markdown} />
       </div>
       <Rich text={value.markdown} />
     </article>

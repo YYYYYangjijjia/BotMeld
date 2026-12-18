@@ -1,3 +1,4 @@
+import { tr, translated } from './locale.ts';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { Client, Data } from './client.ts';
 import type {
@@ -52,7 +53,7 @@ export type Sheet =
   | { kind: 'project'; project: Project }
   | { kind: 'repositories'; project?: Project; folderKey?: string }
   | { kind: 'connectProject'; repository: import('./Repositories.tsx').Preview }
-  | { kind: 'newBot'; project?: Project }
+  | { kind: 'newBot'; project?: Project; starter?: true }
   | { kind: 'newWorker'; bot: Member }
   | { kind: 'profile'; member: Member }
   | { kind: 'voice'; projectId?: string; service?: boolean }
@@ -169,11 +170,11 @@ export function useRead<T>(key: string, load: () => Promise<T>, watch = false, e
   const s = state?.key === key ? state : undefined;
   return {
     value: s?.value,
-    error: s?.error ?? (!online ? '连接恢复后可刷新' : undefined),
+    error: s?.error ?? (!online ? tr('连接恢复后可刷新') : undefined),
     retry: () => retry((n) => n + 1),
   };
 }
-export const taskLabels: Record<Task['status'], string> = {
+export const taskLabels: Record<Task['status'], string> = translated({
   blocked: '等依赖',
   requested: '待分派',
   queued: '排队中',
@@ -185,16 +186,16 @@ export const taskLabels: Record<Task['status'], string> = {
   submitted: '待验收',
   accepted: '已验收',
   cancelled: '已取消',
-};
-export const actions: Record<string, string> = {
+});
+export const actions: Record<string, string> = translated({
   pause: '暂停',
   resume: '继续',
   add: '补充要求',
   cancel: '取消任务',
   accept: '验收通过',
   rework: '要求修改',
-};
-export const phases: Record<Issue['phase'], string> = {
+});
+export const phases: Record<Issue['phase'], string> = translated({
   open: '待处理',
   received: '已接收',
   submitted: '已提交引擎',
@@ -202,10 +203,10 @@ export const phases: Record<Issue['phase'], string> = {
   applied: '已生效',
   expired: '已失效',
   uncertain: '生效待核对',
-};
+});
 export function issueText(i: Issue) {
   return i.request.kind === 'approval'
-    ? i.request.detail || i.request.command || '请求授权'
+    ? i.request.detail || i.request.command || tr('请求授权')
     : i.request.questions.map((q) => q.text).join(' · ');
 }
 export function caption(m: Member) {
@@ -214,23 +215,23 @@ export function caption(m: Member) {
     (m.role === 'worker'
       ? 'Worker'
       : m.direct
-        ? '独立会话'
+        ? tr('独立会话')
         : m.globalId
-          ? '全局助手'
+          ? tr('全局助手')
           : m.scope.kind === 'project'
-            ? '项目成员'
-            : '全局助手')
+            ? tr('项目成员')
+            : tr('全局助手'))
   );
 }
 export function status(m: Member, s?: Session) {
-  if (m.archived) return '已归档';
-  if (s?.review || m.taskStatus === 'needs_check') return '需核对';
-  if (m.needsHuman) return '等你回复';
+  if (m.archived) return tr('已归档');
+  if (s?.review || m.taskStatus === 'needs_check') return tr('需核对');
+  if (m.needsHuman) return tr('等你回复');
   if (m.taskStatus && m.taskStatus !== 'running') return taskLabels[m.taskStatus];
-  if (s?.paused) return '已暂停';
-  if (s?.waiting) return '排队中';
-  if (s?.active) return s.active.phase === 'stopping' ? '停止中' : '处理中';
-  return s?.queue.length ? '待投递' : m.busy ? '处理中' : '空闲';
+  if (s?.paused) return tr('已暂停');
+  if (s?.waiting) return tr('排队中');
+  if (s?.active) return s.active.phase === 'stopping' ? tr('停止中') : tr('处理中');
+  return s?.queue.length ? tr('待投递') : m.busy ? tr('处理中') : tr('空闲');
 }
 export function ref(m: Message): Ref {
   return { messageId: m.id, version: m.version };
@@ -239,8 +240,8 @@ export function postRef(p: Post): Ref {
   return { messageId: p.messageId, version: p.version };
 }
 export function memberName(home: Home, id?: string) {
-  if (id === 'human' || id === 'user') return '我';
-  return home.members.find((m) => m.id === id || m.sessionId === id)?.name ?? '成员';
+  if (id === 'human' || id === 'user') return tr('我');
+  return home.members.find((m) => m.id === id || m.sessionId === id)?.name ?? tr('成员');
 }
 export function teamBots(home: Home, project: Project) {
   return home.members

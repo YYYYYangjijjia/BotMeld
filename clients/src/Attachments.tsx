@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Download, File, Image, Paperclip, Pin, PinOff, RefreshCw, Trash2, X } from 'lucide-react';
 import { value } from './api.ts';
@@ -22,7 +23,7 @@ export function Picker({ sid, disabled }: { sid: string; disabled: boolean }) {
         type="file"
         hidden
         multiple
-        aria-label="选择文件"
+        aria-label={tr("选择文件")}
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
           e.target.value = '';
@@ -30,8 +31,8 @@ export function Picker({ sid, disabled }: { sid: string; disabled: boolean }) {
         }}
       />
       <Icon
-        label="添加附件"
-        title="添加附件 · 可粘贴截图或拖入文件，单份最大 32 MiB"
+        label={tr("添加附件")}
+        title={tr("添加附件 · 可粘贴截图或拖入文件，单份最大 32 MiB")}
         icon={Paperclip}
         disabled={disabled}
         onClick={() => input.current?.click()}
@@ -52,7 +53,7 @@ export function Picks({ sid, files, progress }: { sid: string; files: Picked[]; 
               <small>{sizeLabel(p.file.size)}</small>
             </span>
             <Icon
-              label={'移除 ' + p.file.name}
+              label={tr('移除 ') + p.file.name}
               icon={X}
               size={13}
               disabled={progress !== undefined}
@@ -64,7 +65,7 @@ export function Picks({ sid, files, progress }: { sid: string; files: Picked[]; 
       {progress !== undefined && (
         <div className="row">
           <progress value={progress} max={100} />
-          <small role="status">正在上传 {progress}%</small>
+          <small role="status">{tr("正在上传")} {progress}%</small>
         </div>
       )}
     </div>
@@ -82,7 +83,7 @@ export function Chips({ files, pending }: { files?: Part[]; pending?: boolean })
     >
       {mime(f.name)?.startsWith('image/') ? <Image size={16} /> : <File size={16} />}
       <span className="clip">{f.name}</span>
-      <small>{f.removed ? '已清理' : sizeLabel(f.bytes)}</small>
+      <small>{f.removed ? tr('已清理') : sizeLabel(f.bytes)}</small>
     </button>
   ));
 }
@@ -97,13 +98,13 @@ export function AttachmentShelf({ sid }: { sid: string }) {
       <div className="section-title">
         {part ? (
           <button className="link" onClick={() => select(undefined)}>
-            返回附件列表
+            {tr("返回附件列表")}
           </button>
         ) : (
-          <h3>对话附件</h3>
+          <h3>{tr("对话附件")}</h3>
         )}
         <button className="link" onClick={() => open({ kind: 'cache', sid })}>
-          管理缓存
+          {tr("管理缓存")}
         </button>
       </div>
       {part ? (
@@ -125,7 +126,7 @@ export function AttachmentShelf({ sid }: { sid: string }) {
           />
         ))
       ) : (
-        <Empty>还没有上传附件</Empty>
+        <Empty>{tr("还没有上传附件")}</Empty>
       )}
     </section>
   );
@@ -145,7 +146,7 @@ export function AttachmentView({ file }: { file: Part }) {
   }, []);
   if (!query.value) return <Loading {...query} />;
   const item = query.value.items[0];
-  if (!item || !item.messageId) return <Empty>{file.name} · 原件已清理或不可用</Empty>;
+  if (!item || !item.messageId) return <Empty>{file.name} {tr("· 原件已清理或不可用")}</Empty>;
   const saving = api.platform.saveFile;
   const load = (save: boolean) =>
     void run(async () => {
@@ -155,7 +156,7 @@ export function AttachmentView({ file }: { file: Part }) {
         set(bytes);
         query.retry();
       }
-      if (save && saving && value(await saving(file.name, bytes))) say('已保存副本');
+      if (save && saving && value(await saving(file.name, bytes))) say(tr('已保存副本'));
     });
   return (
     <div className="form">
@@ -172,14 +173,14 @@ export function AttachmentView({ file }: { file: Part }) {
       {loaded ? (
         <FilePreview name={file.name} bytes={loaded} />
       ) : busy ? (
-        <progress aria-label="正在读取附件" value={progress} max={file.bytes} />
+        <progress aria-label={tr("正在读取附件")} value={progress} max={file.bytes} />
       ) : (
-        !mime(file.name) && <small>此格式可保存到本机查看。Agent 能否读取取决于服务器上的工具和权限。</small>
+        !mime(file.name) && <small>{tr("此格式可保存到本机查看。Agent 能否读取取决于服务器上的工具和权限。")}</small>
       )}
       <div className="wrap">
         {!loaded && mime(file.name) && (
           <button type="button" className="primary" disabled={!online || busy} onClick={() => load(false)}>
-            预览附件
+            {tr("预览附件")}
           </button>
         )}
         {saving && (
@@ -190,11 +191,11 @@ export function AttachmentView({ file }: { file: Part }) {
             onClick={() => load(true)}
           >
             <Download size={15} />
-            保存副本
+            {tr("保存副本")}
           </button>
         )}
         <button className="link" onClick={() => open({ kind: 'cache', sid: item.sessionId })}>
-          本对话的附件
+          {tr("本对话的附件")}
         </button>
       </div>
     </div>
@@ -221,14 +222,14 @@ export function Cache({ sid }: { sid?: string }) {
   function remove(files: Stored[]) {
     open({
       kind: 'confirm',
-      title: '清理服务器上的附件？',
-      action: '确认清理',
+      title: tr('清理服务器上的附件？'),
+      action: tr('确认清理'),
       danger: true,
       description:
-        (files.length === 1 ? '「' + files[0].name + '」' : files.length + ' 份文件') +
-        '，可释放 ' +
+        (files.length === 1 ? tr('「{0}」',files[0].name) : files.length + tr(' 份文件')) +
+        tr('，可释放 ') +
         sizeLabel(files.reduce((n, f) => n + f.bytes, 0)) +
-        '。清理后聊天仍保留文件名，已保存的副本和项目文件不受影响。',
+        tr('。清理后聊天仍保留文件名，已保存的副本和项目文件不受影响。'),
       onConfirm: async () => {
         let count = 0;
         try {
@@ -238,7 +239,7 @@ export function Cache({ sid }: { sid?: string }) {
           }
         } finally {
           query.retry();
-          if (count) say('已清理 ' + count + ' 份附件');
+          if (count) say(tr('已清理 ') + count + tr(' 份附件'));
         }
       },
     });
@@ -247,19 +248,19 @@ export function Cache({ sid }: { sid?: string }) {
     <div className="form">
       <div className="cache-summary">
         <div className="row">
-          <strong>服务器附件缓存</strong>
+          <strong>{tr("服务器附件缓存")}</strong>
           <span className="fill" />
           <small>
             {sizeLabel(used)} / {sizeLabel(limit)}
           </small>
-          <Icon label="刷新附件" icon={RefreshCw} size={14} onClick={query.retry} />
+          <Icon label={tr("刷新附件")} icon={RefreshCw} size={14} onClick={query.retry} />
         </div>
         <progress value={used} max={limit} />
-        <small>仅含用户上传。未发送的残片保留 24 小时。已发送的原件只在手动清理时移除。</small>
+        <small>{tr("仅含用户上传。未发送的残片保留 24 小时。已发送的原件只在手动清理时移除。")}</small>
       </div>
       <div className="wrap">
         <select
-          aria-label="附件来源"
+          aria-label={tr("附件来源")}
           className="file-origin"
           value={sessionId ?? ''}
           onChange={(e) => {
@@ -267,18 +268,18 @@ export function Cache({ sid }: { sid?: string }) {
             select({});
           }}
         >
-          <option value="">所有对话</option>
+          <option value="">{tr("所有对话")}</option>
           {home.members
             .filter((m) => m.role === 'bot' || m.sessionId === sessionId)
             .map((m) => (
               <option key={m.sessionId} value={m.sessionId}>
                 {m.name}
-                {m.sessionId === current?.sessionId ? ' · 当前' : ''}
+                {m.sessionId === current?.sessionId ? tr(' · 当前') : ''}
               </option>
             ))}
         </select>
         <select
-          aria-label="附件筛选"
+          aria-label={tr("附件筛选")}
           className="file-origin"
           value={filter}
           onChange={(e) => {
@@ -286,9 +287,9 @@ export function Cache({ sid }: { sid?: string }) {
             select({});
           }}
         >
-          <option value="all">全部附件</option>
-          <option value="cold">30 天未取回</option>
-          <option value="keep">已保留</option>
+          <option value="all">{tr("全部附件")}</option>
+          <option value="cold">{tr("30 天未取回")}</option>
+          <option value="keep">{tr("已保留")}</option>
         </select>
       </div>
       {visible.length ? (
@@ -299,7 +300,7 @@ export function Cache({ sid }: { sid?: string }) {
                 type="checkbox"
                 checked={selected[f.id] === f.version && !locked(f)}
                 disabled={locked(f)}
-                aria-label={'选择 ' + f.name}
+                aria-label={tr('选择 ') + f.name}
                 onChange={(e) => select({ ...selected, [f.id]: e.target.checked ? f.version : 0 })}
               />
               <Row
@@ -308,15 +309,15 @@ export function Cache({ sid }: { sid?: string }) {
                 className="file-meta"
                 detail={
                   <>
-                    {sizeLabel(f.bytes)} · {memberName(home, f.sessionId)} · {f.messageId ? '提交' : '未发送'}{' '}
+                    {sizeLabel(f.bytes)} · {memberName(home, f.sessionId)} · {f.messageId ? tr('提交') : tr('未发送')}{' '}
                     <Time at={f.submittedAt ?? f.updated} />
                     {f.accessedAt ? (
                       <>
                         <br />
-                        最近取回 <Time at={f.accessedAt} />
+                        {tr("最近取回")} <Time at={f.accessedAt} />
                       </>
                     ) : null}
-                    {old(f) ? ' · 可清理' : ''}
+                    {old(f) ? tr(' · 可清理') : ''}
                   </>
                 }
                 tail={null}
@@ -324,7 +325,7 @@ export function Cache({ sid }: { sid?: string }) {
               />
               {f.messageId && (
                 <Icon
-                  label={f.pinned ? '取消保留' : '保留附件'}
+                  label={f.pinned ? tr('取消保留') : tr('保留附件')}
                   icon={f.pinned ? PinOff : Pin}
                   className={f.pinned ? 'accent' : ''}
                   size={15}
@@ -340,13 +341,13 @@ export function Cache({ sid }: { sid?: string }) {
                         });
                         query.retry();
                       },
-                      f.pinned ? '已取消保留' : '已保留此附件',
+                      f.pinned ? tr('已取消保留') : tr('已保留此附件'),
                     )
                   }
                 />
               )}
               <Icon
-                label={'清理 ' + f.name}
+                label={tr('清理 ') + f.name}
                 icon={Trash2}
                 size={15}
                 disabled={busy || !online || locked(f)}
@@ -356,7 +357,7 @@ export function Cache({ sid }: { sid?: string }) {
           ))}
         </div>
       ) : (
-        <Empty>此范围内没有附件</Empty>
+        <Empty>{tr("此范围内没有附件")}</Empty>
       )}
       {visible.length > 0 && (
         <div className="actions">
@@ -365,7 +366,7 @@ export function Cache({ sid }: { sid?: string }) {
             disabled={!visible.some(old)}
             onClick={() => select(Object.fromEntries(visible.filter(old).map((f) => [f.id, f.version])))}
           >
-            选择 30 天未取回的附件
+            {tr("选择 30 天未取回的附件")}
           </button>
           <span className="fill" />
           <button
@@ -373,7 +374,7 @@ export function Cache({ sid }: { sid?: string }) {
             disabled={!online || !chosen.length}
             onClick={() => remove(chosen)}
           >
-            清理所选{chosen.length ? ' · ' + chosen.length : ''}
+            {tr("清理所选")}{chosen.length ? ' · ' + chosen.length : ''}
           </button>
         </div>
       )}

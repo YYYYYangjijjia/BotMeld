@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from 'lucide-react';
 import { AnnotationMode, getDocument, PDFWorker, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
@@ -37,13 +38,13 @@ function Page({ pdf, number, zoom }: { pdf: PDFDocumentProxy; number: number; zo
       drawing?.cancel();
     };
   }, [pdf, number]);
-  if (state === 'failed') return <Empty>这一页无法绘制，可保存原件后查看。</Empty>;
+  if (state === 'failed') return <Empty>{tr("这一页无法绘制，可保存原件后查看。")}</Empty>;
   return (
     <div className="pdf-page scroll" tabIndex={0}>
       {state === 'loading' && <Loading />}
       <canvas
         ref={surface}
-        aria-label={'PDF 第 ' + number + ' 页'}
+        aria-label={tr('PDF 第 {0} 页', number)}
         hidden={state !== 'ready'}
         style={{ width: zoom + '%' }}
       />
@@ -74,7 +75,7 @@ export default function PdfPreview({ bytes }: { bytes: Uint8Array<ArrayBuffer> }
       canvasMaxAreaInBytes: 32 * 1024 * 1024,
     });
     const failed = () => {
-      if (active) fail('无法预览此 PDF，请保存副本后查看。');
+      if (active) fail(tr('无法预览此 PDF，请保存副本后查看。'));
     };
     port.onerror = failed;
     void loading.promise.then((document) => {
@@ -94,19 +95,19 @@ export default function PdfPreview({ bytes }: { bytes: Uint8Array<ArrayBuffer> }
   return (
     <div className="pdf-preview">
       <div className="row">
-        <Icon label="上一页" icon={ChevronLeft} disabled={page <= 1} onClick={() => turn(page - 1)} />
+        <Icon label={tr("上一页")} icon={ChevronLeft} disabled={page <= 1} onClick={() => turn(page - 1)} />
         <small>
           {page} / {pdf.numPages}
         </small>
         <Icon
-          label="下一页"
+          label={tr("下一页")}
           icon={ChevronRight}
           disabled={page >= pdf.numPages}
           onClick={() => turn(page + 1)}
         />
         <span className="fill" />
-        <Icon label="缩小 PDF" icon={ZoomOut} disabled={zoom <= 100} onClick={() => scale(zoom - 50)} />
-        <Icon label="放大 PDF" icon={ZoomIn} disabled={zoom >= 300} onClick={() => scale(zoom + 50)} />
+        <Icon label={tr("缩小 PDF")} icon={ZoomOut} disabled={zoom <= 100} onClick={() => scale(zoom - 50)} />
+        <Icon label={tr("放大 PDF")} icon={ZoomIn} disabled={zoom >= 300} onClick={() => scale(zoom + 50)} />
       </div>
       <Page key={page} pdf={pdf} number={page} zoom={zoom} />
     </div>

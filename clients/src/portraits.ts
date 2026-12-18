@@ -1,18 +1,19 @@
+import { tr, translated } from './locale.ts';
 // BotMeld V2/V4 companion artwork from prototype/BotMeld.html, rendered as
 // isolated SVG images. Only allow preset artwork, known states and a CSS hex color.
 import motion from './pet-motion.css?inline';
 import type { Prop, Member } from './api.ts';
-export const feelings = { idle: '休息', working: '工作', asking: '待回复', paused: '暂停', done: '完成' };
+export const feelings = translated({ idle: '休息', working: '工作', asking: '待回复', paused: '暂停', done: '完成' });
 export const pets = [
-  { name: '琥珀', kind: 'cat', color: '#EF915E', item: 'leaf' },
-  { name: '小波', kind: 'pup', color: '#729DF1', item: 'band' },
-  { name: '桃酥', kind: 'bunny', color: '#EB95AB', item: 'bloom' },
-  { name: '松果', kind: 'bear', color: '#82B89D', item: 'specs' },
-  { name: '阿栗', kind: 'fox', color: '#DE7751', item: 'star' },
-  { name: '米粒', kind: 'bot', color: '#A496E6', item: 'band' },
+  { get name(){return tr('琥珀');}, kind: 'cat', color: '#EF915E', item: 'leaf' },
+  { get name(){return tr('小波');}, kind: 'pup', color: '#729DF1', item: 'band' },
+  { get name(){return tr('桃酥');}, kind: 'bunny', color: '#EB95AB', item: 'bloom' },
+  { get name(){return tr('松果');}, kind: 'bear', color: '#82B89D', item: 'specs' },
+  { get name(){return tr('阿栗');}, kind: 'fox', color: '#DE7751', item: 'star' },
+  { get name(){return tr('米粒');}, kind: 'bot', color: '#A496E6', item: 'band' },
 ] as const;
 // Shape comes from the creator. Changing a task only changes the prop and expression.
-export const workerTools = {
+export const workerTools = translated({
   auto: '按分工',
   lens: '放大镜',
   wrench: '扳手',
@@ -21,7 +22,7 @@ export const workerTools = {
   graph: '图表',
   book: '书本',
   none: '空手',
-};
+});
 
 type Accessory = NonNullable<Member['pet']['item']>;
 type Pet = Omit<(typeof pets)[number], 'color' | 'item'> & { color: string; item: Accessory };

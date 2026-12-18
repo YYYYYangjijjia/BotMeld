@@ -119,6 +119,7 @@ export interface Platform {
   saveFile?(name: string, bytes: Uint8Array): Promise<Reply<boolean>>;
   notify(item: string, title: string, body: string): Promise<boolean>;
   testNotification?(): Promise<Reply<boolean>>;
+  setLocale?(language: 'zh-CN' | 'en'): void;
   setCaptionColors?(background: string, symbols: string): void;
   external(url: string): Promise<Reply<null>>;
   onBack?(handler: () => boolean): () => void;

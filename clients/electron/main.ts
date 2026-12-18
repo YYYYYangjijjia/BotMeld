@@ -1,3 +1,4 @@
+import { tr, setLocale } from '../src/locale.ts';
 import {
   app,
   BrowserWindow,
@@ -125,7 +126,7 @@ async function launch() {
       name
         .replace(/[\x00-\x1f/\\:*?"<>|\u202a-\u202e\u2066-\u2069]/gu, '_')
         .replace(/^[. ]+|[. ]+$/g, '')
-        .slice(0, 180) || '附件';
+        .slice(0, 180) || tr('附件');
     if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(safe)) safe = '_' + safe;
     if (
       !/\.(jpe?g|png|gif|webp|bmp|tiff?|heic|md|txt|pdf|docx?|xlsx?|pptx?|csv|tsv|json|mp4|mp3|wav|aac|zip)$/i.test(
@@ -134,7 +135,7 @@ async function launch() {
     )
       safe += '.bin';
     const selected = await dialog.showSaveDialog(win, {
-      title: '保存附件副本',
+      title: tr('保存附件副本'),
       defaultPath: join(app.getPath('downloads'), safe),
     });
     if (selected.canceled || !selected.filePath) return false;
@@ -160,9 +161,9 @@ async function launch() {
     const answer = await dialog.showMessageBox(win!, {
       type: 'question',
       title: 'BotMeld',
-      message: '在系统浏览器中打开？',
+      message: tr('在系统浏览器中打开？'),
       detail: url.href,
-      buttons: ['取消', '打开'],
+      buttons: [tr('取消'), tr('打开')],
       defaultId: 0,
       cancelId: 0,
       noLink: true,
@@ -171,6 +172,9 @@ async function launch() {
     return null;
   });
   bind('testNotification', () => testNotice(win!, focus));
+  ipcMain.on('bm:locale', (e, language: unknown) => {
+    if (allowed(e) && (language === 'zh-CN' || language === 'en')) setLocale(language);
+  });
   // Only the local main frame can change the two colours. Electron owns all window controls.
   ipcMain.on('bm:caption', (e, color: unknown, symbolColor: unknown) => {
     if (!overlay || !allowed(e)) return;
@@ -240,7 +244,7 @@ else {
     .whenReady()
     .then(launch)
     .catch(() => {
-      dialog.showErrorBox('BotMeld', '无法启动工作台，请确认已完整解压客户端。');
+      dialog.showErrorBox('BotMeld', tr('无法启动工作台，请确认已完整解压客户端。'));
       app.exit(1);
     });
 }

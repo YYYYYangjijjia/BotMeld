@@ -1,4 +1,5 @@
-const errors: Record<string, string> = {
+import { tr, translated } from './locale.ts';
+const errors: Record<string, string> = translated({
   speech_not_configured: '请先配置豆包语音识别密钥。',
   speech_disabled: '豆包语音识别尚未开启。',
   speech_microphone: '无法开启麦克风，请检查设备和系统麦克风权限。',
@@ -154,13 +155,13 @@ const errors: Record<string, string> = {
   login_required: '请在服务器登录 Codex。',
   no_credential: '缺少配对记录。',
   invalid_cursor: '历史位置已变动，正在重新同步。',
-};
+});
 export function code(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 export function explain(error: unknown) {
   const key = code(error);
-  return errors[key] ?? (/^[a-z0-9_]+$/.test(key) ? '操作未完成（' + key + '）' : '操作未完成，请稍后重试。');
+  return errors[key] ?? (/^[a-z0-9_]+$/.test(key) ? tr('操作未完成（{0}）',key) : tr('操作未完成，请稍后重试。'));
 }
 export const networkProblem = (e: unknown) =>
   [

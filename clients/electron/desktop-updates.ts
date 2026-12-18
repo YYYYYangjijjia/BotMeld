@@ -1,3 +1,4 @@
+import { tr } from '../src/locale.ts';
 import { app, dialog, type BrowserWindow } from 'electron';
 import { NsisUpdater } from 'electron-updater';
 import { existsSync, readFileSync } from 'node:fs';
@@ -33,10 +34,10 @@ export function desktopUpdates(publish: (status: UpdateStatus) => void) {
       if (!win.isFocused() || status.phase !== 'ready') return status;
       const answer = await dialog.showMessageBox(win, {
         type: 'question',
-        title: '更新 BotMeld',
-        message: `重启并安装 v${status.next}？`,
-        detail: '服务器上的任务会继续运行。未提交的表单内容不会保存。内置 SSH 将自动重连。',
-        buttons: ['稍后', '重启并安装'],
+        title: tr('更新 BotMeld'),
+        message: tr("重启并安装 v{0}？", status.next),
+        detail: tr('服务器上的任务会继续运行。未提交的表单内容不会保存。内置 SSH 将自动重连。'),
+        buttons: [tr('稍后'), tr('重启并安装')],
         defaultId: 0,
         cancelId: 0,
         noLink: true,

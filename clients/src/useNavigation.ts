@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { Home, Issue, Member, Project } from './api.ts';
 import { botFor, type Client } from './client.ts';
@@ -105,7 +106,7 @@ export function useNavigation(
   function go(sid: string, tab?: Panel, created = false) {
     const next = member(sid);
     if (!created && !next) {
-      say('成员已变更，请刷新后再试');
+      say(tr('成员已变更，请刷新后再试'));
       return;
     }
     if (sid !== current?.sessionId || page || panes.drawer === 'right') remember();
@@ -173,7 +174,7 @@ export function useNavigation(
     focus();
   }
   function jump(sid: string, mid: string) {
-    if (!member(sid)) return say('来源已不可用');
+    if (!member(sid)) return say(tr('来源已不可用'));
     go(sid);
     target(mid);
   }

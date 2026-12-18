@@ -1,3 +1,4 @@
+import { tr,locale } from './locale.ts';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Empty, Row } from './shared.tsx';
 import { ArchiveUndo, useQuickActions } from './QuickChats.tsx';
@@ -53,8 +54,8 @@ function Section({
       <div className="label">
         <span className="fill">{title}</span>
         {connect && (
-          <button type="button" className="link" aria-label="接入已有项目" onClick={connect}>
-            接入
+          <button type="button" className="link" aria-label={tr("接入已有项目")} onClick={connect}>
+            {tr("接入")}
           </button>
         )}
         <Icon label={label} icon={Plus} size={15} onClick={add} />
@@ -73,8 +74,8 @@ function Contact({ member: m, large = false }: { member: Member; large?: boolean
   const pending = home.counts.sessions[m.sessionId] ?? 0;
   const own = m.role === 'worker',
     active = current?.sessionId === m.sessionId;
-  const draft = data.drafts[m.sessionId]?.text || (data.drafts[m.sessionId]?.paste ? '粘贴的文字' : '');
-  const subtitle = draft ? '[草稿] ' + draft : m.recent?.text || caption(m);
+  const draft = data.drafts[m.sessionId]?.text || (data.drafts[m.sessionId]?.paste ? tr('粘贴的文字') : '');
+  const subtitle = draft ? tr('[草稿] ') + draft : m.recent?.text || caption(m);
   const profile = () => open({ kind: 'profile', member: m });
   return (
     <>
@@ -113,12 +114,12 @@ function Contact({ member: m, large = false }: { member: Member; large?: boolean
         <span className="count">
           <Badge count={pending || unread} unread={!pending} />
           {!pending && !unread && m.busy && (!m.taskStatus || m.taskStatus === 'running') && (
-            <span className="busy-dot" aria-label="工作中" />
+            <span className="busy-dot" aria-label={tr("工作中")} />
           )}
         </span>
         {workers.length > 0 ? (
           <Icon
-            label={m.name + ' 的 Worker'}
+            label={m.name + tr(' 的 Worker')}
             aria-expanded={expanded}
             className="fold"
             icon={expanded ? ChevronDown : ChevronRight}
@@ -126,7 +127,7 @@ function Contact({ member: m, large = false }: { member: Member; large?: boolean
             onClick={() => toggle(!expanded)}
           />
         ) : (
-          <Icon className="more" label={m.name + ' 设置'} size={15} icon={MoreHorizontal} onClick={profile} />
+          <Icon className="more" label={m.name + tr(' 设置')} size={15} icon={MoreHorizontal} onClick={profile} />
         )}
       </div>
       {workers
@@ -149,20 +150,20 @@ function Team({ p }: { p: Project }) {
   return (
     <div className={'team' + (active ? ' current' : '')}>
       <div className="project-title">
-        <button onClick={() => showProject(p)} title={p.name + ' · 项目工作面板'}>
+        <button onClick={() => showProject(p)} title={p.name + tr(' · 项目工作面板')}>
           <ProjectIcon p={p} />
           <strong className="clip">{p.name}</strong>
           <Badge count={home.counts.projects[p.id]} />
         </button>
         <Icon
-          label={p.name + ' 成员'}
+          label={p.name + tr(' 成员')}
           aria-expanded={!collapsed}
           icon={collapsed ? ChevronRight : ChevronDown}
           size={14}
           onClick={() => set(!collapsed)}
         />
         <Icon
-          label={'向' + p.name + '添加 Bot'}
+          label={tr('向{0}添加 Bot',p.name)}
           icon={Plus}
           size={15}
           onClick={() => open({ kind: 'newBot', project: p })}
@@ -176,7 +177,7 @@ function Team({ p }: { p: Project }) {
           {manager && (
             <button className="board-shortcut" onClick={() => showProject(p, 'board')}>
               <LayoutDashboard size={15} />
-              共享板
+              {tr("共享板")}
             </button>
           )}
         </div>
@@ -196,32 +197,32 @@ export function Navigation({ close }: { close: () => void }) {
       <div className="nav-head">
         <Logo />
         <Icon
-          label="搜索对话"
-          title="搜索对话 (Ctrl+K)"
+          label={tr("搜索对话")}
+          title={tr("搜索对话 (Ctrl+K)")}
           icon={Search}
           onClick={() => open({ kind: 'search' })}
         />
-        <Icon className="mobile-only" label="关闭导航" icon={X} onClick={close} />
+        <Icon className="mobile-only" label={tr("关闭导航")} icon={X} onClick={close} />
       </div>
       <div className="shortcuts">
         <div className="row">
           <button className="new-chat" onClick={() => open({ kind: 'create' })}>
             <SquarePen size={16} />
-            <span className="clip">新建独立对话</span>
+            <span className="clip" title={tr("新建独立对话")}>{locale()==='en' ? tr('快速对话') : tr("新建独立对话")}</span>
           </button>
           <QuickEye />
-          <Icon label="独立对话与归档" icon={History} size={16} onClick={() => open({ kind: 'history' })} />
+          <Icon label={tr("独立对话与归档")} icon={History} size={16} onClick={() => open({ kind: 'history' })} />
         </div>
         <ArchiveUndo />
         <button onClick={() => open({ kind: 'inbox' })}>
           <Inbox size={17} />
-          收件箱
+          {tr("收件箱")}
           <span className="fill" />
           <Badge count={home.counts.total + unread} />
         </button>
         <button onClick={() => open({ kind: 'cache' })}>
           <Paperclip size={17} />
-          附件缓存
+          {tr("附件缓存")}
         </button>
       </div>
       <div className="directory scroll">
@@ -232,19 +233,19 @@ export function Navigation({ close }: { close: () => void }) {
             ))}
           </div>
         )}
-        <Section title="全局助手" label="新建全局助手" add={() => open({ kind: 'newBot' })}>
+        <Section title={tr("全局助手")} label={tr("新建全局助手")} add={() => open({ kind: 'newBot' })}>
           {globals.length ? (
             globals.map((m) => <Contact key={m.id} large member={m} />)
           ) : (
             <button className="placeholder" onClick={() => open({ kind: 'newBot' })}>
               <Plus size={14} />
-              创建常驻助手
+              {tr("创建常驻助手")}
             </button>
           )}
         </Section>
         <Section
-          title="项目"
-          label="新建项目"
+          title={tr("项目")}
+          label={tr("新建项目")}
           add={() => open({ kind: 'newProject' })}
           connect={data.account?.manage ? () => open({ kind: 'repositories' }) : undefined}
         >
@@ -253,7 +254,7 @@ export function Navigation({ close }: { close: () => void }) {
           ) : (
             <button className="placeholder" onClick={() => open({ kind: 'newProject' })}>
               <Plus size={14} />
-              组建项目团队
+              {tr("组建项目团队")}
             </button>
           )}
         </Section>
@@ -263,18 +264,18 @@ export function Navigation({ close }: { close: () => void }) {
         <UpdateEntry compact />
         {!data.account?.persistent && (
           <button className="caution" onClick={() => open({ kind: 'devices' })}>
-            本机未启用安全存储
+            {tr("本机未启用安全存储")}
           </button>
         )}
         <div className="row">
           <button className="connection" onClick={() => open({ kind: 'devices' })}>
             <i className={online ? 'ok' : ''} />
-            {online ? '已连接' : '连接中'}
+            {online ? tr('已连接') : tr('连接中')}
           </button>
           <div className="fill" />
           <Swatches />
-          <Icon label="切换明暗" icon={dark ? Sun : Moon} size={15} onClick={() => setDark(!dark)} />
-          <Icon label="设置" icon={Settings2} size={16} onClick={() => open({ kind: 'settings' })} />
+          <Icon label={tr("切换明暗")} icon={dark ? Sun : Moon} size={15} onClick={() => setDark(!dark)} />
+          <Icon label={tr("设置")} icon={Settings2} size={16} onClick={() => open({ kind: 'settings' })} />
         </div>
       </div>
     </>
@@ -285,8 +286,8 @@ function QuickEye() {
   const { data, client } = useUI();
   return (
     <Icon
-      label={data.showQuick ? '隐藏独立对话' : '显示独立对话'}
-      title={data.showQuick ? '在本机隐藏最近的独立对话' : '在本机显示最近的独立对话'}
+      label={data.showQuick ? tr('隐藏独立对话') : tr('显示独立对话')}
+      title={data.showQuick ? tr('在本机隐藏最近的独立对话') : tr('在本机显示最近的独立对话')}
       icon={data.showQuick ? Eye : EyeOff}
       size={17}
       onClick={() => client.setShowQuick(!data.showQuick)}
@@ -308,12 +309,12 @@ function QuickRow({ member: m }: { member: Member }) {
       <button className="fill" title={m.name} onClick={() => go(m.sessionId)}>
         {m.pinned ? <Pin className="accent" size={15} /> : <MessageSquare size={15} />}
         <span className="clip">{m.name}</span>
-        {hasDraft(data, m.sessionId) && <small className="accent">草稿</small>}
-        {m.archivePending && <small>待归档</small>}
-        {m.busy && <span className="busy-dot" aria-label="工作中" />}
+        {hasDraft(data, m.sessionId) && <small className="accent">{tr("草稿")}</small>}
+        {m.archivePending && <small>{tr("待归档")}</small>}
+        {m.busy && <span className="busy-dot" aria-label={tr("工作中")} />}
         <Badge count={home.counts.sessions[m.sessionId]} />
       </button>
-      <Icon label={m.name + ' · 管理独立对话'} icon={MoreHorizontal} size={16} onClick={menu} />
+      <Icon label={m.name + tr(' · 管理独立对话')} icon={MoreHorizontal} size={16} onClick={menu} />
     </div>
   );
 }
@@ -325,7 +326,7 @@ function MobileContact({ member: m }: { member: Member }) {
   const unread = data.inbox.filter((i) => i.sessionId === sid && !i.readAt && !i.requestId).length;
   const draft = data.drafts[sid];
   const preview = hasDraft(data, sid)
-    ? '[草稿] ' + (draft?.text || draft?.paste || '未发内容')
+    ? tr('[草稿] ') + (draft?.text || draft?.paste || tr('未发内容'))
     : m.recent?.text;
   const project = m.scope.kind === 'project' && home.projects.find((p) => p.id === m.scope.id);
   const [revealed, reveal] = useState(false);
@@ -354,7 +355,7 @@ function MobileContact({ member: m }: { member: Member }) {
             }}
           >
             <Archive size={17} />
-            {m.archivePending ? '取消归档' : '归档'}
+            {m.archivePending ? tr('取消归档') : tr('归档')}
           </button>
           <button
             disabled={busy}
@@ -364,7 +365,7 @@ function MobileContact({ member: m }: { member: Member }) {
             }}
           >
             <Trash2 size={17} />
-            删除
+            {tr("删除")}
           </button>
         </div>
       )}
@@ -437,7 +438,7 @@ function MobileContact({ member: m }: { member: Member }) {
             <strong className="clip">{m.name}</strong>
             {m.pinned && <Pin size={13} className="accent" />}
             {project && <small className="clip">{project.name}</small>}
-            {m.archivePending && <small>待归档</small>}
+            {m.archivePending && <small>{tr("待归档")}</small>}
             <Time at={m.recent?.at} short />
           </span>
           <span className="preview">
@@ -452,9 +453,9 @@ function MobileContact({ member: m }: { member: Member }) {
 }
 
 const pages = {
-  messages: { name: '消息', icon: MessagesSquare },
-  projects: { name: '项目', icon: Folders },
-  me: { name: '我的', icon: UserRound },
+  messages: { get name(){return tr('消息');}, icon: MessagesSquare },
+  projects: { get name(){return tr('项目');}, icon: Folders },
+  me: { get name(){return tr('我的');}, icon: UserRound },
 };
 
 export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (p: HomePage) => void }) {
@@ -467,24 +468,24 @@ export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (
       <header className="row">
         <h1 className="fill">{pages[page].name}</h1>
         {page === 'messages' && <QuickEye />}
-        {page !== 'me' && <Icon label="搜索" icon={Search} onClick={() => open({ kind: 'search' })} />}
+        {page !== 'me' && <Icon label={tr("搜索")} icon={Search} onClick={() => open({ kind: 'search' })} />}
         {page === 'messages' && (
           <Icon
-            label="找人或新建全局助手"
+            label={tr("找人或新建全局助手")}
             icon={Plus}
             aria-expanded={directory}
             onClick={() => setDirectory(!directory)}
           />
         )}
         {page === 'projects' && (
-          <Icon label="新建项目" icon={Plus} onClick={() => open({ kind: 'newProject' })} />
+          <Icon label={tr("新建项目")} icon={Plus} onClick={() => open({ kind: 'newProject' })} />
         )}
       </header>
       <div key={page} className="scroll">
         {page === 'messages' &&
           (directory ? (
             <>
-              <Row icon={Plus} titleText="新建全局助手" onClick={() => open({ kind: 'newBot' })} />
+              <Row icon={Plus} titleText={tr("新建全局助手")} onClick={() => open({ kind: 'newBot' })} />
               {members.filter(assistant).map((m) => (
                 <Row
                   key={m.sessionId}
@@ -493,7 +494,7 @@ export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (
                   detail={
                     m.scope.kind === 'project'
                       ? home.projects.find((p) => p.id === m.scope.id)?.name
-                      : '全局助手'
+                      : tr('全局助手')
                   }
                   onClick={() => {
                     setDirectory(false);
@@ -506,7 +507,7 @@ export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (
             <>
               <Row
                 icon={Inbox}
-                titleText="收件箱"
+                titleText={tr("收件箱")}
                 tail={
                   <>
                     <Badge count={unread} unread />
@@ -518,7 +519,7 @@ export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (
               {recent.map((m) => (
                 <MobileContact key={m.sessionId} member={m} />
               ))}
-              {!recent.length && <Empty>点右上角的加号找助手，或从右下角开始独立对话。</Empty>}
+              {!recent.length && <Empty>{tr("点右上角的加号找助手，或从右下角开始独立对话。")}</Empty>}
             </>
           ))}
         {page === 'projects' && (
@@ -533,7 +534,7 @@ export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (
                   key={p.id}
                   lead={<ProjectIcon p={p} size={22} />}
                   titleText={p.name}
-                  detail={bots.length + ' 位助手' + (manager ? ' · 协调者 ' + manager.name : '')}
+                  detail={bots.length + tr(' 位助手') + (manager ? tr(' · 协调者 ') + manager.name : '')}
                   tail={
                     <>
                       <Badge count={home.counts.projects[p.id]} />
@@ -545,35 +546,35 @@ export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (
               );
             })}
             {!home.projects.length && (
-              <Row icon={Plus} titleText="创建第一个项目" onClick={() => open({ kind: 'newProject' })} />
+              <Row icon={Plus} titleText={tr("创建第一个项目")} onClick={() => open({ kind: 'newProject' })} />
             )}
           </>
         )}
         {page === 'me' && (
           <>
-            <Row icon={History} titleText="独立对话与归档" onClick={() => open({ kind: 'history' })} />
-            <Row icon={Paperclip} titleText="附件缓存" onClick={() => open({ kind: 'cache' })} />
+            <Row icon={History} titleText={tr("独立对话与归档")} onClick={() => open({ kind: 'history' })} />
+            <Row icon={Paperclip} titleText={tr("附件缓存")} onClick={() => open({ kind: 'cache' })} />
             <Row
               icon={Monitor}
-              titleText="服务器与设备"
+              titleText={tr("服务器与设备")}
               detail={data.account?.name}
               onClick={() => open({ kind: 'devices' })}
             />
-            <Row icon={Settings2} titleText="设置" onClick={() => open({ kind: 'settings' })} />
+            <Row icon={Settings2} titleText={tr("设置")} onClick={() => open({ kind: 'settings' })} />
           </>
         )}
       </div>
       {page === 'messages' && !directory && (
         <Icon
           className="mobile-new"
-          label="新建独立对话"
+          label={tr("新建独立对话")}
           icon={SquarePen}
           size={21}
           onClick={() => open({ kind: 'create' })}
         />
       )}
       {page === 'messages' && <ArchiveUndo />}
-      <div role="navigation" aria-label="主页面" className="mobile-tabs">
+      <div role="navigation" aria-label={tr("主页面")} className="mobile-tabs">
         {(Object.keys(pages) as HomePage[]).map((id) => {
           const { name, icon: Glyph } = pages[id];
           return (

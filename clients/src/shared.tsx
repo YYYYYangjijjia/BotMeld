@@ -1,3 +1,4 @@
+import { tr, locale } from './locale.ts';
 import { copyText } from './platform.ts';
 import { memo, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
@@ -94,12 +95,12 @@ export function Icon({
     </button>
   );
 }
-export function CopyButton({ text, label = '复制' }: { text: string; label?: string }) {
+export function CopyButton({ text, label = tr('复制') }: { text: string; label?: string }) {
   const [copied, set] = useState(false);
   const { say } = useUI();
   return (
     <Icon
-      label={copied ? '已复制' : label}
+      label={copied ? tr('已复制') : label}
       size={14}
       icon={copied ? Check : Copy}
       onClick={() =>
@@ -108,7 +109,7 @@ export function CopyButton({ text, label = '复制' }: { text: string; label?: s
             set(true);
             setTimeout(() => set(false), 1600);
           },
-          () => say('无法访问剪贴板，可选中文字后复制'),
+          () => say(tr('无法访问剪贴板，可选中文字后复制')),
         )
       }
     />
@@ -119,33 +120,38 @@ export function Badge({ count, unread }: { count?: number; unread?: boolean }) {
   return (
     <span
       className={'badge' + (unread ? ' blue' : '')}
-      aria-label={count + (unread ? ' 条未读' : ' 项待处理')}
+      aria-label={count + (unread ? tr(' 条未读') : tr(' 项待处理'))}
     >
       {count > 99 ? '99+' : count}
     </span>
   );
 }
 export function Spin() {
-  return <LoaderCircle className="spin" aria-label="加载中" size={17} />;
+  return <LoaderCircle className="spin" aria-label={tr("加载中")} size={17} />;
 }
-const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const date = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' });
-const calendar = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' });
-export function day(at: number) {
+const formats = (lang: string) => ({
+    clock: new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+    date: new Intl.DateTimeFormat(lang, { month: 'numeric', day: 'numeric' }),
+    calendar: new Intl.DateTimeFormat(lang, { month: 'long', day: 'numeric', weekday: 'short' }),
+    withYear: new Intl.DateTimeFormat(lang, { year:'numeric',month: 'long', day: 'numeric', weekday: 'short' }),
+  });
+  const dates = { en: formats('en'), 'zh-CN': formats('zh-CN') };
+  export function day(at: number) {
   const d = new Date(at);
   return d.toDateString() === new Date().toDateString()
-    ? '今天'
-    : (d.getFullYear() !== new Date().getFullYear() ? d.getFullYear() + ' 年 ' : '') + calendar.format(d);
+    ? tr('今天')
+    : dates[locale()][d.getFullYear() !== new Date().getFullYear() ? 'withYear':'calendar'].format(d);
 }
 export function Time({ at, short = false, full = false }: { at?: number; short?: boolean; full?: boolean }) {
   if (!at) return null;
   const d = new Date(at);
-  const stamp = d.toLocaleString('zh-CN', { hour12: false });
+  const {clock,date}=dates[locale()];
+  const stamp = d.toLocaleString(locale(), { hour12: false });
   return (
     <time dateTime={d.toISOString()} title={stamp}>
       {full
         ? stamp
-        : day(at) === '今天'
+        : day(at) === tr('今天')
           ? clock.format(d)
           : date.format(d) + (short ? '' : ' ' + clock.format(d))}
     </time>
@@ -162,7 +168,7 @@ export function Loading({ error, retry }: { error?: string; retry?: () => void }
           {error}{' '}
           {retry && (
             <button type="button" className="link" onClick={retry}>
-              重试
+              {tr("重试")}
             </button>
           )}
         </>
@@ -210,7 +216,7 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   );
 }
 export function Footer({
-  label = '保存',
+  label = tr('保存'),
   busy = false,
   disabled = false,
   children,
@@ -225,7 +231,7 @@ export function Footer({
     <footer className="actions">
       {children}
       <button type="button" className="secondary" onClick={back}>
-        取消
+        {tr("取消")}
       </button>
       <button className="primary" type="submit" disabled={!online || busy || disabled}>
         {busy && <Spin />}
@@ -237,12 +243,12 @@ export function Footer({
 export function Swatches() {
   const { theme, setTheme } = useUI();
   return (
-    <div className="swatches" role="group" aria-label="色系">
+    <div className="swatches" role="group" aria-label={tr("色系")}>
       {(
         [
-          ['mist', '雾蓝'],
-          ['warm', '暖陶'],
-          ['astral', '星砚雅青'],
+          ['mist', tr('雾蓝')],
+          ['warm', tr('暖陶')],
+          ['astral', tr('星砚雅青')],
         ] as const
       ).map(([key, label]) => (
         <button

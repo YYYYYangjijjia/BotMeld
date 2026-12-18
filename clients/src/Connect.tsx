@@ -1,3 +1,5 @@
+import { Language } from './Language.tsx';
+import { tr } from './locale.ts';
 import { explain } from './errors.ts';
 import { UpdateOnConnect } from './Updates.tsx';
 import { useEffect, useState } from 'react';
@@ -10,23 +12,22 @@ function Instructions({ method }: { method: Method }) {
   return (
     <details className="connect-help">
       <summary>
-        <ChevronRight size={15} /> 如何获取配对码？
+        <ChevronRight size={15} /> {tr("如何获取配对码？")}
       </summary>
-      <p>在运行 BotMeld Server 的终端按回车，或在已配对的管理设备上打开「设置 → 服务器与设备」。</p>
-      <p>复制以 BM1. 开头的完整配对码，三分钟内使用一次。每台设备需要单独的配对码。</p>
-      {method === 'https' && <p>填写你部署的 HTTPS 地址，保留路径前缀。地址中无需追加 /v1。</p>}
+      <p>{tr("在运行 BotMeld Server 的终端按回车，或在已配对的管理设备上打开「设置 → 服务器与设备」。")}</p>
+      <p>{tr("复制以 BM1. 开头的完整配对码，三分钟内使用一次。每台设备需要单独的配对码。")}</p>
+      {method === 'https' && <p>{tr("填写你部署的 HTTPS 地址，保留路径前缀。地址中无需追加 /v1。")}</p>}
       {method === 'ssh' && (
         <p>
-          SSH 连接已启动的 Server。首次使用请先通过系统 OpenSSH 核对主机指纹，并配置可免交互使用的密钥。SSH
-          端口、密钥和跳板机可在系统 SSH 配置中设置。
+          {tr("SSH 连接已启动的 Server。首次使用请先通过系统 OpenSSH 核对主机指纹，并配置可免交互使用的密钥。SSH 端口、密钥和跳板机可在系统 SSH 配置中设置。")}
         </p>
       )}
-      {method === 'local' && <p>适用于当前电脑上运行的服务或已手动建立的端口转发。</p>}
+      {method === 'local' && <p>{tr("适用于当前电脑上运行的服务或已手动建立的端口转发。")}</p>}
     </details>
   );
 }
 export function Connect({ client, data }: { client: Client; data: Data }) {
-  const [name, setName] = useState('我的电脑'),
+  const [customName, setName] = useState<string>(),
     [method, setMethod] = useState<Method>('https'),
     [sshHost, setHost] = useState<string>(),
     [profileError, setProfileError] = useState(''),
@@ -34,14 +35,15 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
     [remoteAddress, setRemoteAddress] = useState(''),
     [localAddress, setLocalAddress] = useState(loopbackOrigin),
     [invitation, setInvitation] = useState('');
+  const name = customName ?? tr('我的电脑');
   const ssh = method === 'ssh';
   const auto = method === 'auto';
   const needsHost = ssh || auto;
   const local = method === 'local';
   const origin = ssh ? 'http://127.0.0.1:' + serverPort : local ? localAddress : remoteAddress;
   const connecting = data.status === 'connecting';
-  const submitLabel = auto ? '自动配对并连接' : '连接工作台';
-  const progressLabel = auto ? '正在验证并配对…' : ssh ? '正在通过 SSH 连接…' : '正在连接…';
+  const submitLabel = auto ? tr('自动配对并连接') : tr('连接工作台');
+  const progressLabel = auto ? tr('正在验证并配对…') : ssh ? tr('正在通过 SSH 连接…') : tr('正在连接…');
   const [submitted, setSubmitted] = useState<Method>();
   useEffect(() => {
     if (!needsHost || sshHost !== undefined || !window.botmeld?.sshProfile) return;
@@ -60,7 +62,7 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
   return (
     <main className="welcome">
       <div className="connect">
-        <Logo />
+        <header className="connect-title"><Logo /><Language compact /></header>
         <Companions />
         {pairing ? (
           <form
@@ -80,24 +82,24 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
               );
             }}
           >
-            <h1>连接你的工作台</h1>
+            <h1>{tr("连接你的工作台")}</h1>
             <p>
               {auto
-                ? 'SSH 只用于首次验证。配对后通过 HTTPS 连接。'
+                ? tr('SSH 只用于首次验证。配对后通过 HTTPS 连接。')
                 : ssh
-                  ? '使用系统 OpenSSH 密钥，客户端自动建立并维护隧道。'
+                  ? tr('使用系统 OpenSSH 密钥，客户端自动建立并维护隧道。')
                   : local
-                    ? '连接本机服务或已有的端口转发。'
-                    : '输入你自己的 HTTPS 地址和一次性配对码。'}
+                    ? tr('连接本机服务或已有的端口转发。')
+                    : tr('输入你自己的 HTTPS 地址和一次性配对码。')}
             </p>
-            <div className="connection-method" role="group" aria-label="连接方式">
+            <div className="connection-method" role="group" aria-label={tr("连接方式")}>
               <button
                 type="button"
                 disabled={connecting}
                 aria-pressed={method === 'https' || auto}
                 onClick={() => setMethod('https')}
               >
-                HTTPS 服务器
+                {tr("HTTPS 服务器")}
               </button>
               {window.botmeld?.sshProfile && (
                 <button
@@ -115,7 +117,7 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
                 aria-pressed={local}
                 onClick={() => setMethod('local')}
               >
-                本机
+                {tr("本机")}
               </button>
             </div>
             {window.botmeld?.sshProfile && !local && (
@@ -125,12 +127,12 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
                 disabled={connecting}
                 onClick={() => setMethod(auto ? 'https' : 'auto')}
               >
-                {auto ? '手动输入配对码' : '通过 SSH 自动配对'}
+                {auto ? tr('手动输入配对码') : tr('通过 SSH 自动配对')}
               </button>
             )}
             {needsHost && (
               <>
-                <Field label="SSH 主机">
+                <Field label={tr("SSH 主机")}>
                   <input
                     value={sshHost ?? ''}
                     required
@@ -139,7 +141,7 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
                     spellCheck={false}
                     maxLength={255}
                     disabled={connecting}
-                    placeholder="SSH 别名或 user@host"
+                    placeholder={tr("SSH 别名或 user@host")}
                     onChange={(e) => {
                       setHost(e.target.value);
                       setProfileError('');
@@ -150,9 +152,9 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
                 {ssh && (
                   <details className="connect-help">
                     <summary>
-                      <ChevronRight size={15} /> 远端 BotMeld 端口 · {serverPort}
+                      <ChevronRight size={15} /> {tr("远端 BotMeld 端口 ·")} {serverPort}
                     </summary>
-                    <Field label="BotMeld 服务端口">
+                    <Field label={tr("BotMeld 服务端口")}>
                       <input
                         type="number"
                         value={serverPort}
@@ -168,7 +170,7 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
               </>
             )}
             {!ssh && (
-              <Field label={auto ? 'HTTPS 地址（可选）' : '服务器地址'}>
+              <Field label={auto ? tr('HTTPS 地址（可选）') : tr('服务器地址')}>
                 <input
                   type="url"
                   autoComplete="off"
@@ -177,13 +179,13 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
                   value={origin}
                   autoFocus={!matchMedia('(pointer: coarse), (max-width:759px)').matches}
                   placeholder={
-                    auto ? '从服务器自动读取' : local ? loopbackOrigin : 'https://server.example.com/botmeld'
+                    auto ? tr('从服务器自动读取') : local ? loopbackOrigin : 'https://server.example.com/botmeld'
                   }
                   onChange={(e) => (local ? setLocalAddress : setRemoteAddress)(e.target.value)}
                 />
               </Field>
             )}
-            <Field label="设备名称">
+            <Field label={tr("设备名称")}>
               <input
                 disabled={connecting}
                 maxLength={48}
@@ -194,9 +196,9 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
               />
             </Field>
             {auto ? (
-              <p className="pair-note">请用运行 Server 的账户登录，配对后可管理其他设备。</p>
+              <p className="pair-note">{tr("请用运行 Server 的账户登录，配对后可管理其他设备。")}</p>
             ) : (
-              <Field label="一次性配对码">
+              <Field label={tr("一次性配对码")}>
                 <input
                   disabled={connecting}
                   type="password"
@@ -204,7 +206,7 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
                   autoComplete="off"
                   value={invitation}
                   maxLength={150}
-                  placeholder="粘贴以 BM1. 开头的配对码"
+                  placeholder={tr("粘贴以 BM1. 开头的配对码")}
                   onChange={(e) => setInvitation(e.target.value)}
                 />
               </Field>
@@ -233,25 +235,25 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
           </form>
         ) : data.status === 'locked' || data.status === 'offline' ? (
           <>
-            <h1>{data.status === 'offline' ? '暂时连不上服务器' : '设备连接需要更新'}</h1>
+            <h1>{data.status === 'offline' ? tr('暂时连不上服务器') : tr('设备连接需要更新')}</h1>
             <p role="alert">{data.problem}</p>
             <button className="primary wide" onClick={() => void client.connect()}>
               <RefreshCw size={16} />
-              重新连接
+              {tr("重新连接")}
             </button>
             {confirm ? (
               <div className="notice">
-                <span>将清除此设备的连接和本地草稿。</span>
+                <span>{tr("将清除此设备的连接和本地草稿。")}</span>
                 <button className="link" onClick={() => ask(false)}>
-                  取消
+                  {tr("取消")}
                 </button>
                 <button className="link danger" onClick={() => void client.forget().catch(client.warn)}>
-                  确认清除
+                  {tr("确认清除")}
                 </button>
               </div>
             ) : (
               <button className="link" onClick={() => ask(true)}>
-                重新配对
+                {tr("重新配对")}
               </button>
             )}
             <Instructions
@@ -262,13 +264,13 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
           </>
         ) : (
           <div className="center">
-            <Spin /> 正在连接工作台…
+            <Spin /> {tr("正在连接工作台…")}
           </div>
         )}
         <UpdateOnConnect client={client} />
         <div className="footnote">
           <ShieldCheck size={14} />
-          仅连接你信任的服务器
+          {tr("仅连接你信任的服务器")}
         </div>
       </div>
     </main>

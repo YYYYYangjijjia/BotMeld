@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 import { createElement, lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Empty, Loading } from './shared.tsx';
 import { Rich } from './Rich.tsx';
@@ -19,7 +20,7 @@ export function useUrl(source?: Blob) {
 
 function Table({ text, tsv }: { text: string; tsv: boolean }) {
   const { rows, limited, unclosed } = useMemo(() => tablePreview(text, tsv), [text, tsv]);
-  if (!rows.length) return <Empty>空表格</Empty>;
+  if (!rows.length) return <Empty>{tr("空表格")}</Empty>;
   return (
     <>
       <div className="preview-table scroll" tabIndex={0}>
@@ -42,8 +43,8 @@ function Table({ text, tsv }: { text: string; tsv: boolean }) {
           </tbody>
         </table>
       </div>
-      {limited && <small>仅显示部分行或列，保存副本可查看全部数据。</small>}
-      {unclosed && <small>引号未闭合，请切换到原文核对。</small>}
+      {limited && <small>{tr("仅显示部分行或列，保存副本可查看全部数据。")}</small>}
+      {unclosed && <small>{tr("引号未闭合，请切换到原文核对。")}</small>}
     </>
   );
 }
@@ -93,7 +94,7 @@ function HtmlText({ text }: { text: string }) {
   if (!body?.length) return <pre className="file-view scroll">{text}</pre>;
   return (
     <>
-      <small>HTML 摘录 · 已忽略脚本、样式和外部资源</small>
+      <small>{tr("HTML 摘录 · 已忽略脚本、样式和外部资源")}</small>
       <div className="rich html-excerpt scroll">{body}</div>
     </>
   );
@@ -131,11 +132,11 @@ function TextPreview({ name, text, clipped }: { name: string; text: string; clip
     <>
       {display && (
         <button type="button" className="link" onClick={() => setRaw(!raw)}>
-          {raw ? '返回预览' : '查看原文'}
+          {raw ? tr('返回预览') : tr('查看原文')}
         </button>
       )}
-      {display && !raw ? display : <pre className="file-view scroll">{text || '空文件'}</pre>}
-      {clipped && <small>仅显示开头 256 KiB，保存副本可查看全文。</small>}
+      {display && !raw ? display : <pre className="file-view scroll">{text || tr('空文件')}</pre>}
+      {clipped && <small>{tr("仅显示开头 256 KiB，保存副本可查看全文。")}</small>}
     </>
   );
 }
@@ -162,5 +163,5 @@ export function FilePreview({ name, bytes }: { name: string; bytes: Uint8Array<A
         <TextPreview name={name} text={text} clipped={bytes.length > textLimit} />
       </div>
     );
-  return <Empty>此格式暂不支持预览，可保存副本后查看。</Empty>;
+  return <Empty>{tr("此格式暂不支持预览，可保存副本后查看。")}</Empty>;
 }

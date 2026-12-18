@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useUI } from './context.ts';
 import type { Message, Results } from './api.ts';
@@ -39,7 +40,7 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
     try {
       localStorage.setItem(key, JSON.stringify(p));
     } catch {
-      say('本次已生效，无法保存此设备的显示偏好');
+      say(tr('本次已生效，无法保存此设备的显示偏好'));
     }
   }
   const [page, update] = useState<Page & { checked: number }>();
@@ -54,7 +55,7 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     if (!online || !visible) {
-      fail('正在同步');
+      fail(tr('正在同步'));
       return;
     }
     let cancelled = false,
@@ -89,7 +90,7 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         if (cancelled) return;
         const old = e instanceof Error && ['not_found', 'monitor_version'].includes(e.message);
-        fail(old ? '服务器暂不支持监控，请更新 Server' : '暂时无法读取监控');
+        fail(old ? tr('服务器暂不支持监控，请更新 Server') : tr('暂时无法读取监控'));
         timer = window.setTimeout(fetchStatus, old ? 60_000 : 15_000);
       }
     }
@@ -126,7 +127,7 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
     );
     return () => window.clearTimeout(timer);
   }, [page, online, visible]);
-  const problem = !online ? '连接中断' : !visible ? '等待重新连接' : error;
+  const problem = !online ? tr('连接中断') : !visible ? tr('等待重新连接') : error;
   const items = !problem ? page?.items : page?.items.map((item) => ({ ...item, reading: undefined }));
   return (
     <MonitorContext

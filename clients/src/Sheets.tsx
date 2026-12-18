@@ -1,3 +1,4 @@
+import { tr, translated } from './locale.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import {
   ArrowLeft,
@@ -40,7 +41,7 @@ import { MonitorAdd, MonitorCenter, MonitorDetail } from './Monitors.tsx';
 import { useMonitors } from './monitorState.tsx';
 import { UpdatesPanel } from './Updates.tsx';
 
-const titles: Record<Sheet['kind'], string> = {
+const titles: Record<Sheet['kind'], string> = translated({
   settings: '设置',
   voice:'语音输入',
   updates: '关于与更新',
@@ -80,16 +81,16 @@ const titles: Record<Sheet['kind'], string> = {
   paste: '粘贴的文字',
   cache: '附件缓存',
   attachment: '附件详情',
-};
+});
 function title(page: Sheet) {
-  if (page.kind === 'routineEdit' && page.routine) return '编辑周期任务';
-  if (page.kind === 'repositories' && page.project) return '项目集成与 Git';
-  if (page.kind === 'repositories' && page.folderKey) return '核对服务器目录';
+  if (page.kind === 'routineEdit' && page.routine) return tr('编辑周期任务');
+  if (page.kind === 'repositories' && page.project) return tr('项目集成与 Git');
+  if (page.kind === 'repositories' && page.folderKey) return tr('核对服务器目录');
   if (page.kind === 'confirm') return page.title;
-  if (page.kind === 'issue') return page.issue.request.kind === 'approval' ? '审批请求' : '回复问题';
-  if (page.kind === 'newBot') return page.project ? '新建项目 Bot' : '新建全局助手';
-  if (page.kind === 'profile') return page.member.name + ' · 设置';
-  if ((page.kind === 'revise' || page.kind === 'revisePost') && page.withdraw) return '撤回消息';
+  if (page.kind === 'issue') return page.issue.request.kind === 'approval' ? tr('审批请求') : tr('回复问题');
+  if (page.kind === 'newBot') return page.project ? tr('新建项目 Bot') : tr('新建全局助手');
+  if (page.kind === 'profile') return page.member.name + tr(' · 设置');
+  if ((page.kind === 'revise' || page.kind === 'revisePost') && page.withdraw) return tr('撤回消息');
   return titles[page.kind];
 }
 
@@ -130,10 +131,10 @@ function Search() {
         <Find size={17} />
         <input
           type="search"
-          aria-label="关键词"
+          aria-label={tr("关键词")}
           autoFocus
           maxLength={200}
-          placeholder="搜索成员、项目和消息"
+          placeholder={tr("搜索成员、项目和消息")}
           value={text}
           onChange={(e) => {
             edit(e.target.value);
@@ -150,7 +151,7 @@ function Search() {
               titleText={m.name}
               detail={
                 m.quick
-                  ? ['独立对话', m.archived && '已归档', m.hidden && '已隐藏'].filter(Boolean).join(' · ')
+                  ? [tr('独立对话'), m.archived && tr('已归档'), m.hidden && tr('已隐藏')].filter(Boolean).join(' · ')
                   : m.title
               }
               onClick={() => go(m.sessionId)}
@@ -166,7 +167,7 @@ function Search() {
                     key={p.id}
                     lead={<ProjectIcon p={p} />}
                     titleText={p.name}
-                    detail={'项目 · ' + c.name}
+                    detail={tr('项目 · ') + c.name}
                     onClick={() => {
                       close();
                       showProject(p);
@@ -193,15 +194,15 @@ function Search() {
                 />
               ))
           )}
-          {result && !result.items.length && !people.length && <Empty>没有匹配的对话消息</Empty>}
+          {result && !result.items.length && !people.length && <Empty>{tr("没有匹配的对话消息")}</Empty>}
         </div>
       ) : (
-        <Empty>输入名称或一句话，直接回到原对话。</Empty>
+        <Empty>{tr("输入名称或一句话，直接回到原对话。")}</Empty>
       )}
     </div>
   );
 }
-const labels: Record<Attention['kind'], string> = {
+const labels: Record<Attention['kind'], string> = translated({
   question: '待回答',
   approval: '待审批',
   review: '执行结果待核对',
@@ -213,7 +214,7 @@ const labels: Record<Attention['kind'], string> = {
   handoff: '独立对话已转交',
   device: '设备操作',
   goal: '已达复核限制',
-};
+});
 function Mail({ item: i }: { item: Attention }) {
   const { go, jump, members, api, open, client } = useUI();
   const m = members.find((m) => m.sessionId === i.sessionId);
@@ -228,13 +229,13 @@ function Mail({ item: i }: { item: Attention }) {
     <div className="row mail">
       <Row
         icon={i.kind === 'reminder' ? Clock : i.kind === 'result' ? FileCheck : Bell}
-        titleText={i.monitorId ? (i.reason === 'recovered' ? '监控已恢复' : '监控异常')
-          : i.reason === 'routine_invalid' ? '周期任务已停止' : typeof i.reminder === 'string' ? i.reminder : labels[i.kind]}
+        titleText={i.monitorId ? (i.reason === 'recovered' ? tr('监控已恢复') : tr('监控异常'))
+          : i.reason === 'routine_invalid' ? tr('周期任务已停止') : typeof i.reminder === 'string' ? i.reminder : labels[i.kind]}
         className={i.readAt ? '' : 'unread'}
         detail={
           <>
-            {i.monitorId ? monitor?.name ?? '监控目标' : m?.name} · <Time at={i.at} />
-            {i.reason === 'routine_invalid' ? ' · 来源或项目授权已变更' : i.reason && !i.monitorId ? ' · ' + i.reason : ''}
+            {i.monitorId ? monitor?.name ?? tr('监控目标') : m?.name} · <Time at={i.at} />
+            {i.reason === 'routine_invalid' ? tr(' · 来源或项目授权已变更') : i.reason && !i.monitorId ? ' · ' + i.reason : ''}
           </>
         }
         onClick={() => {
@@ -248,7 +249,7 @@ function Mail({ item: i }: { item: Attention }) {
         }}
       />
       {!i.readAt && (
-        <Icon label="标记已读" icon={Check} size={15} disabled={busy} onClick={() => void run(mark)} />
+        <Icon label={tr("标记已读")} icon={Check} size={15} disabled={busy} onClick={() => void run(mark)} />
       )}
     </div>
   );
@@ -274,7 +275,7 @@ function Past() {
   return value.length ? (
     value.map((i) => <IssueRow key={i.requestId} issue={i} />)
   ) : (
-    <Empty>暂无处理记录</Empty>
+    <Empty>{tr("暂无处理记录")}</Empty>
   );
 }
 function Inbox() {
@@ -285,11 +286,11 @@ function Inbox() {
     <div className="form">
       <div className="segments">
         <button aria-pressed={!history} onClick={() => past(false)}>
-          待办与提醒
+          {tr("待办与提醒")}
         </button>
         <button aria-pressed={history} onClick={() => past(true)}>
           <History size={15} />
-          处理记录
+          {tr("处理记录")}
         </button>
       </div>
       {history ? (
@@ -313,13 +314,13 @@ function Inbox() {
           })}
           {others.length > 0 && (
             <section>
-              <h3>动态与提醒</h3>
+              <h3>{tr("动态与提醒")}</h3>
               {others.map((i) => (
                 <Mail key={i.id} item={i} />
               ))}
             </section>
           )}
-          {!pending.length && !others.length && <Empty>没有待处理的消息</Empty>}
+          {!pending.length && !others.length && <Empty>{tr("没有待处理的消息")}</Empty>}
         </>
       )}
     </div>
@@ -362,14 +363,14 @@ function Revise({ page }: { page: Extract<Sheet, { kind: 'revise' | 'revisePost'
             }
             back();
           },
-          withdraw ? '消息已撤回' : '消息已更正',
+          withdraw ? tr('消息已撤回') : tr('消息已更正'),
         );
       }}
     >
       {withdraw ? (
         <p className="citation">{text}</p>
       ) : (
-        <Field label="修改内容">
+        <Field label={tr("修改内容")}>
           <textarea
             rows={6}
             required
@@ -380,11 +381,11 @@ function Revise({ page }: { page: Extract<Sheet, { kind: 'revise' | 'revisePost'
         </Field>
       )}
       <small>
-        {decision ? '这会更新全队决定。' : ''}将同步给引用此消息的任务。已经执行的操作无法自动撤销。
+        {decision ? tr('这会更新全队决定。') : ''}{tr("将同步给引用此消息的任务。已经执行的操作无法自动撤销。")}
       </small>
       <Footer
         busy={busy}
-        label={withdraw ? '确认撤回' : '提交更正'}
+        label={withdraw ? tr('确认撤回') : tr('提交更正')}
         disabled={!withdraw && (!text.trim() || text === item.text)}
       />
     </form>
@@ -398,7 +399,7 @@ function Confirm({ page }: { page: Extract<Sheet, { kind: 'confirm' }> }) {
       <p className="plain">{page.description}</p>
       <div className="actions">
         <button className="secondary" type="button" onClick={back} disabled={busy}>
-          返回
+          {tr("返回")}
         </button>
         <button
           className={'primary' + (page.danger ? ' destructive' : '')}
@@ -424,7 +425,7 @@ function View({ page }: { page: Sheet }) {
     case 'quickRename':
     case 'handoff': {
       const member = home.members.find((m) => m.quick && m.sessionId === page.sessionId);
-      if (!member) return <Empty>独立对话已删除</Empty>;
+      if (!member) return <Empty>{tr("独立对话已删除")}</Empty>;
       if (page.kind === 'quick') return <QuickMenu member={member} />;
       if (page.kind === 'quickRename') return <RenameQuick member={member} />;
       return <Handoff member={member} />;
@@ -577,12 +578,12 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
         onPointerCancel={(e) => settle(e, true)}
         onLostPointerCapture={(e) => settle(e, true)}
       >
-        {stack.length > 1 && <Icon label="返回上一页" icon={ArrowLeft} onClick={back} />}
+        {stack.length > 1 && <Icon label={tr("返回上一页")} icon={ArrowLeft} onClick={back} />}
         <h2 className="clip" id="dialog-title">
           {title(page)}
         </h2>
         <span className="fill" />
-        <Icon label="关闭窗口" icon={X} onClick={close} />
+        <Icon label={tr("关闭窗口")} icon={X} onClick={close} />
       </header>
       {stack.map((s, n) => (
         <div className="sheet-body scroll" tabIndex={-1} key={n + s.kind} hidden={n !== stack.length - 1}>

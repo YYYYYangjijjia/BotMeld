@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 import { memo, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -53,7 +54,7 @@ const components: Components = {
     ),
   // Never request tracking pixels or dereference a Server path in a renderer.
   img: ({ src, alt }) => (
-    <External href={typeof src === 'string' ? src : undefined}>{alt || '图片链接'}</External>
+    <External href={typeof src === 'string' ? src : undefined}>{alt || tr('图片链接')}</External>
   ),
   table: ({ children }) => (
     <div className="table-scroll scroll">
@@ -66,7 +67,7 @@ const components: Components = {
     const text = first?.type === 'text' ? first.value : '';
     return (
       <div className="source">
-        {text && <CopyButton text={text} label="复制代码" />}
+        {text && <CopyButton text={text} label={tr("复制代码")} />}
         <pre>{children}</pre>
       </div>
     );

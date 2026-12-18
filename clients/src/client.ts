@@ -1,3 +1,4 @@
+import { tr, translated } from './locale.ts';
 import {
   Api,
   value,
@@ -84,7 +85,7 @@ export function botFor(m: Member, home: Home) {
     home.members.find((b) => b.role === 'bot' && b.scope.id === m.scope.id && b.scope.kind === m.scope.kind)
   );
 }
-const labels: Record<string, string> = {
+const labels: Record<string, string> = translated({
   approval: '有操作需要确认',
   question: '有问题等你回答',
   review: '执行状态待核对',
@@ -96,7 +97,7 @@ const labels: Record<string, string> = {
   handoff: '助手已收到独立对话的交接',
   device: '有设备操作待处理',
   goal: '工作已达停止条件',
-};
+});
 const locked = [
   'ssh_missing',
   'ssh_invalid_target',
@@ -531,8 +532,8 @@ export class Client {
       const account = this.data.account;
       void this.bridge
         .notify(i.id, 'BotMeld', i.kind === 'monitor'
-          ? (i.reason === 'recovered' ? '监控已恢复' : '有监控项异常')
-          : (labels[i.kind] ?? '有新的待办'))
+          ? (i.reason === 'recovered' ? tr('监控已恢复') : tr('有监控项异常'))
+          : (labels[i.kind] ?? tr('有新的待办')))
         .then((ok) => {
           if (account === this.data.account && !ok) this.warn('notice_failed');
           if (ok && account === this.data.account)
@@ -684,12 +685,12 @@ export class Client {
   }
   async prepareUpdate() {
     const { staged, transfers, account, drafts, outbox, status } = this.data;
-    if (status === 'connecting' || status === 'boot') return '请等连接完成后再试。';
+    if (status === 'connecting' || status === 'boot') return tr('请等连接完成后再试。');
     if (Object.keys(transfers).length || Object.values(staged).some((files) => files.length))
-      return '请先发送或移除待发附件，并等待文件传输完成。';
+      return tr('请先发送或移除待发附件，并等待文件传输完成。');
     if (account && !account.persistent && (Object.keys(drafts).length || outbox.length))
-      return '本机安全存储不可用，请先处理草稿和待发消息。';
-    if (account && !(await this.persist())) return '无法保存本机草稿，请稍后重试。';
+      return tr('本机安全存储不可用，请先处理草稿和待发消息。');
+    if (account && !(await this.persist())) return tr('无法保存本机草稿，请稍后重试。');
   }
   // Only ordinary chat is replayable. Approvals, answers, task commands
   // and announcements never enter the offline queue.

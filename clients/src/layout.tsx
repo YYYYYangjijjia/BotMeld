@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 
 type Side = 'left' | 'right';
@@ -161,7 +162,7 @@ export function useLayout(active: boolean) {
       <div
         role="separator"
         aria-orientation="vertical"
-        aria-label={side === 'left' ? '调整会话栏' : '调整工作栏'}
+        aria-label={side === 'left' ? tr('调整会话栏') : tr('调整工作栏')}
         tabIndex={0}
         aria-valuenow={value}
         aria-valuemin={0}
