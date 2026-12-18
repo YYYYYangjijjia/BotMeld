@@ -23,7 +23,11 @@ export const consultTool = {
   description:
     'Ask for an ordinary work preference. An exact, pre-authorized standing answer from the current delegation may resolve it. Otherwise ask the human. Never use for approval, personal decisions, credentials or any external action.',
 };
-type Pending = { rpcId: RpcId; turnId: string; request: Decision; dynamic: boolean };
+// Bridge callbacks are process-local identities. No JSON-RPC ID can answer
+// or cancel a pending request from the other transport.
+export type ToolReply = (success: boolean, text: string) => void;
+type Origin = RpcId | ToolReply;
+type Pending = { rpcId: Origin; turnId: string; request: Decision; dynamic: boolean };
 // Registered by trusted server code only. The model cannot supply a caller,
 // a tool implementation, or declare its own side effects.
 export type LocalTool = {
@@ -125,7 +129,7 @@ export function parseRequest(method: string, p: Dict, files?: FileAction[]): Dec
 
 export class Requests {
   private readonly pending = new Map<string, Pending>();
-  private readonly calls = new Map<RpcId, { turn: string; controller: AbortController }>();
+  private readonly calls = new Map<Origin, { turn: string; controller: AbortController }>();
   private readonly tools: LocalTool[];
   private readonly wire: Wire;
   private readonly emit: (event: EngineEvent) => void;
@@ -141,7 +145,12 @@ export class Requests {
     return this.tools.some((t) => t.name === name && t.tracked);
   }
 
-  open(rpcId: RpcId, method: string, p: Dict, files?: FileAction[]) {
+  private decline(origin: Origin, code?: number) {
+    if (typeof origin === 'function') origin(false, code === -32800 ? 'cancelled' : 'tool_unavailable');
+    else this.wire.decline(origin, code);
+  }
+
+  open(rpcId: Origin, method: string, p: Dict, files?: FileAction[]) {
     if (this.calls.has(rpcId) || [...this.pending.values()].some((v) => v.rpcId === rpcId)) return;
     const tool = method === 'item/tool/call' ? this.tools.find((t) => t.name === p.tool) : undefined;
     if (tool && typeof p.turnId === 'string' && record(p.arguments) && this.size < 32) {
@@ -150,7 +159,8 @@ export class Requests {
       const finish = (success: boolean, text: string) => {
         if (this.calls.get(rpcId)?.controller !== controller) return;
         this.calls.delete(rpcId);
-        this.wire.respond(rpcId, { success, contentItems: [{ type: 'inputText', text }] });
+        if (typeof rpcId === 'function') rpcId(success, text);
+        else this.wire.respond(rpcId, { success, contentItems: [{ type: 'inputText', text }] });
       };
       void tool.run(p.arguments, controller.signal).then(
         (text) => finish(true, text),
@@ -165,7 +175,7 @@ export class Requests {
       if (!(e instanceof Fault)) throw e;
     }
     if (!request || typeof p.turnId !== 'string' || this.pending.size >= 32) {
-      this.wire.decline(rpcId);
+      this.decline(rpcId);
       return;
     }
     const requestId = randomBytes(12).toString('hex');
@@ -205,19 +215,25 @@ export class Requests {
     if (!pending) throw new Fault('request_expired', 409);
     const { rpcId, request, dynamic } = pending;
     if (request.kind === 'approval') {
-      if (!('decision' in answer) || !request.choices.includes(answer.decision))
+      if (
+        typeof rpcId === 'function' ||
+        !('decision' in answer) ||
+        !request.choices.includes(answer.decision)
+      )
         throw new Fault('invalid_decision', 400);
       this.wire.respond(rpcId, { decision: answer.decision });
     } else {
       const replies = selections(request.questions, answer);
       const answers: Dict = Object.create(null);
       for (const { q, selected } of replies) answers[q.id] = { answers: selected };
-      this.wire.respond(
-        rpcId,
-        dynamic
-          ? { success: true, contentItems: [{ type: 'inputText', text: replies[0]!.selected.join('\n') }] }
-          : { answers },
-      );
+      if (typeof rpcId === 'function') rpcId(true, replies[0]!.selected.join('\n'));
+      else
+        this.wire.respond(
+          rpcId,
+          dynamic
+            ? { success: true, contentItems: [{ type: 'inputText', text: replies[0]!.selected.join('\n') }] }
+            : { answers },
+        );
     }
     this.finish(id, pending, 'answered');
   }
@@ -226,12 +242,13 @@ export class Requests {
     this.pending.delete(id);
     this.emit({ type: 'request.closed', requestId: id, turnId: entry.turnId, reason });
   }
-  resolve(rpcId: unknown) {
-    if (typeof rpcId === 'string' || typeof rpcId === 'number') {
-      this.calls.get(rpcId)?.controller.abort();
-      this.calls.delete(rpcId);
+  resolve(rpcId: unknown, reason: 'resolved' | 'cancelled' = 'resolved') {
+    if (typeof rpcId === 'string' || typeof rpcId === 'number' || typeof rpcId === 'function') {
+      const key = rpcId as Origin;
+      this.calls.get(key)?.controller.abort();
+      this.calls.delete(key);
     }
-    for (const [id, p] of this.pending) if (p.rpcId === rpcId) this.finish(id, p, 'resolved');
+    for (const [id, p] of this.pending) if (p.rpcId === rpcId) this.finish(id, p, reason);
   }
   cancel(turnId?: string) {
     for (const [id, call] of this.calls) {
@@ -239,7 +256,7 @@ export class Requests {
       this.calls.delete(id);
       call.controller.abort();
       try {
-        this.wire.decline(id, -32800);
+        this.decline(id, -32800);
       } catch (e) {
         if (!(e instanceof Fault)) throw e;
       }
@@ -248,7 +265,7 @@ export class Requests {
       if (turnId !== undefined && p.turnId !== turnId) continue;
       this.finish(id, p, 'cancelled');
       try {
-        this.wire.decline(p.rpcId, -32800);
+        this.decline(p.rpcId, -32800);
       } catch (e) {
         if (!(e instanceof Fault)) throw e;
       }
