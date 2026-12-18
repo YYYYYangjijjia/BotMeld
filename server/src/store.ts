@@ -12,6 +12,7 @@ export type Review = {
   stop?: StopResult;
   diagnostic?: Diagnostic;
   canRecheck?: boolean;
+  outcome?: 'completed' | 'failed' | 'interrupted';
 };
 export type Active = {
   turnId: string;
@@ -46,6 +47,18 @@ export type State = {
   queue: Work[];
   review?: Review;
   recovery?: Recovery;
+  // Private correlation persisted in the same transaction as the first
+  // sending event. Never expose the provider's session or turn identifiers.
+  flight?: {
+    turnId: string;
+    bindingKey: string;
+    nativeTurnId?: string;
+    taskId?: string;
+    shared?: boolean;
+    silent?: boolean;
+    wasPaused?: boolean;
+    reviewId?: string;
+  };
 };
 export type Receipt = {
   id: string;

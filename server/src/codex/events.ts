@@ -39,6 +39,7 @@ type Issue =
   | 'quota_exhausted'
   | 'rate_limited'
   | 'context_full'
+  | 'permission_denied'
   | 'login_required'
   | 'disconnected'
   | 'unknown';
@@ -56,6 +57,8 @@ function issue(error: unknown): Issue | undefined {
       return 'rate_limited';
     case 'contextWindowExceeded':
       return 'context_full';
+    case 'permissionDenied':
+      return 'permission_denied';
     case 'unauthorized':
       return 'login_required';
   }

@@ -1,7 +1,6 @@
 import { lstatSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, relative, sep } from 'node:path';
 import { digest, Fault, object, record, string, type Dict } from '../common.ts';
-import { writerState } from '../native/codex.ts';
+import { ownerOf, writerState } from './writers.ts';
 import { withControlHost, type ControlHost } from '../native/codex-socket.ts';
 import { itemEvent, type EngineEvent } from './events.ts';
 import { Host, type Launch } from './host.ts';
@@ -26,25 +25,6 @@ function directory(path: string) {
   const stat = lstatSync(path);
   if (!stat.isDirectory() || realpathSync(path) !== path) throw changed();
   return [stat.dev, stat.ino];
-}
-
-// A configured socket may belong to a different Codex instance. Reading the
-// same JSONL is insufficient: only a verified writer knows a live turn's state.
-function ownerOf(thread: Dict, launch: Launch, host: ControlHost) {
-  host.check();
-  const env = launch.env ?? process.env;
-  const home = env.CODEX_HOME || (env.HOME && join(env.HOME, '.codex'));
-  const path = thread.path;
-  if (!home || !isAbsolute(home) || typeof path !== 'string') throw unverified();
-  const part = relative(join(realpathSync(home), 'sessions'), path);
-  if (isAbsolute(part) || part.startsWith('..' + sep) || !path.endsWith('-' + thread.id + '.jsonl'))
-    throw unverified();
-  const file = lstatSync(path);
-  if (!file.isFile() || file.nlink !== 1 || file.uid !== process.getuid?.() || realpathSync(path) !== path)
-    throw unverified();
-  const writers = writerState(new Set([path]), host.pid);
-  if (!writers.known || !writers.own.has(path) || writers.foreign.has(path)) throw unverified();
-  return [file.dev, file.ino];
 }
 
 async function binding(wire: Wire, launch: Launch, key: Expected, host?: ControlHost) {

@@ -556,6 +556,19 @@ export class Messages {
     );
   }
 
+  unresolved(state: State, turnId: string) {
+    // A receipt for the initial send does not resolve an unrelated steer.
+    return !!this.store.db
+      .prepare(
+        `
+      SELECT 1 FROM messages WHERE session=? AND turn=? AND client_id IS NOT NULL
+        AND json_extract(detail,'$.route')='steer'
+        AND json_extract(detail,'$.delivery') IN ('sending','submitted','uncertain') LIMIT 1
+    `,
+      )
+      .get(state.id, turnId);
+  }
+
   delivered(state: State, work: Work) {
     return work.ref && this.row(state, work).message.delivery === 'delivered';
   }

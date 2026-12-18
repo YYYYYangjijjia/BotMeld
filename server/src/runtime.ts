@@ -1,5 +1,16 @@
 import { randomBytes } from 'node:crypto';
 import { codeOf, digest, Fault, safeId, record } from './common.ts';
+import {
+  checking,
+  diagnose,
+  legacyUnsent,
+  recoveryId,
+  retryPlan,
+  type Diagnostic,
+  type Recovery,
+} from './recovery.ts';
+import { RpcFault } from './codex/rpc-fault.ts';
+import { reconcileCodex, type NativeReceipt } from './codex/reconcile.ts';
 import { parseCommand, type Command } from './commands.ts';
 import type { EngineEvent } from './codex/events.ts';
 import { messageAnswer } from './codex/requests.ts';
@@ -37,6 +48,7 @@ import { nativeTools } from './native/tools.ts';
 
 type Options = {
   nativeProviders?: NativeProvider[];
+  sharedCodex?: { socket: string; memberId: string; workspaceWrite?: boolean };
   launch: Launch;
   harness?: NativeLimits;
   monitorTargets?: Target[];
@@ -87,8 +99,8 @@ const refused = (reason: string) =>
 type Slot = {
   state: State;
   host?: CodexSession;
-  shared?: boolean;
   launchKey?: string;
+  retryTimer?: ReturnType<typeof setTimeout>;
   opening: boolean;
   generation: number;
   turns: Map<string, string>;
@@ -241,15 +253,7 @@ export class Runtime {
         for (const q of [...(state.active?.questions ?? []), ...(state.followups ?? [])])
           this.decisions.records.observe(state, q, this.clock());
       });
-      if (state.active || state.background || interrupted.has(state.id)) {
-        this.store.transaction(() => this.review(slot, 'server_restarted'));
-      } else if (state.queue.some((q) => !q.managed) && !state.paused) {
-        // Never start ordinary interrupted user input on our own. Managed
-        // dispatches still in the queue have not crossed the engine boundary
-        // and are checked against current grants and versions before start.
-        state.paused = true;
-        store.record(state, { type: 'session.paused', reason: 'server_restarted' });
-      }
+      this.store.transaction(() => this.restart(slot, interrupted.has(state.id)));
     }
     if (options.nativeProviders?.length)
       this.native = new NativeSessions(this, options.nativeProviders, this.clock, () => this.schedule());
@@ -282,7 +286,9 @@ export class Runtime {
         active,
         review,
         recovery: state.recovery,
-        shared: s.shared,
+        shared: s.host?.sharing && true,
+        sharedLimited: s.host?.sharing?.limited,
+        sharedReadOnly: s.host?.sharing?.readOnly,
         paused,
         archived,
         followups: state.followups ?? [],
@@ -485,7 +491,7 @@ export class Runtime {
     if (device && !this.devices.active(device)) throw new Fault('device_revoked', 403);
     const state = s.state;
     const receipt: Receipt = { id: c.id, sessionId: state.id };
-    if (state.review && !['confirm', 'cancel', 'answer', 'stop', 'pause'].includes(c.kind))
+    if (state.review && !['confirm', 'recheck', 'cancel', 'answer', 'stop', 'pause'].includes(c.kind))
       throw new Fault('review_required', 409);
     if (
       state.archived &&
@@ -674,6 +680,7 @@ export class Runtime {
         const current = c.turnId ? target(c.turnId) : undefined;
         if (c.kind === 'pause') {
           state.paused = true;
+          if (state.flight) state.flight.wasPaused = true;
           s.waiting = undefined;
           this.store.record(
             state,
@@ -706,6 +713,7 @@ export class Runtime {
             this.review(s, 'check_interruption', result, receipt);
           } else {
             this.cancelQuestions(state);
+            state.flight = undefined;
             state.active = undefined;
             this.store.record(
               state,
@@ -719,10 +727,41 @@ export class Runtime {
         }
         break;
       }
+      case 'retry': {
+        if (
+          state.recovery?.id !== c.recoveryId ||
+          checking(state.recovery) ||
+          state.active ||
+          state.paused ||
+          !state.queue.length
+        )
+          throw new Fault('stale_recovery', 409);
+        this.clearTimer(s);
+        state.recovery = undefined;
+        this.store.record(state, { type: 'session.retry', recoveryId: c.recoveryId }, 'user', true, receipt);
+        break;
+      }
+      case 'recheck': {
+        const r = state.review;
+        if (
+          r?.id !== c.reviewId ||
+          !r.canRecheck ||
+          !state.flight ||
+          s.host ||
+          state.active ||
+          state.flight.turnId !== r.turnId ||
+          checking(state.recovery)
+        )
+          throw new Fault('stale_review', 409);
+        state.flight.reviewId = r.id;
+        this.beginCheck(s, r.diagnostic ?? diagnose(new Fault(r.reason), 'reconcile'), receipt);
+        break;
+      }
       case 'confirm': {
-        if (state.review?.id !== c.reviewId) throw new Fault('stale_review', 409);
+        if (state.review?.id !== c.reviewId || checking(state.recovery)) throw new Fault('stale_review', 409);
         if (s.host) throw new Fault('host_still_running', 409);
         state.review = undefined;
+        state.flight = undefined;
         this.store.record(state, { type: 'session.confirmed', reviewId: c.reviewId }, 'user', true, receipt);
         break;
       }
@@ -788,7 +827,261 @@ export class Runtime {
     }
   }
 
-  private review(s: Slot, reason: string, stop?: StopResult, receipt?: Receipt) {
+  private clearTimer(s: Slot) {
+    clearTimeout(s.retryTimer);
+    s.retryTimer = undefined;
+  }
+
+  private recovering(s: Slot) {
+    const { state } = s;
+    const r = state.recovery;
+    if (!r) return false;
+    if (!checking(r) && !state.queue.length) {
+      this.recovered(s, 'cancelled');
+      return false;
+    }
+    if (r.status === 'failed' || (state.paused && !checking(r))) return true;
+    const remaining = (r.nextAt ?? 0) - this.clock();
+    if (remaining > 0) {
+      if (!s.retryTimer)
+        s.retryTimer = setTimeout(
+          () => {
+            s.retryTimer = undefined;
+            this.schedule();
+          },
+          Math.min(remaining, 120000),
+        ).unref();
+      return true;
+    }
+    this.clearTimer(s);
+    return false;
+  }
+
+  private recovery(s: Slot, recovery: Recovery, receipt?: Receipt) {
+    this.clearTimer(s);
+    s.state.recovery = recovery;
+    s.waiting = undefined;
+    this.store.record(s.state, { type: 'session.recovery', recovery }, 'server', true, receipt);
+  }
+
+  private recovered(s: Slot, outcome: 'submitted' | 'cancelled' | 'completed' | 'failed' | 'interrupted') {
+    const { state } = s;
+    const previous = state.recovery;
+    if (!previous) return;
+    this.clearTimer(s);
+    state.recovery = undefined;
+    this.store.record(state, {
+      type: 'session.recovered',
+      recoveryId: previous.id,
+      outcome,
+      retries: previous.retries + Number(!checking(previous) && outcome === 'submitted'),
+    });
+  }
+
+  private beginCheck(s: Slot, problem: Diagnostic, receipt?: Receipt) {
+    this.recovery(s, { ...problem, status: 'checking', id: recoveryId() }, receipt);
+  }
+
+  private restart(s: Slot, interrupted: boolean) {
+    const { state } = s;
+    if (!interrupted && legacyUnsent(this.store, state)) {
+      const reviewId = state.review!.id;
+      state.review = undefined;
+      state.paused = false;
+      this.store.record(state, { type: 'session.confirmed', reviewId, reason: 'verified_not_sent' });
+      this.recovery(s, {
+        ...diagnose(new Fault('engine_rpc_error'), 'resume'),
+        id: recoveryId(),
+        status: 'retrying',
+        nextAt: this.clock(),
+      });
+      return;
+    }
+    const { active, flight } = state;
+    if (!interrupted && !state.background && !active?.questions.length && active?.phase !== 'stopping') {
+      // Dequeuing and recording the dispatch are one transaction. An untouched
+      // head still in the queue before that commit has never been submitted.
+      if (active?.phase === 'starting' && !flight && !state.review && active.turnId === state.queue[0]?.id) {
+        state.active = undefined;
+        const problem = diagnose(new Fault('server_restarted'), 'launch', state.recovery?.retries);
+        this.recovery(s, retryPlan(problem, this.clock()));
+        return;
+      }
+      if (
+        flight &&
+        (active?.turnId === flight.turnId || (flight.reviewId && flight.reviewId === state.review?.id))
+      ) {
+        this.beginCheck(
+          s,
+          diagnose(new Fault('server_restarted'), flight.nativeTurnId ? 'running' : 'dispatch'),
+        );
+        return;
+      }
+    }
+    if (active || state.background || interrupted) {
+      this.review(s, 'server_restarted');
+    } else if (!state.review && !state.recovery && state.queue.some((q) => !q.managed) && !state.paused) {
+      // Old bare queues do not carry reliable dispatch evidence.
+      state.paused = true;
+      this.store.record(state, { type: 'session.paused', reason: 'server_restarted' });
+    }
+  }
+
+  // This fingerprint stays inside SQLite. It ties even the first unacknowledged
+  // write to the same account, working directory and native conversation.
+  private bindingKey(state: State, cwd: string) {
+    return digest([state.binding?.nativeId, state.binding?.accountKey, cwd]);
+  }
+
+  private async checkReceipt(s: Slot) {
+    const { state } = s;
+    const { flight, binding, recovery } = state;
+    if (!flight || !binding || !recovery || !checking(recovery)) {
+      s.opening = false;
+      this.review(s, 'delivery_uncertain');
+      return;
+    }
+    const member = this.work.ledger.actor(state.id);
+    const base = this.options.launch;
+    let result: NativeReceipt;
+    try {
+      const cwd = member ? this.work.files.workspace(member.scope) : base.cwd;
+      if (this.bindingKey(state, cwd) !== flight.bindingKey) throw new Fault('native_changed');
+      const socket = flight.shared ? this.sharedSocket(member) : undefined;
+      result = await reconcileCodex(
+        { ...base, cwd },
+        {
+          threadId: binding.nativeId,
+          accountKey: binding.accountKey,
+          clientId: flight.turnId,
+          nativeTurnId: flight.nativeTurnId,
+        },
+        socket,
+      );
+      if (
+        this.bindingKey(state, member ? this.work.files.workspace(member.scope) : base.cwd) !==
+          flight.bindingKey ||
+        (socket && this.sharedSocket(member) !== socket)
+      )
+        throw new Fault('native_changed');
+    } catch {
+      result = { status: 'unknown', reason: 'native_unavailable' };
+    } finally {
+      s.opening = false;
+    }
+    // Commands for a different slot and incoming chat remain independent.
+    if (state.flight !== flight || state.recovery !== recovery) return;
+    this.store.transaction(() => this.applyReceipt(s, result, recovery));
+  }
+
+  private applyReceipt(s: Slot, result: NativeReceipt, recovery: Recovery) {
+    const { state } = s;
+    const flight = state.flight!;
+    const { turnId } = flight;
+    const { stage, reason, method, rpcCode, category, retries } = recovery;
+    const problem = { stage, reason, method, rpcCode, category, retries };
+    const outcome = result.status;
+    this.store.record(
+      state,
+      {
+        type: 'session.checked',
+        recoveryId: recovery.id,
+        turnId,
+        outcome,
+        reason: result.status === 'unknown' ? result.reason : undefined,
+      },
+      'server',
+      false,
+    );
+    if (result.status !== 'unknown') {
+      flight.nativeTurnId = result.nativeTurnId;
+      s.turns.set(result.nativeTurnId, turnId);
+      if (flight.silent) s.quiet.add(turnId);
+      if (state.active?.phase === 'starting')
+        this.receive(s, s.generation, { type: 'turn.started', turnId: result.nativeTurnId });
+      for (const event of result.events) {
+        if (event.type === 'tool.completed') {
+          const id = digest([state.id, turnId, event.itemId]).slice(0, 24);
+          if (
+            this.store.db
+              .prepare(
+                `
+            SELECT 1 FROM events WHERE session_id=? AND json_extract(payload,'$.turnId')=?
+            AND json_extract(payload,'$.type')='tool.completed' AND json_extract(payload,'$.itemId')=? LIMIT 1
+          `,
+              )
+              .get(state.id, turnId, id)
+          )
+            continue;
+        }
+        this.receive(s, s.generation, event);
+      }
+      if (result.status === 'running') {
+        // We are observing, not owning, this turn. No second start, steering,
+        // automatic tool approval or cancellation of the desktop process.
+        this.recovery(s, { ...recovery, status: 'running', nextAt: this.clock() + 3000 });
+        return;
+      }
+      const outstanding = this.messages.unresolved(state, turnId);
+      if (
+        result.status === 'completed' &&
+        !result.unsafe &&
+        !outstanding &&
+        !state.active?.questions.length
+      ) {
+        if (state.review && state.review.id === flight.reviewId) {
+          const reviewId = state.review.id;
+          state.review = undefined;
+          state.paused = !!flight.wasPaused;
+          this.store.record(state, { type: 'session.confirmed', reviewId, reason: 'native_receipt' });
+        }
+        state.active ??= {
+          turnId,
+          phase: 'running',
+          questions: [],
+          taskId: flight.taskId,
+          ...(flight.silent ? { silent: true } : {}),
+        };
+        this.recovered(s, 'completed');
+        this.receive(s, s.generation, {
+          type: 'turn.completed',
+          turnId: result.nativeTurnId,
+          status: 'completed',
+        });
+        return;
+      }
+    }
+    // Unknown is not "not sent". A further check can only read evidence.
+    const terminal = outcome === 'unknown' || outcome === 'running' ? undefined : outcome;
+    const why = outcome === 'failed' || outcome === 'interrupted' ? 'turn_' + outcome : 'delivery_uncertain';
+    if (state.review && state.review.id === flight.reviewId) {
+      state.recovery = undefined;
+      state.review.reason = why;
+      state.review.outcome = terminal;
+      state.review.canRecheck = outcome === 'unknown';
+      this.store.record(state, { type: 'session.review', review: state.review });
+    } else {
+      this.review(
+        s,
+        why,
+        undefined,
+        undefined,
+        problem,
+        outcome === 'unknown',
+        terminal,
+      );
+    }
+  }
+
+  private review(
+    s: Slot,
+    reason: string,
+    stop?: StopResult,
+    receipt?: Receipt,
+    diagnostic?: Diagnostic,
+    canRecheck?: boolean,
+    outcome?: 'completed' | 'failed' | 'interrupted',
+  ) {
     const { state } = s;
     const answer = reason === 'server_restarted' ? this.decisions.records.interrupted(state.id) : undefined;
     const turnId = state.active?.turnId ?? answer?.turnId;
@@ -804,7 +1097,13 @@ export class Runtime {
       });
     }
     if (turnId) this.messages.finalize(state, turnId, true);
-    state.review = { id: randomBytes(12).toString('hex'), reason, turnId, stop };
+    if (state.flight && canRecheck) {
+      state.flight.wasPaused = state.paused;
+      state.flight.silent = state.active?.silent;
+    } else state.flight = undefined;
+    this.clearTimer(s);
+    state.recovery = undefined;
+    state.review = { id: recoveryId(), reason, turnId, stop, diagnostic, canRecheck, outcome };
     state.background = undefined;
     state.active = undefined;
     state.paused = true;
@@ -827,22 +1126,38 @@ export class Runtime {
     s.quiet.clear();
   }
 
-  private receive(s: Slot, generation: number, e: EngineEvent) {
+  private receive(s: Slot, generation: number, e: EngineEvent): void {
     if (generation !== s.generation) return;
     const { state } = s;
     const active = state.active;
     if (e.type === 'engine.failed') {
       this.store.record(state, e, 'codex', false);
       if (active?.phase === 'stopping') return;
-      if (active || state.background) this.review(s, e.code);
+      // The in-flight RPC carries more information than this disconnect.
+      // Give it the first chance to classify the failure in this same lane.
       void this.run(s, async () => {
-        if (s.generation !== generation) return;
-        const exited = await s.host?.close();
-        this.detach(s);
-        if (!exited && !state.review) this.review(s, 'exit_unconfirmed');
-        this.store.record(state, { type: 'host.released', reason: 'failed', exited });
+        if (s.generation !== generation || !s.host) return;
+        const background = state.background;
+        const exited = await this.closeHost(s, 'failed');
+        if (!exited || state.review) return;
+        if (state.active || background) {
+          const problem = diagnose(new Fault(e.code), state.flight?.nativeTurnId ? 'running' : 'dispatch');
+          if (
+            !background &&
+            state.flight &&
+            state.active &&
+            !state.active.questions.length &&
+            state.active.phase !== 'stopping'
+          )
+            this.beginCheck(s, problem);
+          else this.review(s, e.code, undefined, undefined, problem);
+        }
       });
       return;
+    }
+    if (e.type === 'turn.completed' && !this.store.db.isTransaction) {
+      // Commit the terminal event with the final input/output projections.
+      return this.store.transaction(() => this.receive(s, generation, e));
     }
     if (e.type === 'quota.updated') {
       this.store.record(state, e, 'codex', false);
@@ -874,6 +1189,7 @@ export class Runtime {
     if (active && active.turnId === turnId) {
       switch (event.type) {
         case 'turn.started':
+          if (state.flight?.turnId === turnId) state.flight.nativeTurnId = e.turnId;
           active.phase = 'running';
           changed = true;
           break;
@@ -909,6 +1225,8 @@ export class Runtime {
             const later = active.questions.filter((q) => q.via === 'message');
             if (later.length) state.followups = [...(state.followups ?? []), ...later];
             if (s.host?.needsTerminalCheck) state.background = 'unknown';
+            state.flight = undefined;
+            if (state.recovery) this.recovered(s, 'submitted');
             state.active = undefined;
             s.idleSince = this.clock();
             changed = true;
@@ -937,7 +1255,18 @@ export class Runtime {
         this.markDeliveryReview(s, turnId, unconfirmed);
     }
     if (active?.turnId === turnId && event.type === 'turn.completed' && active.phase !== 'stopping') {
-      if (event.status !== 'completed') this.review(s, event.issue ?? 'turn_' + event.status);
+      if (event.status !== 'completed') {
+        const reason = event.issue ?? 'turn_' + event.status;
+        this.review(
+          s,
+          reason,
+          undefined,
+          undefined,
+          diagnose(new Fault(reason), 'running'),
+          false,
+          event.status,
+        );
+      }
       if (state.review) {
         void this.run(s, async () => {
           if (s.host) await this.closeHost(s, 'failed');
@@ -949,6 +1278,23 @@ export class Runtime {
       }
       this.schedule();
     }
+  }
+
+  private sharedSocket(member?: Member) {
+    const grant = this.options.sharedCodex;
+    if (
+      !grant ||
+      this.options.launch.bin !== 'codex' ||
+      !this.harness ||
+      !member ||
+      member.id !== grant.memberId ||
+      member.role !== 'bot' ||
+      member.quick ||
+      !this.work.files.writable(member.scope) ||
+      !this.harness.permitsOriginal(member.scope.id, member)
+    )
+      return;
+    return grant.socket;
   }
 
   private async start(s: Slot) {
@@ -964,6 +1310,8 @@ export class Runtime {
       s.opening = false;
       return;
     }
+    const retries = state.recovery ? state.recovery.retries + 1 : 0;
+    let stage: Diagnostic['stage'] = 'launch';
     state.active = { turnId: work.id, phase: 'starting', questions: [], taskId: work.taskId };
     s.waiting = undefined;
     this.store.record(state, { type: 'session.starting', turnId: work.id, taskId: work.taskId });
@@ -974,8 +1322,10 @@ export class Runtime {
       const policy = member && this.harness?.effective(member);
       const projectInstructions = member && this.work.files.projectInstructions(member.scope);
       const launch = policy && base.bin === 'codex' ? localCodex(cwd, false, policy) : { ...base, cwd };
+      const sharedSocket = this.sharedSocket(member);
       const launchKey = digest([
         cwd,
+        sharedSocket,
         launch.args,
         policy,
         projectInstructions,
@@ -1014,6 +1364,7 @@ export class Runtime {
             'botmeld_consult',
             ...tools.map((t) => t.name).filter((n) => previousTools.has(n)),
           ]);
+        stage = state.binding ? 'resume' : 'open';
         s.host = await CodexSession.open(
           launch,
           {
@@ -1026,6 +1377,11 @@ export class Runtime {
               : {}),
             tools,
             resumeTools,
+            sharedSocket,
+            sharedWorkspaceWrite:
+              !!sharedSocket &&
+              member?.scope.kind === 'private' &&
+              this.options.sharedCodex?.workspaceWrite === true,
             instructions: [
               defaults,
               policy &&
@@ -1059,42 +1415,106 @@ export class Runtime {
           model: s.host.model,
           toolNames: s.host.dynamicToolNames,
         };
-        this.store.record(state, { type: 'host.ready', model: s.host.model, resumed, turnId: work.id });
+        this.store.record(state, {
+          type: 'host.ready',
+          model: s.host.model,
+          resumed,
+          turnId: work.id,
+          shared: s.host.sharing && true,
+          sharedLimited: s.host.sharing?.limited,
+          sharedReadOnly: s.host.sharing?.readOnly,
+        });
       }
-      await s.host.send(
+      stage = 'dispatch';
+      const nativeTurnId = await s.host.send(
         () => {
           if (state.queue[0] !== work || this.closing) throw new Fault('input_superseded', 409);
           if (
             member &&
             (this.work.files.workspace(member.scope) !== cwd ||
+              this.sharedSocket(member) !== sharedSocket ||
               digest(this.harness?.effective(member) ?? null) !== digest(policy ?? null))
           )
             throw new Fault('native_settings_pending', 409);
           const images: string[] = [];
           const text = work.managed ? this.work.prompt(work.id) : this.messages.render(state, work, images);
           if (text === undefined) throw new Fault('stale_report', 409);
-          state.queue.shift();
-          this.messages.transition(state, work, 'sending', work.id, 'start');
-          return { text, images, clientUserMessageId: work.ref ? work.id : undefined };
+          this.store.transaction(() => {
+            state.queue.shift();
+            state.flight = {
+              turnId: work.id,
+              bindingKey: this.bindingKey(state, cwd),
+              shared: !!s.host?.sharing,
+              taskId: work.taskId,
+            };
+            if (work.ref) this.messages.transition(state, work, 'sending', work.id, 'start');
+            else this.store.record(state, { type: 'session.dispatching', turnId: work.id });
+          });
+          return { text, images, clientUserMessageId: work.id };
         },
         member?.model
           ? { ...this.options.turn, model: member.model, effort: member.effort }
           : this.options.turn,
       );
-      this.messages.transition(state, work, 'submitted');
-    } catch (e) {
-      if (codeOf(e) === 'input_superseded' || codeOf(e) === 'stale_report') {
-        if (codeOf(e) === 'stale_report') {
+      this.store.transaction(() => {
+        if (state.flight?.turnId === work.id && !state.flight.nativeTurnId) {
+          state.flight.nativeTurnId = nativeTurnId;
+          this.store.record(state, { type: 'session.acknowledged', turnId: work.id });
+        }
+        this.messages.transition(state, work, 'submitted');
+        if (state.recovery && !checking(state.recovery)) this.recovered(s, 'submitted');
+      });
+    } catch (error) {
+      // A completed turn can beat even a failed RPC response. Never resurrect
+      // that work or contaminate a later turn with its transport error.
+      if (state.active?.turnId !== work.id || state.review) return;
+      const reason = codeOf(error);
+      const attempted = state.flight?.turnId === work.id;
+      if (
+        !attempted &&
+        (state.queue[0] !== work || reason === 'input_superseded' || reason === 'stale_report')
+      ) {
+        if (reason === 'stale_report' && state.queue[0] === work) {
           state.queue.shift();
           this.messages.transition(state, work, 'superseded', undefined, undefined, 'stale_report');
         }
         state.active = undefined;
         s.idleSince = this.clock();
+        this.recovered(s, 'cancelled');
         this.store.record(state, { type: 'session.skipped', turnId: work.id });
         return;
       }
-      if (!state.review) this.review(s, codeOf(e));
-      if (s.host) await this.closeHost(s, 'start_failed');
+      const problem = diagnose(error, state.flight?.nativeTurnId ? 'running' : stage, retries);
+      const refused =
+        attempted &&
+        error instanceof RpcFault &&
+        error.method === 'turn/start' &&
+        (!error.sent || error.rejected) &&
+        !state.flight?.nativeTurnId &&
+        !this.messages.delivered(state, work);
+      const background = state.background;
+      if (s.host && !(await this.closeHost(s, 'start_failed'))) return;
+      if (background || state.active?.questions.length) {
+        this.review(s, problem.reason, undefined, undefined, problem);
+      } else if (attempted && !refused) {
+        this.beginCheck(s, problem);
+      } else {
+        this.store.transaction(() => {
+          state.active = undefined;
+          state.flight = undefined;
+          if (refused) {
+            if (!work.ref || this.messages.current(state, work)) {
+              state.queue.unshift(work);
+              this.messages.transition(state, work, 'received', undefined, undefined, problem.reason);
+            } else this.messages.transition(state, work, 'superseded');
+          }
+          if (state.queue[0] === work) this.recovery(s, retryPlan(problem, this.clock()));
+          else {
+            this.recovered(s, 'cancelled');
+            this.store.record(state, { type: 'session.skipped', turnId: work.id });
+          }
+        });
+      }
     } finally {
       s.opening = false;
     }
@@ -1327,12 +1747,13 @@ export class Runtime {
         Number(this.notes.dreams.busy);
       let workers = occupied.filter((s) => s.state.role === 'worker').length + Number(this.notes.dreams.busy);
       for (const s of all) {
-        if (s.jobs) continue;
+        if (s.jobs || this.recovering(s)) continue;
         if (this.canSteer(s)) {
           void this.run(s, () => this.supplement(s));
           continue;
         }
-        if (!this.ready(s)) continue;
+        const readOnly = checking(s.state.recovery);
+        if (!readOnly && !this.ready(s)) continue;
         const full = count >= this.capacity || (s.state.role === 'worker' && workers >= this.workerLimit);
         const waiting = !s.host && (this.options.pressure?.() ? 'memory' : full ? 'capacity' : undefined);
         if (waiting) {
@@ -1347,18 +1768,19 @@ export class Runtime {
           count++;
           if (s.state.role === 'worker') workers++;
         }
-        void this.run(s, () => this.start(s));
+        void this.run(s, () => (readOnly ? this.checkReceipt(s) : this.start(s)));
       }
     });
   }
 
   private async closeHost(s: Slot, reason: string, receipt?: Receipt) {
+    const shared = !!s.host!.sharing;
     const exited = await s.host!.close();
     this.detach(s);
     if (!exited && !s.state.review) this.review(s, 'exit_unconfirmed');
     this.store.record(
       s.state,
-      { type: 'host.released', reason, exited },
+      { type: 'host.released', reason, ...(shared ? { detached: true } : { exited }) },
       'server',
       true,
       exited ? receipt : undefined,
@@ -1473,6 +1895,7 @@ export class Runtime {
 
   async shutdown() {
     this.closing = true;
+    for (const s of this.slots.values()) this.clearTimer(s);
     this.monitors.close();
     await Promise.allSettled([
       this.native?.close(),
@@ -1485,6 +1908,19 @@ export class Runtime {
       [...this.slots.values()].map((s) =>
         this.run(s, async () => {
           if (!s.host) return;
+          // A desktop host survives this server. Leave an owned, observable
+          // turn running and reconcile it on restart, without driving the peer.
+          if (
+            s.host.sharing &&
+            s.state.flight &&
+            s.state.active?.phase === 'running' &&
+            !s.state.active.questions.length &&
+            !s.host.needsTerminalCheck &&
+            !s.state.review
+          ) {
+            await this.closeHost(s, 'shutdown');
+            return;
+          }
           if (s.state.active) {
             s.state.active.phase = 'stopping';
             const turn = s.host.activeTurn;

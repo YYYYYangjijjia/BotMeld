@@ -3,7 +3,6 @@ import { knownReason } from './errors.ts';
 import { tr, translated } from './locale.ts';
 
 type Frame = Pick<Session, 'recovery' | 'review' | 'paused'>;
-type Recovery = NonNullable<Session['recovery']>;
 type Diagnostic = NonNullable<NonNullable<Session['review']>['diagnostic']>;
 type Notice = {
   short: string;
@@ -53,7 +52,7 @@ export function recoveryDetails(problem: Diagnostic) {
   };
 }
 
-function failedMessage(problem: Recovery) {
+function failedMessage(problem: Diagnostic) {
   switch (problem.category) {
     case 'busy':
       return tr('其他客户端仍在使用此会话，空闲后可重试。');
@@ -79,14 +78,26 @@ export function recoveryNotice(s: Frame): Notice | undefined {
     return { short: tr('正在核对'), message: tr('正在核对上条消息是否已送达，无需重发。') };
   if (r?.status === 'running')
     return { short: tr('执行中'), message: tr('Codex 仍在执行，正在等待本轮结果。') };
-  if (s.review)
+  if (s.review) {
+    const { diagnostic, outcome } = s.review;
+    let message = tr('暂时无法确认上轮结果，请核对后再继续。');
+    if (outcome === 'completed') message = tr('上轮已结束，请核实工具操作和消息回执。');
+    if (outcome === 'interrupted') message = tr('上轮已中断，请检查已完成的操作。');
+    if (outcome === 'failed') {
+      const why =
+        diagnostic && ['login', 'quota', 'configuration', 'permission'].includes(diagnostic.category)
+          ? failedMessage(diagnostic)
+          : tr('上轮执行失败。');
+      message = why + ' ' + tr('请检查已完成的操作，原消息不会自动重发。');
+    }
     return {
       short: tr('需核对'),
-      message: tr('暂时无法确认上轮结果，请核对后再继续。'),
+      message,
       attention: true,
       review: true,
       action: s.review.canRecheck ? 'recheck' : undefined,
     };
+  }
   if (!r) return;
   if (s.paused) return { short: tr('已暂停'), message: tr('已暂停新的执行。'), action: 'resume' };
   if (r.status === 'failed')

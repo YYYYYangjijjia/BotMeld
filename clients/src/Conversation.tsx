@@ -251,7 +251,7 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
         </div>
       </div>
       <div className="head-tools">
-        {assistant && session?.active && (
+        {assistant && session?.active && session.loaded && !session.recovery && (
           <Icon
             icon={Square}
             size={13}
@@ -406,6 +406,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     !team &&
     !answer &&
     !finalText &&
+    !session?.recovery &&
     ((session?.active && !m.taskId && (m.role === 'worker' || m.quick || m.direct)) ||
       task?.actions.includes('pause'));
   const invalidAnswer =

@@ -88,11 +88,12 @@ export type ControlHost = {
   listen: (onNotification: Listener, onDisconnect: () => void) => void;
 };
 
-// Open one client of the configured host. Never acknowledge, reject or approve
-// its server requests: the original native client keeps that responsibility.
-export async function withControlHost<T>(
+// Return a private client connection. The listener is owned by Codex. Closing
+// the wire must never stop that process or detach any other connection.
+export async function connectCodexSocket(
   name: string,
-  use: (host: ControlHost) => Promise<T>,
+  receive: ConstructorParameters<typeof Wire>[1],
+  failed: ConstructorParameters<typeof Wire>[2],
   signal?: AbortSignal,
 ) {
   if (signal?.aborted) throw changed();
@@ -107,23 +108,41 @@ export async function withControlHost<T>(
     followRedirects: false,
     maxPayload: 16 * 1024 * 1024,
   });
-  let receive: Listener | undefined, failed: (() => void) | undefined;
   const ready = Promise.withResolvers<void>();
   socket.once('open', () => ready.resolve());
-  const wire = new Wire(
-    socket,
+  const wire = new Wire(socket, receive, (error) => {
+    ready.reject(error);
+    failed(error);
+  });
+  try {
+    await ready.promise;
+    check();
+    return { wire, pid, identity, check };
+  } catch (error) {
+    wire.end();
+    throw error;
+  }
+}
+
+// Open one client of the configured host. Never acknowledge, reject or approve
+// its server requests: the original native client keeps that responsibility.
+export async function withControlHost<T>(
+  name: string,
+  use: (host: ControlHost) => Promise<T>,
+  signal?: AbortSignal,
+) {
+  let receive: Listener | undefined, failed: (() => void) | undefined;
+  const { wire, pid, identity, check } = await connectCodexSocket(
+    name,
     (method, params, id) => {
       if (id === undefined) receive?.(method, params);
     },
-    (error) => {
-      ready.reject(error);
-      failed?.();
-    },
+    () => failed?.(),
+    signal,
   );
   const detach = () => wire.end();
   signal?.addEventListener('abort', detach, { once: true });
   try {
-    await ready.promise;
     check();
     await wire.request(
       'initialize',

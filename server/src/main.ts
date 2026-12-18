@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import { listenForPairing, managementInvite } from './ssh-pairing.ts';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
-import { codeOf, Fault } from './common.ts';
+import { codeOf, Fault, safeId } from './common.ts';
 import { createCodexProvider } from './native/codex.ts';
 import { createClaudeProvider } from './native/claude.ts';
 import { createAntigravityProvider } from './native/agy.ts';
@@ -59,7 +59,19 @@ async function main() {
   const approval = process.env.BOTMELD_APPROVAL_POLICY ?? 'never';
   if (approval !== 'never' && approval !== 'untrusted' && approval !== 'on-request')
     throw new Fault('invalid_approval_policy');
+  const socket = process.env.BOTMELD_MANAGED_CODEX_SOCKET;
+  const member = process.env.BOTMELD_MANAGED_CODEX_MEMBER;
+  const sharedWrite = process.env.BOTMELD_MANAGED_CODEX_WRITE;
+  if (
+    (sharedWrite && (!socket || !['0', '1'].includes(sharedWrite))) ||
+    !!socket !== !!member ||
+    (socket && !isAbsolute(socket))
+  )
+    throw new Fault('invalid_shared_host');
   const options = {
+    sharedCodex: socket
+      ? { socket, memberId: safeId(member), workspaceWrite: sharedWrite === '1' }
+      : undefined,
     launch: localCodex(cwd, process.env.BOTMELD_NATIVE_SUBAGENTS === '1'),
     harness: nativeLimits(process.env),
     nativeProviders: [

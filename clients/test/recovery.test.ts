@@ -87,3 +87,22 @@ test('recovery labels and shared Codex limits are localized without exposing pro
     setLocale('zh-CN');
   }
 });
+
+test('a known terminal result and the reason are visible before opening technical details', () => {
+  const notice = (outcome: 'completed' | 'interrupted' | 'failed') =>
+    recoveryNotice({
+      paused: true,
+      recovery: undefined,
+      review: {
+        ...review,
+        outcome,
+        canRecheck: false,
+        diagnostic: { ...recovery, stage: 'running', reason: 'quota_exhausted', category: 'quota' },
+      },
+    })!;
+  assert.match(notice('completed').message, /已结束/);
+  assert.match(notice('interrupted').message, /已中断/);
+  assert.match(notice('failed').message, /额度已用完/);
+  assert.equal(notice('failed').action, undefined);
+  assert.doesNotMatch(notice('failed').message, /engine_|untrusted/);
+});

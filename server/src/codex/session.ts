@@ -1,4 +1,7 @@
 import { delay, digest, Fault, inputText, object, record, string, type Dict } from '../common.ts';
+import { connectCodexSocket } from '../native/codex-socket.ts';
+import { SharedClaim, SharedWriter } from './shared.ts';
+import { RpcFault } from './rpc-fault.ts';
 import { Host, type Launch } from './host.ts';
 import { Wire, type RpcId } from './wire.ts';
 import { limits, notification, type Answer, type EngineEvent, type FileAction } from './events.ts';
@@ -10,6 +13,10 @@ import { ResumeTools } from './resume-tools.ts';
 
 export type SessionOptions = {
   nativeId?: string;
+  /** Explicit per-member opt-in. Only used after a confirmed writer conflict. */
+  sharedSocket?: string;
+  /** A sandbox override is sticky across native clients. Requires separate consent. */
+  sharedWorkspaceWrite?: boolean;
   /** Opt in on managed resumption. Only persistent names, never relay tools. */
   resumeTools?: string[];
   model?: string;
@@ -143,6 +150,7 @@ export async function inspectCodex(launch: Launch) {
 }
 
 type Running = {
+  claim?: SharedClaim;
   id?: string;
   stopping: boolean;
   commands: Set<string>;
@@ -154,7 +162,13 @@ type Running = {
 };
 
 export class CodexSession {
-  private readonly host: Host;
+  private readonly host?: Host;
+  private shared?: SharedWriter;
+  private limited = false;
+  private readOnly = false;
+  get sharing() {
+    return this.shared && { limited: this.limited, readOnly: this.readOnly };
+  }
   private readonly wire: Wire;
   private readonly requests: Requests;
   private readonly emit: (event: EngineEvent) => void;
@@ -187,24 +201,68 @@ export class CodexSession {
     void this.close();
   }
 
-  private constructor(launch: Launch, emit: (event: EngineEvent) => void, tools?: LocalTool[]) {
-    this.host = new Host(launch);
+  private constructor(
+    connection: Host | Awaited<ReturnType<typeof connectCodexSocket>>,
+    emit: (event: EngineEvent) => void,
+    tools?: LocalTool[],
+  ) {
     this.emit = emit;
-    this.wire = new Wire(
-      this.host.child,
-      (method, params, id) => this.receive(method, params, id),
-      (error) => {
-        if (this.connected && !this.closed) {
-          this.emit({ type: 'engine.failed', code: error.code });
-          void this.close();
-        }
-      },
-    );
+    if (connection instanceof Host) {
+      this.host = connection;
+      this.wire = new Wire(
+        connection.child,
+        (method, params, id) => this.receive(method, params, id),
+        (error) => this.failed(error),
+      );
+    } else this.wire = connection.wire;
     this.requests = new Requests(this.wire, emit, tools);
   }
 
+  private failed(error: Fault) {
+    if (this.connected && !this.closed) {
+      this.emit({ type: 'engine.failed', code: error.code });
+      void this.close();
+    }
+  }
+
   static async open(launch: Launch, options: SessionOptions, emit: (event: EngineEvent) => void) {
-    const session = new CodexSession(launch, emit, options.tools);
+    try {
+      return await this.connect(launch, options, emit);
+    } catch (error) {
+      // Never guess from free text or probe another daemon. An existing
+      // binding, an administrator grant and a real writer refusal are required.
+      if (
+        !options.sharedSocket ||
+        !options.nativeId ||
+        !options.accountKey ||
+        !options.sandbox ||
+        !(error instanceof RpcFault) ||
+        error.method !== 'thread/resume' ||
+        error.reason !== 'thread_busy'
+      )
+        throw error;
+      return this.connect(launch, options, emit, options.sharedSocket);
+    }
+  }
+
+  private static async connect(
+    launch: Launch,
+    options: SessionOptions,
+    emit: (event: EngineEvent) => void,
+    socket?: string,
+  ) {
+    let session: CodexSession;
+    if (socket) {
+      const connection = await connectCodexSocket(
+        socket,
+        (method, params, id) => session?.receive(method, params, id),
+        (error) => session?.failed(error),
+      ).catch(() => {
+        throw new Fault('thread_busy', 409);
+      });
+      session = new CodexSession(connection, emit, options.tools);
+      session.shared = new SharedWriter(connection, launch, options.nativeId!);
+    } else session = new CodexSession(new Host(launch), emit, options.tools);
     try {
       await initialize(session.wire);
       session.owner = await accountKey(session.wire);
@@ -241,9 +299,10 @@ export class CodexSession {
         const missing = names
           .filter((name) => !session.registered.includes(name))
           .map((name) => dynamicTools.find((t) => t.name === name)!);
-        if (missing.length) {
+        if (session.shared) session.limited = missing.length > 0;
+        else if (missing.length) {
           session.bridge = new ResumeTools(
-            session.host,
+            session.host!,
             options.nativeId,
             missing,
             session.requests,
@@ -253,23 +312,31 @@ export class CodexSession {
           config = await session.bridge.config();
         }
       }
-      const reply = object(
-        options.nativeId
-          ? await session.wire.request('thread/resume', {
-              ...base,
-              threadId: options.nativeId,
-              ...(config ? { config, excludeTurns: true } : {}),
-            })
-          : await session.wire.request('thread/start', {
-              ...base,
-              ephemeral: options.ephemeral ?? false,
-              dynamicTools,
-            }),
-      );
+      const reply = session.shared
+        ? await session.shared.join()
+        : object(
+            options.nativeId
+              ? await session.wire.request('thread/resume', {
+                  ...base,
+                  threadId: options.nativeId,
+                  ...(config ? { config, excludeTurns: true } : {}),
+                })
+              : await session.wire.request('thread/start', {
+                  ...base,
+                  ephemeral: options.ephemeral ?? false,
+                  dynamicTools,
+                }),
+          );
       const thread = object(reply.thread);
       if (options.sandbox) {
-        const write = options.sandbox === 'workspace-write';
         const policy = object(reply.sandbox);
+        // A sandbox override persists in the loaded thread for both clients.
+        // Do not widen the old read-only default without a separate opt-in.
+        const inheritedReadOnly = session.shared && policy.type === 'readOnly';
+        const write =
+          options.sandbox === 'workspace-write' &&
+          (!inheritedReadOnly || options.sharedWorkspaceWrite === true);
+        session.readOnly = !write;
         const roots = reply.runtimeWorkspaceRoots;
         if (
           reply.cwd !== launch.cwd ||
@@ -278,9 +345,10 @@ export class CodexSession {
           !Array.isArray(roots) ||
           roots.length !== 1 ||
           roots[0] !== launch.cwd ||
-          policy.type !== (write ? 'workspaceWrite' : 'readOnly') ||
+          policy.type !== (write && !inheritedReadOnly ? 'workspaceWrite' : 'readOnly') ||
           policy.networkAccess !== false ||
           (write &&
+            !inheritedReadOnly &&
             (policy.excludeTmpdirEnvVar !== true ||
               policy.excludeSlashTmp !== true ||
               !Array.isArray(policy.writableRoots) ||
@@ -291,6 +359,7 @@ export class CodexSession {
           cwd: launch.cwd,
           approvalPolicy: base.approvalPolicy,
           approvalsReviewer: 'user',
+          ...(session.shared ? { runtimeWorkspaceRoots: [launch.cwd] } : {}),
           sandboxPolicy: write
             ? {
                 type: 'workspaceWrite',
@@ -372,13 +441,23 @@ export class CodexSession {
     if (id === undefined && record(params) && this.review.receive(method, params)) return;
     // A Codex host can emit native helper threads. Never settle or approve work for one of those.
     if (!record(params) || !this.current || params.threadId !== this.current) {
-      if (id !== undefined) this.wire.decline(id);
+      if (!this.shared && id !== undefined) this.wire.decline(id);
       return;
     }
     const run = this.running;
+    if (this.shared && !run?.id) {
+      // Ignore foreign server requests entirely. Even a rejection could
+      // settle an approval in the user's other client.
+      if (id !== undefined || !run?.claim) return;
+      const own = run.claim.observe(method, params);
+      if (!own) return;
+      run.id = own;
+      this.emit({ type: 'turn.started', turnId: own });
+    }
     if (id !== undefined) {
-      if (!run || run.stopping || !run.id || run.id !== params.turnId) this.wire.decline(id);
-      else {
+      if (!run || run.stopping || !run.id || run.id !== params.turnId) {
+        if (!this.shared) this.wire.decline(id);
+      } else {
         if (
           method === 'item/tool/call' &&
           params.tool !== askTool.name &&
@@ -398,6 +477,7 @@ export class CodexSession {
       this.requests.resolve(params.requestId);
       return;
     }
+    if (this.shared && (params.turnId ?? (record(params.turn) && params.turn.id)) !== run?.id) return;
     const event = notification(method, params);
     if (!event) return;
     if (event.type === 'engine.failed') throw new Fault(event.code);
@@ -424,7 +504,7 @@ export class CodexSession {
       if (event.type === 'tool.completed') run.files.delete(event.itemId);
       if (item.type === 'commandExecution') {
         this.checkTerminals = true;
-        this.host.capture();
+        this.host?.capture();
         if (typeof item.processId === 'string') {
           if (event.type === 'tool.started') run.commands.add(item.processId);
           else run.commands.delete(item.processId);
@@ -468,9 +548,11 @@ export class CodexSession {
     this.running = run;
     try {
       if ((await accountKey(this.wire)) !== this.owner) throw new Fault('profile_changed', 409);
+      if (this.shared) await this.shared.idle();
       // Resolve queued text after the last async profile check. A revision or
       // withdrawal during cold start must win before bytes reach the engine.
       const { text, clientUserMessageId, images } = typeof input === 'string' ? { text: input } : input();
+      if (this.shared) run.claim = new SharedClaim(string(clientUserMessageId));
       const params: Dict = {
         ...this.boundary,
         threadId: this.current,
@@ -485,11 +567,15 @@ export class CodexSession {
       };
       const ack = object(await this.wire.request('turn/start', params));
       const id = string(object(ack.turn).id);
+      if (run.claim && !(await run.claim.matches(id))) throw new Fault('native_conflict', 409);
       if (run.id && run.id !== id) throw new Fault('wrong_turn');
       // turn/started and even turn/completed may arrive before the RPC response.
       run.id = id;
       return id;
     } catch (e) {
+      // An already observed turn outranks a late/lost acknowledgment.
+      // A disconnected transport will be reconciled by the runtime.
+      if (run.id && e instanceof RpcFault && e.method === 'turn/start' && !e.rejected) return run.id;
       if (this.running === run) {
         this.running = undefined;
         this.bridge?.reset();
@@ -530,19 +616,26 @@ export class CodexSession {
     const run = this.target(turnId);
     run.stopping = true;
     this.bridge?.reset();
-    this.host.capture();
+    this.host?.capture();
     const commands = [...run.commands];
     const interrupt = this.wire.request('turn/interrupt', { threadId: this.current, turnId }, 1500);
-    const stops = commands.map((processId) =>
-      this.wire.request('thread/backgroundTerminals/terminate', { threadId: this.current, processId }, 1500),
-    );
+    const stops = this.shared
+      ? []
+      : commands.map((processId) =>
+          this.wire.request(
+            'thread/backgroundTerminals/terminate',
+            { threadId: this.current, processId },
+            1500,
+          ),
+        );
     await Promise.allSettled([interrupt, ...stops]);
     if (!run.status) await Promise.race([run.done, delay(750)]);
     const native = await this.native.status(this.wire);
     const exited = await this.close();
     return {
       model: run.status === 'interrupted' ? 'interrupted' : run.status ? 'ended' : 'unknown',
-      localProcesses: exited ? 'exited' : 'unknown',
+      localProcesses:
+        exited && !(this.shared && (commands.length || this.checkTerminals)) ? 'exited' : 'unknown',
       effects: run.effects ? 'unknown' : 'none',
       ...(native ? { native } : {}),
     };
@@ -551,11 +644,13 @@ export class CodexSession {
   close(): Promise<boolean> {
     if (!this.closing) {
       this.closed = true;
-      this.host.capture();
+      this.host?.capture();
       this.requests.cancel();
       this.bridge?.close();
       this.wire.end();
-      this.closing = this.host.close();
+      // A shared close only releases our subscription. Never kill the
+      // desktop daemon, its descendants or an external terminal.
+      this.closing = this.host ? this.host.close() : Promise.resolve(true);
     }
     return this.closing;
   }

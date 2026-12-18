@@ -203,7 +203,7 @@ test('a watched but idle host can yield to a new Bot under capacity pressure, ke
   unwatch();
 });
 
-for (const scenario of ['leak', 'fail', 'crash-after', 'reject']) {
+for (const scenario of ['leak', 'fail', 'crash-after']) {
   test(`${scenario} requires explicit reconciliation, no repeat of side effects`, async (t) => {
     const { get, send, app, events, wait } = create(t);
     await send('one', scenario);
@@ -284,6 +284,26 @@ test('persistent binding + durable command receipts + uncertain work after a sim
   assert.ok(!app.snapshot().sessions.find((s) => s.id === 'b')?.loaded);
 });
 
+test('a rejected start keeps the original input available for an explicit retry or edit', async (t) => {
+  const { send, get, wait, events, app } = create(t);
+  await send('bad', 'reject');
+  await until(() => get()?.recovery?.status === 'failed');
+  const s = get()!;
+  assert.equal(s.paused, false);
+  assert.equal(s.review, undefined);
+  assert.deepEqual(s.queue, ['bad']);
+  assert.equal(s.recovery?.stage, 'dispatch');
+  assert.equal(s.recovery?.category, 'configuration');
+  assert.equal(s.recovery?.rpcCode, -32602);
+  assert.equal(s.recovery?.method, 'turn/start');
+  assert.doesNotMatch(JSON.stringify(events()), /PRIVATE/);
+  await app.command({ sessionId: 'a', kind: 'edit', id: 'fixed', messageId: 'bad', version: 1, text: 'ok' });
+  await app.command({ sessionId: 'a', kind: 'retry', id: 'manual', recoveryId: s.recovery!.id });
+  await wait('fixed');
+  assert.equal(get()?.recovery, undefined);
+  assert.equal(events().filter((e) => e.event.type === 'turn.started').length, 1);
+});
+
 test('an account change is detected before resume', async (t) => {
   const { get, wait, app, send } = create(t);
   await send('first', 'hello');
@@ -292,8 +312,11 @@ test('an account change is detected before resume', async (t) => {
   fixture.env!.PROFILE = 'changed';
   try {
     await send('second', 'private');
-    await until(() => get()?.review);
-    assert.equal(get()?.review?.reason, 'profile_changed');
+    await until(() => get()?.recovery?.status === 'failed');
+    assert.equal(get()?.recovery?.reason, 'profile_changed');
+    assert.equal(get()?.recovery?.category, 'login');
+    assert.deepEqual(get()?.queue, ['second']);
+    assert.ok(!get()?.review && !get()?.paused);
   } finally {
     delete fixture.env!.PROFILE;
   }

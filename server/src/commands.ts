@@ -24,7 +24,8 @@ export type Command = { id: string; sessionId: string } & (
   | { kind: 'pause'; turnId?: string }
   | { kind: 'answer'; requestId: string; answer: Answer; revision?: string }
   | { kind: 'cancel'; targetId: string }
-  | { kind: 'confirm'; reviewId: string }
+  | { kind: 'confirm' | 'recheck'; reviewId: string }
+  | { kind: 'retry'; recoveryId: string }
   | { kind: 'resume' | 'release' | 'archive' | 'wake' }
 );
 
@@ -111,6 +112,10 @@ export function parseCommand(value: unknown): Command {
       } else throw new Fault('invalid_answer', 400);
       break;
     }
+    case 'retry':
+      parsed = { ...key, kind, recoveryId: safeId(value.recoveryId) };
+      break;
+    case 'recheck':
     case 'confirm':
       parsed = { ...key, kind, reviewId: safeId(value.reviewId) };
       break;

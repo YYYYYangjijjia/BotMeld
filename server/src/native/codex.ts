@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { digest, Fault, object, record, string, type Dict } from '../common.ts';
@@ -8,6 +8,9 @@ import { Wire } from '../codex/wire.ts';
 import { execute } from './codex-turn.ts';
 import { withControlHost, type ControlHost } from './codex-socket.ts';
 import type { NativeIdentity, NativeMessage, NativeProvider, NativeThread } from './provider.ts';
+
+import { writerState } from '../codex/writers.ts';
+export { writerState } from '../codex/writers.ts';
 
 const usable = new Set(['cli', 'vscode', 'exec', 'appServer']);
 const changed = () => new Fault('native_changed', 409);
@@ -22,46 +25,6 @@ const scope = (x: unknown): unknown =>
             .map((k) => [k, scope(x[k])]),
         )
       : x;
-
-// A separate app-server reports notLoaded even when another client has the
-// rollout open for writing. Check the Linux writer handles again after resume.
-// This is an observation about this host, never a lock on a remote filesystem.
-export function writerState(paths: Set<string>, ownPid?: number) {
-  const own = new Set<string>(),
-    foreign = new Set<string>();
-  let known = process.platform === 'linux' && !!process.getuid;
-  if (known && paths.size) {
-    const uid = process.getuid!();
-    for (const pid of readdirSync('/proc')) {
-      if (!/^\d+$/.test(pid)) continue;
-      const dir = '/proc/' + pid;
-      try {
-        if (statSync(dir).uid !== uid) continue;
-        // Only native Codex hosts write rollouts. Ignore unrelated processes,
-        // including login agents whose descriptors are intentionally private.
-        if (Number(pid) !== ownPid && !/^codex(?:$|[-_])/i.test(readFileSync(dir + '/comm', 'utf8').trim()))
-          continue;
-        for (const fd of readdirSync(dir + '/fd')) {
-          try {
-            const file = readlinkSync(dir + '/fd/' + fd);
-            if (!paths.has(file)) continue;
-            const flags = readFileSync(dir + '/fdinfo/' + fd, 'utf8').match(/^flags:\s*([0-7]+)/m)?.[1];
-            if (!flags) known = false;
-            else if (parseInt(flags, 8) & 3) (Number(pid) === ownPid ? own : foreign).add(file);
-          } catch (e) {
-            if (!gone(e)) known = false;
-          }
-        }
-      } catch (e) {
-        if (!gone(e)) known = false;
-      }
-    }
-  }
-  return { own, foreign, known };
-}
-function gone(e: unknown) {
-  return ['ENOENT', 'ESRCH'].includes((e as NodeJS.ErrnoException).code ?? '');
-}
 
 function rollout(t: Dict, home: string) {
   if (typeof t.path !== 'string' || typeof t.id !== 'string' || !/^[\w-]{1,100}$/.test(t.id)) return;

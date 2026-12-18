@@ -171,6 +171,21 @@ export class Inbox {
         });
         return;
       }
+      case 'session.recovery': {
+        const r = e.recovery;
+        if (!record(r) || r.status !== 'failed') return;
+        if (r.category === 'quota') open('codex:quota', 'quota', { reason: String(r.reason) });
+        else
+          open('recovery:' + sessionId, 'exception', {
+            reason: String(r.reason),
+            executorSession: sessionId,
+          });
+        return;
+      }
+      case 'session.recovered':
+      case 'session.retry':
+        close('recovery:' + sessionId);
+        return;
       case 'session.confirmed':
         close('review:' + e.reviewId);
         return;
