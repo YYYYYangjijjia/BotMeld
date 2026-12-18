@@ -22,6 +22,8 @@ export type NativeFeatures = {
   images?: boolean;
 };
 export type NativeThread = NativeIdentity & {
+  // Verified live turn on an explicitly configured shared host. Never returned raw to clients.
+  externalTurn?: string;
   title: string;
   updatedAt: number; // ms
   model?: string;
@@ -54,6 +56,7 @@ export type NativeOutput =
   | { kind: 'tool'; id: string; name: string; state: 'running' | 'completed' | 'failed' | 'unknown' };
 export type NativeExecution = {
   thread: NativeThread;
+  detach?: AbortSignal; // release a borrowed external turn, do not stop it
   text: string; // exact user input, including leading/trailing whitespace
   images?: string[]; // verified local image paths selected by the user
   // Revalidate device, grant, source and expected revision immediately
@@ -73,5 +76,6 @@ export type NativeProvider = {
   inspectManaged?(cwd: string, id: string): Promise<NativeThread>;
   scan(cwd: string): Promise<NativeThread[]>;
   read(key: NativeIdentity, before?: string): Promise<NativeHistory>;
+  takeover?(input: NativeExecution): Promise<NativeResult>;
   run?(input: NativeExecution): Promise<NativeResult>;
 };

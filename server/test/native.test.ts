@@ -1,0 +1,412 @@
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import type { NativeExecution, NativeProvider, NativeResult, NativeThread } from '../src/native/provider.ts';
+import type { NativePage, NativeRow } from '../src/native/contracts.ts';
+import { NativeJournal } from '../src/native/journal.ts';
+import { Store } from '../src/store.ts';
+import { Fault, type Dict } from '../src/common.ts';
+import { connected, request } from './connected.ts';
+import { until } from './util.ts';
+
+function thread(id: string, cwd: string): NativeThread {
+  return {
+    engine: 'codex',
+    id,
+    cwd,
+    title: id,
+    model: 'model',
+    account: 'original',
+    profile: 'profile',
+    state: 'idle',
+    version: '0',
+    updatedAt: 1,
+    features: {
+      read: true,
+      observe: true,
+      send: true,
+      pause: false,
+      interrupt: true,
+      takeover: true,
+      convert: true,
+    },
+  };
+}
+const projectId = 'study';
+async function suite(t: TestContext) {
+  const calls: NativeExecution[] = [],
+    stops: string[] = [];
+  const done = new Map<string, ReturnType<typeof Promise.withResolvers<NativeResult>>>();
+  let begin: Promise<void> | undefined, inspect: Promise<void> | undefined;
+  const snapshots = new Map<string, NativeThread>();
+  const provider: NativeProvider = {
+    engine: 'codex',
+    scan: async (cwd) =>
+      ['one', 'two', 'wrong'].map((id) => {
+        if (!snapshots.has(id)) snapshots.set(id, thread(id, id === 'wrong' ? cwd + '/nested' : cwd));
+        return structuredClone(snapshots.get(id)!);
+      }),
+    read: async (key) => {
+      await inspect;
+      const current = snapshots.get(key.id)!;
+      if (key.profile !== current.profile || key.account !== current.account)
+        throw new Fault('native_changed', 409);
+      return {
+        thread: structuredClone(current),
+        messages: [{ id: 'history', role: 'assistant', text: 'personal original content' }],
+      };
+    },
+    inspectManaged: async (_cwd, id) => structuredClone(snapshots.get(id)!),
+    run: async (input) => {
+      await begin;
+      input.commit();
+      calls.push(input);
+      const key = input.thread.id;
+      const task = Promise.withResolvers<NativeResult>();
+      done.set(key, task);
+      input.started({
+        id: 'turn' + calls.length,
+        interrupt: async () => {
+          stops.push(key);
+        },
+      });
+      input.output({ kind: 'delta', text: 'visible live only' });
+      input.output({ kind: 'tool', id: 'tool1', name: 'reading', state: 'running' });
+      return task.promise;
+    },
+  };
+  const s = await connected(t, Date.now, [], [provider]);
+  t.after(async () => {
+    for (const v of done.values()) v.resolve({ status: 'completed' });
+    await s.server.close();
+  });
+  const alice = s.cmd('owner', 'project', { name: 'Study', projectId, coordinatorName: 'Alice' });
+  const a = (await s.pair('windows', true)).c;
+  const b = await s.pair('android', true);
+  const guest = (await s.pair('ios')).c;
+  const api = (input: Dict, client = a) => request<NativePage>(client, '/native', { projectId, ...input });
+  const list = () => api({ kind: 'list' });
+  const page = await list();
+  assert.equal(page.items.length, 2);
+  let seq = 0;
+  const edit = async (r: NativeRow, kind: string, extra: Dict = {}, client = a) =>
+    (await api({ kind, version: r.version, key: r.key, commandId: 'op' + ++seq, ...extra }, client))
+      .items[0]!;
+  const link = async (index = 0) => edit(page.items[index]!, 'link');
+  const grant = (r: NativeRow) => edit(r, 'grant', { writable: true, allowedBots: [alice.memberId] });
+  const status = async (r: NativeRow) => (await api({ kind: 'status', key: r.key })).items[0]!;
+  const read = (r: NativeRow) => api({ kind: 'read', key: r.key });
+  const end = async (id: string, result: NativeResult = { status: 'completed' }) => {
+    done.get(id)!.resolve(result);
+    const key = page.items.find((r) => r.title === id)!.key;
+    await until(() => !s.app.native!.runs.busy(key));
+  };
+  const waitStart = (promise: Promise<void>) => {
+    begin = promise;
+  };
+  const waitInspect = (promise: Promise<void>) => {
+    inspect = promise;
+  };
+  return {
+    ...s,
+    a,
+    b,
+    guest,
+    api,
+    list,
+    link,
+    grant,
+    read,
+    edit,
+    status,
+    page,
+    alice,
+    calls,
+    stops,
+    end,
+    snapshots,
+    waitStart,
+    waitInspect,
+  };
+}
+function target(r: NativeRow) {
+  return { runId: r.run!.id, turnId: r.run!.turnId, control: r.run!.control };
+}
+
+test('discovery and linkage check project, device, profile and managed ownership', async (t) => {
+  const { api, guest, read, page, link, snapshots, edit, list, app, store } = await suite(t);
+  const key = page.items[0]!.key;
+  await assert.rejects(api({ kind: 'list' }, guest), /native_denied/);
+  await assert.rejects(api({ kind: 'list', cwd: '..' }), /unknown_field/);
+  await assert.rejects(api({ kind: 'read', key }), /native_not_found/);
+  assert.ok(!JSON.stringify(page).includes('profile'));
+  const linked = await link();
+  assert.equal(linked.writable, false);
+  await assert.rejects(edit(linked, 'send', { text: 'no' }), /native_denied/);
+  assert.equal((await read(linked)).messages?.length, 1);
+  await assert.rejects(edit(linked, 'grant', { writable: true, allowedBots: ['no'] }), /member_not_found/);
+  await assert.rejects(api({ kind: 'status', key, projectId: 'elsewhere' }), /project_not_found/);
+  snapshots.get('one')!.profile = 'different';
+  await assert.rejects(read(linked), /native_changed/);
+  const invalid = (await list()).items.find((v) => v.key === key)!;
+  assert.equal(invalid.reason, 'native_changed');
+  assert.equal(invalid.features.read, false);
+  await edit(invalid, 'unlink');
+  assert.equal(app.native!.journal.get(key), undefined);
+  assert.equal(JSON.stringify(store.after(0)).includes('personal original content'), false);
+});
+
+test('separate active sessions, reconnect relay, streaming, tool status, stale stop and receipt storage', async (t) => {
+  const { calls, b, api, edit, grant, link, status, stops, end, store } = await suite(t);
+  const a = await grant(await link()),
+    other = await grant(await link(1));
+  const request = {
+    kind: 'send',
+    text: '  Exact\nprompt  ',
+    commandId: 'same',
+    key: a.key,
+    version: a.version,
+  };
+  const responses = await Promise.all([api(request), api(request)]);
+  assert.equal(responses[0]!.items[0]!.run?.id, responses[1]!.items[0]!.run?.id);
+  await assert.rejects(api({ ...request, text: 'another' }), /native_conflict/);
+  await assert.rejects(api(request, b.c), /native_conflict/);
+  await edit(other, 'send', { text: 'different' });
+  assert.deepEqual(
+    calls.map((e) => e.text),
+    [request.text, 'different'],
+  );
+  const r = await status(a);
+  assert.equal(r.run?.text, 'visible live only');
+  assert.equal(r.run?.tools?.[0]?.state, 'running');
+  assert.equal(r.run?.received, true);
+  await assert.rejects(edit(r, 'pause', target(r)), /native_unsupported/);
+  await assert.rejects(edit(await status(other), 'interrupt', target(r)), /native_control_changed/);
+  const interrupt = { kind: 'interrupt', commandId: 'stop', key: a.key, version: r.version, ...target(r) };
+  assert.equal((await api(interrupt)).items[0]!.run?.phase, 'interrupting');
+  await api(interrupt);
+  assert.deepEqual(stops, ['one']);
+  assert.equal((await status(other)).run?.phase, 'running');
+  await end('one', { status: 'interrupted' });
+  await end('two');
+  const resumed = await status(a);
+  assert.equal(resumed.run?.phase, 'interrupted');
+  assert.equal(resumed.run?.text, undefined);
+  await edit(resumed, 'send', { text: 'new' });
+  await api(interrupt);
+  await assert.rejects(edit(await status(a), 'interrupt', target(r)), /native_control_changed/);
+  assert.equal((await status(a)).run?.phase, 'running');
+  assert.equal(stops.length, 1);
+  await end('one');
+  const serialized = JSON.stringify([
+    ...store.after(0),
+    ...store.db.prepare('SELECT data FROM native_receipts').all(),
+  ]);
+  assert.doesNotMatch(serialized, /Exact|visible live only|personal original content|different/);
+});
+
+test('claim, permissions, required approval and verified uncertain state never replay input', async (t) => {
+  const { grant, link, edit, b, status, calls, api, end, app } = await suite(t);
+  const r = await edit(await grant(await link()), 'claim');
+  await assert.rejects(edit(r, 'send', { text: 'other' }, b.c), /native_denied/);
+  await edit(r, 'send', { text: 'approved?' });
+  const approval = calls[0]!.approval!('abc', 'review this operation');
+  const live = await status(r);
+  const card = app.inbox.page('server').items.find((i) => i.native?.key === r.key);
+  assert.ok(card && !card.closed);
+  const data = { ...target(live), id: live.run?.approval?.id, approve: true };
+  await assert.rejects(edit(live, 'approval', data, b.c), /native_denied/);
+  await edit(live, 'approval', data);
+  assert.equal(await approval, true);
+  await assert.rejects(edit(live, 'approval', data), /native_control_changed/);
+  await end('one', { status: 'uncertain' });
+  const final = await status(r);
+  await assert.rejects(edit(final, 'send', { text: 'replay' }), /native_review_required/);
+  const checked = await edit(final, 'review');
+  assert.equal(checked.run, undefined);
+  const released = await edit(checked, 'release');
+  assert.equal(released.controller, 'none');
+  assert.equal((await api({ kind: 'read', key: released.key })).receipts?.[0]?.phase, 'uncertain');
+  assert.equal(calls.length, 1);
+});
+
+test('revocation during launch, delayed reads, losing control and device removal recheck authority', async (t) => {
+  const { edit, grant, link, api, b, read, status, calls, waitStart, waitInspect, admin, stops, end, app } =
+    await suite(t);
+  const start = Promise.withResolvers<void>();
+  waitStart(start.promise);
+  const r = await edit(await grant(await link()), 'send', { text: 'never delivered' });
+  const limited = await edit(r, 'grant', { writable: false, allowedBots: [] });
+  start.resolve();
+  await until(() => !app.native!.runs.busy(r.key));
+  assert.equal((await status(r)).run?.phase, 'rejected');
+  assert.equal(calls.length, 0);
+  const writable = await grant(limited);
+  const owned = await edit(writable, 'claim', {}, b.c);
+  await edit(owned, 'send', { text: 'active' }, b.c);
+  await request(admin, '/devices', { kind: 'revoke', deviceId: b.id });
+  await until(() => stops.length === 1);
+  await end('one', { status: 'interrupted' });
+  const released = await status(r);
+  assert.equal(released.controller, 'none');
+  const deferred = Promise.withResolvers<void>();
+  waitInspect(deferred.promise);
+  const result = read(r);
+  await edit(released, 'unlink');
+  deferred.resolve();
+  await assert.rejects(result, /native_not_found|native_changed/);
+  await assert.rejects(api({ kind: 'status', key: r.key }, b.c), /unauthorized/);
+});
+
+test('an authorized managed Bot can relay only the selected prompt for a current human turn', async (t) => {
+  const { app, a, guest, link, grant, alice, edit, calls, status, end, replies } = await suite(t);
+  const linked = await grant(await link());
+  const { sessionId } = alice;
+  const tool = async (client: typeof a, id: string, r: NativeRow) => {
+    const prior = replies(sessionId).length;
+    await request(client, '/messages', {
+      id,
+      sessionId,
+      text:
+        'Test tool:' +
+        JSON.stringify({
+          tool: 'native_session',
+          args: {
+            operation: 'send',
+            key: r.key,
+            version: r.version,
+            text: '  Forward just this.\nNo other instructions.  ',
+          },
+        }),
+    });
+    await until(() => replies(sessionId).length > prior && replies(sessionId).at(-1)?.status === 'complete');
+  };
+  await tool(guest, 'fromguest', linked);
+  assert.equal(calls.length, 0);
+  await tool(a, 'fromowner', linked);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.text, '  Forward just this.\nNo other instructions.  ');
+  assert.deepEqual(calls[0]?.images, []);
+  const started = await status(linked);
+  assert.equal(started.run?.source?.messageId, 'fromowner');
+  assert.equal(started.run?.botId, alice.memberId);
+  await end('one');
+  const revoked = await edit(started, 'grant', { writable: true, allowedBots: [] });
+  assert.equal(app.native!.forBot(projectId, alice.memberId!).length, 0);
+  await assert.rejects(
+    edit(revoked, 'send', { botId: alice.memberId, source: started.run!.source, text: 'relay again' }),
+    /native_denied/,
+  );
+});
+
+test('a source withdrawn during launch is not sent and cannot authorize future retries', async (t) => {
+  const { a, grant, link, alice, status, waitStart, edit, calls, app } = await suite(t);
+  const gate = Promise.withResolvers<void>();
+  waitStart(gate.promise);
+  await request(a, '/messages', { sessionId: alice.sessionId, id: 'fromowner', text: 'initial' });
+  const row = await grant(await link());
+  const source = { sessionId: alice.sessionId, messageId: 'fromowner', version: 1 };
+  const next = await edit(row, 'send', { botId: alice.memberId, source, text: 'final' });
+  await request(a, '/messages', { kind: 'withdraw', ...source, id: 'reject' });
+  gate.resolve();
+  await until(() => !app.native!.runs.busy(row.key));
+  assert.equal(calls.length, 0);
+  assert.equal((await status(next)).run?.reason, 'native_source_changed');
+  await assert.rejects(
+    edit(next, 'send', { botId: alice.memberId, source, text: 'final' }),
+    /native_source_changed/,
+  );
+});
+
+test('subscriptions wake only their authorized target, deduplicate and stop on revoke', async (t) => {
+  const { app, store, link, grant, edit, alice, snapshots, read } = await suite(t);
+  const watched = await edit(await grant(await link()), 'follow', { enabled: true, botId: alice.memberId });
+  const subscribed = await edit(watched, 'follow', { enabled: true });
+  const view = () => app.inbox.page('server').items.filter((i) => i.native?.key === watched.key && !i.closed);
+  const notices = () =>
+    store.db.prepare("SELECT data FROM notices WHERE json_extract(data,'$.source')='native'").all();
+  snapshots.get('one')!.version = '1';
+  const updated = await read(subscribed);
+  await read(updated.items[0]!);
+  assert.equal(view().length, 1);
+  assert.equal(notices().length, 1);
+  assert.doesNotMatch(JSON.stringify(notices()), /personal original content/);
+  const cleared = await edit(updated.items[0]!, 'follow', { enabled: false });
+  const stopped = await edit(cleared, 'follow', { enabled: false, botId: alice.memberId });
+  snapshots.get('one')!.version = '2';
+  await read(stopped);
+  assert.equal(view().length, 0);
+  assert.equal(notices().length, 1);
+  assert.equal(app.work.board.pending().length, 0);
+});
+
+test('conversion is explicit, preserves the binding, and external handover locks managed chat across failures', async (t) => {
+  const { api, app, grant, link, edit, list, snapshots, chat } = await suite(t);
+  const r = await grant(await link());
+  await assert.rejects(edit(r, 'convert', { name: 'Sam' }), /native_denied/);
+  const command = {
+    kind: 'convert',
+    commandId: 'convert1',
+    key: r.key,
+    version: r.version,
+    name: 'Sam',
+    confirm: true,
+  };
+  const { convertedSession } = await api(command);
+  assert.ok(convertedSession);
+  assert.equal((await api(command)).convertedSession, convertedSession);
+  assert.equal(app.work.ledger.state(convertedSession)?.binding?.nativeId, 'one');
+  const page = await list();
+  assert.equal(page.items.filter((i) => i.key === r.key).length, 1);
+  const own = page.items.find((i) => i.managed?.sessionId === convertedSession)!;
+  assert.equal(own.controller, 'mine');
+  await assert.rejects(api({ kind: 'read', key: r.key }), /native_not_found/);
+  const away = await edit(own, 'release');
+  assert.ok(away.managed?.command);
+  await assert.rejects(chat(convertedSession, 'not until returned'), /native_away/);
+  const engine = snapshots.get('one')!;
+  engine.state = 'busy';
+  await assert.rejects(edit(away, 'claim'), /native_busy/);
+  engine.state = 'idle';
+  engine.account = 'other';
+  await assert.rejects(edit(away, 'claim'), /native_changed/);
+  engine.account = 'original';
+  const back = await edit(away, 'claim');
+  assert.equal(back.controller, 'mine');
+  assert.equal(app.native!.away(convertedSession), false);
+  await assert.rejects(edit(own, 'release'), /native_changed/);
+});
+
+test('server restart distinguishes pre-submission rejection from unknown acceptance and never persists stream bodies', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bm-restart-'));
+  const path = join(dir, 'probe.db');
+  let store = new Store(path, 'test');
+  try {
+    const journal = new NativeJournal(store);
+    for (const phase of ['opening', 'submitted', 'running'] as const)
+      journal.write(phase, {
+        id: phase,
+        commandId: 'id' + phase,
+        phase,
+        received: phase === 'running',
+        at: 1,
+        control: 1,
+        text: 'transient',
+        tools: [{ id: 't', state: 'running', name: 'sensitive' }],
+      });
+    store.close();
+    store = new Store(path, 'test');
+    const restored = new NativeJournal(store);
+    for (const phase of ['opening', 'submitted', 'running']) {
+      const [v] = restored.receipts(phase);
+      assert.equal(v?.phase, phase === 'opening' ? 'rejected' : 'uncertain');
+      assert.equal(v?.tools, undefined);
+      assert.equal(v?.text, undefined);
+    }
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
