@@ -6,6 +6,11 @@ import { NativeActivity } from '../codex/native.ts';
 import type { NativeExecution, NativeResult } from './provider.ts';
 
 type Handler = (method: string, p: unknown, id?: RpcId) => void;
+type Borrowed = {
+  id: string;
+  attach: () => Promise<unknown[]>;
+  verify: () => Promise<void>;
+};
 const uncertain = (reason = 'native_interrupted_unknown'): NativeResult => ({ status: 'uncertain', reason });
 
 // Only a terminal event for the bound native turn finishes execution. An
@@ -14,7 +19,7 @@ export async function execute(
   wire: Wire,
   input: NativeExecution,
   listen: (onFrame: Handler, disconnected: () => void) => void,
-  adopted?: string,
+  adopted?: Borrowed,
 ): Promise<NativeResult> {
   const threadId = input.thread.id;
   const before: [string, Dict, RpcId | undefined][] = [];
@@ -39,6 +44,17 @@ export async function execute(
     if (!turnId || ended || stopping) throw new Fault('native_control_changed', 409);
     stopping = true;
     timeout = setTimeout(() => finish(uncertain()), 18000);
+    // Never retarget a delayed click at a new turn. The original client may
+    // have continued, logged out or detached while this RPC was in flight.
+    if (adopted) {
+      try {
+        await adopted.verify();
+        if (ended || input.detach?.aborted) throw new Fault('native_control_changed', 409);
+      } catch (e) {
+        finish(uncertain('native_control_changed'));
+        throw e;
+      }
+    }
     // Do not signal an OS process, clean a terminal list, or target another turn.
     await wire.request('turn/interrupt', { threadId, turnId }, 6000);
   };
@@ -59,6 +75,7 @@ export async function execute(
     wire.respond(id, { decision: yes ? 'accept' : 'decline' });
   };
   const incoming: Handler = (method, raw, id) => {
+    if (adopted && id !== undefined) return;
     if (ended || !record(raw) || raw.threadId !== threadId) {
       if (id !== undefined) wire.decline(id);
       return;
@@ -119,8 +136,18 @@ export async function execute(
     }
   };
   listen(incoming, () => finish(uncertain('native_unavailable')));
+  let snapshot: unknown[] = [];
   if (adopted) {
-    turnId = adopted;
+    // Subscribe before the readback so the boundary cannot lose tool/turn
+    // completions. A snapshot is never interpreted as a new request.
+    snapshot = await adopted.attach();
+    turnId = adopted.id;
+    if (
+      ended ||
+      input.detach?.aborted ||
+      before.some(([method, p]) => method === 'turn/completed' && record(p.turn) && p.turn.id === turnId)
+    )
+      throw new Fault('native_control_changed', 409);
     input.commit();
   } else {
     const data = {
@@ -135,6 +162,11 @@ export async function execute(
     turnId = string(object(response.turn).id);
   }
   input.started({ id: turnId, interrupt: control });
+  for (const item of snapshot) {
+    if (!record(item) || !item.id || item.type === 'agentMessage' || item.type === 'userMessage') continue;
+    const active = item.status === 'inProgress' || item.status === 'running';
+    incoming(active ? 'item/started' : 'item/completed', { threadId, turnId, item });
+  }
   for (const [method, p, id] of before) incoming(method, p, id);
   before.length = 0;
   const result = await done.promise;
@@ -146,7 +178,7 @@ export async function execute(
       object(await wire.request('thread/backgroundTerminals/list', { threadId, limit: 64 }, 3000));
     let live = await jobs();
     if (!Array.isArray(live.data)) return uncertain('native_active_tools');
-    if (live.data.length && stopping && result.status === 'interrupted') {
+    if (live.data.length && !adopted && stopping && result.status === 'interrupted') {
       // A foreground command can outlive turn/completed. Only terminate its
       // exact engine handle, never a PID or another turn's background jobs.
       for (const job of live.data) {
@@ -163,6 +195,9 @@ export async function execute(
           2000,
         );
       }
+    }
+    if (live.data.length && stopping && result.status === 'interrupted') {
+      // A borrowed turn has no authority to terminate the owner's shell.
       for (let n = 0; n < 10; n++) {
         await delay(120);
         live = await jobs();
