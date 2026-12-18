@@ -2,7 +2,7 @@
 
 2026-12-18 · 连接设计与实现 · [架构速览](../README.md) · [Matrix 源码审查](matrix-sdk-review.md)
 
-当前[本机 Server](../server/README.md)仅监听回环地址，已用多条独立连接验证一次性配对、撤销、断线补齐和审批去重。[Windows 预览版](../clients/README.md)支持通过现有 SSH 别名临时启动服务并转发端口，也可填写已配置好的 HTTPS 地址。可在 Electron 中启用桌面通知。配对、恢复与撤销使用[同一协议](server-work.md#设备接续与恢复)。已提供 [Nginx 自托管示例](../server/README.md#https-接入)并验证 HTTPS、带前缀的 WSS 和撤权断连。自动托管隧道、移动推送与真机接入仍是目标。
+当前[本机 Server](../server/README.md)仅监听回环地址，已用多条独立连接验证一次性配对、撤销、断线补齐和审批去重。[Windows 预览版](../clients/README.md)支持在配对页选择 HTTPS、SSH 或本机。可在 Electron 中启用桌面通知。配对、恢复与撤销使用[同一协议](server-work.md#设备接续与恢复)。已提供 [Nginx 自托管示例](../server/README.md#https-接入)并验证 HTTPS、带前缀的 WSS 和撤权断连。自动托管隧道、移动推送与真机接入仍是目标。
 
 **首版已选方案 B，服务端自托管，外部隧道可选。** 用户在一台常开的主机安装 BotMeld Server，选择设备可达的入口。已有 HTTPS 地址、局域网或私网可以直接使用。没有公网入口又需要远程访问时，可接入已有的外部隧道。Tailscale 只是私网的一种。
 
@@ -10,13 +10,15 @@
 
 ### 预览版的 SSH 配置
 
-连接目标跟随使用者，构建产物不预填主机。参考 [T3 Code 的本地连接配置](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/desktop/src/app/DesktopConnectionCatalogStore.ts)将连接参数保留在本机。Windows 脚本只读一份[可选配置](../clients/README.md#个人-ssh-配置)，使用系统 OpenSSH 完成认证。另选主机时重新询问路径。
+安装包不带个人地址。配对页默认 HTTPS，选择「本机」才显示回环地址。选择「SSH」时只读取[可选本机配置](../clients/README.md#个人-ssh-配置)中的主机提示。三种方式保留各自输入。共享 UI 按平台能力显示 SSH，移动端可以通过 HTTPS 独立连接。
 
-[OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/electron/ssh-client.mjs) 分开管理远程命令和端口转发，适合后续多连接管理。当前只需前台会话，未移植连接管理器。[Agentix](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/app/Swarm/API.swift) 支持构建时提供默认地址。公开包优先显示 HTTPS 入口，地址留空，示例地址仅作占位。选择「本机 / SSH」才预填回环地址。两种模式分别保留当前输入，配对成功后沿用已验证的地址。SSH 主机和账户目录均在运行时指定。
+主参考 [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/electron/ssh-client.mjs) 将远程启动与端口转发分离。[T3 Code](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/desktop/src/ssh/DesktopSshEnvironment.ts) 还提供主机发现、密码提示和远程部署，接入成本更高。[Agentix](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/app/Swarm/API.swift) 的地址配置更轻，但未找到 Windows 客户端托管 SSH 的实现。
+
+BotMeld 复用系统 OpenSSH、自有配对协议与重连机制。桌面主进程只向远端回环端口转发，核对主机和服务实例后才提交邀请或凭据。HTTP 与 WebSocket 共用隧道。加密保存 SSH 目标和远端服务地址，临时本机端口不入库。断线后重新建隧道并复核实例，禁止回退到同端口的本机服务。退出和清除配对时关闭托管隧道。现有手动转发保持原行为。独立启动脚本只供临时启动服务或进入已有终端使用。
 
 ## 两种安装入口
 
-保留服务器终端向导，同时支持 Windows 客户端通过 SSH 远程安装、更新和管理 BotMeld Server。Windows 用户选择「添加服务器 → 通过 SSH 安装」，核对目标主机和已安装版本，选择项目目录，安装后查看运行状态并配对。再次打开同一主机时可检查更新、查看状态和管理服务。升级前显示正在执行的任务，避免悄悄中断工作。
+目前支持服务器终端启动。后续计划支持 Windows 客户端通过 SSH 远程安装、更新和管理 BotMeld Server。Windows 用户选择「添加服务器 → 通过 SSH 安装」，核对目标主机和已安装版本，选择项目目录，安装后查看运行状态并配对。再次打开同一主机时可检查更新、查看状态和管理服务。升级前显示正在执行的任务，避免悄悄中断工作。
 
 | 参考项目 | 源码里的做法 | 取舍 |
 |---|---|---|
@@ -24,7 +26,7 @@
 | [T3 Code](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/packages/ssh/src/tunnel.ts#L508-L595) | 按版本准备远程运行环境，处理安装锁和安装完成标记 | 参考更新时避免并发安装和半成品启动的机制 |
 | [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/electron/server-install.mjs#L149-L163) | 桌面端检查已有安装，安装或复用后启动并配对 | **主参考**。首次使用步骤最接近目标，Windows 原生界面和 SSH 调用需适配 |
 
-SSH 只用于远程管理。手机按下文的网络入口独立连接，Windows 退出后服务继续运行。
+SSH 可以用于桌面连接，远程管理能力后续单独开放。手机按下文的网络入口独立连接，Windows 退出后服务继续运行。
 
 ## 新用户会经历什么
 

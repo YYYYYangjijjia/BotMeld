@@ -95,6 +95,10 @@ const labels: Record<string, string> = {
   goal: '工作已达停止条件',
 };
 const locked = [
+  'ssh_missing',
+  'ssh_invalid_target',
+  'ssh_auth',
+  'ssh_host_key',
   'different_server',
   'unauthorized',
   'not_paired',

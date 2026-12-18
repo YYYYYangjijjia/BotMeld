@@ -29,7 +29,15 @@ test(
       assert.equal(await address.inputValue(), '');
       assert.equal(await button('HTTPS 服务器').getAttribute('aria-pressed'), 'true');
       await address.fill('https://server.example.com/team');
-      await button('本机 / SSH').click();
+      await button('SSH').click();
+      const host = p.getByLabel('SSH 主机');
+      await host.fill('my-server');
+      assert.equal(await address.count(),0);
+      await shot('pairing-ssh');
+      await button('本机').click();
+      await button('SSH').click();
+      assert.equal(await host.inputValue(), 'my-server');
+      await button('本机').click();
       assert.equal(await address.inputValue(), 'http://127.0.0.1:47380');
       await button('HTTPS 服务器').click();
       assert.equal(await address.inputValue(), 'https://server.example.com/team');

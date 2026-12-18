@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { SshTunnel, sshProfile } from '../electron/ssh.ts';
 
 const launcher = readFileSync(new URL('../scripts/Connect.cmd', import.meta.url), 'utf8');
 // Join the quoted fragments passed by cmd.exe to PowerShell. Keep SSH entirely local to this test.
@@ -64,5 +65,53 @@ test('SSH launcher uses only an explicit host or the local profile, never a bund
   for (const change of [{ host: '-option' }, { serverDir: '/srv/demo; exit' }, { path: '/bin:.' }]) {
     save({ ...profile, ...change });
     launch('\n');
+  }
+});
+
+test('in-app SSH reads just the local host hint and never executes input as arguments', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'bm-profile-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'BotMeld'));
+  const file = join(dir, 'BotMeld', 'ssh.json');
+  assert.equal(await sshProfile(dir), '');
+  writeFileSync(
+    file,
+    '\uFEFF' + JSON.stringify({ host: 'demo@my-server', serverDir: '/other', path: '/bin' }),
+  );
+  assert.equal(await sshProfile(dir), 'demo@my-server');
+  const tunnel = new SshTunnel(() => {
+    throw new Error('unexpected SSH process');
+  });
+  for (const host of ['-Fconfig', 'a b', 'one@two@three', 'a;echo', 'a\nb', 'a&b', '', 'a:22', 'ssh://a']) {
+    writeFileSync(file, JSON.stringify({ host }));
+    assert.equal(await sshProfile(dir), '');
+    await assert.rejects(tunnel.open(host, 'http://127.0.0.1:47380'), /ssh_invalid_target/);
+  }
+  for (const origin of [
+    'http://127.0.0.1:0',
+    'http://127.0.0.1:65536',
+    'https://example.org',
+    'http://127.0.0.1:80/path',
+  ])
+    await assert.rejects(tunnel.open('demo', origin), /ssh_invalid_target/);
+});
+
+test('SSH requires known host keys, distinguishes login failures and redacts diagnostics', async () => {
+  for (const [text, error] of [
+    ['Host key verification failed.', 'ssh_host_key'],
+    ['Permission denied', 'ssh_auth'],
+  ]) {
+    const tunnel = new SshTunnel((args) => {
+      assert.ok(args.includes('StrictHostKeyChecking=yes'));
+      assert.ok(args.includes('BatchMode=yes'));
+      assert.deepEqual(args.slice(-2), ['--', 'demo@my-server']);
+      return spawn(
+        process.execPath,
+        ['-e', 'console.error(process.argv[1]);process.exitCode=1;', text + ' private test detail'],
+        { stdio: ['ignore', 'ignore', 'pipe'] },
+      );
+    });
+    await assert.rejects(tunnel.open('demo@my-server', 'http://127.0.0.1:47380'), { message: error });
+    assert.throws(() => tunnel.url(), /connection_lost/);
   }
 });

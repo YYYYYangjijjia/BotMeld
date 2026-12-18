@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { Platform, Frame, UpdateStatus } from '../src/platform.ts';
 
 const platform: Platform = {
+  sshProfile: () => ipcRenderer.invoke('bm:ssh-profile'),
   update: (command) => ipcRenderer.invoke('bm:update', command),
   onUpdate: (fn) => {
     const listener = (_: unknown, state: UpdateStatus) => fn(state);

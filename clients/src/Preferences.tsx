@@ -1,4 +1,4 @@
-import { copyText } from './platform.ts';
+import { copyText, connectionLabel } from './platform.ts';
 import { UpdateEntry } from './Updates.tsx';
 import { useEffect, useState } from 'react';
 import {
@@ -88,7 +88,7 @@ export function Settings() {
         <Row
           icon={Monitor}
           titleText="服务器与设备"
-          detail={data.account?.origin}
+          detail={data.account && connectionLabel(data.account)}
           onClick={() => open({ kind: 'devices' })}
         />
         <Row
@@ -184,7 +184,7 @@ export function Devices() {
         <Monitor size={18} />
         <div>
           {self.name}
-          <small>{self.origin}</small>
+          <small>{connectionLabel(self)}</small>
         </div>
       </div>
       {!self.persistent && (

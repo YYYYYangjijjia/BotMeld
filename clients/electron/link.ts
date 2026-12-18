@@ -1,4 +1,5 @@
 import WebSocket from 'ws';
+import { SshTunnel } from './ssh.ts';
 import {
   parseInvite,
   reads,
@@ -82,15 +83,48 @@ export class Link {
   private busy = false;
   private epoch = 0;
   private vault: Vault;
+  private tunnel: SshTunnel;
+  private verifiedTunnel?: string;
   private emit: (frame: Frame) => void;
-  constructor(vault: Vault, emit: (frame: Frame) => void) {
+  constructor(vault: Vault, emit: (frame: Frame) => void, tunnel = new SshTunnel()) {
+    this.tunnel = tunnel;
     this.vault = vault;
     this.emit = emit;
   }
   private opened(value: Credential) {
     this.credentials = value;
-    const { origin, name, instanceId, deviceId, manage } = value;
-    return { origin, name, instanceId, deviceId, manage, persistent: this.vault.persistent };
+    const { origin, sshHost, name, instanceId, deviceId, manage } = value;
+    return {
+      origin,
+      ...(sshHost ? { sshHost } : {}),
+      name,
+      instanceId,
+      deviceId,
+      manage,
+      persistent: this.vault.persistent,
+    };
+  }
+  private endpoint(c: Credential) {
+    if (c.sshHost === undefined) return c.origin;
+    if (this.verifiedTunnel !== this.tunnel.url()) throw new Error('connection_lost');
+    return this.verifiedTunnel;
+  }
+  private async verified(c: Credential | Pairing, expected: string) {
+    const origin = serverAddress(c.origin);
+    if (c.sshHost === undefined) {
+      await verify(origin, expected);
+      return origin;
+    }
+    const url = await this.tunnel.open(c.sshHost, origin);
+    try {
+      await verify(url, expected);
+    } catch (error) {
+      if (problem(error) === 'connection_lost') throw new Error('ssh_service');
+      throw error;
+    }
+    if (this.tunnel.url() !== url) throw new Error('connection_lost');
+    this.verifiedTunnel = url;
+    return url;
   }
   private current() {
     if (!this.credentials) throw new Error('not_paired');
@@ -101,12 +135,17 @@ export class Link {
     const c = this.credentials ?? this.vault.read();
     if (!c) return null;
     const epoch = this.epoch;
-    const origin = serverAddress(c.origin);
-    await verify(origin, c.instanceId);
-    const d = await json(origin, 'devices', undefined, c.token);
-    if (d.instanceId !== c.instanceId || d.self?.id !== c.deviceId) throw new Error('different_server');
-    if (epoch !== this.epoch) throw new Error('not_paired');
-    return this.opened({ ...c, origin, manage: !!d.self.manage });
+    try {
+      const endpoint = await this.verified(c, c.instanceId);
+      if (epoch !== this.epoch) throw new Error('not_paired');
+      const d = await json(endpoint, 'devices', undefined, c.token);
+      if (d.instanceId !== c.instanceId || d.self?.id !== c.deviceId) throw new Error('different_server');
+      if (epoch !== this.epoch) throw new Error('not_paired');
+      return this.opened({ ...c, origin: serverAddress(c.origin), manage: !!d.self.manage });
+    } catch (error) {
+      if (c.sshHost && epoch === this.epoch) this.tunnel.close();
+      throw error;
+    }
   }
   async pair(input: Pairing) {
     if (this.busy) throw new Error('pairing_busy');
@@ -118,8 +157,8 @@ export class Link {
     this.busy = true;
     this.epoch++;
     try {
-      await verify(origin, invite.instanceId);
-      const r = await json(origin, 'pair', { ...invite, name, platform: 'windows' });
+      const endpoint = await this.verified(input, invite.instanceId);
+      const r = await json(endpoint, 'pair', { ...invite, name, platform: 'windows' });
       if (
         r.instanceId !== invite.instanceId ||
         r.protocol !== serverProtocol ||
@@ -129,6 +168,7 @@ export class Link {
         throw new Error('invalid_pairing');
       const cred = {
         origin,
+        ...(input.sshHost ? { sshHost: input.sshHost } : {}),
         name,
         token: r.token,
         instanceId: r.instanceId,
@@ -138,14 +178,20 @@ export class Link {
       this.vault.write(cred);
       return this.opened(cred);
     } finally {
+      if (!this.credentials) this.tunnel.close();
       this.busy = false;
     }
   }
-  forget() {
-    if (this.busy) throw new Error('pairing_busy');
+  disconnect() {
     this.epoch++;
     this.unwatch();
+    this.tunnel.close();
+    this.verifiedTunnel = undefined;
     this.credentials = null;
+  }
+  forget() {
+    if (this.busy) throw new Error('pairing_busy');
+    this.disconnect();
     this.vault.forget();
     return null;
   }
@@ -164,7 +210,7 @@ export class Link {
       if (query.size) path += '?' + query;
     }
     const epoch = this.epoch;
-    const response = await json(c.origin, path, reads.has(route) ? undefined : params, c.token);
+    const response = await json(this.endpoint(c), path, reads.has(route) ? undefined : params, c.token);
     if (epoch !== this.epoch) throw new Error('not_paired');
     return response as unknown;
   }
@@ -187,7 +233,7 @@ export class Link {
     if (!id(key) || !Number.isSafeInteger(after) || after < 0 || (session !== undefined && !id(session)))
       throw new Error('invalid_cursor');
     this.unwatch();
-    const url = new URL(c.origin.replace(/^http/, 'ws') + '/v1/events');
+    const url = new URL(this.endpoint(c).replace(/^http/, 'ws') + '/v1/events');
     url.searchParams.set('after', String(after));
     if (session) url.searchParams.set('watch', session);
     const socket = new WebSocket(url, {

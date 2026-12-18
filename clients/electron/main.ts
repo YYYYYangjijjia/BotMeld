@@ -15,6 +15,7 @@ import { join, extname } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { Link, result } from './link.ts';
 import { LocalVault } from './vault.ts';
+import { sshProfile } from './ssh.ts';
 import { desktopUpdates } from './desktop-updates.ts';
 import type { Frame, UpdateCommand } from '../src/platform.ts';
 
@@ -76,11 +77,13 @@ async function launch() {
       win.webContents.send('bm:frame', frame);
   };
   const link = new Link(new LocalVault(app.getPath('userData')), send);
+  app.on('will-quit', () => link.disconnect());
   const bind = <T extends unknown[]>(name: string, fn: (...args: T) => unknown) => {
     ipcMain.handle('bm:' + name, (e, ...args) =>
       allowed(e) ? result(() => fn(...(args as T))) : { ok: false, error: 'invalid_sender' },
     );
   };
+  bind('ssh-profile', () => sshProfile(app.getPath('appData')));
   bind('restore', () => link.restore());
   const update = desktopUpdates((state) => {
     if (win && !win.isDestroyed() && win.webContents.getURL() === home)

@@ -34,11 +34,27 @@
   ${EndIf}
 !macroend
 
+; SSH is now a connection method in the main app. A v0.2.3 upgrade may
+; leave the old shortcut in use briefly while Explorer refreshes it.
+!macro removeLegacyLauncher
+  Push $0
+  StrCpy $0 8
+  ${While} $0 > 0
+    ClearErrors
+    Delete "$SMPROGRAMS\BotMeld SSH.lnk"
+    ${IfNot} ${FileExists} "$SMPROGRAMS\BotMeld SSH.lnk"
+      ${Break}
+    ${EndIf}
+    Sleep 250
+    IntOp $0 $0 - 1
+  ${EndWhile}
+  Pop $0
+!macroend
+
 !macro customInstall
-  SetOutPath "$INSTDIR"
-  CreateShortCut "$SMPROGRAMS\BotMeld SSH.lnk" "$INSTDIR\Connect.cmd" "" "$INSTDIR\BotMeld.exe" 0
+  !insertmacro removeLegacyLauncher
 !macroend
 
 !macro customUnInstall
-  Delete "$SMPROGRAMS\BotMeld SSH.lnk"
+  !insertmacro removeLegacyLauncher
 !macroend

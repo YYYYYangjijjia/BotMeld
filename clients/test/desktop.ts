@@ -57,7 +57,7 @@ export async function desktop() {
   return { instance, page, size, shot, close, errors };
 }
 export async function pair(page: Page, port: number, invite: Invite) {
-  await page.getByRole('button', { name: '本机 / SSH' }).click();
+  await page.getByRole('button', { name: '本机' }).click();
   await page.getByLabel('服务器地址').fill('http://127.0.0.1:' + port);
   await page.getByLabel('一次性配对码').fill(inviteText(invite));
   await page.getByRole('button', { name: '连接工作台', exact: true }).click();

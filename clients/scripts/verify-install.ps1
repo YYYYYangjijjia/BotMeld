@@ -22,25 +22,45 @@ try {
 } finally { $zip.Dispose() }
 $defaultFolder = Join-Path $env:LOCALAPPDATA 'Programs\botmeld'
 $links = [Environment]::GetFolderPath('Programs')
-$shell = New-Object -ComObject WScript.Shell
 if (Test-Path $defaultFolder) { throw 'Unexpected existing installation' }
 
 function Invoke-Installer([string]$File, [string]$Options = '/S') {
+  Write-Host "Running $File $Options"
   $process = Start-Process -FilePath $File -ArgumentList $Options -PassThru -Wait
   if ($process.ExitCode -ne 0) { throw "Installer failed with code $($process.ExitCode)" }
 }
 
+function Assert-Shortcut([string]$Name, [string]$Expected) {
+  # Read Unicode shell links without retaining handles across an uninstall.
+  $shell = New-Object -ComObject Shell.Application
+  $menu = $item = $null
+  try {
+    $menu = $shell.NameSpace($links)
+    $item = $menu.ParseName($Name)
+    $target = $item.ExtendedProperty('System.Link.TargetParsingPath')
+    Write-Host "$Name -> $target (expected $Expected)"
+    if (!$target -or !(Test-Path -LiteralPath $target -PathType Leaf) -or
+        (Get-Item -LiteralPath $target).FullName -ne (Get-Item -LiteralPath $Expected).FullName) {
+      throw "Incorrect target for $Name"
+    }
+  } finally {
+    foreach ($obj in @($item, $menu, $shell)) {
+      if ($null -ne $obj -and [Runtime.InteropServices.Marshal]::IsComObject($obj)) {
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($obj)
+      }
+    }
+  }
+}
+
 function Assert-Installation([string]$folder) {
   $paths = @("$folder\BotMeld.exe", "$folder\Uninstall BotMeld.exe", "$folder\resources\app.asar",
-             "$folder\resources\app-update.yml", "$folder\Connect.cmd", "$links\BotMeld.lnk", "$links\BotMeld SSH.lnk")
+             "$folder\resources\app-update.yml", "$folder\Connect.cmd", "$links\BotMeld.lnk")
   $paths += $notices | ForEach-Object { Join-Path $folder $_ }
   foreach ($file in $paths) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Installed file missing: $file" }
   }
-  if ($shell.CreateShortcut("$links\BotMeld.lnk").TargetPath -ne "$folder\BotMeld.exe" -or
-      $shell.CreateShortcut("$links\BotMeld SSH.lnk").TargetPath -ne "$folder\Connect.cmd") {
-    throw 'Start menu targets do not match installation directory'
-  }
+  Assert-Shortcut 'BotMeld.lnk' "$folder\BotMeld.exe"
+  if (Test-Path "$links\BotMeld SSH.lnk") { throw 'Legacy SSH shortcut still present' }
   if ((Get-FileHash -Algorithm SHA256 "$folder\BotMeld-LICENSE.txt").Hash -ne $licenseHash) {
     throw 'Installed BotMeld license differs from repository'
   }

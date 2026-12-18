@@ -15,7 +15,7 @@
 如需在 PowerShell 校验下载，将安装包与对应的摘要文件放在同一个目录，将下方文件名改为实际版本。摘要只能核对文件内容，请另行确认来源。
 
 ```powershell
-$package = "BotMeld-Setup-0.2.4-x64.exe"
+$package = "BotMeld-Setup-0.2.5-x64.exe"
 $expected = ((Get-Content -LiteralPath "$package.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath $package -ErrorAction Stop).Hash -ne $expected) {
     throw "SHA-256 校验不符，请重新获取两个文件。"
@@ -25,9 +25,13 @@ Start-Process -FilePath ".\$package"
 
 ### 个人 SSH 配置
 
-没有 HTTPS 入口时，可选择「本机 / SSH」。仅当当前电脑运行服务或已建立端口转发时，`http://127.0.0.1:47380` 才能使用。安装版打开「BotMeld SSH」，便携版双击 `Connect.cmd`。确认 SSH 主机身份后输入别名或 `用户名@主机名` 和服务器端目录，如 `/srv/botmeld/server`。SSH 方式需保持终端打开。已有运行中的 Server 时请使用下文的转发方式，避免启动第二份。
+没有 HTTPS 入口时，打开同一个 BotMeld，在配对页选择「SSH」。填写系统 OpenSSH 别名或 `用户名@主机名`、设备名和一次性配对码，点「连接工作台」。客户端在后台建立隧道，断线和重启后会重新连接，退出时关闭自己的隧道。Server 独立运行。自定义 BotMeld 端口可展开主机下方的端口设置，默认 47380。
 
-常用同一台服务器时，可在 Windows 的 `%APPDATA%\BotMeld\ssh.json` 保存以下 UTF-8 JSON。没有该文件时手动输入，空主机名会停止连接。配置只由本机连接脚本读取，不随应用分发。
+- 首次连接请在系统 OpenSSH 中核对主机指纹。使用能免交互登录的密钥，需要口令的密钥可先载入 [ssh-agent](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement)。SSH 端口、身份文件和跳板机通过 `%USERPROFILE%\.ssh\config` 的主机别名设置。建议使用只配置登录参数的别名。应用不会自动接受新指纹或保存 SSH 密码。
+- 「本机」用于本机服务或手动转发。旧版已配对的回环地址会保留，继续使用原转发即可。客户端不会猜测它属于哪台 SSH 主机。改为内置 SSH 前，先保存未发送的草稿，再清除本机连接并用新配对码连接。
+- 若要临时在远端启动 Server，可另用程序目录里的 `Connect.cmd` 并选择「本机」。输入主机及远端目录，保持启动服务的终端打开。日常连接已有服务时直接用配对页即可。
+
+可选的 `%APPDATA%\BotMeld\ssh.json` 使用 UTF-8。配对页仅在选择「SSH」后读取其中的主机名，其他字段供临时启动脚本使用。配置不随应用分发。
 
 ```json
 {
@@ -36,13 +40,13 @@ Start-Process -FilePath ".\$package"
 }
 ```
 
-- 启动「BotMeld SSH」后直接回车使用该配置。手动输入主机名会重新询问目录，不向其他主机传递旧目录或 PATH。
+- 运行 `Connect.cmd` 后直接回车使用该配置。手动输入主机名会重新询问目录，不向其他主机传递旧目录或 PATH。
 - 如果远端找不到 npm 或 Codex，可加可选字段 `"path": "/usr/local/bin:/usr/bin:/bin"` 设置本次远端进程的 PATH。只填自己信任的绝对路径。目录仅支持英文字母、数字及 `/._+-`，复杂路径请改用[手动启动](../server/README.md#连接桌面客户端)。
 - SSH 端口、身份文件和跳板机沿用 OpenSSH 配置。此文件只存主机和路径，勿填密码、密钥或配对码。清除设备配对不会删除此文件，转交电脑前请另行删除。
 
 ### 关于与更新
 
-配对页和「设置 → 关于与更新」都可以查看版本。绑定正式发布源的安装版默认自动检查、下载，左下角提示进度。确认「重启并安装」才会应用更新，退出窗口不会自动安装。可关闭自动下载或选择 Beta。服务器中的任务会继续运行。使用 SSH 转发时请保持终端打开。
+配对页和「设置 → 关于与更新」都可以查看版本。绑定正式发布源的安装版默认自动检查、下载，左下角提示进度。确认「重启并安装」才会应用更新，退出窗口不会自动安装。可关闭自动下载或选择 Beta。服务器中的任务会继续运行。内置 SSH 会自动重连。手动转发时请保持终端打开。
 
 使用 0.2.1 等未绑定更新源的本地包时，请先手动安装一次 [GitHub Release 的 Setup 版](https://github.com/YYYYYangjijjia/BotMeld/releases/latest)。从 0.2.3 起，正式安装版默认在启动约 12 秒后和每 6 小时检查更新。也可手动点「检查更新」。便携版一直采用手动升级。卸载默认保留本机数据，转交电脑前请在「服务器与设备」清除连接。
 
@@ -56,20 +60,20 @@ Start-Process -FilePath ".\$package"
 
 ### 连接已在 tmux 里运行的服务
 
-如果 Linux 上已有 BotMeld 专用的 tmux 会话，打开「BotMeld SSH」，输入 SSH 主机，在目录提示处输入 `@running`。也可在本机配置中将 `serverDir` 设为 `@running`。助手会转发原端口并进入现有终端。按回车取得新的短期配对码。已配对的设备通常直接重连。保持终端打开，结束时按 Ctrl+B 再按 D 分离。Ctrl+C 会停止该服务。
+已有服务直接在配对页选择「SSH」。如果还需要进入远端专用 tmux 终端，可使用 `Connect.cmd`，输入 SSH 主机，在目录提示处输入 `@running`。也可在本机配置中将 `serverDir` 设为 `@running`。助手会转发原端口并进入现有终端。按回车取得新的短期配对码。已配对的设备通常直接重连。保持终端打开，结束时按 Ctrl+B 再按 D 分离。Ctrl+C 会停止该服务。
 
 这个选项只连接名为 `botmeld` 的 tmux 服务中的 `server` 会话。要在 Linux 端创建这样的会话，可在已经安装依赖的 `server/` 目录中运行 `tmux -L botmeld new-session -d -s server npm run desktop`。此命令不会设置开机自启。未启动过服务时也可以直接按前面的常规目录方式连接。
 
 ### 后续连接
 
-使用 HTTPS 时直接打开工作台。客户端会核对实例并恢复已配对设备，不需要日常登录 SSH。下面的转发操作仅适用于 SSH 连接。
+使用 HTTPS 或内置 SSH 时直接打开工作台。客户端会核对实例并恢复已配对设备，不需要日常登录 SSH。下面的转发操作仅适用于旧脚本或手动转发。
 
 - **终端还在运行**时，关闭工作台后可直接打开 `BotMeld.exe`。只关闭窗口不会停止服务器上的任务。关闭启动服务的终端、SSH 断开或按 Ctrl+C 可能中断任务，下次打开后先检查待核对项。
 - **终端已关闭**时，再运行 `Connect.cmd`。已配对设备通常能自动恢复。密钥存储不可用时只在内存保留当前连接和草稿，应用内会提示。
 - **Server 已在其他终端运行**时，只在当前电脑建立端口转发，再打开 `BotMeld.exe`。新设备通过原管理设备「设置 → 服务器与设备」生成邀请。一个状态目录同一时间只能运行一份 Server。
 - **自行部署**时，在 Linux 安装 Node.js 24.15 或更新的 24.x 版本和 Codex，确认相应账户已登录。进入仓库 `server/`，首次执行 `npm ci`，此后在交互式终端执行 `npm run desktop`。端口、数据目录和手动模式见 [Server 说明](../server/README.md#连接桌面客户端)。已有受信任的 HTTPS 反代也可以填写其基地址，应能转发 `/v1` 和 WebSocket，保留授权头。不要将本机 HTTP 端口直接暴露到公网。
 
-在 Windows 终端运行以下命令，将 `my-server` 换成已有的 SSH 别名。
+手动转发可在 Windows 终端运行以下命令，将 `my-server` 换成已有的 SSH 别名。
 
 ```powershell
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:47380:127.0.0.1:47380 my-server
@@ -81,7 +85,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:47380:127.0.0.1:47380 my-server
 
 ### 排查连接
 
-如果本机 47380 被占用，可把 `-L` 中第一个端口换成空闲端口并同步修改客户端地址。连接错误时先检查登录账户、Server 终端、SSH 转发、实例和配对是否仍然有效。清除本机连接会清空本机草稿和未发送的消息。丢失的设备请通过管理设备撤销访问。
+内置 SSH 自动选择空闲的本地端口。手动转发时如果本机 47380 被占用，可把 `-L` 中第一个端口换成空闲端口并同步修改客户端地址。连接错误时先检查登录账户、Server 终端、SSH 转发、实例和配对是否仍然有效。清除本机连接会清空本机草稿和未发送的消息。丢失的设备请通过管理设备撤销访问。
 
 ## 已接入的功能
 

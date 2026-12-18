@@ -35,7 +35,7 @@ export function desktopUpdates(publish: (status: UpdateStatus) => void) {
         type: 'question',
         title: '更新 BotMeld',
         message: `重启并安装 v${status.next}？`,
-        detail: '服务器上的任务会继续运行。未提交的表单内容不会保存。如使用 SSH 隧道，请保持终端打开。',
+        detail: '服务器上的任务会继续运行。未提交的表单内容不会保存。内置 SSH 将自动重连。',
         buttons: ['稍后', '重启并安装'],
         defaultId: 0,
         cancelId: 0,

@@ -1,3 +1,6 @@
+import { SshTunnel } from '../electron/ssh.ts';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { connected, request } from '../../server/test/connected.ts';
@@ -323,4 +326,66 @@ test('quick drafts protect only their device, and deletion prunes an offline out
   assert.equal(replayed, false);
   await restarted.persist();
   assert.doesNotMatch(vault.contents, /offline message|local draft/);
+});
+
+test('SSH pairing, events, tunnel loss and application restart retain one device and no local fallback', async (t) => {
+  const { grant, vault, server } = await setup(t);
+  const children: ReturnType<typeof spawn>[] = [];
+  const tunnel = new SshTunnel((args) => {
+    for (const flag of ['-N', '-T', 'ExitOnForwardFailure=yes']) assert.ok(args.includes(flag));
+    const forward = args[args.indexOf('-L') + 1].split(':');
+    const port = Number(forward[1]);
+    assert.ok(port > 0);
+    assert.deepEqual(forward, ['127.0.0.1', String(port), '127.0.0.1', String(server.port)]);
+    // Replace only OpenSSH with an isolated TCP forward. Both protocols
+    // must use this port rather than silently using the destination URL.
+    const child = spawn(
+      process.execPath,
+      [
+        '-e',
+        `
+      const net=require('node:net');
+      net.createServer(client => {
+        const peer=net.connect(${server.port},'127.0.0.1');
+        client.on('error',()=>peer.destroy());
+        peer.on('error',()=>client.destroy());
+        client.pipe(peer).pipe(client);
+      }).listen(${port},'127.0.0.1');
+    `,
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe'] },
+    );
+    children.push(child);
+    return child;
+  });
+  t.after(() => {
+    tunnel.close();
+    for (const item of children) item.kill();
+  });
+  const frames: Frame[] = [];
+  const link = new Link(vault, (frame) => frames.push(frame), tunnel);
+  const pair = { ...grant, sshHost: 'my-server' };
+  const info = await link.pair(pair);
+  assert.equal(info.sshHost, 'my-server');
+  assert.equal(info.origin, grant.origin);
+  assert.notEqual(tunnel.url(), grant.origin);
+  assert.ok(!('token' in info));
+  link.watch('test', 0);
+  await until(() => frames.some((f) => f.kind === 'ready'));
+  const exited = once(children[0], 'close');
+  children[0].kill();
+  await exited;
+  await until(() => frames.some((f) => f.kind === 'closed'));
+  await assert.rejects(link.call('workspace'), /connection_lost/);
+  assert.equal((await link.restore())?.deviceId, info.deviceId);
+  assert.equal(children.length, 2);
+  link.disconnect();
+  assert.throws(() => tunnel.url());
+  const next = new Link(vault, () => {}, tunnel);
+  assert.equal((await next.restore())?.deviceId, info.deviceId);
+  assert.equal(children.length, 3);
+  assert.ok(await next.call('workspace'));
+  next.forget();
+  assert.throws(() => tunnel.url());
+  assert.equal(vault.read(), null);
 });

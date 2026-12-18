@@ -4,7 +4,7 @@
 
 ## 用户体验
 
-安装版在开始菜单提供「BotMeld」和「BotMeld SSH」。前者只打开工作台，后者一并启动 [SSH 连接助手](../clients/README.md#个人-ssh-配置)。从 0.2.4 起，手动运行 Setup 时可以选择当前用户可写的专用目录，默认在 `%LOCALAPPDATA%\Programs\BotMeld`。已有安装会预填原目录，应用内更新直接沿用原位置。想更换位置时退出客户端，再运行新版 Setup 并选择新目录。不要在程序目录保存个人文件，卸载会移除程序目录。首次从便携版迁移时先退出旧工作台，保持 SSH 终端运行，安装后打开 BotMeld。两种包沿用同一个应用名和设备资料目录。卸载保留本机资料。转交电脑前请先清除连接和撤销设备权限。
+开始菜单仅保留「BotMeld」。配对页可选 HTTPS、[SSH](../clients/README.md#个人-ssh-配置) 或本机。升级时清理旧版 SSH 快捷方式，保留用户资料。从 0.2.5 起，手动运行 Setup 时可以选择当前用户可写的专用目录，默认在 `%LOCALAPPDATA%\Programs\BotMeld`。已有安装会预填原目录，应用内更新直接沿用原位置。想更换位置时退出客户端，再运行新版 Setup 并选择新目录。不要在程序目录保存个人文件，卸载会移除程序目录。首次从便携版迁移时先退出旧工作台，如有外部转发请保持终端运行，安装后打开 BotMeld。两种包沿用同一个应用名和设备资料目录。卸载保留本机资料。转交电脑前请先清除连接和撤销设备权限。
 
 | 客户端 | 更新方式 |
 | --- | --- |
@@ -14,11 +14,11 @@
 
 配对页可展开「关于与更新」。进入工作台后在「设置 → 关于与更新」查看版本、进度、上次检查、版本记录和错误。新版本提示出现在左侧栏底部。自动检查、自动下载和通道偏好保存在本机。Beta 可跟进稳定版，切回稳定版不会降级。切换通道后旧的待安装版本失效。
 
-重启前再次保存草稿和待发消息。待发附件、正在上传、无法保存的草稿会阻止重启。未提交的表单需要先处理。关闭应用不会触发安装。升级不向 Server 下发暂停、重启或安装指令，不重放审批。使用 SSH 转发时保持终端打开，HTTPS 模式不依赖 SSH。跨协议版本的更新会被拦下，需按发布说明协调升级。
+重启前再次保存草稿和待发消息。待发附件、正在上传、无法保存的草稿会阻止重启。未提交的表单需要先处理。关闭应用不会触发安装。升级不向 Server 下发暂停、重启或安装指令，不重放审批。内置 SSH 在应用重启后自动恢复，外部手动转发需保持终端打开。跨协议版本的更新会被拦下，需按发布说明协调升级。
 
 ## 生成安装包
 
-**0.2.4 配套服务**　独立对话整理与交接、工作面板来源、笔记和项目文件需要本次源码里的 [Server](../server/README.md#连接桌面客户端)。客户端安装程序只更新桌面应用。已运行旧版服务时，先等活动任务结束，保留原数据目录和启动参数，用更新后的源码重新启动服务。首次连接见[Windows 使用说明](../clients/README.md#第一次在-windows-上使用)。
+**0.2.5 配套服务**　独立对话整理与交接、工作面板来源、笔记和项目文件需要本次源码里的 [Server](../server/README.md#连接桌面客户端)。客户端安装程序只更新桌面应用。已运行旧版服务时，先等活动任务结束，保留原数据目录和启动参数，用更新后的源码重新启动服务。首次连接见[Windows 使用说明](../clients/README.md#第一次在-windows-上使用)。
 
 在 Node.js 24.15 或更新的 24.x 下，从仓库根目录执行以下命令。首选 Windows x64 构建机。Linux 交叉构建需带 32 位支持的 Wine 和图形会话，可在隔离环境用 `xvfb-run -a` 启动打包命令。
 
@@ -49,7 +49,7 @@ npm run dist:win --prefix clients
 npm run verify --prefix server
 npm run verify --prefix clients
 xvfb-run -a --server-args="-screen 0 1640x1100x24" npm run test:desktop --prefix clients
-zip_path="$(pwd)/clients/out/BotMeld-0.2.4-windows-x64.zip"
+zip_path="$(pwd)/clients/out/BotMeld-0.2.5-windows-x64.zip"
 check_dir="$(mktemp -d)"
 unzip -p "$zip_path" BotMeld/resources/app.asar > "$check_dir/app.asar" &&
   BM_TEST_ASAR="$check_dir/app.asar" xvfb-run -a --server-args="-screen 0 1640x1100x24" npm run test:desktop --prefix clients
@@ -116,4 +116,4 @@ NODE
 
 以 T3 Code 的 `apps/desktop/src/updates/DesktopUpdates.ts` 为主参考，沿用主进程协调检查、下载、手动安装和 NSIS 产物的思路。OpenMausBot 的 `electron/update-when-quiet.mjs` 提醒我们在重启前处理本机未保存状态。Agentix 的 Apple 客户端没有可直接复用的 Windows 安装器。Matrix Rust SDK 的发送队列可作重连语义参考，本功能不引入 Rust 或移动端依赖。BotMeld 保留自己的草稿、待发消息和设备协议，更新逻辑仅接入 Electron 外壳。当前锁定 electron-builder 26 和 electron-updater 6，清单签名由 BotMeld 实现。
 
-0.2.4 继续采用 T3 Code 的 NSIS 打包与自定义脚本方式。T3 Code 未显式开启目录选择，OpenMausBot 在 `electron-builder.yml` 中使用一键安装，Agentix 没有 Windows 目标。BotMeld 启用 NSIS 自带的目录页，保留当前用户安装与应用内静默更新，额外检查新目录能否安全使用。
+0.2.5 继续采用 T3 Code 的 NSIS 打包与自定义脚本方式。T3 Code 未显式开启目录选择，OpenMausBot 在 `electron-builder.yml` 中使用一键安装，Agentix 没有 Windows 目标。BotMeld 启用 NSIS 自带的目录页，保留当前用户安装与应用内静默更新，额外检查新目录能否安全使用。

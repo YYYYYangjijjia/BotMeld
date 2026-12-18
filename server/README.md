@@ -36,7 +36,7 @@ npm run verify
 
 ## 连接桌面客户端
 
-在本机交互式终端中进入 `server/` 后执行 `npm run desktop`。也可以用 [Windows 包里的 Connect.cmd](../clients/scripts/Connect.cmd) 通过已有 SSH 登录自己的 Linux 服务器，指定仓库中 server 目录的绝对路径并转发端口。两种方式都以前台运行，**只启动一份**。详见[桌面操作说明](../clients/README.md)。
+在本机交互式终端中进入 `server/` 后执行 `npm run desktop`。服务已经运行时，直接在 Windows 配对页选 HTTPS 或 [SSH](../clients/README.md#个人-ssh-配置)，客户端会自行管理 SSH 隧道。若要从 Windows 临时启动服务，也可以用 [Windows 包里的 Connect.cmd](../clients/scripts/Connect.cmd) 通过已有 SSH 登录自己的 Linux 服务器，指定仓库中 server 目录的绝对路径并转发端口。两种启动方式都以前台运行，**只启动一份**。详见[桌面操作说明](../clients/README.md)。
 
 - 桌面模式默认仅监听 `127.0.0.1:47380`。未设置工作目录时创建 `~/.local/share/botmeld/workspace`，状态目录仍为 `~/.local/state/botmeld`。已配置的环境变量优先。切换目录前核实状态库对应的工作区。
 - 未提供 `BOTMELD_TOKEN` 时在进程内生成本次管理令牌。仅在交互式终端显示短期一次性**管理设备**配对码。不要截屏、转发或重定向。回车可另发一份，每份各自三分钟内一次有效。其他设备可经已配对的管理设备取得普通邀请。设备令牌保存在客户端安全存储，服务端仅存摘要。

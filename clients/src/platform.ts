@@ -50,13 +50,17 @@ export type Route = keyof typeof routes;
 export type Params = Record<string, unknown>;
 export type Connection = {
   origin: string;
+  sshHost?: string;
   instanceId: string;
   deviceId: string;
   name: string;
   manage: boolean;
   persistent: boolean;
 };
-export type Pairing = { origin: string; invitation: string; name: string };
+export type Pairing = { origin: string; invitation: string; name: string; sshHost?: string };
+export function connectionLabel(connection: Connection) {
+  return connection.sshHost ? 'SSH · ' + connection.sshHost : connection.origin;
+}
 export type Frame =
   | { kind: 'ready'; key: string }
   | { kind: 'batch'; key: string; entries: unknown[] }
@@ -81,6 +85,7 @@ export type UpdateStatus = UpdatePreferences & {
 };
 export type UpdateCommand = 'status' | 'check' | 'download' | 'install' | UpdatePreferences;
 export interface Platform {
+  sshProfile?(): Promise<Reply<string>>;
   update?(command: UpdateCommand): Promise<Reply<UpdateStatus>>;
   onUpdate?(listen: (state: UpdateStatus) => void): () => void;
   restore(): Promise<Reply<Connection | null>>;
