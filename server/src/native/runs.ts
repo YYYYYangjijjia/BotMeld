@@ -16,12 +16,15 @@ type Active = {
   reply?: (decision: boolean) => void;
   revoked?: boolean;
   aborted?: boolean;
+  controlling?: boolean;
+  detach?: AbortController;
 };
 export type Start = {
   peer: Peer;
   link: Link;
   provider: NativeProvider;
   commandId: string;
+  external?: boolean;
   botId?: string;
   source?: NativeSource;
   text: string;
@@ -56,7 +59,7 @@ export class NativeRuns {
   }
   start(input: Start) {
     const { link, commandId, validate, provider } = input;
-    if (!provider.run) throw new Fault('native_unsupported', 409);
+    if (!(input.external ? provider.takeover : provider.run)) throw new Fault('native_unsupported', 409);
     if (this.stopping || this.active.has(link.key) || this.active.size >= 3)
       throw new Fault('native_busy', 409);
     const run: NativeRun = {
@@ -66,11 +69,13 @@ export class NativeRuns {
       at: this.clock(),
       phase: 'opening',
       received: false,
+      external: input.external,
       botId: input.botId,
       source: input.source,
     };
     this.journal.write(link.key, run);
     const slot: Active = { run, owner: input.peer.id, grant: input.botId, validate };
+    if (input.external) slot.detach = new AbortController();
     this.active.set(link.key, slot);
     // Always finish the database admission transaction before opening a host.
     slot.task = Promise.resolve().then(() => this.drive(input, slot));
@@ -108,7 +113,9 @@ export class NativeRuns {
       result: NativeResult;
     try {
       validate();
-      result = await provider.run!({
+      const execute = input.external ? provider.takeover! : provider.run!;
+      result = await execute.call(provider, {
+        detach: slot.detach?.signal,
         text: input.text,
         images: input.images,
         thread: link.thread,
@@ -123,12 +130,14 @@ export class NativeRuns {
         started: (turn) => {
           if (!submitted || slot.turn || this.active.get(key) !== slot)
             throw new Fault('native_conflict', 409);
+          if (input.external && turn.id !== link.thread.externalTurn)
+            throw new Fault('native_control_changed', 409);
           slot.turn = turn;
           run.turnId = localId('turn', run.id, turn.id);
           run.received = true;
           run.phase = 'running';
           this.persist(key, slot);
-          if (this.stopping || slot.revoked) void this.stopOwned(slot);
+          if (this.stopping || slot.revoked) this.revoke(key);
         },
         approval: async (id, description) => {
           validate();
@@ -157,13 +166,15 @@ export class NativeRuns {
           }
         },
       });
-      if (!submitted || !slot.turn) throw new Fault('native_unverified', 409);
+      if ((!submitted || !slot.turn) && !slot.detach?.signal.aborted)
+        throw new Fault('native_unverified', 409);
     } catch (e) {
       result = { status: submitted ? 'uncertain' : 'failed', reason: reason(e) };
     }
     slot.reply?.(false);
     this.active.delete(key);
-    run.phase = submitted ? result.status : 'rejected';
+    run.phase =
+      slot.detach?.signal.aborted && !slot.aborted ? 'released' : submitted ? result.status : 'rejected';
     run.reason = result.reason;
     run.endedAt = this.clock();
     this.store.transaction(() => {
@@ -174,7 +185,7 @@ export class NativeRuns {
   }
   control(key: string, params: Record<string, unknown>) {
     const slot = this.active.get(key);
-    if (!slot?.turn) throw new Fault('native_control_changed', 409);
+    if (!slot?.turn || slot.revoked) throw new Fault('native_control_changed', 409);
     const { run, turn } = slot;
     if (
       run.id !== safeId(params.runId) ||
@@ -209,23 +220,30 @@ export class NativeRuns {
       void this.stopOwned(slot);
       return;
     }
+    if (slot.controlling) throw new Fault('native_control_changed', 409);
+    slot.validate();
     const pause = params.kind === 'pause';
     const action = pause ? turn.pause : turn.resume;
     if (!action || run.phase !== (pause ? 'running' : 'paused')) throw new Fault('native_unsupported', 409);
-    void action().then(
-      () => {
-        if (this.active.get(key) === slot && !slot.aborted) {
-          run.phase = pause ? 'paused' : 'running';
-          this.persist(key, slot);
-        }
-      },
-      () => {
-        if (this.active.get(key) === slot) {
-          run.reason = 'native_unverified';
-          this.persist(key, slot);
-        }
-      },
-    );
+    slot.controlling = true;
+    void action()
+      .then(
+        () => {
+          if (this.active.get(key) === slot && !slot.aborted) {
+            run.phase = pause ? 'paused' : 'running';
+            this.persist(key, slot);
+          }
+        },
+        () => {
+          if (this.active.get(key) === slot) {
+            run.reason = 'native_unverified';
+            this.persist(key, slot);
+          }
+        },
+      )
+      .finally(() => {
+        slot.controlling = false;
+      });
   }
   private async stopOwned(slot: Active) {
     if (slot.aborted || !slot.turn?.interrupt) return;
@@ -241,7 +259,18 @@ export class NativeRuns {
     if (!slot || (removedBot && slot.grant !== removedBot)) return;
     slot.revoked = true;
     slot.reply?.(false);
-    void this.stopOwned(slot);
+    if (slot.detach) slot.detach.abort();
+    else void this.stopOwned(slot);
+  }
+  revalidate() {
+    for (const [key, slot] of this.active)
+      if (!slot.revoked) {
+        try {
+          slot.validate();
+        } catch {
+          this.revoke(key);
+        }
+      }
   }
   revokeDevice(id: string) {
     for (const [key, slot] of this.active) if (slot.owner === id) this.revoke(key);

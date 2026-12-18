@@ -64,6 +64,7 @@ export class Access {
     if (!this.app.work.files.writable(scope)) throw denied();
     const policy = this.app.harness;
     if (policy) {
+      if (!policy.permitsOriginal(projectId, id ? this.bot(projectId, id) : undefined)) throw denied();
       const project = policy.read({ projectId });
       if (!project.items.some((i) => i.key === 'write' && i.enabled)) throw denied();
       if (id && !policy.effective(this.bot(projectId, id)).write) throw denied();

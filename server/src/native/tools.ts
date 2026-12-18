@@ -44,7 +44,21 @@ export function nativeTools(native: NativeSessions, bot: Member, state: State): 
         };
         verify();
         const op = oneOf(input.operation, ['list', 'read', 'follow', 'unfollow', 'send'] as const);
-        const list = () => native.forBot(projectId, bot.id);
+        const list = () => {
+          const inputs = app.messages.deliveredInputs(state.id, turnId!);
+          const devices = app.devices.list();
+          const authorized =
+            inputs.length > 0 &&
+            inputs.every((ref) => {
+              const id = app.messages.device(state.id, ref);
+              return id === 'server' || devices.some((d) => d.id === id && d.manage);
+            });
+          if (authorized) return native.forBot(projectId, bot.id);
+          const board = app.work.board;
+          const n = board.notices.item(turnId!);
+          if (inputs.length || !n?.native || n.memberId !== bot.id || !board.nativeValid?.(n)) throw denied();
+          return native.forBot(projectId, bot.id).filter((r) => r.key === n.native!.key);
+        };
         if (op === 'list') {
           fields(input, ['operation']);
           return JSON.stringify({
@@ -65,8 +79,10 @@ export function nativeTools(native: NativeSessions, bot: Member, state: State): 
           );
           verify();
           const messages = page.messages!.slice(-8).map((m) => ({ ...m, text: m.text.slice(0, 2200) }));
+          const session = list().find((r) => r.key === key);
+          if (!session) throw denied();
           return JSON.stringify({
-            session: list().find((r) => r.key === key),
+            session,
             messages,
             more: page.more || page.messages!.length > 8,
           });

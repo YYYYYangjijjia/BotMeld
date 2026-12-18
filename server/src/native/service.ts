@@ -293,10 +293,12 @@ export class NativeSessions {
           check();
           if (link.epoch !== 1 || this.journal.get(key)) throw changed();
           link.authority = hash;
+          link.generation = hash;
           break;
         case 'unlink':
-          check();
-          requireIdle();
+          check('abandon');
+          if (!link.invalid || data.abandon !== true) requireIdle();
+          else if (active) throw busy();
           if (link.controller) throw busy();
           this.changed(key, 'closed');
           this.journal.drop(key);
@@ -309,7 +311,13 @@ export class NativeSessions {
           const ids = identifiers(data.allowedBots, 48);
           if (writable) {
             this.access.write(projectId);
-            if ((!thread.features.send && !link.writable) || link.invalid) throw unsupported();
+            if (
+              (!thread.features.send &&
+                !link.writable &&
+                !(thread.features.takeover && thread.externalTurn)) ||
+              link.invalid
+            )
+              throw unsupported();
           }
           if (!owner && (writable || ids.some((id) => !link.allowedBots.includes(id)))) throw denied();
           const grants = Object.fromEntries(ids.map((id) => [id, this.access.epoch(projectId, id)]));
@@ -358,13 +366,41 @@ export class NativeSessions {
           requireIdle();
           this.access.write(projectId);
           if (!link.writable || link.controller) throw denied();
-          if (thread.state !== 'idle' || !thread.features.send) throw busy();
           link.controller = peer.id;
+          if (thread.state === 'busy' && thread.features.takeover && thread.externalTurn) {
+            this.runs.start({
+              peer,
+              link,
+              provider: this.provider(link),
+              commandId,
+              external: true,
+              text: '',
+              images: [],
+              validate: () => {
+                const current = this.linked(projectId, key);
+                this.access.device(peer);
+                this.access.write(projectId);
+                if (
+                  this.access.directory(projectId) !== thread.cwd ||
+                  current.controller !== peer.id ||
+                  !current.writable ||
+                  current.authority !== link.authority ||
+                  current.thread.externalTurn !== thread.externalTurn ||
+                  current.invalid ||
+                  !sameBinding(current.thread, thread)
+                )
+                  throw changed();
+              },
+            });
+          } else if (thread.state !== 'idle' || !thread.features.send) throw busy();
           break;
         case 'release':
           check();
           if (!owner || !link.controller) throw denied();
-          if (active) throw busy();
+          if (active) {
+            if (!last?.external || last.phase === 'interrupting') throw busy();
+            this.runs.revoke(key);
+          }
           delete link.controller;
           break;
         case 'review':
@@ -504,8 +540,13 @@ export class NativeSessions {
       const duplicate = replay();
       if (duplicate) return duplicate;
       if (input.kind !== 'link') this.current(link);
-      if (input.kind !== 'review' && thread.version !== link.thread.version) throw changed();
-      if (input.kind !== 'link' && thread.state !== 'idle') throw busy();
+      const external = input.kind === 'claim' && !!thread.externalTurn && thread.features.takeover;
+      if (
+        input.kind !== 'review' &&
+        (thread.externalTurn !== link.thread.externalTurn || thread.version !== link.thread.version)
+      )
+        throw changed();
+      if (input.kind !== 'link' && !external && thread.state !== 'idle') throw busy();
       link.thread = thread;
     }
     const result = this.app.store.transaction(() => this.edit(peer, link, input, commandId, hash));
@@ -550,7 +591,7 @@ export class NativeSessions {
       const target = ledger.bot(ledger.project(projectId).coordinatorId);
       this.app.store.append(target.sessionId, { type: 'inbox.native', key, projectId, reason: status });
     }
-    if (status === 'closed' || status === 'approval' || link.invalid) return;
+    if (status === 'closed' || status === 'approval' || status === 'released' || link.invalid) return;
     for (const botId of link.followers) {
       if (!this.access.authorized(link, botId)) continue;
       const generation = link.watches?.[botId];
@@ -571,6 +612,7 @@ export class NativeSessions {
     if (link.followers.length) this.wake();
   }
   sweep() {
+    this.runs.revalidate();
     if (this.closing || this.watching || this.due > this.clock()) return;
     this.due = this.clock() + 30000;
     this.watching = this.watch().finally(() => {
