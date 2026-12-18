@@ -13,6 +13,7 @@
     "check": "tsc --noEmit",
     "test": "node --test --test-concurrency=1 test/*.test.ts",
     "verify": "npm run check && npm test",
+    "smoke:socket": "node scripts/native-socket.ts --live",
     "smoke:native": "node scripts/native.ts --live",
     "smoke:codex": "node scripts/smoke.ts",
     "smoke:live": "node scripts/smoke.ts --live",

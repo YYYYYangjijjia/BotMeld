@@ -62,7 +62,11 @@ async function main() {
   const options = {
     launch: localCodex(cwd, process.env.BOTMELD_NATIVE_SUBAGENTS === '1'),
     harness: nativeLimits(process.env),
-    nativeProviders: [createCodexProvider(), createClaudeProvider(), createAntigravityProvider()],
+    nativeProviders: [
+      createCodexProvider(process.env.BOTMELD_CODEX_CONTROL_SOCKET),
+      createClaudeProvider(),
+      createAntigravityProvider(),
+    ],
     autoRegister: true,
     monitorTargets: monitorTargets(process.env.BOTMELD_MONITORS_FILE, cwd),
     approvalTtlMs: 24 * 60 * 60 * 1000,
