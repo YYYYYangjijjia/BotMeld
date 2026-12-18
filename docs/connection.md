@@ -18,7 +18,7 @@
 
 ### 一次 SSH 验证，之后使用 HTTPS
 
-0.3.0 的自动配对主参考 [T3 Code 的 SSH 配对命令](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/packages/ssh/src/tunnel.ts#L1189-L1193)。它能在 SSH 登录后签发临时凭据。OpenMausBot 的配对更依赖持续的本地转发，Agentix 参考代码中未找到 SSH 换取设备邀请的机制。BotMeld 只借鉴流程，复用现有邀请、撤权和设备存储，不在客户端引入远程部署或新账号体系。
+0.3.1 的自动配对主参考 [T3 Code 的 SSH 配对命令](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/packages/ssh/src/tunnel.ts#L1189-L1193)。它能在 SSH 登录后签发临时凭据。OpenMausBot 的配对更依赖持续的本地转发，Agentix 参考代码中未找到 SSH 换取设备邀请的机制。BotMeld 只借鉴流程，复用现有邀请、撤权和设备存储，不在客户端引入远程部署或新账号体系。
 
 1. 用户在配对页明确发起。主进程通过固定的 SSH 命令访问[仅服务账户可用的签发入口](../server/README.md#通过-ssh-自动配对)，取得一次性管理邀请和已配置的 HTTPS 基地址。SSH 随命令退出。
 2. 若用户指定了地址，先核对地址。再经 HTTPS 核对协议与邀请中的实例 ID，禁止重定向。校验通过才调用已有的 `/v1/pair`。地址、证书、实例或权限异常均停止，不静默切换到其他传输方式。

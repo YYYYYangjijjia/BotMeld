@@ -15,7 +15,7 @@
 如需在 PowerShell 校验下载，将安装包与对应的摘要文件放在同一个目录，将下方文件名改为实际版本。摘要只能核对文件内容，请另行确认来源。
 
 ```powershell
-$package = "BotMeld-Setup-0.3.0-x64.exe"
+$package = "BotMeld-Setup-0.3.1-x64.exe"
 $expected = ((Get-Content -LiteralPath "$package.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath $package -ErrorAction Stop).Hash -ne $expected) {
     throw "SHA-256 校验不符，请重新获取两个文件。"
@@ -25,7 +25,7 @@ Start-Process -FilePath ".\$package"
 
 ### 通过 SSH 自动配对
 
-从 v0.3.0 开始支持这条路径。服务器须先[启用自动配对](../server/README.md#通过-ssh-自动配对)。
+从 v0.3.1 开始支持这条路径。服务器须先[启用自动配对](../server/README.md#通过-ssh-自动配对)。
 
 1. 在「HTTPS 服务器」下点「通过 SSH 自动配对」。用运行 Server 的系统账户及已验证过的 OpenSSH 别名登录。确认密钥可以免交互使用。
 2. 输入主机和设备名，点「自动配对并连接」。默认由服务器提供 HTTPS 基地址。如果填写地址，客户端会核对它与服务器设置是否一致，包括路径前缀。
@@ -110,7 +110,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:47380:127.0.0.1:47380 my-server
 
 ## 已接入的功能
 
-Windows v0.3.0 的[功能核对与引擎支持表](../docs/desktop-parity-v0.3.0.md)列出相对 0.2.5 的变化。最上方的窗口标题栏接入三套色系。拖动空白处可移动窗口，最小化、最大化和关闭按钮由系统提供。切换配色或明暗时同步更新底色和按钮颜色。
+Windows v0.3.1 的[功能核对与引擎支持表](../docs/desktop-parity-v0.3.1.md)列出相对 0.2.5 的变化。最上方的窗口标题栏接入三套色系。拖动空白处可移动窗口，最小化、最大化和关闭按钮由系统提供。切换配色或明暗时同步更新底色和按钮颜色。
 
 **从聊天进入工作面板**　点头像或名字查看这位助手的工作，点头像下的项目名看全队。右键或长按项目名选成员，协调者排在前面。切换面板时当前对话、输入内容、引用、待发附件和阅读位置保持不变。选中另一位成员才切换聊天。模型、思考强度和剩余额度在输入框下方。Worker 顶部保留任务、委派人及执行控制。
 

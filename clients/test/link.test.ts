@@ -4,6 +4,8 @@ import { once } from 'node:events';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { connected, request } from '../../server/test/connected.ts';
+import { timeline, workspace } from '../../server/src/workspace.ts';
+import { projectEvents } from '../src/timeline.ts';
 import { until } from '../../server/test/util.ts';
 import { Client } from '../src/client.ts';
 import { inviteText, parseInvite, type Frame, type Platform, type Route } from '../src/platform.ts';
@@ -227,6 +229,22 @@ test('streamed output appears before completion and an interrupted stream stays 
     client.snapshot().timeline?.messages.some((m) => m.status === 'streaming' && m.text === 'first'),
   );
   assert.ok(state('alice')?.active);
+  // The WebSocket can deliver both the interrupt and the next reply before
+  // even one timeline refresh returns. Hold a real, now stale HTTP page.
+  const original = bridge.call;
+  const hold = Promise.withResolvers<void>();
+  t.after(() => hold.resolve());
+  let delayed = false;
+  bridge.call = async (key, p) => {
+    const r = await original(key, p);
+    if (key === 'timeline' && !delayed) {
+      delayed = true;
+      await hold.promise;
+    }
+    return r;
+  };
+  void client.refresh();
+  await until(() => delayed);
   await client.api.post('command', {
     kind: 'stop',
     sessionId: 'alice',
@@ -237,12 +255,62 @@ test('streamed output appears before completion and an interrupted stream stays 
   await until(() =>
     client.snapshot().timeline?.messages.some((m) => m.status === 'complete' && m.text.includes('next')),
   );
-  const live = client.snapshot().timeline!.messages;
-  assert.ok(live.find((m) => m.text === 'first')?.status === 'partial');
-  assert.deepEqual(
-    live.map((m) => m.id),
-    app.messages.page('alice').messages.map((m) => m.id),
-  );
+  const expected = app.messages.page('alice').messages;
+  function check() {
+    const live = client.snapshot().timeline!.messages;
+    assert.deepEqual(live.map((m) => m.id), expected.map((m) => m.id));
+    assert.equal(live.find((m) => m.text === 'first')?.status, 'partial');
+    assert.equal(live[2].text, 'next');
+    assert.equal(live[2].delivery, expected[2].delivery);
+  }
+  check();
+  const before = client.snapshot().refresh;
+  hold.resolve();
+  await until(() => client.snapshot().refresh > before);
+  check();
+});
+
+test('live human edits and withdrawals keep their place, invalidate quotes and exclude internal inputs', async (t) => {
+  const { w, app, chat, store } = await setup(t);
+  const sessionId = 'alice';
+  w.register(sessionId);
+  await chat(sessionId, 'initial');
+  await until(() => app.messages.page(sessionId).messages.some((m) => m.status === 'complete'));
+  await app.command({ kind: 'pause', id: 'pause', sessionId });
+  const member = workspace(app).members[0];
+  const base = timeline(app, sessionId, 0, 50);
+  const live = () => projectEvents(base, store.after(base.cursor), member);
+  await chat(sessionId, 'version one', 'note');
+  await app.command({
+    kind: 'message', id: 'quote', sessionId, text: 'quoted',
+    references: [{ messageId: 'note', version: 1 }],
+  });
+  const first = live();
+  assert.equal(first.messages.at(-1)?.references[0]?.valid, true);
+  await app.command({ kind: 'edit', id: 'edit', sessionId, messageId: 'note', version: 1, text: 'version two' });
+  const next = live();
+  assert.equal(next.messages.at(-2)?.text, 'version two');
+  assert.equal(next.messages.at(-2)?.seq, first.messages.at(-2)?.seq);
+  assert.equal(next.messages.at(-1)?.references[0]?.valid, false);
+  await app.command({ kind: 'withdraw', id: 'withdraw', sessionId, messageId: 'note', version: 2 });
+  store.transaction(() => {
+    store.append(
+      sessionId,
+      { type: 'input.accepted', messageId: 'private', hidden: true, version: 1, text: 'hidden' },
+      'server',
+    );
+    store.append(
+      sessionId,
+      { type: 'input.delivery', messageId: 'note', version: 1, delivery: 'delivered' },
+      'server',
+    );
+  });
+  const end = live();
+  assert.equal(end.messages.at(-2)?.withdrawn, true);
+  assert.equal(end.messages.at(-2)?.text, '');
+  assert.equal(end.messages.at(-2)?.delivery, 'withdrawn');
+  assert.deepEqual(end.messages.map((m) => m.id), app.messages.page(sessionId).messages.map((m) => m.id));
+  assert.deepEqual(projectEvents(end, store.after(base.cursor), member), end);
 });
 
 test('quick drafts protect only their device, and deletion prunes an offline outbox before replay', async (t) => {

@@ -1,6 +1,57 @@
-import type { Entry, Timeline, Message, Tool, Member } from './api.ts';
+import type { Entry, Timeline, Message, Tool, Member, Ref } from './api.ts';
 
-export function projectEvents(page: Timeline, entries: Entry[], member: Member): Timeline {
+// The stream can overtake both the HTTP receipt and the next history page.
+// Project only visible human inputs. Internal wakeups share the event name.
+function inputMessage({ event: e, sessionId, source, seq, at }: Entry, old?: Message): Message | undefined {
+  if (
+    (e.type !== 'input.accepted' &&
+      e.type !== 'input.reply' &&
+      e.type !== 'input.edited' &&
+      e.type !== 'input.withdrawn') ||
+    source !== 'user' ||
+    e.hidden ||
+    typeof e.messageId !== 'string' ||
+    typeof e.text !== 'string' ||
+    typeof e.version !== 'number'
+  )
+    return;
+  const reply = e.type === 'input.reply';
+  const steer = e.mode === 'steer';
+  const withdrawn = e.type === 'input.withdrawn';
+  return {
+    id: e.messageId,
+    sessionId,
+    seq: old?.seq ?? seq,
+    at: old?.at ?? at,
+    lastSeq: seq,
+    updatedAt: at,
+    version: e.version,
+    senderId: 'user',
+    direction: 'in',
+    source: 'user',
+    sourceDevice: typeof e.sourceDevice === 'string' ? e.sourceDevice : undefined,
+    taskId: typeof e.taskId === 'string' ? e.taskId : undefined,
+    taskVersion: typeof e.taskVersion === 'number' ? e.taskVersion : undefined,
+    requestId: typeof e.requestId === 'string' ? e.requestId : undefined,
+    phase: reply ? 'reply' : e.mode === 'intervention' ? 'intervention' : 'input',
+    turnId: typeof e.turnId === 'string' ? e.turnId : undefined,
+    route: steer ? 'steer' : undefined,
+    delivery: reply ? undefined : steer ? 'sending' : e.delivery === 'withdrawn' ? 'withdrawn' : 'received',
+    withdrawn: withdrawn || undefined,
+    needsNotice: e.needsNotice === true || undefined,
+    references: Array.isArray(e.references) ? e.references.map((r: Ref) => ({ ...r, valid: true })) : [],
+    attachments: withdrawn
+      ? undefined
+      : (old?.attachments ?? (Array.isArray(e.attachments) ? e.attachments : undefined)),
+    text: withdrawn ? '' : e.text,
+  };
+}
+
+export function projectEvents(
+  page: Timeline,
+  entries: Entry[],
+  member: Pick<Member, 'sessionId' | 'role'>,
+): Timeline {
   const messages = [...page.messages],
     tools = [...page.tools];
   let cursor = page.cursor;
@@ -9,7 +60,30 @@ export function projectEvents(page: Timeline, entries: Entry[], member: Member):
     if (seq <= cursor) continue;
     cursor = seq;
     if (entry.sessionId !== member.sessionId) continue;
-    if (e.type === 'message.started' || e.type === 'message.delta' || e.type === 'message.completed') {
+    if (e.type === 'input.accepted' || e.type === 'input.reply') {
+      const m = inputMessage(entry);
+      if (m && !messages.some((old) => old.id === m.id)) messages.push(m);
+    } else if (e.type === 'input.delivery') {
+      const i = messages.findIndex((m) => m.id === e.messageId && m.version === e.version);
+      const old = messages[i];
+      if (!old || old.direction !== 'in' || old.lastSeq >= seq) continue;
+      const delivery = e.delivery as Message['delivery'];
+      messages[i] = {
+        ...old,
+        delivery,
+        route: e.route === 'start' || e.route === 'steer' ? e.route : undefined,
+        turnId: typeof e.turnId === 'string' ? e.turnId : undefined,
+        deliveredAt: delivery === 'delivered' ? (old.deliveredAt ?? at) : old.deliveredAt,
+        observedAt: e.evidence === 'native_item' ? at : old.observedAt,
+        updatedAt: at,
+        lastSeq: seq,
+      };
+    } else if (e.type === 'session.partial') {
+      const i = messages.findIndex((m) => m.id === e.messageId && m.turnId === e.turnId);
+      const old = messages[i];
+      if (old?.status === 'streaming' && old.lastSeq < seq)
+        messages[i] = { ...old, status: 'partial', updatedAt: at, lastSeq: seq };
+    } else if (e.type === 'message.started' || e.type === 'message.delta' || e.type === 'message.completed') {
       const id = e.messageId;
       if (!id) continue;
       const index = messages.findIndex((m) => m.id === id);
@@ -67,7 +141,12 @@ export function projectEvents(page: Timeline, entries: Entry[], member: Member):
       typeof e.messageId === 'string'
     ) {
       const index = messages.findIndex((m) => m.id === e.messageId);
-      if (index >= 0 && messages[index].version !== e.version) messages.splice(index, 1);
+      const old = messages[index];
+      if (old && typeof e.version === 'number' && e.version > old.version) {
+        const updated = inputMessage(entry, old);
+        if (updated) messages[index] = updated;
+        else messages.splice(index, 1);
+      }
       messages.forEach((m, i) => {
         if (m.references.some((ref) => ref.messageId === e.messageId))
           messages[i] = {

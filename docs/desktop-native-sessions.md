@@ -18,7 +18,7 @@
 
 ## 已验证的范围
 
-见 [0.3.0 引擎支持表](desktop-parity-v0.3.0.md#原生会话的实际能力)。可用 `npm run smoke:native` 和 `npm run smoke:socket` 在 `server/` 分别验证个人会话与[专用共享宿主](native-codex-control.md)。两项都会创建专用真实会话并消耗额度。普通独立进程之间不能直接接手正在执行的轮次。当前三个适配器均未开放同轮原地暂停和继续。
+见 [0.3.1 引擎支持表](desktop-parity-v0.3.1.md#原生会话的实际能力)。可用 `npm run smoke:native` 和 `npm run smoke:socket` 在 `server/` 分别验证个人会话与[专用共享宿主](native-codex-control.md)。两项都会创建专用真实会话并消耗额度。普通独立进程之间不能直接接手正在执行的轮次。当前三个适配器均未开放同轮原地暂停和继续。
 
 ## 依据与验收
 
