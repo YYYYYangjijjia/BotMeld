@@ -57,7 +57,10 @@ export type Connection = {
   manage: boolean;
   persistent: boolean;
 };
-export type Pairing = { origin: string; invitation: string; name: string; sshHost?: string };
+export type Pairing = { origin: string; name: string } & (
+  | { invitation: string; sshHost?: string; pairViaSsh?: never }
+  | { pairViaSsh: string; invitation?: never; sshHost?: never }
+);
 export function connectionLabel(connection: Connection) {
   return connection.sshHost ? 'SSH · ' + connection.sshHost : connection.origin;
 }
@@ -101,6 +104,7 @@ export interface Platform {
   saveFile?(name: string, bytes: Uint8Array): Promise<Reply<boolean>>;
   notify(item: string, title: string, body: string): Promise<boolean>;
   testNotification?(): Promise<Reply<boolean>>;
+  setCaptionColors?(background: string, symbols: string): void;
   external(url: string): Promise<Reply<null>>;
   onBack?(handler: () => boolean): () => void;
 }

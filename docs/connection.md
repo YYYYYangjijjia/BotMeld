@@ -2,7 +2,7 @@
 
 2026-12-18 · 连接设计与实现 · [架构速览](../README.md) · [Matrix 源码审查](matrix-sdk-review.md)
 
-当前[本机 Server](../server/README.md)仅监听回环地址，已用多条独立连接验证一次性配对、撤销、断线补齐和审批去重。[Windows 预览版](../clients/README.md)支持在配对页选择 HTTPS、SSH 或本机。可在 Electron 中启用桌面通知。配对、恢复与撤销使用[同一协议](server-work.md#设备接续与恢复)。已提供 [Nginx 自托管示例](../server/README.md#https-接入)并验证 HTTPS、带前缀的 WSS 和撤权断连。自动托管隧道、移动推送与真机接入仍是目标。
+当前[本机 Server](../server/README.md)的 TCP 接口仅监听回环地址，已用多条独立连接验证一次性配对、撤销、断线补齐和审批去重。[Windows 预览版](../clients/README.md)支持在配对页选择 HTTPS、SSH 或本机。可在 Electron 中启用桌面通知。配对、恢复与撤销使用[同一协议](server-work.md#设备接续与恢复)。已提供 [Nginx 自托管示例](../server/README.md#https-接入)并验证 HTTPS、带前缀的 WSS 和撤权断连。自动托管隧道、移动推送与真机接入仍是目标。
 
 **首版已选方案 B，服务端自托管，外部隧道可选。** 用户在一台常开的主机安装 BotMeld Server，选择设备可达的入口。已有 HTTPS 地址、局域网或私网可以直接使用。没有公网入口又需要远程访问时，可接入已有的外部隧道。Tailscale 只是私网的一种。
 
@@ -10,11 +10,19 @@
 
 ### 预览版的 SSH 配置
 
-安装包不带个人地址。配对页默认 HTTPS，选择「本机」才显示回环地址。选择「SSH」时只读取[可选本机配置](../clients/README.md#个人-ssh-配置)中的主机提示。三种方式保留各自输入。共享 UI 按平台能力显示 SSH，移动端可以通过 HTTPS 独立连接。
+安装包不带个人地址。配对页默认 HTTPS，选择「本机」才显示回环地址。选择「SSH」或「通过 SSH 自动配对」时只读取[可选本机配置](../clients/README.md#个人-ssh-配置)中的主机提示。三种方式保留各自输入。共享 UI 按平台能力显示 SSH，移动端可以通过 HTTPS 独立连接。
 
 主参考 [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/electron/ssh-client.mjs) 将远程启动与端口转发分离。[T3 Code](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/desktop/src/ssh/DesktopSshEnvironment.ts) 还提供主机发现、密码提示和远程部署，接入成本更高。[Agentix](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/app/Swarm/API.swift) 的地址配置更轻，但未找到 Windows 客户端托管 SSH 的实现。
 
-BotMeld 复用系统 OpenSSH、自有配对协议与重连机制。桌面主进程只向远端回环端口转发，核对主机和服务实例后才提交邀请或凭据。HTTP 与 WebSocket 共用隧道。加密保存 SSH 目标和远端服务地址，临时本机端口不入库。断线后重新建隧道并复核实例，禁止回退到同端口的本机服务。退出和清除配对时关闭托管隧道。现有手动转发保持原行为。独立启动脚本只供临时启动服务或进入已有终端使用。
+**常驻 SSH 隧道**复用系统 OpenSSH、自有配对协议与重连机制。桌面主进程只向远端回环端口转发，核对主机和服务实例后才提交邀请或凭据。HTTP 与 WebSocket 共用隧道。加密保存 SSH 目标和远端服务地址，临时本机端口不入库。断线后重新建隧道并复核实例，禁止回退到同端口的本机服务。退出和清除配对时关闭托管隧道。现有手动转发保持原行为。独立启动脚本只供临时启动服务或进入已有终端使用。
+
+### 一次 SSH 验证，之后使用 HTTPS
+
+本地开发版主参考 [T3 Code 的 SSH 配对命令](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/packages/ssh/src/tunnel.ts#L1189-L1193)。它能在 SSH 登录后签发临时凭据。OpenMausBot 的配对更依赖持续的本地转发，Agentix 参考代码中未找到 SSH 换取设备邀请的机制。BotMeld 只借鉴流程，复用现有邀请、撤权和设备存储，不在客户端引入远程部署或新账号体系。
+
+1. 用户在配对页明确发起。主进程通过固定的 SSH 命令访问[仅服务账户可用的签发入口](../server/README.md#通过-ssh-自动配对)，取得一次性管理邀请和已配置的 HTTPS 基地址。SSH 随命令退出。
+2. 若用户指定了地址，先核对地址。再经 HTTPS 核对协议与邀请中的实例 ID，禁止重定向。校验通过才调用已有的 `/v1/pair`。地址、证书、实例或权限异常均停止，不静默切换到其他传输方式。
+3. 本次 SSH 主机与一次性邀请不写入设备记录。保存 HTTPS 地址及设备凭据，之后只走 HTTPS 和 WSS。清除本机连接或撤销设备后不会自动重新申请管理权限。原有手动配对和常驻 SSH 隧道保持可选。
 
 ## 两种安装入口
 

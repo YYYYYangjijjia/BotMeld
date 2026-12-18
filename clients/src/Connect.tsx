@@ -5,7 +5,7 @@ import { ArrowRight, ChevronRight, Link2, RefreshCw, ShieldCheck } from 'lucide-
 import { loopbackOrigin } from './platform.ts';
 import type { Client, Data } from './client.ts';
 import { Companions, Field, Logo, Spin } from './shared.tsx';
-type Method = 'https' | 'ssh' | 'local';
+type Method = 'https' | 'auto' | 'ssh' | 'local';
 function Instructions({ method }: { method: Method }) {
   return (
     <details className="connect-help">
@@ -35,12 +35,16 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
     [localAddress, setLocalAddress] = useState(loopbackOrigin),
     [invitation, setInvitation] = useState('');
   const ssh = method === 'ssh';
+  const auto = method === 'auto';
+  const needsHost = ssh || auto;
   const local = method === 'local';
   const origin = ssh ? 'http://127.0.0.1:' + serverPort : local ? localAddress : remoteAddress;
   const connecting = data.status === 'connecting';
+  const submitLabel = auto ? '自动配对并连接' : '连接工作台';
+  const progressLabel = auto ? '正在验证并配对…' : ssh ? '正在通过 SSH 连接…' : '正在连接…';
   const [submitted, setSubmitted] = useState<Method>();
   useEffect(() => {
-    if (!ssh || sshHost !== undefined || !window.botmeld?.sshProfile) return;
+    if (!needsHost || sshHost !== undefined || !window.botmeld?.sshProfile) return;
     let ignore = false;
     void window.botmeld.sshProfile().then((result) => {
       if (ignore) return;
@@ -50,8 +54,8 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
     return () => {
       ignore = true;
     };
-  }, [ssh, sshHost]);
-  const pairing = data.status === 'pair' || (data.status === 'connecting' && !!invitation);
+  }, [needsHost, sshHost]);
+  const pairing = data.status === 'pair' || (connecting && !!submitted && !data.account);
   const [confirm, ask] = useState(false);
   return (
     <main className="welcome">
@@ -63,27 +67,34 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
             onSubmit={(e) => {
               e.preventDefault();
               setSubmitted(method);
-              void client.connect({
-                ...(ssh ? { sshHost: sshHost?.trim() ?? '' } : {}),
-                origin: origin.trim(),
-                name: name.trim(),
-                invitation: invitation.trim(),
-              });
+              const base = { origin: origin.trim(), name: name.trim() };
+              const host = sshHost?.trim() ?? '';
+              void client.connect(
+                auto
+                  ? { ...base, pairViaSsh: host }
+                  : {
+                      ...base,
+                      ...(ssh ? { sshHost: host } : {}),
+                      invitation: invitation.trim(),
+                    },
+              );
             }}
           >
             <h1>连接你的工作台</h1>
             <p>
-              {ssh
-                ? '使用系统 OpenSSH 密钥，客户端自动建立并维护隧道。'
-                : local
-                  ? '连接本机服务或已有的端口转发。'
-                  : '输入你自己的 HTTPS 地址和一次性配对码。'}
+              {auto
+                ? 'SSH 只用于首次验证。配对后通过 HTTPS 连接。'
+                : ssh
+                  ? '使用系统 OpenSSH 密钥，客户端自动建立并维护隧道。'
+                  : local
+                    ? '连接本机服务或已有的端口转发。'
+                    : '输入你自己的 HTTPS 地址和一次性配对码。'}
             </p>
             <div className="connection-method" role="group" aria-label="连接方式">
               <button
                 type="button"
                 disabled={connecting}
-                aria-pressed={method === 'https'}
+                aria-pressed={method === 'https' || auto}
                 onClick={() => setMethod('https')}
               >
                 HTTPS 服务器
@@ -107,7 +118,17 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
                 本机
               </button>
             </div>
-            {ssh ? (
+            {window.botmeld?.sshProfile && !local && (
+              <button
+                type="button"
+                className="link pair-method"
+                disabled={connecting}
+                onClick={() => setMethod(auto ? 'https' : 'auto')}
+              >
+                {auto ? '手动输入配对码' : '通过 SSH 自动配对'}
+              </button>
+            )}
+            {needsHost && (
               <>
                 <Field label="SSH 主机">
                   <input
@@ -126,38 +147,45 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
                   />
                 </Field>
                 {profileError && <small>{profileError}</small>}
-                <details className="connect-help">
-                  <summary>
-                    <ChevronRight size={15} /> 远端 BotMeld 端口 · {serverPort}
-                  </summary>
-                  <Field label="BotMeld 服务端口">
-                    <input
-                      type="number"
-                      value={serverPort}
-                      min={1}
-                      max={65535}
-                      required
-                      disabled={connecting}
-                      onChange={(e) => setPort(e.target.value)}
-                    />
-                  </Field>
-                </details>
+                {ssh && (
+                  <details className="connect-help">
+                    <summary>
+                      <ChevronRight size={15} /> 远端 BotMeld 端口 · {serverPort}
+                    </summary>
+                    <Field label="BotMeld 服务端口">
+                      <input
+                        type="number"
+                        value={serverPort}
+                        min={1}
+                        max={65535}
+                        required
+                        disabled={connecting}
+                        onChange={(e) => setPort(e.target.value)}
+                      />
+                    </Field>
+                  </details>
+                )}
               </>
-            ) : (
-              <Field label="服务器地址">
+            )}
+            {!ssh && (
+              <Field label={auto ? 'HTTPS 地址（可选）' : '服务器地址'}>
                 <input
                   type="url"
                   autoComplete="off"
-                  required
+                  required={!auto}
+                  disabled={connecting}
                   value={origin}
                   autoFocus={!matchMedia('(pointer: coarse), (max-width:759px)').matches}
-                  placeholder={local ? loopbackOrigin : 'https://server.example.com/botmeld'}
+                  placeholder={
+                    auto ? '从服务器自动读取' : local ? loopbackOrigin : 'https://server.example.com/botmeld'
+                  }
                   onChange={(e) => (local ? setLocalAddress : setRemoteAddress)(e.target.value)}
                 />
               </Field>
             )}
             <Field label="设备名称">
               <input
+                disabled={connecting}
                 maxLength={48}
                 required
                 autoComplete="off"
@@ -165,17 +193,22 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
                 onChange={(e) => setName(e.target.value)}
               />
             </Field>
-            <Field label="一次性配对码">
-              <input
-                type="password"
-                required
-                autoComplete="off"
-                value={invitation}
-                maxLength={150}
-                placeholder="粘贴以 BM1. 开头的配对码"
-                onChange={(e) => setInvitation(e.target.value)}
-              />
-            </Field>
+            {auto ? (
+              <p className="pair-note">请用运行 Server 的账户登录，配对后可管理其他设备。</p>
+            ) : (
+              <Field label="一次性配对码">
+                <input
+                  disabled={connecting}
+                  type="password"
+                  required
+                  autoComplete="off"
+                  value={invitation}
+                  maxLength={150}
+                  placeholder="粘贴以 BM1. 开头的配对码"
+                  onChange={(e) => setInvitation(e.target.value)}
+                />
+              </Field>
+            )}
             {data.problem && submitted === method && (
               <div role="alert" className="problem">
                 {data.problem}
@@ -185,18 +218,18 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
               type="submit"
               className="primary wide"
               disabled={
-                !origin.trim() ||
-                (ssh && (!sshHost?.trim() || !serverPort)) ||
-                !invitation.trim() ||
+                (!auto && (!origin.trim() || !invitation.trim())) ||
+                (needsHost && !sshHost?.trim()) ||
+                (ssh && !serverPort) ||
                 !name.trim() ||
                 connecting
               }
             >
               {connecting ? <Spin /> : <Link2 size={17} />}
-              {connecting ? (ssh ? '正在通过 SSH 连接…' : '正在连接…') : '连接工作台'}
+              {connecting ? progressLabel : submitLabel}
               <ArrowRight size={16} />
             </button>
-            <Instructions method={method} />
+            {!auto && <Instructions method={method} />}
           </form>
         ) : data.status === 'locked' || data.status === 'offline' ? (
           <>

@@ -13,6 +13,8 @@ body,
   overflow: hidden;
 }
 body {
+  --caption-height: env(titlebar-area-height, 0px);
+  --content-height: calc(100dvh - var(--caption-height));
   --ground: var(--bm-ground);
   --side: var(--bm-sidebar);
   --paper: var(--bm-paper);
@@ -48,6 +50,16 @@ body {
   color-scheme: light;
   overflow-wrap: anywhere;
   overscroll-behavior: none;
+}
+/* Keep the native buttons and drag region above both the pairing and chat pages. */
+#root::before {
+  content: '';
+  display: block;
+  width: env(titlebar-area-width, 100%);
+  height: var(--caption-height);
+  background: var(--side);
+  app-region: drag;
+  user-select: none;
 }
 body.dark {
   color-scheme: dark;
@@ -434,7 +446,7 @@ button.primary.wide {
   transform: rotate(9deg) translate(-5px, 1px);
 }
 .shell {
-  height: 100dvh;
+  height: var(--content-height);
   display: flex;
   flex-direction: column;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
@@ -548,7 +560,7 @@ button.primary.wide {
   display: none;
 }
 .welcome {
-  height: 100dvh;
+  height: var(--content-height);
   overflow-y: auto;
   display: flex;
   background: var(--side);
@@ -605,6 +617,14 @@ button.primary.wide {
   background: var(--paper);
   box-shadow: 0 1px 4px #0001;
   font-weight: 600;
+}
+.connect .pair-method {
+  margin-top: 9px;
+  color: var(--accent);
+}
+.connect form > .pair-note {
+  text-align: left;
+  margin-bottom: 4px;
 }
 .connect button.wide {
   margin: 8px 0 12px;
@@ -683,7 +703,7 @@ button.primary.wide {
   animation: appear 0.16s ease;
 }
 .shell + .toast {
-  top: max(19px, env(safe-area-inset-top));
+  top: calc(var(--caption-height) + max(19px, env(safe-area-inset-top)));
   bottom: auto;
 }
 .toast:active:not(:disabled) {

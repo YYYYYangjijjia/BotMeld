@@ -142,7 +142,7 @@
     display: none;
   }
   .sheet {
-    max-height: calc(100dvh - 45px);
+    max-height: calc(var(--content-height) - 45px);
   }
 }
 @keyframes sheetSlideUp {
@@ -157,7 +157,7 @@
     width: 100%;
     max-width: 100%;
     border-radius: 24px 24px 0 0;
-    max-height: calc(100dvh - env(safe-area-inset-top) - 16px);
+    max-height: calc(var(--content-height) - env(safe-area-inset-top) - 16px);
     border-bottom: 0;
     padding-bottom: env(safe-area-inset-bottom);
     transition: translate 0.18s var(--ease-standard);
@@ -295,7 +295,7 @@
     max-height: 102px;
   }
   .sheet {
-    max-height: calc(100dvh - 20px);
+    max-height: calc(var(--content-height) - 20px);
   }
 }
 @media (pointer: coarse), (hover: none) {

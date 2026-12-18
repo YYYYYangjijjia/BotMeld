@@ -53,6 +53,18 @@ npm run verify
 3. 用 `nginx -t` 检查，通过后平滑重载。检查原站点和 `/botmeld/v1/identity` 正常，未登录访问 `/botmeld/v1/workspace` 应返回 401。用测试设备配对，确认实时更新、断线重连和撤权，再撤销测试设备。如需下线，移除新增的两个引用并校验后重载。
 4. 在客户端输入类似 `https://server.example.com/botmeld` 的实际地址，不要附加 `/v1`。每台设备单独配对。识别与配对接口可从入口访问，其他请求需有效的设备凭据。本机启动令牌不可通过该代理使用。此入口只提供 API，不提供网页工作台。
 
+### 通过 SSH 自动配对
+
+**本地开发版，可选，默认关闭。** 仅适合受信任的单用户主机。先完成 HTTPS 接入，再在启动 Server 时指定客户端可访问的完整 HTTPS 基地址。使用当前服务的原工作目录和状态目录，避免同时启动第二个进程。
+
+```bash
+BOTMELD_SSH_PAIRING_URL=https://server.example.com/botmeld npm run desktop
+```
+
+- 运行 Server 的账户必须可以用 SSH 执行命令，远端需要支持 [Unix socket 的 curl](https://curl.se/docs/manpage.html#--unix-socket)。桌面端使用系统 OpenSSH 核验主机和密钥。使用默认状态目录时无需配置仓库路径。若自定义 `BOTMELD_STATE_DIR`，请确保 SSH 非交互会话也能读取同一个环境变量。
+- 设置后，Server 在私有状态目录下监听 [Unix 域套接字](https://nodejs.org/api/net.html#ipc-support) `pair.sock`。能以该账户运行命令的程序可以申请**设备管理权限**，包括未隔离的本机进程。不要把此套接字转发、共享或接入 Nginx。该功能不会添加公网签发路由，也不会更改 SSH 服务或端口。
+- 清除该变量并重新启动可关闭签发入口。已签发的三分钟一次性邀请会自然到期。已配对的设备继续通过 HTTPS 使用各自的设备凭据，如需撤销请在「服务器与设备」操作。
+
 ## 手动启动
 
 使用单独、可信的空目录做联调。默认使用只读沙箱，审批策略为 `never`，关闭外部 MCP、插件、应用、原生记忆功能、原生多代理和网页搜索的启动选项。沿用主机登录，保留 Codex 原生会话。工作目录和只读策略不能保证文件读取或个人配置完全隔离。请勿用含敏感资料的项目试运行。

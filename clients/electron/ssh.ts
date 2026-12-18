@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
@@ -53,11 +53,70 @@ function listening(port: number) {
   });
 }
 
+const executable =
+  process.platform === 'win32'
+    ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe')
+    : '/usr/bin/ssh';
+const options = [
+  '-T',
+  '-o',
+  'BatchMode=yes',
+  '-o',
+  'StrictHostKeyChecking=yes',
+  '-o',
+  'ForwardAgent=no',
+  '-o',
+  'PermitLocalCommand=no',
+  '-o',
+  'ControlPath=none',
+  '-o',
+  'ConnectTimeout=12',
+];
+
+function failure(message: string) {
+  if (/host key verification|host key is known|identification has changed/i.test(message))
+    return 'ssh_host_key';
+  if (/permission denied|authentication failed/i.test(message)) return 'ssh_auth';
+  if (/open failed|connect failed/i.test(message)) return 'ssh_service';
+}
+
+// Fixed command. No renderer-supplied paths or remote shell fragments.
+// The response belongs only to the main process and must never be logged.
+const issue =
+  'exec curl -q -sS --noproxy "*" --max-time 7 --unix-socket "${BOTMELD_STATE_DIR:-$HOME/.local/state/botmeld}/pair.sock" -X POST -H "X-BotMeld-Pair: 1" http://localhost/invite';
+
+export function issueOverSsh(host: string, signal: AbortSignal) {
+  if (!validTarget(host)) throw new Error('ssh_invalid_target');
+  const args = [...options, '-n', '-o', 'ClearAllForwardings=yes', '--', host, issue];
+  return new Promise<{ origin: string; invitation: string }>((resolve, reject) => {
+    execFile(
+      executable,
+      args,
+      { windowsHide: true, timeout: 22000, maxBuffer: 8192, encoding: 'utf8', signal },
+      (error, stdout, stderr) => {
+        if (error) {
+          const reason =
+            error.code === 'ENOENT'
+              ? 'ssh_missing'
+              : (failure(stderr) ?? (error.code === 255 ? 'ssh_unavailable' : 'ssh_pair_unavailable'));
+          return reject(new Error(reason));
+        }
+        let data;
+        try {
+          data = JSON.parse(stdout);
+        } catch {
+          return reject(new Error('ssh_pair_invalid'));
+        }
+        if (data?.error === 'too_many_invitations') return reject(new Error('too_many_invitations'));
+        if (typeof data?.origin !== 'string' || typeof data.invitation !== 'string')
+          return reject(new Error('ssh_pair_invalid'));
+        resolve({ origin: data.origin, invitation: data.invitation });
+      },
+    );
+  });
+}
+
 function launch(args: string[]) {
-  const executable =
-    process.platform === 'win32'
-      ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe')
-      : '/usr/bin/ssh';
   return spawn(executable, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, shell: false });
 }
 
@@ -107,21 +166,9 @@ export class SshTunnel {
     if (this.active !== current) throw new Error('connection_lost');
     const child = this.start([
       '-N',
-      '-T',
-      '-o',
-      'BatchMode=yes',
-      '-o',
-      'StrictHostKeyChecking=yes',
-      '-o',
-      'ForwardAgent=no',
-      '-o',
-      'PermitLocalCommand=no',
-      '-o',
-      'ControlPath=none',
+      ...options,
       '-o',
       'ExitOnForwardFailure=yes',
-      '-o',
-      'ConnectTimeout=12',
       '-o',
       'ServerAliveInterval=15',
       '-o',
@@ -134,10 +181,7 @@ export class SshTunnel {
     current.stop = () => child.kill();
     let reason = 'ssh_unavailable';
     child.stderr.setEncoding('utf8').on('data', (message: string) => {
-      if (/host key verification|host key is known|identification has changed/i.test(message))
-        reason = 'ssh_host_key';
-      else if (/permission denied|authentication failed/i.test(message)) reason = 'ssh_auth';
-      else if (/open failed|connect failed/i.test(message)) reason = 'ssh_service';
+      reason = failure(message) ?? reason;
     });
     child.once('error', (error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') reason = 'ssh_missing';

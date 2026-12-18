@@ -36,6 +36,11 @@ function App({ client }: { client: Client }) {
   );
   useLayoutEffect(() => {
     document.body.className = `pal-${theme} ${dark ? 'dark' : 'light'}`;
+    const colors = getComputedStyle(document.body);
+    window.botmeld?.setCaptionColors?.(
+      colors.getPropertyValue('--side').trim(),
+      colors.getPropertyValue('--ink').trim(),
+    );
     localStorage.setItem('palette', theme);
     localStorage.setItem('dark', String(dark));
   }, [theme, dark]);

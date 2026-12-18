@@ -1,9 +1,9 @@
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline';
-import { administrator } from './devices.ts';
+import { listenForPairing, managementInvite } from './ssh-pairing.ts';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { codeOf, Fault } from './common.ts';
 import { localCodex } from './codex/host.ts';
 import { Runtime, workspaceKey } from './runtime.ts';
@@ -64,9 +64,14 @@ async function main() {
         'You are a managed BotMeld assistant. Ask the user with botmeld_ask when a decision is required. Keep commands in the foreground. Do not launch background tasks.',
     },
   };
-  const store = new Store(stateFile(cwd), workspaceKey(options));
+  const file = stateFile(cwd);
+  const store = new Store(file, workspaceKey(options));
+  let stopPairing: (() => void) | undefined;
   try {
     const runtime = new Runtime(store, options);
+    if (process.env.BOTMELD_SSH_PAIRING_URL) {
+      stopPairing = await listenForPairing(runtime.devices, dirname(file), process.env.BOTMELD_SSH_PAIRING_URL);
+    }
     const server = await listen(runtime, {
       token,
       port: Number(process.env.BOTMELD_PORT ?? (desktop ? 47380 : 0)),
@@ -77,13 +82,9 @@ async function main() {
         const terminal = createInterface({ input: process.stdin, output: process.stdout });
         const issue = () => {
           try {
-            const invite = runtime.devices.command(administrator, { kind: 'invite', manage: true });
-            if ('code' in invite) {
-              // Only on an explicitly interactive terminal. No URLs, long-term
-              // credentials, shell history or generated files in the pairing flow.
-              process.stdout.write('管理设备配对码（3 分钟内一次有效，仅粘贴到自己的客户端）\n');
-              process.stdout.write(['BM1', invite.instanceId, invite.inviteId, invite.code].join('.') + '\n');
-            }
+            const invite = managementInvite(runtime.devices);
+            process.stdout.write('管理设备配对码（3 分钟内一次有效，仅粘贴到自己的客户端）\n');
+            process.stdout.write(invite + '\n');
           } catch (e) {
             console.error('暂时无法签发配对码', codeOf(e));
           }
@@ -100,6 +101,7 @@ async function main() {
     });
     await server.close();
   } finally {
+    stopPairing?.();
     store.close();
   }
 }

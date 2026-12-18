@@ -389,3 +389,75 @@ test('SSH pairing, events, tunnel loss and application restart retain one device
   assert.throws(() => tunnel.url());
   assert.equal(vault.read(), null);
 });
+
+test('one-time SSH bootstrap pins HTTPS, spends one invite and restores with no SSH or renderer secret', async (t) => {
+  const { vault, grant, origin, w } = await setup(t);
+  w.register('alice');
+  const publicUrl = 'https://server.example.com/desk';
+  const requests: string[] = [];
+  const real = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    assert.ok(url.startsWith(publicUrl + '/v1/'));
+    assert.equal(options.redirect, 'error');
+    const path = url.slice(publicUrl.length);
+    requests.push(path);
+    return real(origin + path, options);
+  });
+  let issued = 0;
+  const issue = async (host: string) => {
+    assert.equal(host, 'demo');
+    issued++;
+    return { origin: publicUrl + '/', invitation: grant.invitation };
+  };
+  const link = new Link(vault, () => {}, undefined, issue);
+  const data = { pairViaSsh: 'demo', origin: '', name: 'windows' };
+  const first = link.pair(data);
+  await assert.rejects(link.pair(data), /pairing_busy/);
+  const account = await first;
+  assert.equal(account.origin, publicUrl);
+  assert.equal(issued, 1);
+  assert.ok(!('sshHost' in account) && !('token' in account) && !('invitation' in account));
+  const saved = vault.read()!;
+  assert.ok(!('sshHost' in saved) && !('pairViaSsh' in saved) && !('invitation' in saved));
+  link.disconnect();
+  const restored = new Link(
+    vault,
+    () => {},
+    undefined,
+    async () => {
+      throw Error('SSH must not run on restore');
+    },
+  );
+  assert.equal((await restored.restore())?.deviceId, account.deviceId);
+  await restored.call('workspace');
+  assert.deepEqual(requests, ['/v1/identity', '/v1/pair', '/v1/identity', '/v1/devices', '/v1/workspace']);
+  restored.forget();
+});
+
+test('SSH auto pairing rejects wrong origins, wrong instances and mixed transport before sending an invitation', async (t) => {
+  const { vault, grant } = await setup(t);
+  const origin = 'https://server.example.com/desk';
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    assert.equal(url, origin + '/v1/identity');
+    assert.equal(options.method, 'GET');
+    requests++;
+    return Response.json({ protocol: 1, instanceId: 'other' });
+  });
+  const boot = { origin, invitation: grant.invitation };
+  const link = new Link(
+    vault,
+    () => {},
+    undefined,
+    async () => boot,
+  );
+  const data = { origin, pairViaSsh: 'demo', name: 'Windows' };
+  await assert.rejects(link.pair({ ...data, origin: 'https://wrong.example.com' }), /ssh_origin_mismatch/);
+  await assert.rejects(link.pair(Object.assign({}, data, { sshHost: 'other' }) as never), /invalid_pairing/);
+  assert.equal(requests, 0);
+  await assert.rejects(link.pair(data), /different_server/);
+  boot.origin = 'http://127.0.0.1:47380';
+  await assert.rejects(link.pair({ ...data, origin: '' }), /secure_connection_required/);
+  assert.equal(requests, 1);
+  assert.equal(vault.read(), null);
+});

@@ -3,11 +3,13 @@ import {
   BrowserWindow,
   ipcMain,
   Menu,
+  nativeTheme,
   protocol,
   session,
   shell,
   dialog,
   clipboard,
+  type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from 'electron';
 import { identify, showNotice, testNotice } from './notifications.ts';
@@ -20,6 +22,7 @@ import { desktopUpdates } from './desktop-updates.ts';
 import type { Frame, UpdateCommand } from '../src/platform.ts';
 
 const home = 'botmeld://workspace/';
+const overlay = process.platform === 'win32' || process.platform === 'linux';
 const mime: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css',
@@ -39,7 +42,7 @@ function focus() {
   win.show();
   win.focus();
 }
-function allowed(e: IpcMainInvokeEvent) {
+function allowed(e: IpcMainInvokeEvent | IpcMainEvent) {
   return (
     !!win &&
     !win.isDestroyed() &&
@@ -156,6 +159,15 @@ async function launch() {
     return null;
   });
   bind('testNotification', () => testNotice(win!, focus));
+  // Only the local main frame can change the two colours. Electron owns all window controls.
+  ipcMain.on('bm:caption', (e, color: unknown, symbolColor: unknown) => {
+    if (!overlay || !allowed(e)) return;
+    const hex = /^#[\da-f]{6}$/i;
+    if (typeof color !== 'string' || typeof symbolColor !== 'string' || !hex.test(color) || !hex.test(symbolColor))
+      return;
+    win!.setBackgroundColor(color);
+    win!.setTitleBarOverlay({ color, symbolColor });
+  });
   ipcMain.handle('bm:notify', (e, item: string, title: string, body: string) => {
     if (!allowed(e) || ![item, title, body].every((v) => typeof v === 'string')) return false;
     if (win?.isFocused()) return true;
@@ -165,12 +177,18 @@ async function launch() {
     });
   });
   const open = async () => {
+    const dark = nativeTheme.shouldUseDarkColors;
+    const backgroundColor = dark ? '#101217' : '#f5f6f9';
     const w = (win = new BrowserWindow({
       width: 1436,
       height: 930,
       minWidth: 760,
       minHeight: 530,
-      backgroundColor: '#f5f6f9',
+      backgroundColor,
+      ...(overlay && {
+        titleBarStyle: 'hidden',
+        titleBarOverlay: { height: 32, color: backgroundColor, symbolColor: dark ? '#f1f5fc' : '#111622' },
+      }),
       show: false,
       title: 'BotMeld',
       autoHideMenuBar: true,

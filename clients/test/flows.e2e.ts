@@ -47,7 +47,44 @@ test('about and update controls are independent of server pairing', async (t) =>
   await page.locator('summary').filter({ hasText: '关于与更新' }).click();
   await page.getByText('开发环境已关闭自动更新。').waitFor();
   assert.equal(await page.getByRole('button', { name: '检查更新' }).count(), 0);
+  if (process.platform === 'win32' || process.platform === 'linux')
+    assert.ok((await page.locator('.welcome').boundingBox())!.y > 0);
 });
+
+test(
+  'native window controls follow all six appearances and leave the workbench and dialogs below the caption',
+  { timeout: 25000, skip: process.platform !== 'win32' && process.platform !== 'linux' },
+  async (t) => {
+    const { p, instance, size, button } = await open(t);
+    const height = await p.evaluate(() => {
+      const bar = getComputedStyle(document.getElementById('root')!, '::before');
+      return bar.getPropertyValue('-webkit-app-region') === 'drag' && parseFloat(bar.width) < innerWidth
+        ? parseFloat(bar.height)
+        : 0;
+    });
+    assert.ok(height > 0);
+    assert.equal((await p.locator('.shell').boundingBox())!.y, height);
+    const seen = new Set<string>();
+    for (const theme of ['暖陶', '星砚雅青', '雾蓝']) {
+      await button(theme).click();
+      for (let i = 0; i < 2; i++) {
+        await button('切换明暗').click();
+        const expected = await p.evaluate(() => getComputedStyle(document.body).getPropertyValue('--side').trim());
+        const native = await instance.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0]!.getBackgroundColor(),
+        );
+        assert.equal(native.toLowerCase(), expected.toLowerCase());
+        seen.add(native);
+      }
+    }
+    assert.equal(seen.size, 6);
+    await button('设置').click();
+    await size(800, 530);
+    const dialog = p.locator('dialog[open]');
+    await dialog.waitFor();
+    assert.ok((await dialog.boundingBox())!.y >= height);
+  },
+);
 test(
   'desktop notification settings require a display receipt and allow an explicit retest',
   { timeout: 26000, skip: process.platform !== 'linux' },

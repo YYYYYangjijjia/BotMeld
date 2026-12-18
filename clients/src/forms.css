@@ -163,9 +163,10 @@ kbd {
   color: var(--dim);
 }
 .sheet {
+  top: var(--caption-height);
   width: min(510px, calc(100vw - 44px));
   max-width: 100%;
-  max-height: min(810px, calc(100dvh - 72px));
+  max-height: min(810px, calc(var(--content-height) - 72px));
   padding: 0;
   border-radius: 20px;
   color: var(--ink);
@@ -182,6 +183,7 @@ kbd {
   animation: rise 0.19s var(--ease-standard);
 }
 .sheet::backdrop {
+  top: var(--caption-height);
   background: rgba(20, 29, 52, 0.235);
   backdrop-filter: blur(4px);
   animation: appear 0.17s ease;

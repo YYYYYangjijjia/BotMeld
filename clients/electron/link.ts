@@ -1,5 +1,5 @@
 import WebSocket from 'ws';
-import { SshTunnel } from './ssh.ts';
+import { issueOverSsh, SshTunnel } from './ssh.ts';
 import {
   parseInvite,
   reads,
@@ -85,8 +85,11 @@ export class Link {
   private vault: Vault;
   private tunnel: SshTunnel;
   private verifiedTunnel?: string;
+  private issue: typeof issueOverSsh;
+  private pairing?: AbortController;
   private emit: (frame: Frame) => void;
-  constructor(vault: Vault, emit: (frame: Frame) => void, tunnel = new SshTunnel()) {
+  constructor(vault: Vault, emit: (frame: Frame) => void, tunnel = new SshTunnel(), issue = issueOverSsh) {
+    this.issue = issue;
     this.tunnel = tunnel;
     this.vault = vault;
     this.emit = emit;
@@ -109,7 +112,7 @@ export class Link {
     if (this.verifiedTunnel !== this.tunnel.url()) throw new Error('connection_lost');
     return this.verifiedTunnel;
   }
-  private async verified(c: Credential | Pairing, expected: string) {
+  private async verified(c: Pick<Credential, 'origin' | 'sshHost'>, expected: string) {
     const origin = serverAddress(c.origin);
     if (c.sshHost === undefined) {
       await verify(origin, expected);
@@ -150,14 +153,31 @@ export class Link {
   async pair(input: Pairing) {
     if (this.busy) throw new Error('pairing_busy');
     if (this.credentials || this.vault.read()) throw new Error('already_paired');
-    const origin = serverAddress(input.origin),
-      invite = parseInvite(input.invitation);
     const name = input.name.trim();
     if (!name || name.length > 80) throw new Error('invalid_device');
     this.busy = true;
-    this.epoch++;
+    const epoch = ++this.epoch;
+    this.pairing = new AbortController();
     try {
-      const endpoint = await this.verified(input, invite.instanceId);
+      let origin: string;
+      let invitation: string;
+      if (input.pairViaSsh !== undefined) {
+        if (input.sshHost !== undefined || input.invitation !== undefined) throw new Error('invalid_pairing');
+        const expected = input.origin ? serverAddress(input.origin) : '';
+        if (expected && !expected.startsWith('https://')) throw new Error('secure_connection_required');
+        const issued = await this.issue(input.pairViaSsh, this.pairing.signal);
+        origin = serverAddress(issued.origin);
+        if (!origin.startsWith('https://')) throw new Error('secure_connection_required');
+        if (expected && expected !== origin) throw new Error('ssh_origin_mismatch');
+        invitation = issued.invitation;
+      } else {
+        origin = serverAddress(input.origin);
+        invitation = input.invitation;
+      }
+      if (epoch !== this.epoch) throw new Error('not_paired');
+      const invite = parseInvite(invitation);
+      const endpoint = await this.verified({ origin, sshHost: input.sshHost }, invite.instanceId);
+      if (epoch !== this.epoch) throw new Error('not_paired');
       const r = await json(endpoint, 'pair', { ...invite, name, platform: 'windows' });
       if (
         r.instanceId !== invite.instanceId ||
@@ -175,15 +195,18 @@ export class Link {
         deviceId: r.device.id,
         manage: !!r.device.manage,
       };
+      if (epoch !== this.epoch) throw new Error('not_paired');
       this.vault.write(cred);
       return this.opened(cred);
     } finally {
       if (!this.credentials) this.tunnel.close();
+      this.pairing = undefined;
       this.busy = false;
     }
   }
   disconnect() {
     this.epoch++;
+    this.pairing?.abort();
     this.unwatch();
     this.tunnel.close();
     this.verifiedTunnel = undefined;
