@@ -35,6 +35,7 @@ export type Sheet =
   | { kind: 'newBot'; project?: Project }
   | { kind: 'newWorker'; bot: Member }
   | { kind: 'profile'; member: Member }
+  | { kind: 'harness'; memberId?: string; projectId?: string }
   | { kind: 'issue'; issue: Issue }
   | { kind: 'task'; taskId: string; botId: string }
   | { kind: 'report'; taskId: string; botId: string; version: number }

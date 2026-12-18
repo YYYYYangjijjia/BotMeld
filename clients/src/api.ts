@@ -45,6 +45,7 @@ export type Member = {
   recent?: { text: string; at: number; seq: number; direction: 'in' | 'out' };
 };
 export type Home = Snapshot & {
+  nativeHarness?: boolean;
   sourceLinks?: ReturnType<typeof workspace>['sourceLinks'];
   members: Member[];
   quickArchiveDays: number;
@@ -65,7 +66,11 @@ export type Tool = Timeline['tools'][number];
 export type Issue = ReturnType<Runtime['decisions']['list']>['items'][number];
 export type Attention = ReturnType<Runtime['inbox']['page']>['items'][number];
 export type Engine = Awaited<ReturnType<Runtime['inspect']>>;
+export type HarnessView = ReturnType<NonNullable<Runtime['harness']>['read']>;
 export type Results = {
+  harness: HarnessView;
+  saveHarness: HarnessView;
+  skills: Awaited<ReturnType<Runtime['skills']>>;
   workspace: Home;
   timeline: Timeline;
   engine: Engine;

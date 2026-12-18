@@ -3,9 +3,11 @@ import { codeOf, digest, Fault, safeId, record } from './common.ts';
 import { parseCommand, type Command } from './commands.ts';
 import type { EngineEvent } from './codex/events.ts';
 import { messageAnswer } from './codex/requests.ts';
-import type { Launch } from './codex/host.ts';
+import { localCodex, type Launch } from './codex/host.ts';
+import { Harness, type NativeLimits } from './harness.ts';
 import {
   CodexSession,
+  discoverSkills,
   inspectCodex,
   type SessionOptions,
   type StopResult,
@@ -27,6 +29,7 @@ import { workTools, botRules, workerRules } from './work/tools.ts';
 
 type Options = {
   launch: Launch;
+  harness?: NativeLimits;
   autoRegister?: boolean;
   approvalTtlMs?: number;
   session?: Pick<SessionOptions, 'instructions' | 'model' | 'approvalPolicy'>;
@@ -52,6 +55,7 @@ const refused = (reason: string) =>
 type Slot = {
   state: State;
   host?: CodexSession;
+  launchKey?: string;
   opening: boolean;
   generation: number;
   turns: Map<string, string>;
@@ -66,6 +70,7 @@ type Slot = {
 
 export function workspaceKey(options: Options) {
   const { cwd, bin, args, env } = options.launch;
+  if (options.harness) return digest(['botmeld-2', cwd, bin, env?.CODEX_HOME ?? env?.HOME]);
   return digest(['codex-stdio-1', cwd, bin, args, env?.CODEX_HOME ?? env?.HOME, options.session]);
 }
 
@@ -74,6 +79,7 @@ export class Runtime {
   readonly messages: Messages;
   readonly uploads: Uploads;
   readonly work: WorkService;
+  readonly harness?: Harness;
   readonly independent: Independent;
   readonly notes: Notes;
   readonly quick: QuickChats;
@@ -93,6 +99,7 @@ export class Runtime {
   private scheduled = false;
   private closing = false;
   private inspection?: ReturnType<typeof inspectCodex>;
+  private discovery?: ReturnType<typeof discoverSkills>;
 
   constructor(store: Store, options: Options) {
     this.store = store;
@@ -125,6 +132,8 @@ export class Runtime {
       this.clock,
     );
     this.decisions = this.work.decisions;
+    if (options.harness)
+      this.harness = new Harness(this.work, options.harness, (scope) => this.work.files.writable(scope));
     this.deviceActions = new DeviceActions(this.devices, this.work);
     this.inbox = new Inbox(store, this.decisions);
     this.notes = new Notes(this.work.ledger);
@@ -231,7 +240,8 @@ export class Runtime {
     if (this.closing) throw new Fault('shutting_down', 503);
     if (this.inspection) return this.inspection;
     const occupied = [...this.slots.values()].filter((s) => s.host || s.opening).length;
-    if (this.options.pressure?.() || occupied >= this.capacity) throw new Fault('server_busy', 503);
+    if (this.options.pressure?.() || occupied + Number(!!this.discovery) >= this.capacity)
+      throw new Fault('server_busy', 503);
     this.inspection = inspectCodex(this.options.launch)
       .then((result) => {
         this.work.models = result.models;
@@ -242,6 +252,25 @@ export class Runtime {
         this.schedule();
       });
     return this.inspection;
+  }
+
+  async skills(input: Record<string, unknown>) {
+    if (!this.harness) throw new Fault('harness_unavailable', 409);
+    const occupied = [...this.slots.values()].filter((s) => s.host || s.opening).length;
+    if (
+      this.closing ||
+      this.discovery ||
+      this.options.pressure?.() ||
+      occupied + Number(!!this.inspection) >= this.capacity
+    )
+      throw new Fault('server_busy', 503);
+    const { scope } = this.harness.resolve(input);
+    const cwd = scope ? this.work.files.workspace(scope) : this.options.launch.cwd;
+    this.discovery = discoverSkills({ ...this.options.launch, cwd }).finally(() => {
+      this.discovery = undefined;
+      this.schedule();
+    });
+    return this.discovery;
   }
 
   watch(id: string) {
@@ -728,6 +757,7 @@ export class Runtime {
 
   private detach(s: Slot) {
     s.host = undefined;
+    s.launchKey = undefined;
     s.state.background = undefined;
     s.generation++;
     s.turns.clear();
@@ -876,6 +906,24 @@ export class Runtime {
     this.store.record(state, { type: 'session.starting', turnId: work.id, taskId: work.taskId });
     try {
       const member = this.work.ledger.actor(state.id);
+      const base = this.options.launch;
+      const cwd = member ? this.work.files.workspace(member.scope) : base.cwd;
+      const policy = member && this.harness?.effective(member);
+      const projectInstructions = member && this.work.files.projectInstructions(member.scope);
+      const launch = policy && base.bin === 'codex' ? localCodex(cwd, false, policy) : { ...base, cwd };
+      const launchKey = digest([
+        cwd,
+        launch.args,
+        policy,
+        projectInstructions,
+        member?.name,
+        member?.title,
+        member?.instructions,
+      ]);
+      if (s.host && s.launchKey !== launchKey) {
+        if (!(await this.checkBackground(s)) || !(await this.closeHost(s, 'settings_changed')))
+          throw new Fault('native_settings_pending', 409);
+      }
       if (!s.host) {
         const generation = ++s.generation;
         const defaults =
@@ -890,16 +938,24 @@ export class Runtime {
               return s.host.intent(text, signal);
             }),
           );
-        const launch = member
-          ? { ...this.options.launch, cwd: this.work.files.workspace(member.scope) }
-          : this.options.launch;
         s.host = await CodexSession.open(
           launch,
           {
             ...this.options.session,
+            ...(policy
+              ? {
+                  sandbox: policy.write ? 'workspace-write' : 'read-only',
+                  approvalPolicy: policy.write ? this.options.session?.approvalPolicy : 'never',
+                }
+              : {}),
             tools: [...managedTools, ...(this.options.toolsFor?.(state.id) ?? [])],
             instructions: [
               defaults,
+              policy &&
+                (policy.write
+                  ? 'Work only inside this workspace. Confirm destructive or external actions with the user unless already authorized. Respect project rules. Never expose credentials.'
+                  : 'Read-only session. Do not modify files, use side-effecting services or seek elevation.'),
+              projectInstructions,
               member &&
                 'Your BotMeld profile, set by the user: ' +
                   JSON.stringify({
@@ -919,12 +975,19 @@ export class Runtime {
           (e) => this.receive(s, generation, e),
         );
         const resumed = !!state.binding;
+        s.launchKey = launchKey;
         state.binding = { nativeId: s.host.threadId, accountKey: s.host.accountKey, model: s.host.model };
         this.store.record(state, { type: 'host.ready', model: s.host.model, resumed, turnId: work.id });
       }
       await s.host.send(
         () => {
           if (state.queue[0] !== work || this.closing) throw new Fault('input_superseded', 409);
+          if (
+            member &&
+            (this.work.files.workspace(member.scope) !== cwd ||
+              digest(this.harness?.effective(member) ?? null) !== digest(policy ?? null))
+          )
+            throw new Fault('native_settings_pending', 409);
           const images: string[] = [];
           const text = work.managed ? this.work.prompt(work.id) : this.messages.render(state, work, images);
           if (text === undefined) throw new Fault('stale_report', 409);
@@ -1167,7 +1230,7 @@ export class Runtime {
         (a, b) => Number(a.state.role === 'worker') - Number(b.state.role === 'worker'),
       );
       const occupied = all.filter((s) => s.host || s.opening);
-      let count = occupied.length + Number(!!this.inspection);
+      let count = occupied.length + Number(!!this.inspection) + Number(!!this.discovery);
       let workers = occupied.filter((s) => s.state.role === 'worker').length;
       for (const s of all) {
         if (s.jobs) continue;
@@ -1278,7 +1341,11 @@ export class Runtime {
 
   async shutdown() {
     this.closing = true;
-    await Promise.allSettled([this.inspection, ...[...this.pending.values()].map((p) => p.result)]);
+    await Promise.allSettled([
+      this.inspection,
+      this.discovery,
+      ...[...this.pending.values()].map((p) => p.result),
+    ]);
     await Promise.all(
       [...this.slots.values()].map((s) =>
         this.run(s, async () => {

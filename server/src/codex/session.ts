@@ -12,6 +12,7 @@ export type SessionOptions = {
   ephemeral?: boolean;
   instructions?: string;
   approvalPolicy?: 'never' | 'on-request' | 'untrusted';
+  sandbox?: 'read-only' | 'workspace-write';
   accountKey?: string;
   tools?: LocalTool[];
 };
@@ -62,6 +63,39 @@ async function initialize(wire: Wire) {
     capabilities: { experimentalApi: true },
   });
   wire.notify('initialized');
+}
+
+export async function discoverSkills(launch: Launch) {
+  const host = new Host(launch);
+  const wire: Wire = new Wire(
+    host.child,
+    (_method, _params, id) => {
+      if (id !== undefined) wire.decline(id);
+    },
+    () => {},
+  );
+  try {
+    await initialize(wire);
+    const { data } = object(await wire.request('skills/list', { cwds: [launch.cwd], forceReload: true }));
+    if (!Array.isArray(data)) throw new Fault('invalid_engine_payload');
+    const page = data.find((x) => record(x) && x.cwd === launch.cwd);
+    if (!record(page) || !Array.isArray(page.skills)) throw new Fault('invalid_engine_payload');
+    return {
+      skills: page.skills.slice(0, 256).map((s: unknown) => {
+        const skill = object(s);
+        return {
+          name: string(skill.name).slice(0, 160),
+          scope: string(skill.scope).slice(0, 32),
+          enabled: skill.enabled === true,
+        };
+      }),
+      more: Math.max(0, page.skills.length - 256),
+      warnings: Array.isArray(page.errors) ? page.errors.length : 0,
+    };
+  } finally {
+    wire.end();
+    await host.close();
+  }
 }
 
 async function accountKey(wire: Wire) {
@@ -126,6 +160,7 @@ export class CodexSession {
   private connected = false;
   private current = '';
   private selectedModel = '';
+  private boundary?: Dict;
   private owner = '';
   private readonly finished = new Set<string>();
   private checkTerminals = false;
@@ -162,8 +197,9 @@ export class CodexSession {
       const base = {
         cwd: launch.cwd,
         model: options.model,
-        sandbox: 'read-only',
+        sandbox: options.sandbox ?? 'read-only',
         approvalPolicy: options.approvalPolicy ?? 'never',
+        ...(options.sandbox ? { approvalsReviewer: 'user', runtimeWorkspaceRoots: [launch.cwd] } : {}),
         developerInstructions: options.instructions,
       };
       const dynamicTools = [
@@ -187,6 +223,41 @@ export class CodexSession {
             }),
       );
       const thread = object(reply.thread);
+      if (options.sandbox) {
+        const write = options.sandbox === 'workspace-write';
+        const policy = object(reply.sandbox);
+        const roots = reply.runtimeWorkspaceRoots;
+        if (
+          reply.cwd !== launch.cwd ||
+          reply.approvalPolicy !== base.approvalPolicy ||
+          reply.approvalsReviewer !== 'user' ||
+          !Array.isArray(roots) ||
+          roots.length !== 1 ||
+          roots[0] !== launch.cwd ||
+          policy.type !== (write ? 'workspaceWrite' : 'readOnly') ||
+          policy.networkAccess !== false ||
+          (write &&
+            (policy.excludeTmpdirEnvVar !== true ||
+              policy.excludeSlashTmp !== true ||
+              !Array.isArray(policy.writableRoots) ||
+              policy.writableRoots.some((x) => x !== launch.cwd)))
+        )
+          throw new Fault('native_policy_mismatch', 409);
+        session.boundary = {
+          cwd: launch.cwd,
+          approvalPolicy: base.approvalPolicy,
+          approvalsReviewer: 'user',
+          sandboxPolicy: write
+            ? {
+                type: 'workspaceWrite',
+                writableRoots: [],
+                networkAccess: false,
+                excludeTmpdirEnvVar: true,
+                excludeSlashTmp: true,
+              }
+            : { type: 'readOnly', networkAccess: false },
+        };
+      }
       session.current = string(thread.id);
       if (options.nativeId && session.current !== options.nativeId) throw new Fault('wrong_thread');
       if (record(thread.status) && thread.status.type === 'active') throw new Fault('thread_busy', 409);
@@ -351,6 +422,7 @@ export class CodexSession {
       // withdrawal during cold start must win before bytes reach the engine.
       const { text, clientUserMessageId, images } = typeof input === 'string' ? { text: input } : input();
       const params: Dict = {
+        ...this.boundary,
         threadId: this.current,
         input: [{ type: 'text', text }, ...(images ?? []).map((path) => ({ type: 'localImage', path }))],
         clientUserMessageId,

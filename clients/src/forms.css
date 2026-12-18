@@ -543,3 +543,22 @@ kbd {
 .report-box .item {
   background: var(--card);
 }
+.native-setting {
+  cursor: pointer;
+  padding: 4px 0;
+}
+.native-setting span,
+.native-skills span {
+  overflow-wrap: anywhere;
+}
+.native-setting small {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+}
+.native-skills {
+  margin: 6px 10px;
+}
+.native-skills .setting {
+  min-height: 26px;
+}

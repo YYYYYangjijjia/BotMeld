@@ -272,6 +272,9 @@ for await (const line of input) {
     case 'thread/unsubscribe':
       result(id);
       break;
+    case 'skills/list':
+      result(id, {data:[{cwd:process.cwd(),skills:[{name:'example',enabled:true,scope:'user',path:'PRIVATE',description:'PRIVATE'}],errors:[]}]});
+      break;
     case 'thread/start':
       if (p.ephemeral && p.dynamicTools?.length === 0 && p.baseInstructions?.includes('Classify')) {
         result(id, { thread: { id: 'intent' }, model: 'small' });
@@ -289,7 +292,13 @@ for await (const line of input) {
         break;
       }
       if (p.threadId && p.threadId !== 'wrong') threadId = p.threadId;
-      result(id, { thread: { id: threadId, status: { type: 'idle' } }, model: p.model || 'small' });
+      result(id, {
+        thread: { id: threadId, status: { type: 'idle' } }, model: p.model || 'small',
+        cwd:process.cwd(),runtimeWorkspaceRoots:[process.cwd()],approvalsReviewer:'user',
+        approvalPolicy:p.approvalPolicy,sandbox: process.env.WRONG_BOUNDARY ? {type:'dangerFullAccess'} :
+          p.sandbox==='workspace-write' ? {type:'workspaceWrite',networkAccess:false,writableRoots:[],excludeTmpdirEnvVar:true,excludeSlashTmp:true} :
+          {type:'readOnly',networkAccess:false},
+      });
       break;
     }
     case 'turn/start': {
@@ -336,6 +345,10 @@ for await (const line of input) {
       note('turn/started', { turn });
       observed(p);
       if (text !== 'early') result(id, { turn });
+      if(text==='probe-policy'){
+        answer(JSON.stringify([p.sandboxPolicy,p.approvalPolicy,p.cwd===process.cwd()]));
+        break;
+      }
       if (text.startsWith('check-upload\n[用户上传的只读资料。')) {
         const files = JSON.parse(text.split('\n').at(-1));
         const images = p.input.filter((x) => x.type === 'localImage');

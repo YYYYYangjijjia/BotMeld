@@ -8,6 +8,8 @@ import { workspace, timeline, search } from './workspace.ts';
 
 const maxBody = 512 * 1024;
 const queries = new Map<string, string[]>([
+  ['/v1/harness', ['memberId', 'projectId']],
+  ['/v1/skills', ['memberId', 'projectId']],
   ['/v1/memory', ['botId', 'projectId']],
   ['/v1/project-files', ['projectId', 'path']],
   ['/v1/events', ['after', 'limit', 'watch']],
@@ -101,7 +103,16 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
     if (pathname === '/v1/pair' && request.method === 'POST')
       return json(response, 200, app.devices.pair(await body(request)));
     const peer = authenticate(request);
+    if ((pathname === '/v1/harness' || pathname === '/v1/skills') && !peer.manage)
+      throw new Fault('device_admin_required', 403);
     if (request.method === 'GET') {
+      if (pathname === '/v1/harness' && app.harness)
+        return json(response, 200, app.harness.read(Object.fromEntries(searchParams)));
+      if (pathname === '/v1/skills') {
+        const result = await app.skills(Object.fromEntries(searchParams));
+        authenticate(request);
+        return json(response, 200, result);
+      }
       if (pathname === '/v1/memory')
         return json(response, 200, app.notes.list(Object.fromEntries(searchParams)));
       if (pathname === '/v1/devices')
@@ -212,6 +223,7 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
         return json(response, 200, result);
       }
       const result = await app.store.fromDevice(peer.id, () => {
+        if (pathname === '/v1/harness' && app.harness) return app.harness.save(data);
         if (pathname === '/v1/handoff') return app.independent.handoff(data, peer.id);
         if (pathname === '/v1/memory') return app.notes.save(data);
         if (pathname === '/v1/devices') return app.devices.command(peer, data);

@@ -1,4 +1,8 @@
 const errors: Record<string, string> = {
+  stale_settings: '其他设备已修改设置。请重新打开后再试。',
+  native_settings_pending: '还有任务正在使用这组设置，请在运行结束后重试。',
+  native_capability_denied: '当前范围没有这项权限，请检查上级设置。',
+  native_policy_mismatch: '引擎返回的工作目录或权限不符，已停止本次执行。',
   notice_failed: '没有收到系统显示通知的确认。请检查系统通知权限，可在设置中重试。',
   notice_unsupported: '当前系统不支持桌面通知。',
   shortcut_conflict: '开始菜单有同名快捷方式，请先核对来源。',

@@ -25,6 +25,7 @@ import {
   Time,
 } from './shared.tsx';
 import { Handoff, HistoryList, QuickMenu, RenameQuick } from './QuickChats.tsx';
+import { HarnessPanel } from './Harness.tsx';
 import { ProfileEditor, ProjectEditor, StartChat } from './Profiles.tsx';
 import { IssueRow, Question } from './Questions.tsx';
 import { Delegate, ReportView, TaskView } from './Work.tsx';
@@ -40,6 +41,7 @@ const titles: Record<Sheet['kind'], string> = {
   inbox: '收件箱',
   search: '搜索',
   engine: '引擎与模型',
+  harness: '工作能力与 Skills',
   create: '新建独立对话',
   newProject: '新建项目',
   remind: '定时提醒',
@@ -424,6 +426,8 @@ function View({ page }: { page: Sheet }) {
       return <Reminders />;
     case 'engine':
       return <Models />;
+    case 'harness':
+      return <HarnessPanel memberId={page.memberId} projectId={page.projectId}/>;
     case 'subscribe':
       return <Subscription />;
     case 'create':

@@ -23,6 +23,7 @@ import { pets, workerTools } from './portraits.ts';
 type Pet = Member['pet'];
 const shape = (p: Pet): Pet => ({ kind: p.kind, color: p.color });
 import { ModelPicker } from './Preferences.tsx';
+import { HarnessLink } from './Harness.tsx';
 import type { Choice, Spec } from './presets.ts';
 const person = (name: string, title: string, n: number, instructions = ''): Spec => ({
   name,
@@ -486,6 +487,7 @@ export function ProjectEditor({ project }: { project?: Project }) {
         </>
       )}
       {projectStyle(icon, symbol, color, tint)}
+      {project && <HarnessLink projectId={project.id}/>}
       <Footer
         label={project ? '保存' : '创建项目'}
         busy={busy}
@@ -710,6 +712,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
           )}
         </div>
       )}
+      {m && !m.direct && <HarnessLink memberId={m.id}/>}
       <Footer
         label={m ? '保存' : worker ? '创建 Worker' : '创建助手'}
         busy={busy}
