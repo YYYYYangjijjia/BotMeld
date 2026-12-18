@@ -1,0 +1,36 @@
+# 实时听写服务
+
+听写默认关闭。服务端使用火山引擎的[新版实时语音识别接口](https://docs.volcengine.com/docs/doubao-voice/real-time-speech-recognition?lang=zh)。启用前请核对自己的服务授权、收费和数据处理约定。配置成功仅表示凭据已保存。首次真正开始听写才联系服务商，可能产生费用。
+
+## 凭据和范围
+
+- 只有已配对的管理设备能保存设置。服务器管理员也可在受保护的运行环境提供 `BOTMELD_DOUBAO_API_KEY`。环境值优先，客户端不能替换或清除它。移除环境配置前请检查此前保存在本机的凭据。
+- 管理设备输入的密钥及服务器听写偏好写在私有状态目录下的 `speech.json`。文件为 0600，目录为 0700，保存时在同一目录原子替换。请将该目录排除在代码仓库、项目接入目录、公开文件服务和非受控备份之外。文件权限不能隔离同一系统账户下的进程。
+- 接口仅返回是否配置和凭据来源。音频、识别片段、密钥、热词不进入 BotMeld 事件日志。项目词与文件名开关由服务端按项目 ID 单独保存在 SQLite，只有设备显式查询该项目时才返回。服务商的数据留存政策需要另行核对。
+- 使用前应向用户说明本轮音频与启用的热词会交给火山引擎。听写服务不读取聊天、历史消息、项目文件或长期记忆。接口不会自动发送消息。
+
+## 协议
+
+工作区返回 `speech: true` 表示此版服务器支持听写。服务状态和参数走 `POST /v1/speech`。状态字段为 `configured`、`enabled`、`source`（none、env、file）、`revision`、`manage`、`hotwords`、`delay`、`useHotwords`。带项目 ID 的查询另有 `projectWords` 和 `includeFilenames`。变更时带上最新修订号，多端冲突后先刷新。
+
+| kind | 参数 |
+| --- | --- |
+| status | 可选 projectId |
+| settings | revision、enabled、hotwords，可选 delay（medium 或 high）、useHotwords、projectId。设置密钥用 apiKey，清除用 clearKey 且关闭 enabled |
+| project | revision、projectId、projectWords、includeFilenames |
+
+音频单独使用 `/v1/speech` WebSocket。连接须在 Authorization 头携带配对设备的 Bearer 凭据。查询串、浏览器来源以及本地启动令牌均不可用。公网部署通过已认证的 TLS 反向代理转发 HTTP 和 WebSocket，并为音频会话留出足够的空闲超时时间。
+
+1. 客户端发送 JSON 控制帧 `{"kind":"start"}`，可附 `projectHotwords`、`hotwords` 或 `useHotwords:false`。当全局开关启用时，以项目词、全局词、本轮额外词的优先级去重。每词最多 32 个字符，取前 32 个词，忽略大小写、全半角和多余空白。添加项目名、成员名和经用户允许的文件主名由客户端控制，不能传路径。遵循[热词与上下文指南](https://docs.volcengine.com/docs/doubao-voice/hotwords-and-context?lang=zh)，只用 keywords，不发送对话上下文。
+2. 收到 `{"kind":"ready"}` 后按实时节奏上传 16 kHz、单声道、16 位小端有符号 PCM 二进制帧。推荐每帧 100 毫秒即 3200 字节。尾帧可短，单帧非空、偶数字节且不超过 6400 字节。服务端等上游 session.created 后才允许上传。
+3. 上游使用 seed-asr-realtime-2.0，自动分句阈值 800 毫秒。按 item_id 更新临时句子并去重定稿。发给客户端的 `{"kind":"partial","text":"…"}` 是本轮完整暂存文字，每次整体替换。原生定稿直接使用，无二次模型改写。
+4. 完成时发 `{"kind":"finish"}`，Server 发送 session.close，收齐尾句并等 session.closed 后返回 `{"kind":"final","text":"…"}`。取消发 `{"kind":"cancel"}`。服务中断、撤权、轮换密钥、关闭服务会停止上游会话。一般热词或精度调整从下次开始生效。
+5. 错误帧只带 kind 为 error 和稳定的 error 代码。speech_auth 表示凭据或授权异常，speech_busy 和 speech_rate_limited 表示并发或发送频率限制，speech_incomplete 和 speech_timeout 表示本次没有完整定稿。保留已显示的草稿供用户校对，不得把未确认的片段当作最终结果自动发送。
+
+每设备一路，全服务最多三路，每设备每分钟最多十次连接。开场控制帧限时五秒，上游建连限时十秒。连续十五秒无音频或结束后十五秒没有定稿时终止。每轮最多五分钟，另限制帧率、音频速率及积压量。音频不经过聊天重放和离线队列。
+
+## 选择与验证
+
+参考 [T3 Code](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/server/src/speech/SpeechService.ts#L894-L928) 的词表合并与独立处理阶段。其本机模型加载器不适用本服务。参考 [Agentix](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/app/Swarm/Web/composer.js#L2854) 的完成与取消，以及 [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/src/lib/use-composer-dictation.ts) 的草稿会话隔离。三个固定版本均未确认有可直接复用的此版豆包适配器。
+
+在 server 目录运行 `node --test test/speech.test.ts`。测试以真实设备协议和回环 WebSocket 模拟上游，覆盖权限、撤权、私有文件、词表、流式更新、尾句、异常与并发。测试不调用付费服务，不能证明真实账号可用、收音质量、延迟或口语整理效果。

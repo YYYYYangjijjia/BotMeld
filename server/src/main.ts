@@ -49,6 +49,8 @@ async function main() {
     throw new Fault('absolute_workdir_required');
   const token = process.env.BOTMELD_TOKEN ?? (desktop ? randomBytes(32).toString('base64url') : '');
   delete process.env.BOTMELD_TOKEN;
+  const speechKey = process.env.BOTMELD_DOUBAO_API_KEY;
+  delete process.env.BOTMELD_DOUBAO_API_KEY;
   const cwd = realpathSync(dir);
   const approval = process.env.BOTMELD_APPROVAL_POLICY ?? 'never';
   if (approval !== 'never' && approval !== 'untrusted' && approval !== 'on-request')
@@ -76,6 +78,7 @@ async function main() {
     }
     const server = await listen(runtime, {
       token,
+      speech: { directory: dirname(file), apiKey: speechKey },
       port: Number(process.env.BOTMELD_PORT ?? (desktop ? 47380 : 0)),
     });
     console.log('BotMeld Server listening on loopback, port', server.port);
