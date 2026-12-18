@@ -4,12 +4,14 @@ BotMeld 是一个个人自托管的多 Agent 协作工作台。把任务交给�
 
 | 组件 | 当前状态 |
 | --- | --- |
-| [Linux Server](server/README.md) | 受管助手支持 Codex、Claude Code 和 Antigravity 文字对话，工作工具使用 Codex。原生直连支持 Codex、Claude Code 和只读的 Antigravity。支持连续私聊、后台派工、共享板、文件回报、设备配对和沿委派关系处理提问与审批 |
+| [Linux Server](server/README.md) | Codex、Claude Code 和 Antigravity 均可驱动受管 Bot 和 Worker。原生直连支持 Codex、Claude Code 和只读的 Antigravity。支持连续私聊、后台派工、共享板、文件回报、设备配对和沿委派关系处理提问与审批 |
 | [Windows x64 客户端](clients/README.md) | Electron 预览版，使用 React 和 TypeScript。支持安装版和便携版。[已接入功能](clients/README.md#已接入的功能) |
 | [交互原型](prototype/README.md) | 在浏览器里打开 [BotMeld.html](prototype/BotMeld.html) 可体验模拟场景。监控站点、主机和显卡数据均为虚构 |
 | 其他平台 | 共享界面已有消息、项目、我的和窄屏导航。Android、iOS 原生外壳待接入。[WinUI 工程](clients/windows/BotMeld.csproj) 仅用于早期验证 |
 
 **[下载 Windows x64 客户端](https://github.com/YYYYYangjijjia/BotMeld/releases/latest)**　建议安装 Setup 版，在「设置 → 关于与更新」检查或自动下载新版。安装前会请求确认。便携版通过 ZIP 手动升级。
+
+**[桌面预览 0.3.5](docs/desktop-v0.3.5.md)**　支持跨引擎交接、历史回查、刷新上下文、核心记忆、周期派工、跨项目协作与目录授权。
 
 **[桌面预览 0.3.4](docs/desktop-v0.3.4.md)**　三个引擎都能执行受管任务。支持成员派工偏好、对话调整监控、手动切换连接、网页多标签和[服务器文件浏览](docs/file-previews.md)。请先[升级 Server](server/README.md#升级已有服务)。
 
@@ -177,7 +179,7 @@ flowchart TB
 
 **进程管理采用 [A+C](docs/engine-process-study.md#首版运行规则)。** 每个活跃对话按需使用独立引擎进程。空闲回收后保留成员、历史和原生会话绑定，再次工作时优先恢复。Worker 归档另按任务决定。停止时分别核对模型、工具和写入结果，状态未知时暂停自动重试和冲突写入。
 
-**跨引擎交接采用[方案 C](docs/project-integration.md#同一个-bot-换引擎再切回来)。** 切换时保留 Bot 身份和连续对话。Server 根据有效决定、任务和成果引用生成交接，复杂任务可由 Agent 补充进度文档。切回原引擎时优先恢复旧线程，只补期间的相关变化。日常切换无需额外模型生成摘要。
+**跨引擎交接采用[方案 C2](docs/project-integration.md#同一个-bot-换引擎再切回来)。** 切换时保留 Bot 身份和连续对话。Server 按有效决定、任务、成果引用和最近问答生成交接。即使没有任务，受管 Bot 也能[按需查回较早讨论](docs/work-continuity.md#自主回查)。切回原引擎时优先恢复旧线程，只补期间的相关变化。日常切换无需额外模型生成摘要。
 
 同一引擎可以服务多个独立对话。多引擎阶段可按个人偏好让 Claude Code 协调、Codex 承担重执行、Antigravity / Gemini 独立审阅。服务端重启后先核对原任务，结果未知时避免盲目重跑。
 

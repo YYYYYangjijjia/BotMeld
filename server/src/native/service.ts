@@ -135,10 +135,10 @@ export class NativeSessions {
   }
   private bound(thread: NativeThread) {
     return (
-      thread.engine === 'codex' &&
-      !!this.app.store.db
-        .prepare("SELECT 1 FROM sessions WHERE json_extract(state,'$.binding.nativeId')=?")
-        .get(thread.id)
+      !!this.app.store.db.prepare('SELECT 1 FROM managed_threads WHERE engine=? AND native=?')
+        .get(thread.engine,thread.id) ||
+      !!this.app.store.db.prepare(`SELECT 1 FROM sessions WHERE json_extract(state,?)=?`)
+        .get(thread.engine === 'codex' ? '$.binding.nativeId' : '$.chatBindings.'+thread.engine+'.nativeId', thread.id)
     );
   }
   private async scan(cwd: string) {

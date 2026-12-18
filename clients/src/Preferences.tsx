@@ -511,7 +511,7 @@ export function Models({usageOnly = false}: {usageOnly?: boolean}) {
                 }}
               />
               <small>
-                {blocked ? tr('请在当前任务和待处理请求结束后更改模型。') : provider !== m.provider ? tr('下轮切换引擎。切回来时恢复各自的会话，跨引擎请引用需要的原文。') : tr('下轮生效，沿用当前引擎的会话。')}
+                {blocked ? tr('请在当前任务和待处理请求结束后更改模型。') : provider !== m.provider && !m.quick && !m.direct ? tr('切换后恢复该引擎的会话，补充近期问答与工作变化。') : provider !== m.provider ? tr('下轮切换引擎。切回来时恢复各自的会话，跨引擎请引用需要的原文。') : tr('下轮生效，沿用当前引擎的会话。')}
               </small>
               <Footer busy={busy} disabled={blocked || (!!model && !current) || !engine.signedIn} />
             </>
@@ -531,9 +531,69 @@ export function Models({usageOnly = false}: {usageOnly?: boolean}) {
 }
 
 export function Access({ member }: { member?: Member }) {
-  const { api, home, bot, open, online, go } = useUI();
+  const { api, home, bot, open, online, go, data } = useUI();
   const b = (member ?? bot)!;
   const { value, error, retry } = useRead('grants' + b.id, () => api.call('desk', { botId: b.id }), true);
+  const locked = !online || !data.account?.manage;
+  const usage: Record<string, string> = {
+    board: tr('查阅共享板'),
+    tasks: tr('查阅任务'),
+    report: tr('读取报告'),
+    contact: tr('联系项目成员'),
+    delegate: tr('委派项目工作'),
+  };
+  const change = (
+    projectId: string,
+    title: string,
+    description: string,
+    kind: 'access' | 'channels' | 'subscribe',
+    fields: Record<string, unknown>,
+  ) => {
+    open({
+      kind: 'confirm',
+      title,
+      description,
+      action: tr('确认更改'),
+      onConfirm: async () => {
+        await api.post(kind === 'subscribe' ? 'postBoard' : 'work', {
+          kind,
+          sessionId: b.sessionId,
+          projectId,
+          ...fields,
+        });
+        retry();
+      },
+    });
+  };
+  const policy = (label: string, mode: string, projectId?: string) => (
+    <label className="row">
+      <small className="fill">{label}</small>
+      <select
+        disabled={!online || !data.account?.manage}
+        value={mode}
+        onChange={(e) => {
+          const next = e.target.value;
+          open({
+            kind: 'confirm',
+            title: label,
+            description: tr('此策略影响所有全局助手。手动授权会停止相应的自动访问、订阅和关联跟进。'),
+            action: tr('确认更改'),
+            onConfirm: async () => {
+              await api.post('work', { kind: 'visitPolicy', mode: next, sessionId: b.sessionId, projectId });
+              retry();
+            },
+          });
+        }}
+      >
+        {projectId && <option value="inherit">{tr('跟随全局')}</option>}
+        {value?.visits?.projects.some((p) => p.recent) && (
+          <option value="collaborate">{tr('自主协作')}</option>
+        )}
+        <option value="visit">{tr('自主访问')}</option>
+        <option value="manual">{tr('手动授权')}</option>
+      </select>
+    </label>
+  );
   return (
     <div className="form">
       <div className="row">
@@ -541,52 +601,180 @@ export function Access({ member }: { member?: Member }) {
         <b>{b.name}</b>
         <Settings2 size={15} />
       </div>
-      {!home.projects.length && <Empty>{tr("创建项目后，可以在这里授权。")}</Empty>}
+      {value?.visits && policy(tr('全局默认访问策略'), value.visits.policy)}
+      {!home.projects.length && <Empty>{tr('创建项目后，可以在这里授权。')}</Empty>}
       {!value ? (
         <Loading error={error} retry={retry} />
       ) : (
         home.projects.map((project) => {
           const grant = value.directory.projects.find((p) => p.id === project.id);
-          const joined = home.members.find((m) => m.id === grant?.memberId);
+          const rules = value.visits?.projects.find((p) => p.id === project.id);
+          const joined = home.members.find((m) => m.id === (rules?.localId ?? grant?.memberId));
+          const channels = rules?.automatic
+            ? (rules.policy ?? value.visits?.policy) === 'collaborate'
+            : grant?.mode === 'join' || grant?.mode === 'delegate';
+          const scope = b.name + ' · ' + project.name;
+          const sub = rules?.subscription;
+          const labels: Record<string, string> = {
+            message: tr('普通消息'),
+            decision: tr('全队决定'),
+            result: tr('成果'),
+            exception: tr('异常'),
+          };
           return (
-            <div key={project.id} className="setting">
-              <ProjectIcon p={project} />
-              <b className="clip fill">{project.name}</b>
-              {joined && (
-                <Icon label={tr("进入项目会话")} icon={ChevronRight} onClick={() => go(joined.sessionId)} />
-              )}
-              <select
-                disabled={!online}
-                value={grant?.mode ?? 'none'}
-                aria-label={project.name + tr(' 的访问范围')}
-                onChange={(e) => {
-                  const mode = e.target.value;
-                  const perform = async () => {
-                    await api.post('work', {
-                      kind: 'access',
-                      sessionId: b.sessionId,
-                      projectId: project.id,
-                      mode,
+            <section key={project.id}>
+              <div className="setting">
+                <ProjectIcon p={project} />
+                <b className="clip fill">{project.name}</b>
+                {joined && (
+                  <Icon label={tr('进入项目会话')} icon={ChevronRight} onClick={() => go(joined.sessionId)} />
+                )}
+                <select
+                  disabled={locked}
+                  value={rules?.automatic ? 'inherit' : (grant?.mode ?? 'none')}
+                  aria-label={project.name + tr(' 的访问范围')}
+                  onChange={(e) => {
+                    const mode = e.target.value;
+                    const perform = async () => {
+                      await api.post('work', {
+                        kind: 'access',
+                        sessionId: b.sessionId,
+                        projectId: project.id,
+                        mode,
+                      });
+                      retry();
+                    };
+                    open({
+                      kind: 'confirm',
+                      title: e.target.selectedOptions[0].textContent ?? tr('更改权限'),
+                      description:
+                        b.name + ' · ' + project.name + tr('。权限调整后会重新核对任务和订阅的可见范围。'),
+                      action: tr('确认更改'),
+                      onConfirm: perform,
+                      danger: mode === 'none',
                     });
-                    retry();
-                  };
-                  open({
-                    kind: 'confirm',
-                    title: e.target.selectedOptions[0].textContent ?? tr('更改权限'),
-                    description:
-                      b.name + ' · ' + project.name + tr('。权限调整后会重新核对任务和订阅的可见范围。'),
-                    action: tr('确认更改'),
-                    onConfirm: perform,
-                    danger: mode === 'none',
-                  });
-                }}
-              >
-                <option value="none">{tr("无权限")}</option>
-                <option value="view">{tr("只读访问")}</option>
-                <option value="delegate">{tr("访问并委派")}</option>
-                <option value="join">{tr("加入项目")}</option>
-              </select>
-            </div>
+                  }}
+                >
+                  {rules && <option value="inherit">{tr('跟随策略')}</option>}
+                  <option value="none">{tr('无权限')}</option>
+                  <option value="view">{tr('只读访问')}</option>
+                  <option value="delegate">{tr('访问并委派')}</option>
+                  <option value="join">{tr('加入项目')}</option>
+                </select>
+              </div>
+              {rules?.automatic && grant && (
+                <small>
+                  {rules.temporary
+                    ? tr('本轮只读访问')
+                    : grant.mode === 'join'
+                      ? tr('已自主加入')
+                      : grant.mode === 'delegate'
+                        ? tr('可请协调者派工')
+                        : tr('正在自主跟进')}
+                </small>
+              )}
+              {rules && policy(tr('本项目访问策略'), rules.policy ?? 'inherit', project.id)}
+              {rules?.recent && (
+                <>
+                  {rules.localId && rules.departure !== 'left' && (
+                    <div className="row">
+                      <small className="fill">
+                        {rules.departure === 'pending'
+                          ? tr('正在交接，暂不接收新工作')
+                          : tr('保留独立项目会话')}
+                      </small>
+                      <button
+                        disabled={locked}
+                        onClick={() => {
+                          const pending = rules.departure === 'pending';
+                          change(
+                            project.id,
+                            pending ? tr('取消退出') : tr('退出项目'),
+                            scope +
+                              ' · ' +
+                              (pending
+                                ? tr('恢复项目成员身份与全局访问。')
+                                : tr('立即关闭全局访问，完成在手工作后将直属 Worker 交给协调者。')),
+                            'access',
+                            { mode: pending ? 'join' : 'leave' },
+                          );
+                        }}
+                      >
+                        {rules.departure === 'pending' ? tr('取消退出') : tr('退出项目')}
+                      </button>
+                    </div>
+                  )}
+                  <details>
+                    <summary>{tr('协作权限与访问记录')}</summary>
+                    {channels &&
+                      (['contact', 'proxy'] as const).map((key) => {
+                        if (key === 'proxy' && !rules.automatic) return null;
+                        const label = key === 'contact' ? tr('允许向共享板发消息') : tr('允许请协调者派工');
+                        return (
+                          <label key={key} className="check">
+                            <input
+                              type="checkbox"
+                              disabled={locked}
+                              checked={rules[key]}
+                              onChange={(e) =>
+                                change(
+                                  project.id,
+                                  label,
+                                  scope + ' · ' + (e.target.checked ? tr('启用') : tr('关闭')),
+                                  'channels',
+                                  { [key]: e.target.checked },
+                                )
+                              }
+                            />
+                            {label}
+                          </label>
+                        );
+                      })}
+                    {grant && !rules.temporary && (
+                      <label className="row">
+                        <small className="fill">
+                          {tr('订阅')}
+                          {sub?.active && ' · ' + sub.types.map((v) => labels[v]).join(' / ')}
+                          {sub?.active && sub.wake && ' · ' + tr('有匹配消息时唤醒')}
+                          {sub?.active && sub.expiresAt && <Time at={sub.expiresAt} full />}
+                        </small>
+                        <select
+                          disabled={locked}
+                          value={sub?.owner === 'user' ? (sub.active ? sub.mode : 'off') : 'inherit'}
+                          onChange={(e) =>
+                            change(
+                              project.id,
+                              tr('更新订阅'),
+                              scope + ' · ' + e.target.selectedOptions[0].textContent,
+                              'subscribe',
+                              {
+                                mode: e.target.value,
+                                types: ['message', 'decision', 'result', 'exception'],
+                                wake: false,
+                              },
+                            )
+                          }
+                        >
+                          <option value="inherit">
+                            {sub?.active && sub.owner === 'agent' ? tr('已自动订阅') : tr('跟随策略')}
+                          </option>
+                          <option value="once">{tr('仅下一次')}</option>
+                          <option value="always">{tr('持续订阅')}</option>
+                          <option value="off">{tr('关闭订阅')}</option>
+                        </select>
+                      </label>
+                    )}
+                    {rules.recent.length === 0 && <small>{tr('暂无访问记录')}</small>}
+                    {rules.recent.map((r, i) => (
+                      <div key={i} className="row">
+                        <small className="fill">{usage[r.operation]}</small>
+                        <Time at={r.at} full />
+                      </div>
+                    ))}
+                  </details>
+                </>
+              )}
+            </section>
           );
         })
       )}

@@ -2,7 +2,7 @@ import type { TestContext } from 'node:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-export function engineFixture(t: TestContext) {
+export function engineFixture(t: TestContext, trace?: string) {
   const home = mkdtempSync(join(tmpdir(), 'bm-provider-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(home, '.config/antigravity'), { recursive: true });
@@ -13,7 +13,16 @@ export function engineFixture(t: TestContext) {
     `#!/usr/bin/env node
 import {createInterface} from 'node:readline';
 import {spawn} from 'node:child_process';
+import {appendFileSync} from 'node:fs';
+const trace = ${JSON.stringify(trace)};
+const recordInput = text => {
+  if(trace) appendFileSync(trace, JSON.stringify({sid,text})+'\\n');
+};
 const args=process.argv, acp=args.includes('acp');
+const classifier=args.includes('--system-prompt');
+if(classifier&&(!args.includes('--no-session-persistence')||!args.includes('--safe-mode')||
+  !args.includes('--session-id')||args.includes('--resume')||args.includes('--mcp-config')||
+  args.some(v=>v.includes('mock-quick'))))process.exit(1);
 const work=acp?args.some(a=>a.startsWith('botmeld-work-')):args.includes('--permission-prompt-tool');
 let relay,lines;
 async function rpc(id,method,params={}) {
@@ -32,7 +41,7 @@ let sid = acp ? crypto.randomUUID() : args[args.indexOf(args.includes('--resume'
 let last;
 const print=v=>console.log(JSON.stringify(v));
 for await(const line of createInterface({input:process.stdin})){
-  const {method,params,id,type,request,request_id,message,uuid}=JSON.parse(line);
+  const {method,params,id,type,request,request_id,message,uuid,response}=JSON.parse(line);
   const reply=result=>print({id,jsonrpc:'2.0',result});
   if(acp){
     if(method==='initialize') reply({protocolVersion:1,agentInfo:{name:'Antigravity ACP Server'}});
@@ -52,6 +61,7 @@ for await(const line of createInterface({input:process.stdin})){
       last=id;
       const send=(sessionUpdate,text)=>print({method:'session/update',params:{sessionId:sid,update:{sessionUpdate,content:{type:'text',text}}}});
       const text=params.prompt[0].text;
+      recordInput(text);
       if(work&&text.startsWith('Execute the following')){
         await rpc(3,'tools/call',{name:'work_current',arguments:{}});
         const {taskId,version}=JSON.parse(text.slice(text.indexOf('{')));
@@ -65,9 +75,29 @@ for await(const line of createInterface({input:process.stdin})){
   }else{
     if(type==='control_request'&&request.subtype==='initialize')print({type:'control_response',response:{request_id,response:{
       pid:process.pid,session_state:'idle',account:{email:'PRIVATE',subscriptionType:'Pro'},models:[{value:'sonnet',displayName:'Sonnet'}]}}});
+    if(type==='control_response'&&response.request_id==='quick-'+last){
+      const result=response.response.mcp_response.result.content[0].text;
+      print({session_id:sid,type:'result',terminal_reason:'completed',user_message_uuid:last,result});
+    }
     if(type==='user'){
+      recordInput(message.content);
       const send=v=>print({session_id:sid,...v});
       send({type:'user',isReplay:true,uuid});
+      if(classifier){
+        const {utterance}=JSON.parse(message.content);
+        if(!utterance.includes('missing-init'))send({type:'system',subtype:'init',tools:[]});
+        const result=utterance.includes('invalid')?'not-json':JSON.stringify({
+          action:utterance.includes('不要')?'none':'search',subject:'睡眠分期'
+        });
+        send({type:'result',terminal_reason:'completed',user_message_uuid:uuid,result});
+        continue;
+      }
+      if(work&&message.content.includes('mock-quick')){
+        last=uuid;
+        send({type:'control_request',request_id:'quick-'+last,request:{subtype:'mcp_message',server_name:'botmeld',
+          message:{method:'tools/call',id:1,params:{name:'quick_search',arguments:{}}}}});
+        continue;
+      }
       if(work&&message.content.startsWith('Execute the following')){
         const {taskId,version}=JSON.parse(message.content.slice(message.content.indexOf('{')));
         send({type:'control_request',request_id:'proof',request:{subtype:'mcp_message',server_name:'botmeld',

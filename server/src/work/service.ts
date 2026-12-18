@@ -108,6 +108,7 @@ export class WorkService {
     this.decisions = new Decisions(this.ledger, clock);
     this.ledger.pendingCounts = () => this.decisions.counts().sessions;
     this.ledger.onTask = (t, kind) => this.board.taskChanged(t, kind);
+    store.transaction(() => this.expireVisits());
   }
 
   private newBot(id: string, name: string, scope: Scope, globalId?: string): Member {
@@ -162,13 +163,183 @@ export class WorkService {
     this.ledger.putMember(m, true);
     return m;
   }
-  private access(b: Member, projectId: string, value: unknown) {
+  private expireVisits(session?: string, ended?: string) {
+    const l = this.ledger;
+    const rows = l.db
+      .prepare(
+        `SELECT g.project,g.bot,g.data FROM project_grants g JOIN members m ON m.id=g.bot
+      WHERE (? IS NULL OR m.session=?) AND json_extract(g.data,'$.automatic')=1
+      AND json_extract(g.data,'$.mode')<>'none'`,
+      )
+      .all(session ?? null, session ?? null);
+    for (const row of rows) {
+      const g = JSON.parse(String(row.data)) as Grant;
+      const b = l.bot(String(row.bot));
+      const project = String(row.project);
+      if (
+        !l.visitsAllowed(project) ||
+        (g.mode !== 'view' && l.visitLimit(project) !== 'collaborate') ||
+        (g.untilTurn && (!session || ended === '' || ended === g.untilTurn)) ||
+        (g.source && !this.messages.sourceCurrent(b.sessionId, g.source))
+      )
+        this.access(b, project, 'inherit');
+    }
+  }
+
+  // Only a current human instruction may expand access or initiate contact.
+  projectSource(b: Member, turnId: string) {
+    const l = this.ledger;
+    const state = l.state(b.sessionId);
+    if (
+      b.role !== 'bot' ||
+      b.quick ||
+      b.scope.kind !== 'private' ||
+      state?.active?.turnId !== turnId ||
+      state.active.phase !== 'running' ||
+      state.paused ||
+      this.board.routines.scope(b, turnId)
+    )
+      throw new Fault('not_allowed', 403);
+    const inputs = this.messages.deliveredInputs(b.sessionId, turnId);
+    if (
+      inputs.length !== 1 ||
+      l.db
+        .prepare('SELECT 1 FROM quick_links WHERE session=? AND message=?')
+        .get(b.sessionId, inputs[0]!.messageId)
+    )
+      throw new Fault('human_instruction_required', 403);
+    return inputs[0]!;
+  }
+
+  visits(b: Member, turnId: string, args: Dict) {
+    const source = this.projectSource(b, turnId);
+    const l = this.ledger;
+    const action = oneOf(args.action, [
+      'list',
+      'visit',
+      'follow',
+      'stop',
+      'join',
+      'delegate',
+      'leave',
+    ] as const);
+    const allowed = (id: string) => l.visitsAllowed(id) && l.grant(b.id, id).automatic;
+    if (action === 'list')
+      return l.db
+        .prepare('SELECT id FROM projects ORDER BY rowid')
+        .all()
+        .flatMap((row) => {
+          const id = String(row.id);
+          return allowed(id) ? [{ id, name: l.project(id).name }] : [];
+        });
+    const project = safeId(args.projectId);
+    if (!allowed(project)) throw new Fault('human_preference', 403);
+    const prior = l.grant(b.id, project);
+    if (action === 'leave') {
+      if (prior.mode !== 'join') throw new Fault('human_preference', 403);
+      return this.leave(b, project);
+    }
+    if (action === 'stop') {
+      if (prior.mode === 'join') throw new Fault('leave_required', 409);
+      return this.access(b, project, 'inherit');
+    }
+    if (action === 'join' || action === 'delegate') {
+      if (l.visitLimit(project) !== 'collaborate' || (action === 'delegate' && !prior.proxy))
+        throw new Fault('human_preference', 403);
+      if (action === 'delegate' && prior.mode === 'join') throw new Fault('use_project_member', 409);
+      if (prior.mode === action) return { mode: prior.mode, memberId: prior.memberId };
+      return this.access(b, project, action, { source });
+    }
+    if (prior.mode !== 'none' && (!prior.untilTurn || action === 'visit')) return { mode: prior.mode };
+    return this.access(b, project, 'view', {
+      source,
+      untilTurn: action === 'visit' ? turnId : undefined,
+    });
+  }
+
+  private leave(b: Member, project: string) {
+    const l = this.ledger;
+    const grant = l.grant(b.id, project);
+    if (!grant.memberId) throw new Fault('member_not_found', 404);
+    const m = l.bot(grant.memberId);
+    if (l.project(project).coordinatorId === m.id) throw new Fault('coordinator_required', 409);
+    if (m.departure) return { mode: 'none', departure: m.departure };
+    this.access(b, project, 'none');
+    m.departure = 'pending';
+    l.putMember(m);
+    this.board.retireMember(m);
+    this.finishDepartures();
+    return { mode: 'none', departure: l.member(m.id).departure };
+  }
+
+  // Drain accepted work before removing the roster entry. Never rewrite task
+  // provenance, historical chat IDs, appearance or filesystem grants.
+  finishDepartures() {
+    const l = this.ledger;
+    for (const row of l.db
+      .prepare("SELECT id FROM members WHERE json_extract(data,'$.departure')='pending'")
+      .all()) {
+      const m = l.bot(String(row.id));
+      const project = l.project(m.scope.id);
+      if (project.coordinatorId === m.id) continue;
+      const reports = l.roster(m).filter((w) => w.role === 'worker' && (w.managerId ?? w.creatorId) === m.id);
+      const occupied = [m, ...reports].some((w) => {
+        const state = l.state(w.sessionId);
+        return (
+          state?.active ||
+          state?.flight ||
+          state?.review ||
+          state?.background ||
+          state?.queue.length ||
+          state?.followups?.length ||
+          l.current(w.id) ||
+          l.pendingCounts?.()[w.sessionId]
+        );
+      });
+      if (
+        occupied ||
+        l.db
+          .prepare(
+            `SELECT 1 FROM tasks WHERE open=1 AND scope=? AND
+        (json_extract(data,'$.ownerId')=? OR EXISTS(SELECT 1 FROM json_each(tasks.data,'$.chain') WHERE value=?))`,
+          )
+          .get('project:' + project.id, m.id, m.id)
+      )
+        continue;
+      for (const w of reports) l.putMember({ ...l.member(w.id), managerId: project.coordinatorId });
+      m.departure = 'left';
+      l.putMember(m);
+      l.store.append(m.globalId!, {
+        type: 'task.departed',
+        projectId: project.id,
+        memberId: m.id,
+        managerId: project.coordinatorId,
+      });
+    }
+  }
+
+  private access(b: Member, projectId: string, value: unknown, visit?: Pick<Grant, 'source' | 'untilTurn'>) {
     if (b.scope.kind !== 'private') throw new Fault('global_bot_required', 409);
     const l = this.ledger;
     l.project(projectId);
-    const mode = oneOf(value, ['none', 'view', 'delegate', 'join'] as const);
+    const automatic = !!visit || value === 'inherit';
+    const mode = value === 'inherit' ? 'none' : oneOf(value, ['none', 'view', 'delegate', 'join'] as const);
     const prior = l.grant(b.id, projectId);
-    const g: Grant = { mode, epoch: prior.epoch + Number(mode !== prior.mode), memberId: prior.memberId };
+    const g: Grant = {
+      mode,
+      epoch: prior.epoch + Number(mode !== prior.mode || automatic !== !!prior.automatic),
+      memberId: prior.memberId,
+      ...((automatic || mode === 'join' || mode === 'delegate') && {
+        contact: prior.contact,
+        proxy: prior.proxy,
+      }),
+      ...(automatic && { automatic: true, ...visit }),
+    };
+    if (mode === 'join' && g.memberId) {
+      const member = l.bot(g.memberId);
+      if (automatic && member.departure) throw new Fault('human_preference', 403);
+      if (member.departure) l.putMember({ ...member, departure: undefined });
+    }
     if (mode === 'join' && !g.memberId) {
       const member = this.newBot(
         localId('member', projectId, b.id),
@@ -176,12 +347,24 @@ export class WorkService {
         { kind: 'project', id: projectId },
         b.id,
       );
+      member.provider = b.provider;
+      member.model = b.model;
+      member.effort = b.effort;
+      l.putMember(member);
       g.memberId = member.id;
     }
     l.db
       .prepare('INSERT OR REPLACE INTO project_grants VALUES(?,?,?)')
       .run(b.id, projectId, JSON.stringify(g));
-    l.store.append(b.sessionId, { type: 'task.access', projectId, mode, epoch: g.epoch });
+    l.store.append(b.sessionId, {
+      type: 'task.access',
+      projectId,
+      mode,
+      epoch: g.epoch,
+      automatic,
+      source: visit?.source,
+      untilTurn: visit?.untilTurn,
+    });
     if (prior.epoch !== g.epoch) this.board.routines.reconcile(b.sessionId);
     return g;
   }
@@ -332,19 +515,74 @@ export class WorkService {
             receipt.memberId = m.id;
             break;
           }
+          case 'visitPolicy': {
+            check('projectId', 'mode');
+            if (m.scope.kind !== 'private' || m.role !== 'bot') throw new Fault('global_bot_required', 409);
+            const projectId = c.projectId === undefined ? undefined : l.project(safeId(c.projectId)).id;
+            const mode = oneOf(c.mode, ['collaborate', 'visit', 'manual', 'inherit'] as const);
+            const setting = 'visits:' + (projectId ?? '');
+            if (mode === 'inherit' && projectId) l.db.prepare('DELETE FROM meta WHERE key=?').run(setting);
+            else if (mode !== 'inherit')
+              l.db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run(setting, mode);
+            else throw new Fault('invalid_option', 400);
+            l.store.append(sid, { type: 'session.visit_policy', projectId, mode }, 'user');
+            this.expireVisits();
+            this.board.restrictSubscriptions();
+            break;
+          }
+          case 'channels': {
+            check('projectId', 'contact', 'proxy');
+            const projectId = l.project(safeId(c.projectId)).id;
+            if (m.scope.kind !== 'private' || m.role !== 'bot' || m.quick)
+              throw new Fault('global_bot_required', 409);
+            let grant = l.grant(m.id, projectId);
+            if (!grant.automatic && (grant.mode === 'none' || grant.mode === 'view' || c.proxy !== undefined))
+              throw new Fault('human_preference', 403);
+            if (grant.automatic && grant.mode === 'delegate' && c.proxy === false)
+              grant = this.access(m, projectId, 'inherit');
+            for (const key of ['contact', 'proxy'] as const) {
+              if (c[key] === undefined) continue;
+              if (typeof c[key] !== 'boolean') throw new Fault('invalid_option', 400);
+              grant[key] = c[key];
+            }
+            l.db
+              .prepare('INSERT OR REPLACE INTO project_grants VALUES(?,?,?)')
+              .run(m.id, projectId, JSON.stringify(grant));
+            l.store.append(
+              sid,
+              {
+                type: 'task.access',
+                projectId,
+                mode: grant.mode,
+                epoch: grant.epoch,
+                contact: grant.contact,
+                proxy: grant.proxy,
+              },
+              'user',
+            );
+            receipt.projectId = projectId;
+            break;
+          }
           case 'access': {
             check('projectId', 'mode');
             const projectId = safeId(c.projectId);
+            if (c.mode === 'leave') {
+              this.leave(l.bot(m.id), projectId);
+              receipt.projectId = projectId;
+              break;
+            }
             const grant = this.access(l.bot(m.id), projectId, c.mode);
             receipt.projectId = projectId;
             if (grant.mode === 'join') receipt.memberId = grant.memberId;
             break;
           }
           case 'worker': {
+            if (m.departure) throw new Fault('member_leaving', 409);
             check('name', 'title', 'instructions', 'pet', 'tool', 'model', 'effort', 'provider');
             const w = this.newWorker(l.bot(m.id), id, label(c.name), true);
             customize(w, c);
-            if (c.provider !== undefined || c.model !== undefined || c.effort !== undefined) this.selectModel(w, c);
+            if (c.provider !== undefined || c.model !== undefined || c.effort !== undefined)
+              this.selectModel(w, c);
             if (c.tool !== undefined) w.tool = oneOf(c.tool, tools);
             l.putMember(w);
             Object.assign(receipt, { memberId: w.id, workerId: w.id, sessionId: w.sessionId });
@@ -435,7 +673,7 @@ export class WorkService {
             break;
           }
           case 'control': {
-            check('taskId', 'version', 'action', 'from', 'text', 'basedOn');
+            check('taskId', 'version', 'action', 'from', 'text', 'basedOn','projectUpdate');
             if (!c.taskId || Array.isArray(c.taskId)) throw new Fault('clarification_required', 409);
             const t = l.require(m, safeId(c.taskId));
             requireVersion(t, c.version);
@@ -451,7 +689,7 @@ export class WorkService {
           case 'progress':
           case 'submit': {
             if (!caller || m.role !== 'worker') throw new Fault('worker_call_required', 403);
-            check('taskId', 'version', ...(c.kind === 'progress' ? ['text'] : ['summary', 'markdown']));
+            check('taskId', 'version', ...(c.kind === 'progress' ? ['text'] : ['summary', 'markdown','items']));
             const t = this.execution(m, caller.turnId);
             if (t.id !== c.taskId) throw new Fault('stale_execution', 409);
             requireVersion(t, c.version);
@@ -461,7 +699,10 @@ export class WorkService {
             if (c.kind === 'progress') {
               t.progress = inputText(c.text, 600);
               l.record(t, 'progress', { actor: m.id, turnId: caller.turnId });
-            } else this.submit(t, caller.turnId, inputText(c.summary, 1200), inputText(c.markdown));
+            } else {
+              if(c.items!==undefined)this.board.routines.runs.recordItems(t,c.items);
+              this.submit(t, caller.turnId, inputText(c.summary, 1200), inputText(c.markdown));
+            }
             Object.assign(receipt, versioned(t));
             break;
           }
@@ -487,10 +728,38 @@ export class WorkService {
     return provider;
   }
 
-  private delegate(c: Dict, id: string, b: Member, basis: Ref[], caller?: Caller) {
+  // This path is internal to the durable scheduler. The model cannot add
+  // routine metadata to a work_delegate command or choose its authority.
+  scheduledWork(owner: Member, id: string, basis: Ref[], routine: NonNullable<Task['routine']>,
+      title: string, brief: string, workerId?: string) {
+    return this.delegate({title, brief, workerId}, localId('rule',id), owner, basis, undefined, routine);
+  }
+
+  // Cancel only this assignment. In-flight work uses the same turn-bound
+  // interruption and uncertain-stop handling as direct human intervention.
+  supersedeRun(t: Task, revoke: boolean) {
+    if (!t.routine || t.stale) return;
+    if (revoke) {
+      t.stale = true;
+      this.ledger.record(t, 'source_changed', { routineId:t.routine.id });
+      this.links.invalidate(t.id);
+    }
+    if (t.stop && !t.stop.cancel) {
+      // The same native interruption is already pending. Do not send it
+      // twice, or offer to resume the old definition after it settles.
+      t.stop.cancel = true;
+      this.ledger.record(t, 'routine_cancel', { routineId: t.routine.id });
+    } else if (!terminal(t) && !t.stop) {
+      const owner = this.ledger.bot(t.ownerId);
+      this.control(t, owner, localId('rule', t.id, t.version), {action:'cancel', from:'panel'}, []);
+    }
+  }
+
+  private delegate(c: Dict, id: string, b: Member, basis: Ref[], caller?: Caller, routine?: Task['routine']) {
     const l = this.ledger;
     const mode = oneOf(c.mode ?? 'new', ['new', 'continue', 'independent'] as const);
     const owner = this.resolveOwner(b, c.ownerId, c.projectId);
+    if (b.departure || owner.departure) throw new Fault('member_leaving', 409);
     const prior = c.previousTaskId !== undefined ? l.require(b, safeId(c.previousTaskId)) : undefined;
     if (
       (mode === 'new') !== !prior ||
@@ -512,7 +781,8 @@ export class WorkService {
       title: label(c.title),
       brief: inputText(c.brief, 8000),
       prop: oneOf(c.prop ?? prior?.prop ?? 'none', tools),
-      createdBy: caller?.member.id ?? 'user',
+      createdBy: routine ? b.id : caller?.member.id ?? 'user',
+      routine,
       delegatedBy: b.id,
       workerProvider: this.workerProvider(c),
       ownerId: owner.id,
@@ -549,6 +819,7 @@ export class WorkService {
       needs: t.needs,
     });
     l.bindSources(t, b.sessionId, basis);
+    if (caller && t.scope.kind === 'project') l.usage(b, t.scope.id, 'delegate', caller.turnId, t.id);
     // A peer or project Coordinator receives one request, not a duplicate
     // task or the original private chat. Only that owner assigns its Worker.
     if (!ready) return t;
@@ -584,6 +855,10 @@ export class WorkService {
       w.provider = t.workerProvider === 'codex' ? undefined : t.workerProvider;
       w.model = undefined;
       w.effort = undefined;
+      l.putMember(w);
+    }
+    if (t.routine && existing===undefined) {
+      w.routineId=t.routine.id;
       l.putMember(w);
     }
     if (w.retire) {
@@ -638,6 +913,10 @@ export class WorkService {
     if (t.reviewStop && caller && (action === 'accept' || action === 'rework'))
       throw new Fault('review_limit', 409);
     if (action === 'accept') this.files.read(t, t.reports.at(-1)!);
+    if(c.projectUpdate!==undefined) {
+      if(action!=='accept' || !caller || t.ownerId!==m.id || t.stale)throw new Fault('human_preference',403);
+      this.board.announce(t,caller,inputText(c.projectUpdate,600));
+    }
     if (action === 'rework' && t.reviewStop) {
       // An explicit human request for another revision authorizes one
       // more submission only. Pauses and progress never replenish a budget.
@@ -659,7 +938,7 @@ export class WorkService {
     };
     t.interventions.push(i);
     l.bindSources(t, m.sessionId, basis);
-    l.record(t, 'intervention', { action, from, actor: caller ? m.id : 'user', id, outcome: i.outcome });
+    l.record(t, 'intervention', { action, from, actor: caller || id.startsWith('rule_') ? m.id : 'user', id, outcome: i.outcome });
     if (action === 'accept') {
       t.status = 'accepted';
       i.outcome = 'applied';
@@ -753,6 +1032,7 @@ export class WorkService {
     const decision = t.scope.kind === 'project' ? this.board.decision(t.scope.id) : undefined;
     return {
       ...promptFor(t),
+      routine: t.routine && this.board.routines.runs.instructions(t),
       boardRefs: t.boardRefs,
       decision: decision
         ? { messageId: decision.messageId, version: decision.version, text: decision.text }
@@ -769,6 +1049,7 @@ export class WorkService {
     const t = l.task(d.taskId);
     if (
       t.stale ||
+      (t.routine && !this.board.routines.executable(t.routine)) ||
       !['queued', 'running', 'waiting'].includes(t.status) ||
       t.run !== d.run ||
       t.executorId !== m.id
@@ -854,6 +1135,7 @@ export class WorkService {
     if (!l.visible(target, t) || d.run !== t.run || target.sessionId !== d.sessionId) return false;
     if (d.kind === 'correction') return !!t.stale && t.executorId === target.id && !t.stop && !terminal(t);
     if (t.stale) return false;
+    if (t.routine && (d.kind==='brief' || d.kind==='supplement') && !this.board.routines.executable(t.routine)) return false;
     if (d.accessEpoch !== undefined && l.grant(target.id, t.scope.id).epoch !== d.accessEpoch) return false;
     switch (d.kind) {
       case 'request':
@@ -947,6 +1229,8 @@ export class WorkService {
           JSON.stringify({
             ...notice,
             report: t.reports.at(-1),
+            notifyCoordinator: t.routine?.notifyCoordinator && !t.reviewStop
+              ? 'If useful, include a short public projectUpdate when accepting. Omit it for no findings or missing contact permission. Never share private material.' : undefined,
             reviewStop: t.reviewStop,
             instruction: t.reviewStop
               ? 'Stop automatic revision. Explain the review limit and await a human choice.'
@@ -1007,6 +1291,10 @@ export class WorkService {
       .all(session, message, version)) {
       const t = l.task(String(row.task));
       if (t.stale || t.status === 'cancelled') continue;
+      if (t.routine) {
+        this.supersedeRun(t, true);
+        continue;
+      }
       t.stale = true;
       if (!terminal(t) && !t.stop && t.status !== 'paused') t.status = 'needs_check';
       for (const i of t.interventions)
@@ -1026,6 +1314,9 @@ export class WorkService {
   project(entry: Entry, state: State) {
     const { event: e, sessionId } = entry;
     const l = this.ledger;
+    if (e.type === 'turn.completed' || e.type === 'session.review' || e.type === 'session.stopped')
+      this.expireVisits(sessionId, e.type === 'session.review' ? '' : String(e.turnId));
+    if (e.type === 'input.withdrawn' || e.type === 'input.edited') this.expireVisits(sessionId);
     this.decisions.records.project(entry, state);
     if (this.board.project(entry)) return;
     if (e.type === 'input.withdrawn' || e.type === 'input.edited') {
@@ -1157,6 +1448,7 @@ export class WorkService {
     return {
       ...versioned(t),
       number: t.number,
+      routineId: t.routine?.id,
       title: t.title,
       scope: t.scope,
       source,
@@ -1185,6 +1477,8 @@ export class WorkService {
       cursor: l.store.latest(),
       botId,
       directory: l.directory(b),
+      routineWorkers:true,
+      visits: l.visitSettings(b, (project) => this.board.subscriptionState(b.id, project)),
       routines: this.board.routines.list(b),
       members: l.roster(b, viewing),
       pending: this.decisions.list(b.sessionId).items.length,

@@ -121,3 +121,7 @@ NODE
 以 T3 Code 的 `apps/desktop/src/updates/DesktopUpdates.ts` 为主参考，沿用主进程协调检查、下载、手动安装和 NSIS 产物的思路。OpenMausBot 的 `electron/update-when-quiet.mjs` 提醒我们在重启前处理本机未保存状态。Agentix 的 Apple 客户端没有可直接复用的 Windows 安装器。Matrix Rust SDK 的发送队列可作重连语义参考，本功能不引入 Rust 或移动端依赖。BotMeld 保留自己的草稿、待发消息和设备协议，更新逻辑仅接入 Electron 外壳。当前锁定 electron-builder 26 和 electron-updater 6，清单签名由 BotMeld 实现。
 
 0.2.5 继续采用 T3 Code 的 NSIS 打包与自定义脚本方式。T3 Code 未显式开启目录选择，OpenMausBot 在 `electron-builder.yml` 中使用一键安装，Agentix 没有 Windows 目标。BotMeld 启用 NSIS 自带的目录页，保留当前用户安装与应用内静默更新，额外检查新目录能否安全使用。
+
+## 0.3.5 配套验证
+
+按 [0.3.5 操作说明](desktop-v0.3.5.md)验收成员设置中的刷新与取消、核心记忆、周期任务试运行、权限撤销、跨项目访问以及表格滚轮。发布标签与 clients/package.json 一致。Server 先检查无执行中或未核对的轮次，再备份数据库、附件、工作目录、连接配置与旧源码。升级后确认实例身份、原设备、HTTPS、事件流和历史记录。确认 Windows 安装及更新清单验收通过后公开草稿。

@@ -242,6 +242,8 @@ export class Inbox {
       case 'board.routine':
         if (e.status === 'invalid') open('routine:' + e.id, 'reminder', { reason: 'routine_invalid' });
         else close('routine:' + e.id);
+        if (e.blocked) open('routine-blocked:' + e.id, 'reminder', { reason: 'routine_blocked' });
+        else close('routine-blocked:' + e.id);
         return;
       case 'board.reminder':
         if (e.mode === 'alert') {

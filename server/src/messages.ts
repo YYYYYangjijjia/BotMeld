@@ -70,6 +70,10 @@ type Incoming = (ChatInput | Input) & {
   managedAnswer?: boolean;
 };
 
+export const visibleMessage = `NOT EXISTS (SELECT 1 FROM messages newer WHERE newer.session=m.session
+  AND newer.id=m.id AND newer.version>m.version)
+  AND json_extract(detail,'$.hidden') IS NOT 1 AND json_extract(detail,'$.withdrawn') IS NOT 1 AND body<>''`;
+
 function decode(row: Record<string, unknown>): Row {
   return {
     message: JSON.parse(String(row.detail)),

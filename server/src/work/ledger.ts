@@ -4,6 +4,7 @@ import type { State, Store } from '../store.ts';
 import {
   localId,
   sameScope,
+  oneOf,
   scopeKey,
   type Delivery,
   type Grant,
@@ -33,6 +34,10 @@ export class Ledger {
       CREATE TABLE IF NOT EXISTS members(
         id TEXT PRIMARY KEY, session TEXT NOT NULL UNIQUE,scope TEXT NOT NULL,data TEXT NOT NULL
       ) STRICT;
+      CREATE INDEX IF NOT EXISTS project_usage ON events(session_id,seq)
+        WHERE json_extract(payload,'$.type')='task.project_usage';
+      CREATE INDEX IF NOT EXISTS member_departures ON members(id)
+        WHERE json_extract(data,'$.departure')='pending';
       CREATE TABLE IF NOT EXISTS deleted_quick(session TEXT PRIMARY KEY) STRICT;
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,data TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS project_grants(
@@ -93,8 +98,85 @@ export class Ledger {
     return (
       decode<Grant>(
         this.db.prepare('SELECT data FROM project_grants WHERE bot=? AND project=?').get(bot, project),
-      ) ?? { mode: 'none', epoch: 0 }
+      ) ?? { mode: 'none', epoch: 0, automatic: true }
     );
+  }
+  visitPolicy(project?: string) {
+    const row = this.db.prepare('SELECT value FROM meta WHERE key=?').get('visits:' + (project ?? ''));
+    return row ? oneOf(row.value, ['collaborate', 'visit', 'manual'] as const) : undefined;
+  }
+  visitLimit(project: string) {
+    return this.visitPolicy(project) ?? this.visitPolicy() ?? 'collaborate';
+  }
+  visitsAllowed(project: string) {
+    return this.visitLimit(project) !== 'manual';
+  }
+  // Record only identifiers and the operation, never a report or message.
+  usage(
+    m: Member,
+    project: string,
+    operation: 'tasks' | 'report' | 'board' | 'contact' | 'delegate',
+    turnId: string,
+    taskId?: string,
+  ) {
+    if (m.scope.kind !== 'private' || m.role !== 'bot') return;
+    const g = this.grant(m.id, project);
+    if (g.mode === 'none') throw new Fault('project_not_found', 404);
+    this.store.transaction(() =>
+      this.store.append(m.sessionId, {
+        type: 'task.project_usage',
+        projectId: project,
+        operation,
+        turnId,
+        taskId,
+        epoch: g.epoch,
+      }),
+    );
+  }
+  visitSettings(
+    m: Member,
+    subscription: (project: string) =>
+      | {
+          owner: string;
+          active: boolean;
+          expiresAt?: number;
+          mode: string;
+          types: string[];
+          wake: boolean;
+        }
+      | undefined,
+  ) {
+    if (m.scope.kind !== 'private') return;
+    const recent = this.db
+      .prepare(
+        `SELECT at,json_extract(payload,'$.projectId') projectId,
+      json_extract(payload,'$.operation') operation FROM events WHERE session_id=?
+      AND json_extract(payload,'$.type')='task.project_usage' ORDER BY seq DESC LIMIT 40`,
+      )
+      .all(m.sessionId);
+    const projects = this.db
+      .prepare('SELECT id FROM projects ORDER BY rowid')
+      .all()
+      .map((r) => {
+        const id = String(r.id);
+        const grant = this.grant(m.id, id);
+        return {
+          id,
+          policy: this.visitPolicy(id),
+          automatic: !!grant.automatic,
+          temporary: !!grant.untilTurn,
+          subscription: grant.mode !== 'none' ? subscription(id) : undefined,
+          contact: !!grant.contact,
+          proxy: !!grant.proxy,
+          localId: grant.memberId,
+          departure: grant.memberId ? this.lookup(grant.memberId)?.departure : undefined,
+          recent: recent
+            .filter((r) => r.projectId === id)
+            .slice(0, 4)
+            .map((r) => ({ at: Number(r.at), operation: String(r.operation) })),
+        };
+      });
+    return { policy: this.visitPolicy() ?? 'collaborate', projects };
   }
   deleted(sessionId: string) {
     return !!this.db.prepare('SELECT 1 FROM deleted_quick WHERE session=?').get(sessionId);
@@ -129,6 +211,9 @@ export class Ledger {
       role: m.role,
       scope: m.scope,
       creatorId: m.creatorId,
+      managerId: m.managerId,
+      departure: m.departure,
+      routineId: m.routineId,
       globalId: m.globalId,
       pet: this.appearance(m),
       inherits: !m.pet && !!(m.creatorId || m.globalId),
@@ -147,7 +232,9 @@ export class Ledger {
   roster(b: Member, viewing?: string) {
     const counts = this.pendingCounts?.();
     return this.db
-      .prepare('SELECT data FROM members WHERE scope=? ORDER BY rowid')
+      .prepare(
+        "SELECT data FROM members WHERE scope=? AND json_extract(data,'$.departure') IS NOT 'left' ORDER BY rowid",
+      )
       .all(scopeKey(b.scope))
       .map((row) => this.profile(decode<Member>(row)!, viewing, counts));
   }
@@ -155,7 +242,7 @@ export class Ledger {
     if (b.scope.kind === 'project')
       return {
         bots: this.roster(b)
-          .filter((m) => m.role === 'bot')
+          .filter((m) => m.role === 'bot' && !m.departure)
           .map((m) => ({ id: m.id, name: m.name, title: m.title })),
         projects: [],
       };
@@ -175,6 +262,13 @@ export class Ledger {
         const g = decode<Grant>(row)!;
         return {
           ...this.project(String(row.project)),
+          contact:
+            !!g.contact &&
+            (g.automatic
+              ? this.visitLimit(String(row.project)) === 'collaborate' && !g.untilTurn
+              : g.mode !== 'view'),
+          proxy:
+            !!g.proxy && !!g.automatic && g.mode !== 'join' && this.visitLimit(String(row.project)) === 'collaborate',
           mode: g.mode,
           memberId: g.mode === 'join' ? g.memberId : undefined,
         };
@@ -231,6 +325,7 @@ export class Ledger {
     this.db.prepare('INSERT OR REPLACE INTO resource_claims VALUES(?,?,?)').run(scope, t.resourceId, t.id);
   }
   visible(m: Member, t: Task) {
+    if (m.departure === 'left') return false;
     if (m.role === 'worker') return m.id === t.executorId;
     if (sameScope(m.scope, t.scope)) return true;
     if (m.scope.kind !== 'private') return false;

@@ -22,8 +22,11 @@ export type RequestRecord = Question & {
   timeline: { phase: Phase; at: number; seq: number }[];
 };
 const decode = (r: Record<string, unknown>) => JSON.parse(String(r.data)) as RequestRecord;
-export const binding = (state: State) =>
-  digest(['codex', state.id, state.binding?.accountKey, state.binding?.nativeId]);
+export function binding(state: State) {
+  const provider = state.active?.provider;
+  const session = provider ? state.chatBindings?.[provider] : state.binding;
+  return digest([provider ?? 'codex', state.id, session?.accountKey, session?.nativeId]);
+}
 
 // Native reverse RPC IDs exist only in the live adapter. Durable records
 // retain their local identity, operation and evidence, never a replayable RPC.
@@ -80,6 +83,9 @@ export class RequestRecords {
       .prepare('SELECT data FROM request_records WHERE seq>? ORDER BY seq LIMIT 101')
       .all(after)
       .map(decode);
+  }
+  directoryGrants(session: string, turn: string) {
+    return this.db.prepare("SELECT data FROM request_records WHERE session=? AND turn=? AND phase='applied' AND json_extract(data,'$.answer.decision')='accept' AND json_type(data,'$.request.directory')='object'").all(session,turn).map(decode);
   }
   recent(taskId: string) {
     return this.db
@@ -185,7 +191,7 @@ export class RequestRecords {
       const q = this.get(e.requestId);
       if (!q || q.executorSession !== sessionId || q.turnId !== e.turnId) return;
       if (e.reason === 'answered') {
-        if (q.phase === 'received') this.save(q, 'submitted', e.reason);
+        if (q.phase === 'received') this.save(q, q.request.kind==='approval' && q.request.directory ? 'applied' : 'submitted', e.reason);
       } else if (q.phase === 'open') this.save(q, 'expired', e.reason);
       else if (q.phase === 'received') this.save(q, 'uncertain', e.reason);
       return;

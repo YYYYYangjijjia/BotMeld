@@ -1,24 +1,39 @@
 import { refs, type Ref } from '../commands.ts';
 import { Fault, inputText, safeId, type Dict } from '../common.ts';
 import { occurrence, scheduleOf, type Schedule } from './calendar.ts';
-import { fields, identifiers, localId, oneOf, positive, type Caller, type Member } from './model.ts';
+import {
+  fields,
+  identifiers,
+  localId,
+  oneOf,
+  positive,
+  type Caller,
+  type Member,
+  type Task,
+} from './model.ts';
 import { Notices, value, type Timer } from './notices.ts';
+import { ScheduledRuns } from './scheduled-runs.ts';
 import type { WorkService } from './service.ts';
 
-type Routine = Schedule & {
+export type Routine = Schedule & {
   id: string;
   memberId: string;
   sessionId: string;
   revision: number;
   status: 'active' | 'paused' | 'cancelled' | 'invalid' | 'expired';
-  mode: Timer['mode'];
+  mode: Timer['mode'] | 'worker' | 'track';
+  title?: string;
+  workerId?: string;
+  needsWeb?: boolean;
+  notifyCoordinator?: boolean;
+  definition?: number; // changes only on edit, not on a trial or pause
   text: string;
   basedOn: Ref[];
   resumedBy?: Ref[];
   projects: { id: string; epoch: number }[];
   nextAt?: number;
   until?: number;
-  last?: { timerId?: string; at: number; trial: boolean };
+  last?: { timerId?: string; at: number; trial: boolean; blocked?: boolean };
 };
 
 export const routineActions = ['create', 'edit', 'pause', 'resume', 'cancel', 'run'] as const;
@@ -27,6 +42,7 @@ const notFound = () => new Fault('routine_not_found', 404);
 const day = 86400000;
 
 export class Routines {
+  readonly runs: ScheduledRuns;
   private readonly work: WorkService;
   private readonly notices: Notices;
   private readonly clock: () => number;
@@ -34,6 +50,7 @@ export class Routines {
     this.work = work;
     this.notices = notices;
     this.clock = clock;
+    this.runs = new ScheduledRuns(work);
     this.l.db.exec(
       'CREATE TABLE IF NOT EXISTS routines(' +
         'id TEXT PRIMARY KEY,session TEXT NOT NULL,status TEXT NOT NULL,due INTEGER,expiry INTEGER,data TEXT NOT NULL) STRICT;' +
@@ -63,7 +80,11 @@ export class Routines {
       )
       .run(r.id, r.sessionId, r.status, r.nextAt ?? null, r.until ?? null, JSON.stringify(r));
     const summary = { id: r.id, revision: r.revision, status: r.status, nextAt: r.nextAt };
-    this.l.store.append(r.sessionId, { type: 'board.routine', ...summary });
+    this.l.store.append(r.sessionId, {
+      type: 'board.routine',
+      ...summary,
+      blocked: r.last?.blocked && r.status === 'active',
+    });
     return summary;
   }
   private valid(r: Routine) {
@@ -103,6 +124,7 @@ export class Routines {
   }
   private retire(r: Routine, status: 'invalid' | 'expired' | 'cancelled') {
     this.cancelTimers(r);
+    this.runs.stop(r, status === 'invalid');
     r.revision++;
     r.status = status;
     r.nextAt = undefined;
@@ -110,6 +132,8 @@ export class Routines {
     r.basedOn = [];
     r.resumedBy = undefined;
     r.text = '';
+    r.title = undefined;
+    r.workerId = undefined;
     return this.save(r);
   }
   // Called in the same transaction as a grant change or source withdrawal.
@@ -118,6 +142,7 @@ export class Routines {
     for (const r of this.all(sessionId)) {
       if ((r.status === 'active' || r.status === 'paused') && !this.valid(r)) this.retire(r, 'invalid');
     }
+    if (!changedSource) this.runs.recheckGrants(sessionId);
     // A chat-requested trial can lose its own source without invalidating
     // the original plan. Close its inbox card even if already dispatched.
     if (changedSource) {
@@ -140,13 +165,19 @@ export class Routines {
       const valid = this.valid(r);
       const last = r.last;
       const n = last?.timerId && this.notices.item(localId('notice', last.timerId, m.id));
-      const state = n ? n.state : 'skipped';
+      const runs = valid ? this.runs.list(r) : [];
+      const state = n ? n.state : last?.timerId && runs[0]?.id === last.timerId ? runs[0].state : 'skipped';
       return {
         id: r.id,
         revision: r.revision,
         status: valid || r.status === 'expired' ? r.status : ('invalid' as const),
         text: valid ? r.text : '',
         mode: r.mode,
+        title: valid ? r.title : undefined,
+        workerId: valid ? r.workerId : undefined,
+        needsWeb: r.needsWeb,
+        notifyCoordinator: r.notifyCoordinator,
+        runs,
         time: r.time,
         timeZone: r.timeZone,
         weekdays: r.weekdays,
@@ -160,19 +191,49 @@ export class Routines {
 
   private settings(c: Dict, m: Member) {
     const fixed = scheduleOf(c.time, c.timeZone, c.weekdays);
-    const mode = oneOf(c.mode ?? 'followup', ['alert', 'followup'] as const);
+    const mode = oneOf(c.mode ?? 'followup', ['alert', 'followup', 'worker', 'track'] as const);
+    const workerId = mode === 'track' ? safeId(c.workerId) : undefined;
+    if (workerId) this.runs.target(m, workerId);
+    if (
+      (c.workerId !== undefined && !workerId) ||
+      (c.needsWeb !== undefined && typeof c.needsWeb !== 'boolean') ||
+      (c.needsWeb && mode !== 'worker' && mode !== 'track')
+    )
+      throw new Fault('invalid_routine', 400);
     const ids = identifiers(c.projectIds ?? [], 12);
     if (mode === 'alert' && ids.length) throw new Fault('invalid_routine', 400);
+    if (c.notifyCoordinator !== undefined && typeof c.notifyCoordinator !== 'boolean')
+      throw new Fault('invalid_routine', 400);
+    if (
+      c.notifyCoordinator &&
+      (ids.length !== 1 ||
+        !['worker', 'track'].includes(mode) ||
+        !this.l.directory(m).projects.some((p) => p.id === ids[0] && p.contact))
+    )
+      throw new Fault('human_preference', 403);
     const projects = ids.map((id) => {
       const grant = this.l.grant(m.id, id);
-      if (grant.mode === 'none') throw new Fault('project_not_found', 404);
+      if (grant.mode === 'none' || grant.untilTurn) throw new Fault('project_not_found', 404);
       return { id, epoch: grant.epoch };
     });
     const nextAt = occurrence(fixed, this.clock());
     const until = c.until === undefined ? undefined : positive(c.until);
     if (until !== undefined && (until <= nextAt || until > 253402300799999))
       throw new Fault('invalid_time', 400);
-    return { ...fixed, projects, mode, nextAt, until, text: inputText(c.text, 600).trim() };
+    const text = inputText(c.text, 4000).trim();
+    const title = c.title === undefined ? text.split('\n')[0]!.slice(0, 60) : inputText(c.title, 80).trim();
+    return {
+      ...fixed,
+      projects,
+      mode,
+      nextAt,
+      until,
+      text,
+      title,
+      workerId,
+      needsWeb: c.needsWeb === true,
+      notifyCoordinator: c.notifyCoordinator === true,
+    };
   }
   private sources(c: Dict, m: Member, caller?: Caller) {
     const chosen = refs(c.basedOn);
@@ -202,7 +263,19 @@ export class Routines {
       'basedOn',
       ...(action === 'create' ? [] : ['routineId', 'revision']),
       ...(['create', 'edit'].includes(action)
-        ? ['time', 'timeZone', 'weekdays', 'until', 'projectIds', 'text', 'mode']
+        ? [
+            'time',
+            'timeZone',
+            'weekdays',
+            'until',
+            'projectIds',
+            'text',
+            'mode',
+            'title',
+            'workerId',
+            'needsWeb',
+            'notifyCoordinator',
+          ]
         : []),
     ]);
     const basedOn = this.sources(c, m, caller);
@@ -214,6 +287,7 @@ export class Routines {
         sessionId: m.sessionId,
         status: 'active',
         revision: 1,
+        definition: 1,
         basedOn,
         ...this.settings(c, m),
       });
@@ -230,9 +304,17 @@ export class Routines {
       return this.save(r);
     }
     if (action === 'edit') {
-      Object.assign(r, this.settings(c, m), { basedOn, resumedBy: undefined, last: undefined });
+      const settings = this.settings(c, m);
+      this.runs.stop(r, false);
+      Object.assign(r, settings, {
+        basedOn,
+        resumedBy: undefined,
+        last: undefined,
+        definition: r.revision + 1,
+      });
       if (r.status === 'paused') r.nextAt = undefined;
     } else if (action === 'pause' && r.status === 'active') {
+      this.runs.stop(r, false);
       r.status = 'paused';
       r.nextAt = undefined;
     } else if (action === 'resume' && r.status === 'paused') {
@@ -246,6 +328,7 @@ export class Routines {
     return this.save(r);
   }
   private inFlight(r: Routine) {
+    if (this.runs.pending(r)) return true;
     if (!r.last?.timerId || r.mode === 'alert') return false;
     const id = localId('notice', r.last.timerId, r.memberId);
     const n = this.notices.item(id);
@@ -257,6 +340,12 @@ export class Routines {
   }
   private fire(r: Routine, at: number, trial?: string, input?: Ref[]) {
     const m = this.l.bot(r.memberId);
+    if (r.mode === 'worker' || r.mode === 'track') {
+      const id = localId('timer', r.id, trial ?? at);
+      const blocked = this.runs.fire(r, m, id, at, !!trial, input ?? []);
+      r.last = { at: this.clock(), timerId: id, trial: !!trial, blocked };
+      return;
+    }
     const timer: Timer = {
       id: localId('timer', r.id, trial ?? at),
       at,
@@ -292,19 +381,36 @@ export class Routines {
         if (!r.nextAt || r.nextAt > now) return;
         const at = occurrence(r, now, -1);
         // A corrected host clock or a changed schedule may revisit a slot.
-        const skipped =
-          at + day <= now || this.inFlight(r) || !!this.notices.timer(localId('timer', r.id, at));
+        const key = localId('timer', r.id, at);
+        const duplicate = !!this.notices.timer(key) || this.runs.seen(key);
+        const skipped = at + day <= now || this.inFlight(r) || duplicate;
         r.nextAt = occurrence(r, now);
         if (r.until && r.nextAt >= r.until) r.nextAt = undefined;
-        if (skipped) r.last = { at: now, trial: false };
-        else this.fire(r, at);
+        if (skipped) {
+          if (!duplicate && (r.mode === 'worker' || r.mode === 'track')) this.runs.skip(r, key, at);
+          // Preserve the live notice until it settles, even after another due slot.
+          if (r.mode === 'worker' || r.mode === 'track' || !this.inFlight(r))
+            r.last = { at: now, trial: false };
+        } else this.fire(r, at);
         this.save(r);
       });
+  }
+
+  executable(run: NonNullable<Task['routine']>) {
+    const r = this.get(run.id);
+    return !!r && r.definition === run.definition && this.valid(r) && (r.status === 'active' || run.trial);
   }
 
   // Scheduled checks can read only the selected projects, without copying
   // the project histories into a timer or a durable notice.
   scope(m: Member, turnId: string) {
+    if (m.role === 'worker') {
+      const d = this.l.delivery(turnId);
+      if (d && this.l.task(d.taskId).routine) {
+        const t = this.work.execution(m, turnId);
+        return new Set(t.routine!.projects.map((p) => p.id));
+      }
+    }
     if (!turnId.startsWith('notice_')) return;
     const id = this.notices.item(turnId)?.timerId;
     const timer = id && this.notices.timer(id);

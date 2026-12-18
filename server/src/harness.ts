@@ -86,7 +86,7 @@ export class Harness {
     };
   }
 
-  private view(t: Target) {
+  private view(t: Target, includeCodex = true) {
     const { db } = this.work.ledger;
     const rows = t.path.map((scope) => {
       const row = db.prepare('SELECT * FROM native_settings WHERE scope=?').get(scope);
@@ -130,7 +130,7 @@ export class Harness {
       flag('subagents'),
       restrict(flag('apps', external)),
     ];
-    const extensions = registrations().map((ext) => ({
+    const extensions = (includeCodex ? registrations() : []).map((ext) => ({
       ...restrict(setting(ext.id, false, external && this.limits.extensions !== false && ext.enabled)),
       ...(!ext.enabled && { blockedBy: 'registration' }),
       name: ext.name,
@@ -161,7 +161,7 @@ export class Harness {
   }
 
   effective(m: Member): NativePolicy {
-    const { items, extensions } = this.view(target(m));
+    const { items, extensions } = this.view(target(m), !m.provider);
     return {
       ...defaults,
       ...Object.fromEntries(items.map((i) => [i.key, i.enabled])),

@@ -753,6 +753,29 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
           )}
         </div>
       )}
+      {m && !m.quick && !m.direct && session?.threads && <section>
+        <div className="section-title">
+          <h3>{tr('原生上下文')}</h3>
+          <button type="button" className="secondary"
+            disabled={busy || !online || !!m.busy || !!session.active || !!session.review || !!session.background || !!session.recovery || !!session.queue.length || !!session.followups?.length || (!!session.threads.pending && !session.threads.cancellable)}
+            onClick={()=>{
+              const {revision,cancellable}=session.threads!;
+              const title=cancellable?tr('取消刷新'):tr('刷新上下文');
+              open({kind:'confirm',title,description:cancellable?tr('下一轮继续使用当前原生会话。'):tr('下次发言时新建原生会话，带入最近对话和工作变化。聊天记录、任务和记忆保留。旧会话归档后不再接收任务。'),
+                action:title,onConfirm:async()=>{await api.post('command',{kind:cancellable?'cancelRotation':'rotate',sessionId:m.sessionId,revision})}});
+            }}>{session.threads.cancellable?tr('取消刷新'):tr('刷新上下文')}</button>
+        </div>
+        {session.threads.pending && <small>{tr('等待新会话确认接收')}</small>}
+        <details><summary>{tr('近期原生会话')}</summary>
+          {session.threads.recent.map((v,i)=><div className="row" key={i}>
+            <small className="fill">{v.engine} · {v.archived ? tr('已归档') : v.current?tr('当前使用'):tr('可接续')}
+            {v.compactions>0 && tr(' · 已压缩 {0} 次',v.compactions)}
+            {v.capacity && v.used!==undefined && tr(' · 上下文 {0}%',Math.round(100*v.used/v.capacity))}
+            {v.reason && ' · '+(v.reason==='manual'?tr('手动刷新'):v.reason==='context_full'?tr('上下文已满'):tr('原会话失效'))}</small>
+            {(v.archived||v.lastAt) && <small>{new Date((v.archived||v.lastAt)!).toLocaleString(locale())}</small>}
+          </div>)}
+        </details>
+      </section>}
       {m && !m.direct && <HarnessLink memberId={m.id}/>}
       <Footer
         label={m ? tr('保存') : worker ? tr('创建 Worker') : tr('创建助手')}

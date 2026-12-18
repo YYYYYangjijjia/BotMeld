@@ -1,5 +1,6 @@
 // Each member owns a separate binding per provider. Only explicitly managed
 // sessions receive workspace tools. Discovery and quick chats remain isolated.
+import { intentPolicy, parseIntent, type Intent } from './codex/intent.ts';
 import { Host } from './codex/host.ts';
 import { ResumeTools } from './codex/resume-tools.ts';
 import { ManagedTools, type Managed } from './managed-tools.ts';
@@ -31,7 +32,7 @@ export type ChatBinding = {
 };
 type Output = (event: EngineEvent) => void;
 type Window = NonNullable<Awaited<ReturnType<typeof inspectCodex>>['quota']>['primary'];
-type Params = { managed?: Managed; model?: string; effort?: string; saved?: ChatBinding };
+type Params = { intent?: true; managed?: Managed; model?: string; effort?: string; saved?: ChatBinding };
 type Child = Host['child'];
 
 const agent = `---
@@ -194,6 +195,7 @@ export class ChatSession {
   readonly needsTerminalCheck = false;
   readonly dynamicToolNames: string[] = [];
   readonly provider: ChatProvider;
+  private readonly options: ChatOptions;
   private readonly proc: Child;
   private readonly host: Host;
   private tools?: ManagedTools;
@@ -205,12 +207,14 @@ export class ChatSession {
   private closed = false;
   private closing?: Promise<boolean>;
   private ready = false;
+  private confirmedToolFree = false;
   threadId: string = randomUUID();
   accountKey = '';
   model = '';
   info: EngineInfo = { signedIn: false, models: [], quota: null, quotaError: undefined };
 
-  private constructor(provider: ChatProvider, host: Host, emit: Output) {
+  private constructor(provider: ChatProvider, host: Host, emit: Output, options: ChatOptions) {
+    this.options = options;
     this.provider = provider;
     this.host = host;
     this.proc = host.child;
@@ -230,6 +234,8 @@ export class ChatSession {
     const id = params.saved?.nativeId ?? randomUUID();
     if (!nativeId.test(id)) throw new Fault('wrong_thread');
     const claude = provider === 'claude';
+    if ((probe && params.saved) || (params.intent && (!probe || !claude || params.managed)))
+      throw new Fault('native_unverified');
     if (!claude && existsSync(join(env.HOME!, '.gemini/config/hooks.json')))
       throw new Fault('native_unverified');
     const work = params.managed;
@@ -270,7 +276,12 @@ export class ChatSession {
           'stream-json',
           '--include-partial-messages',
           '--replay-user-messages',
-          ...(probe ? ['--no-session-persistence'] : [params.saved ? '--resume' : '--session-id', id]),
+          ...(probe && !work && !params.intent ? [] : [params.saved ? '--resume' : '--session-id', id]),
+          ...(probe ? ['--no-session-persistence'] : []),
+          ...(params.intent ? [
+            '--system-prompt',
+            intentPolicy + '\nReturn only one JSON object with keys "action" (search, handoff, none) and "subject" (string).',
+          ] : []),
           ...(params.model ? ['--model', params.model] : []),
           ...(params.effort ? ['--effort', params.effort] : []),
         ]
@@ -289,7 +300,7 @@ export class ChatSession {
       cwd: claude && work && !legacy ? work.cwd : cwd,
       env,
     });
-    const session = new ChatSession(provider, host, emit);
+    const session = new ChatSession(provider, host, emit, options);
     if (work) {
       session.allowed = allowed.includes('Agent') ? [...allowed, 'Task'] : allowed;
       session.tools = new ManagedTools(
@@ -360,6 +371,12 @@ export class ChatSession {
         )
           return;
         const update = value.update;
+        // ACP's live meter is distinct from cumulative billing or quota.
+        if (update.sessionUpdate === 'usage_update' && typeof update.used === 'number' &&
+            typeof update.size === 'number' && Number.isSafeInteger(update.used) && update.used >= 0 &&
+            Number.isSafeInteger(update.size) && update.size > 0 && update.used <= update.size) {
+          this.emit({type:'usage.updated', turnId:this.running.id, contextTokens:update.used,capacity:update.size});
+        }
         if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
           this.ack(this.running);
           const name =
@@ -595,9 +612,15 @@ export class ChatSession {
       )
     )
       throw new Fault('native_policy_mismatch');
-    if (tools && record(d.message) && Array.isArray(d.message.content)) {
+    if (d.type === 'system' && d.subtype === 'init')
+      this.confirmedToolFree = Array.isArray(d.tools) && d.tools.length === 0;
+    if (record(d.message) && Array.isArray(d.message.content)) {
       for (const block of d.message.content) {
         if (!record(block)) continue;
+        if (!tools) {
+          if (block.type === 'tool_use') throw new Fault('native_policy_mismatch');
+          continue;
+        }
         if (d.type === 'assistant' && block.type === 'tool_use') {
           this.ack(current);
           this.host.capture();
@@ -615,6 +638,10 @@ export class ChatSession {
       d.event.delta.type === 'text_delta'
     )
       this.chunk(d.event.delta.text);
+    if (d.type === 'system' && d.subtype === 'compact_boundary') {
+      this.emit({ type:'tool.completed', turnId:current.id, itemId:typeof d.uuid==='string'?d.uuid:current.id,
+        tool:'contextCompaction', status:'completed' });
+    }
     if (d.type === 'rate_limit_event') {
       const quota = claudeQuota(d.rate_limit_info);
       if (quota) this.emit({ type: 'quota.updated', limits: quota });
@@ -717,8 +744,49 @@ export class ChatSession {
   async checkSteer() {
     throw new Fault('unsupported_method', 409);
   }
-  async intent(): Promise<never> {
-    throw new Fault('unsupported_method', 409);
+  // Classify the observed human input in a separate, private Claude process.
+  // Never register MCP tools here, persist the probe, or fall back to another account.
+  async intent(text: string, signal: AbortSignal): Promise<Intent> {
+    if (this.provider !== 'claude' || !this.tools) throw new Fault('unsupported_method', 409);
+    const turn = this.running;
+    const current = () =>
+      turn && this.running === turn && !turn.stopping && !this.closed && !signal.aborted;
+    if (!current()) throw new Fault('stale_turn', 409);
+    const done = Promise.withResolvers<boolean>();
+    const stop = () => done.resolve(false);
+    const timer = setTimeout(stop, 30000);
+    signal.addEventListener('abort', stop);
+    let result: string | undefined;
+    let probe: ChatSession | undefined;
+    try {
+      probe = await ChatSession.open(
+        this.options,
+        'claude',
+        { intent: true, model: this.model === 'default' ? undefined : this.model },
+        (event) => {
+          if (event.type === 'message.completed') result = event.text;
+          if (event.type === 'turn.completed') done.resolve(event.status === 'completed');
+          if (event.type === 'engine.failed') stop();
+        },
+        true,
+      );
+      if (!current()) throw new Fault('stale_turn', 409);
+      if (!probe.info.signedIn || probe.accountKey !== this.accountKey) throw new Fault('profile_changed');
+      await probe.send(() => ({ text: JSON.stringify({ utterance: text }), clientUserMessageId: 'intent' }));
+      if (!(await done.promise) || !probe.confirmedToolFree || !result || !current())
+        throw new Fault('intent_unavailable', 409);
+      let value: Dict;
+      try {
+        value = object(JSON.parse(result));
+      } catch {
+        throw new Fault('intent_unavailable', 409);
+      }
+      return parseIntent(value, text);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+      await probe?.close();
+    }
   }
   answer(id: string, answer: Answer) {
     if (this.tools) return this.tools.answer(id, answer);

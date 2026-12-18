@@ -13,7 +13,7 @@ export function participants(t: Task) {
 export function hierarchy(leader: Member, all: Member[]): Graph {
   const crew = all.filter((m) => !m.archived);
   const bots = crew.filter((m) => m.role === 'bot' && m.id !== leader.id);
-  const direct = crew.filter((m) => m.creatorId === leader.id && m.role === 'worker');
+  const direct = crew.filter((m) => (m.managerId ?? m.creatorId) === leader.id && m.role === 'worker');
   const branches = [...bots, ...direct];
   const nodes: Vertex[] = [{ id: leader.id, x: 0, y: 0, z: 0 }];
   const edges: Edge[] = [];
@@ -22,7 +22,7 @@ export function hierarchy(leader: Member, all: Member[]): Graph {
     nodes.push({ id: m.id, x, y: 132, z: 0 });
     edges.push({ from: leader.id, to: m.id, kind: m.role === 'bot' ? 'team' : 'worker' });
     let y = 132;
-    for (const w of crew.filter((c) => c.role === 'worker' && c.creatorId === m.id)) {
+    for (const w of crew.filter((c) => c.role === 'worker' && (c.managerId ?? c.creatorId) === m.id)) {
       y += 113;
       nodes.push({ id: w.id, x, y, z: 0 });
       edges.push({ from: m.id, to: w.id, kind: 'worker' });

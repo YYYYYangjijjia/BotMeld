@@ -35,6 +35,7 @@ export type LocalTool = {
   description: string;
   inputSchema: Dict;
   tracked?: boolean;
+  approval?: (args: Dict) => Extract<Decision, {kind:"approval"}>;
   run: (args: Dict, signal: AbortSignal) => Promise<string>;
 };
 
@@ -153,7 +154,7 @@ export class Requests {
   open(rpcId: Origin, method: string, p: Dict, files?: FileAction[]) {
     if (this.calls.has(rpcId) || [...this.pending.values()].some((v) => v.rpcId === rpcId)) return;
     const tool = method === 'item/tool/call' ? this.tools.find((t) => t.name === p.tool) : undefined;
-    if (tool && typeof p.turnId === 'string' && record(p.arguments) && this.size < 32) {
+    if (tool && !tool.approval && typeof p.turnId === 'string' && record(p.arguments) && this.size < 32) {
       const controller = new AbortController();
       this.calls.set(rpcId, { turn: p.turnId, controller });
       const finish = (success: boolean, text: string) => {
@@ -170,7 +171,7 @@ export class Requests {
     }
     let request: Decision | undefined;
     try {
-      request = parseRequest(method, p, files);
+      request = tool?.approval ? tool.approval(object(p.arguments)) : parseRequest(method, p, files);
     } catch (e) {
       if (!(e instanceof Fault)) throw e;
     }
@@ -215,6 +216,13 @@ export class Requests {
     if (!pending) throw new Fault('request_expired', 409);
     const { rpcId, request, dynamic } = pending;
     if (request.kind === 'approval') {
+      if (request.directory && dynamic && 'decision' in answer && request.choices.includes(answer.decision)) {
+        const text = answer.decision === 'accept' ? 'Directory access granted for this work.' : 'Directory access declined. Do not retry.';
+        if (typeof rpcId === 'function') rpcId(true,text);
+        else this.wire.respond(rpcId,{success:true,contentItems:[{type:'inputText',text}]});
+        this.finish(id,pending,'answered');
+        return;
+      }
       if (
         typeof rpcId === 'function' ||
         !('decision' in answer) ||

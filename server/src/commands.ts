@@ -26,6 +26,7 @@ export type Command = { id: string; sessionId: string } & (
   | { kind: 'cancel'; targetId: string }
   | { kind: 'confirm' | 'recheck'; reviewId: string }
   | { kind: 'retry'; recoveryId: string }
+  | { kind: 'rotate' | 'cancelRotation'; revision: string }
   | { kind: 'resume' | 'release' | 'archive' | 'wake' }
 );
 
@@ -121,6 +122,10 @@ export function parseCommand(value: unknown): Command {
       break;
     case 'cancel':
       parsed = { ...key, kind, targetId: safeId(value.targetId) };
+      break;
+    case 'rotate':
+    case 'cancelRotation':
+      parsed = { ...key, kind, revision: safeId(value.revision) };
       break;
     case 'release':
     case 'resume':

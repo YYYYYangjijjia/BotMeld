@@ -40,3 +40,9 @@
 主参考 [OpenMausBot 的限量筛源](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/server/memory-dream.ts#L62-L101)和[有范围的读取](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/server/team-memory.ts#L348-L376)。其存储与授权模型不能直接替代 BotMeld 的项目授权和独立对话边界。[Agentix](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/app/Swarm/Web/pages.js#L195-L214) 的固定版本可确认整理状态、手动操作和周期提示，未核实完整执行器。撤销参考 [T3 Code](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/server/src/orchestration-v2/Adapters/claudeAutoMemoryRollback.ts) 的变更匹配原则。BotMeld 独立实现 SQLite 条目、来源与授权版本检查，沿用自己的原生引擎适配器。
 
 `server/test/memory.test.ts` 覆盖权限隔离、撤权、版本竞争、旧笔记迁移、来源撤回、决策替换、额度和进程容量。`clients/test/flows.e2e.ts` 的 `scoped memory` 覆盖 Electron 与真实本地 Server 联动、核对建议、撤销和草稿引用。测试使用本地协议替身，不调用真实模型。
+
+## 0.3.5 核心记忆
+
+在成员或项目的记忆面板中显式选择核心笔记。旧笔记保持普通。每个适用范围最多三条，每条最多 200 字符。受管 Bot 在前台轮次按当前成员和项目权限加载，按原生会话的实际接收结果去重。变更、取消或来源失效时，下次符合条件的输入附更正或清空提示。模型此前实际读过的内容无法从其历史追溯擦除。普通记忆按需读取。独立对话、原生直连和临时 Worker 不接收这组默认注入。
+
+Dreaming 保持可选，不是历史检索、交接或定时任务的前置步骤。没有可靠整理能力的引擎停用自动整理，仍可维护笔记。参见[加载与权限回归](../server/test/core-memory.test.ts)。

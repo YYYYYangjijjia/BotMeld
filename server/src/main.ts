@@ -9,7 +9,7 @@ import { createCodexProvider } from './native/codex.ts';
 import { createClaudeProvider } from './native/claude.ts';
 import { createAntigravityProvider } from './native/agy.ts';
 import { monitorTargets } from './monitors/probes.ts';
-import { localCodex } from './codex/host.ts';
+import { deferredCodex } from './codex/host.ts';
 import { nativeLimits } from './harness.ts';
 import { Runtime, workspaceKey } from './runtime.ts';
 import { Store } from './store.ts';
@@ -70,14 +70,15 @@ async function main() {
   )
     throw new Fault('invalid_shared_host');
   const file = stateFile(cwd);
-  const folders = serverFolders(process.env.BOTMELD_FILE_ROOTS ?? '', [cwd, dirname(file)]);
+  const folders = serverFolders(process.env.BOTMELD_FILE_ROOTS ?? '', [cwd, dirname(file)], process.env.BOTMELD_FILE_WRITE_ROOTS);
+  delete process.env.BOTMELD_FILE_WRITE_ROOTS;
   delete process.env.BOTMELD_FILE_ROOTS;
   const options = {
     chatEngines: { root: join(dirname(file), 'chat-engines') },
     sharedCodex: socket
       ? { socket, memberId: safeId(member), workspaceWrite: sharedWrite === '1' }
       : undefined,
-    launch: localCodex(cwd, process.env.BOTMELD_NATIVE_SUBAGENTS === '1'),
+    launch: deferredCodex(cwd, process.env.BOTMELD_NATIVE_SUBAGENTS === '1'),
     harness: nativeLimits(process.env),
     fixedApproval: process.env.BOTMELD_APPROVAL_POLICY === undefined ? undefined : approval as 'never' | 'untrusted' | 'on-request',
     nativeProviders: [
@@ -89,6 +90,7 @@ async function main() {
     monitorTargets: monitorTargets(process.env.BOTMELD_MONITORS_FILE, cwd),
     approvalTtlMs: 24 * 60 * 60 * 1000,
     pressure: memoryPressure,
+    historyChars: Number(process.env.BOTMELD_HISTORY_CHARS ?? 3600),
     maxHosts: Number(process.env.BOTMELD_MAX_HOSTS ?? 4),
     session: {
       ...(approval === 'never' ? {} : { approvalPolicy: approval as 'untrusted' | 'on-request' }),
@@ -100,7 +102,7 @@ async function main() {
     file,
     workspaceKey(options),
     Date.now,
-    workspaceKey({ ...options, harness: undefined }),
+    () => workspaceKey({ ...options, harness: undefined }),
   );
   let stopPairing: (() => void) | undefined;
   try {

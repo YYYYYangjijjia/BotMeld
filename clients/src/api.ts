@@ -21,6 +21,8 @@ export type Member = {
   instructions?: string;
   delegation?: string;
   creatorId?: string;
+  managerId?: string;
+  departure?: 'pending' | 'left';
   globalId?: string;
   taskId?: string;
   provider?: 'claude' | 'antigravity';
@@ -31,6 +33,7 @@ export type Member = {
   tool?: Prop;
   displayTool?: Prop;
   pinned?: boolean;
+  routineId?: string;
   needsHuman?: boolean;
   busy?: boolean;
   archived?: boolean;
@@ -54,6 +57,7 @@ export type Home = Snapshot & {
   managedEngines?: boolean;
   memberFiles?: boolean;
   serverFolders?: boolean;
+  directoryAccess?: boolean;
   memoryTools?: boolean;
   nativeSessions?: boolean;
   petAccessories?: boolean;
@@ -87,6 +91,8 @@ export type Results = {
   speech:import('./speech.ts').SpeechStatus;
   presets: ReturnType<Runtime['presets']['read']>;
   savePresets: ReturnType<Runtime['presets']['read']>;
+  directories: ReturnType<NonNullable<Runtime['directories']>['read']>;
+  saveDirectory: ReturnType<NonNullable<Runtime['directories']>['save']>;
   harness: HarnessView;
   saveHarness: HarnessView;
   skills: Awaited<ReturnType<Runtime['skills']>>;

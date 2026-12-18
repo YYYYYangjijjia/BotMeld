@@ -7,6 +7,7 @@ import type { StopResult } from './codex/session.ts';
 import type { Diagnostic, Recovery } from './recovery.ts';
 
 export type Review = {
+  provider?: ChatProvider;
   id: string;
   reason: string;
   turnId?: string;
@@ -53,6 +54,8 @@ export type State = {
   // Private correlation persisted in the same transaction as the first
   // sending event. Never expose the provider's session or turn identifiers.
   flight?: {
+    handoff?: string;
+    core?: string;
     turnId: string;
     bindingKey: string;
     provider?: ChatProvider;
@@ -110,7 +113,7 @@ export class Store {
   private readonly clock: () => number;
   private readonly listeners = new Set<() => void>();
 
-  constructor(path: string, scope: string, clock: () => number = Date.now, legacyScope?: string) {
+  constructor(path: string, scope: string, clock: () => number = Date.now, legacyScope?: string | (() => string)) {
     this.clock = clock;
     const db = (this.db = new DatabaseSync(path, {
       allowExtension: false,
@@ -136,10 +139,12 @@ export class Store {
       `);
       db.prepare("INSERT OR IGNORE INTO meta VALUES('scope',?)").run(scope);
       // Migrate only the exact old binding. Never adopt a different account home or workspace.
-      if (legacyScope && legacyScope !== scope)
-        db.prepare("UPDATE meta SET value=? WHERE key='scope' AND value=?").run(scope, legacyScope);
-      if (db.prepare("SELECT value FROM meta WHERE key='scope'").get()?.value !== scope)
-        throw new Fault('different_workspace', 409);
+      const saved = db.prepare("SELECT value FROM meta WHERE key='scope'").get()?.value;
+      if (saved !== scope) {
+        const previous = typeof legacyScope === 'function' ? legacyScope() : legacyScope;
+        if (!previous || previous !== saved) throw new Fault('different_workspace', 409);
+        db.prepare("UPDATE meta SET value=? WHERE key='scope' AND value=?").run(scope, previous);
+      }
     } catch (e) {
       db.close();
       if ((e as { errcode?: number }).errcode === 5) throw new Fault('database_in_use', 409);

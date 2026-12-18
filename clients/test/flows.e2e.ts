@@ -504,15 +504,19 @@ test(
     await p.locator('.who').click();
     await button('跨项目协作').click();
     const select = sheet.getByLabel('课题组 的访问范围');
+    assert.equal(await select.inputValue(), 'inherit');
+    assert.equal(await sheet.getByLabel('全局默认访问策略').inputValue(), 'collaborate');
+    assert.equal(await sheet.getByLabel('本项目访问策略').inputValue(), 'inherit');
+    await sheet.getByText('协作权限与访问记录').click();
+    await sheet.getByLabel('允许向共享板发消息').click();
+    await button('确认更改').click();
+    await until(() => app.work.ledger.grant('papers','sample').contact===true);
     for (const m of ['view', 'join', 'none']) {
       await select.selectOption(m);
       await button('确认更改').click();
       await until(() => app.work.ledger.grant('papers', 'sample').mode === m);
       await select.waitFor();
-      await p.waitForFunction(
-        (m) => document.querySelector<HTMLSelectElement>('.sheet-body:not([hidden]) select')?.value === m,
-        m,
-      );
+      await select.locator('option:checked[value="' + m + '"]').waitFor({ state: 'attached' });
     }
     await close();
     await contact('Alice').click();
@@ -1046,6 +1050,17 @@ test(
     await button('确认取消').click();
     await card.waitFor({ state: 'hidden' });
     assert.equal(app.work.desk('papers').routines.length, 0);
+    await button('新建周期任务').click();
+    await sheet.getByLabel('运行方式').selectOption('worker');
+    await sheet.getByLabel('任务名称').fill('文献月报');
+    await sheet.getByLabel('执行说明').fill('按 DOI 核对文献并交付结果');
+    await button('保存周期任务').click();
+    await card.getByText('文献月报').waitFor();
+    await card.getByText('试运行', { exact: true }).click();
+    await card.locator('summary').click();
+    await card.getByRole('button', { name: '任务详情' }).waitFor();
+    assert.ok(plan().runs[0]?.taskId);
+    assert.equal(plan().mode, 'worker');
   },
 );
 
@@ -1412,8 +1427,18 @@ test(
     await button('添加笔记').click();
     await p.getByLabel('新笔记').fill('本周核对抽样方案');
     assert.equal(await notes.getByLabel('检索范围').inputValue(), 'human');
+    assert.equal(await notes.getByLabel('设为核心记忆').count(), 0);
     await notes.getByLabel('检索范围').selectOption('grant');
+    const core = notes.getByLabel('设为核心记忆');
+    assert.equal(await core.isChecked(), false);
+    await core.check();
+    await notes.getByLabel('检索范围').selectOption('human');
+    await notes.getByLabel('检索范围').selectOption('grant');
+    assert.equal(await core.isChecked(), false);
+    await core.check();
     await button('保存笔记').click();
+    await notes.getByText('核心记忆', { exact: false }).first().waitFor();
+    await until(() => app.notes.list({ projectId: 'sample' }).items.some((n) => n.core));
     await notes.getByText('项目成员和获授权的全局助手可检索').waitFor();
     const record = app.work.board.command({
       kind: 'decision',
@@ -1622,4 +1647,55 @@ test('vertical wheel over a Markdown table scrolls chat, horizontal wheel scroll
   await p.waitForFunction(y=>document.querySelector('.bubbles')!.scrollTop < y-20,start);
   await p.mouse.wheel(150,0);
   await p.waitForFunction(()=>document.querySelector('.theirs .table-scroll')!.scrollLeft>0);
+});
+
+test('directory access settings and one-time approval work without a linked project', {timeout:35000},async t=>{
+  const temp=mkdtempSync(join(tmpdir(),'bm-dirs-'));
+  t.after(()=>rmSync(temp,{recursive:true,force:true}));
+  const root=join(temp,'Data');
+  mkdirSync(join(root,'Study'),{recursive:true});
+  writeFileSync(join(root,'Study','note.md'),'hello-folder');
+  const {button,sheet,app,sid,l,closed,close,send,see}=await open(t,[],true,root);
+  await button('设置').click();
+  await sheet.getByText('全局默认权限与 Skills').click();
+  await sheet.getByText('服务器目录权限').click();
+  await sheet.getByText('Data',{exact:true}).click();
+  await sheet.getByLabel('目录访问范围').selectOption('read');
+  await button('保存目录权限').click();
+  await until(()=>app.directories!.read().items[0]?.mode==='read');
+  await close();
+  await closed();
+  await button('成员设置').click();
+  await sheet.getByText('工作能力与 Skills').click();
+  await sheet.getByText('服务器目录权限').click();
+  await sheet.getByText('Data',{exact:true}).click();
+  await sheet.getByText('Study',{exact:true}).click();
+  await sheet.getByLabel('目录访问范围').selectOption('ask');
+  await button('保存目录权限').click();
+  await until(()=>app.directories!.read(l.actor(sid)!.id).items.some(i=>i.custom==='ask'));
+  await close();
+  await closed();
+  await send('Test folder request');
+  await button('查看审批').first().click();
+  await sheet.getByText('临时目录授权').waitFor();
+  await button('批准本次').click();
+  await see('hello-folder');
+});
+
+
+test('member settings refresh native context without changing the conversation', {timeout:40000}, async t=>{
+  const {button, send, see, app, sid, close, closed}=await open(t);
+  await send('hello');
+  await see('hello');
+  const view=()=>app.snapshot().sessions.find(s=>s.id===sid)!.threads!;
+  const prior=view().revision;
+  await button('成员设置').click();
+  await button('刷新上下文').click();
+  await button('刷新上下文').click();
+  await button('取消刷新').waitFor();
+  await close();
+  await closed();
+  await send('second');
+  await until(()=>view().revision!==prior && view().recent.some(v=>v.archived&&v.reason==='manual'));
+  await see('second');
 });

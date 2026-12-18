@@ -1,6 +1,6 @@
 import { tr } from './locale.ts';
 import { useState } from 'react';
-import { Blocks, BookOpen, RotateCcw } from 'lucide-react';
+import { FolderLock, Blocks, BookOpen, RotateCcw } from 'lucide-react';
 import type { HarnessView } from './api.ts';
 import { useAction, useRead, useUI } from './context.ts';
 import { Footer, Row, Loading, Field } from './shared.tsx';
@@ -176,6 +176,11 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
         )}
         {view.items.slice(0, 4).map((i) => line(i, ...labels()[i.key]))}
       </section>
+      {home.directoryAccess && !projectId && (!memberId || home.members.some(m=>m.id===memberId && m.role==='bot' && !m.quick)) && (
+        <Row icon={FolderLock} titleText={tr('服务器目录权限')}
+          detail={memberId ? tr('单独设置，Worker 随任务继承') : tr('设置所有 Bot 的默认目录权限')}
+          onClick={()=>open({kind:'directories',memberId})} />
+      )}
       <section>
         <Row
           icon={BookOpen}

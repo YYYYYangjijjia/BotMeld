@@ -50,6 +50,10 @@ function assigned(text) {
   if (!brief && !text.startsWith('The human updated this assignment.')) return false;
   assignment = JSON.parse(text.slice(text.indexOf('{')));
   const { taskId, version } = assignment;
+  if (brief && assignment.brief === 'folder-request') {
+    call('folder-grant','directory_request',{path:'Data/Study',mode:'read',reason:'Read notes'});
+    return true;
+  }
   if (brief && assignment.brief === 'search') {
     item('completed', {
       type: 'collabAgentToolCall',
@@ -135,6 +139,7 @@ function assigned(text) {
       },
     });
   else if (
+    assignment.text === 'deliver-with-items' ||
     assignment.text === 'deliver' ||
     assignment.brief === 'deliver' ||
     assignment.changes?.some((c) => c.text === 'deliver')
@@ -144,6 +149,7 @@ function assigned(text) {
       taskId,
       version,
       summary: 'complete',
+      ...(assignment.text === 'deliver-with-items' ? { items: ['DOI:example'] } : {}),
       markdown: '## Evidence\nReport only ' + version,
     });
   else
@@ -163,6 +169,14 @@ input.on('close', () => {
 for await (const line of input) {
   const { id, method, params: p, result: value, error } = JSON.parse(line);
   if (!method) {
+    if (id === 'folder-before-delegation' && value?.success) {
+      call('delegate-folder','work_delegate',{key:'read',title:'Folder',brief:'research'});
+      continue;
+    }
+    if (id === 'folder-grant' && value?.success) {
+      call('folder-result','directory_files',{path:'Data/Study/note.md'});
+      continue;
+    }
     if (id === 'memory-preview' && value?.success) {
       const { items } = JSON.parse(value.contentItems[0].text);
       call('memory-full', 'memory_read', { handle: items[0]?.handle });
@@ -323,6 +337,10 @@ for await (const line of input) {
       if (process.env.SLOW_OPEN) await new Promise((resolve) => setTimeout(resolve, 200));
       if (method === 'thread/start' && !p.dynamicTools?.some((t) => t.name === 'botmeld_ask')) {
         reject(id, -32602);
+        break;
+      }
+      if (p.threadId && process.env.MISSING_RESUME) {
+        send({ id, error: { code: -32600, message: 'thread not found: ' + p.threadId } });
         break;
       }
       if (p.threadId === 'gone') {
@@ -491,6 +509,14 @@ for await (const line of input) {
         call('memory-preview', 'memory_index', { query: '列表' });
         break;
       }
+      if (text === 'Test delegate folder') {
+        call('folder-before-delegation','directory_request',{path:'Data/Study',mode:'read',reason:'Delegate notes'});
+        break;
+      }
+      if (text === 'Test folder request') {
+        call('folder-grant','directory_request',{path:'Data/Study',mode:'read',reason:'Read notes'});
+        break;
+      }
       if (text.startsWith('Test tool:')) {
         const { tool, args } = JSON.parse(text.slice(10));
         call('script', tool, args);
@@ -505,8 +531,8 @@ for await (const line of input) {
         complete('failed');
         break;
       }
-      if (text === 'quota') {
-        const error = { codexErrorInfo: 'usageLimitExceeded', message: 'PRIVATE' };
+      if (text === 'quota' || text === 'context-full') {
+        const error = { codexErrorInfo: text === 'quota' ? 'usageLimitExceeded' : 'contextWindowExceeded', message: 'PRIVATE' };
         note('error', { willRetry: false, error });
         note('turn/completed', { turn: { id: turnId, status: 'failed', error } });
         break;

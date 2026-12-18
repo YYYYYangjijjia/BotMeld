@@ -1,3 +1,4 @@
+import { visibleMessage as visible } from './messages.ts';
 import { inputText } from './common.ts';
 import type { Runtime } from './runtime.ts';
 import type { EngineEvent } from './codex/events.ts';
@@ -6,10 +7,6 @@ import { fallback } from './work/ledger.ts';
 
 // These reads belong to the paired human's device. Model tools use the
 // per-member ledger and never get the user's personal directory or search.
-const visible = `NOT EXISTS (SELECT 1 FROM messages newer WHERE newer.session=m.session
-  AND newer.id=m.id AND newer.version>m.version)
-  AND json_extract(detail,'$.hidden') IS NOT 1 AND json_extract(detail,'$.withdrawn') IS NOT 1 AND body<>''`;
-
 export function workspace(app: Runtime, device = 'server') {
   const l = app.work.ledger;
   const counts = app.decisions.counts();
@@ -67,7 +64,7 @@ export function workspace(app: Runtime, device = 'server') {
     quickArchiveDays: app.quick.days(),
     petAccessories: true,
     projects,
-    members: [...members, ...direct],
+    members: [...members.filter((m) => m.departure !== 'left'), ...direct],
     counts,
     speech: true,
     memoryTools: true,

@@ -52,6 +52,8 @@ const tools: Record<string, string> = translated({
   work_remind: '安排提醒',
   work_list: '查看工作列表',
   work_read: '查看任务与报告',
+  directory_request: '申请目录权限',
+  directory_files: '访问服务器目录',
   work_delegate: '委派任务',
   work_assign: '分配执行者',
   work_control: '调整任务',

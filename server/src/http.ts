@@ -4,6 +4,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { Fault, safeId, record } from './common.ts';
 import type { Runtime } from './runtime.ts';
 import { SpeechService, type SpeechOptions } from './speech/service.ts';
+import { DirectoryAccess } from './directory-access.ts';
 import type { serverFolders } from './project-files.ts';
 import { administrator } from './devices.ts';
 import { workspace, timeline, search } from './workspace.ts';
@@ -11,6 +12,7 @@ import { workspace, timeline, search } from './workspace.ts';
 const maxBody = 512 * 1024;
 const queries = new Map<string, string[]>([
   ['/v1/engine', ['provider']],
+  ['/v1/directories', ['memberId','path']],
   ['/v1/harness', ['memberId', 'projectId']],
   ['/v1/skills', ['memberId', 'projectId']],
   ['/v1/memory', ['botId', 'projectId', 'details', 'sharedProject']],
@@ -75,6 +77,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
   const port = config.port ?? 0;
   if (!Number.isInteger(port) || (port !== 0 && (port < 1024 || port > 65535 || port === 8443)))
     throw new Fault('invalid_port', 400);
+  if(config.folders?.enabled) app.directories=new DirectoryAccess(app,config.folders);
   const speech = new SpeechService(app.devices, app.work.ledger, config.speech);
   const expected = Buffer.from('Bearer ' + config.token);
   function authenticate(request: IncomingMessage) {
@@ -107,9 +110,10 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
     if (pathname === '/v1/pair' && request.method === 'POST')
       return json(response, 200, { ...app.devices.pair(await body(request)), publicOrigin: config.publicOrigin });
     const peer = authenticate(request);
-    if ((pathname === '/v1/harness' || pathname === '/v1/skills') && !peer.manage)
+    if ((pathname === '/v1/directories' || pathname === '/v1/harness' || pathname === '/v1/skills') && !peer.manage)
       throw new Fault('device_admin_required', 403);
     if (request.method === 'GET') {
+      if (pathname === '/v1/directories' && app.directories) return json(response,200,app.directories.read(searchParams.get('memberId') ?? undefined, searchParams.get('path') || undefined));
       if (pathname === '/v1/presets') return json(response,200,app.presets.read());
       if (pathname === '/v1/harness' && app.harness)
         return json(response, 200, app.harness.read(Object.fromEntries(searchParams)));
@@ -206,7 +210,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         );
       if (pathname === '/v1/snapshot') return json(response, 200, app.snapshot());
       if (pathname === '/v1/workspace') return json(response, 200, {
-        ...workspace(app, peer.id), memberFiles: true, serverFolders: peer.manage && !!config.folders?.enabled,
+        ...workspace(app, peer.id), directoryAccess: peer.manage && !!app.directories, memberFiles: true, serverFolders: peer.manage && !!config.folders?.enabled,
       });
       if (pathname === '/v1/attachments')
         return json(
@@ -255,6 +259,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         return json(response, 200, result);
       }
       const result = await app.store.fromDevice(peer.id, () => {
+        if (pathname === '/v1/directories' && app.directories) return app.directories.save(data);
         if (pathname === '/v1/presets') return app.presets.save(data,peer.id);
         if (pathname === '/v1/harness' && app.harness) {
           const saved=app.harness.save(data);
@@ -277,7 +282,15 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
           }
           return app.uploads.command(peer.id, data);
         }
-        if (pathname === '/v1/work') return app.work.command(data);
+        if (pathname === '/v1/work') {
+          if (
+            record(data) &&
+            ['visitPolicy', 'channels', 'access'].includes(String(data.kind)) &&
+            !peer.manage
+          )
+            throw new Fault('device_admin_required', 403);
+          return app.work.command(data);
+        }
         if (pathname === '/v1/board') return app.work.board.command(data);
         if (pathname === '/v1/messages') {
           if (record(data) && data.kind === 'reply') return app.command(data);

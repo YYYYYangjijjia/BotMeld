@@ -1,3 +1,8 @@
+import { Threads, targetOf } from './threads.ts';
+import { binding as threadKey } from './handoff.ts';
+import { membership } from './recall.ts';
+import { historyRule } from './history.ts';
+import { Continuity } from './continuity.ts';
 import { randomBytes } from 'node:crypto';
 import { codeOf, digest, Fault, safeId, record } from './common.ts';
 import {
@@ -51,6 +56,7 @@ import { nativeTools } from './native/tools.ts';
 type Options = {
   nativeProviders?: NativeProvider[];
   chatEngines?: ChatOptions;
+  historyChars?: number;
   sharedCodex?: { socket: string; memberId: string; workspaceWrite?: boolean };
   launch: Launch;
   harness?: NativeLimits;
@@ -58,7 +64,7 @@ type Options = {
   monitorTargets?: Target[];
   autoRegister?: boolean;
   approvalTtlMs?: number;
-  session?: Pick<SessionOptions, 'instructions' | 'model' | 'approvalPolicy'>;
+  session?: Pick<SessionOptions, 'instructions' | 'model' | 'approvalPolicy' | 'ephemeral'>;
   toolsFor?: (sessionId: string) => SessionOptions['tools'];
   turn?: TurnOptions;
   maxHosts?: number;
@@ -118,9 +124,9 @@ type Slot = {
 };
 
 export function workspaceKey(options: Options) {
-  const { cwd, bin, args, env } = options.launch;
+  const { cwd, bin, env } = options.launch;
   if (options.harness) return digest(['botmeld-2', cwd, bin, env?.CODEX_HOME ?? env?.HOME]);
-  return digest(['codex-stdio-1', cwd, bin, args, env?.CODEX_HOME ?? env?.HOME, options.session]);
+  return digest(['codex-stdio-1', cwd, bin, options.launch.args, env?.CODEX_HOME ?? env?.HOME, options.session]);
 }
 
 // Use the same data for host invalidation, initial instructions and resumed
@@ -136,8 +142,11 @@ function managedProfile(member?: Member) {
 }
 
 export class Runtime {
+  directories?: import('./directory-access.ts').DirectoryAccess;
   readonly store: Store;
   readonly messages: Messages;
+  readonly threads: Threads;
+  readonly continuity: Continuity;
   readonly uploads: Uploads;
   readonly work: WorkService;
   readonly harness?: Harness;
@@ -165,6 +174,7 @@ export class Runtime {
   get chatEngines() { return !!this.options.chatEngines; }
   private readonly probes = new Map<ChatProvider, Promise<EngineInfo>>();
   private readonly chatUsage = new Map<ChatProvider, { account: string; quota: EngineInfo['quota']; at: number }>();
+  private claudeIntent?: ReturnType<ChatSession['intent']>;
   private inspection?: ReturnType<typeof inspectCodex>;
   private discovery?: ReturnType<typeof discoverSkills>;
 
@@ -172,6 +182,7 @@ export class Runtime {
     this.store = store;
     this.options = options;
     this.clock = options.clock ?? Date.now;
+    this.threads = new Threads(store, this.clock);
     this.uploads = new Uploads(
       store,
       options.launch.cwd,
@@ -202,11 +213,12 @@ export class Runtime {
     this.decisions = this.work.decisions;
     if (options.harness || options.chatEngines)
       this.harness = new Harness(this.work, options.harness ?? {}, (scope) => this.work.files.writable(scope), options.fixedApproval ?? options.session?.approvalPolicy);
+    this.work.board.routines.runs.canSearch = (member) => member.provider !== 'antigravity' && !!this.harness?.effective(member).web;
     this.deviceActions = new DeviceActions(this.devices, this.work);
     this.inbox = new Inbox(store, this.decisions);
     this.notes = new Notes(this.work, this.clock, {
       available: (automatic) => {
-        if (this.closing || this.options.pressure?.() || this.inspection || this.probes.size || this.discovery) return false;
+        if (this.closing || this.options.pressure?.() || this.inspection || this.claudeIntent || this.probes.size || this.discovery) return false;
         const slots = [...this.slots.values()];
         if (
           slots.some(
@@ -220,6 +232,7 @@ export class Runtime {
       run: (job) => consolidate(this.options.launch, job),
       release: () => this.schedule(),
     });
+    this.continuity = new Continuity(this.work, options.historyChars, this.notes);
     this.presets = new PresetLibrary(store);
     this.monitors = new Monitors(
       this.work,
@@ -259,6 +272,11 @@ export class Runtime {
       this.work.project(entry, state);
       this.quick.project(entry);
       this.independent.project(entry);
+      this.continuity.history.project(entry);
+      if (['host.ready','turn.completed','usage.updated','tool.completed'].includes(entry.event.type)) {
+        const m=this.work.ledger.actor(state.id);
+        if(m && !m.quick) this.threads.project(entry,state);
+      }
     };
     this.capacity = options.maxHosts ?? 4;
     if (!Number.isSafeInteger(this.capacity) || this.capacity < 1) throw new Fault('invalid_host_limit', 400);
@@ -302,6 +320,8 @@ export class Runtime {
       const { id, role, active, review, paused, archived, queue } = state;
       const provider = active ? active.provider : this.work.ledger.actor(id)?.provider;
       const binding = provider ? state.chatBindings?.[provider] : state.binding;
+      const actor = binding && this.work.ledger.actor(id);
+      const target = actor && !actor.quick && targetOf(state,provider);
       return {
         id,
         role,
@@ -321,6 +341,7 @@ export class Runtime {
         background: state.background,
         model: binding?.model,
         bound: !!binding,
+        ...(target && {threads:this.threads.view(target)}),
       };
     });
     return { cursor: this.store.latest(), sessions: structuredClone(sessions) };
@@ -328,7 +349,7 @@ export class Runtime {
 
   private probeAvailable() {
     const occupied = [...this.slots.values()].filter((s) => s.host || s.opening).length;
-    const probes = this.probes.size + Number(!!this.discovery) + Number(!!this.inspection);
+    const probes = this.probes.size + Number(!!this.claudeIntent) + Number(!!this.discovery) + Number(!!this.inspection);
     // A selection uses one host and keeps one more available for the next chat.
     const reserved = this.notes.dreams.busy ? 2 : 0;
     return !this.options.pressure?.() && occupied + probes + reserved < this.capacity;
@@ -488,6 +509,11 @@ export class Runtime {
   private async dispatch(c: Command, signal?: Signal) {
     const destination = c.kind === 'answer' ? this.decisions.target(c).executorSession : c.sessionId;
     if (this.native?.away(destination)) throw new Fault('native_away', 409);
+    if (
+      ['send', 'queue', 'message', 'steer'].includes(c.kind) &&
+      this.work.ledger.actor(destination)?.departure === 'left'
+    )
+      throw new Fault('member_left', 409);
     let slot = this.slots.get(destination);
     if (!slot) {
       if (this.work.ledger.deleted(c.sessionId)) throw new Fault('quick_not_found', 404);
@@ -651,6 +677,11 @@ export class Runtime {
         const { turnId } = request;
         if (request.via === 'message' && !current && state.queue.length >= 16)
           throw new Fault('queue_full', 409);
+        if (request.request.kind === 'approval' && request.request.directory &&
+            'decision' in c.answer && c.answer.decision === 'accept') {
+          if (!this.directories || !current || !c.revision) throw new Fault('directory_denied',403);
+          this.directories.check(state, request.request.directory, device);
+        }
         Object.assign(receipt, this.decisions.records.start(c));
         if (request.via === 'message') {
           const text = messageAnswer(request.request, c.answer);
@@ -808,6 +839,12 @@ export class Runtime {
       case 'confirm': {
         if (state.review?.id !== c.reviewId || checking(state.recovery)) throw new Fault('stale_review', 409);
         if (s.host) throw new Fault('host_still_running', 409);
+        // Never replay a failed turn. Only after the human settled the
+        // uncertainty can the next input use a clean context.
+        const actor = this.work.ledger.actor(state.id);
+        const old=actor && !actor.quick && targetOf(state,state.review.provider);
+        if(state.review.reason==='context_full' && old && !state.followups?.length &&
+           !state.background && !this.threads.pending(old)) this.threads.request(old,'context_full');
         state.review = undefined;
         state.flight = undefined;
         this.store.record(state, { type: 'session.confirmed', reviewId: c.reviewId }, 'user', true, receipt);
@@ -817,6 +854,29 @@ export class Runtime {
         state.paused = false;
         this.store.record(state, { type: 'session.resumed' }, 'user', true, receipt);
         break;
+      case 'rotate':
+      case 'cancelRotation': {
+        const actor=this.work.ledger.actor(state.id);
+        const t=actor && !actor.quick && targetOf(state,actor.provider);
+        if(!actor || !t || c.revision!==threadKey(t))throw new Fault('native_changed',409);
+        const check=()=>{
+          const live=this.work.ledger.actor(state.id);
+          if(!live || live.provider!==actor.provider || this.native?.away(state.id) || state.active || state.flight ||
+            state.review || state.followups?.length || state.background || state.queue.length || state.recovery ||
+            s.opening || s.host?.busy || (live.role==='worker' && this.work.ledger.current(live.id)))
+            throw new Fault('not_idle',409);
+          membership(this.work.ledger,live);
+        };
+        check();
+        if(s.host && !(await this.release(s,'rotation')))throw new Fault('release_unconfirmed',409);
+        check();
+        this.store.transaction(()=>{
+          if(c.kind==='rotate')this.threads.request(t,'manual');
+          else this.threads.cancel(t);
+          this.store.record(state,{type:'session.rotation',engine:t.engine,pending:c.kind==='rotate'},'user',true,receipt);
+        });
+        break;
+      }
       case 'release':
         if (!this.idleCandidate(s)) throw new Fault('not_idle', 409);
         if (!(await this.release(s, 'manual', receipt))) throw new Fault('release_unconfirmed', 409);
@@ -1147,7 +1207,7 @@ export class Runtime {
     } else state.flight = undefined;
     this.clearTimer(s);
     state.recovery = undefined;
-    state.review = { id: recoveryId(), reason, turnId, stop, diagnostic, canRecheck, outcome };
+    state.review = { id: recoveryId(), reason, turnId, stop, diagnostic, canRecheck, outcome, provider: state.active?.provider };
     state.background = undefined;
     state.active = undefined;
     state.paused = true;
@@ -1235,7 +1295,16 @@ export class Runtime {
     }
     const turnId = s.turns.get(e.turnId);
     if (!turnId) return;
-    if (e.type === 'input.observed') return this.messages.observed(state, turnId, e);
+    if (e.type === 'input.observed') {
+      return this.store.transaction(() => {
+        this.messages.observed(state, turnId, e);
+        if (turnId === e.clientId && state.flight?.turnId === turnId) {
+          this.continuity.received(state);
+          const t=targetOf(state,state.flight.provider);
+          if(t)this.threads.received(t);
+        }
+      });
+    }
     if (e.type === 'message.started' || e.type === 'message.delta' || e.type === 'message.completed') {
       if ((turnId === active?.turnId && active.silent) || s.quiet.has(turnId)) return;
       if (e.phase === 'final_answer' && active?.turnId === turnId) s.finalizing = turnId;
@@ -1385,28 +1454,37 @@ export class Runtime {
       const base = this.options.launch;
       const cwd = member ? this.work.files.workspace(member.scope) : base.cwd;
       const policy = member ? this.harness?.effective(member) : undefined;
+      if (member && work.taskId && work.managed && member.role === 'worker' &&
+          this.work.ledger.task(work.taskId).routine?.needsWeb && (!policy?.web || provider==='antigravity'))
+        throw new Fault('web_unavailable',409);
       const projectInstructions = member && this.work.files.projectInstructions(member.scope);
-      const launch = !provider && policy && base.bin === 'codex' ? localCodex(cwd, false, policy) : { ...base, cwd };
+      const launch = provider ? base : policy && base.bin === 'codex' ? localCodex(cwd, false, policy) : { ...base, cwd };
       const sharedSocket = provider ? undefined : this.sharedSocket(member);
       const approval = policy && this.harness!.approval(policy.write, !provider && member?.id === this.options.sharedCodex?.memberId);
+      const prior = member && !member.quick ? targetOf(state,provider) : undefined;
+      const rotation = prior && this.threads.pending(prior);
+      const fresh = !!rotation?.fresh && !work.id.startsWith('notice_');
       const launchKey = digest([
         cwd,
         provider, provider && member?.model, provider && member?.effort,
         sharedSocket,
         approval,
-        launch.args,
+        provider ? undefined : launch.args,
         policy,
         projectInstructions,
         profileHash,
       ]);
-      if (s.host && s.launchKey !== launchKey) {
+      if (s.host && (fresh || s.launchKey !== launchKey)) {
         if (!(await this.checkBackground(s)) || !(await this.closeHost(s, 'settings_changed')))
           throw new Fault('native_settings_pending', 409);
       }
+      if (fresh && (state.background || state.followups?.length || state.review || this.native?.away(state.id)))
+        throw new Fault('native_settings_pending',409);
+      let replacedMissing = false;
       if (!s.host) {
         const generation = ++s.generation;
         const chatBinding = provider ? state.chatBindings?.[provider] : undefined;
-        const saved = provider ? chatBinding : state.binding;
+        const saved = fresh ? undefined : provider ? chatBinding : state.binding;
         stage = saved ? 'resume' : 'open';
         const defaults =
           state.role === 'bot'
@@ -1414,17 +1492,28 @@ export class Runtime {
             : 'You are an execution worker. Focus on the assigned task, supporting evidence, risks, and deliverables. Respond to direct user intervention.';
         const managedTools =
           member && !member.quick ? [...workTools(this.work, member, state), ...this.notes.tools(state)] : [];
+        if (member?.role === 'bot' && !member.quick) managedTools.push(this.continuity.history.tool(state));
+        if (this.directories && member && !member.quick) managedTools.push(...this.directories.tools(state));
         if (this.native && member?.role === 'bot' && !member.quick && member.scope.kind === 'project')
           managedTools.push(...nativeTools(this.native, member, state));
         if (member?.role === 'bot' && !member.quick && member.scope.kind === 'private')
           managedTools.push(...this.monitors.tools(state));
-        if (member && !provider)
+        const independent = !provider || (provider === 'claude' && !member?.quick);
+        if (member && independent)
           managedTools.push(
             ...this.independent.tools(member, state, (text, signal) => {
               if (!s.host || s.generation !== generation) throw new Fault('stale_turn', 409);
-              return s.host.intent(text, signal);
+              if (!(s.host instanceof ChatSession)) return s.host.intent(text, signal);
+              if (this.closing || this.claudeIntent || !this.probeAvailable())
+                throw new Fault('server_busy', 503);
+              this.claudeIntent = s.host.intent(text, signal).finally(() => {
+                this.claudeIntent = undefined;
+                this.schedule();
+              });
+              return this.claudeIntent;
             }),
           );
+        if (member?.role === 'bot' && !member.quick) this.continuity.history.guard(state,managedTools);
         const tools = [...managedTools, ...(this.options.toolsFor?.(state.id) ?? [])];
         const instructions = [
           defaults,
@@ -1433,11 +1522,14 @@ export class Runtime {
               ? 'Work only inside this workspace. Confirm destructive or external actions with the user unless already authorized. Respect project rules. Never expose credentials.'
               : 'Read-only session. Do not modify files, use side-effecting services or seek elevation.'),
           projectInstructions,
+          this.directories && member && !member.quick &&
+            'For user-requested server directories outside this workspace use only directory_files with catalog paths. For ask access call directory_request for the narrowest exact directory. Never use a shell or other tools to bypass this policy. A grant is limited to these tools and does not change your workspace.',
           member?.role === 'bot' && !member.quick && member.scope.kind === 'private' &&
             'Use available BotMeld tools for requested settings, never edit server configuration directly. For monitoring use monitor_list then monitor_propose. A draft needs confirmation on a management device.',
+          member?.role === 'bot' && !member.quick && historyRule,
           profile && 'Your BotMeld profile, set by the user: ' + profile,
           member && !member.quick ? (member.role === 'bot' ? botRules : workerRules) : undefined,
-          !provider && member?.role === 'bot' ? (member.quick ? transferRules : lookupRules) : undefined,
+          independent && member?.role === 'bot' ? (member.quick ? transferRules : lookupRules) : undefined,
           this.options.session?.instructions,
         ]
           .filter(Boolean)
@@ -1453,10 +1545,13 @@ export class Runtime {
              } : undefined
             },
             (e) => this.receive(s, generation, e));
+          if(fresh && (chatBinding?.accountKey!==s.host.accountKey ||
+             (chatBinding.workspace && chatBinding.workspace!==digest(directory(cwd))) ||
+             chatBinding.nativeId===s.host.threadId))throw new Fault('native_changed',409);
           (state.chatBindings ??= {})[provider] = {
             nativeId: s.host.threadId, accountKey: s.host.accountKey, model: s.host.model,
             ...(!member?.quick && { workspace: digest(directory(cwd)) }),
-            ...(chatBinding && (!chatBinding.workspace || chatBinding.legacyCwd) && { legacyCwd: true as const }),
+            ...(!fresh && chatBinding && (!chatBinding.workspace || chatBinding.legacyCwd) && { legacyCwd: true as const }),
           };
         } else {
           const resumeTools =
@@ -1466,7 +1561,7 @@ export class Runtime {
               'botmeld_consult',
               ...tools.map((t) => t.name).filter((n) => previousTools.has(n)),
             ]);
-          s.host = await CodexSession.open(
+          const openCodex = (nativeId?: string) => CodexSession.open(
             launch,
             {
               ...this.options.session,
@@ -1477,7 +1572,8 @@ export class Runtime {
                   }
                 : {}),
               tools,
-              resumeTools,
+              resumeTools: nativeId ? resumeTools : undefined,
+              replacing: fresh ? prior?.nativeId : undefined,
               sharedSocket,
               sharedWorkspaceWrite:
                 !!sharedSocket &&
@@ -1487,11 +1583,23 @@ export class Runtime {
               profileUpdate: state.binding && profile && state.binding.profileHash !== profileHash
                 ? 'Current BotMeld member profile set by the user. Supersedes all earlier BotMeld profiles for this member. Null clears a field. Preferences do not grant permissions. Use these values from now on: ' + profile
                 : undefined,
-              nativeId: state.binding?.nativeId,
+              nativeId,
               accountKey: state.binding?.accountKey,
             },
             (e) => this.receive(s, generation, e),
           );
+          try {
+            s.host = await openCodex(fresh ? undefined : state.binding?.nativeId);
+          } catch (error) {
+            // Only an exact, pre-send rejection for this thread is conclusive.
+            // Keep the old account check and binding until the new open succeeds.
+            if (!member || member.quick || !state.binding || sharedSocket || rotation || state.followups?.length || state.background ||
+                !(error instanceof RpcFault) || !error.rejected || error.reason !== 'thread_missing' ||
+                !['thread/resume', 'thread/read'].includes(error.method)) throw error;
+            stage = 'open';
+            s.host = await openCodex();
+            replacedMissing = true;
+          }
           state.binding = {
             nativeId: s.host.threadId,
             accountKey: s.host.accountKey,
@@ -1500,18 +1608,24 @@ export class Runtime {
             profileHash,
           };
         }
-        const resumed = !!saved;
-        s.launchKey = launchKey;
-        this.store.record(state, {
+        const resumed = !!saved && !replacedMissing;
+        const host=s.host;
+        this.store.transaction(()=>{
+          if (prior && (fresh || replacedMissing))
+            this.threads.stage(prior,targetOf(state,provider)!,replacedMissing?'thread_missing':rotation!.reason);
+          this.store.record(state, {
           type: 'host.ready',
           provider,
-          model: s.host.model,
+          model: host.model,
           resumed,
+          ...(replacedMissing && { reason: 'thread_missing' }),
           turnId: work.id,
-          shared: s.host.sharing && true,
-          sharedLimited: s.host.sharing?.limited,
-          sharedReadOnly: s.host.sharing?.readOnly,
+          shared: host.sharing && true,
+          sharedLimited: host.sharing?.limited,
+          sharedReadOnly: host.sharing?.readOnly,
         });
+        });
+        s.launchKey = launchKey;
       }
       stage = 'dispatch';
       const nativeTurnId = await s.host.send(
@@ -1528,6 +1642,7 @@ export class Runtime {
             throw new Fault('native_settings_pending', 409);
           const images: string[] = [];
           const text = work.managed ? this.work.prompt(work.id) : this.messages.render(state, work, images);
+          let context = '';
           if (text === undefined) throw new Fault('stale_report', 409);
           if (provider && images.length) throw new Fault('text_only_engine', 409);
           this.store.transaction(() => {
@@ -1539,10 +1654,11 @@ export class Runtime {
               shared: !!s.host?.sharing,
               taskId: work.taskId,
             };
+            if (member && !member.quick) context = this.continuity.prepare(member, state, cwd, replacedMissing || !!rotation, !work.managed);
             if (work.ref) this.messages.transition(state, work, 'sending', work.id, 'start');
             else this.store.record(state, { type: 'session.dispatching', turnId: work.id });
           });
-          return { text, images, clientUserMessageId: work.id };
+          return { text: context + text, images, clientUserMessageId: work.id };
         },
         member?.model && !member.provider
           ? { ...this.options.turn, model: member.model, effort: member.effort }
@@ -1593,6 +1709,7 @@ export class Runtime {
       } else {
         this.store.transaction(() => {
           state.active = undefined;
+          if (refused) this.continuity.refused(state);
           state.flight = undefined;
           if (refused) {
             if (!work.ref || this.messages.current(state, work)) {
@@ -1845,7 +1962,7 @@ export class Runtime {
       const occupied = all.filter((s) => s.host || s.opening);
       let count =
         occupied.length +
-        this.probes.size + Number(!!this.inspection) +
+        this.probes.size + Number(!!this.inspection) + Number(!!this.claudeIntent) +
         Number(!!this.discovery) +
         Number(this.notes.dreams.busy);
       let workers = occupied.filter((s) => s.state.role === 'worker').length + Number(this.notes.dreams.busy);
@@ -2004,6 +2121,7 @@ export class Runtime {
       this.native?.close(),
       this.inspection,
       ...this.probes.values(),
+      this.claudeIntent,
       this.discovery,
       this.notes.dreams.cancel(),
       ...[...this.pending.values()].map((p) => p.result),

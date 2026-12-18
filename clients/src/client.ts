@@ -85,7 +85,7 @@ export function botFor(m: Member, home: Home) {
   if (m.direct || m.quick) return;
   if (m.role === 'bot') return m;
   return (
-    home.members.find((b) => b.id === m.creatorId) ??
+    home.members.find((b) => b.id === (m.managerId ?? m.creatorId)) ??
     home.members.find((b) => b.role === 'bot' && b.scope.id === m.scope.id && b.scope.kind === m.scope.kind)
   );
 }

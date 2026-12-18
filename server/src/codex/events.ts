@@ -43,6 +43,7 @@ export type Decision =
       cwd?: string;
       files?: FileAction[];
       grantRoot?: string;
+      directory?: import('../directory-access.ts').DirectoryRequest;
       restriction?: 'missing_target' | 'broader_permission' | 'unsupported_operation';
       nested?: true;
     };
@@ -131,7 +132,7 @@ export type EngineEvent =
       requestId: string;
       reason: 'answered' | 'resolved' | 'cancelled';
     }
-  | { type: 'usage.updated'; turnId: string; contextTokens: number }
+  | { type: 'usage.updated'; turnId: string; contextTokens: number; capacity?:number }
   | { type: 'quota.updated'; limits: ReturnType<typeof limits> }
   | { type: 'engine.failed'; code: string };
 

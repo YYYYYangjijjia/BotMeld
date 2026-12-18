@@ -1,5 +1,3 @@
-// Internal, simulated adapter boundary for phase 1. No model calls or task dispatch.
-// Only explicit, versioned facts can cross it. Ordinary chat/tool output is never copied.
 import { digest, Fault, inputText, safeId } from './common.ts';
 import type { Store } from './store.ts';
 
@@ -13,13 +11,20 @@ type Fact =
       replaces?: string;
     }
   | { key: string; kind: 'artifact'; fileId: string; version: string };
-type Change = Fact & { seq: number };
+export type Change =
+  | (Fact & { seq: number })
+  | {
+      key: 'history';
+      kind: 'conversation';
+      seq: number;
+      history: ReturnType<import('./history.ts').History['recent']>;
+    };
 type Delivery =
   | { status: 'ready'; id: string; after: number; through: number; changes: Change[] }
   | { status: 'check'; id: string }
   | { status: 'current'; through: number };
 
-function binding(t: Target) {
+export function binding(t: Target) {
   return digest([
     safeId(t.sessionId),
     safeId(t.engine),
@@ -106,6 +111,15 @@ export class Handoffs {
       const fact = JSON.parse(String(row.fact)) as Fact;
       if (canRead(fact)) changes.push({ ...fact, seq: Number(row.seq) });
     }
+    return this.stage(t, through, changes);
+  }
+
+  // Runtime projects current revisions directly from the work ledger. Never
+  // persist a second copy of their text or a reusable prompt.
+  stage(t: Target, through: number, changes: Change[]): Extract<Delivery, { status: 'ready' }> {
+    const target = binding(t);
+    const db = this.store.db;
+    const after = this.cursor(t);
     const id = digest([target, after, through, changes]);
     db.prepare(
       `INSERT INTO handoff VALUES(?,?,?,?)

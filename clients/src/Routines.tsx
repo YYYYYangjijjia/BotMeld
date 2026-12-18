@@ -2,21 +2,22 @@ import { tr, translated, locale } from './locale.ts';
 import { useState } from 'react';
 import { Bell, CalendarClock, Plus, SquareStack, Trash2 } from 'lucide-react';
 import type { Desk, Member } from './api.ts';
-import { useAction, useRead, useUI } from './context.ts';
+import { taskLabels, useAction, useRead, useUI } from './context.ts';
 import { Avatar, Field, Footer, Icon, Loading, Row } from './shared.tsx';
 import './routines.css';
 
 type Routine = Desk['routines'][number];
 const days = [1, 2, 3, 4, 5, 6, 7];
 const workdays = days.slice(0, 5);
-const weekday = (n:number) => (locale()==='en' ? ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][n-1] : '一二三四五六日'[n-1]);
+const weekday = (n: number) =>
+  locale() === 'en' ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][n - 1] : '一二三四五六日'[n - 1];
 const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const zones = [...new Set([local, 'Asia/Shanghai', 'UTC', ...(Intl.supportedValuesOf?.('timeZone') ?? [])])];
 const zoneLabel = (zone: string) => (zone === 'Asia/Shanghai' ? tr('北京时间') : zone.replaceAll('_', ' '));
 function frequency(values: number[]) {
   if (values.length === 7) return tr('每天');
   if (values.join() === workdays.join()) return tr('工作日');
-  return tr('每周{0}', values.map(weekday).join(locale()==='en'?', ':'、'));
+  return tr('每周{0}', values.map(weekday).join(locale() === 'en' ? ', ' : '、'));
 }
 function when(at: number, timeZone: string) {
   return new Date(at).toLocaleString(locale(), {
@@ -37,8 +38,14 @@ const stateLabels: Record<string, string> = translated({
   superseded: '已失效',
   refused: '未送达',
   uncertain: '待核对',
+  worker_busy: '执行者忙碌，已跳过',
+  web_unavailable: '缺少联网能力',
+  storage_low: '存储空间不足',
+  workspace_unavailable: '工作目录不可用',
   skipped: '已跳过',
 });
+const runLabel = (state: string) =>
+  stateLabels[state] ?? taskLabels[state as keyof typeof taskLabels] ?? tr('状态待核对');
 function useRoutineDesk(member: Member) {
   const { api } = useUI();
   return useRead('routine:' + member.id, () => api.call('desk', { botId: member.id }), true);
@@ -55,7 +62,7 @@ function Card({
   desk: Desk;
   refresh: () => void;
 }) {
-  const { api, open, online } = useUI();
+  const { api, open, online, go, home } = useUI();
   const { busy, run } = useAction();
   const paused = plan.status === 'paused';
   const ended = !paused && plan.status !== 'active';
@@ -85,7 +92,7 @@ function Card({
         </strong>
         <small>{zoneLabel(plan.timeZone)}</small>
         <Icon
-          label={tr("取消周期任务")}
+          label={tr('取消周期任务')}
           icon={Trash2}
           disabled={disabled}
           onClick={() =>
@@ -99,21 +106,62 @@ function Card({
           }
         />
       </div>
+      {!ended && plan.title && plan.title !== plan.text && <strong>{plan.title}</strong>}
       <p>{ended ? label : plan.text}</p>
+      {!!plan.runs?.length && (
+        <details>
+          <summary>
+            {tr('最近执行记录')} · {plan.runs.length}
+          </summary>
+          {plan.runs.map((item) => {
+            const worker = home.members.find((w) => w.id === item.workerId);
+            return (
+              <div className="row" key={item.id}>
+                <small className="fill">
+                  {when(item.at, plan.timeZone)} {item.trial && tr('试运行')} · {runLabel(item.state)}
+                </small>
+                {item.taskId && item.state !== 'superseded' && (
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => open({ kind: 'task', taskId: item.taskId!, botId: member.id })}
+                  >
+                    {tr('任务详情')}
+                  </button>
+                )}
+                {worker && item.state !== 'superseded' && (
+                  <button className="link" type="button" onClick={() => go(worker.sessionId)}>
+                    Worker
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </details>
+      )}
       {!ended && (
         <>
           <small>
-            {plan.mode === 'alert' ? tr('仅提醒') : tr('由 {0} 跟进',member.name)}
+            {plan.mode === 'worker'
+              ? tr('每次新建临时 Worker')
+              : plan.mode === 'track'
+                ? tr('复用指定 Worker')
+                : plan.mode === 'alert'
+                  ? tr('仅提醒')
+                  : tr('由 {0} 跟进', member.name)}
             {links.length ? ' · ' + links.map((p) => p.name).join('、') : ''}
           </small>
           <small>
-            {paused ? tr('已暂停') : plan.nextAt ? tr('下次 ') + when(plan.nextAt, plan.timeZone) : tr('本期最后一次')}
+            {paused
+              ? tr('已暂停')
+              : plan.nextAt
+                ? tr('下次 ') + when(plan.nextAt, plan.timeZone)
+                : tr('本期最后一次')}
             {plan.until && tr(' · 截至 ') + when(plan.until, plan.timeZone)}
           </small>
           {last && (
             <small>
-              {last.trial ? tr('试运行') : tr('上次')} {when(last.at, plan.timeZone)} ·{' '}
-              {stateLabels[last.state] ?? tr('状态待核对')}
+              {last.trial ? tr('试运行') : tr('上次')} {when(last.at, plan.timeZone)} · {runLabel(last.state)}
             </small>
           )}
           <div className="wrap">
@@ -123,7 +171,7 @@ function Card({
               disabled={disabled}
               onClick={() => void run(() => perform('run'), tr('已安排试运行，原定时间不变'))}
             >
-              {tr("试运行")}
+              {tr('试运行')}
             </button>
             <button
               type="button"
@@ -131,7 +179,7 @@ function Card({
               disabled={disabled}
               onClick={() => open({ kind: 'routineEdit', member, routine: plan })}
             >
-              {tr("编辑")}
+              {tr('编辑')}
             </button>
             <span className="fill" />
             <button
@@ -166,27 +214,27 @@ export function Routines({ member }: { member: Member }) {
           disabled={!online || !plans}
           onClick={() => open({ kind: 'routineEdit', member })}
         >
-          <Plus size={15} /> {tr("新建周期任务")}
+          <Plus size={15} /> {tr('新建周期任务')}
         </button>
       </div>
       {!plans ? (
-        <small>{tr("请先升级服务器以支持周期任务。")}</small>
+        <small>{tr('请先升级服务器以支持周期任务。')}</small>
       ) : !plans.length ? (
-        <small>{tr("让助手按时汇总已授权项目的进展，或只发一条提醒。")}</small>
+        <small>{tr('让助手按时汇总已授权项目的进展，或只发一条提醒。')}</small>
       ) : (
         plans.map((plan) => <Card key={plan.id} member={member} plan={plan} desk={desk} refresh={retry} />)
       )}
       <section>
         <Row
           icon={Bell}
-          titleText={tr("一次性提醒")}
+          titleText={tr('一次性提醒')}
           detail={reminders.length ? reminders.length + tr(' 项待触发') : tr('设定具体日期和时间')}
           onClick={() => open({ kind: 'remind', member })}
         />
         <Row
           icon={SquareStack}
-          titleText={tr("跨项目协作")}
-          detail={tr("管理可跟进的项目")}
+          titleText={tr('跨项目协作')}
+          detail={tr('管理可跟进的项目')}
           onClick={() => open({ kind: 'access', member })}
         />
       </section>
@@ -203,6 +251,10 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
   const { busy, run } = useAction();
   const [text, change] = useState(routine?.text ?? '');
   const [mode, kind] = useState(routine?.mode ?? 'followup');
+  const [title, setTitle] = useState(routine?.title ?? '');
+  const [workerId, pick] = useState(routine?.workerId ?? '');
+  const [notify, announce] = useState(!!routine?.notifyCoordinator);
+  const [needsWeb, web] = useState(!!routine?.needsWeb);
   const [time, setTime] = useState(routine?.time ?? '08:30');
   const [zone, choose] = useState(routine?.timeZone ?? local);
   const [weekdays, select] = useState(routine?.weekdays ?? days);
@@ -214,10 +266,17 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
   if (!desk) return <Loading error={error} retry={retry} />;
   const allowed = desk.directory.projects;
   const stale = routine && desk.routines?.find((r) => r.id === routine.id)?.revision !== routine.revision;
-  const follow = mode === 'followup';
+  const heavy = mode === 'track' || mode === 'worker';
+  const workers = desk.members.filter(
+    (w) => w.role === 'worker' && w.creatorId === member.id && (!w.routineId || w.pinned),
+  );
+  const follow = mode !== 'alert';
+  const contact = projects.length === 1 && allowed.some((p) => p.id === projects[0] && p.contact);
   const visible = projects.filter((id) => allowed.some((p) => p.id === id));
-  const missing = follow && visible.length !== projects.length;
-  if (stale) return <Loading error={tr("任务已变化，请返回后重新查看。")} />;
+  const missing =
+    (follow && visible.length !== projects.length) ||
+    (mode === 'track' && !workers.some((w) => w.id === workerId));
+  if (stale) return <Loading error={tr('任务已变化，请返回后重新查看。')} />;
   return (
     <form
       className="form"
@@ -236,6 +295,12 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
             weekdays,
             text,
             mode,
+            ...(heavy && {
+              title: title.trim() || undefined,
+              needsWeb,
+              notifyCoordinator: contact && notify,
+              workerId: mode === 'track' ? workerId : undefined,
+            }),
             projectIds: follow ? projects : [],
             until: end ? new Date(end).getTime() : undefined,
           });
@@ -243,19 +308,56 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
         }, tr('周期任务已保存'));
       }}
     >
-      <Field label={tr("运行方式")}>
+      <Field label={tr('运行方式')}>
         <select value={mode} onChange={(e) => kind(e.target.value as Routine['mode'])}>
-          <option value="followup">{tr("唤醒")} {member.name} {tr("跟进")}</option>
-          <option value="alert">{tr("仅提醒我，不调用模型")}</option>
+          <option value="followup">
+            {tr('唤醒')} {member.name} {tr('跟进')}
+          </option>
+          {desk.routineWorkers && (
+            <>
+              <option value="worker">{tr('每次新建临时 Worker')}</option>
+              <option value="track">{tr('复用指定 Worker')}</option>
+            </>
+          )}
+          <option value="alert">{tr('仅提醒我，不调用模型')}</option>
         </select>
       </Field>
+      {heavy && (
+        <>
+          <Field label={tr('任务名称')}>
+            <input value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} />
+          </Field>
+          {mode === 'track' && (
+            <Field label={tr('执行成员')}>
+              <select required value={workerId} onChange={(e) => pick(e.target.value)}>
+                <option value="">{tr('选择已有 Worker')}</option>
+                {workers.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <label className="setting">
+            <span className="fill">{tr('需要联网搜索')}</span>
+            <input type="checkbox" checked={needsWeb} onChange={(e) => web(e.target.checked)} />
+          </label>
+        </>
+      )}
       <Field
-        label={tr("内容")}
-        hint={follow ? tr('有价值的结果回到这条对话，例行进度可静默处理。') : tr('到时由服务器将提醒送到收件箱。')}
+        label={heavy ? tr('执行说明') : tr('内容')}
+        hint={
+          heavy
+            ? tr('写清目标、范围、信息来源和交付要求。每次独立执行，可参考上次成果。')
+            : follow
+              ? tr('有价值的结果回到这条对话，例行进度可静默处理。')
+              : tr('到时由服务器将提醒送到收件箱。')
+        }
       >
         <textarea
           rows={3}
-          maxLength={600}
+          maxLength={desk.routineWorkers ? 4000 : 600}
           required
           value={text}
           onChange={(e) => change(e.target.value)}
@@ -263,7 +365,7 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
         />
       </Field>
       <div className="fields">
-        <Field label={tr("重复")}>
+        <Field label={tr('重复')}>
           <select
             value={repeat}
             onChange={(e) => {
@@ -271,21 +373,21 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
               select(e.target.value === 'daily' ? days : e.target.value === 'workdays' ? workdays : [1]);
             }}
           >
-            <option value="daily">{tr("每天")}</option>
-            <option value="workdays">{tr("工作日（周一至周五）")}</option>
-            <option value="weekly">{tr("每周自选")}</option>
+            <option value="daily">{tr('每天')}</option>
+            <option value="workdays">{tr('工作日（周一至周五）')}</option>
+            <option value="weekly">{tr('每周自选')}</option>
           </select>
         </Field>
-        <Field label={tr("执行时间")}>
+        <Field label={tr('执行时间')}>
           <input type="time" value={time} required onChange={(e) => setTime(e.target.value)} />
         </Field>
       </div>
       {repeat === 'weekly' && (
-        <div className="routine-days" role="group" aria-label={tr("每周执行日")}>
+        <div className="routine-days" role="group" aria-label={tr('每周执行日')}>
           {days.map((n) => (
             <button
               key={n}
-              aria-label={locale()==='en'? weekday(n) : '周'+weekday(n)}
+              aria-label={locale() === 'en' ? weekday(n) : '周' + weekday(n)}
               type="button"
               aria-pressed={weekdays.includes(n)}
               onClick={() =>
@@ -297,7 +399,7 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
           ))}
         </div>
       )}
-      <Field label={tr("执行时区")}>
+      <Field label={tr('执行时区')}>
         <select value={zone} onChange={(e) => choose(e.target.value)}>
           {[...new Set([zone, ...zones])].map((value) => (
             <option key={value} value={value}>
@@ -310,42 +412,49 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
       {follow && (
         <section>
           <div className="section-title">
-            <h3>{tr("关联项目")}</h3>
+            <h3>{tr('关联项目')}</h3>
             <button className="link" type="button" onClick={() => open({ kind: 'access', member })}>
-              {tr("管理授权")}
+              {tr('管理授权')}
             </button>
           </div>
-          <small>{tr("仅查询选中的项目。未选择时只跟进本助手的工作。")}</small>
+          <small>{tr('仅查询选中的项目。未选择时只跟进本助手的工作。')}</small>
+          {heavy && contact && (
+            <label className="setting">
+              <span className="fill">{tr('验收时可在共享板提醒项目负责人')}</span>
+              <input type="checkbox" checked={notify} onChange={(e) => announce(e.target.checked)} />
+            </label>
+          )}
           {allowed.map((p) => (
             <label key={p.id} className="setting">
               <span className="clip fill">{p.name}</span>
               <input
                 type="checkbox"
                 checked={projects.includes(p.id)}
-                onChange={(e) =>
-                  link(e.target.checked ? [...projects, p.id] : projects.filter((id) => p.id !== id))
-                }
+                onChange={(e) => {
+                  announce(false);
+                  link(e.target.checked ? [...projects, p.id] : projects.filter((id) => p.id !== id));
+                }}
               />
             </label>
           ))}
-          {missing && (
+          {visible.length !== projects.length && (
             <button type="button" className="link" onClick={() => link(visible)}>
-              {tr("授权已变化，移除失效项目")}
+              {tr('授权已变化，移除失效项目')}
             </button>
           )}
-          {projects.length > 12 && <small className="caution">{tr("一个计划最多可选 12 个项目。")}</small>}
+          {projects.length > 12 && <small className="caution">{tr('一个计划最多可选 12 个项目。')}</small>}
         </section>
       )}
       <details open={!!routine?.until}>
-        <summary>{tr("结束时间（可选）")}</summary>
-        <Field label={tr("截止到")} hint={tr("按本机时区显示，必须晚于首次执行。")}>
+        <summary>{tr('结束时间（可选）')}</summary>
+        <Field label={tr('截止到')} hint={tr('按本机时区显示，必须晚于首次执行。')}>
           <input type="datetime-local" value={end} onChange={(e) => finish(e.target.value)} />
         </Field>
       </details>
       <Footer
         busy={busy}
         disabled={missing || !weekdays.length || !text.trim() || (follow && projects.length > 12)}
-        label={tr("保存周期任务")}
+        label={tr('保存周期任务')}
       />
     </form>
   );

@@ -106,7 +106,7 @@ export class Dreams {
         ? [{ id: r.id, text: current.text.slice(r.start, r.start + r.size), source: current }]
         : [];
     });
-    return { ...(state ?? ({ mode: 'off', revision: 1, at: 0, status: 'idle' } as Summary)), pending };
+    return { unavailable: !!this.l.actor(t.sid)?.provider, ...(state ?? ({ mode: 'off', revision: 1, at: 0, status: 'idle' } as Summary)), pending };
   }
 
   private candidates(t: Target) {
@@ -158,6 +158,7 @@ export class Dreams {
       case 'schedule': {
         fields(input, [...common, 'mode', 'revision']);
         const mode = oneOf(input.mode, ['off', 'review', 'auto'] as const);
+        if (mode !== 'off' && this.l.actor(sid)?.provider) throw new Fault('dream_unsupported', 409);
         if (mode === 'auto' && !scope.startsWith('project:')) throw new Fault('invalid_option', 400);
         db.prepare('INSERT OR IGNORE INTO dream_scopes(scope,sid) VALUES(?,?)').run(scope, sid);
         if (
@@ -224,6 +225,7 @@ export class Dreams {
     const { db } = this.l;
     const actor = this.l.actor(t.sid);
     if (!actor || actor.quick || actor.archived) throw new Fault('memory_unavailable', 403);
+    if (actor.provider) throw new Fault('dream_unsupported', 409);
     const epoch = membership(this.l, actor);
     db.prepare('INSERT OR IGNORE INTO dream_scopes(scope,sid) VALUES(?,?)').run(t.scope, t.sid);
     const sources = this.candidates(t);
@@ -241,13 +243,13 @@ export class Dreams {
       account: binding?.accountKey,
       model: actor.model ?? binding?.model,
       current: () =>
-        epoch === membership(this.l, this.l.member(actor.id)) && sources.every((r) => !!this.current(t, r)),
+        !this.l.member(actor.id).provider && epoch === membership(this.l, this.l.member(actor.id)) && sources.every((r) => !!this.current(t, r)),
     };
     const result = Promise.resolve()
       .then(() => this.engine.run(job))
       .then((items) =>
         this.l.store.transaction(() => {
-          if (stop.signal.aborted || epoch !== membership(this.l, this.l.member(actor.id)))
+          if (stop.signal.aborted || this.l.member(actor.id).provider || epoch !== membership(this.l, this.l.member(actor.id)))
             throw new Fault('cancelled', 409);
           let status: Summary['status'] = 'empty';
           for (const [i, r] of sources.entries()) {
@@ -302,7 +304,7 @@ export class Dreams {
     if (this.busy || now < this.nextCheck) return;
     this.nextCheck = now + 60_000;
     const next = this.l.db
-      .prepare("SELECT scope,sid,mode FROM dream_scopes WHERE mode<>'off' AND due<=? ORDER BY due LIMIT 1")
+      .prepare("SELECT scope,sid,mode FROM dream_scopes WHERE mode<>'off' AND due<=? AND NOT EXISTS (SELECT 1 FROM members WHERE session=sid AND json_extract(data,'$.provider') IS NOT NULL) ORDER BY due LIMIT 1")
       .get(now) as (Target & { mode: Mode }) | undefined;
     if (!next || !this.engine.available(true)) return;
     this.l.store.transaction(() => {

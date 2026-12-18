@@ -27,6 +27,7 @@ import {
   Time,
 } from './shared.tsx';
 import { Handoff, HistoryList, QuickMenu, RenameQuick } from './QuickChats.tsx';
+import { DirectoryPanel } from './DirectoryPanel.tsx';
 import { HarnessPanel } from './Harness.tsx';
 import { NativeSessions } from './NativeSessions.tsx';
 import { nativeNotice, nativeTarget } from './native-state.ts';
@@ -55,6 +56,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   inbox: '收件箱',
   search: '搜索',
   engine: '引擎与模型',
+  directories: '服务器目录权限',
   harness: '工作能力与 Skills',
   native: '外部会话',
   create: '新建独立对话',
@@ -239,7 +241,7 @@ function Mail({ item: i }: { item: Attention }) {
         icon={i.kind === 'reminder' ? Clock : i.kind === 'result' ? FileCheck : Bell}
         titleText={external ? nativeNotice(i.reason)
           : i.monitorId ? (i.reason === 'recovered' ? tr('监控已恢复') : tr('监控异常'))
-          : i.reason === 'routine_invalid' ? tr('周期任务已停止') : typeof i.reminder === 'string' ? i.reminder : labels[i.kind]}
+          : i.reason === 'routine_blocked' ? tr('本次周期任务未执行') : i.reason === 'routine_invalid' ? tr('周期任务已停止') : typeof i.reminder === 'string' ? i.reminder : labels[i.kind]}
         className={i.readAt ? '' : 'unread'}
         detail={
           <>
@@ -253,7 +255,7 @@ function Mail({ item: i }: { item: Attention }) {
           if (external) open({ kind: 'native', ...external });
           else if (i.monitorId) open({ kind: 'monitorDetail', id: i.monitorId });
           else if (i.kind === 'quota') open({ kind: 'engine' });
-          else if (m && i.reason === 'routine_invalid') open({ kind: 'routines', member: m });
+          else if (m && (i.reason === 'routine_invalid'||i.reason === 'routine_blocked')) open({ kind: 'routines', member: m });
           else if (m && i.taskId && m.role === 'bot') open({ kind: 'task', botId: m.id, taskId: i.taskId });
           else if (m && i.messageId && !i.closed) jump(i.sessionId,i.messageId);
           else if (m) go(i.sessionId);
@@ -475,6 +477,8 @@ function View({ page }: { page: Sheet }) {
       return <RoutineEditor member={page.member} routine={page.routine} />;
     case 'engine':
       return <Models usageOnly={page.usageOnly} />;
+    case 'directories':
+      return <DirectoryPanel memberId={page.memberId} initial={page.path} />;
     case 'harness':
       return <HarnessPanel memberId={page.memberId} projectId={page.projectId}/>;
     case 'subscribe':

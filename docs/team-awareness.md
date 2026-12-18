@@ -96,6 +96,8 @@ Bot 使用完整的小动物，Worker 统一用 B 方案的大眼睛小球。侧
 
 ### 默认自主协作
 
+**当前交付范围**　Server 和 Desktop 已支持默认自主访问、手动授权、项目覆盖和单个助手限制。自动访问只读。下表的自主加入、代派及带交接的退出仍属产品目标，当前需人确认成员关系和委派权限。见[工作连续性](work-continuity.md)。
+
 用户交代目标，Global Bot 选择参与方式、订阅范围和期限。Server 根据用户设置校验请求，管理名册、投递、退出和记录。Bot 无权改策略、解除撤权或自行开放额外的写入权限。
 
 | 你在全局对话中说 | 默认决定 | 何时结束 |
@@ -276,3 +278,7 @@ HTML 以本地项目数据模拟查询和派工。匹配依赖任务关键词和
 | [T3 Code 子会话](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/web/src/components/chat/ThreadSubagentsPanel.tsx) · [Claude](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts#L3093) · [Codex](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts#L1072) | 引擎适配主参考。按适配器传递运行时指令，客户端可查看关联子会话。可借鉴分层和上下文边界，整体搬入其运行时成本高。没有确认与持久项目名册等价的功能。 |
 
 以上依据固定快照的静态源码。未运行三个上游产品，没有确认任一项目覆盖可编辑团队图、三方评议和版本化采纳的完整流程。这部分由 BotMeld 自行实现。对话范围按钮直接参考[本地设计稿](../antigravity/botmeld-ui-prototype.html)的 toggleMandate。
+
+## 0.3.5 正式端
+
+全局 Bot 的项目访问、加入与退出通过受管工具执行。全局与项目可分别限制，人工指定的只读和拒绝访问始终优先。联系项目成员与请求协调者派工分开授权。退出时保留原始关系，在未完成的工作交接后调整管理者。周期临时 Worker 可以从计划详情进入并置顶。参见[授权与周期跟进](work-continuity.md#p0-3-授权与周期跟进)。

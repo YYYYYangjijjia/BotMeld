@@ -1,0 +1,230 @@
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+  linkSync,
+} from 'node:fs';
+import { connected, request } from './connected.ts';
+import { serverFolders } from '../src/project-files.ts';
+import { until } from './util.ts';
+
+async function suite(t: TestContext) {
+  const temp = mkdtempSync(join(tmpdir(), 'bm-folders-'));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const root = join(temp, 'Data');
+  const sub = join(root, 'Study');
+  mkdirSync(sub, { recursive: true });
+  writeFileSync(join(sub, 'note.md'), 'hello');
+  const s = await connected(t, Date.now, [], undefined, { harness: {} }, serverFolders(root, [], root));
+  t.after(() => s.server.close());
+  const bot = s.w.register('alice', 'Alice');
+  s.w.register('bob', 'Bob');
+  const dir = s.app.directories!;
+  const save = (path: string, mode: string, memberId?: string) =>
+    dir.save({ path, mode, memberId, version: dir.read(memberId, path).version });
+  return { ...s, root, sub, bot, dir, save };
+}
+test('directory rules require manager, global defaults, bot override, removal, actual agent IO', async (t) => {
+  const { script, pair, admin, save, sub, dir, bot } = await suite(t);
+  const guest = (await pair('android')).c;
+  await assert.rejects(request(guest, '/directories'), /device_admin_required/);
+  await assert.rejects(
+    request(guest, '/directories', { mode: 'write', path: 'Data' }),
+    /device_admin_required/,
+  );
+  const version = dir.read(undefined, 'Data').version;
+  await request(admin, '/directories', { mode: 'read', path: 'Data', version });
+  await assert.rejects(
+    request(admin, '/directories', { mode: 'write', path: 'Data', version }),
+    /stale_settings/,
+  );
+  const run = (args: Record<string, unknown>, sid = 'alice') => script(sid, 'directory_files', args);
+  const path = 'Data/Study/note.md';
+  const file = JSON.parse(await run({ path }));
+  assert.equal(file.text, 'hello');
+  assert.match(await run({ path, content: 'edit', revision: file.revision }), /denied/);
+  save('Data/Study', 'write', bot.id);
+  assert.match(await run({ path, content: 'edit', revision: file.revision }), /saved/);
+  assert.equal(readFileSync(join(sub, 'note.md'), 'utf8'), 'edit');
+  assert.match(await run({ path, content: 'overwrite', revision: file.revision }), /changed/);
+  assert.match(await run({ path: 'Data/Study/new.md', content: 'x' }), /saved/);
+  assert.match(await run({ path: 'Data/Study/new2.md', content: 'x' }, 'bob'), /denied/);
+  save('Data/Study', 'none', bot.id);
+  assert.match(await run({ path }), /denied/);
+  assert.doesNotMatch(await run({ path: 'Data' }), /Study/);
+  save('Data/Study', 'inherit', bot.id);
+  assert.match(await run({ path }), /edit/);
+});
+test('directory attacks and stale bindings fail closed', async (t) => {
+  const { script, save, root, sub } = await suite(t);
+  save('Data/Study', 'write');
+  const run = (path: string) => script('alice', 'directory_files', { path });
+  symlinkSync('note.md', join(sub, 'link'));
+  for (const path of ['/tmp', 'Data/Study/.env', 'Data/Study/../note.md', 'Data/Study/link'])
+    assert.doesNotMatch(await run(path), /hello/);
+  linkSync(join(sub, 'note.md'), join(root, 'second'));
+  assert.doesNotMatch(await run('Data/Study/note.md'), /hello/);
+  renameSync(sub, sub + 'Old');
+  mkdirSync(sub);
+  writeFileSync(join(sub, 'note.md'), 'replacement');
+  assert.match(await run('Data/Study/note.md'), /denied/);
+});
+test('directory approvals are live human decisions, not ordinary chat or permanent grants', async (t) => {
+  const { app, chat, pair, admin, script, state, replies } = await suite(t);
+  const guest = (await pair('android')).c;
+  await chat('alice', 'Test folder request');
+  await until(() => !!app.decisions.list().items.length);
+  const q = app.decisions.list().items[0]!;
+  assert.equal(q.request.kind, 'approval');
+  const answer = {
+    sessionId: 'alice',
+    kind: 'answer',
+    requestId: q.requestId,
+    revision: q.revision,
+    answer: { decision: 'accept' },
+  };
+  await assert.rejects(request(guest, '/commands', { ...answer, id: 'wrong' }), /device_admin_required/);
+  await request(admin, '/commands', { ...answer, id: 'ok' });
+  await until(() => !state('alice')?.active);
+  assert.equal(app.decisions.records.get(q.requestId)?.phase, 'applied');
+  assert.match(replies('alice').at(-1)!.text, /hello/);
+  await assert.rejects(request(admin, '/commands', { ...answer, id: 'again' }), /expired/);
+  assert.match(await script('alice', 'directory_files', { path: 'Data/Study/note.md' }), /request_required/);
+});
+test('reused project worker follows live rules of its current task owner', async (t) => {
+  const { cmd, l, dir, save, app, task, worker } = await suite(t);
+  const a = cmd('home', 'project', { projectId: 'sample', name: 'Example' });
+  const b = cmd(a.sessionId, 'bot', { projectId: 'sample', name: 'Bob' });
+  const created = cmd(a.sessionId, 'worker', { name: 'Shared worker' });
+  const id = task(b.sessionId, 'review', 'research', { workerId: created.workerId });
+  await until(() => !!l.task(id).executorId && l.task(id).status === 'running');
+  const executor = worker(id);
+  assert.equal(executor.creatorId, a.memberId);
+  const state = l.state(executor.sessionId)!;
+  const read = () =>
+    dir
+      .tools(state)
+      .find((tool) => tool.name === 'directory_files')!
+      .run({ path: 'Data/Study/note.md' }, new AbortController().signal);
+  save('Data', 'read', a.memberId);
+  await assert.rejects(read(), /request_required/);
+  save('Data', 'read', b.memberId);
+  assert.match(await read(), /hello/);
+  save('Data', 'none', b.memberId);
+  await assert.rejects(read(), /denied/);
+  assert.throws(() => app.directories!.read(executor.id), /bot_required/);
+});
+test('worker approval is routed to its owner and enables reading on the same live call', async (t) => {
+  const { task, admin, app, replies, worker } = await suite(t);
+  const id = task('alice', 'study', 'folder-request');
+  await until(() => !!app.decisions.list('alice').items.length);
+  const q = app.decisions.list('alice').items[0]!;
+  assert.equal(q.executorSession, worker(id).sessionId);
+  await request(admin, '/commands', {
+    id: 'permit',
+    sessionId: 'alice',
+    kind: 'answer',
+    requestId: q.requestId,
+    revision: q.revision,
+    answer: { decision: 'accept' },
+  });
+  await until(() => !!replies(worker(id).sessionId).length);
+  assert.match(replies(worker(id).sessionId).at(-1)!.text, /hello/);
+});
+test('linking an existing directory stops broad inheritance and preserves its read-only ceiling', async (t) => {
+  const { root, admin, script, save, dir } = await suite(t);
+  const previous = process.env.BOTMELD_PROJECT_ROOTS;
+  process.env.BOTMELD_PROJECT_ROOTS = root;
+  t.after(() => {
+    if (previous === undefined) delete process.env.BOTMELD_PROJECT_ROOTS;
+    else process.env.BOTMELD_PROJECT_ROOTS = previous;
+  });
+  save('Data', 'write');
+  const path = 'Data/Study/note.md';
+  assert.match(await script('alice', 'directory_files', { path }), /hello/);
+  const list = await request<{ items: { name: string; key: string }[] }>(admin, '/repositories', {
+    kind: 'list',
+  });
+  const key = list.items.find((i) => i.name === 'Study')!.key;
+  const preview = await request<{ token: string }>(admin, '/repositories', { kind: 'scan', key });
+  await request(admin, '/repositories', {
+    kind: 'attach',
+    token: preview.token,
+    confirmed: true,
+    writable: false,
+    name: 'Study',
+    coordinatorName: 'Coordinator',
+    team: [],
+  });
+  assert.match(await script('alice', 'directory_files', { path }), /request_required/);
+  assert.equal(dir.read('alice', 'Data/Study').items.find((i) => i.path === 'Data/Study')?.mode, 'ask');
+  assert.throws(() => save('Data/Study', 'write', 'alice'), /denied/);
+  save('Data/Study', 'read', 'alice');
+  assert.match(await script('alice', 'directory_files', { path }), /hello/);
+  assert.match(
+    await script('alice', 'directory_files', { path: 'Data/Study/out.txt', content: 'test' }),
+    /denied/,
+  );
+});
+test('revocation invalidates an outstanding grant and ordinary replies cannot authorize it', async (t) => {
+  const { admin, chat, app, save } = await suite(t);
+  await chat('alice', 'Test folder request');
+  await until(() => !!app.decisions.list().items.length);
+  const { requestId, revision } = app.decisions.list().items[0]!;
+  const base = { sessionId: 'alice', requestId, revision };
+  await assert.rejects(request(admin, '/messages', { ...base, kind: 'reply', id: 'ordinary', text: 'yes' }));
+  save('Data', 'none');
+  save('Data', 'inherit');
+  await assert.rejects(
+    request(admin, '/commands', { ...base, id: 'stale', kind: 'answer', answer: { decision: 'accept' } }),
+    /stale_settings/,
+  );
+  await request(admin, '/commands', { ...base, id: 'deny', kind: 'answer', answer: { decision: 'decline' } });
+});
+test('a direct task inherits the approved turn, later unrelated work does not', async (t) => {
+  const { admin, chat, app, worker, replies, l, dir, task } = await suite(t);
+  await chat('alice', 'Test delegate folder');
+  await until(() => !!app.decisions.list().items.length);
+  const { requestId, revision } = app.decisions.list().items[0]!;
+  await request(admin, '/commands', {
+    sessionId: 'alice',
+    requestId,
+    revision,
+    id: 'allow',
+    kind: 'answer',
+    answer: { decision: 'accept' },
+  });
+  await until(() => !!replies('alice').length && !l.state('alice')?.active);
+  const { taskId } = JSON.parse(replies('alice').at(-1)!.text);
+  const id = task('alice', 'Other', 'research');
+  await until(() => l.task(taskId).status === 'running' && l.task(id).status === 'running');
+  const read = (id: string) =>
+    dir
+      .tools(l.state(worker(id).sessionId)!)
+      .find((tool) => tool.name === 'directory_files')!
+      .run({ path: 'Data/Study/note.md' }, new AbortController().signal);
+  assert.match(await read(taskId), /hello/);
+  await assert.rejects(read(id), /request_required/);
+});
+test('a preview cannot authorize a replacement folder or a write outside the server ceiling', async (t) => {
+  const { sub, dir, root, app } = await suite(t);
+  const path = 'Data/Study';
+  const { version } = dir.read(undefined, path);
+  renameSync(sub, sub + '-before');
+  mkdirSync(sub);
+  assert.throws(() => dir.save({ path, mode: 'read', version }), /stale_settings/);
+  const { DirectoryAccess } = await import('../src/directory-access.ts');
+  const limited = new DirectoryAccess(app, serverFolders(root, []));
+  assert.throws(
+    () => limited.save({ path, mode: 'write', version: limited.read(undefined, path).version }),
+    /denied/,
+  );
+});

@@ -1,5 +1,7 @@
 import { tr, translated } from './locale.ts';
 const errors: Record<string, string> = translated({
+  directory_denied: '无法使用该目录，请检查路径及服务器权限。',
+  directory_limit: '目录规则已达上限，请先移除不再使用的设置。',
   speech_not_configured: '请先配置豆包语音识别密钥。',
   speech_disabled: '豆包语音识别尚未开启。',
   speech_microphone: '无法开启麦克风，请检查设备和系统麦克风权限。',
@@ -71,6 +73,8 @@ const errors: Record<string, string> = translated({
   stale_memory: '笔记、来源或整理设置已变化，请刷新后重试。',
   dream_busy: '当前没有可用于整理的空闲引擎名额，请稍后重试。',
   memory_unavailable: '当前成员没有访问这份记忆的权限。',
+  core_note_limit: '核心记忆已满，请先将一条改为普通记忆。',
+  invalid_core_note: '请缩短核心记忆并移除敏感内容或特殊字符。',
   invalid_attachment: '请检查附件名称，单次最多 8 份文件。',
   attachment_conflict: '之前的上传与当前文件不一致，请重新选择。',
   attachment_size: '文件不能为空，每份最大 32 MiB。',

@@ -68,7 +68,7 @@ function Contact({ member: m, large = false }: { member: Member; large?: boolean
   const { go, members, current, open, data, home } = useUI();
   const [expanded, toggle] = useState(false);
   const workers = members.filter(
-    (w) => w.role === 'worker' && w.creatorId === m.id && (!w.archived || w.sessionId === current?.sessionId),
+    (w) => w.role === 'worker' && (!w.routineId || w.pinned || w.sessionId === current?.sessionId) && (w.managerId ?? w.creatorId) === m.id && (!w.archived || w.sessionId === current?.sessionId),
   );
   const unread = data.inbox.filter((i) => i.sessionId === m.sessionId && !i.readAt && !i.requestId).length;
   const pending = home.counts.sessions[m.sessionId] ?? 0;

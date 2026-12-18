@@ -2,7 +2,7 @@
 
 这是 BotMeld 的单用户本机服务。用户可以连续给常驻 Bot 发消息。Worker 共用引擎适配和消息存储，各有独立执行会话。Server 管理通用派工、项目共享板、原委托对话中的提问与审批、设备配对及重连。先读[协作协议与联调边界](../docs/server-work.md)和[开发计划](../docs/v0.1-plan.md#第一阶段开发与验收)。受管成员可通过 [Codex、Claude Code 或 Antigravity 执行任务](../docs/desktop-v0.3.4.md)。独立对话中的 Claude Code 与 Antigravity 仍仅支持文字。另有[原生会话直连](../docs/desktop-native-sessions.md)，支持 Codex、Claude Code 和只读的 Antigravity。
 
-管理设备的[服务器文件浏览](../docs/file-previews.md)可通过 `BOTMELD_FILE_ROOTS` 配置额外的只读目录。与项目接入和 Bot 权限独立，默认关闭。
+管理设备的[服务器文件浏览](../docs/file-previews.md)可通过 `BOTMELD_FILE_ROOTS` 配置额外的只读目录。[Bot 目录权限](../docs/file-previews.md#bot-和-worker-的目录访问)可单独设置，全局默认按需询问。只有列入 `BOTMELD_FILE_WRITE_ROOTS` 的根目录才能授权 BotMeld 文件工具写入。两项服务器配置均默认关闭。
 
 ## 本地验收
 
@@ -212,5 +212,22 @@ SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按�
 
 - 先保留命令 ID，落盘最终状态、事件和回执。进程意外退出时，无法确认的回执标为 `receipt_uncertain`，新投递按[原生证据和投递阶段](../docs/engine-recovery.md)恢复。确认尚未发出的队列可继续，已尝试的输入先核对，不能确认时才请求人工处理。缺少投递证据的旧版队列保留暂停。
 - 默认空闲时限为查看中 10 分钟、普通 Bot 2 分钟、Worker 1 分钟。生成中、待审批、排队中和存在未核实后台终端的进程受保护。断线只撤销查看状态。Bot 收到消息却缺少进程时，优先释放无人查看且空闲最久的宿主，必要时释放正在查看的空闲宿主，保留对话和绑定。
-- [handoff.ts](src/handoff.ts) 通过模拟接收方验证方案 C。只接收显式登记的短事实和版本引用，按目标原生线程独立确认。受管成员的跨引擎自动交接尚未开放。此模块与个人原生会话直连相互独立。
+- [受管交接](src/continuity.ts)复用 [Handoffs](src/handoff.ts) 的目标游标和接收回执。切换引擎或更换原生线程时按权限带入近期工作与对话。环境变量 `BOTMELD_HISTORY_CHARS` 控制对话数组序列化后的字符预算，默认 3600，整数范围 1000–12000。工作事实和交接说明另计。共享宿主已经加载旧工具时，新工具可能需要等下次冷启动。
+- [history_read](src/history.ts) 仅供受管 Bot 读取本对话的有效历史。个人原生直连和独立对话不安装这个工具。详见[工作连续性与验证边界](../docs/work-continuity.md)。
+- 从 `server/` 运行 `node scripts/history.ts --live` 或 `node scripts/history.ts --live --claude`。会使用已登录账号和少量推理额度。测试使用内存库、随机代号与临时线程，只输出完成状态、工具调用次数和是否答对。用 `node scripts/history.ts --live --switch` 可串联两个临时线程，验证关闭 Claude 后 Codex 能否综合刚收到的回答和较早的记录。常规 `npm run verify` 不调用真实模型。
 - 以下执行控制说明针对本机 Codex 会话。[原生子代理](src/codex/native.ts)由引擎管理，Server 只向父轮次发中断，并按需向引擎核对仍有活动的子线程。不能保证发现已脱离进程树的后代、远程任务或外部副作用。无法确认时只标记相应执行待核对。`resourceId` 可排斥同一作用域内显式声明的冲突任务，无法自动识别任意文件或外部资源冲突。真实远端执行、平台权限与客户端展示仍需联调。
+
+## 0.3.5 连续工作验收
+
+先运行 `npm run verify`。常规回归使用临时数据库和协议测试引擎。以下命令额外使用当前账号的真实推理额度，仅在明确选择时运行。使用独立测试成员，原生工具可能保留新建的测试会话记录。不要指向生产数据目录。
+
+```sh
+node scripts/history.ts --live --switch
+node scripts/history.ts --live --antigravity
+node scripts/rotation.ts --live
+node scripts/periodic.ts --live
+node scripts/periodic.ts --live --claude
+node scripts/periodic.ts --live --antigravity
+```
+
+[运行机制与边界](../docs/work-continuity.md) · [Windows 使用说明](../docs/desktop-v0.3.5.md)

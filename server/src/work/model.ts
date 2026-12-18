@@ -27,6 +27,8 @@ export type Member = {
   effort?: string;
   scope: Scope;
   creatorId?: string;
+  managerId?: string;
+  departure?: 'pending' | 'left';
   globalId?: string;
   pet?: Pet;
   lastPet?: Pet;
@@ -34,9 +36,19 @@ export type Member = {
   pinned: boolean;
   archived: boolean;
   retire?: boolean;
+  routineId?: string; // An unpinned per-run Worker lives under this plan.
 };
 export type Project = { id: string; name: string; coordinatorId: string; icon?: string; color?: string };
-export type Grant = { mode: Access; epoch: number; memberId?: string };
+export type Grant = {
+  mode: Access;
+  epoch: number;
+  memberId?: string;
+  automatic?: true;
+  contact?: boolean;
+  proxy?: boolean;
+  source?: Ref;
+  untilTurn?: string;
+};
 export type Status =
   | 'blocked'
   | 'requested'
@@ -78,6 +90,15 @@ export type Task = {
   chain: string[];
   ownerId: string;
   assignedBy?: string;
+  routine?: {
+    id: string;
+    definition: number;
+    due: number;
+    trial: boolean;
+    needsWeb?: boolean;
+  notifyCoordinator?: boolean;
+    projects: { id: string; epoch: number }[];
+  };
   workerProvider?: 'codex' | 'claude' | 'antigravity';
   executorId?: string;
   origin: { botId: string; sessionId: string; turnId?: string; basedOn: Ref[]; sourceDevice?: string };

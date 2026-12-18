@@ -15,7 +15,7 @@
 如需在 PowerShell 校验下载，将安装包与对应的摘要文件放在同一个目录，将下方文件名改为实际版本。摘要只能核对文件内容，请另行确认来源。
 
 ```powershell
-$package = "BotMeld-Setup-0.3.4-x64.exe"
+$package = "BotMeld-Setup-0.3.5-x64.exe"
 $expected = ((Get-Content -LiteralPath "$package.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath $package -ErrorAction Stop).Hash -ne $expected) {
     throw "SHA-256 校验不符，请重新获取两个文件。"
@@ -114,6 +114,8 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:47380:127.0.0.1:47380 my-server
 内置 SSH 自动选择空闲的本地端口。手动转发时如果本机 47380 被占用，可把 `-L` 中第一个端口换成空闲端口并同步修改客户端地址。连接错误时先检查登录账户、Server 终端、SSH 转发、实例和配对是否仍然有效。清除本机连接会清空本机草稿和未发送的消息。丢失的设备请通过管理设备撤销访问。
 
 ## 已接入的功能
+
+[0.3.5 操作说明](../docs/desktop-v0.3.5.md)涵盖跨引擎交接、原生上下文、核心记忆、周期派工与授权访问。
 
 Windows v0.3.1 的[功能核对与引擎支持表](../docs/desktop-parity-v0.3.1.md)列出相对 0.2.5 的变化。最上方的窗口标题栏接入三套色系。拖动空白处可移动窗口，最小化、最大化和关闭按钮由系统提供。切换配色或明暗时同步更新底色和按钮颜色。
 

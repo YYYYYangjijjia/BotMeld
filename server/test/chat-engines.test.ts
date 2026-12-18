@@ -68,7 +68,11 @@ test('managed chats switch providers at idle, preserve distinct bindings, hide r
   assert.deepEqual(l.state('a')!.chatBindings!.claude, claude);
   select('codex', null);
   await chat('a', 'last');
-  await until(() => replies('a').at(-1)?.text === 'last' && !state('a')?.active);
+  await until(() => replies('a').at(-1)?.text.endsWith('last') && !state('a')?.active);
+  const last = replies('a').at(-1)!.text;
+  assert.match(last, /BotMeld handoff/);
+  assert.match(last, /hello/);
+  assert.doesNotMatch(last, /first|separate/);
   assert.deepEqual(l.state('a')!.binding, codex);
   assert.doesNotMatch(JSON.stringify([app.snapshot(), app.store.after(0, 100), info]), /PRIVATE/);
 });

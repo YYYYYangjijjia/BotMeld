@@ -1,5 +1,6 @@
 import { delay, digest, Fault, inputText, object, record, string, type Dict } from '../common.ts';
-import { connectCodexSocket } from '../native/codex-socket.ts';
+import { connectCodexSocket, withControlHost } from '../native/codex-socket.ts';
+import { managedFile, writerState } from './writers.ts';
 import { SharedClaim, SharedWriter } from './shared.ts';
 import { RpcFault } from './rpc-fault.ts';
 import { Host, type Launch } from './host.ts';
@@ -13,6 +14,7 @@ import { ResumeTools } from './resume-tools.ts';
 
 export type SessionOptions = {
   nativeId?: string;
+  replacing?: string;
   /** Explicit per-member opt-in. Never used to discover or adopt an unbound thread. */
   sharedSocket?: string;
   /** A sandbox override is sticky across native clients. Requires separate consent. */
@@ -261,6 +263,23 @@ export class CodexSession {
       await initialize(session.wire);
       session.owner = await accountKey(session.wire);
       if (options.accountKey && options.accountKey !== session.owner) throw new Fault('profile_changed', 409);
+      const replacing=options.replacing;
+      if(replacing && launch.bin==='codex') {
+        // A released process does not prove a different native client is idle.
+        // Probe only the prior, already-bound thread, never take its writer.
+        if(options.sharedSocket) {
+          await withControlHost(options.sharedSocket,async host=>{
+            if(await accountKey(host.wire)!==session!.owner) throw new Fault('profile_changed',409);
+            await new SharedWriter(host,launch,replacing).cold();
+          });
+        } else {
+          const previous=object(object(await session.wire.request('thread/read',{threadId:replacing,includeTurns:false})).thread);
+          if(previous.id!==replacing || previous.cwd!==launch.cwd || object(previous.status).type!=='notLoaded')
+            throw new Fault('thread_busy',409);
+          const writers=writerState(new Set([managedFile(previous,launch).path]));
+          if(!writers.known||writers.foreign.size)throw new Fault('thread_busy',409);
+        }
+      }
       const cold = await session.shared?.cold();
       // A hot shared thread cannot replace its session configuration. Supply
       // current managed instructions only on turns started through BotMeld.

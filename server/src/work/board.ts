@@ -16,6 +16,7 @@ import {
 import type { WorkService } from './service.ts';
 import { Notices, value, type Notice, type Timer } from './notices.ts';
 import { Routines } from './routines.ts';
+import { restricted } from '../history.ts';
 
 type Post = Ref & {
   projectId: string;
@@ -96,12 +97,13 @@ export class Board {
     return this.work.ledger;
   }
   private canRead(m: Member, project: string) {
+    if (m.departure === 'left') return false;
     return m.scope.kind === 'project'
       ? m.scope.id === project
       : m.role === 'bot' && this.l.grant(m.id, project).mode !== 'none';
   }
   private check(m: Member, project: string, write = false) {
-    if (!this.canRead(m, project) || (write && m.scope.kind !== 'project'))
+    if (!this.canRead(m, project) || (write && (m.departure || m.scope.kind !== 'project')))
       throw new Fault('project_not_found', 404);
   }
   private post(id: string) {
@@ -127,6 +129,29 @@ export class Board {
       .get(project);
     const p = row ? value<Post>(row) : undefined;
     return p && !p.withdrawn ? p : undefined;
+  }
+  // A scheduled Worker gets a bounded projection, not project membership.
+  // Bind only versions it actually saw so edits invalidate dependent results.
+  routinePosts(t: Task, project: string, turnId: string) {
+    const grant = this.l.grant(t.ownerId, project);
+    if (grant.mode === 'none' || !t.routine?.projects.some((p) => p.id === project && p.epoch === grant.epoch))
+      throw new Fault('routine_evidence_unavailable', 404);
+    this.l.usage(this.l.bot(t.ownerId), project, "board", turnId, t.id);
+    const rows = this.l.db
+      .prepare(
+        `SELECT data FROM board_posts WHERE project=? AND live=1
+         AND json_extract(data,'$.withdrawn') IS NOT 1 ORDER BY seq DESC LIMIT 8`,
+      )
+      .all(project);
+    const decision = this.decision(project);
+    const posts = rows.flatMap((row) => {
+      const p = value<Post>(row);
+      if (restricted.test(p.text) || (p.kind === 'decision' && decision?.messageId !== p.messageId))
+        return [];
+      return [{ ...ref(p), kind: p.kind, at: p.at, text: p.text.slice(0, 320) }];
+    });
+    this.l.store.transaction(() => this.l.bindSources(t, boardKey(project), posts));
+    return { posts };
   }
   private remember(m: Member, r: Ref, turn: string) {
     this.l.db
@@ -175,7 +200,18 @@ export class Board {
       const project = timer
         ? undefined
         : safeId(c.projectId ?? (m.scope.kind === 'project' ? m.scope.id : undefined));
-      if (project) this.check(m, project, !['subscribe', 'ack'].includes(String(c.kind)));
+      if (m.departure && (timer || c.kind === 'subscribe')) throw new Fault('member_leaving', 409);
+      if (project && caller && m.scope.kind === 'private' && c.kind === 'post') {
+        this.check(m, project);
+        const grant = this.l.grant(m.id, project);
+        if (
+          !grant.contact ||
+          grant.untilTurn ||
+          (grant.automatic ? this.l.visitLimit(project) !== 'collaborate' : grant.mode === 'view')
+        )
+          throw new Fault('human_preference', 403);
+        this.work.projectSource(m, caller.turnId);
+      } else if (project) this.check(m, project, !['subscribe', 'ack'].includes(String(c.kind)));
       const existing = this.l.store.reserve(id, sessionId, hash);
       if (existing) return existing as BoardReceipt;
       switch (c.kind) {
@@ -186,11 +222,19 @@ export class Board {
           check('text', 'mentions', 'reply', 'report', 'messageId', 'version', 'confirmed', 'replaces');
           if (caller && c.kind !== 'post') throw new Fault('human_required', 403);
           receipt.post = ref(this.publish(c, m, project!, caller));
+          if (caller) this.l.usage(m, project!, 'contact', caller.turnId);
           break;
         }
         case 'subscribe':
           check('mode', 'types', 'author', 'wake', 'expiresAt');
-          receipt.subscriptionId = this.subscribe(m, project!, c, caller);
+          if (!caller && m.scope.kind === 'private' && c.mode === 'inherit') {
+            this.l.db.prepare('DELETE FROM subscriptions WHERE project=? AND member=?').run(project!, m.id);
+            this.l.store.append(
+              m.sessionId,
+              { type: 'board.subscription', memberId: m.id, projectId: project, mode: 'inherit' },
+              'user',
+            );
+          } else receipt.subscriptionId = this.subscribe(m, project!, c, caller);
           break;
         case 'ack': {
           check('messageId', 'version');
@@ -253,6 +297,20 @@ export class Board {
     });
     this.schedule();
     return result;
+  }
+  // In the same transaction as acceptance. The reviewer cannot choose a
+  // recipient, forward the report, post during trials or bypass revocation.
+  announce(t:Task, caller:Caller, text:string) {
+    const r=t.routine;
+    const m=caller.member;
+    const project=r?.projects[0]?.id;
+    if(!project || !r?.notifyCoordinator || r.trial || r.projects.length!==1 ||
+       !this.routines.executable(r) || restricted.test(text) ||
+       !this.l.directory(m).projects.some(p=>p.id===project && p.contact))
+      throw new Fault('human_preference',403);
+    const id=localId('announcement',t.id);
+    this.publish({id,kind:'post',text,mentions:[this.l.project(project).coordinatorId]},m,project,caller);
+    this.l.usage(m,project,'contact',caller.turnId,t.id);
   }
   private publish(c: Dict, m: Member, projectId: string, caller?: Caller) {
     const revision = c.kind === 'edit' || c.kind === 'withdraw';
@@ -341,10 +399,45 @@ export class Board {
       .get(project, id);
     return row ? value<Subscription>(row) : undefined;
   }
+  retireMember(m: Member) {
+    const db = this.l.db;
+    for (const row of db.prepare("SELECT id FROM timers WHERE member=? AND status='scheduled'").all(m.id))
+      this.notices.cancel(String(row.id), m);
+    for (const row of db
+      .prepare("SELECT data FROM notices WHERE recipient=? AND state IN ('pending','queued','held')")
+      .all(m.id))
+      this.notices.update(value<Notice>(row), 'superseded');
+    db.prepare(
+      "DELETE FROM subscriptions WHERE project=? AND member IN (?,?) AND json_extract(data,'$.owner')='agent'",
+    ).run(m.scope.id, m.globalId!, m.id);
+  }
+  subscriptionState(id: string, project: string) {
+    const s = this.subscription(id, project);
+    if (!s) return;
+    const { owner, mode, expiresAt, types, wake } = s;
+    return { owner, mode, expiresAt, types, wake, active: !s.claimed && this.subscriptionValid(s) };
+  }
+  restrictSubscriptions() {
+    const rows = this.l.db
+      .prepare("SELECT data FROM subscriptions WHERE json_extract(data,'$.owner')='agent'")
+      .all();
+    for (const row of rows) {
+      const s = value<Subscription>(row);
+      const m = this.l.member(s.memberId);
+      if (m.scope.kind === 'private' && !this.l.visitsAllowed(s.projectId))
+        this.l.db.prepare('DELETE FROM subscriptions WHERE project=? AND member=?').run(s.projectId, m.id);
+    }
+  }
   private subscribe(m: Member, project: string, c: Dict, caller?: Caller) {
     const old = this.subscription(m.id, project);
     const grant = m.scope.kind === 'private' ? this.l.grant(m.id, project) : undefined;
-    if (caller && (old?.owner === 'user' || grant?.mode === 'view')) throw new Fault('human_preference', 403);
+    if (
+      caller &&
+      (old?.owner === 'user' ||
+        (grant &&
+          (!this.l.visitsAllowed(project) || (grant.mode === 'view' && !grant.automatic) || grant.untilTurn)))
+    )
+      throw new Fault('human_preference', 403);
     const mode = oneOf(c.mode, ['off', 'once', 'always'] as const);
     const types = identifiers(c.types ?? ['message']).map((v) =>
       oneOf(v, ['message', 'result', 'exception', 'decision'] as const),
@@ -392,6 +485,7 @@ export class Board {
       const s = value<Subscription>(row);
       if (
         s.memberId === author ||
+        this.l.member(s.memberId).departure ||
         skip.has(s.memberId) ||
         !s.types.includes(type) ||
         s.claimed ||
@@ -460,7 +554,7 @@ export class Board {
       // cause a second, unrelated turn in the same execution conversation.
       const coordinator = this.l.bot(this.l.project(projectId).coordinatorId);
       for (const person of this.l.roster(coordinator)) {
-        if (person.archived) continue;
+        if (person.archived || person.departure) continue;
         const m = this.l.member(person.id);
         addressed.add(m.id);
         const task = m.role === 'worker' ? this.l.current(m.id) : undefined;
@@ -547,8 +641,10 @@ export class Board {
   }
 
   private timerValid(timer: Timer) {
+    const person = this.l.lookup(timer.memberId);
     if (
-      this.l.lookup(timer.memberId)?.quick ||
+      person?.quick ||
+      person?.departure ||
       (timer.routineId && !this.routines.validTimer(timer)) ||
       timer.expiresAt <= this.clock() ||
       timer.basedOn.some((r) => !this.work.messages.sourceCurrent(timer.sessionId, r))
@@ -574,6 +670,7 @@ export class Board {
       .map(({ id, at, sessionId, text, mode }) => ({ id, at, sessionId, text, mode }));
   }
   due() {
+    this.l.store.transaction(() => this.work.finishDepartures());
     this.routines.due();
     for (const timer of this.notices.due(this.clock())) {
       this.l.store.transaction(() => {
@@ -585,6 +682,7 @@ export class Board {
   private valid(n: Notice) {
     if (n.state === 'superseded') return false;
     const m = this.l.member(n.memberId);
+    if (m.departure) return false;
     if (n.timerId) {
       const timer = this.notices.timer(n.timerId);
       return !!timer && timer.status === 'fired' && this.timerValid(timer);
@@ -757,6 +855,7 @@ export class Board {
     });
     const decision = this.decision(projectId);
     const s = this.subscription(m.id, projectId);
+    if (caller) this.l.usage(m, projectId, 'board', caller.turnId);
     return {
       items,
       activeDecision: decision && ref(decision),

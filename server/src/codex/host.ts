@@ -45,6 +45,17 @@ export function registrations(home = process.env.CODEX_HOME || join(homedir(), '
   return items;
 }
 
+// The server and other providers need the workspace identity, not the
+// Codex plugin catalog. Resolve it only for a Codex operation or legacy DB.
+export function deferredCodex(cwd: string, nativeSubagents = false): Launch {
+  return {
+    bin: 'codex',
+    cwd,
+    env: codexEnvironment(),
+    get args() { return localCodex(cwd, nativeSubagents).args; },
+  };
+}
+
 // Preserve the host's login. Never place a token or the Server's environment
 // in an engine process. Unmanaged sessions and discovery keep the old limits.
 export function codexEnvironment() {

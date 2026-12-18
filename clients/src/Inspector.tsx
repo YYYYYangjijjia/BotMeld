@@ -285,7 +285,7 @@ function Seat({ m }: { m: Member }) {
         <strong className="clip">{m.name}</strong>
         <small className="clip">
           {m.role === 'worker' && m.creatorId && !m.title
-            ? memberName(home, m.creatorId) + tr(' 的 Worker')
+            ? memberName(home, m.managerId ?? m.creatorId) + tr(' 的 Worker')
             : caption(m)}
         </small>
         <small
@@ -313,7 +313,7 @@ function Seat({ m }: { m: Member }) {
 function People() {
   const { bot, data, project, open } = useUI();
   const [mode, setMode] = useState<'seats' | 'org' | 'live'>('seats');
-  const members = data.desk?.members ?? [];
+  const members = data.desk?.members.filter((m) => !m.routineId || m.pinned) ?? [];
   const bots = members.filter((m) => m.role === 'bot' && !m.archived);
   const archived = members.filter((m) => m.archived);
   const coordinator = bots.find((m) => m.id === project?.coordinatorId) ?? bot;
@@ -386,7 +386,7 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
   const { data, bot, project, home, open, showProject, go } = useUI();
   const [scope, choose] = useState('all');
   const desk = data.desk;
-  const workers = desk?.members.filter((m) => m.role === 'worker' && !m.archived) ?? [];
+  const workers = desk?.members.filter((m) => m.role === 'worker' && (!m.routineId || m.pinned) && !m.archived) ?? [];
   const relatedProjects =
     !bot || project
       ? []

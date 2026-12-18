@@ -9,7 +9,7 @@ import './memory.css';
 type Note = Results['memory']['items'][number];
 type Dream = NonNullable<Results['memory']['dream']>;
 type Candidate = Dream['pending'][number];
-type Draft = { note?: Note; text: string; visibility: Note['visibility'] };
+type Draft = { note?: Note; text: string; visibility: Note['visibility']; core?: boolean };
 
 const status = translated({
   idle: '尚未整理',
@@ -133,20 +133,20 @@ function DreamReview({
       </summary>
       <small>
         {project ? tr('只检查共享板最新的人工决策。') : tr('只检查你直接发给此成员的近期短消息。')}{' '}
-        {tr('使用服务器的 Codex 额度。采纳后可撤销。')}
+        {dream.unavailable ? tr('当前引擎暂不支持自动整理，仍可手动管理记忆。') : tr('使用服务器的 Codex 额度。采纳后可撤销。')}
       </small>
       <div className="wrap">
         <select
           aria-label={tr('自动整理')}
           value={dream.mode}
-          disabled={disabled}
+          disabled={disabled || (dream.unavailable && dream.mode === 'off')}
           onChange={(e) => save({ action: 'schedule', mode: e.target.value, revision: dream.revision })}
         >
           <option value="off">{tr('仅手动')}</option>
-          <option value="review">{tr('每天空闲时整理')}</option>
-          {project && <option value="auto">{tr('每天整理并采纳短决策')}</option>}
+          <option value="review" disabled={dream.unavailable}>{tr('每天空闲时整理')}</option>
+          {project && <option value="auto" disabled={dream.unavailable}>{tr('每天整理并采纳短决策')}</option>}
         </select>
-        <button className="link" disabled={disabled || running} onClick={() => save({ action: 'dream' })}>
+        <button className="link" disabled={disabled || running || dream.unavailable} onClick={() => save({ action: 'dream' })}>
           {running ? tr('整理中…') : tr('立即整理')}
         </button>
       </div>
@@ -264,6 +264,8 @@ export function Memory() {
   const [draft, edit] = useState<Draft>();
   const notes = query.value?.items;
   const dream = query.value?.dream;
+  const budget = query.value?.coreBudget;
+  const tooLong = draft?.core && budget && draft.text.trim().length > budget.length;
   const note = draft?.note;
   const changed =
     note && !notes?.some((r) => r.id === note.id && r.version === note.version && r.source?.valid !== false);
@@ -299,13 +301,14 @@ export function Memory() {
           className="form"
           onSubmit={(e) => {
             e.preventDefault();
-            if (locked || changed || !draft.text.trim()) return;
+            if (locked || changed || tooLong || !draft.text.trim()) return;
             void run(async () => {
               await save({
                 text: draft.text.trim(),
                 memoryId: note?.id,
                 version: note?.version,
                 visibility: enabled ? draft.visibility : undefined,
+                core: enabled && budget ? !!draft.core : undefined,
               });
               edit(undefined);
             }, tr('笔记已保存'));
@@ -326,9 +329,28 @@ export function Memory() {
               <Visibility
                 value={draft.visibility}
                 disabled={busy}
-                change={(visibility) => edit({ ...draft, visibility })}
+                change={(visibility) => edit({ ...draft, visibility, core: visibility !== 'human' && draft.core })}
               />
             </Field>
+          )}
+          {enabled && budget && draft.visibility !== 'human' && (
+            <div>
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={!!draft.core}
+                  disabled={busy}
+                  onChange={(e) => edit({ ...draft, core: e.target.checked })}
+                />
+                {tr('设为核心记忆')}
+              </label>
+              <small className={tooLong ? 'caution' : ''}>
+                {project
+                  ? tr('项目 Bot 在新会话和笔记更新后自动加载。')
+                  : tr('仅此 Bot 在新会话和笔记更新后自动加载。')}
+                {' '}{tr('最多 {0} 条，每条 {1} 字。', budget.count, budget.length)}
+              </small>
+            </div>
           )}
           {note?.source && note.version === 1 && <small>{tr('保存修改后无法一键撤销采纳。')}</small>}
           {changed && <small className="caution">{tr('该笔记已变更，请复制草稿后重新打开。')}</small>}
@@ -336,7 +358,7 @@ export function Memory() {
             <button type="button" className="link" onClick={() => edit(undefined)}>
               {tr('取消')}
             </button>
-            <button className="primary" disabled={locked || changed || !draft.text.trim()}>
+            <button className="primary" disabled={locked || changed || !!tooLong || !draft.text.trim()}>
               {tr('保存笔记')}
             </button>
           </div>
@@ -357,7 +379,7 @@ export function Memory() {
               (n.source?.valid === false ? (
                 <small className="caution">{tr('来源已变更，已停止检索')}</small>
               ) : (
-                <small>{labels[n.visibility]}</small>
+                <small>{n.core && <b>{tr('核心记忆')} · </b>}{labels[n.visibility]}</small>
               ))}
             <p className="plain">{n.text}</p>
             {n.source && (
@@ -389,7 +411,7 @@ export function Memory() {
                 size={14}
                 label={tr('编辑笔记')}
                 disabled={!!draft || locked || n.source?.valid === false}
-                onClick={() => edit({ note: n, text: n.text, visibility: n.visibility ?? 'human' })}
+                onClick={() => edit({ note: n, text: n.text, visibility: n.visibility ?? 'human', core: n.core })}
               />
               <Icon
                 icon={Trash2}

@@ -15,9 +15,9 @@ type Result =
   | (ReadChunk & { content: string; bytes: number });
 const revision = (s: Stats) => digest([identity(s), s.size, s.mtimeMs, s.ctimeMs, s.nlink]);
 
-// Separate from repository onboarding. Only a managing human can use these
-// read-only roots. Capture the configured directories before accepting requests.
-export function serverFolders(input: string, reserved: string[]) {
+// The browser remains manager-only. The agent broker separately checks grants
+// against this same set of pinned roots on every call.
+export function serverFolders(input: string, reserved: string[], writeRoots = '') {
   const folders = new Map<string, { root: string; identity: string }>();
   for (const root of roots(input)) {
     const name = basename(root);
@@ -33,7 +33,11 @@ export function serverFolders(input: string, reserved: string[]) {
       throw new Fault('repository_configuration', 409);
     folders.set(name, { root, identity: pin(root) });
   }
+  const writable = new Set(roots(writeRoots));
+  for (const path of writable)
+    if (folders.get(basename(path))?.root !== path) throw new Fault('repository_configuration', 409);
   return {
+    folders, writable,
     enabled: folders.size > 0,
     async browse(path: string, chunk?: ReadChunk): Promise<Result> {
       if (!path && !chunk)

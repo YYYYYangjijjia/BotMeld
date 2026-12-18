@@ -11,7 +11,7 @@ import { workerTools } from './portraits.ts';
 function WorkerField({ bot, id, onPick }: { bot: Member; id: string; onPick: (s: string) => void }) {
   const { members } = useUI();
   const workers = members.filter(
-    (m) => m.scope.kind === bot.scope.kind && m.scope.id === bot.scope.id && m.role === 'worker',
+    (m) => m.scope.kind === bot.scope.kind && m.scope.id === bot.scope.id && m.role === 'worker' && (!m.routineId || m.pinned || m.id === id),
   );
   return (
     <Field label={tr("执行者")}>

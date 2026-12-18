@@ -128,7 +128,12 @@ export function Question({ issue: i }: { issue: Issue }) {
       </div>
       {q.kind === 'approval' ? (
         <>
-          <h3>{q.operation === 'command' ? tr('执行命令') : tr('写入文件')}</h3>
+          <h3>{q.directory ? tr('临时目录授权') : q.operation === 'command' ? tr('执行命令') : tr('写入文件')}</h3>
+          {q.directory && <>
+            <strong>{q.directory.mode==='write'?tr('可读写'):tr('只读')} · <bdi>{q.directory.path}</bdi></strong>
+            <p>{i.taskId ? tr('仅限本次执行。') : tr('仅限本轮对话及由本轮直接派出的任务。')}</p>
+            {!data.account?.manage && <small>{tr('请在管理设备上批准目录访问。')}</small>}
+          </>}
           <p>{q.detail}</p>
           {q.command && <pre>{q.command}</pre>}
           {q.cwd && <small>{tr("工作目录 ·")} {q.cwd}</small>}
@@ -137,7 +142,7 @@ export function Question({ issue: i }: { issue: Issue }) {
               {f.operation} · {f.path} {f.movedTo && ' → ' + f.movedTo}
             </div>
           ))}
-          {q.grantRoot && <p>{tr("申请范围 ·")} {q.grantRoot}</p>}
+          {q.grantRoot && !q.directory && <p>{tr("申请范围 ·")} {q.grantRoot}</p>}
           {q.restriction && <p className="caution">{tr("该请求超出本次可授权范围，只能拒绝或取消。")}</p>}
           {live && (
             <div className="actions">
@@ -146,7 +151,7 @@ export function Question({ issue: i }: { issue: Issue }) {
                 .map((opt) => (
                   <button
                     type="button"
-                    disabled={disabled}
+                    disabled={disabled || (!!q.directory && opt==='accept' && !data.account?.manage)}
                     key={opt}
                     className={opt === 'accept' ? 'primary' : 'secondary'}
                     onClick={() => action({ decision: opt })}

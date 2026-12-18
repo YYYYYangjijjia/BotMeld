@@ -1,5 +1,5 @@
 import { tr } from './locale.ts';
-import { ArrowLeft, Download, FileText, Folder, Paperclip, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Download, FileText, Folder, FolderLock, Paperclip, RefreshCw } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { value } from './api.ts';
 import { useAction, useRead, useUI } from './context.ts';
@@ -92,7 +92,7 @@ function Document({ source }: { source: Source }) {
 }
 
 export function ProjectFiles({ projectId, children }: { projectId?: string; children: ReactNode }) {
-  const { api, data, current, home } = useUI();
+  const { api, data, current, home, open } = useUI();
   const [path, set] = useState('');
   const [source, choose] = useState<Source>();
   const [remote, switchTo] = useState(false);
@@ -153,6 +153,10 @@ export function ProjectFiles({ projectId, children }: { projectId?: string; chil
               {heading ||
                 (server ? tr('服务器文件 · 只读') : projectId ? tr('项目文件') : tr('服务器工作目录'))}
             </h3>
+            {server && home.directoryAccess && path && !source && current?.role==='bot' && !current.quick && !current.direct && (
+              <Icon label={tr('为 {0} 设置此目录权限',current.name)} icon={FolderLock}
+                onClick={()=>open({kind:'directories',memberId:current.id,path})} />
+            )}
             {!source && <Icon label={tr('刷新文件列表')} icon={RefreshCw} onClick={result.retry} />}
           </div>
           {source ? (

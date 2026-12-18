@@ -31,7 +31,7 @@ export class ManagedHandover {
       const key = bindingKey(projectId, { engine: 'codex', id: s.binding.nativeId });
       const away = this.journal.away(s.id);
       const busy = !!(
-        bot.provider ||
+        bot.provider || this.app.threads.view({sessionId:s.id,engine:'codex',...s.binding}).pending ||
         s.paused ||
         s.active ||
         s.background ||
