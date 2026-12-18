@@ -22,6 +22,7 @@ export type Member = {
   creatorId?: string;
   globalId?: string;
   taskId?: string;
+  provider?: 'claude' | 'antigravity';
   model?: string;
   effort?: string;
   pet: Pet;
@@ -48,6 +49,7 @@ export type Member = {
 export type Home = Snapshot & {
   speech?: boolean;
   nativeHarness?: boolean;
+  chatEngines?: boolean;
   memoryTools?: boolean;
   nativeSessions?: boolean;
   petAccessories?: boolean;
@@ -72,6 +74,7 @@ export type Message = Timeline['messages'][number];
 export type Tool = Timeline['tools'][number];
 export type Issue = ReturnType<Runtime['decisions']['list']>['items'][number];
 export type Attention = ReturnType<Runtime['inbox']['page']>['items'][number];
+export const providerName = (provider?: Member['provider']) => provider === 'claude' ? 'Claude Code' : provider === 'antigravity' ? 'Antigravity' : 'Codex';
 export type Engine = Awaited<ReturnType<Runtime['inspect']>>;
 export type HarnessView = ReturnType<NonNullable<Runtime['harness']>['read']>;
 export type { NativePage, NativeRow, NativeRun, NativeCommand, NativeSource } from '../../server/src/native/contracts.ts';

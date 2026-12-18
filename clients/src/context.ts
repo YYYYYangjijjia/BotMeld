@@ -35,12 +35,12 @@ export type Sheet =
         | 'devices'
         | 'inbox'
         | 'search'
-        | 'engine'
         | 'create'
         | 'newProject'
         | 'history'
         | 'subscribe';
     }
+  | { kind: 'engine'; usageOnly?: boolean }
   | { kind: 'monitors'; connections?: boolean }
   | { kind: 'monitorDetail'; id: string }
   | { kind: 'monitorAdd' }

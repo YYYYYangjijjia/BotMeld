@@ -31,6 +31,7 @@ export function workspace(app: Runtime, device = 'server') {
         nativeAway: app.native?.journal.away(m.sessionId),
         instructions: m.instructions,
         quick: m.quick,
+        provider: m.provider,
         model: m.model,
         effort: m.effort,
         ...(m.quick ? app.quick.info(m.sessionId, device) : {}),
@@ -56,6 +57,7 @@ export function workspace(app: Runtime, device = 'server') {
   return {
     ...snapshot,
     nativeHarness: !!app.harness,
+    chatEngines: app.chatEngines,
     nativeSessions: !!app.native,
     serverPresets: true,
     presetsVersion: app.presets.version,

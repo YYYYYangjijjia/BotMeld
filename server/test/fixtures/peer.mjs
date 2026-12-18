@@ -274,7 +274,8 @@ for await (const line of input) {
       else
         result(id, {
           rateLimits: {
-            primary: { usedPercent: 17, windowDurationMins: 300 },
+            planType: 'pro', credits: {hasCredits: true, unlimited: false, balance: '12.50'},
+            primary: { usedPercent: 17, windowDurationMins: 300, resetsAt: 1900000000 },
             secondary: { usedPercent: process.cwd().includes('botmeld-memory-') && !process.env.LOW_QUOTA ? 10 : 100 },
           },
         });
@@ -319,7 +320,7 @@ for await (const line of input) {
       if (p.threadId && p.threadId !== 'wrong') threadId = p.threadId;
       result(id, {
         thread: { id: threadId, status: { type: 'idle' } }, model: p.model || 'small',
-        cwd:process.cwd(),runtimeWorkspaceRoots:[process.cwd()],approvalsReviewer:'user',
+        cwd:process.cwd(),runtimeWorkspaceRoots:[process.cwd()],approvalsReviewer:p.approvalsReviewer ?? 'user',
         approvalPolicy:p.approvalPolicy,sandbox: process.env.WRONG_BOUNDARY ? {type:'dangerFullAccess'} :
           p.sandbox==='workspace-write' ? {type:'workspaceWrite',networkAccess:false,writableRoots:[],excludeTmpdirEnvVar:true,excludeSlashTmp:true} :
           {type:'readOnly',networkAccess:false},

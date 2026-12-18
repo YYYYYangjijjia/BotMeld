@@ -1,6 +1,8 @@
 # 实时听写服务
 
-听写默认关闭。服务端使用火山引擎的[新版实时语音识别接口](https://docs.volcengine.com/docs/doubao-voice/real-time-speech-recognition?lang=zh)。启用前请核对自己的服务授权、收费和数据处理约定。配置成功仅表示凭据已保存。首次真正开始听写才联系服务商，可能产生费用。
+听写默认关闭。服务端使用火山引擎的[新版实时语音识别接口](https://docs.volcengine.com/docs/doubao-voice/real-time-speech-recognition?lang=zh)。启用前请核对自己的服务授权、收费和数据处理约定。配置成功仅表示凭据已保存。测试认证和开始听写都会联系服务商，可能产生费用。
+
+请按[新版控制台说明](https://docs.volcengine.com/docs/doubao-voice/quick-start-new-console?lang=zh)在豆包语音的「开通管理」检查实时识别，从「概览 → API 接入」获取 API Key。启用并保存后，重新打开「豆包流式语音识别」，点击「测试已保存的密钥」。客户端通过配对连接等到服务商确认创建会话就取消，不开启麦克风，也不发送热词。认证通过后，实际听写仍需设备授权和可用额度。若收到 401，核对填入的完整密钥及产品来源，勿填写 Key ID，勿将密钥发给其他人。
 
 ## Windows 上开始听写
 

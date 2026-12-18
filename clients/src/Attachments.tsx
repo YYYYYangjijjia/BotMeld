@@ -206,12 +206,15 @@ const old = (item: Stored) => !item.pinned && !!item.messageId && Date.now() - a
 export function Cache({ sid }: { sid?: string }) {
   const { current, home, data, api, open, online, say } = useUI();
   const [sessionId, scope] = useState(sid);
+  const [capacity, setCapacity] = useState<{ value: string; revision: number }>();
   const query = useRead('cache/' + sessionId, () => api.call('attachments', { sessionId }), true);
   const [filter, setFilter] = useState<'all' | 'cold' | 'keep'>('all');
   const [selected, select] = useState<Record<string, number>>({});
   const { busy, run } = useAction();
   if (!query.value) return <Loading {...query} />;
-  const { items, used, limit } = query.value;
+  const { items, used, limit, revision } = query.value;
+  const amount = Number(capacity?.value);
+  const minimum = Math.max(1, Math.ceil(used / 1048576));
   const visible = items.filter((i) => (filter === 'keep' ? i.pinned : filter === 'cold' ? old(i) : true));
   const locked = (f: Stored) =>
     f.pinned ||
@@ -256,6 +259,25 @@ export function Cache({ sid }: { sid?: string }) {
           <Icon label={tr("刷新附件")} icon={RefreshCw} size={14} onClick={query.retry} />
         </div>
         <progress value={used} max={limit} />
+        {data.account?.manage && revision != null && (capacity ? (
+          <form className="row cache-limit" onSubmit={(e) => {
+            e.preventDefault();
+            void run(async () => {
+              await api.call('upload', { kind: 'configure', limitMiB: amount, revision: capacity.revision });
+              setCapacity(undefined);
+              query.retry();
+            }, tr('已保存服务器缓存上限'));
+          }}>
+            <label>{tr('上限')} <input type="number" required min={minimum} max={32768} step={1}
+              value={capacity.value} onChange={e => setCapacity({ ...capacity, value: e.target.value })} /> MiB</label>
+            <button type="button" className="link" onClick={() => setCapacity(undefined)}>{tr('取消')}</button>
+            <button className="primary" disabled={busy || !online || !Number.isInteger(amount) ||
+              amount < minimum || amount > 32768 || capacity.revision !== revision}>{tr('保存')}</button>
+          </form>
+        ) : <button className="link" onClick={() => setCapacity({value: String(limit / 1048576), revision})}>
+          {tr('修改缓存上限')}</button>)}
+        {capacity && <small>{capacity.revision !== revision ? tr('上限已由其他设备更改，请取消后重试。') :
+          tr('所有设备共用，可设为 {0}–32768 MiB。单份最大 32 MiB。', minimum)}</small>}
         <small>{tr("仅含用户上传。未发送的残片保留 24 小时。已发送的原件只在手动清理时移除。")}</small>
       </div>
       <div className="wrap">

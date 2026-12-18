@@ -474,7 +474,7 @@ function View({ page }: { page: Sheet }) {
     case 'routineEdit':
       return <RoutineEditor member={page.member} routine={page.routine} />;
     case 'engine':
-      return <Models />;
+      return <Models usageOnly={page.usageOnly} />;
     case 'harness':
       return <HarnessPanel memberId={page.memberId} projectId={page.projectId}/>;
     case 'subscribe':

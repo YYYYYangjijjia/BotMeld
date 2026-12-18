@@ -175,3 +175,30 @@ test('bounded uploads reject malformed names, wrong checksum and symlink substit
   await assert.rejects(post({ kind: 'remove', id: id2, version: item.version }), /attachment_missing/);
   assert.deepEqual(readFileSync(join(root, 'valuable')), data);
 });
+
+test('device administrators can change shared cache capacity without evicting files or losing reservations', async t => {
+  const { app, pair, admin, server } = await connected(t);
+  t.after(() => server.close());
+  app.work.register('alice');
+  const { c } = await pair('ios');
+  const { c: second } = await pair('windows', true);
+  const set = (limitMiB: number, revision = 0) => ({ kind: 'configure', limitMiB, revision });
+  const initial = await request<List>(admin, path);
+  assert.equal(initial.limit, 512 * 1048576);
+  await assert.rejects(request(c, path, set(1)), /device_admin_required/);
+  for (const invalid of [0, -1, 3.5, 32769])
+    await assert.rejects(request(admin, path, set(invalid)), /invalid_cache_limit/);
+  await request(admin, path, set(2));
+  assert.equal((await request<List>(c, path)).limit, 2 * 1048576);
+  await assert.rejects(request(second, path, set(1)), /stale_settings/);
+  await request(c, path, begin(id1, Buffer.alloc(1048577)));
+  await assert.rejects(request(admin, path, set(1, 1)), /cache_limit_in_use/);
+  const next = begin(id2, Buffer.alloc(1048576));
+  await assert.rejects(request(second, path, next), /attachment_quota/);
+  await request(second, path, set(4, 1));
+  await request(second, path, next);
+  const end = await request<List>(c, path);
+  assert.equal(end.revision, 2);
+  assert.equal(end.used, 2097153);
+  assert.equal(end.items[0]?.id, id1);
+});

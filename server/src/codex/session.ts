@@ -4,7 +4,7 @@ import { SharedClaim, SharedWriter } from './shared.ts';
 import { RpcFault } from './rpc-fault.ts';
 import { Host, type Launch } from './host.ts';
 import { Wire, type RpcId } from './wire.ts';
-import { limits, notification, type Answer, type EngineEvent, type FileAction } from './events.ts';
+import { limits, planName, notification, type Answer, type EngineEvent, type FileAction } from './events.ts';
 import { askTool, consultTool, Requests, type LocalTool } from './requests.ts';
 import { IntentCheck } from './intent.ts';
 import { NativeActivity } from './native.ts';
@@ -22,6 +22,7 @@ export type SessionOptions = {
   model?: string;
   ephemeral?: boolean;
   instructions?: string;
+  reviewer?: 'user' | 'auto_review';
   approvalPolicy?: 'never' | 'on-request' | 'untrusted';
   sandbox?: 'read-only' | 'workspace-write';
   accountKey?: string;
@@ -132,17 +133,23 @@ export async function inspectCodex(launch: Launch) {
     await initialize(wire);
     const account = object(await wire.request('account/read', { refreshToken: false }));
     const models = await catalog(wire);
+    let resetCredits: number | undefined;
     let quota = null,
       quotaError: string | undefined;
     try {
       const result = object(await wire.request('account/rateLimits/read', {}));
       quota = limits(result.rateLimits);
+      const resets = result.rateLimitResetCredits;
+      if (record(resets) && typeof resets.availableCount === 'number' &&
+        Number.isSafeInteger(resets.availableCount) && resets.availableCount >= 0)
+        resetCredits = resets.availableCount;
       if (!quota) quotaError = 'unavailable';
     } catch (e) {
       if (!(e instanceof Fault)) throw e;
       quotaError = e.code;
     }
-    return { signedIn: !!account.account, models, quota, quotaError };
+    const plan = record(account.account) ? planName(account.account.planType) : undefined;
+    return { signedIn: !!account.account, models, quota, quotaError, ...(plan && { plan }), ...(resetCredits !== undefined && {resetCredits}) };
   } finally {
     wire.end();
     await host.close();
@@ -257,7 +264,7 @@ export class CodexSession {
         model: options.model,
         sandbox: cold && !options.sharedWorkspaceWrite ? 'read-only' : (options.sandbox ?? 'read-only'),
         approvalPolicy: options.approvalPolicy ?? 'never',
-        ...(options.sandbox ? { approvalsReviewer: 'user', runtimeWorkspaceRoots: [launch.cwd] } : {}),
+        ...(options.sandbox ? { approvalsReviewer: options.reviewer ?? 'user', runtimeWorkspaceRoots: [launch.cwd] } : {}),
         developerInstructions: options.instructions,
       };
       const dynamicTools = [
@@ -328,7 +335,7 @@ export class CodexSession {
         if (
           reply.cwd !== launch.cwd ||
           reply.approvalPolicy !== base.approvalPolicy ||
-          reply.approvalsReviewer !== 'user' ||
+          reply.approvalsReviewer !== base.approvalsReviewer ||
           !Array.isArray(roots) ||
           roots.length !== 1 ||
           roots[0] !== launch.cwd ||
@@ -345,7 +352,7 @@ export class CodexSession {
         session.boundary = {
           cwd: launch.cwd,
           approvalPolicy: base.approvalPolicy,
-          approvalsReviewer: 'user',
+          approvalsReviewer: base.approvalsReviewer,
           ...(session.shared ? { runtimeWorkspaceRoots: [launch.cwd] } : {}),
           sandboxPolicy: write
             ? {

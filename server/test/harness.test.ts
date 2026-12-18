@@ -12,7 +12,7 @@ import { CodexSession } from '../src/codex/session.ts';
 import { localCodex, registrations } from '../src/codex/host.ts';
 import { Store } from '../src/store.ts';
 import { workspaceKey } from '../src/runtime.ts';
-import { nativeLimits } from '../src/harness.ts';
+import { Harness, nativeLimits } from '../src/harness.ts';
 
 test('native policy follows the private owner, reloads a bound thread and preserves other sessions', async (t) => {
   const { app, cmd, chat, replies, l } = team(t, { harness: {}, session: { approvalPolicy: 'on-request' } });
@@ -193,4 +193,34 @@ test('registration changes invalidate grants without exposing credentials, legac
   new Store(path, next, Date.now, legacy).close();
   new Store(path, workspaceKey({ launch: allowed, harness: { web: false } })).close();
   assert.notEqual(next, workspaceKey({ launch: { ...launch, cwd: join(root, 'other') }, harness: {} }));
+});
+
+test('external grants identify their blocking scope, stay below write limits and share one review default', t => {
+  const {app, cmd, l} = team(t, {harness:{}});
+  const h=app.harness!;
+  cmd('alice','bot',{name:'Alice'});
+  const memberId = l.actor('alice')!.id;
+  const apps = () => h.read({memberId}).items.find(i=>i.key==='apps')!;
+  assert.equal(apps().blockedBy, 'global');
+  assert.deepEqual(h.approval(true,false),{approvalPolicy:'on-request',reviewer:'auto_review'});
+  for (const args of [[true,true],[false,false]] as const)
+    assert.equal(h.approval(args[0],args[1]).approvalPolicy,'never');
+  assert.throws(()=>h.save({memberId,version:h.read({memberId}).version,flags:{apps:true}}),/native_capability_denied/);
+  const version = h.read({}).version;
+  assert.throws(()=>h.save({version, flags:{apps:true,write:false}}),/native_capability_denied/);
+  assert.throws(()=>h.save({version,flags:{},review:'always-allow'}),/native_capability_denied/);
+  h.save({version, flags:{apps:true}, review:'manual'});
+  assert.equal(apps().enabled,true);
+  assert.equal(apps().blockedBy,undefined);
+  assert.deepEqual(h.approval(true,false),{approvalPolicy:'on-request',reviewer:'user'});
+  h.save({memberId,version:h.read({memberId}).version,flags:{write:false}});
+  assert.equal(h.effective(l.actor('alice')!).apps,false);
+  h.save({memberId,version:h.read({memberId}).version,flags:{}});
+  assert.equal(apps().enabled,true);
+  h.save({version:h.read({}).version,flags:{},review:'sandbox'});
+  assert.equal(h.approval(true,false).approvalPolicy,'never');
+  assert.equal(apps().blockedBy,'global');
+  const locked = new Harness(app.work, {apps:false}, ()=>true, 'never');
+  assert.equal(locked.read({memberId}).items[4]!.blockedBy,'server');
+  assert.throws(()=>locked.save({version:locked.read({}).version,flags:{},review:'auto'}), /native_capability_denied/);
 });

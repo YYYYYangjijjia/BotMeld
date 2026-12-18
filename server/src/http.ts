@@ -9,6 +9,7 @@ import { workspace, timeline, search } from './workspace.ts';
 
 const maxBody = 512 * 1024;
 const queries = new Map<string, string[]>([
+  ['/v1/engine', ['provider']],
   ['/v1/harness', ['memberId', 'projectId']],
   ['/v1/skills', ['memberId', 'projectId']],
   ['/v1/memory', ['botId', 'projectId', 'details', 'sharedProject']],
@@ -173,7 +174,7 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
         return json(response, 200, page);
       }
       if (pathname === '/v1/engine') {
-        const result = await app.inspect();
+        const result = await app.inspect(searchParams.get('provider') ?? 'codex');
         authenticate(request);
         return json(response, 200, result);
       }
@@ -251,7 +252,13 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
         if (pathname === '/v1/inbox') return app.inbox.command(peer.id, data);
         if (pathname === '/v1/quick') return app.quick.command(peer.id, data);
         if (pathname === '/v1/search') return search(app, data);
-        if (pathname === '/v1/attachments') return app.uploads.command(peer.id, data);
+        if (pathname === '/v1/attachments') {
+          if (record(data) && data.kind === 'configure') {
+            if (!peer.manage) throw new Fault('device_admin_required', 403);
+            return app.uploads.configure(data);
+          }
+          return app.uploads.command(peer.id, data);
+        }
         if (pathname === '/v1/work') return app.work.command(data);
         if (pathname === '/v1/board') return app.work.board.command(data);
         if (pathname === '/v1/messages') {

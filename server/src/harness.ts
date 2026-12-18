@@ -5,6 +5,7 @@ import type { WorkService } from './work/service.ts';
 
 const defaults = { write: true, web: true, memory: true, subagents: true, apps: false };
 export type NativeLimits = Partial<Record<keyof typeof defaults | 'extensions', boolean>>;
+type Review = 'auto' | 'manual' | 'sandbox';
 type Flags = Record<string, boolean>;
 type Target = { path: string[]; session: string; scope?: Scope; quick?: true };
 
@@ -37,7 +38,14 @@ export class Harness {
   private readonly work: WorkService;
   private readonly limits: NativeLimits;
   private readonly writable: (scope: Scope) => boolean;
-  constructor(work: WorkService, limits: NativeLimits, writable: (scope: Scope) => boolean) {
+  private readonly fixed?: 'never' | 'on-request' | 'untrusted';
+  constructor(
+    work: WorkService,
+    limits: NativeLimits,
+    writable: (scope: Scope) => boolean,
+    fixed?: 'never' | 'on-request' | 'untrusted',
+  ) {
+    this.fixed = fixed;
     this.work = work;
     this.limits = limits;
     this.writable = writable;
@@ -63,6 +71,21 @@ export class Harness {
     return { path: ['global'], session: 'server' };
   }
 
+  private review(): Review {
+    if (this.fixed) return this.fixed === 'never' ? 'sandbox' : 'manual';
+    const saved = this.work.ledger.db.prepare("SELECT flags FROM native_settings WHERE scope='review'").get();
+    return saved ? JSON.parse(String(saved.flags)).mode : 'auto';
+  }
+
+  // A shared writer must not widen permission to escape the original sandbox.
+  approval(writable: boolean, shared: boolean) {
+    const mode = writable && !shared ? this.review() : 'sandbox';
+    return {
+      approvalPolicy: mode === 'sandbox' ? ('never' as const) : (this.fixed ?? ('on-request' as const)),
+      reviewer: mode === 'auto' ? ('auto_review' as const) : ('user' as const),
+    };
+  }
+
   private view(t: Target) {
     const { db } = this.work.ledger;
     const rows = t.path.map((scope) => {
@@ -76,13 +99,15 @@ export class Harness {
     const current = rows.at(-1)!;
     const allowWrite = !t.scope || this.writable(t.scope);
     const setting = (key: string, initial: boolean, ceiling: boolean) => {
-      let allowed = ceiling;
-      for (const row of rows.slice(0, -1))
-        allowed = allowed && (row.flags[key] ?? (row.scope === 'global' ? initial : true));
+      const parent = rows
+        .slice(0, -1)
+        .find((row) => !(row.flags[key] ?? (row.scope === 'global' ? initial : true)));
+      const allowed = ceiling && !parent;
       const inherited = current.scope === 'global' ? initial : true;
       return {
         key,
         allowed,
+        blockedBy: !ceiling ? 'server' : parent?.scope,
         inherited,
         enabled: allowed && (current.flags[key] ?? inherited),
         custom: current.flags[key] !== undefined,
@@ -91,15 +116,31 @@ export class Harness {
     const flag = (key: keyof typeof defaults, ceiling = true) =>
       setting(key, defaults[key], ceiling && this.limits[key] !== false);
     const write = flag('write', allowWrite);
-    const external = write.enabled && !t.quick;
-    const items = [write, flag('web'), flag('memory', !t.quick), flag('subagents'), flag('apps', external)];
+    if (!allowWrite) write.blockedBy = 'directory';
+    const external = !t.quick;
+    const restrict = <T extends typeof write>(item: T) => ({
+      ...item,
+      enabled: write.enabled && item.enabled,
+      blockedBy: t.quick ? 'independent' : item.blockedBy,
+    });
+    const items = [
+      write,
+      flag('web'),
+      flag('memory', !t.quick),
+      flag('subagents'),
+      restrict(flag('apps', external)),
+    ];
     const extensions = registrations().map((ext) => ({
-      ...setting(ext.id, false, external && this.limits.extensions !== false && ext.enabled),
+      ...restrict(setting(ext.id, false, external && this.limits.extensions !== false && ext.enabled)),
+      ...(!ext.enabled && { blockedBy: 'registration' }),
       name: ext.name,
       group: ext.group,
     }));
+    const review = this.review();
     return {
-      version: digest([rows, items, extensions]),
+      review,
+      reviewLocked: !!this.fixed,
+      version: digest([rows, items, extensions, review, this.fixed]),
       items,
       extensions,
       custom: Object.keys(current.flags).length > 0,
@@ -134,10 +175,19 @@ export class Harness {
   }
 
   save(input: unknown) {
-    fields(input, ['memberId', 'projectId', 'version', 'flags']);
+    fields(input, ['memberId', 'projectId', 'version', 'flags', 'review']);
     const t = this.resolve(input);
     const view = this.view(t);
     if (input.version !== view.version) throw new Fault('stale_settings', 409);
+    const review = input.review;
+    if (
+      review !== undefined &&
+      (t.path.length !== 1 ||
+        this.fixed ||
+        typeof review !== 'string' ||
+        !['auto', 'manual', 'sandbox'].includes(review))
+    )
+      throw new Fault('native_capability_denied', 403);
     const all = [...view.items, ...view.extensions];
     fields(
       input.flags,
@@ -150,6 +200,11 @@ export class Harness {
         throw new Fault('native_capability_denied', 403);
       if (value !== item.inherited) flags[key] = value;
     }
+    if (
+      (flags.write ?? view.items[0]!.inherited) === false &&
+      [view.items[4]!, ...view.extensions].some((i) => flags[i.key])
+    )
+      throw new Fault('native_capability_denied', 403);
     const { store, db } = this.work.ledger;
     const scope = t.path.at(-1)!;
     for (const row of db.prepare('SELECT data FROM members').iterate()) {
@@ -159,6 +214,10 @@ export class Harness {
       if (state?.active || state?.background) throw new Fault('native_settings_pending', 409);
     }
     return store.transaction(() => {
+      if (review !== undefined)
+        db.prepare(
+          "INSERT INTO native_settings VALUES('review',?,1) ON CONFLICT(scope) DO UPDATE SET flags=excluded.flags, revision=revision+1",
+        ).run(JSON.stringify({ mode: review }));
       db.prepare(
         'INSERT INTO native_settings VALUES(?,?,1) ON CONFLICT(scope) DO UPDATE SET flags=excluded.flags, revision=revision+1',
       ).run(scope, JSON.stringify(flags));

@@ -13,6 +13,35 @@ type RecordingOptions = {
 
 // One microphone at a time, even when the board and private chat are both visible.
 let owner: string | undefined;
+// Exercise the saved credential over the paired transport without opening
+// a microphone, passing vocabulary, or writing into a conversation.
+export async function checkDictation(api: Api) {
+  if (owner || !api.platform.voice) throw Error('speech_busy');
+  const id = operationId();
+  owner = id;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const finish = (error?: unknown) => {
+        off();
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve();
+      };
+      const timer = setTimeout(() => finish(Error('speech_timeout')), 16000);
+      const off = api.platform.subscribe((frame) => {
+        if (frame.kind !== 'voice' || frame.event.id !== id) return;
+        if (frame.event.kind === 'ready') finish();
+        else if (frame.event.kind === 'error') finish(Error(frame.event.error));
+      });
+      void api.platform.voice!({ action: 'open', id, hotwords: [], projectHotwords: [], useHotwords: false })
+        .then(value).catch(finish);
+    });
+  } finally {
+    owner = undefined;
+    await api.platform.voice({ action: 'cancel', id }).catch(() => {});
+  }
+}
+
 export function recordVoice(api: Api, options: RecordingOptions) {
   if (owner || !api.platform.voice) throw Error('speech_busy');
   const id = operationId();

@@ -43,6 +43,7 @@ import { Avatar, Badge, Icon, ProjectIcon, Time } from './shared.tsx';
 import { Messages } from './Messages.tsx';
 import { SessionRecovery } from './SessionRecovery.tsx';
 import { sharedInfo } from './recovery.ts';
+import { providerName } from './api.ts';
 import { Picker, Picks } from './Attachments.tsx';
 import { QuestionCards } from './Questions.tsx';
 import { useVoice } from './Voice.tsx';
@@ -50,19 +51,21 @@ import { useVoice } from './Voice.tsx';
 function EngineButton() {
   const { current, open, data, session, online } = useUI();
   const m = current!;
-  const pct = data.engine?.quota?.primary?.remainingPercent;
-  const shared = sharedInfo(session);
+  const label = providerName(m.provider);
+  const engine = m.provider ? data.engines?.[m.provider] : data.engine;
+  const pct = engine?.quota?.primary?.remainingPercent;
+  const shared = m.provider ? undefined : sharedInfo(session);
   return (
     <button
       className="engine"
-      aria-label={tr("查看 Codex 模型与额度")}
+      aria-label={m.provider ? tr('查看 {0} 模型与额度',label) : tr('查看 Codex 模型与额度')}
       aria-description={shared?.text}
-      title={['Codex', m.model || session?.model, m.effort, shared?.text, tr('切换模型与推理强度')]
+      title={[label, m.model || session?.model, m.effort, shared?.text, tr('切换模型与推理强度')]
         .filter(Boolean).join(' · ')}
       onClick={() => open({ kind: 'engine' })}
     >
       <span className="clip">
-        Codex{shared?.readOnly && ' · ' + tr('只读')}
+        {label}{shared?.readOnly && ' · ' + tr('只读')}
         {(m.model || session?.model) && <span className="model"> · {m.model || session?.model}</span>}
       </span>
       {shared && <Link2 size={14} aria-hidden className={shared.limited || shared.readOnly ? 'caution' : 'accent'} />}
@@ -390,14 +393,14 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     if (privateRef && privateRef !== previousRef.current && all) toTeam(false);
     previousRef.current = privateRef;
   }, [privateRef]);
-  const supports = !team && !answer && m.role === 'bot' && !m.taskId;
+  const supports = !team && !answer && m.role === 'bot' && !m.taskId && !m.provider;
   const files = supports ? data.staged[sid] : undefined;
   const progress = supports ? data.transfers[sid] : undefined;
   const finalText =
     [pasted, text].filter(Boolean).join('\n\n').trim() || (files?.length ? tr('请查看附件。') : '');
   function add(files: File[]) {
     if (!supports || busy || progress !== undefined) {
-      say(tr('请在空闲的 Bot 私聊输入框添加附件'));
+      say(m.provider ? tr('此引擎目前仅支持文字对话。') : tr('请在空闲的 Bot 私聊输入框添加附件'));
       return;
     }
     client.selectFiles(sid, files);

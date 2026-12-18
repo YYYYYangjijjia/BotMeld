@@ -12,6 +12,7 @@ import {
 import { RpcFault } from './codex/rpc-fault.ts';
 import { reconcileCodex, type NativeReceipt } from './codex/reconcile.ts';
 import { parseCommand, type Command } from './commands.ts';
+import { agyUsage, ChatSession, type ChatOptions, type ChatProvider, type EngineInfo } from './chat-engines.ts';
 import type { EngineEvent } from './codex/events.ts';
 import { messageAnswer } from './codex/requests.ts';
 import { localCodex, type Launch } from './codex/host.ts';
@@ -48,9 +49,11 @@ import { nativeTools } from './native/tools.ts';
 
 type Options = {
   nativeProviders?: NativeProvider[];
+  chatEngines?: ChatOptions;
   sharedCodex?: { socket: string; memberId: string; workspaceWrite?: boolean };
   launch: Launch;
   harness?: NativeLimits;
+  fixedApproval?: SessionOptions['approvalPolicy'];
   monitorTargets?: Target[];
   autoRegister?: boolean;
   approvalTtlMs?: number;
@@ -98,7 +101,7 @@ const refused = (reason: string) =>
   ].includes(reason);
 type Slot = {
   state: State;
-  host?: CodexSession;
+  host?: CodexSession | ChatSession;
   launchKey?: string;
   retryTimer?: ReturnType<typeof setTimeout>;
   opening: boolean;
@@ -146,6 +149,9 @@ export class Runtime {
   private readonly idle: { watched: number; bot: number; worker: number };
   private scheduled = false;
   private closing = false;
+  get chatEngines() { return !!this.options.chatEngines; }
+  private readonly probes = new Map<ChatProvider, Promise<EngineInfo>>();
+  private readonly chatUsage = new Map<ChatProvider, { account: string; quota: EngineInfo['quota']; at: number }>();
   private inspection?: ReturnType<typeof inspectCodex>;
   private discovery?: ReturnType<typeof discoverSkills>;
 
@@ -181,12 +187,12 @@ export class Runtime {
     );
     this.decisions = this.work.decisions;
     if (options.harness)
-      this.harness = new Harness(this.work, options.harness, (scope) => this.work.files.writable(scope));
+      this.harness = new Harness(this.work, options.harness, (scope) => this.work.files.writable(scope), options.fixedApproval ?? options.session?.approvalPolicy);
     this.deviceActions = new DeviceActions(this.devices, this.work);
     this.inbox = new Inbox(store, this.decisions);
     this.notes = new Notes(this.work, this.clock, {
       available: (automatic) => {
-        if (this.closing || this.options.pressure?.() || this.inspection || this.discovery) return false;
+        if (this.closing || this.options.pressure?.() || this.inspection || this.probes.size || this.discovery) return false;
         const slots = [...this.slots.values()];
         if (
           slots.some(
@@ -279,7 +285,9 @@ export class Runtime {
   snapshot() {
     const sessions = [...this.slots.values()].map((s) => {
       const { state } = s;
-      const { id, role, active, review, paused, archived, queue, binding } = state;
+      const { id, role, active, review, paused, archived, queue } = state;
+      const provider = active ? active.provider : this.work.ledger.actor(id)?.provider;
+      const binding = provider ? state.chatBindings?.[provider] : state.binding;
       return {
         id,
         role,
@@ -306,15 +314,37 @@ export class Runtime {
 
   private probeAvailable() {
     const occupied = [...this.slots.values()].filter((s) => s.host || s.opening).length;
-    const probes = Number(!!this.discovery) + Number(!!this.inspection);
+    const probes = this.probes.size + Number(!!this.discovery) + Number(!!this.inspection);
     // A selection uses one host and keeps one more available for the next chat.
     const reserved = this.notes.dreams.busy ? 2 : 0;
     return !this.options.pressure?.() && occupied + probes + reserved < this.capacity;
   }
 
   // Only an explicit capability request launches the short-lived probe.
-  async inspect() {
+  async inspect(provider = 'codex'): Promise<EngineInfo> {
     if (this.closing) throw new Fault('shutting_down', 503);
+    if (provider !== 'codex') {
+      if (!this.options.chatEngines || (provider !== 'claude' && provider !== 'antigravity'))
+        throw new Fault('native_unsupported', 409);
+      const key = provider;
+      const pending = this.probes.get(key);
+      if (pending) return pending;
+      if (!this.probeAvailable()) throw new Fault('server_busy', 503);
+      const options = this.options.chatEngines;
+      const p = ChatSession.open(options, key, {}, () => {}, true).then(async host => {
+        await host.close();
+        if (host.info.signedIn) this.work.chatModels.set(key, host.info.models);
+        else this.work.chatModels.delete(key);
+        if (key === 'antigravity') {
+          const groups = await agyUsage(options, host.accountKey);
+          return { ...host.info, groups, ...(groups.length ? { measuredAt: this.clock() } : {}) };
+        }
+        const usage = this.chatUsage.get(key);
+        return usage?.account === host.accountKey ? { ...host.info, quota: usage.quota, measuredAt: usage.at } : host.info;
+      }).finally(() => { this.probes.delete(key); this.schedule(); });
+      this.probes.set(key, p);
+      return p;
+    }
     if (this.inspection) return this.inspection;
     if (!this.probeAvailable()) throw new Fault('server_busy', 503);
     this.inspection = inspectCodex(this.options.launch)
@@ -468,7 +498,10 @@ export class Runtime {
       if (slot.state.archived && (c.kind !== 'message' || !this.work.ledger.actor(c.sessionId)))
         throw new Fault('archived', 409);
       const receipt = this.store.transaction(() => {
-        const admitted = this.messages.accept(slot.state, c, { id: c.id, sessionId: c.sessionId }, signal);
+        const admitted = this.messages.accept(
+          slot.state, c, { id: c.id, sessionId: c.sessionId }, signal,
+          !!this.work.ledger.actor(c.sessionId)?.provider,
+        );
         this.wakeMember(slot);
         return admitted;
       });
@@ -937,7 +970,7 @@ export class Runtime {
   private async checkReceipt(s: Slot) {
     const { state } = s;
     const { flight, binding, recovery } = state;
-    if (!flight || !binding || !recovery || !checking(recovery)) {
+    if (!flight || flight.provider || !binding || !recovery || !checking(recovery)) {
       s.opening = false;
       this.review(s, 'delivery_uncertain');
       return;
@@ -1128,7 +1161,7 @@ export class Runtime {
     const { state } = s;
     const active = state.active;
     if (e.type === 'engine.failed') {
-      this.store.record(state, e, 'codex', false);
+      this.store.record(state, e, active?.provider ?? 'codex', false);
       if (active?.phase === 'stopping') return;
       // The in-flight RPC carries more information than this disconnect.
       // Give it the first chance to classify the failure in this same lane.
@@ -1173,7 +1206,8 @@ export class Runtime {
       return this.store.transaction(() => this.receive(s, generation, e));
     }
     if (e.type === 'quota.updated') {
-      this.store.record(state, e, 'codex', false);
+      if (active?.provider && s.host) this.chatUsage.set(active.provider, { account: s.host.accountKey, quota: e.limits, at: this.clock() });
+      this.store.record(state, e, active?.provider ?? 'codex', false);
       return;
     }
     // Native identifiers are private to the binding. Late output remains on its original turn.
@@ -1250,7 +1284,7 @@ export class Runtime {
     this.store.record(
       state,
       { ...event, taskId: active?.turnId === turnId ? active.taskId : undefined },
-      'codex',
+      active?.provider ?? 'codex',
       changed,
     );
     // turn/start may acknowledge before turn/started. Reconsider queued
@@ -1325,20 +1359,26 @@ export class Runtime {
     }
     const retries = state.recovery ? state.recovery.retries + 1 : 0;
     let stage: Diagnostic['stage'] = 'launch';
-    state.active = { turnId: work.id, phase: 'starting', questions: [], taskId: work.taskId };
+    const member = this.work.ledger.actor(state.id);
+    // Delegations keep their existing tool-capable host. The new providers
+    // receive only the human's text and explicit message references.
+    const provider = !work.managed && !work.taskId ? member?.provider : undefined;
+    state.active = { turnId: work.id, phase: 'starting', questions: [], taskId: work.taskId, provider };
     s.waiting = undefined;
     this.store.record(state, { type: 'session.starting', turnId: work.id, taskId: work.taskId });
     try {
-      const member = this.work.ledger.actor(state.id);
       const base = this.options.launch;
       const cwd = member ? this.work.files.workspace(member.scope) : base.cwd;
-      const policy = member && this.harness?.effective(member);
+      const policy = !provider && member ? this.harness?.effective(member) : undefined;
       const projectInstructions = member && this.work.files.projectInstructions(member.scope);
       const launch = policy && base.bin === 'codex' ? localCodex(cwd, false, policy) : { ...base, cwd };
-      const sharedSocket = this.sharedSocket(member);
+      const sharedSocket = provider ? undefined : this.sharedSocket(member);
+      const approval = policy && this.harness!.approval(policy.write, member?.id === this.options.sharedCodex?.memberId);
       const launchKey = digest([
         cwd,
+        provider, provider && member?.model, provider && member?.effort,
         sharedSocket,
+        approval,
         launch.args,
         policy,
         projectInstructions,
@@ -1352,84 +1392,96 @@ export class Runtime {
       }
       if (!s.host) {
         const generation = ++s.generation;
-        const defaults =
-          state.role === 'bot'
-            ? 'You are the human-facing assistant. Answer briefly in the user’s language. When a delegation tool is available, delegate long work and return to chat without waiting. Never claim work you have not assigned.'
-            : 'You are an execution worker. Focus on the assigned task, supporting evidence, risks, and deliverables. Respond to direct user intervention.';
-        const managedTools =
-          member && !member.quick ? [...workTools(this.work, member, state), ...this.notes.tools(state)] : [];
-        if (this.native && member?.role === 'bot' && !member.quick && member.scope.kind === 'project')
-          managedTools.push(...nativeTools(this.native, member, state));
-        if (member?.role === 'bot' && !member.quick && member.scope.kind === 'private')
-          managedTools.push(...this.monitors.tools(state));
-        if (member)
-          managedTools.push(
-            ...this.independent.tools(member, state, (text, signal) => {
-              if (!s.host || s.generation !== generation) throw new Fault('stale_turn', 409);
-              return s.host.intent(text, signal);
-            }),
+        const saved = provider ? state.chatBindings?.[provider] : state.binding;
+        stage = saved ? 'resume' : 'open';
+        if (provider) {
+          if (!this.options.chatEngines) throw new Fault('native_unsupported', 409);
+          s.host = await ChatSession.open(this.options.chatEngines, provider,
+            { saved, model: member?.model, effort: member?.effort },
+            (e) => this.receive(s, generation, e));
+          (state.chatBindings ??= {})[provider] = {
+            nativeId: s.host.threadId, accountKey: s.host.accountKey, model: s.host.model,
+          };
+        } else {
+          const defaults =
+            state.role === 'bot'
+              ? 'You are the human-facing assistant. Answer briefly in the user’s language. When a delegation tool is available, delegate long work and return to chat without waiting. Never claim work you have not assigned.'
+              : 'You are an execution worker. Focus on the assigned task, supporting evidence, risks, and deliverables. Respond to direct user intervention.';
+          const managedTools =
+            member && !member.quick ? [...workTools(this.work, member, state), ...this.notes.tools(state)] : [];
+          if (this.native && member?.role === 'bot' && !member.quick && member.scope.kind === 'project')
+            managedTools.push(...nativeTools(this.native, member, state));
+          if (member?.role === 'bot' && !member.quick && member.scope.kind === 'private')
+            managedTools.push(...this.monitors.tools(state));
+          if (member)
+            managedTools.push(
+              ...this.independent.tools(member, state, (text, signal) => {
+                if (!s.host || s.generation !== generation) throw new Fault('stale_turn', 409);
+                return s.host.intent(text, signal);
+              }),
+            );
+          const tools = [...managedTools, ...(this.options.toolsFor?.(state.id) ?? [])];
+          const resumeTools =
+            state.binding &&
+            (state.binding.toolNames ?? [
+              'botmeld_ask',
+              'botmeld_consult',
+              ...tools.map((t) => t.name).filter((n) => previousTools.has(n)),
+            ]);
+          s.host = await CodexSession.open(
+            launch,
+            {
+              ...this.options.session,
+              ...(policy
+                ? {
+                    sandbox: policy.write ? 'workspace-write' : 'read-only',
+                    ...approval,
+                  }
+                : {}),
+              tools,
+              resumeTools,
+              sharedSocket,
+              sharedWorkspaceWrite:
+                !!sharedSocket &&
+                member?.scope.kind === 'private' &&
+                this.options.sharedCodex?.workspaceWrite === true,
+              instructions: [
+                defaults,
+                policy &&
+                  (policy.write
+                    ? 'Work only inside this workspace. Confirm destructive or external actions with the user unless already authorized. Respect project rules. Never expose credentials.'
+                    : 'Read-only session. Do not modify files, use side-effecting services or seek elevation.'),
+                projectInstructions,
+                member &&
+                  'Your BotMeld profile, set by the user: ' +
+                    JSON.stringify({
+                      name: member.name,
+                      title: member.title,
+                      instructions: member.instructions,
+                    }),
+                member && !member.quick ? (member.role === 'bot' ? botRules : workerRules) : undefined,
+                member?.role === 'bot' ? (member.quick ? transferRules : lookupRules) : undefined,
+                this.options.session?.instructions,
+              ]
+                .filter(Boolean)
+                .join('\n'),
+              nativeId: state.binding?.nativeId,
+              accountKey: state.binding?.accountKey,
+            },
+            (e) => this.receive(s, generation, e),
           );
-        const tools = [...managedTools, ...(this.options.toolsFor?.(state.id) ?? [])];
-        const resumeTools =
-          state.binding &&
-          (state.binding.toolNames ?? [
-            'botmeld_ask',
-            'botmeld_consult',
-            ...tools.map((t) => t.name).filter((n) => previousTools.has(n)),
-          ]);
-        stage = state.binding ? 'resume' : 'open';
-        s.host = await CodexSession.open(
-          launch,
-          {
-            ...this.options.session,
-            ...(policy
-              ? {
-                  sandbox: policy.write ? 'workspace-write' : 'read-only',
-                  approvalPolicy: policy.write ? this.options.session?.approvalPolicy : 'never',
-                }
-              : {}),
-            tools,
-            resumeTools,
-            sharedSocket,
-            sharedWorkspaceWrite:
-              !!sharedSocket &&
-              member?.scope.kind === 'private' &&
-              this.options.sharedCodex?.workspaceWrite === true,
-            instructions: [
-              defaults,
-              policy &&
-                (policy.write
-                  ? 'Work only inside this workspace. Confirm destructive or external actions with the user unless already authorized. Respect project rules. Never expose credentials.'
-                  : 'Read-only session. Do not modify files, use side-effecting services or seek elevation.'),
-              projectInstructions,
-              member &&
-                'Your BotMeld profile, set by the user: ' +
-                  JSON.stringify({
-                    name: member.name,
-                    title: member.title,
-                    instructions: member.instructions,
-                  }),
-              member && !member.quick ? (member.role === 'bot' ? botRules : workerRules) : undefined,
-              member?.role === 'bot' ? (member.quick ? transferRules : lookupRules) : undefined,
-              this.options.session?.instructions,
-            ]
-              .filter(Boolean)
-              .join('\n'),
-            nativeId: state.binding?.nativeId,
-            accountKey: state.binding?.accountKey,
-          },
-          (e) => this.receive(s, generation, e),
-        );
-        const resumed = !!state.binding;
+          state.binding = {
+            nativeId: s.host.threadId,
+            accountKey: s.host.accountKey,
+            model: s.host.model,
+            toolNames: s.host.dynamicToolNames,
+          };
+        }
+        const resumed = !!saved;
         s.launchKey = launchKey;
-        state.binding = {
-          nativeId: s.host.threadId,
-          accountKey: s.host.accountKey,
-          model: s.host.model,
-          toolNames: s.host.dynamicToolNames,
-        };
         this.store.record(state, {
           type: 'host.ready',
+          provider,
           model: s.host.model,
           resumed,
           turnId: work.id,
@@ -1443,7 +1495,7 @@ export class Runtime {
         () => {
           if (state.queue[0] !== work || this.closing) throw new Fault('input_superseded', 409);
           if (
-            member &&
+            member && !provider &&
             (this.work.files.workspace(member.scope) !== cwd ||
               this.sharedSocket(member) !== sharedSocket ||
               digest(this.harness?.effective(member) ?? null) !== digest(policy ?? null))
@@ -1452,20 +1504,25 @@ export class Runtime {
           const images: string[] = [];
           const text = work.managed ? this.work.prompt(work.id) : this.messages.render(state, work, images);
           if (text === undefined) throw new Fault('stale_report', 409);
+          if (provider && images.length) throw new Fault('text_only_engine', 409);
+          const profile = provider && member && !member.quick
+            ? JSON.stringify({ name: member.name, role: member.title, instructions: member.instructions })
+            : undefined;
           this.store.transaction(() => {
             state.queue.shift();
             state.flight = {
               turnId: work.id,
-              bindingKey: this.bindingKey(state, cwd),
+              provider,
+              bindingKey: provider ? digest([provider, state.chatBindings?.[provider]]) : this.bindingKey(state, cwd),
               shared: !!s.host?.sharing,
               taskId: work.taskId,
             };
             if (work.ref) this.messages.transition(state, work, 'sending', work.id, 'start');
             else this.store.record(state, { type: 'session.dispatching', turnId: work.id });
           });
-          return { text, images, clientUserMessageId: work.id };
+          return { text: profile ? 'BotMeld profile: ' + profile + '\n\n' + text : text, images, clientUserMessageId: work.id };
         },
-        member?.model
+        member?.model && !member.provider
           ? { ...this.options.turn, model: member.model, effort: member.effort }
           : this.options.turn,
       );
@@ -1536,7 +1593,9 @@ export class Runtime {
   private canSteer(s: Slot) {
     const { state, host } = s;
     return (
+      !(host instanceof ChatSession) &&
       this.options.autoSteer !== false &&
+      (state.queue[0]?.managed || !this.work.ledger.actor(state.id)?.provider) &&
       !s.noSteer &&
       (state.role === 'bot' ||
         (state.queue[0]?.managed &&
@@ -1761,7 +1820,7 @@ export class Runtime {
       const occupied = all.filter((s) => s.host || s.opening);
       let count =
         occupied.length +
-        Number(!!this.inspection) +
+        this.probes.size + Number(!!this.inspection) +
         Number(!!this.discovery) +
         Number(this.notes.dreams.busy);
       let workers = occupied.filter((s) => s.state.role === 'worker').length + Number(this.notes.dreams.busy);
@@ -1919,6 +1978,7 @@ export class Runtime {
     await Promise.allSettled([
       this.native?.close(),
       this.inspection,
+      ...this.probes.values(),
       this.discovery,
       this.notes.dreams.cancel(),
       ...[...this.pending.values()].map((p) => p.result),

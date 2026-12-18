@@ -21,17 +21,20 @@ export class Wire {
   private parts: Buffer[] = [];
   private bytes = 0;
   private readonly limit: number;
+  private readonly jsonrpc: boolean;
 
   constructor(
     child: ChildProcessWithoutNullStreams | WebSocket,
     onMessage: (method: string, params: unknown, id?: RpcId) => void,
     onFailure: (error: Fault) => void,
     frameLimit = 16 * 1024 * 1024,
+    jsonrpc = false,
   ) {
     this.transport = child;
     this.onMessage = onMessage;
     this.onFailure = onFailure;
     this.limit = frameLimit;
+    this.jsonrpc = jsonrpc;
     if (!('stdout' in child)) {
       child.on('message', (frame, binary) => {
         if (this.failed) return;
@@ -114,7 +117,7 @@ export class Wire {
     let data: string;
     try {
       if (call && record(frame.params)) identify(call, frame.params);
-      data = JSON.stringify(frame);
+      data = JSON.stringify(this.jsonrpc ? { jsonrpc: '2.0', ...frame } : frame);
     } catch {
       throw new Fault('invalid_params', 400);
     }
@@ -155,8 +158,8 @@ export class Wire {
     });
   }
 
-  notify(method: string) {
-    this.send({ method });
+  notify(method: string, params?: Dict) {
+    this.send({ method, params });
   }
   respond(id: RpcId, result: Dict) {
     this.send({ id, result });

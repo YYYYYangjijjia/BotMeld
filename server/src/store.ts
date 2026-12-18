@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Fault } from './common.ts';
 import type { Ref, Role } from './commands.ts';
 import type { EngineEvent } from './codex/events.ts';
+import type { ChatBinding, ChatProvider } from './chat-engines.ts';
 import type { StopResult } from './codex/session.ts';
 import type { Diagnostic, Recovery } from './recovery.ts';
 
@@ -15,6 +16,7 @@ export type Review = {
   outcome?: 'completed' | 'failed' | 'interrupted';
 };
 export type Active = {
+  provider?: ChatProvider;
   turnId: string;
   silent?: true;
   phase: 'starting' | 'running' | 'stopping';
@@ -40,6 +42,7 @@ export type State = {
   role: Role;
   paused: boolean;
   archived: boolean;
+  chatBindings?: Partial<Record<ChatProvider, ChatBinding>>;
   binding?: { nativeId: string; accountKey: string; model: string; toolNames?: string[] };
   active?: Active;
   followups?: Active['questions'];
@@ -52,6 +55,7 @@ export type State = {
   flight?: {
     turnId: string;
     bindingKey: string;
+    provider?: ChatProvider;
     nativeTurnId?: string;
     taskId?: string;
     shared?: boolean;
@@ -93,7 +97,7 @@ export type JournalEvent =
         | `inbox.${string}`;
       [key: string]: unknown;
     };
-export type Source = 'server' | 'codex' | 'user';
+export type Source = ChatProvider | 'server' | 'codex' | 'user';
 export type Entry = { seq: number; at: number; sessionId: string; source: Source; event: JournalEvent };
 
 // One process owns the file. A second process must not take over live bindings.

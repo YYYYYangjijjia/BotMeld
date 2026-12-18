@@ -220,6 +220,9 @@ test(
       await button('还原右栏').click();
       await button('工位').click();
       await button('查看 Codex 模型与额度').click();
+      await sheet.getByText('12.50').waitFor();
+      await sheet.getByText('pro', {exact:true}).waitFor();
+      await sheet.locator('.meter time[datetime]').first().waitFor();
       await sheet.getByLabel('模型', { exact: true }).selectOption('large');
       await sheet.getByLabel('推理强度').selectOption('low');
       await button('保存').click();

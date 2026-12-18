@@ -191,7 +191,7 @@ function Problem() {
   return <Loading error={error} retry={online ? refresh : undefined} />;
 }
 function Connections() {
-  const { data, open, online } = useUI();
+  const { home, data, open, online } = useUI();
   return (
     <section>
       <h3>{tr("服务器连接")}</h3>
@@ -203,9 +203,9 @@ function Connections() {
       />
       <Row
         icon={Cloud}
-        titleText="Codex"
-        detail={data.engine ? (data.engine.signedIn ? tr('已登录 · 模型与用量') : tr('未登录')) : tr('检查登录与用量')}
-        onClick={() => open({ kind: 'engine' })}
+        titleText={home.chatEngines ? tr('引擎与用量') : 'Codex'}
+        detail={home.chatEngines ? 'Codex · Claude Code · Antigravity' : tr('检查登录与用量')}
+        onClick={() => open({ kind: 'engine', usageOnly:true })}
       />
       <VoiceLink service/>
     </section>

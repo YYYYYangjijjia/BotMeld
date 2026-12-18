@@ -68,12 +68,15 @@ async function main() {
     (socket && !isAbsolute(socket))
   )
     throw new Fault('invalid_shared_host');
+  const file = stateFile(cwd);
   const options = {
+    chatEngines: { root: join(dirname(file), 'chat-engines') },
     sharedCodex: socket
       ? { socket, memberId: safeId(member), workspaceWrite: sharedWrite === '1' }
       : undefined,
     launch: localCodex(cwd, process.env.BOTMELD_NATIVE_SUBAGENTS === '1'),
     harness: nativeLimits(process.env),
+    fixedApproval: process.env.BOTMELD_APPROVAL_POLICY === undefined ? undefined : approval as 'never' | 'untrusted' | 'on-request',
     nativeProviders: [
       createCodexProvider(process.env.BOTMELD_CODEX_CONTROL_SOCKET),
       createClaudeProvider(),
@@ -90,7 +93,6 @@ async function main() {
         'You are a managed BotMeld assistant. Ask the user with botmeld_ask when a decision is required. Keep commands in the foreground. Do not launch background tasks.',
     },
   };
-  const file = stateFile(cwd);
   const store = new Store(
     file,
     workspaceKey(options),

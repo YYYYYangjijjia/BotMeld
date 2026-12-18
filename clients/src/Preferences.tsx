@@ -21,7 +21,7 @@ import {
   Sun,
   Trash2,
 } from 'lucide-react';
-import { operationId, type Engine, type Member } from './api.ts';
+import { operationId, providerName, type Engine, type Member } from './api.ts';
 import { HarnessLink } from './Harness.tsx';
 import { VoiceLink } from './VoiceSettings.tsx';
 import { inviteText } from './platform.ts';
@@ -106,9 +106,9 @@ export function Settings() {
         />
         <Row
           icon={Cloud}
-          titleText={tr("Codex 与用量")}
-          detail={data.engine ? (data.engine.signedIn ? tr('服务器已登录') : tr('未登录')) : tr('查看登录状态与模型')}
-          onClick={() => open({ kind: 'engine' })}
+          titleText={home.chatEngines ? tr('引擎与用量') : tr('Codex 与用量')}
+          detail={home.chatEngines ? 'Codex · Claude Code · Antigravity' : tr('查看登录状态与模型')}
+          onClick={() => open({ kind: 'engine', usageOnly:true })}
         />
         <HarnessLink />
       </section>
@@ -321,11 +321,11 @@ function Meter({ q, label }: { q: Quota; label: string }) {
         <span>{tr("剩余")} {Math.floor(q.remainingPercent)}%</span>
       </div>
       <progress max={100} value={q.remainingPercent} />
-      {q.resetsAt && (
+      {q.resetsAt != null ? (
         <small>
-          <Time at={q.resetsAt * 1000} /> {tr("重置")}
+          <Time at={q.resetsAt * 1000} full /> {tr("重置")}
         </small>
-      )}
+      ) : <small>{tr('未提供重置时间')}</small>}
     </div>
   );
 }
@@ -336,6 +336,7 @@ const levels: Record<string, string> = translated({
   medium: '中',
   high: '高',
   xhigh: '极高',
+  max: '最高',
 });
 import type { Choice } from './presets.ts';
 export function ModelPicker({
@@ -388,20 +389,53 @@ export function ModelPicker({
     </div>
   );
 }
-export function Models() {
-  const { data, client, current: m, api, session, back } = useUI();
+function ProviderPicker({ provider, change }: { provider: Member['provider']; change: (p: Member['provider']) => void }) {
+  const { home } = useUI();
+  if (!home.chatEngines) return null;
+  return (
+    <Field label={tr('对话引擎')}>
+      <select value={provider ?? 'codex'} onChange={e => change(e.target.value === 'codex'
+          ? undefined : e.target.value as Member['provider'])}>
+        <option value="codex">Codex</option>
+        <option value="claude">Claude Code</option>
+        <option value="antigravity">Antigravity</option>
+      </select>
+      {provider && <small>{tr('文字私聊使用独立的引擎上下文。附件和派工工具仅在 Codex 可用，后台任务仍由 Codex 处理。')}</small>}
+    </Field>
+  );
+}
+
+export function ChatChoice({ value, change, ready }: {
+  value: Choice; change: (v: Choice) => void; ready: (enabled: boolean) => void;
+}) {
+  const { data, client } = useUI();
+  const provider = value.provider;
+  const query = useRead('create-engine:' + provider, () => client.inspect(provider), false, !!provider);
+  const engine = provider ? query.value : data.engine;
+  useEffect(() => ready(!provider || !!engine?.signedIn), [engine, provider, ready]);
+  return <>
+    <ProviderPicker provider={provider} change={p => { ready(!p); change({ provider: p }); }} />
+    {provider && !engine && <Loading {...query} />}
+    {engine && !engine.signedIn && <small>{tr('未登录')}</small>}
+    {engine && <ModelPicker engine={engine} value={value} change={v => change({ ...v, provider })} />}
+  </>;
+}
+
+export function Models({usageOnly = false}: {usageOnly?: boolean}) {
+  const { data, client, current: selectedMember, api, session, back, home } = useUI();
+  const m = usageOnly ? undefined : selectedMember;
+  const [provider, pick] = useState(m?.provider);
   const { busy, run } = useAction();
   const [model, setModel] = useState(m?.model ?? ''),
     [effort, setEffort] = useState(m?.effort ?? '');
-  const { value, error, retry } = useRead('engine', async () => {
-    await client.inspect();
-    return client.snapshot().engine!;
-  });
-  const engine = data.engine ?? value;
-  const shared = sharedInfo(session);
+  const { value, error, retry } = useRead('engine:' + provider, () => client.inspect(provider));
+  const engine = provider ? value && (data.engines?.[provider] ?? value) : data.engine ?? value;
+  const shared = !m || provider ? undefined : sharedInfo(session);
+  const credit = engine?.quota?.credits;
+  const plan = engine?.quota?.plan || engine?.plan;
   const current = engine?.models.find((v) => v.id === model);
   const blocked = !!(
-    session?.active ||
+    session?.active || session?.review || m?.nativeAway || data.staged[m?.sessionId ?? '']?.length ||
     session?.queue.length ||
     session?.background ||
     session?.followups.length
@@ -412,8 +446,10 @@ export function Models() {
       onSubmit={(e) => {
         e.preventDefault();
         void run(async () => {
+          if (!m || m.direct || blocked || !engine?.signedIn) return;
           await api.post('work', {
             kind: 'model',
+            provider: home.chatEngines ? provider ?? 'codex' : undefined,
             sessionId: m?.sessionId,
             model: model || null,
             effort: effort || null,
@@ -422,23 +458,41 @@ export function Models() {
         }, tr('已保存，下轮执行生效'));
       }}
     >
+      {!m?.direct && m?.role !== 'worker' && <ProviderPicker provider={provider} change={p => {
+        pick(p); setModel(''); setEffort('');
+      }} />}
       <div className="row">
         <Cloud size={19} />
-        <strong>Codex</strong>
+        <strong>{providerName(provider)}</strong>
         <small>{engine && (engine.signedIn ? tr('已登录') : tr('未登录'))}</small>
         <span className="fill" />
         <Icon label={tr("刷新引擎")} icon={RefreshCw} onClick={retry} />
       </div>
       {shared && <small className="notice">{shared.text}</small>}
-      {engine && !engine.signedIn && <small>{tr('在服务器登录 Codex 后，请点「刷新引擎」。')}</small>}
+      {engine && !engine.signedIn && <small>{tr('在服务器登录 {0} 后，请刷新引擎。',providerName(provider))}</small>}
       {(!engine || error) && <Loading error={error} retry={retry} />}
+      {error && provider && <small>{tr('请检查 Server 上的 {0} 是否已安装并登录。', providerName(provider))}</small>}
       {engine && (
         <>
-          <div className="quota">
+          <div className="engine-balance">
+            <div><small>{tr('套餐')}</small><strong>{plan?.replaceAll('_', ' ') || tr('未提供')}</strong></div>
+            <div><small>{tr('剩余 credits')}</small><strong>{credit?.unlimited ? tr('不限量') : credit?.balance ?? tr('未提供')}</strong></div>
+          </div>
+          {engine.resetCredits !== undefined && <small>{tr('可用额度重置次数')} · {engine.resetCredits}</small>}
+          {engine.groups?.map((group,i) => <section key={i}>
+            <h3>{group.label}</h3>
+            <div className="quota">
+              <Meter q={group.primary} label={tr('主要额度')} />
+              <Meter q={group.secondary} label={tr('次要额度')} />
+            </div>
+          </section>)}
+          {engine.measuredAt && <small>{tr('用量更新于')} <Time at={engine.measuredAt} full /></small>}
+          {!engine.groups?.length && <div className="quota">
             <Meter q={engine.quota?.primary ?? null} label={tr("主要额度")} />
             <Meter q={engine.quota?.secondary ?? null} label={tr("次要额度")} />
-            {!engine.quota && <small>{tr("本次未获得用量信息")}</small>}
-          </div>
+            {!engine.quota?.primary && !engine.quota?.secondary && <small>{provider === 'claude' ?
+              tr('首次收到用量回执后显示剩余额度与重置时间。') : tr('本次未获得用量信息')}</small>}
+          </div>}
           {m && !m.direct ? (
             <>
               <div className="row">
@@ -455,7 +509,7 @@ export function Models() {
                 }}
               />
               <small>
-                {blocked ? tr('请在当前任务和待处理请求结束后更改模型。') : tr('下轮生效，沿用当前 Codex 会话。')}
+                {blocked ? tr('请在当前任务和待处理请求结束后更改模型。') : provider !== m.provider ? tr('下轮切换引擎。切回来时恢复各自的会话，跨引擎请引用需要的原文。') : tr('下轮生效，沿用当前引擎的会话。')}
               </small>
               <Footer busy={busy} disabled={blocked || (!!model && !current) || !engine.signedIn} />
             </>

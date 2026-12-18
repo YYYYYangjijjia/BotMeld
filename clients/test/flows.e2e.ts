@@ -1,6 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Target } from '../../server/src/monitors/probes.ts';
+import { engineFixture } from '../../server/test/chat-fixture.ts';
 import { Harness } from '../../server/src/harness.ts';
 import { connected } from '../../server/test/connected.ts';
 import { until } from '../../server/test/util.ts';
@@ -9,8 +10,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-async function open(t: TestContext, monitors: Target[] = []) {
-  const s = await connected(t, Date.now, monitors);
+async function open(t: TestContext, monitors: Target[] = [], engines = false) {
+  const s = await connected(t, Date.now, monitors, undefined, engines ?
+    { chatEngines: engineFixture(t), harness: {} } : undefined);
   t.after(() => s.server.close());
   const sid = s.cmd('home', 'project', {
     projectId: 'sample',
@@ -43,6 +45,48 @@ async function open(t: TestContext, monitors: Target[] = []) {
   await mark('Alice');
   return { ...s, ...d, sid, p, sheet, button, composer, send, tab, see, contact, close, closed, mark, read };
 }
+
+test('member permissions lead to editable global grants and chat engines use separate model catalogs', {timeout: 40000}, async t => {
+  const {app, sid, button, sheet, send, see, closed, close, l} = await open(t, [], true);
+  await button('成员设置').click();
+  await sheet.getByText('工作能力与 Skills').click();
+  const apps = sheet.getByRole('switch', {name:'Codex 应用'});
+  assert.ok(await apps.isDisabled());
+  await sheet.getByText('管理全局默认权限').click();
+  const review = sheet.getByLabel('Codex 审批方式');
+  assert.equal(await review.inputValue(), 'auto');
+  await review.selectOption('manual');
+  await apps.check();
+  await button('保存').click();
+  await sheet.getByText('Alice',{exact:true}).first().waitFor();
+  await sheet.locator('input[aria-label="Codex 应用"]:enabled:checked').waitFor();
+  await apps.uncheck();
+  await button('保存').click();
+  await until(()=>app.harness!.read({memberId:l.actor(sid)!.id}).items[4]!.custom);
+  assert.equal(app.harness!.read({}).review,'manual');
+  await close();
+  await closed();
+  await button('查看 Codex 模型与额度').click();
+  await sheet.getByLabel('对话引擎').selectOption('claude');
+  await sheet.getByLabel('模型',{exact:true}).selectOption('sonnet');
+  await button('保存').click();
+  await closed();
+  await button('查看 Claude Code 模型与额度').waitFor();
+  await send('say hello');
+  await see('Claude');
+  await button('查看 Claude Code 模型与额度').click();
+  await sheet.getByText(/剩余 50%/).waitFor();
+  await sheet.getByLabel('对话引擎').selectOption('antigravity');
+  await sheet.getByText('Test plan').waitFor();
+  await sheet.getByText('Gemini Models').waitFor();
+  await sheet.getByText(/剩余 40%/).waitFor();
+  await sheet.getByLabel('模型',{exact:true}).selectOption('gem');
+  await button('保存').click();
+  await closed();
+  await button('查看 Antigravity 模型与额度').waitFor();
+  await send('long-lived context');
+  await see('Gem');
+});
 
 test('about and update controls are independent of server pairing', async (t) => {
   const { page, close } = await desktop();
@@ -206,6 +250,10 @@ test(
     await entry.getByLabel('保留附件').waitFor();
     await size(390, 844);
     await shot('attachment-cache');
+    await button('修改缓存上限').click();
+    await sheet.getByRole('spinbutton').fill('768');
+    await button('保存').click();
+    await until(() => app.uploads.list('server').limit === 768 * 1048576);
     await entry.getByLabel('清理 样本.md').click();
     await button('确认清理').click();
     await entry.waitFor({ state: 'hidden' });

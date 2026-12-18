@@ -1,6 +1,6 @@
 # BotMeld Server
 
-这是 BotMeld 的单用户本机服务。用户可以连续给常驻 Bot 发消息。Worker 共用引擎适配和消息存储，各有独立执行会话。Server 管理通用派工、项目共享板、原委托对话中的提问与审批、设备配对及重连。先读[协作协议与联调边界](../docs/server-work.md)和[开发计划](../docs/v0.1-plan.md#第一阶段开发与验收)。受管成员使用真实 Codex。另有[原生会话直连](../docs/desktop-native-sessions.md)，支持 Codex、Claude Code 和只读的 Antigravity。
+这是 BotMeld 的单用户本机服务。用户可以连续给常驻 Bot 发消息。Worker 共用引擎适配和消息存储，各有独立执行会话。Server 管理通用派工、项目共享板、原委托对话中的提问与审批、设备配对及重连。先读[协作协议与联调边界](../docs/server-work.md)和[开发计划](../docs/v0.1-plan.md#第一阶段开发与验收)。受管成员通过 Codex 执行任务，常驻 Bot 与独立对话也支持 [Claude Code 和 Antigravity 文字私聊](../docs/desktop-v0.3.2.md)。另有[原生会话直连](../docs/desktop-native-sessions.md)，支持 Codex、Claude Code 和只读的 Antigravity。
 
 ## 本地验收
 
@@ -101,7 +101,7 @@ npm start
 | `BOTMELD_MONITORS_FILE` | 可选的[外部监控目标文件](../docs/monitoring.md)，默认只显示本机 |
 | `BOTMELD_DOUBAO_API_KEY` | 可选的[听写凭据](../docs/speech-server.md)，优先于管理设备保存的设置。仅放在受保护的环境 |
 | `BOTMELD_MAX_HOSTS` | 默认 4。上限至少为 2 时给 Bot 留 1 个名额，默认最多 3 个 Worker 同时占用进程。设为 1 时只能串行。机器可用内存不足 256 MiB 时暂停启动新进程 |
-| `BOTMELD_APPROVAL_POLICY` | 默认 `never`，在现有沙箱内自主执行，拒绝提权。可写工作区可用 `untrusted` 或 `on-request` 接受原生请求。只读受管会话强制 `never` |
+| `BOTMELD_APPROVAL_POLICY` | 未设置时，普通可写 Codex 会话默认使用自动审批，可在管理设备修改。显式指定 `never`、`untrusted` 或 `on-request` 时锁定策略。只读及共用原生进程的受管会话强制 `never` |
 | `BOTMELD_WORKSPACE_WRITE`、`BOTMELD_WEB_SEARCH`、`BOTMELD_NATIVE_MEMORY`、`BOTMELD_NATIVE_SUBAGENTS` | 默认允许，设为 `0` 全局禁用相应能力 |
 | `BOTMELD_NATIVE_APPS`、`BOTMELD_NATIVE_EXTENSIONS` | 应用、MCP、插件默认未授权，管理设备在全局设置逐项启用。设为 `0` 禁止启用 |
 
@@ -122,7 +122,7 @@ SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按�
 | `GET/POST /v1/presets` | 角色、团队和形象库，按版本写入。修改库不覆盖已创建的成员 |
 | `GET/POST /v1/monitors` | 读取服务器指标，管理目标、告警和建议 |
 | `POST /v1/speech`、`WebSocket /v1/speech` | [语音状态、凭据、热词和流式转写](../docs/speech-server.md)。音频不进入消息日志 |
-| `GET /v1/engine` | 显式查询引擎，短暂启动一个探测进程，不创建原生对话。额度缺失为 `null`，有值时每个窗口返回 `remainingPercent`。`resetsAt` 沿用引擎的 Unix 秒 |
+| `GET /v1/engine` | 可选 `provider=codex`、`claude` 或 `antigravity`，省略时查询 Codex。启动探测进程，返回可用模型和可选的套餐、余额及用量窗口。`remainingPercent` 为剩余百分比，`resetsAt` 为 Unix 秒。详情见[用量说明](../docs/desktop-v0.3.2.md) |
 | `GET /v1/snapshot` | 返回全局事件游标与各对话的成员类型、绑定状态、当前轮次、排队 ID、提问、待核对和等待原因。读取快照不唤醒引擎 |
 | `GET /v1/workspace` | 已配对用户的工作台，含尚未启动的项目、成员、配置、最近消息、待办计数、提醒及上述快照。模型工具仍使用成员作用域 |
 | `GET /v1/timeline?sessionId=alice&before=0&limit=50` | 从最新一页向前读，下一页的 `before` 用返回的 `after`。携带折叠工具记录和派工节点。工具历史有上限，`limited` 标记截断 |
@@ -163,7 +163,7 @@ SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按�
 1. 上传只面向 Bot 普通私聊和独立简短对话。`begin` 接受客户端新建的 32 位十六进制 `id`、`name`、`bytes`、`sessionId` 与 SHA-256 `hash`。响应含 `offset` 和 `chunk`，按字节偏移提交 `append` 和 Base64 `content`。每段最多 256 KiB。重发 `begin` 只允许原设备用同样的元数据续传。校验通过才返回 `ready`。
 2. 普通 `message` 在 `attachments` 中提交 ID 数组。文件认领、消息投影和回执同一事务提交，同一消息 ID 可安全重试。编辑保留引用，撤回移除引用并遵循原有更正逻辑。带附件的消息在下一次可开始的轮次投递，不打断当前轮次。Codex 收到受管路径和名称，符合条件的 PNG、JPEG、WebP 在合计 16 MiB 以内另送原生 `localImage`。模型或工具可能无法读取某些格式。操作系统账户和引擎仍属于本人的信任范围，读权限没有做多租户隔离。
 3. 已发送原件可由同一用户的已配对设备分段 `read`，使用独立 `reader` 和 `offset`。传到末段后更新 `accessedAt`，不推测 Agent 实际打开时间。下载完成后客户端复核 SHA-256。`pin` 和 `remove` 都校验 `version`。清理保留消息中的文件名，拒绝保留项、活跃下载、相关对话待投递或未决状态、原委托或回报会话仍有未结任务的文件。聊天撤回不会抹掉本机副本、模型已经读到的内容或已发生的操作。
-4. 缓存只写入工作根目录内独立的 `.botmeld-uploads/`，服务生成随机文件名，拒绝软链接和异常权限。最多 8 个附件一条，每个 32 MiB，暂存和已发送共用 512 MiB 或 1024 项上限。预留磁盘空间不足时暂停新增。新上传开始时才回收超过 24 小时未继续、且尚未关联消息的暂存。用户提交过的原件只按明确请求删除。任务成果、已有目录与 Git 不纳入缓存。
+4. 缓存只写入工作根目录内独立的 `.botmeld-uploads/`，服务生成随机文件名，拒绝软链接和异常权限。最多 8 个附件一条，每个 32 MiB，暂存和已发送共用默认 512 MiB 容量及 1024 项上限。管理设备可将总容量调整到 1–32768 MiB，不能低于当前用量和上传预留之和。预留磁盘空间不足时暂停新增。新上传开始时才回收超过 24 小时未继续、且尚未关联消息的暂存。用户提交过的原件只按明确请求删除。任务成果、已有目录与 Git 不纳入缓存。
 
 ### 普通私聊
 

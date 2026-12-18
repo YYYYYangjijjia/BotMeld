@@ -92,6 +92,12 @@ test(
       await sheet.getByRole('switch', { name: '启用流式语音识别' }).check();
       await sheet.getByLabel('全局热词').fill('BotMeld');
       await button('保存').click();
+      await sheet.getByRole('button', { name: /豆包流式/ }).click();
+      await button('测试已保存的密钥').click();
+      await sheet.getByText('已通过豆包认证').waitFor();
+      assert.equal(seen.shift(), undefined);
+      assert.equal(frames.length, 0);
+      await button('保存').click();
       await sheet.getByRole('switch', { name: '允许此设备听写' }).check();
       await button('修改语音快捷键').click();
       await p.keyboard.press('F8');

@@ -1,3 +1,4 @@
+import { checkDictation } from './recording.ts';
 import { tr } from './locale.ts';
 import { useRef, useState } from 'react';
 import { AudioLines, Keyboard, Mic, RotateCcw } from 'lucide-react';
@@ -171,6 +172,8 @@ function ConnectionOptions({
   const { api, open, home, back } = useUI();
   const { busy, run } = useAction();
   const secret = useRef<HTMLInputElement>(null);
+  const [changedKey, setChangedKey] = useState(false);
+  const [verified, setVerified] = useState(false);
   const [enabled, enable] = useState(status.enabled);
   const [delay, select] = useState(status.delay);
   const [hotwords, toggle] = useState(status.useHotwords);
@@ -240,10 +243,11 @@ function ConnectionOptions({
             />
           </label>
           {editable && status.source !== 'env' ? (
-            <Field label="API Key" hint={tr("密钥只提交给自己的 Server。保存后不会回显。")}>
+            <Field label="API Key" hint={tr("从豆包语音控制台的「概览 → API 接入」获取 API Key。保存后不会回显。")}>
               <input
                 type="password"
                 ref={secret}
+                onChange={(e) => { setChangedKey(!!e.target.value.trim()); setVerified(false); }}
                 maxLength={512}
                 minLength={8}
                 autoComplete="new-password"
@@ -253,6 +257,22 @@ function ConnectionOptions({
             </Field>
           ) : (
             <small>{status.source === 'env' ? tr('密钥由服务器环境提供') : state(status)}</small>
+          )}
+          {api.platform.voice && (
+            <div className="setting voice-choice">
+              <button type="button" className="link"
+                disabled={busy || changedKey || !enabled || !status.enabled}
+                onClick={() => void run(async () => {
+                  setVerified(false);
+                  await checkDictation(api);
+                  setVerified(true);
+                })}>
+                {tr('测试已保存的密钥')}
+              </button>
+              <small role="status">{changedKey || !status.enabled || !enabled
+                ? tr('启用并保存后可测试')
+                : verified ? tr('已通过豆包认证') : tr('不录音，不发送热词')}</small>
+            </div>
           )}
           <label className="setting voice-choice">
             <span>{tr("识别档位")}</span>

@@ -19,7 +19,7 @@ import type { Store } from './store.ts';
 import { fields } from './work/model.ts';
 
 const MiB = 1024 * 1024;
-const limit = 512 * MiB;
+const defaultLimit = 512 * MiB;
 const fileLimit = 32 * MiB;
 const chunk = 256 * 1024;
 const day = 86_400_000;
@@ -95,6 +95,9 @@ export class Uploads {
       messageId TEXT,submittedAt INTEGER,accessedAt INTEGER,updated INTEGER NOT NULL,
       version INTEGER NOT NULL DEFAULT 1,pinned INTEGER NOT NULL DEFAULT 0
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS upload_policy(
+      id INTEGER PRIMARY KEY CHECK(id=1), capacity INTEGER NOT NULL, revision INTEGER NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS removed_uploads(id TEXT PRIMARY KEY) STRICT;`);
   }
   private directory(create = false) {
@@ -167,6 +170,28 @@ export class Uploads {
       ? { ...file, removed: true as const }
       : file;
   }
+  private policy() {
+    const row = this.store.db.prepare('SELECT capacity, revision FROM upload_policy WHERE id=1').get();
+    return { limit: Number(row?.capacity ?? defaultLimit), revision: Number(row?.revision ?? 0) };
+  }
+
+  configure(data: unknown) {
+    fields(data, ['kind', 'limitMiB', 'revision']);
+    const { limitMiB, revision } = data;
+    if (typeof limitMiB !== 'number' || !Number.isInteger(limitMiB) || limitMiB < 1 || limitMiB > 32768)
+      throw new Fault('invalid_cache_limit', 400);
+    return this.store.transaction(() => {
+      if (revision !== this.policy().revision) throw new Fault('stale_settings', 409);
+      const capacity = limitMiB * MiB;
+      if (capacity < this.usage().used) throw new Fault('cache_limit_in_use', 409);
+      this.store.db.prepare(
+        'INSERT INTO upload_policy VALUES(1,?,1) ON CONFLICT(id) DO UPDATE SET capacity=excluded.capacity, revision=revision+1',
+      ).run(capacity);
+      this.store.append('server', { type: 'session.uploadPolicy', limitMiB }, 'user');
+      return this.policy();
+    });
+  }
+
   list(device: string, session?: string, id?: string) {
     const rows = this.store.db
       .prepare(
@@ -178,7 +203,7 @@ export class Uploads {
     return {
       items: rows.map((r) => ({ ...metadata(r), updated: r.updated, ready: !!r.stamp })),
       used,
-      limit,
+      ...this.policy(),
       fileLimit,
     };
   }
@@ -222,7 +247,7 @@ export class Uploads {
       return this.use(old, (fd, size) => this.progress(old, fd, size));
     }
     const { used, n } = this.usage();
-    if (used + bytes > limit || n >= 1024) throw new Fault('attachment_quota', 507);
+    if (used + bytes > this.policy().limit || n >= 1024) throw new Fault('attachment_quota', 507);
     const fs = statfsSync(this.directory(true));
     if (fs.bavail * fs.bsize - bytes < Math.max(15 * 1024 * MiB, (fs.blocks * fs.bsize) / 5))
       throw new Fault('storage_low', 507);

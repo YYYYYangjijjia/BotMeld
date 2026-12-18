@@ -20,7 +20,7 @@ import { caption, type Sheet, useAction, useUI } from './context.ts';
 import { Avatar, Field, Footer, Icon, projectIcons, Row } from './shared.tsx';
 import { pets, shape, workerTools } from './portraits.ts';
 import { Appearance } from './PetStudio.tsx';
-import { ModelPicker } from './Preferences.tsx';
+import { ChatChoice, ModelPicker } from './Preferences.tsx';
 import { HarnessLink } from './Harness.tsx';
 import { VoiceLink } from './VoiceSettings.tsx';
 import { RepositoryAccess, type Preview } from './Repositories.tsx';
@@ -220,6 +220,7 @@ function Identity({
 }
 function metadata(s: Spec) {
   return {
+    provider: s.provider,
     model: s.model,
     effort: s.effort,
     title: s.title.trim() || null,
@@ -521,6 +522,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
     instructions: m?.instructions ?? starter?.instructions ?? '',
     pet: shape(m?.pet ?? (worker && parent ? parent.pet : pets[0])),
   });
+  const [engineReady, ready] = useState(true);
   const [inherit, link] = useState(m?.inherits ?? worker);
   const [tool, pick] = useState<Prop>(m?.tool ?? 'auto');
   const portrait = inherit && parent ? parent.pet : spec.pet;
@@ -597,13 +599,10 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
         }}
       />
       <Identity spec={spec} update={update} />
-      {!m && data.engine && (
-        <ModelPicker
-          engine={data.engine}
-          value={spec}
-          change={(v) => update({ ...spec, model: v.model, effort: v.effort })}
-        />
-      )}
+      {!m && !worker && <ChatChoice value={spec} ready={ready}
+        change={v => update({ ...spec, provider: v.provider, model: v.model, effort: v.effort })} />}
+      {!m && worker && data.engine && <ModelPicker engine={data.engine} value={spec}
+        change={v => update({ ...spec, model: v.model, effort: v.effort })} />}
       {session?.loaded && <small>{tr("工作指令会在下次启动此会话的引擎进程时加载。")}</small>}
       {worker && (
         <>
@@ -732,7 +731,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
       <Footer
         label={m ? tr('保存') : worker ? tr('创建 Worker') : tr('创建助手')}
         busy={busy}
-        disabled={!spec.name.trim()}
+        disabled={!spec.name.trim() || !engineReady}
       />
     </form>
   );
@@ -743,6 +742,7 @@ export function StartChat() {
     { busy, run } = useAction();
   const message = data.drafts['create:quick']?.text ?? '';
   const [sessionId] = useState(() => 'chat_' + operationId());
+  const [engineReady, ready] = useState(true);
   const [choice, choose] = useState<Choice>({});
   return (
     <div className="form">
@@ -789,9 +789,8 @@ export function StartChat() {
             }}
           />
         </Field>
-        <small>{tr("引擎 · Codex")}</small>
-        {data.engine && <ModelPicker engine={data.engine} value={choice} change={choose} />}
-        <button className="primary" type="submit" disabled={!message.trim() || !online || busy}>
+        <ChatChoice value={choice} change={choose} ready={ready} />
+        <button className="primary" type="submit" disabled={!message.trim() || !engineReady || !online || busy}>
           {tr("发送并开始")}
           <ArrowRight size={15} />
         </button>

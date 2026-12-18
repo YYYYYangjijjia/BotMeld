@@ -74,6 +74,7 @@ export class WorkService {
   // Only choices reported by this server's engine are selectable. An empty
   // catalog after a restart requires a fresh GET /engine before changing models.
   models: ReadonlyArray<{ id: string; efforts: string[] }> = [];
+  readonly chatModels = new Map<string, typeof this.models>();
   readonly ledger: Ledger;
   readonly links: TaskLinks;
   readonly board: Board;
@@ -124,10 +125,16 @@ export class WorkService {
   }
 
   private selectModel(m: Member, c: Dict) {
-    const selected = this.models.find((v) => v.id === c.model);
+    const provider = c.provider ?? m.provider ?? 'codex';
+    if (provider !== 'codex' && provider !== 'claude' && provider !== 'antigravity')
+      throw new Fault('native_unsupported', 409);
+    const catalog = provider === 'codex' ? this.models : this.chatModels.get(provider);
+    if (!catalog || (provider !== 'codex' && m.role !== 'bot')) throw new Fault('native_unsupported', 409);
+    const selected = catalog.find((v) => v.id === c.model);
     if (c.model != null && !selected) throw new Fault('unknown_model', 409);
     if (c.effort != null && (typeof c.effort !== 'string' || !selected?.efforts.includes(c.effort)))
       throw new Fault('unsupported_effort', 409);
+    m.provider = provider === 'codex' ? undefined : provider;
     m.model = selected?.id;
     m.effort = typeof c.effort === 'string' ? c.effort : undefined;
   }
@@ -223,8 +230,8 @@ export class WorkService {
       }
       if (caller && l.state(sid)?.active?.turnId !== caller.turnId) throw new Fault('stale_turn', 409);
       if (c.kind === 'bot' || c.kind === 'chat') {
-        if (c.kind === 'chat') check('name', 'pet', 'model', 'effort');
-        else check('name', 'pet', 'projectId', 'title', 'instructions', 'model', 'effort');
+        if (c.kind === 'chat') check('name', 'pet', 'model', 'effort', 'provider');
+        else check('name', 'pet', 'projectId', 'title', 'instructions', 'model', 'effort', 'provider');
         const project = c.projectId !== undefined ? l.project(safeId(c.projectId)) : undefined;
         if (project && project.coordinatorId !== this.actor(sid).id)
           throw new Fault('coordinator_required', 403);
@@ -240,6 +247,7 @@ export class WorkService {
           c.pet !== undefined ||
           c.title !== undefined ||
           c.instructions !== undefined ||
+          c.provider !== undefined ||
           c.model !== undefined ||
           c.effort !== undefined
         ) {
@@ -287,9 +295,9 @@ export class WorkService {
         this.checkSources(sid, basis);
         switch (c.kind) {
           case 'model': {
-            check('model', 'effort');
+            check('model', 'effort', 'provider');
             const state = l.state(sid);
-            if (state?.active || state?.queue.length || state?.background || state?.followups?.length)
+            if (state?.active || state?.review || state?.flight || state?.queue.length || state?.background || state?.followups?.length)
               throw new Fault('not_idle', 409);
             if (c.model === undefined) throw new Fault('unknown_model', 400);
             this.selectModel(m, c);

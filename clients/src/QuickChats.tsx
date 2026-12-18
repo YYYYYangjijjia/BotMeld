@@ -1,3 +1,4 @@
+import { providerName } from './api.ts';
 import { tr } from './locale.ts';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -106,7 +107,7 @@ export function QuickMenu({ member: m }: { member: Member }) {
       <section>
         <h3 className="clip">{m.name}</h3>
         <small>
-          {m.model || 'Codex'} · <Time at={m.recent?.at} />
+          {m.model || providerName(m.provider)} · <Time at={m.recent?.at} />
           {m.archived && tr(' · 已归档')}
           {m.hidden && tr(' · 已隐藏')}
         </small>
@@ -276,7 +277,7 @@ export function HistoryList() {
               {m.archivePending && tr('等待归档 · ')}
               {m.hidden && tr('已隐藏 · ')}
               {hasDraft(data, sid) && tr('草稿 · ')}
-              {m.model || 'Codex'} <Time at={m.recent?.at} />
+              {m.model || providerName(m.provider)} <Time at={m.recent?.at} />
             </>
           );
           return (

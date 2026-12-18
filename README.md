@@ -4,12 +4,14 @@ BotMeld 是一个个人自托管的多 Agent 协作工作台。把任务交给�
 
 | 组件 | 当前状态 |
 | --- | --- |
-| [Linux Server](server/README.md) | 受管助手使用已登录的 Codex。原生直连支持 Codex、Claude Code 和只读的 Antigravity。支持连续私聊、后台派工、共享板、文件回报、设备配对和沿委派关系处理提问与审批 |
+| [Linux Server](server/README.md) | 受管助手支持 Codex、Claude Code 和 Antigravity 文字对话，工作工具使用 Codex。原生直连支持 Codex、Claude Code 和只读的 Antigravity。支持连续私聊、后台派工、共享板、文件回报、设备配对和沿委派关系处理提问与审批 |
 | [Windows x64 客户端](clients/README.md) | Electron 预览版，使用 React 和 TypeScript。支持安装版和便携版。[已接入功能](clients/README.md#已接入的功能) |
 | [交互原型](prototype/README.md) | 在浏览器里打开 [BotMeld.html](prototype/BotMeld.html) 可体验模拟场景。监控站点、主机和显卡数据均为虚构 |
 | 其他平台 | 共享界面已有消息、项目、我的和窄屏导航。Android、iOS 原生外壳待接入。[WinUI 工程](clients/windows/BotMeld.csproj) 仅用于早期验证 |
 
 **[下载 Windows x64 客户端](https://github.com/YYYYYangjijjia/BotMeld/releases/latest)**　建议安装 Setup 版，在「设置 → 关于与更新」检查或自动下载新版。安装前会请求确认。便携版通过 ZIP 手动升级。
+
+**[桌面预览 0.3.2](docs/desktop-v0.3.2.md)**　增加引擎切换、分窗口用量、全局审批方式、扩展权限来源、附件容量管理和豆包语音认证测试。请先[升级 Server](server/README.md#升级已有服务)。
 
 **[桌面预览 0.3.1](docs/desktop-parity-v0.3.1.md)**　从「项目 → 接入」选择已有工作目录，在「项目总览 → 外部会话」继续受支持的原生会话。新增左栏监控、形象工坊、共享预设、中英文界面、豆包听写、周期任务和按范围整理记忆。[升级 Server](server/README.md#升级已有服务) · [安装及更新](docs/windows-release.md) · [原生引擎支持情况](docs/desktop-parity-v0.3.1.md#原生会话的实际能力)
 

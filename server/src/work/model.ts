@@ -21,6 +21,7 @@ export type Member = {
   archivePending?: boolean;
   restoredAt?: number;
   autoTitle?: boolean;
+  provider?: import('../chat-engines.ts').ChatProvider;
   model?: string;
   effort?: string;
   scope: Scope;

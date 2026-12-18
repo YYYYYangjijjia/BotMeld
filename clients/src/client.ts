@@ -54,6 +54,7 @@ export type Data = {
   staged: Record<string, Picked[]>;
   transfers: Record<string, number>;
   engine?: Engine;
+  engines?: Partial<Record<NonNullable<Member['provider']>, Engine>>;
   problem?: string;
   warning?: string;
   refresh: number;
@@ -381,8 +382,14 @@ export class Client {
         return;
       }
       if (entry.sessionId === this.data.selected) current.push(entry);
-      if (e.type === 'quota.updated' && this.data.engine)
-        this.patch({ engine: { ...this.data.engine, quota: e.limits } });
+      if (e.type === 'quota.updated') {
+        if (entry.source === 'claude' || entry.source === 'antigravity') {
+          const engine = this.data.engines?.[entry.source];
+          if (engine) this.patch({ engines: { ...this.data.engines, [entry.source]: { ...engine, quota: e.limits, measuredAt: entry.at } } });
+        } else if (this.data.engine) {
+          this.patch({ engine: { ...this.data.engine, quota: e.limits } });
+        }
+      }
       if (
         !['message.delta', 'tool.delta', 'usage.updated', 'tool.started', 'message.started'].includes(e.type)
       )
@@ -525,10 +532,11 @@ export class Client {
       if (g === this.generation && this.data.selected === selected) this.patch({ moreBusy: false });
     }
   }
-  async inspect() {
+  async inspect(provider?: Member['provider']) {
     const g = this.generation;
-    const engine = await this.api.call('engine');
-    if (g === this.generation) this.patch({ engine });
+    const engine = await this.api.call('engine', provider ? { provider } : undefined);
+    if (g === this.generation) this.patch(provider ? { engines: { ...this.data.engines, [provider]: engine } } : { engine });
+    return engine;
   }
   private notifications(inbox: Attention[]) {
     if (!this.data.notify) return;

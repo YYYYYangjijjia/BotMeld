@@ -22,8 +22,9 @@ export async function connected(
   clock = Date.now,
   monitorTargets: Target[] = [],
   nativeProviders?: NativeProvider[],
+  engines?: Pick<NonNullable<Parameters<typeof team>[1]>, 'harness' | 'chatEngines'>,
 ) {
-  const suite = team(t, { clock, monitorTargets, nativeProviders });
+  const suite = team(t, { clock, monitorTargets, nativeProviders, ...engines });
   const token = randomBytes(32).toString('hex');
   const server = await listen(suite.app, { token });
   const admin = new Client(server.port, token);

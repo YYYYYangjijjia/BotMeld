@@ -58,6 +58,9 @@
 .file-heading svg {
   color: var(--accent);
 }
+.cache-limit { flex-wrap: wrap; }
+.cache-limit label { flex: 1; white-space: nowrap; }
+.cache-limit input[type="number"] { width: 7em; }
 .cache-summary {
   font-size: 13px;
 }

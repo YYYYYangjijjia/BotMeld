@@ -8,14 +8,27 @@ function windowOf(value: unknown): Window | null {
   return {
     remainingPercent: Math.max(0, Math.min(100, 100 - value.usedPercent)),
     minutes: typeof value.windowDurationMins === 'number' ? value.windowDurationMins : undefined,
-    resetsAt: typeof value.resetsAt === 'number' ? value.resetsAt : undefined,
+    resetsAt: typeof value.resetsAt === 'number' && Number.isSafeInteger(value.resetsAt) && value.resetsAt > 0 && value.resetsAt < 253402300800 ? value.resetsAt : undefined,
   };
 }
+export function planName(value: unknown) {
+  return typeof value === 'string' && /^[a-z][a-z0-9_ -]{0,39}$/i.test(value) && value !== 'unknown'
+    ? value : undefined;
+}
+
 export function limits(value: unknown) {
   if (!record(value)) return null;
   const primary = windowOf(value.primary),
     secondary = windowOf(value.secondary);
-  return primary || secondary ? { primary, secondary } : null;
+  const c = record(value.credits) ? value.credits : undefined;
+  const balance = typeof c?.balance === 'string' && /^-?\d{1,18}(?:\.\d{1,12})?$/.test(c.balance)
+    ? c.balance : undefined;
+  const credits = c?.unlimited === true ? { unlimited: true } :
+    balance !== undefined ? { unlimited: false, balance } : undefined;
+  const plan = planName(value.planType);
+  return primary || secondary || credits || plan
+    ? { primary, secondary, ...(credits && { credits }), ...(plan && { plan }) }
+    : null;
 }
 
 export type Question = { id: string; text: string; options: string[]; allowOther: boolean };

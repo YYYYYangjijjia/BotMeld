@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Blocks, BookOpen, RotateCcw } from 'lucide-react';
 import type { HarnessView } from './api.ts';
 import { useAction, useRead, useUI } from './context.ts';
-import { Footer, Row, Loading } from './shared.tsx';
+import { Footer, Row, Loading, Field } from './shared.tsx';
 
 type Target = { memberId?: string; projectId?: string };
 export function HarnessLink(target: Target) {
@@ -12,7 +12,7 @@ export function HarnessLink(target: Target) {
   return (
     <Row
       icon={Blocks}
-      titleText={tr("工作能力与 Skills")}
+      titleText={target.memberId || target.projectId ? tr('工作能力与 Skills') : tr('全局默认权限与 Skills')}
       detail={target.memberId ? tr('成员权限') : target.projectId ? tr('项目权限') : tr('默认权限与原生扩展')}
       onClick={() => open({ kind: 'harness', ...target })}
     />
@@ -34,30 +34,40 @@ function SkillList({ target }: { target: Target }) {
   if (!value) return <Loading error={error} retry={retry} />;
   return (
     <div className="native-skills">
-      <small>{tr("由 Codex 发现和管理，按需读取。")}</small>
+      <small>{tr('由 Codex 发现和管理，按需读取。')}</small>
       {value.skills.map((item, index) => (
         <div className="setting" key={index}>
           <span>{item.name}</span>
           <small>{item.enabled ? item.scope : tr('已停用')}</small>
         </div>
       ))}
-      {!value.skills.length && <small>{tr("此目录尚未发现 Skills")}</small>}
-      {!!value.more && <small>{tr("还有")} {value.more} {tr("项")}</small>}
-      {!!value.warnings && <small>{tr("未能读取")} {value.warnings} {tr("项")}</small>}
+      {!value.skills.length && <small>{tr('此目录尚未发现 Skills')}</small>}
+      {!!value.more && (
+        <small>
+          {tr('还有')} {value.more} {tr('项')}
+        </small>
+      )}
+      {!!value.warnings && (
+        <small>
+          {tr('未能读取')} {value.warnings} {tr('项')}
+        </small>
+      )}
     </div>
   );
 }
 export function HarnessPanel(target: Target) {
   const { api } = useUI();
-  const { value, error, retry } = useRead('harness:' + JSON.stringify(target), () =>
-    api.call('harness', target),
+  const { value, error, retry } = useRead(
+    'harness:' + JSON.stringify(target),
+    () => api.call('harness', target),
+    true,
   );
   if (!value) return <Loading error={error} retry={retry} />;
   return <Editor key={value.version} view={value} target={target} />;
 }
 
 function Editor({ view, target }: { view: HarnessView; target: Target }) {
-  const { home, back, api } = useUI();
+  const { home, back, api, open } = useUI();
   const { run, busy } = useAction();
   const { memberId, projectId } = target;
   const name = memberId
@@ -68,19 +78,39 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
   const [flags, setFlags] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(
       [...view.items, ...view.extensions]
-        .filter((item) => item.custom && item.allowed)
+        .filter((item) => item.custom)
         .map((item) => [item.key, item.enabled]),
     ),
   );
+  const global = !memberId && !projectId;
+  const [review, setReview] = useState(view.review);
+  const write = view.items[0];
+  const canWrite = write.allowed && (flags.write ?? write.inherited);
+  function restriction(reason?: string) {
+    if (reason === 'registration') return tr('原生配置中已停用');
+    if (reason === 'directory') return tr('此工作目录仅可读取');
+    if (reason === 'independent') return tr('独立对话不使用外部服务');
+    if (reason === 'global') return tr('全局默认关闭');
+    if (reason?.startsWith('project:')) return tr('项目已关闭');
+    if (reason?.startsWith('member:')) return tr('所属助手已关闭');
+    return tr('服务器限制了此能力');
+  }
+  const parents = new Set(
+    [...view.items, ...view.extensions]
+      .map((i) => i.blockedBy)
+      .filter(
+        (scope): scope is string => !!scope && (scope === 'global' || /^(member|project):/.test(scope)),
+      ),
+  );
   const [skills, show] = useState(false);
   const line = (item: HarnessView['items'][number], label: string, detail: string, external = false) => {
-    const blocked = !item.allowed || (external && flags.write === false);
+    const blocked = !item.allowed || (external && !canWrite);
     return (
       <label key={item.key} className="setting native-setting">
         <span>
           {label}
           <small>
-            {blocked ? (external ? tr('需允许工作区写入和上级访问') : tr('受服务器或上级范围限制')) : detail}
+            {!item.allowed ? restriction(item.blockedBy) : blocked ? tr('先开启上方的工作区写入') : detail}
           </small>
         </span>
         <input
@@ -89,7 +119,12 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
           disabled={busy || blocked}
           checked={!blocked && (flags[item.key] ?? item.inherited)}
           aria-label={label}
-          onChange={(e) => setFlags({ ...flags, [item.key]: e.target.checked })}
+          onChange={(e) => {
+            const next = { ...flags, [item.key]: e.target.checked };
+            if (item.key === 'write' && !e.target.checked)
+              for (const ext of [view.items[4], ...view.extensions]) if (next[ext.key]) delete next[ext.key];
+            setFlags(next);
+          }}
         />
       </label>
     );
@@ -100,33 +135,95 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
       onSubmit={(e) => {
         e.preventDefault();
         void run(async () => {
-          await api.call('saveHarness', { ...target, version: view.version, flags });
+          await api.call('saveHarness', {
+            ...target,
+            version: view.version,
+            flags,
+            review: global && !view.reviewLocked ? review : undefined,
+          });
           back();
         }, tr('已保存，下轮工作生效'));
       }}
     >
       <section>
         <h3>{name}</h3>
+        {global && view.review && (
+          <>
+            <Field label={tr('Codex 审批方式')}>
+              <select
+                value={review}
+                disabled={view.reviewLocked || busy}
+                onChange={(e) => setReview(e.target.value as typeof review)}
+              >
+                <option value="auto">{tr('帮我批准')}</option>
+                <option value="manual">{tr('由我审批')}</option>
+                <option value="sandbox">{tr('仅在沙箱内自动执行')}</option>
+              </select>
+            </Field>
+            <small>
+              {view.reviewLocked
+                ? tr('已由服务器管理员指定')
+                : review === 'auto'
+                  ? tr('Codex 自动评估额外授权请求，可能批准或拒绝。只读和共享会话保留原有限制。')
+                  : review === 'manual'
+                    ? tr('需要额外权限时交给你决定。')
+                    : tr('超出沙箱的操作直接拒绝。')}
+            </small>
+          </>
+        )}
         {view.items.slice(0, 4).map((i) => line(i, ...labels()[i.key]))}
       </section>
       <section>
         <Row
           icon={BookOpen}
-          titleText={tr("原生 Skills")}
-          detail={tr("查看此工作目录可用的技能")}
+          titleText={tr('原生 Skills')}
+          detail={tr('查看此工作目录可用的技能')}
           aria-expanded={skills}
           onClick={() => show(!skills)}
         />
         {skills && <SkillList target={target} />}
       </section>
       <section>
-        <h3>{tr("外部服务与插件")}</h3>
-        <small>{tr("只开启信任的连接。外部工具可以在文件沙箱之外操作数据。")}</small>
+        <h3>{tr('外部服务与插件')}</h3>
+        <small>{tr('只开启信任的连接。外部工具可以在文件沙箱之外操作数据。')}</small>
+        {global && <small>{tr('开启后，所有未单独关闭的项目和成员都将继承。')}</small>}
+        {[...parents].map((scope) => (
+          <Row
+            key={scope}
+            icon={Blocks}
+            disabled={busy}
+            titleText={
+              scope === 'global'
+                ? tr('管理全局默认权限')
+                : scope.startsWith('project:')
+                  ? tr('管理项目权限')
+                  : tr('管理所属助手权限')
+            }
+            onClick={() =>
+              open({
+                kind: 'harness',
+                ...(scope === 'global'
+                  ? {}
+                  : scope.startsWith('member:')
+                    ? { memberId: scope.slice(7) }
+                    : { projectId: scope.slice(8) }),
+              })
+            }
+          />
+        ))}
         {view.items.slice(4).map((i) => line(i, ...labels()[i.key], true))}
         {view.extensions.map((i) => line(i, i.name, i.group === 'plugins' ? tr('Codex 插件') : 'MCP', true))}
       </section>
       <Footer busy={busy}>
-        <button type="button" className="link" disabled={busy} onClick={() => setFlags({})}>
+        <button
+          type="button"
+          className="link"
+          disabled={busy}
+          onClick={() => {
+            setFlags({});
+            if (!view.reviewLocked) setReview('auto');
+          }}
+        >
           <RotateCcw size={14} /> {memberId || projectId ? tr('跟随上级') : tr('恢复默认')}
         </button>
       </Footer>
