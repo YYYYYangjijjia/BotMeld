@@ -20,6 +20,8 @@ import { Avatar, Field, Footer, Icon, projectIcons, Row } from './shared.tsx';
 import { pets, shape, workerTools } from './portraits.ts';
 import { Appearance } from './PetStudio.tsx';
 import { ModelPicker } from './Preferences.tsx';
+import { HarnessLink } from './Harness.tsx';
+import { RepositoryAccess, type Preview } from './Repositories.tsx';
 import { presetLocation, type Choice, type Spec, type Role } from './presets.ts';
 import { person, starters } from './starterPresets.ts';
 
@@ -258,13 +260,14 @@ function projectStyle(icon: string, set: (s: string) => void, color: string, cho
     </details>
   );
 }
-export function ProjectEditor({ project }: { project?: Project }) {
+export function ProjectEditor({ project, repository }: { project?: Project; repository?: Preview }) {
   const { home, api, go, open, back, close, showProject, showBot, data, client } = useUI(),
     { busy, run } = useAction();
   const { templates } = data.presets;
   const others = (name: string) => templates.filter((item) => item.name !== name);
   const manager = home.members.find((m) => m.id === project?.coordinatorId);
-  const [name, rename] = useState(project?.name ?? ''),
+  const [writable, allowWrites] = useState(false);
+  const [name, rename] = useState(project?.name ?? repository?.folder.slice(0, 120) ?? ''),
     [icon, symbol] = useState(project?.icon ?? 'folder'),
     [color, tint] = useState(project?.color ?? '#64748B');
   const [template, select] = useState('0');
@@ -311,24 +314,46 @@ export function ProjectEditor({ project }: { project?: Project }) {
               });
               back();
             } else {
-              const r = await api.post('work', {
-                kind: 'project',
-                sessionId: 'home',
-                projectId: 'p_' + operationId(),
+              const settings = {
                 name: name.trim(),
                 icon,
                 color,
                 coordinatorName: coordinator.name.trim(),
                 coordinator: metadata(coordinator),
                 team: team.slice(1).map((s) => ({ name: s.name.trim(), ...metadata(s) })),
-              });
+              };
+              const r = repository
+                ? await api.call('repositories', {
+                    kind: 'attach',
+                    token: repository.token,
+                    confirmed: true,
+                    writable,
+                    ...settings,
+                  })
+                : await api.post('work', {
+                    kind: 'project',
+                    sessionId: 'home',
+                    projectId: 'p_' + operationId(),
+                    ...settings,
+                  });
+              if (!('sessionId' in r)) throw new Error('repository_changed');
               go(r.sessionId, 'overview', true);
             }
           },
-          project ? '已保存项目设置' : '项目团队已创建',
+          project ? '已保存项目设置' : repository ? '已接入项目，原有文件保持不变' : '项目团队已创建',
         );
       }}
     >
+      {repository ? (
+        <RepositoryAccess preview={repository} writable={writable} setWritable={allowWrites} />
+      ) : !project && data.account?.manage ? (
+        <Row
+          icon={FolderPlus}
+          titleText="接入已有项目"
+          detail="在服务器上选择工作目录"
+          onClick={() => open({ kind: 'repositories' })}
+        />
+      ) : null}
       <Field label="项目名称">
         <input
           required
@@ -352,6 +377,12 @@ export function ProjectEditor({ project }: { project?: Project }) {
             />
           )}
           <Row icon={UserPlus} titleText="添加项目 Bot" onClick={() => open({ kind: 'newBot', project })} />
+          <Row
+            icon={FolderPlus}
+            titleText="项目集成与 Git"
+            detail="工作目录、当前分支与项目指令"
+            onClick={() => open({ kind: 'repositories', project })}
+          />
           {manager && (
             <Row
               icon={MessageSquare}
@@ -458,8 +489,9 @@ export function ProjectEditor({ project }: { project?: Project }) {
         </>
       )}
       {projectStyle(icon, symbol, color, tint)}
+      {project && <HarnessLink projectId={project.id}/>}
       <Footer
-        label={project ? '保存' : '创建项目'}
+        label={project ? '保存' : repository ? (writable ? '确认读写接入' : '确认只读接入') : '创建项目'}
         busy={busy}
         disabled={!name.trim() || team.some((m) => !m.name.trim())}
       />
@@ -693,6 +725,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
           )}
         </div>
       )}
+      {m && !m.direct && <HarnessLink memberId={m.id}/>}
       <Footer
         label={m ? '保存' : worker ? '创建 Worker' : '创建助手'}
         busy={busy}

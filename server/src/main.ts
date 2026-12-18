@@ -6,6 +6,7 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { codeOf, Fault } from './common.ts';
 import { localCodex } from './codex/host.ts';
+import { nativeLimits } from './harness.ts';
 import { Runtime, workspaceKey } from './runtime.ts';
 import { Store } from './store.ts';
 import { listen } from './http.ts';
@@ -54,6 +55,7 @@ async function main() {
     throw new Fault('invalid_approval_policy');
   const options = {
     launch: localCodex(cwd, process.env.BOTMELD_NATIVE_SUBAGENTS === '1'),
+    harness: nativeLimits(process.env),
     autoRegister: true,
     approvalTtlMs: 24 * 60 * 60 * 1000,
     pressure: memoryPressure,
@@ -65,12 +67,21 @@ async function main() {
     },
   };
   const file = stateFile(cwd);
-  const store = new Store(file, workspaceKey(options));
+  const store = new Store(
+    file,
+    workspaceKey(options),
+    Date.now,
+    workspaceKey({ ...options, harness: undefined }),
+  );
   let stopPairing: (() => void) | undefined;
   try {
     const runtime = new Runtime(store, options);
     if (process.env.BOTMELD_SSH_PAIRING_URL) {
-      stopPairing = await listenForPairing(runtime.devices, dirname(file), process.env.BOTMELD_SSH_PAIRING_URL);
+      stopPairing = await listenForPairing(
+        runtime.devices,
+        dirname(file),
+        process.env.BOTMELD_SSH_PAIRING_URL,
+      );
     }
     const server = await listen(runtime, {
       token,

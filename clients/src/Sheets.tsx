@@ -25,7 +25,9 @@ import {
   Time,
 } from './shared.tsx';
 import { Handoff, HistoryList, QuickMenu, RenameQuick } from './QuickChats.tsx';
+import { HarnessPanel } from './Harness.tsx';
 import { ProfileEditor, ProjectEditor, StartChat } from './Profiles.tsx';
+import { Repositories } from './Repositories.tsx';
 import { PetStudio } from './PetStudio.tsx';
 import { IssueRow, Question } from './Questions.tsx';
 import { Delegate, ReportView, TaskView } from './Work.tsx';
@@ -41,8 +43,11 @@ const titles: Record<Sheet['kind'], string> = {
   inbox: '收件箱',
   search: '搜索',
   engine: '引擎与模型',
+  harness: '工作能力与 Skills',
   create: '新建独立对话',
   newProject: '新建项目',
+  repositories: '接入已有项目',
+  connectProject: '确认接入项目',
   remind: '定时提醒',
   history: '独立对话与归档',
   quick: '管理独立对话',
@@ -67,6 +72,8 @@ const titles: Record<Sheet['kind'], string> = {
   attachment: '附件详情',
 };
 function title(page: Sheet) {
+  if (page.kind === 'repositories' && page.project) return '项目集成与 Git';
+  if (page.kind === 'repositories' && page.folderKey) return '核对服务器目录';
   if (page.kind === 'confirm') return page.title;
   if (page.kind === 'issue') return page.issue.request.kind === 'approval' ? '审批请求' : '回复问题';
   if (page.kind === 'newBot') return page.project ? '新建项目 Bot' : '新建全局助手';
@@ -426,6 +433,8 @@ function View({ page }: { page: Sheet }) {
       return <Reminders />;
     case 'engine':
       return <Models />;
+    case 'harness':
+      return <HarnessPanel memberId={page.memberId} projectId={page.projectId}/>;
     case 'subscribe':
       return <Subscription />;
     case 'create':
@@ -442,6 +451,10 @@ function View({ page }: { page: Sheet }) {
       return <ProjectEditor project={page.project} />;
     case 'newProject':
       return <ProjectEditor />;
+    case 'repositories':
+      return <Repositories project={page.project} folderKey={page.folderKey} />;
+    case 'connectProject':
+      return <ProjectEditor repository={page.repository} />;
     case 'issue':
       return <Question issue={page.issue} />;
     case 'task':

@@ -1,0 +1,31 @@
+.repo-info {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  min-width: 0;
+}
+.repo-info > .row > svg,
+.repo-info > .wrap > svg {
+  color: var(--accent);
+}
+.repo-info code,
+.repo-files code {
+  font: 12px/1.7 var(--code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--dim);
+}
+.repo-files code {
+  border-radius: 6px;
+  padding: 2px 7px;
+  background: var(--soft);
+}
+.repo-files {
+  margin-bottom: 8px;
+}
+.repo-info small {
+  line-height: 1.7;
+}

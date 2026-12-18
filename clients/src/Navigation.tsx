@@ -38,17 +38,24 @@ function Section({
   title,
   label,
   add,
+  connect,
   children,
 }: {
   title: string;
   label: string;
   add: () => void;
+  connect?: () => void;
   children: ReactNode;
 }) {
   return (
     <section className="nav-group">
       <div className="label">
-        <span>{title}</span>
+        <span className="fill">{title}</span>
+        {connect && (
+          <button type="button" className="link" aria-label="接入已有项目" onClick={connect}>
+            接入
+          </button>
+        )}
         <Icon label={label} icon={Plus} size={15} onClick={add} />
       </div>
       {children}
@@ -234,7 +241,12 @@ export function Navigation({ close }: { close: () => void }) {
             </button>
           )}
         </Section>
-        <Section title="项目" label="新建项目" add={() => open({ kind: 'newProject' })}>
+        <Section
+          title="项目"
+          label="新建项目"
+          add={() => open({ kind: 'newProject' })}
+          connect={data.account?.manage ? () => open({ kind: 'repositories' }) : undefined}
+        >
           {home.projects.length ? (
             home.projects.map((p) => <Team key={p.id} p={p} />)
           ) : (

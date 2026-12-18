@@ -92,7 +92,7 @@ export class WorkService {
   ) {
     this.ledger = new Ledger(store, state);
     this.links = new TaskLinks(this.ledger);
-    this.files = new WorkFiles(root);
+    this.files = new WorkFiles(root, this);
     this.messages = messages;
     this.schedule = schedule;
     this.clock = clock;

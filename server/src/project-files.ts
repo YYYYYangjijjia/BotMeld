@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { open, opendir, lstat, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Fault } from './common.ts';
+import { displayable, identity, trusted } from './repositories/paths.ts';
 
 const maxBytes = 256 * 1024;
 const directory = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
@@ -17,9 +18,20 @@ type Result = { items: Child[]; limited: boolean } | { text: string };
 // Linux Server only. Resolve each child relative to an open directory,
 // including the generated project path, so renaming an ancestor cannot
 // redirect a preview outside the workspace. No caller-selected base path.
-export async function projectFiles(root: string, projectId: string, path: string): Promise<Result> {
+export async function projectFiles(
+  root: string,
+  projectId: string,
+  path: string,
+  externalId?: string,
+): Promise<Result> {
   const parts = path ? path.split('/') : [];
-  if (path.length > 1300 || parts.length > 18 || parts[0] === 'reports' || parts.some((n) => !allowed(n)))
+  const visible = (name: string) => allowed(name) && (!externalId || displayable(name));
+  if (
+    path.length > 1300 ||
+    parts.length > 18 ||
+    (!externalId && parts[0] === 'reports') ||
+    parts.some((n) => !visible(n))
+  )
     throw new Fault('invalid_project_path', 400);
   const handles: FileHandle[] = [];
   const entry = (dir: FileHandle, name = '') => join('/proc/self/fd', String(dir.fd), name);
@@ -27,7 +39,11 @@ export async function projectFiles(root: string, projectId: string, path: string
   try {
     let dir = await open(root, directory);
     handles.push(dir);
-    const walk = ['projects', projectId, 'workspace', ...parts];
+    if (externalId) {
+      const stat = await dir.stat();
+      if (!trusted(stat) || identity(stat) !== externalId) throw new Fault('repository_changed', 409);
+    }
+    const walk = externalId ? parts : ['projects', projectId, 'workspace', ...parts];
     for (const [i, name] of walk.entries()) {
       const last = i === walk.length - 1 && parts.length;
       const child = await open(
@@ -36,7 +52,8 @@ export async function projectFiles(root: string, projectId: string, path: string
       );
       handles.push(child);
       const info = await child.stat();
-      if (info.uid !== owner || info.mode & 0o022) throw new Fault('project_file_unavailable', 404);
+      if (externalId ? !trusted(info) : info.uid !== owner || info.mode & 0o022)
+        throw new Fault('project_file_unavailable', 404);
       if (info.isDirectory()) {
         dir = child;
         continue;
@@ -61,12 +78,15 @@ export async function projectFiles(root: string, projectId: string, path: string
         limited = true;
         break;
       }
-      if (!allowed(row.name) || (!path && row.name === 'reports') || (!row.isDirectory() && !row.isFile()))
+      if (
+        !visible(row.name) ||
+        (!externalId && !path && row.name === 'reports') ||
+        (!row.isDirectory() && !row.isFile())
+      )
         continue;
       const info = await lstat(entry(dir, row.name));
       if (
-        info.uid !== owner ||
-        info.mode & 0o022 ||
+        (externalId ? !trusted(info) : info.uid !== owner || info.mode & 0o022) ||
         (!info.isDirectory() && (!info.isFile() || info.nlink !== 1))
       )
         continue;
@@ -82,7 +102,7 @@ export async function projectFiles(root: string, projectId: string, path: string
   } catch (e) {
     if (e instanceof Fault) throw e;
     const code = (e as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' && !path && !parts.length && handles.length <= 3)
+    if (!externalId && code === 'ENOENT' && !path && !parts.length && handles.length <= 3)
       return { items: [], limited: false };
     throw new Fault('project_file_unavailable', 404);
   } finally {

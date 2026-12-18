@@ -84,7 +84,7 @@ export class Store {
   private readonly clock: () => number;
   private readonly listeners = new Set<() => void>();
 
-  constructor(path: string, scope: string, clock: () => number = Date.now) {
+  constructor(path: string, scope: string, clock: () => number = Date.now, legacyScope?: string) {
     this.clock = clock;
     const db = (this.db = new DatabaseSync(path, {
       allowExtension: false,
@@ -109,6 +109,9 @@ export class Store {
         COMMIT;
       `);
       db.prepare("INSERT OR IGNORE INTO meta VALUES('scope',?)").run(scope);
+      // Migrate only the exact old binding. Never adopt a different account home or workspace.
+      if (legacyScope && legacyScope !== scope)
+        db.prepare("UPDATE meta SET value=? WHERE key='scope' AND value=?").run(scope, legacyScope);
       if (db.prepare("SELECT value FROM meta WHERE key='scope'").get()?.value !== scope)
         throw new Fault('different_workspace', 409);
     } catch (e) {
