@@ -132,6 +132,17 @@ for (const style of ['no-steer', 'refuse', 'unsupported', 'ended']) {
     await wait('b');
     assert.equal(message('b')?.route, 'start');
     assert.equal(outputs().filter((m) => m.text === style).length, 1);
+    if (style === 'ended') {
+      assert.deepEqual(
+        outputs().map((m) => [m.turnId, m.text]),
+        [
+          ['a', 'previous turn completed'],
+          ['b', 'ended'],
+        ],
+      );
+      assert.equal(message('b')?.delivery, 'delivered');
+      assert.equal(state()?.review, undefined);
+    }
     assert.equal(
       rows().filter((r) => r.event.type === 'input.accepted' && r.event.messageId === 'b').length,
       1,

@@ -8,6 +8,7 @@ const result = (id, value = {}) => send({ id, result: value });
 const reject = (id, code = -32601) => send({ id, error: { code, message: 'PRIVATE raw error' } });
 let threadId = 'local-' + randomBytes(5).toString('hex'),
   turnId = '',
+  finishedTurn = '',
   serial = 0,
   child,
   background = false;
@@ -16,7 +17,10 @@ const item = (status, extra = {}) =>
   note('item/' + status, {
     item: { type: 'agentMessage', id: 'm', phase: 'final_answer', text: '', ...extra },
   });
-const complete = (status = 'completed') => note('turn/completed', { turn: { id: turnId, status } });
+const complete = (status = 'completed') => {
+  finishedTurn = turnId;
+  note('turn/completed', { turn: { id: turnId, status } });
+};
 const observed = (p) => {
   if (p.clientUserMessageId)
     item('completed', {
@@ -669,7 +673,11 @@ for await (const line of input) {
       complete('interrupted');
       break;
     case 'turn/steer':
-      if (p.expectedTurnId !== turnId) {
+      // The final answer can be in the pipe before the controller sees it.
+      // A closed turn must not accept another input or reuse its final item.
+      if (p.expectedTurnId === turnId && finishedTurn !== turnId && p.input[0].text === 'ended')
+        answer('previous turn completed');
+      if (p.expectedTurnId !== turnId || finishedTurn === turnId) {
         reject(id, -32602);
         break;
       }
@@ -697,11 +705,6 @@ for await (const line of input) {
       }
       if (p.input[0].text === 'ambiguous') {
         reject(id, -32603);
-        break;
-      }
-      if (p.input[0].text === 'ended') {
-        complete();
-        reject(id, -32602);
         break;
       }
       if (p.input[0].text === 'timeout') break;

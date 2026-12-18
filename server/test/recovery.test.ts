@@ -79,6 +79,11 @@ test('lost Worker RPC expires without putting Alice on hold or replaying the dec
   await until(() =>
     app.messages.page('alice').messages.some((m) => m.direction === 'out' && m.text === 'still here'),
   );
+  await until(() => !state('alice')?.active && !state('alice')?.queue.length);
+  assert.equal(
+    app.messages.page('alice').messages.filter((m) => m.direction === 'out' && m.text === 'still here').length,
+    1,
+  );
   assert.equal(app.store.after(cursor).filter((x) => x.event.type === 'input.answered').length, 0);
 });
 
