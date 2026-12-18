@@ -22,39 +22,9 @@ import { Appearance } from './PetStudio.tsx';
 import { ModelPicker } from './Preferences.tsx';
 import { HarnessLink } from './Harness.tsx';
 import { RepositoryAccess, type Preview } from './Repositories.tsx';
-import type { Choice, Spec } from './presets.ts';
-const person = (name: string, title: string, n: number, instructions = ''): Spec => ({
-  name,
-  title,
-  instructions,
-  pet: shape(pets[n % pets.length]),
-});
-const initialLeader = () =>
-  person('Alice', '项目协调', 2, '负责与用户交流，按需委派执行任务，跟进进度并核对成果。');
-const options = [
-  { title: '轻量启动', icon: 'folder', team: [] },
-  {
-    title: '科研探索',
-    icon: 'research',
-    team: [person('林溪', '文献调研', 3), person('白川', '实验分析', 1)],
-  },
-  { title: '设计与开发', icon: 'design', team: [person('Mia', '设计', 4), person('Kai', '开发', 1)] },
-  { title: '软件开发', icon: 'code', team: [person('Kai', '工程实现', 3), person('小北', '测试与复核', 0)] },
-  { title: '内容创作', icon: 'writing', team: [person('小简', '写作', 1), person('青禾', '编辑', 3)] },
-  { title: '数据分析', icon: 'layers', team: [person('小数', '数据分析', 5), person('沈青', '独立复核', 0)] },
-  { title: '统筹与执行', icon: 'briefcase', team: [person('Kai', '执行负责人', 0)] },
-  {
-    title: '执行与复核',
-    icon: 'study',
-    team: [person('Kai', '执行负责人', 5), person('沈青', '独立复核', 3)],
-  },
-  {
-    title: '三方幕僚团',
-    icon: 'books',
-    team: [person('方舟', '方法审阅', 0), person('小岚', '可行性审阅', 3), person('知微', '风险审阅', 5)],
-  },
-  { title: '自由组合', icon: 'folder', team: [] },
-];
+import { presetLocation, type Choice, type Spec, type Role } from './presets.ts';
+import { person, starters } from './starterPresets.ts';
+
 function Preset({
   label,
   items,
@@ -66,23 +36,23 @@ function Preset({
   label: string;
   items: { name: string }[];
   valid: boolean;
-  save: (name: string) => void;
-  remove: (name: string) => void;
+  save: (name: string) => Promise<boolean | undefined>;
+  remove: (name: string) => Promise<boolean | undefined>;
   apply?: (i: number) => void;
 }) {
-  const { data, open, say } = useUI();
+  const { data, open, say, home } = useUI();
+  const { busy, run } = useAction();
   const [input, edit] = useState('');
   const name = input.trim();
   const exists = items.some((item) => item.name === name);
-  const stored = data.account?.persistent ? '本机' : '本次连接';
-  const commit = () => {
-    save(name);
-    say('已保存到' + stored);
+  const stored = presetLocation(home.serverPresets, data.account?.persistent);
+  const commit = async () => {
+    if (await save(name)) say('已保存到' + stored);
   };
   const change = (drop: boolean) => {
-    if (!name || (!drop && !valid)) return;
+    if (busy || !name || (!drop && !valid)) return;
     if (!exists) {
-      commit();
+      void run(commit);
       return;
     }
     const action = drop ? '删除' : '更新';
@@ -90,14 +60,13 @@ function Preset({
       kind: 'confirm',
       title: action + label,
       action,
-      allowOffline: true,
+      allowOffline: !home.serverPresets,
       danger: drop,
       description: '「' + name + '」只影响' + stored + '的预设，已经创建的成员不会改变。',
       onConfirm: async () => {
         if (drop) {
-          remove(name);
-          edit('');
-        } else commit();
+          if (await remove(name)) edit('');
+        } else await commit();
       },
     });
   };
@@ -138,12 +107,17 @@ function Preset({
             }
           }}
         />
-        <button type="button" className="link" disabled={!name || !valid} onClick={() => change(false)}>
+        <button
+          type="button"
+          className="link"
+          disabled={busy || !name || !valid}
+          onClick={() => change(false)}
+        >
           {exists ? '更新' : '保存'}
           {label}
         </button>
         {exists && (
-          <button type="button" className="link danger" onClick={() => change(true)}>
+          <button type="button" className="link danger" disabled={busy} onClick={() => change(true)}>
             删除
           </button>
         )}
@@ -165,8 +139,39 @@ function Identity({
     client,
   } = useUI();
   const others = (name: string) => presets.roles.filter((item) => item.name !== name);
+  const [previous, remember] = useState<Pick<Role, 'title' | 'instructions'>>();
+  function applyRole({ title, instructions }: Pick<Role, 'title' | 'instructions'>) {
+    remember(previous ?? { title: spec.title, instructions: spec.instructions });
+    update({ ...spec, title, instructions });
+  }
   return (
     <>
+      <div className="wrap role-starters" role="group" aria-label="常用角色">
+        <small>常用角色</small>
+        {starters().roles.map((role) => (
+          <button
+            type="button"
+            className="chip"
+            key={role.title}
+            title={role.instructions}
+            aria-pressed={spec.title === role.title && spec.instructions === role.instructions}
+            onClick={() => applyRole(role)}
+          >
+            {role.title}
+          </button>
+        ))}
+        {previous && (
+          <Icon
+            icon={RotateCcw}
+            label="还原职责与指令"
+            size={14}
+            onClick={() => {
+              update({ ...spec, ...previous });
+              remember(undefined);
+            }}
+          />
+        )}
+      </div>
       <div className="fields">
         <Field label="名字">
           <input
@@ -199,10 +204,7 @@ function Identity({
         label="角色预设"
         items={presets.roles}
         valid={!!(spec.title.trim() || spec.instructions.trim())}
-        apply={(i) => {
-          const { title, instructions } = presets.roles[i];
-          update({ ...spec, title, instructions });
-        }}
+        apply={(i) => applyRole(presets.roles[i])}
         save={(name) =>
           client.setPresets({
             ...presets,
@@ -268,12 +270,33 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
   const [name, rename] = useState(project?.name ?? repository?.folder.slice(0, 120) ?? ''),
     [icon, symbol] = useState(project?.icon ?? 'folder'),
     [color, tint] = useState(project?.color ?? '#64748B');
-  const [template, select] = useState(0);
-  const [team, change] = useState([initialLeader()]);
+  const [template, select] = useState('0');
+  const { leader, options } = starters();
+  const [team, change] = useState([leader]);
   const [index, pick] = useState(0);
   const set = (s: Spec) => change((all) => all.map((m, n) => (n === index ? s : m)));
   const coordinator = team[0];
   const member = team[index];
+  const custom = String(options.length - 1);
+  // A sync can reorder the library while this form is open. Select a saved
+  // template by name, leaving the editable draft intact if the source goes away.
+  const personal = template.startsWith('saved:');
+  const selected = personal && !templates.some((t) => 'saved:' + t.name === template) ? custom : template;
+  function loadTemplate(key: string) {
+    select(key);
+    pick(0);
+    const saved = templates.find((t) => 'saved:' + t.name === key);
+    if (saved) {
+      symbol(saved.icon);
+      tint(saved.color);
+      change(saved.team);
+    } else {
+      const option = options[Number(key)];
+      symbol(option.icon);
+      if (personal) tint('#64748B');
+      change([personal ? leader : coordinator, ...option.team]);
+    }
+  }
   return (
     <form
       className="form"
@@ -374,23 +397,7 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
       ) : (
         <>
           <Field label="团队模板">
-            <select
-              value={template}
-              onChange={(e) => {
-                const n = Number(e.target.value);
-                select(n);
-                pick(0);
-                const saved = templates[n - options.length];
-                if (saved) {
-                  symbol(saved.icon);
-                  tint(saved.color);
-                  change(saved.team);
-                } else {
-                  symbol(options[n].icon);
-                  change([coordinator, ...options[n].team]);
-                }
-              }}
-            >
+            <select value={selected} onChange={(e) => loadTemplate(e.target.value)}>
               {options.map((o, i) => (
                 <option key={i} value={i}>
                   {o.title}
@@ -398,8 +405,8 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
               ))}
               {!!templates.length && (
                 <optgroup label="我的模板">
-                  {templates.map((o, i) => (
-                    <option key={o.name} value={options.length + i}>
+                  {templates.map((o) => (
+                    <option key={o.name} value={'saved:' + o.name}>
                       {o.name}
                     </option>
                   ))}
@@ -466,22 +473,17 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
             label="团队模板"
             items={templates}
             valid={team.every((m) => !!m.name.trim())}
-            apply={(i) => {
-              const saved = templates[i];
-              select(options.length + i);
-              pick(0);
-              symbol(saved.icon);
-              tint(saved.color);
-              change(saved.team);
-            }}
-            save={(name) => {
+            apply={(i) => loadTemplate('saved:' + templates[i].name)}
+            save={async (name) => {
               const next = [...others(name), { name, icon, color, team }];
-              client.setPresets({ ...data.presets, templates: next });
-              select(options.length + next.length - 1);
+              const ok = await client.setPresets({ ...data.presets, templates: next });
+              if (ok) select('saved:' + name);
+              return ok;
             }}
-            remove={(name) => {
-              client.setPresets({ ...data.presets, templates: others(name) });
-              select(options.length - 1);
+            remove={async (name) => {
+              const ok = await client.setPresets({ ...data.presets, templates: others(name) });
+              if (ok && template === 'saved:' + name) select(custom);
+              return ok;
             }}
           />
         </>
