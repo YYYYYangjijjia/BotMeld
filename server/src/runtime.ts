@@ -87,6 +87,7 @@ const refused = (reason: string) =>
 type Slot = {
   state: State;
   host?: CodexSession;
+  shared?: boolean;
   launchKey?: string;
   opening: boolean;
   generation: number;
@@ -280,6 +281,8 @@ export class Runtime {
         role,
         active,
         review,
+        recovery: state.recovery,
+        shared: s.shared,
         paused,
         archived,
         followups: state.followups ?? [],

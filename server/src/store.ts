@@ -3,8 +3,16 @@ import { Fault } from './common.ts';
 import type { Ref, Role } from './commands.ts';
 import type { EngineEvent } from './codex/events.ts';
 import type { StopResult } from './codex/session.ts';
+import type { Diagnostic, Recovery } from './recovery.ts';
 
-export type Review = { id: string; reason: string; turnId?: string; stop?: StopResult };
+export type Review = {
+  id: string;
+  reason: string;
+  turnId?: string;
+  stop?: StopResult;
+  diagnostic?: Diagnostic;
+  canRecheck?: boolean;
+};
 export type Active = {
   turnId: string;
   silent?: true;
@@ -37,6 +45,7 @@ export type State = {
   background?: 'busy' | 'unknown';
   queue: Work[];
   review?: Review;
+  recovery?: Recovery;
 };
 export type Receipt = {
   id: string;
