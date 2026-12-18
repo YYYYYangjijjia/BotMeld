@@ -1,6 +1,6 @@
 # BotMeld Server
 
-这是 BotMeld 的单用户本机服务。用户可以连续给常驻 Bot 发消息。Worker 共用引擎适配和消息存储，各有独立执行会话。Server 管理通用派工、项目共享板、原委托对话中的提问与审批、设备配对及重连。先读[协作协议与联调边界](../docs/server-work.md)和[开发计划](../docs/v0.1-plan.md#第一阶段开发与验收)。目前真实引擎为 Codex。
+这是 BotMeld 的单用户本机服务。用户可以连续给常驻 Bot 发消息。Worker 共用引擎适配和消息存储，各有独立执行会话。Server 管理通用派工、项目共享板、原委托对话中的提问与审批、设备配对及重连。先读[协作协议与联调边界](../docs/server-work.md)和[开发计划](../docs/v0.1-plan.md#第一阶段开发与验收)。受管成员使用真实 Codex。另有[原生会话直连](../docs/desktop-native-sessions.md)，支持 Codex、Claude Code 和只读的 Antigravity。
 
 ## 本地验收
 
@@ -21,18 +21,27 @@ npm run verify
 | 命令 | 核对内容 | 成本与清理 |
 |---|---|---|
 | `npm run smoke:codex` | 握手、登录、模型分页和额度窗口 | 连接本机 CLI，可能查询服务商，不启动模型轮次 |
-| `npm run smoke:live` | 动态提问工具、流式正文、释放后恢复、核对两次随机答案 | 真实调用。新建一个原生线程，结束时归档 |
+| `npm run smoke:live` | 动态提问工具、流式正文、释放后恢复、核对两次随机答案 | 真实调用。新建一个原生线程，结束时清理 |
+| `npm run smoke:native` | 专用 Codex 双会话、授权、流式正文与工具、独立中断、迟到中断、重连去重、原生配置核对和双向交还 | 真实调用。通过临时 HTTP 服务验证，仅使用本次新建的线程 |
+| `npm run smoke:socket` | [专用 Codex 宿主](../docs/native-codex-control.md)上的进行中轮次接管、交还、按轮中断和工具退出 | 真实调用。脚本独立创建和回收宿主，不使用现有客户端进程 |
 | `npm run smoke:controls` | 原生提问、拒绝或取消审批、运行中插话 | 真实调用。临时线程，测试命令限于 `node --version` 和 `sleep 4`。模型可能选择其他提问形式，脚本会报告未覆盖的行为 |
-| `npm run smoke:dual` | 本机 HTTP 和 WebSocket、双会话并发、排队、断线重连、定向中断、数据库重开、记忆核对 | 真实调用。仅对测试自己的 `sleep 43` 核对实际退出。新建两个原生线程，结束时归档 |
-| `npm run smoke:conversation` | Alice 委派 Bob，等待期间连续接收并回答三条私聊。释放 Alice 的进程并断开客户端，提交报告后自动回原对话 | 真实调用。两个新建线程、固定委派工具、合成样本和临时报告。核对随机题答案、报告码、引用及重复回报。结束时归档线程并移除临时文件 |
+| `npm run smoke:dual` | 本机 HTTP 和 WebSocket、双会话并发、排队、断线重连、定向中断、数据库重开、记忆核对 | 真实调用。仅对测试自己的 `sleep 43` 核对实际退出。新建两个原生线程，结束时清理 |
+| `npm run smoke:conversation` | Alice 委派 Bob，等待期间连续接收并回答三条私聊。释放 Alice 的进程并断开客户端，提交报告后自动回原对话 | 真实调用。两个新建线程、固定委派工具、合成样本和临时报告。核对随机题答案、报告码、引用及重复回报。结束时清理线程并移除临时文件 |
 | `npm run smoke:conversation -- --intervene` | 在上一场景中直接要求 Bob 把一个新评审码写进报告，返回 Alice 后继续私聊 | 额外检查 Worker 插话的原生凭据、任务关联及最终报告中是否采纳该要求 |
-| `npm run smoke:independent` | 真实 Codex 生成随机八位代号，再由另一位助手从已归档问题的直接答复中读回代号，再恢复原生会话并交接到另一位助手。会消耗额度 | 仅使用本次创建的临时工作区，结束后归档测试线程 |
+| `npm run smoke:independent` | 真实 Codex 生成随机八位代号，再由另一位助手从已归档问题的直接答复中读回代号，再恢复原生会话并交接到另一位助手。会消耗额度 | 仅使用本次创建的临时工作区，结束后清理测试线程 |
 | `npm run smoke:work` | 通用工具同时委派两个 Worker，暂停其一，插话另一位，Alice 连续答题。恢复、离线回报、核验、验收和归档 | 真实模型用受控的数据工具等候两份合成样本。校验答案码只出现在报告正文 |
 | `npm run smoke:requests` | Alice 委托 Bob，Bob 派给 Worker。释放 Bob 后先给 Alice 发一道无关算术题，再从 Alice 的输入框回答原问题。检查一次投递及报告回读 | 真实 Codex 动态提问，随机题和样本码，三个受管会话 |
 | `npm run smoke:requests -- --native` | 同一委派链上让 Worker 在计划模式提出原生问题，从 Alice 选择实际返回的选项。核对问题编号、投递次数及报告中的选择 | 真实模型，可能返回阻塞调用或异步消息。单独验证原生问答可运行 `npm run smoke:controls -- question` |
 | `npm run smoke:requests -- --decline` | 从 Alice 拒绝或取消 Worker 的原生命令申请，检查重复提交和命令事件 | 真实模型，测试限定为 `node --version`，使用 `untrusted`，脚本从不批准 |
 
-真实测试在新建的临时目录中运行。归档会保留 Codex 自己的记录。脚本不打印账户标识、原生线程号、模型原文或访问令牌。`smoke:dual` 在核对命令已停后以测试用户身份解除待核对状态。运行结果见[引擎验证记录](../docs/engine-process-study.md#botmeld-server-第一阶段验证)和[多级委派联调记录](../docs/server-work.md#联调记录)。
+真实测试在新建的临时目录中运行。无需恢复会话的测试优先使用临时线程。其余 Codex 测试用例结束时，[清理脚本](scripts/probe.ts)仅接收该次创建的线程号，逐条核对目录、时间、当前写入者和本地索引。使用官方 `thread/delete` 并检查结果，仅在接口明确不支持时尝试归档。不能证明归属、有子会话、被置顶或索引不兼容时保留记录并报告。脚本不会按标题批量删除，也不修改索引文件。强制终止测试可能留下记录。脚本不打印账户标识、原生线程号、模型原文或访问令牌。`smoke:dual` 在核对命令已停后以测试用户身份解除待核对状态。运行结果见[引擎验证记录](../docs/engine-process-study.md#botmeld-server-第一阶段验证)和[多级委派联调记录](../docs/server-work.md#联调记录)。
+
+## 升级已有服务
+
+1. 在更新源码前检查工作台的运行与待办状态，等到没有正在执行、待确认或待投递的工作。记录当前版本、启动参数、服务用户、工作目录和状态目录。停止 BotMeld 进程并核实退出。
+2. 备份私有状态目录、工作区、服务配置及原版本代码。保持原有权限，数据和凭据放在仓库外。自定义的外部项目另行备份。
+3. 用新源码和锁文件安装 Server 依赖，保持服务账户、登录、工作目录、启动选项和状态目录一致，启动一份新服务。首次打开会核对旧库身份并更新结构。若提示绑定不匹配，先核对原启动环境与原生注册配置，勿删除数据库或改成空库。
+4. 验证实例身份、已配对设备、既有成员、对话、文件和实时连接，再开放可选的项目根目录和集成。需要回退时先停新服务，保存升级后的状态，用备份恢复旧代码、依赖、配置及对应数据。回退前单独保存升级后的新工作，旧库没有这部分内容。
 
 ## 连接桌面客户端
 
@@ -84,6 +93,10 @@ npm start
 | `BOTMELD_TOKEN` | `npm start` 必填，32–128 个字母、数字、下划线或连字符。每次启动可以更换，使用随机值。不要写进仓库、链接或日志 |
 | `BOTMELD_STATE_DIR` | 默认 `~/.local/state/botmeld`，应在工作目录之外，目录权限 0700，数据库 `server.sqlite` 权限 0600。每个目录只允许一个 Server 写入 |
 | `BOTMELD_PORT` | `npm start` 默认 0，由系统选择空闲端口。桌面模式默认 47380。可选 1024–65535，保留 8443 |
+| `BOTMELD_PROJECT_ROOTS`、`BOTMELD_PROJECT_WRITE` | [已有项目](../docs/project-integration.md#当前可用的项目接入)的候选父目录，以冒号分隔。未配置时不列出外部项目。开放写入须设 `1` 且用户逐个确认 |
+| `BOTMELD_CODEX_CONTROL_SOCKET` | 默认关闭。指定[专用私有宿主](../docs/native-codex-control.md)才可尝试接管已在原生客户端运行的轮次 |
+| `BOTMELD_MONITORS_FILE` | 可选的[外部监控目标文件](../docs/monitoring.md)，默认只显示本机 |
+| `BOTMELD_DOUBAO_API_KEY` | 可选的[听写凭据](../docs/speech-server.md)，优先于管理设备保存的设置。仅放在受保护的环境 |
 | `BOTMELD_MAX_HOSTS` | 默认 4。上限至少为 2 时给 Bot 留 1 个名额，默认最多 3 个 Worker 同时占用进程。设为 1 时只能串行。机器可用内存不足 256 MiB 时暂停启动新进程 |
 | `BOTMELD_APPROVAL_POLICY` | 默认 `never`，在现有沙箱内自主执行，拒绝提权。可写工作区可用 `untrusted` 或 `on-request` 接受原生请求。只读受管会话强制 `never` |
 | `BOTMELD_WORKSPACE_WRITE`、`BOTMELD_WEB_SEARCH`、`BOTMELD_NATIVE_MEMORY`、`BOTMELD_NATIVE_SUBAGENTS` | 默认允许，设为 `0` 全局禁用相应能力 |
@@ -100,6 +113,12 @@ SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按�
 |---|---|
 | `POST /v1/messages` | Bot 私聊的日常发送、更正与撤回。接收成功立即返回稳定回执 |
 | `GET /v1/messages?sessionId=alice&after=0&limit=50` | 当前可见消息，每页最多 100 条，按原消息首次出现的顺序翻页。返回的 `after` 用于下一页，`cursor` 用于后续事件同步。编辑与撤回更新原位置 |
+| `POST /v1/native` | [外部会话](src/native/contracts.ts)的查询、授权、跟进、发送、接管和[按轮控制](../docs/desktop-native-sessions.md)。管理设备使用，按项目、绑定、控制权和来源版本核对。重连先查回执 |
+| `POST /v1/repositories` | 受限目录列表、单项核对、确认接入、状态和文件入口。不得传入任意路径 |
+| `GET/POST /v1/harness`、`GET /v1/skills` | 管理设备核对工作能力、原生注册项及继承关系 |
+| `GET/POST /v1/presets` | 角色、团队和形象库，按版本写入。修改库不覆盖已创建的成员 |
+| `GET/POST /v1/monitors` | 读取服务器指标，管理目标、告警和建议 |
+| `POST /v1/speech`、`WebSocket /v1/speech` | [语音状态、凭据、热词和流式转写](../docs/speech-server.md)。音频不进入消息日志 |
 | `GET /v1/engine` | 显式查询引擎，短暂启动一个探测进程，不创建原生对话。额度缺失为 `null`，有值时每个窗口返回 `remainingPercent`。`resetsAt` 沿用引擎的 Unix 秒 |
 | `GET /v1/snapshot` | 返回全局事件游标与各对话的成员类型、绑定状态、当前轮次、排队 ID、提问、待核对和等待原因。读取快照不唤醒引擎 |
 | `GET /v1/workspace` | 已配对用户的工作台，含尚未启动的项目、成员、配置、最近消息、待办计数、提醒及上述快照。模型工具仍使用成员作用域 |
@@ -130,8 +149,8 @@ SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按�
 | `POST /v1/quick` | `commandId`、`kind`、`targets: [{sessionId,version}]`。使用当前 quickVersion。一次 1–100 条，批量先整体校验。支持 pin、unpin、hide、show、archive、restore、delete。删除必须显式 `confirmed=true`。rename 只接受一条并传 name |
 | 同上，settings 或 draft | settings 传整数 days，默认 7，0 关闭，上限 3650。draft 传 sessionId 和 present，设备身份来自连接，只同步未发送内容是否存在。离线期间尚未上送的草稿无法阻止另一台设备先行操作 |
 | `POST /v1/handoff` | 人工交接发送 commandId、sessionId、version、botId、goal 和 summary。目标最多 600 字符，摘要最多 2400 字符。回执的 sessionId 和 messageId 指向接手方。超时重试保持原 commandId 及参数 |
-| `GET /v1/memory`、`POST /v1/memory` | botId 和 projectId 二选一。保存用 id 和 text，更新另带 memoryId 和 version，删除用 remove。旧版本写入会被拒绝。只维护人工笔记 |
-| `GET /v1/project-files` | projectId 必填，path 为相对于受管项目工作区的路径。只在 Linux 上按已打开的目录逐级解析。跳过隐藏名、依赖、内部报告、链接及不满足所有权或写权限限制的条目。单层最多扫描 1024 项，展示 200 项，文本预览上限 256 KiB |
+| `GET /v1/memory`、`POST /v1/memory` | botId 和 projectId 二选一。保存用 id 和 text，更新另带 memoryId 和 version，删除用 remove。旧版本写入会被拒绝。支持按[检索范围与整理策略](../docs/memory.md)使用 |
+| `GET /v1/project-files` | projectId 必填，path 为相对于受管项目工作区的路径。只在 Linux 上按已打开的目录逐级解析。跳过隐藏名、依赖、内部报告、链接及不满足所有权或写权限限制的条目。单层最多扫描 1024 项，展示 200 项，文本预览上限 256 KiB。另可携带 revision 和 offset [按段读取](../docs/file-previews.md)，总上限 32 MiB |
 | `GET /v1/work` | 继续使用 botId。任务投影的 related 表示该成员在原始委托、负责人、委派链或回报路径上。客户端按 Bot 和项目分别展示同一任务和同一请求 |
 
 归档只回收进程并保留绑定。删除要求空闲，删除应用内的消息、成员、请求和绑定，相关历史事件替换为占位以保持连续游标。保留已删除 ID 和命令摘要防止离线重建。原生引擎日志、备份和上传缓存各自独立管理，不承诺物理擦除。自动检索及交接的限权规则见[对话协议](../docs/server-conversations.md#正式服务的权限与一致性)。
@@ -186,5 +205,5 @@ SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按�
 
 - 先保留命令 ID，落盘最终状态、事件和回执。进程意外退出时，无法确认的回执标为 `receipt_uncertain`，中断的会话和普通用户队列需要核对或继续。仅含尚未向引擎发送的受管派工时，复查版本和授权后自动恢复。
 - 默认空闲时限为查看中 10 分钟、普通 Bot 2 分钟、Worker 1 分钟。生成中、待审批、排队中和存在未核实后台终端的进程受保护。断线只撤销查看状态。Bot 收到消息却缺少进程时，优先释放无人查看且空闲最久的宿主，必要时释放正在查看的空闲宿主，保留对话和绑定。
-- [handoff.ts](src/handoff.ts) 通过模拟接收方验证方案 C。只接收显式登记的短事实和版本引用，按目标原生线程独立确认。尚未将项目事实自动接入该模块，也没有调用 Claude Code 或 Antigravity。
+- [handoff.ts](src/handoff.ts) 通过模拟接收方验证方案 C。只接收显式登记的短事实和版本引用，按目标原生线程独立确认。受管成员的跨引擎自动交接尚未开放。此模块与个人原生会话直连相互独立。
 - 当前处理受管的本机 Codex 会话。[原生子代理](src/codex/native.ts)由引擎管理，Server 只向父轮次发中断，并按需向引擎核对仍有活动的子线程。不能保证发现已脱离进程树的后代、远程任务或外部副作用。无法确认时只标记相应执行待核对。`resourceId` 可排斥同一作用域内显式声明的冲突任务，无法自动识别任意文件或外部资源冲突。真实远端执行、平台权限与客户端展示仍需联调。

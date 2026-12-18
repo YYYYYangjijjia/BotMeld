@@ -18,7 +18,7 @@
 
 ## 生成安装包
 
-**0.2.5 配套服务**　独立对话整理与交接、工作面板来源、笔记和项目文件需要本次源码里的 [Server](../server/README.md#连接桌面客户端)。客户端安装程序只更新桌面应用。已运行旧版服务时，先等活动任务结束，保留原数据目录和启动参数，用更新后的源码重新启动服务。首次连接见[Windows 使用说明](../clients/README.md#第一次在-windows-上使用)。
+**0.3.0 配套服务**　原生直连、项目接入、个人预设同步、主机监控和实时听写需要本次源码里的 [Server](../server/README.md#连接桌面客户端)。客户端安装程序只更新桌面应用。已运行旧版服务时，先等活动任务结束，按[备份与升级说明](../server/README.md#升级已有服务)重启服务。首次连接见[Windows 使用说明](../clients/README.md#第一次在-windows-上使用)。
 
 在 Node.js 24.15 或更新的 24.x 下，从仓库根目录执行以下命令。首选 Windows x64 构建机。Linux 交叉构建需带 32 位支持的 Wine 和图形会话，可在隔离环境用 `xvfb-run -a` 启动打包命令。
 
@@ -49,7 +49,7 @@ npm run dist:win --prefix clients
 npm run verify --prefix server
 npm run verify --prefix clients
 xvfb-run -a --server-args="-screen 0 1640x1100x24" npm run test:desktop --prefix clients
-zip_path="$(pwd)/clients/out/BotMeld-0.2.5-windows-x64.zip"
+zip_path="$(pwd)/clients/out/BotMeld-0.3.0-windows-x64.zip"
 check_dir="$(mktemp -d)"
 unzip -p "$zip_path" BotMeld/resources/app.asar > "$check_dir/app.asar" &&
   BM_TEST_ASAR="$check_dir/app.asar" xvfb-run -a --server-args="-screen 0 1640x1100x24" npm run test:desktop --prefix clients
@@ -70,7 +70,7 @@ unzip -p "$zip_path" BotMeld/resources/app.asar > "$check_dir/app.asar" &&
 - **分支推送和拉取请求**仅运行源码敏感信息扫描、类型检查、自动化测试和桌面联调，不打包或发布。扫描在安装依赖前用固定版本和校验值的 Gitleaks 检查当前文件。
 - **手动运行**仅上传未绑定发布源的测试包到 Actions，保留 14 天。即便手动选择了标签也不会创建 Release，流程不读取签名材料。上传范围只包括本版本安装包、差分文件、ZIP、对应的三个摘要和一个更新清单。公开仓库的 Actions 产物也应视作公开资料。
 - **推送匹配版本的标签**才进入发布准备。稳定版用 `vX.Y.Z`，测试版用 `vX.Y.Z-beta.N`。版本必须与 `clients/package.json` 完全一致，记得同步锁文件。当前方案使用公开仓库的 Releases。私有仓库只支持手动测试构建，不在客户端内置 GitHub 令牌。
-- Linux 先运行 Server、客户端和桌面端到端测试。Windows 生成安装包，在干净的托管 runner 上验证从 0.2.3 原位升级、带空格和中文的自选目录、非空目录保护、静默更新和卸载，检查版本、快捷方式、可选 Windows 签名和卸载结果。随后重新计算产物摘要，签署清单并用内置公钥验签。只有最后的草稿任务获授仓库写权限。它不检出项目代码，核对下载产物后通过 [GitHub CLI](https://cli.github.com/manual/gh_release_create) 创建草稿。Beta 草稿标记为预发布。
+- Linux 先运行 Server、客户端和桌面端到端测试。Windows 生成安装包，在干净的托管 runner 上验证从 0.2.3 原位升级、官方仓库从 0.2.5 在自选目录原位升级、带空格和中文的自选目录、非空目录保护、静默更新和卸载，检查版本、快捷方式、可选 Windows 签名和卸载结果。随后重新计算产物摘要，签署清单并用内置公钥验签。只有最后的草稿任务获授仓库写权限。它不检出项目代码，核对下载产物后通过 [GitHub CLI](https://cli.github.com/manual/gh_release_create) 创建草稿。Beta 草稿标记为预发布。
 - 在 GitHub 审阅变更、产物和签名，确认 Windows 真机升级正常后手动发布。不要改名、替换已签名的安装包或复用旧版本号。草稿对普通客户端不可见。
 
 ### 签名材料
