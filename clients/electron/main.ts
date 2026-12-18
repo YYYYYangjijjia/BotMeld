@@ -22,6 +22,8 @@ import { sshProfile } from './ssh.ts';
 import { desktopUpdates } from './desktop-updates.ts';
 import type { Frame, UpdateCommand } from '../src/platform.ts';
 import type { VoiceInput } from '../src/speech.ts';
+import { Browser } from './browser.ts';
+import type { PageCommand } from '../src/browser.ts';
 
 const home = 'botmeld://workspace/';
 const overlay = process.platform === 'win32' || process.platform === 'linux';
@@ -103,7 +105,12 @@ async function launch() {
   });
   bind('update', (command: UpdateCommand) => update(win!, command));
   bind('pair', link.pair.bind(link));
-  bind('forget', () => link.forget());
+  let browser: Browser;
+  bind('browser', (command: PageCommand) => browser.command(command));
+  bind('forget', () => {
+    browser.close();
+    return link.forget();
+  });
   bind('call', link.call.bind(link));
   bind('voice',(frame:VoiceInput)=>{
     if(frame?.action==='open' && !win?.isFocused()) throw Error('speech_cancelled');
@@ -219,6 +226,10 @@ async function launch() {
         spellcheck: false,
       },
     }));
+    browser = new Browser(w, (page) => {
+      if (!w.isDestroyed() && !w.webContents.isDestroyed() && w.webContents.getURL() === home)
+        w.webContents.send('bm:browser-state', page);
+    });
     w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     w.webContents.on('will-navigate', (e) => e.preventDefault());
     w.webContents.on('will-attach-webview', (e) => e.preventDefault());

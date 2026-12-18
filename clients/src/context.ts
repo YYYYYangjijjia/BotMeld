@@ -17,7 +17,7 @@ import type {
 } from './api.ts';
 import { explain } from './errors.ts';
 
-export type Panel = 'overview' | 'work' | 'members' | 'board' | 'files' | 'memory';
+export type Panel = 'overview' | 'work' | 'members' | 'board' | 'files' | 'memory' | 'web';
 export type PanelRoute = {
   kind: 'project' | 'bot' | 'session';
   id: string;
