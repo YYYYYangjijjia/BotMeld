@@ -1,0 +1,76 @@
+.file-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.file-preview > .link {
+  justify-self: end;
+}
+.preview-table,
+.pdf-page,
+.html-excerpt {
+  overflow: auto;
+  max-height: min(60dvh, 940px);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.preview-table table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+.preview-table :is(td, th) {
+  max-width: 280px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  min-width: 6em;
+  padding: 7px 11px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+}
+.preview-table th {
+  position: sticky;
+  top: 0;
+  background: var(--side);
+  font-weight: 600;
+}
+.preview-table tr:last-child td {
+  border-bottom: 0;
+}
+.preview-table tr:nth-child(even) td {
+  background: var(--soft);
+}
+.preview-table tr:hover td {
+  background: var(--tint);
+}
+.html-excerpt {
+  padding: 14px;
+}
+.file-add {
+  color: var(--ok);
+}
+.file-remove {
+  color: var(--red);
+}
+.pdf-page {
+  background: var(--soft);
+}
+.pdf-page canvas:not([hidden]) {
+  height: auto;
+  display: block;
+}
+.project-file {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.project-file .file-view,
+.project-file .pdf-page,
+.project-file .preview-table {
+  max-height: calc(var(--content-height) - 264px);
+}
+.project-file progress {
+  width: 100%;
+}

@@ -10,7 +10,7 @@ import {
   realpathSync,
   writeFileSync,
 } from 'node:fs';
-import { projectFiles } from '../project-files.ts';
+import { projectFiles, type ReadChunk } from '../project-files.ts';
 import { Repositories } from '../repositories/index.ts';
 import type { WorkService } from './service.ts';
 import { join } from 'node:path';
@@ -34,10 +34,10 @@ export class WorkFiles {
     return this.linked;
   }
 
-  browse(projectId: string, path: string) {
+  browse(projectId: string, path: string, chunk?: ReadChunk) {
     safeId(projectId);
     const link = this.linked?.resolve({ kind: 'project', id: projectId });
-    return projectFiles(link?.path ?? this.root, projectId, path, link?.identity);
+    return projectFiles(link?.path ?? this.root, projectId, path, link?.identity, chunk);
   }
   external(scope: Scope) {
     return this.linked?.external(scope) ?? false;

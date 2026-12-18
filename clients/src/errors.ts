@@ -15,6 +15,8 @@ const errors: Record<string, string> = {
   repository_busy: '正在核对其他目录，请稍后重试。',
   bridge_conflict: '项目指令或生成文件存在冲突。已保留现场，请核对文件后刷新。',
   project_file_unavailable: '文件已移动或不可访问，请返回上一级刷新。',
+  project_file_changed: '文件在读取期间已变化，请重新打开。',
+  project_file_too_large: '此文件超过 32 MiB，暂不支持下载。',
   preview_unsupported: '只支持预览 256 KiB 以内的 UTF-8 文本。',
   stale_memory: '笔记已由其他设备更改，请刷新后再试。',
   invalid_attachment: '请检查附件名称，单次最多 8 份文件。',
