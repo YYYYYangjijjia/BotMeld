@@ -8,20 +8,27 @@ import {
   type PageState,
 } from '../src/browser.ts';
 
-// Own exactly one private tab per desktop window. Mounting another work panel
-// only detaches the view. Closing the tab ends its session.
+type Tab = {
+  id: number;
+  view?: WebContentsView;
+  url: string;
+  local?: string;
+  problem?: PageState['problem'];
+};
+
+// The window owns one ephemeral browsing session. Origin grants, native
+// views, history and navigation failures belong to individual tabs.
 export class Browser {
   private host: BrowserWindow;
   private emit: (page: PageState) => void;
   private partition?: Session;
-  private view?: WebContentsView;
   private rect?: PageRect;
-  private local?: string;
   private cleanup = Promise.resolve(true);
-  private generation = 0;
+  private used = false;
+  private serial = 1;
+  private active: Tab = { id: 1, url: '' };
+  private tabs = [this.active];
   private revision = 0;
-  private url = '';
-  private problem?: PageState['problem'];
 
   constructor(window: BrowserWindow, emit: (page: PageState) => void) {
     this.host = window;
@@ -33,30 +40,44 @@ export class Browser {
   }
 
   private state(): PageState {
-    const page = this.view?.webContents;
+    const page = this.active.view?.webContents;
     return {
       revision: this.revision,
-      url: this.url,
-      problem: this.problem,
+      active: this.active.id,
+      tabs: this.tabs.map(({ id, view, url }) => {
+        const contents = view?.webContents;
+        const title = contents
+          ?.getTitle()
+          .replace(/[\p{C}]/gu, '')
+          .slice(0, 128);
+        return {
+          id,
+          url,
+          title: title && title !== url ? title : '',
+          loading: !!contents?.isLoadingMainFrame(),
+        };
+      }),
+      url: this.active.url,
+      problem: this.active.problem,
       loading: !!page?.isLoadingMainFrame(),
       back: !!page?.navigationHistory.canGoBack(),
       forward: !!page?.navigationHistory.canGoForward(),
     };
   }
 
-  private notify(problem?: PageState['problem']) {
-    this.problem = problem;
+  private notify(tab: Tab, problem?: PageState['problem']) {
+    if (!this.tabs.includes(tab)) return;
+    tab.problem = problem;
     this.revision++;
     this.emit(this.state());
   }
-
-  private allowed(raw: string, initiator?: string) {
+  private allowed(tab: Tab | undefined, raw: string, initiator?: string) {
     if (!/^https?:\/\//i.test(raw)) return false;
     const url = address(raw);
     return (
       !!url &&
       viewable(url) &&
-      (!isLocal(url) || (this.local === url.origin && (!initiator || initiator === url.origin)))
+      (!isLocal(url) || (tab?.local === url.origin && (!initiator || initiator === url.origin)))
     );
   }
 
@@ -67,9 +88,10 @@ export class Browser {
     isolated.setPermissionRequestHandler((_page, _permission, done) => done(false));
     isolated.setDevicePermissionHandler(() => false);
     isolated.setDisplayMediaRequestHandler((_request, done) => done(null));
-    isolated.on('will-download', (event) => {
+    isolated.on('will-download', (event, _item, owner) => {
       event.preventDefault();
-      if (this.view) this.notify('download');
+      const tab = this.tabs.find((t) => t.view?.webContents === owner);
+      if (tab) this.notify(tab, 'download');
     });
     isolated.webRequest.onBeforeRequest((details, done) => {
       const main = details.resourceType === 'mainFrame';
@@ -78,12 +100,13 @@ export class Browser {
       const web = !main ? raw.replace(/^ws(s?):/, 'http$1:') : raw;
       // Every new top-level navigation needs a real HTTP(S) URL, including
       // redirects. Opening a local development origin is an explicit choice.
-      done({ cancel: !this.view || !(asset || this.allowed(web, details.initiatorOrigin)) });
+      const tab = this.tabs.find((t) => t.view?.webContents.id === details.webContentsId);
+      done({ cancel: !(asset || this.allowed(tab, web, details.initiatorOrigin)) });
     });
     return isolated;
   }
 
-  private create() {
+  private create(tab: Tab) {
     const view = new WebContentsView({
       webPreferences: {
         session: (this.partition ??= this.isolate()),
@@ -101,25 +124,45 @@ export class Browser {
         spellcheck: false,
       },
     });
-    this.view = view;
+    this.used = true;
+    tab.view = view;
     const contents = view.webContents;
     contents.on('before-input-event', (event, input) => {
       if (
         input.type !== 'keyDown' ||
         !(input.control || input.meta) ||
         input.alt ||
-        input.key.toLowerCase() !== 'l'
+        this.active !== tab ||
+        !view.getVisible()
       )
         return;
+      const key = input.key.toLowerCase();
+      if (!['t', 'w', 'l', 'tab'].includes(key)) return;
       event.preventDefault();
-      if (view !== this.view || !view.getVisible()) return;
       this.host.webContents.focus();
-      this.emit({ ...this.state(), focusAddress: true });
+      if (key === 't') this.add();
+      if (key === 'w') this.remove(tab);
+      if (key === 'tab')
+        this.select(
+          this.tabs[(this.tabs.indexOf(tab) + (input.shift ? -1 : 1) + this.tabs.length) % this.tabs.length]!,
+        );
+      if (key === 'l') this.emit({ ...this.state(), focusAddress: true });
     });
-    contents.setWindowOpenHandler(() => {
-      if (view === this.view) this.notify('popup');
+    contents.setWindowOpenHandler((details) => {
+      // No opener, new browser window, POST replay, or local origin grant.
+      if (tab === this.active && view.getVisible()) {
+        if (details.postBody || !this.allowed(tab, details.url)) this.notify(tab, 'popup');
+        else {
+          const url = new URL(details.url);
+          queueMicrotask(() => {
+            if (this.active === tab && view.getVisible() && this.allowed(tab, url.href))
+              this.add(url, details.disposition === 'background-tab');
+          });
+        }
+      }
       return { action: 'deny' };
     });
+    contents.on('page-title-updated', () => this.notify(tab, tab.problem));
     contents.on('will-attach-webview', (event) => event.preventDefault());
     contents.on('login', (event, _response, _auth, done) => {
       event.preventDefault();
@@ -132,54 +175,52 @@ export class Browser {
     });
     const guard = (event: { url: string; isMainFrame: boolean; preventDefault(): void }) => {
       if (!event.isMainFrame && event.url === 'about:blank') return;
-      if (this.allowed(event.url)) return;
+      if (this.allowed(tab, event.url)) return;
       event.preventDefault();
-      if (view === this.view && event.isMainFrame) this.notify('blocked');
+      if (event.isMainFrame) this.notify(tab, 'blocked');
     };
     contents.on('will-frame-navigate', guard);
     contents.on('will-redirect', guard);
     contents.on('did-start-navigation', (event) => {
-      if (view === this.view && event.isMainFrame) this.notify();
+      if (event.isMainFrame) this.notify(tab);
     });
     const committed = () => {
-      if (this.view !== view) return;
+      if (tab.view !== view) return;
       const raw = contents.getURL();
-      if (!this.allowed(raw)) {
+      if (!this.allowed(tab, raw)) {
         // Never leave an old origin in the address bar if the current URL
         // cannot safely be represented there (for example a huge pushState).
-        this.url = '';
-        this.place(undefined);
-        this.notify('failed');
+        tab.url = '';
+        if (this.active === tab) this.place(undefined);
+        this.notify(tab, 'failed');
         return;
       }
-      this.url = raw;
-      if (!isLocal(new URL(raw))) this.local = undefined;
-      this.notify();
+      tab.url = raw;
+      if (!isLocal(new URL(raw))) tab.local = undefined;
+      this.notify(tab);
     };
     contents.on('did-navigate', committed);
     contents.on('did-navigate-in-page', (_event, _url, main) => {
       if (main) committed();
     });
     contents.on('did-stop-loading', () => {
-      if (this.view === view) this.notify(this.problem);
+      if (tab.view === view) this.notify(tab, tab.problem);
     });
     contents.on('did-fail-load', (_event, code, _description, raw, main) => {
-      if (this.view !== view || !main || code === -3) return;
-      if (this.allowed(raw)) this.url = raw;
-      this.notify(this.problem ?? 'failed');
+      if (tab.view !== view || !main || code === -3) return;
+      if (this.allowed(tab, raw)) tab.url = raw;
+      this.notify(tab, tab.problem ?? 'failed');
     });
     contents.on('render-process-gone', () => {
-      if (this.view === view) this.notify('failed');
+      if (tab.view === view) this.notify(tab, 'failed');
     });
     contents.on('destroyed', () => {
-      if (this.view === view) {
-        this.close();
-        this.notify('failed');
-      }
+      if (tab.view === view) this.remove(tab);
     });
     view.setVisible(false);
+    contents.setAudioMuted(true);
     this.host.contentView.addChildView(view);
-    this.place(this.rect);
+    if (this.active === tab) this.place(this.rect);
     return view;
   }
 
@@ -187,7 +228,7 @@ export class Browser {
     if (rect && ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite))
       throw Error('invalid_link');
     this.rect = rect;
-    const view = this.view;
+    const view = this.active.view;
     if (!view || this.host.isDestroyed()) return;
     const [width, height] = this.host.getContentSize();
     const zoom = this.host.webContents.getZoomFactor();
@@ -203,17 +244,60 @@ export class Browser {
     view.setVisible(show);
   }
 
-  close() {
-    const view = this.view;
-    this.generation++;
-    this.view = undefined;
-    this.rect = undefined;
-    this.local = undefined;
-    this.problem = undefined;
-    this.url = '';
+  private select(tab: Tab) {
+    const rect = this.rect;
+    this.place();
+    this.active = tab;
+    this.place(rect);
+    this.notify(tab, tab.problem);
+    if (!tab.url) this.emit({ ...this.state(), focusAddress: true });
+  }
+  private add(url?: URL, background = false) {
+    if (this.tabs.length >= 12) return this.notify(this.active, 'limit');
+    const tab: Tab = { id: ++this.serial, url: '' };
+    this.tabs.push(tab);
+    if (url) this.load(tab, url);
+    if (!background) this.select(tab);
+  }
+  private load(tab: Tab, url: URL) {
+    tab.local = isLocal(url) ? url.origin : undefined;
+    const target = (tab.view ?? this.create(tab)).webContents;
+    if (!target.getURL()) tab.url = url.href;
+    void target.loadURL(url.href).catch(() => {
+      if (
+        tab.view?.webContents === target &&
+        !target.isDestroyed() &&
+        !target.getURL() &&
+        !target.isLoading()
+      )
+        this.notify(tab, tab.problem ?? 'failed');
+    });
+    this.notify(tab);
+  }
+  private dispose(tab: Tab) {
+    const view = tab.view;
     if (!view) return;
+    tab.view = undefined;
     if (!this.host.isDestroyed()) this.host.contentView.removeChildView(view);
     if (!view.webContents.isDestroyed()) view.webContents.close({ waitForBeforeUnload: false });
+  }
+  private remove(tab: Tab) {
+    const index = this.tabs.indexOf(tab);
+    if (index < 0) return;
+    if (this.tabs.length === 1) return this.close();
+    this.tabs.splice(index, 1);
+    this.dispose(tab);
+    if (tab === this.active) this.select(this.tabs[Math.min(index, this.tabs.length - 1)]!);
+    else this.notify(this.active, this.active.problem);
+  }
+  close() {
+    const previous = this.tabs;
+    this.active = { id: ++this.serial, url: '' };
+    this.tabs = [this.active];
+    for (const tab of previous) this.dispose(tab);
+    this.notify(this.active);
+    if (!this.partition || !this.used) return;
+    this.used = false;
     const partition = this.partition!;
     // Do not reopen a partition until its old site data is gone. Fail closed
     // if the session cleanup could not finish.
@@ -225,12 +309,11 @@ export class Browser {
       () => true,
       () => false,
     );
-    this.notify();
   }
 
   async command(cmd: PageCommand) {
     if (!cmd || typeof cmd !== 'object') throw Error('invalid_link');
-    const page = this.view?.webContents;
+    const page = this.active.view?.webContents;
     switch (cmd.action) {
       case 'status':
         break;
@@ -240,22 +323,26 @@ export class Browser {
       case 'close':
         this.close();
         break;
+      case 'new':
+        this.add();
+        break;
+      case 'select':
+      case 'remove': {
+        const tab = this.tabs.find((t) => t.id === cmd.tab);
+        if (!tab) throw Error('invalid_link');
+        if (cmd.action === 'select') this.select(tab);
+        else this.remove(tab);
+        break;
+      }
+      case 'open':
       case 'go': {
         const url = address(cmd.address);
         if (!url || !viewable(url)) throw Error('invalid_link');
-        const generation = this.generation;
+        const tab = this.active;
         if (!(await this.cleanup)) throw Error('browser_cleanup_failed');
-        if (generation !== this.generation || this.host.isDestroyed()) throw Error('invalid_link');
-        this.local = isLocal(url) ? url.origin : undefined;
-        const target = (this.view ?? this.create()).webContents;
-        if (!target.getURL()) this.url = url.href;
-        // The load events above also cover link clicks, history and redirects.
-        // Never return website exceptions or document content over IPC.
-        void target.loadURL(url.href).catch(() => {
-          if (this.view?.webContents === target && !target.getURL() && !target.isLoading())
-            this.notify(this.problem ?? 'failed');
-        });
-        this.notify();
+        if (tab !== this.active || this.host.isDestroyed()) throw Error('invalid_link');
+        if (cmd.action === 'open' && tab.view) this.add(url);
+        else this.load(tab, url);
         break;
       }
       case 'stop':
@@ -272,7 +359,7 @@ export class Browser {
         const entry = history.getEntryAtIndex(history.getActiveIndex() + offset);
         const url = address(entry.url);
         if (!url || !viewable(url)) throw Error('invalid_link');
-        this.local = isLocal(url) ? url.origin : undefined;
+        this.active.local = isLocal(url) ? url.origin : undefined;
         history.goToOffset(offset);
         break;
       }

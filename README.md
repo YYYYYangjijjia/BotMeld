@@ -11,7 +11,7 @@ BotMeld 是一个个人自托管的多 Agent 协作工作台。把任务交给�
 
 **[下载 Windows x64 客户端](https://github.com/YYYYYangjijjia/BotMeld/releases/latest)**　建议安装 Setup 版，在「设置 → 关于与更新」检查或自动下载新版。安装前会请求确认。便携版通过 ZIP 手动升级。
 
-**[桌面预览 0.3.2](docs/desktop-v0.3.2.md)**　增加引擎切换、分窗口用量、全局审批方式、扩展权限来源、附件容量管理和豆包语音认证测试。请先[升级 Server](server/README.md#升级已有服务)。
+**[桌面预览 0.3.3](docs/desktop-v0.3.3.md)**　三个引擎都能执行受管任务。支持成员派工偏好、对话调整监控、手动切换连接、网页多标签和[服务器文件浏览](docs/file-previews.md)。请先[升级 Server](server/README.md#升级已有服务)。
 
 **[桌面预览 0.3.1](docs/desktop-parity-v0.3.1.md)**　从「项目 → 接入」选择已有工作目录，在「项目总览 → 外部会话」继续受支持的原生会话。新增左栏监控、形象工坊、共享预设、中英文界面、豆包听写、周期任务和按范围整理记忆。[升级 Server](server/README.md#升级已有服务) · [安装及更新](docs/windows-release.md) · [原生引擎支持情况](docs/desktop-parity-v0.3.1.md#原生会话的实际能力)
 

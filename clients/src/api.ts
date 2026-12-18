@@ -19,6 +19,7 @@ export type Member = {
   name: string;
   title?: string;
   instructions?: string;
+  delegation?: string;
   creatorId?: string;
   globalId?: string;
   taskId?: string;
@@ -50,6 +51,9 @@ export type Home = Snapshot & {
   speech?: boolean;
   nativeHarness?: boolean;
   chatEngines?: boolean;
+  managedEngines?: boolean;
+  memberFiles?: boolean;
+  serverFolders?: boolean;
   memoryTools?: boolean;
   nativeSessions?: boolean;
   petAccessories?: boolean;

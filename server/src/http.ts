@@ -4,6 +4,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { Fault, safeId, record } from './common.ts';
 import type { Runtime } from './runtime.ts';
 import { SpeechService, type SpeechOptions } from './speech/service.ts';
+import type { serverFolders } from './project-files.ts';
 import { administrator } from './devices.ts';
 import { workspace, timeline, search } from './workspace.ts';
 
@@ -13,7 +14,7 @@ const queries = new Map<string, string[]>([
   ['/v1/harness', ['memberId', 'projectId']],
   ['/v1/skills', ['memberId', 'projectId']],
   ['/v1/memory', ['botId', 'projectId', 'details', 'sharedProject']],
-  ['/v1/project-files', ['projectId', 'path', 'offset', 'revision']],
+  ['/v1/project-files', ['projectId', 'memberId', 'server', 'path', 'offset', 'revision']],
   ['/v1/events', ['after', 'limit', 'watch']],
   ['/v1/messages', ['after', 'limit', 'sessionId']],
   ['/v1/timeline', ['before', 'limit', 'sessionId']],
@@ -69,7 +70,7 @@ function number(value: string | null, fallback: number) {
 
 // Bind only to loopback. The HTTPS entry point overwrites X-Forwarded-Proto
 // on both HTTP and WebSocket requests. Only device credentials cross it.
-export async function listen(app: Runtime, config: { token: string; port?: number; tickMs?: number; speech?: SpeechOptions }) {
+export async function listen(app: Runtime, config: { token: string; publicOrigin?: string; port?: number; tickMs?: number; folders?: ReturnType<typeof serverFolders>; speech?: SpeechOptions }) {
   if (!/^[A-Za-z0-9_-]{32,128}$/.test(config.token)) throw new Fault('invalid_server_token', 400);
   const port = config.port ?? 0;
   if (!Number.isInteger(port) || (port !== 0 && (port < 1024 || port > 65535 || port === 8443)))
@@ -104,7 +105,7 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
     if (pathname === '/v1/identity' && request.method === 'GET')
       return json(response, 200, app.devices.identity);
     if (pathname === '/v1/pair' && request.method === 'POST')
-      return json(response, 200, app.devices.pair(await body(request)));
+      return json(response, 200, { ...app.devices.pair(await body(request)), publicOrigin: config.publicOrigin });
     const peer = authenticate(request);
     if ((pathname === '/v1/harness' || pathname === '/v1/skills') && !peer.manage)
       throw new Fault('device_admin_required', 403);
@@ -121,7 +122,7 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
       if (pathname === '/v1/memory')
         return json(response, 200, app.notes.list(Object.fromEntries(searchParams)));
       if (pathname === '/v1/devices')
-        return json(response, 200, { ...app.devices.identity, self: peer, devices: app.devices.list() });
+        return json(response, 200, { ...app.devices.identity, self: peer, devices: app.devices.list(), publicOrigin: config.publicOrigin, cursor: app.store.latest() });
       const bot = () => safeId(searchParams.get('botId'));
       const task = () => safeId(searchParams.get('taskId'));
       const after = () => number(searchParams.get('after'), 0);
@@ -165,11 +166,26 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
       if (pathname === '/v1/work/report')
         return json(response, 200, app.work.read(bot(), task(), number(searchParams.get('version'), 0)));
       if (pathname === '/v1/project-files') {
-        const project = app.work.ledger.project(safeId(searchParams.get('projectId')));
+        const sources = ['projectId', 'memberId', 'server'].filter(k => searchParams.has(k));
+        if (sources.length !== 1) throw new Fault('invalid_query', 400);
+        const path = searchParams.get('path') ?? '';
         const chunk = searchParams.has('offset') || searchParams.has('revision')
           ? { offset: number(searchParams.get('offset'), -1), revision: searchParams.get('revision') ?? '' }
           : undefined;
-        const page = await app.work.files.browse(project.id, searchParams.get('path') ?? '', chunk);
+        let page;
+        if (searchParams.has('server')) {
+          if (!peer.manage) throw new Fault('device_admin_required', 403);
+          if (searchParams.get('server') !== '1' || !config.folders?.enabled)
+            throw new Fault('invalid_project_path', 400);
+          page = await config.folders.browse(path, chunk);
+        } else if (searchParams.has('memberId')) {
+          const member = app.work.ledger.member(safeId(searchParams.get('memberId')));
+          page = await app.work.files.browseMember(member.scope, path, chunk);
+          app.work.ledger.member(member.id);
+        } else {
+          const project = app.work.ledger.project(safeId(searchParams.get('projectId')));
+          page = await app.work.files.browse(project.id, path, chunk);
+        }
         authenticate(request);
         return json(response, 200, page);
       }
@@ -189,7 +205,9 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
           ),
         );
       if (pathname === '/v1/snapshot') return json(response, 200, app.snapshot());
-      if (pathname === '/v1/workspace') return json(response, 200, workspace(app, peer.id));
+      if (pathname === '/v1/workspace') return json(response, 200, {
+        ...workspace(app, peer.id), memberFiles: true, serverFolders: peer.manage && !!config.folders?.enabled,
+      });
       if (pathname === '/v1/attachments')
         return json(
           response,

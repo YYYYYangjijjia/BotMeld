@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { Target } from '../../server/src/monitors/probes.ts';
 import { engineFixture } from '../../server/test/chat-fixture.ts';
 import { Harness } from '../../server/src/harness.ts';
+import { serverFolders } from '../../server/src/project-files.ts';
 import { connected } from '../../server/test/connected.ts';
 import { until } from '../../server/test/util.ts';
 import { desktop, pair } from './desktop.ts';
@@ -10,9 +11,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-async function open(t: TestContext, monitors: Target[] = [], engines = false) {
+async function open(t: TestContext, monitors: Target[] = [], engines = false, folder?: string) {
   const s = await connected(t, Date.now, monitors, undefined, engines ?
-    { chatEngines: engineFixture(t), harness: {} } : undefined);
+    { chatEngines: engineFixture(t), harness: {} } : undefined, folder ? serverFolders(folder, []) : undefined);
   t.after(() => s.server.close());
   const sid = s.cmd('home', 'project', {
     projectId: 'sample',
@@ -48,6 +49,19 @@ async function open(t: TestContext, monitors: Target[] = [], engines = false) {
 
 test('member permissions lead to editable global grants and chat engines use separate model catalogs', {timeout: 40000}, async t => {
   const {app, sid, button, sheet, send, see, closed, close, l} = await open(t, [], true);
+  await button('设置').click();
+  await sheet.getByText('服务器与设备', {exact:true}).click();
+  await sheet.locator('summary').filter({hasText:'切换连接'}).click();
+  await sheet.getByLabel('SSH 主机').fill('-F');
+  await button('切换到 SSH').click();
+  await sheet.getByRole('alert').waitFor();
+  await close();
+  await closed();
+  await button('成员设置').click();
+  await sheet.getByLabel('派工偏好').fill('写代码优先使用 Codex');
+  await button('保存').click();
+  await closed();
+  await until(() => l.actor(sid)?.delegation === '写代码优先使用 Codex');
   await button('成员设置').click();
   await sheet.getByText('工作能力与 Skills').click();
   const apps = sheet.getByRole('switch', {name:'Codex 应用'});
@@ -976,6 +990,10 @@ test(
     await p.locator('.mon-proposal').getByRole('button', { name: '确认添加' }).click();
     await p.locator('.mon-proposal').waitFor({ state: 'hidden' });
     assert.equal(page().settings?.interval, 300);
+    await propose('change');
+    assert.equal(page().settings?.interval, 300);
+    await p.locator('.mon-proposal').getByRole('button', { name: '确认修改' }).click();
+    await until(() => page().settings?.interval === 60);
   },
 );
 
@@ -1067,7 +1085,12 @@ test(
   'project previews display PDF, quoted tables and safe HTML and can stage a verified file in the current draft',
   { timeout: 32000 },
   async (t) => {
-    const { p, app, root, instance, button, tab, shot, size } = await open(t);
+    const temp = mkdtempSync(join(tmpdir(), 'bm-owner-'));
+    t.after(() => rmSync(temp, {recursive:true, force:true}));
+    const folder = join(temp, 'Workspace');
+    mkdirSync(folder, {mode:0o700});
+    writeFileSync(join(folder, 'draft.md'), '# 服务器草稿', {mode:0o600});
+    const { p, app, root, instance, button, tab, shot, size } = await open(t, [], false, folder);
     const dir = app.work.files.workspace({ kind: 'project', id: 'sample' });
     const pdf = samplePdf();
     writeFileSync(join(dir, 'chart.pdf'), pdf, { mode: 0o600 });
@@ -1118,10 +1141,11 @@ test(
     assert.equal(await view.getByText('已添加到草稿').isDisabled(), true);
     assert.equal(app.uploads.list('server').used, 0);
     await back();
-    await files
-      .getByLabel('选择本地预览文件')
-      .setInputFiles({ name: 'draft.md', mimeType: 'text/markdown', buffer: Buffer.from('# 本地草稿') });
-    await view.getByRole('heading', { name: '本地草稿' }).waitFor();
+    assert.equal(await files.locator('input[type=file]').count(), 0);
+    await files.getByRole('button',{name:'服务器目录'}).click();
+    await files.getByText('Workspace', {exact:true}).click();
+    await files.getByText('draft.md', {exact:true}).click();
+    await view.getByRole('heading', { name: '服务器草稿' }).waitFor();
     assert.equal(app.uploads.list('server').used, 0);
     await size(390, 830);
     assert.ok(await view.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
@@ -1178,7 +1202,8 @@ test(
     const info = site.address();
     assert.ok(info && typeof info !== 'string');
     const url = 'http://127.0.0.1:' + info.port;
-    const { p, instance, shot, tab, button, contact, mark, close } = await open(t);
+    const { p, app, instance, shot, tab, button, contact, mark, close } = await open(t);
+    writeFileSync(join(app.work.files.workspace({kind:'project',id:'sample'}), 'work.md'), '# Saved draft', {mode:0o600});
     const bar = p.getByLabel('网页地址');
     const navigate = async (target: string) => {
       await bar.fill(target);
@@ -1245,7 +1270,7 @@ test(
     await expectView(true);
     const first = await view();
     assert.ok(first?.isolated);
-    assert.ok(first.bounds.y > 100 && first.bounds.width > 220);
+    assert.ok(first.bounds.y >= 80 && first.bounds.y < 150 && first.bounds.width > 220);
     assert.deepEqual(
       await guest(
         '[typeof window.botmeld,typeof require,typeof process,typeof window.ipcRenderer,typeof window.opener]',
@@ -1278,19 +1303,16 @@ test(
     });
     await p.waitForFunction(() => document.activeElement === document.querySelector('.web-location input'));
     await bar.press('Escape');
+    await button('返回工作面板').click();
     await tab('文件').click();
     await expectView(false);
-    await p.getByLabel('选择本地预览文件').setInputFiles({
-      name: 'work.md',
-      mimeType: 'text/markdown',
-      buffer: Buffer.from('# Saved draft'),
-    });
+    await p.locator('.right').getByText('work.md', { exact: true }).click();
     const draft = p.getByRole('heading', { name: 'Saved draft' });
     await draft.waitFor();
     await button('打开网页').click();
     await expectView(true);
     await loaded('/two');
-    await button('打开网页').click();
+    await button('返回工作面板').click();
     await expectView(false);
     await draft.waitFor();
     await button('打开网页').click();
@@ -1304,7 +1326,7 @@ test(
     await loaded('/two');
     await expectView(true);
     assert.equal(await guest("document.getElementById('field').value"), 'remember me');
-    await button('论文助手 的成员设置').click();
+    await button('成员设置').click();
     await expectView(false);
     await close();
     await expectView(true);
@@ -1313,7 +1335,28 @@ test(
     assert.ok(((await view())?.bounds.width ?? 0) > 680);
     await button('还原右栏').click();
     await guest("window.open('/popup');true");
+    await loaded('/popup');
+    const tabs=p.locator('.web-strip [role=tab]');
+    await tabs.nth(1).waitFor();
+    assert.equal(await tabs.last().getAttribute('aria-selected'),'true');
+    await shot('browser-tabs');
+    await tabs.first().click();
+    await loaded('/two');
+    assert.equal(await guest("document.getElementById('field').value"), 'remember me');
+    await tabs.last().click();
+    await loaded('/popup');
+    await p.locator('.web-tab.active .icon').click();
+    await loaded('/two');
+    await button('新建标签页').click();
+    await p.waitForFunction(()=>document.activeElement===document.querySelector('.web-location input'));
+    await navigate(url+'/three');
+    await loaded('/three');
+    await p.locator('.web-tab.active .icon').click();
+    await loaded('/two');
+    await guest("window.open('"+endpoint+"/unsafe');true");
     await p.getByText('网站尝试打开新窗口，请在系统浏览器继续。').waitFor();
+    assert.equal(otherOriginRequests,0);
+    assert.equal(await tabs.count(),1);
     assert.equal((await view())?.count, 1);
     await guest("document.getElementById('file').click()");
     await p.getByText('下载已拦截。请在系统浏览器下载文件。').waitFor();

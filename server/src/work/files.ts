@@ -39,6 +39,10 @@ export class WorkFiles {
     const link = this.linked?.resolve({ kind: 'project', id: projectId });
     return projectFiles(link?.path ?? this.root, projectId, path, link?.identity, chunk);
   }
+  browseMember(scope: Scope, path: string, chunk?: ReadChunk) {
+    if (scope.kind === 'project') return this.browse(scope.id, path, chunk);
+    return projectFiles(this.root, safeId(scope.id), path, undefined, chunk, 'bots');
+  }
   external(scope: Scope) {
     return this.linked?.external(scope) ?? false;
   }

@@ -15,7 +15,7 @@
 如需在 PowerShell 校验下载，将安装包与对应的摘要文件放在同一个目录，将下方文件名改为实际版本。摘要只能核对文件内容，请另行确认来源。
 
 ```powershell
-$package = "BotMeld-Setup-0.3.2-x64.exe"
+$package = "BotMeld-Setup-0.3.3-x64.exe"
 $expected = ((Get-Content -LiteralPath "$package.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath $package -ErrorAction Stop).Hash -ne $expected) {
     throw "SHA-256 校验不符，请重新获取两个文件。"
@@ -92,6 +92,7 @@ Start-Process -FilePath ".\$package"
 - **终端还在运行**时，关闭工作台后可直接打开 `BotMeld.exe`。只关闭窗口不会停止服务器上的任务。关闭启动服务的终端、SSH 断开或按 Ctrl+C 可能中断任务，下次打开后先检查待核对项。
 - **终端已关闭**时，再运行 `Connect.cmd`。已配对设备通常能自动恢复。密钥存储不可用时只在内存保留当前连接和草稿，应用内会提示。
 - **Server 已在其他终端运行**时，只在当前电脑建立端口转发，再打开 `BotMeld.exe`。新设备通过原管理设备「设置 → 服务器与设备」生成邀请。一个状态目录同一时间只能运行一份 Server。
+- 已配对时，在「设置 → 服务器与设备 → 切换连接」检查并切换 SSH 或原直连地址。保留配对和草稿。详见[连接方式](../docs/connection.md)。
 - **自行部署**时，在 Linux 安装 Node.js 24.15 或更新的 24.x 版本和 Codex，确认相应账户已登录。进入仓库 `server/`，首次执行 `npm ci`，此后在交互式终端执行 `npm run desktop`。端口、数据目录和手动模式见 [Server 说明](../server/README.md#连接桌面客户端)。已有受信任的 HTTPS 反代也可以填写其基地址，应能转发 `/v1` 和 WebSocket，保留授权头。不要将本机 HTTP 端口直接暴露到公网。
 
 手动转发可在 Windows 终端运行以下命令，将 `my-server` 换成已有的 SSH 别名。
@@ -130,7 +131,7 @@ Windows v0.3.1 的[功能核对与引擎支持表](../docs/desktop-parity-v0.3.1
 | 工作和干预 | 自动或手动派工、独立执行、续作与复核、暂停和补充、成果版本、验收和返工。Worker 归档与唤醒。收件箱按请求去重，入口对话及执行者可处理同一提问 | 只呈现服务与引擎实际提供的能力。后台工作需保持 Server 运行 |
 | 项目 | 共享板、提及、决定与更正、订阅、提醒，项目授权与全局助手加入，成员工位、组织图及协作图 | 协作图基于能读取的任务关系和板上提及，不能还原不可见的引擎内部活动 |
 | 外部会话 | [发现、关联、原文直发、转达、跟进、接管与中断](../docs/desktop-native-sessions.md) | Claude Code 可续聊，Antigravity 只读。原生端已开始的轮次仅在专用 Codex 宿主可接管 |
-| 引擎 | 查看 Codex 登录、实际模型、思考强度和可用额度窗口。选择从下一轮生效 | [受管文字对话](../docs/desktop-v0.3.2.md)支持切换 Claude Code、Antigravity。工具和派工使用 Codex，默认允许写入托管工作区。外部目录需要逐个确认读写，详见[原生工作能力](../docs/native-harness.md)。不自动提交 Git |
+| 引擎 | 查看 Codex 登录、实际模型、思考强度和可用额度窗口。选择从下一轮生效 | [受管 Bot 和 Worker](../docs/desktop-v0.3.3.md) 可选择 Codex、Claude Code 或 Antigravity，默认允许写入托管工作区。外部目录需要逐个确认读写，详见[原生工作能力](../docs/native-harness.md)。不自动提交 Git |
 | 附件 | Bot 私聊和独立对话可选择、粘贴截图、拖入文件，发前看缩略图。对话内及右栏查看，筛选、保留和批量清理。可把原件与报告保存到本机 | [独立上传缓存](../server/README.md#上传缓存)当前每份 32 MiB、每条 8 份、总计 512 MiB。未发文件随页面关闭丢失。已发的历史文件名在清理后保留。原件不自动广播给团队。支持[图片、PDF、文本、表格等预览](../docs/file-previews.md)，其他格式可保存。能上传不代表模型可解析 |
 | 桌面 | 收件箱、设备配对与撤销、可选通知、三套色系、明暗切换、拖动与吸附、侧栏展开、弹窗返回、窄屏抽屉 | 通知依赖系统支持及应用仍在运行。已支持配置豆包听写、状态概览与监控置顶。网盘归档和移动端系统操作需另行接入 |
 

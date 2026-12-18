@@ -218,6 +218,16 @@ function Identity({
     </>
   );
 }
+function DelegationPreference({ spec, update }: { spec: Spec; update: (s: Spec) => void }) {
+  return (
+    <Field label={tr('派工偏好')}>
+      <textarea rows={2} maxLength={320} value={spec.delegation ?? ''}
+        onChange={e => update({ ...spec, delegation: e.target.value })}
+        placeholder={tr('例如，简单修改自己做，写代码优先交给 Codex，论文复核优先 Claude。')} />
+      <small>{tr('留空由助手判断。你当次的要求优先，偏好不会改变权限。')}</small>
+    </Field>
+  );
+}
 function metadata(s: Spec) {
   return {
     provider: s.provider,
@@ -225,6 +235,7 @@ function metadata(s: Spec) {
     effort: s.effort,
     title: s.title.trim() || null,
     instructions: s.instructions.trim() || null,
+    delegation: s.delegation === undefined ? undefined : s.delegation.trim() || null,
     pet: s.pet,
   };
 }
@@ -274,7 +285,8 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
     [color, tint] = useState(project?.color ?? '#64748B');
   const [template, select] = useState('0');
   const { leader, options } = starters();
-  const [team, change] = useState([leader]);
+  const [team, change] = useState<Spec[]>([leader]);
+  const [engineReady, ready] = useState(true);
   const [index, pick] = useState(0);
   const set = (s: Spec) => change((all) => all.map((m, n) => (n === index ? s : m)));
   const coordinator = team[0];
@@ -316,6 +328,10 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
               });
               back();
             } else {
+              // A saved template may reference members the user never focused.
+              for (const provider of new Set(team.map(m => m.provider))) {
+                if (provider && !(await client.inspect(provider)).signedIn) throw new Error('login_required');
+              }
               const settings = {
                 name: name.trim(),
                 icon,
@@ -463,7 +479,11 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
           </div>
           <Identity key={index + ':' + template} spec={member} update={set}>
             <Appearance pet={member.pet} set={(pet) => set({ ...member, pet })} />
-            {data.engine && (
+            {home.managedEngines && <DelegationPreference spec={member} update={set} />}
+            {home.managedEngines ? (
+              <ChatChoice value={member} ready={ready}
+                change={v => set({ ...member, provider: v.provider, model: v.model, effort: v.effort })} />
+            ) : data.engine && (
               <ModelPicker
                 engine={data.engine}
                 value={member}
@@ -496,7 +516,7 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
       <Footer
         label={project ? tr('保存') : repository ? (writable ? tr('确认读写接入') : tr('确认只读接入')) : tr('创建项目')}
         busy={busy}
-        disabled={!name.trim() || team.some((m) => !m.name.trim())}
+        disabled={!name.trim() || !engineReady || team.some((m) => !m.name.trim())}
       />
     </form>
   );
@@ -520,6 +540,10 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
     name: m?.name ?? (starter ? tr('日常助手') : ''),
     title: m?.title ?? starter?.title ?? '',
     instructions: m?.instructions ?? starter?.instructions ?? '',
+    delegation: m?.delegation,
+    ...(!m && worker && home.managedEngines && parent && {
+      provider: parent.provider, model: parent.model, effort: parent.effort,
+    }),
     pet: shape(m?.pet ?? (worker && parent ? parent.pet : pets[0])),
   });
   const [engineReady, ready] = useState(true);
@@ -554,6 +578,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
               name: spec.name.trim(),
               projectId: project?.id,
               ...metadata(spec),
+              ...(!m && worker && home.managedEngines && { provider: spec.provider ?? 'codex' }),
               pet: inherit ? null : spec.pet,
               tool: worker ? tool : undefined,
               pinned: m && worker && !m.archived ? pinned : undefined,
@@ -599,9 +624,10 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
         }}
       />
       <Identity spec={spec} update={update} />
-      {!m && !worker && <ChatChoice value={spec} ready={ready}
+      {!worker && !m?.quick && home.managedEngines && <DelegationPreference spec={spec} update={update} />}
+      {!m && (!worker || home.managedEngines) && <ChatChoice value={spec} ready={ready}
         change={v => update({ ...spec, provider: v.provider, model: v.model, effort: v.effort })} />}
-      {!m && worker && data.engine && <ModelPicker engine={data.engine} value={spec}
+      {!m && worker && !home.managedEngines && data.engine && <ModelPicker engine={data.engine} value={spec}
         change={v => update({ ...spec, model: v.model, effort: v.effort })} />}
       {session?.loaded && <small>{tr("工作指令会在下次启动此会话的引擎进程时加载。")}</small>}
       {worker && (

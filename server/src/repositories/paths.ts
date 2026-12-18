@@ -27,8 +27,8 @@ export function directory(path: string) {
 }
 const within = (file: string, base: string) => file === base || file.startsWith(base + sep);
 const internal = resolve(import.meta.dirname, '../..');
-export function roots() {
-  const values = new Set((process.env.BOTMELD_PROJECT_ROOTS || '').split(delimiter).filter(Boolean));
+export function roots(input = process.env.BOTMELD_PROJECT_ROOTS ?? '') {
+  const values = new Set(input.split(delimiter).filter(Boolean));
   return [...values].map((value) => {
     const root = resolve(value);
     if (

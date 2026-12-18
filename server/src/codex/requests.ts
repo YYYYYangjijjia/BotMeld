@@ -131,9 +131,9 @@ export class Requests {
   private readonly pending = new Map<string, Pending>();
   private readonly calls = new Map<Origin, { turn: string; controller: AbortController }>();
   private readonly tools: LocalTool[];
-  private readonly wire: Wire;
+  private readonly wire: Pick<Wire, 'respond' | 'decline'>;
   private readonly emit: (event: EngineEvent) => void;
-  constructor(wire: Wire, emit: (event: EngineEvent) => void, tools: LocalTool[] = []) {
+  constructor(wire: Pick<Wire, 'respond' | 'decline'>, emit: (event: EngineEvent) => void, tools: LocalTool[] = []) {
     this.wire = wire;
     this.emit = emit;
     this.tools = tools;

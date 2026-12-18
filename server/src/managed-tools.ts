@@ -1,0 +1,188 @@
+import { lstatSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { record, type Dict } from './common.ts';
+import type { EngineEvent, Answer } from './codex/events.ts';
+import type { NativePolicy } from './codex/host.ts';
+import { askTool, consultTool, Requests, type LocalTool, type ToolReply } from './codex/requests.ts';
+import type { RpcId } from './codex/wire.ts';
+
+export type Managed = {
+  cwd: string;
+  instructions: string;
+  tools: LocalTool[];
+  policy: NativePolicy;
+  approvals: boolean;
+};
+
+// A request to cross a workspace boundary cannot be granted by a broad
+// "allow edits" answer. Also reject redirects via existing directory links.
+function localPath(cwd: string, value: unknown) {
+  if (typeof value !== 'string' || !value || value.includes('\0') || value.split('/').includes('..')) return;
+  const file = relative(cwd, resolve(cwd, value));
+  let dir = cwd;
+  for (const part of file.split('/')) {
+    if (!part || ['..', '.git', '.agents', '.claude', '.gemini', '.botmeld', '.mcp.json'].includes(part))
+      return;
+    dir = join(dir, part);
+    let st;
+    try {
+      st = lstatSync(dir, { throwIfNoEntry: false });
+    } catch {
+      return;
+    }
+    if (st && !(st.isDirectory() || (st.isFile() && st.nlink === 1))) return;
+  }
+  return file;
+}
+
+// Claude's SDK and ACP both use a dedicated process per member. Only this
+// process can invoke these closures. Never accept a caller ID from a model.
+export class ManagedTools {
+  readonly catalog;
+  readonly requests: Requests;
+  readonly config: Managed;
+  private readonly active: () => string | undefined;
+  private readonly emit: (e: EngineEvent) => void;
+  private readonly authorizations = new Map<RpcId, (approved: boolean) => void>();
+  private readonly pending = new Map<string, ToolReply>();
+  private readonly seen = new Set<string>();
+  private readonly names = new Map<string, string>();
+  effects = false;
+  constructor(config: Managed, active: () => string | undefined, emit: (event: EngineEvent) => void) {
+    this.config = config;
+    this.active = active;
+    this.emit = emit;
+    this.catalog = [
+      askTool,
+      ...(config.tools.some((t) => t.name === 'work_current') ? [consultTool] : []),
+      ...config.tools,
+    ].map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
+    const settle = (id: RpcId, yes: boolean) => {
+      const resolve = this.authorizations.get(id);
+      this.authorizations.delete(id);
+      resolve?.(yes);
+    };
+    this.requests = new Requests(
+      { respond: (id, r) => settle(id, r.decision === 'accept'), decline: (id) => settle(id, false) },
+      emit,
+      config.tools,
+    );
+  }
+  begin() {
+    this.effects = false;
+    this.seen.clear();
+  }
+  end() {
+    this.requests.cancel();
+    this.pending.clear();
+    this.authorizations.clear();
+    this.names.clear();
+  }
+  answer(id: string, answer: Answer) {
+    this.requests.answer(id, answer);
+  }
+  cancel(id: string) {
+    this.requests.resolve(id, 'cancelled');
+    this.authorizations.delete(id);
+    const pending = this.pending.get(id);
+    if (pending) this.requests.resolve(pending, 'cancelled');
+    this.pending.delete(id);
+  }
+  call(name: string, args: Dict, reply: ToolReply) {
+    const turnId = this.active();
+    if (!turnId || !this.catalog.some((t) => t.name === name)) return reply(false, 'tool_unavailable');
+    this.requests.open(reply, 'item/tool/call', { turnId, tool: name, arguments: args });
+  }
+  sdk(id: string, msg: Dict, respond: (r: Dict) => void) {
+    const send = (result: Dict) => respond({ jsonrpc: '2.0', id: msg.id, result });
+    if (msg.method === 'initialize')
+      return send({
+        protocolVersion: record(msg.params) ? msg.params.protocolVersion : undefined,
+        capabilities: { tools: {} },
+        serverInfo: { name: 'botmeld', version: '1.0.0' },
+      });
+    if (msg.method === 'tools/list') return send({ tools: this.catalog });
+    if (msg.method === 'ping' || String(msg.method).startsWith('notifications/')) return send({});
+    if (
+      msg.method !== 'tools/call' ||
+      !record(msg.params) ||
+      typeof msg.params.name !== 'string' ||
+      !record(msg.params.arguments ?? {}) ||
+      this.seen.has(id) ||
+      this.seen.size >= 4096 ||
+      this.pending.size >= 32
+    )
+      return respond({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'tool_unavailable' } });
+    this.seen.add(id);
+    const reply: ToolReply = (ok, text) => {
+      this.pending.delete(id);
+      send({ isError: !ok, content: [{ type: 'text', text }] });
+    };
+    this.pending.set(id, reply);
+    this.call(msg.params.name, (msg.params.arguments ?? {}) as Dict, reply);
+  }
+  permission(id: RpcId, name: string, input: Dict, resolve: (ok: boolean) => void) {
+    const turnId = this.active();
+    if (!turnId || this.authorizations.has(id)) return resolve(false);
+    if (this.catalog.some((t) => name === 'mcp__botmeld__' + t.name || name === 'mcp_botmeld_' + t.name))
+      return resolve(true);
+    const { cwd, policy, approvals } = this.config;
+    if (['Read', 'read'].includes(name)) return resolve(!!localPath(cwd, input.file_path ?? input.Path));
+    if (name === 'WebSearch') return resolve(policy.web);
+    if (name === 'Glob' || name === 'Grep')
+      return resolve(!input.path || input.path === cwd || !!localPath(cwd, input.path));
+    if (!policy.write) return resolve(false);
+    if (['Write', 'Edit', 'edit'].includes(name)) {
+      const allowed = !!localPath(cwd, input.file_path ?? input.Path);
+      if (allowed) this.effects = true;
+      return resolve(allowed);
+    }
+    const command = name === 'Bash' ? input.command : name === 'execute' ? input.CommandLine : undefined;
+    if (
+      !approvals ||
+      typeof command !== 'string' ||
+      !command.trim() ||
+      command.length > 8192 ||
+      input.run_in_background ||
+      input.dangerouslyDisableSandbox ||
+      (input.Cwd && input.Cwd !== cwd)
+    )
+      return resolve(false);
+    this.authorizations.set(id, (ok) => {
+      if (ok) this.effects = true;
+      resolve(ok);
+    });
+    this.requests.open(id, 'item/commandExecution/requestApproval', {
+      turnId,
+      itemId: String(id),
+      command,
+      cwd,
+    });
+  }
+  activity(id: unknown, name: unknown, status: unknown, raw: unknown) {
+    const turnId = this.active();
+    if (!turnId || typeof id !== 'string' || !id || id.length > 512) return;
+    const previous = this.names.get(id);
+    const tool = previous ?? (typeof name === 'string' ? name.slice(0, 150) : '');
+    if (!tool) return;
+    const done = status === 'completed' || status === 'failed' || status === 'cancelled';
+    if (!done && previous) return;
+    if (!done) this.names.set(id, tool);
+    else this.names.delete(id);
+    const input = record(raw) ? raw : {};
+    const path = localPath(this.config.cwd, input.file_path ?? input.Path);
+    const command = input.command ?? input.CommandLine;
+    const write = ['Write', 'Edit', 'edit', 'Bash', 'execute', 'Agent', 'Task'].includes(tool);
+    if (write) this.effects = true;
+    this.emit({
+      type: done ? 'tool.completed' : 'tool.started',
+      turnId,
+      itemId: id,
+      tool,
+      status: done ? String(status) : 'inProgress',
+      ...(typeof command === 'string' &&
+        ['Bash', 'execute'].includes(tool) && { command: command.slice(0, 2048) }),
+      ...(path && write && { files: [{ path, operation: 'update' }] }),
+    });
+  }
+}

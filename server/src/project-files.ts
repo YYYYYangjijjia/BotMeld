@@ -1,8 +1,8 @@
 import { constants, type Stats } from 'node:fs';
 import { open, opendir, lstat, type FileHandle } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { digest, Fault } from './common.ts';
-import { displayable, identity, trusted } from './repositories/paths.ts';
+import { directory as pin, displayable, identity, roots, trusted } from './repositories/paths.ts';
 
 const maxBytes = 256 * 1024;
 const maxDownload = 32 * 1024 * 1024;
@@ -15,6 +15,40 @@ type Result =
   | (ReadChunk & { content: string; bytes: number });
 const revision = (s: Stats) => digest([identity(s), s.size, s.mtimeMs, s.ctimeMs, s.nlink]);
 
+// Separate from repository onboarding. Only a managing human can use these
+// read-only roots. Capture the configured directories before accepting requests.
+export function serverFolders(input: string, reserved: string[]) {
+  const folders = new Map<string, { root: string; identity: string }>();
+  for (const root of roots(input)) {
+    const name = basename(root);
+    if (
+      !displayable(name) ||
+      folders.has(name) ||
+      root
+        .split('/')
+        .slice(1)
+        .some((n) => !displayable(n)) ||
+      reserved.some((p) => p === root || p.startsWith(root + '/') || root.startsWith(p + '/'))
+    )
+      throw new Fault('repository_configuration', 409);
+    folders.set(name, { root, identity: pin(root) });
+  }
+  return {
+    enabled: folders.size > 0,
+    async browse(path: string, chunk?: ReadChunk): Promise<Result> {
+      if (!path && !chunk)
+        return {
+          items: Array.from(folders.keys(), (name) => ({ name, folder: true, bytes: 0, updatedAt: 0 })),
+          limited: false,
+        };
+      const [name, ...parts] = path.split('/');
+      const folder = folders.get(name!);
+      if (!folder || parts.includes('')) throw new Fault('invalid_project_path', 400);
+      return projectFiles(folder.root, '', parts.join('/'), folder.identity, chunk);
+    },
+  };
+}
+
 // Linux Server only. Resolve each child relative to an open directory,
 // including the generated project path, so renaming an ancestor cannot
 // redirect a preview outside the workspace. No caller-selected base path.
@@ -24,6 +58,7 @@ export async function projectFiles(
   path: string,
   externalId?: string,
   chunk?: ReadChunk,
+  group: 'projects' | 'bots' = 'projects',
 ): Promise<Result> {
   const parts = path ? path.split('/') : [];
   if (
@@ -48,7 +83,7 @@ export async function projectFiles(
       const stat = await dir.stat();
       if (!trusted(stat) || identity(stat) !== externalId) throw new Fault('repository_changed', 409);
     }
-    const walk = externalId ? parts : ['projects', projectId, 'workspace', ...parts];
+    const walk = externalId ? parts : [group, projectId, 'workspace', ...parts];
     for (const [i, name] of walk.entries()) {
       const last = i === walk.length - 1 && parts.length;
       const child = await open(

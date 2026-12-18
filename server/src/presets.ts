@@ -9,7 +9,9 @@ function text(x: unknown, limit: number) {
 function role(item: unknown, member = false) {
   fields(
     item,
-    member ? ['name', 'title', 'instructions', 'pet', 'model', 'effort'] : ['name', 'title', 'instructions'],
+    member
+      ? ['name', 'title', 'instructions', 'pet', 'model', 'effort', 'provider', 'delegation']
+      : ['name', 'title', 'instructions'],
   );
   return {
     name: inputText(item.name, member ? 120 : 48).trim(),
@@ -20,8 +22,12 @@ function role(item: unknown, member = false) {
 function spec(item: unknown) {
   const base = role(item, true);
   const m = item as Record<string, unknown>;
+  if (m.provider !== undefined && m.provider !== 'claude' && m.provider !== 'antigravity')
+    throw new Fault('invalid_preset', 400);
   return {
     ...base,
+    ...(m.delegation !== undefined && { delegation: text(m.delegation, 320) }),
+    ...(m.provider && { provider: m.provider as 'claude' | 'antigravity' }),
     pet: pet(m.pet),
     ...(m.model === undefined ? {} : { model: inputText(m.model, 160) }),
     ...(m.effort === undefined ? {} : { effort: inputText(m.effort, 50) }),

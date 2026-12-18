@@ -1,6 +1,6 @@
-import { tr,translated } from './locale.ts';
+import { tr, translated } from './locale.ts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Globe, LockKeyhole, RotateCw, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Globe, LockKeyhole, PanelLeftOpen, Plus, RotateCw, X } from 'lucide-react';
 import { address, viewable, type PageCommand, type PageState } from './browser.ts';
 import { value } from './api.ts';
 import { useUI } from './context.ts';
@@ -11,6 +11,7 @@ const descriptions = translated({
   blocked: '已拦截此跳转，请在系统浏览器打开。',
   download: '下载已拦截。请在系统浏览器下载文件。',
   popup: '网站尝试打开新窗口，请在系统浏览器继续。',
+  limit: '最多同时打开 12 个标签页，请先关闭一个。',
   failed: '无法加载网页，请检查地址或网络。',
 });
 
@@ -73,7 +74,7 @@ function useViewBounds(failed: boolean) {
   return ref;
 }
 
-export function BrowserPane({ close }: { close: () => void }) {
+export function BrowserPane({ close, controls }: { close: () => void; controls: React.ReactNode }) {
   const { api, notifyError } = useUI();
   const platform = api.platform;
   const [state, set] = useState<PageState>();
@@ -112,11 +113,81 @@ export function BrowserPane({ close }: { close: () => void }) {
       document.removeEventListener('keydown', select);
     };
   }, [platform]);
+  const strip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    mark(undefined);
+    write(undefined);
+    strip.current
+      ?.querySelector('[aria-selected=true]')
+      ?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (state && !state.url && state.tabs.length > 1) bar.current?.focus();
+  }, [state?.active]);
+  const remove = (tab: number) => {
+    if (state?.tabs.length === 1) close();
+    send({ action: 'remove', tab });
+  };
   const url = state?.url ?? '';
   const problem = state?.problem;
   const openOutside = () => void platform.external(url).then(value).catch(notifyError);
   return (
     <section className="web-pane" aria-label={tr('本机浏览器')}>
+      <div className="web-tabs">
+        <Icon label={tr('返回工作面板')} icon={PanelLeftOpen} size={16} onClick={close} />
+        <div
+          className="web-strip"
+          role="tablist"
+          aria-label={tr('网页标签')}
+          ref={strip}
+          onWheel={(e) => {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
+          }}
+        >
+          {state?.tabs.map((tab, index) => {
+            const active = tab.id === state.active;
+            const title = tab.title || (tab.url ? new URL(tab.url).host : tr('新标签页'));
+            return (
+              <div
+                key={tab.id}
+                className={'web-tab' + (active ? ' active' : '')}
+                onAuxClick={(e) => {
+                  if (e.button === 1) remove(tab.id);
+                }}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  tabIndex={active ? 0 : -1}
+                  title={tab.url || title}
+                  aria-label={title}
+                  onClick={() => send({ action: 'select', tab: tab.id })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Delete') return remove(tab.id);
+                    if (!['ArrowRight', 'ArrowLeft'].includes(e.key)) return;
+                    e.preventDefault();
+                    const step = e.key === 'ArrowRight' ? 1 : -1;
+                    const next = (index + step + state.tabs.length) % state.tabs.length;
+                    send({ action: 'select', tab: state.tabs[next].id });
+                    strip.current?.querySelectorAll('button[role=tab]')[next]?.closest('button')?.focus();
+                  }}
+                >
+                  {tab.loading ? <RotateCw size={13} className="spin" /> : <Globe size={13} />}
+                  <bdi className="clip">{title}</bdi>
+                </button>
+                <Icon
+                  size={13}
+                  label={state.tabs.length === 1 ? tr('关闭网页') : tr('关闭标签页 · {0}', title)}
+                  icon={X}
+                  onClick={() => remove(tab.id)}
+                />
+              </div>
+            );
+          })}
+        </div>
+        <Icon label={tr('新建标签页')} icon={Plus} onClick={() => send({ action: 'new' })} />
+        <span className="fill" />
+        {controls}
+      </div>
       <form
         className="web-bar"
         onSubmit={(e) => {
@@ -190,14 +261,6 @@ export function BrowserPane({ close }: { close: () => void }) {
           />
         </label>
         <Icon label={tr('在系统浏览器打开')} icon={ArrowUpRight} disabled={!url} onClick={openOutside} />
-        <Icon
-          label={tr('关闭网页')}
-          icon={X}
-          onClick={() => {
-            send({ action: 'close' });
-            close();
-          }}
-        />
       </form>
       {(invalid || problem) && (
         <small className="web-problem" role="status">
@@ -209,7 +272,7 @@ export function BrowserPane({ close }: { close: () => void }) {
           <div className="web-start">
             <Globe size={34} strokeWidth={1.35} />
             <strong>{tr('在本机浏览')}</strong>
-            <small>{tr('输入网址并按 Enter 打开。切换助手时网页会保留，关闭网页后清除本次浏览数据。')}</small>
+            <small>{tr('输入网址并按 Enter 打开。切换助手保留标签页，关闭最后一页清除浏览数据。')}</small>
             <small>{tr('Bot 和 Worker 无法查看或操作此页面。')}</small>
           </div>
         )}

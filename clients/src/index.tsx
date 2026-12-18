@@ -259,6 +259,7 @@ function Workspace(props: Props) {
           <div role="status" className="network">
             {data.problem ?? tr('正在重新连接…')}
             <span>{tr("普通私聊可暂存，恢复后自动发送")}</span>
+            {window.botmeld?.switchTransport && <button className="link" onClick={() => open({kind:'devices'})}>{tr('切换连接')}</button>}
             <button className="link" onClick={() => void client.connect()}>
               <RefreshCw size={13} /> {tr("重连")}
             </button>

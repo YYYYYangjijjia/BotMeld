@@ -400,7 +400,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     [pasted, text].filter(Boolean).join('\n\n').trim() || (files?.length ? tr('请查看附件。') : '');
   function add(files: File[]) {
     if (!supports || busy || progress !== undefined) {
-      say(m.provider ? tr('此引擎目前仅支持文字对话。') : tr('请在空闲的 Bot 私聊输入框添加附件'));
+      say(m.provider ? tr('此引擎暂不支持上传附件，请切换到 Codex。') : tr('请在空闲的 Bot 私聊输入框添加附件'));
       return;
     }
     client.selectFiles(sid, files);

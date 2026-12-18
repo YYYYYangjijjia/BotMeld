@@ -9,13 +9,19 @@ import {
   serverProtocol,
   type Connection,
   type Pairing,
+  type Transport,
+  type Routes,
   type Frame,
   type Route,
   type Params,
   type Reply,
 } from '../src/platform.ts';
 
-export type Credential = Omit<Connection, 'persistent'> & { token: string };
+export type Credential = Omit<Connection, 'persistent'> & {
+  token: string;
+  direct?: string;
+  lastSsh?: { host: string; port: number };
+};
 export interface Vault {
   persistent: boolean;
   read(): Credential | null;
@@ -79,6 +85,26 @@ async function verify(origin: string, expected: string) {
   if (identity.protocol !== serverProtocol) throw new Error('unsupported_version');
   if (!id(expected) || identity.instanceId !== expected) throw new Error('different_server');
 }
+async function testStream(endpoint: string, token: string, cursor: unknown) {
+  const url = new URL(endpoint.replace(/^http/, 'ws') + '/v1/events');
+  url.searchParams.set('after', Number.isSafeInteger(cursor) ? String(cursor) : '0');
+  await new Promise<void>((resolve, reject) => {
+    const ws = new WebSocket(url, {
+      headers: { authorization: 'Bearer ' + token },
+      handshakeTimeout: 12000,
+      followRedirects: false,
+      perMessageDeflate: false,
+      maxPayload: 8 * 1024 * 1024,
+    });
+    ws.on('error', () => reject(new Error('connection_lost')));
+    ws.once('close', () => reject(new Error('connection_lost')));
+    ws.once('open', () => {
+      resolve();
+      ws.terminate();
+    });
+  });
+}
+
 export class Link {
   private credentials: Credential | null = null;
   private close?: () => void;
@@ -90,16 +116,94 @@ export class Link {
   private issue: typeof issueOverSsh;
   private pairing?: AbortController;
   private emit: (frame: Frame) => void;
-  readonly speech = new SpeechStream(event=>this.emit({kind:'voice',event}));
-  voice(frame:VoiceInput) {
-    const c=this.current();
-    return this.speech.command(frame,this.endpoint(c),c.token);
+  readonly speech = new SpeechStream((event) => this.emit({ kind: 'voice', event }));
+  voice(frame: VoiceInput) {
+    const c = this.current();
+    return this.speech.command(frame, this.endpoint(c), c.token);
   }
   constructor(vault: Vault, emit: (frame: Frame) => void, tunnel = new SshTunnel(), issue = issueOverSsh) {
     this.issue = issue;
     this.tunnel = tunnel;
     this.vault = vault;
     this.emit = emit;
+  }
+  transports(): Routes | null {
+    const c = this.credentials ?? this.vault.read();
+    if (!c) return null;
+    return {
+      ssh: !!c.sshHost,
+      host: c.sshHost ?? c.lastSsh?.host,
+      port: c.sshHost ? Number(new URL(c.origin).port || 80) : c.lastSsh?.port,
+      direct: c.sshHost ? c.direct : c.origin,
+    };
+  }
+
+  // Only a pinned address or the HTTPS address advertised over an already
+  // authenticated SSH connection may receive the existing device token.
+  private rememberDirect(c: Credential, advertised: unknown) {
+    if (c.sshHost && !c.direct && typeof advertised === 'string' && advertised.startsWith('https://')) {
+      c = { ...c, direct: serverAddress(advertised) };
+      this.vault.write(c);
+    }
+    return c;
+  }
+
+  async switchTransport(target: Transport) {
+    if (this.busy) throw new Error('pairing_busy');
+    const c = this.credentials ?? this.vault.read();
+    if (!c) throw new Error('not_paired');
+    if (this.speech.active) throw new Error('speech_busy');
+    const epoch = this.epoch;
+    this.busy = true;
+    try {
+      let next: Credential;
+      if (target.kind === 'ssh' && !c.sshHost) {
+        if (!Number.isSafeInteger(target.port) || target.port < 1 || target.port > 65535)
+          throw new Error('ssh_invalid_target');
+        next = {
+          ...c,
+          direct: c.origin,
+          origin: 'http://127.0.0.1:' + target.port,
+          sshHost: target.host,
+          lastSsh: { host: target.host, port: target.port },
+        };
+        if (!next.sshHost) throw new Error('ssh_invalid_target');
+      } else if (target.kind === 'direct' && c.sshHost && c.direct) {
+        next = {
+          ...c,
+          sshHost: undefined,
+          origin: serverAddress(c.direct),
+          lastSsh: { host: c.sshHost, port: Number(new URL(c.origin).port || 80) },
+        };
+      } else throw new Error('invalid_route');
+
+      const url = await this.verified(next, c.instanceId);
+      if (epoch !== this.epoch) throw new Error('not_paired');
+      const data = await json(url, 'devices', undefined, c.token);
+      if (data.instanceId !== c.instanceId || data.self?.id !== c.deviceId)
+        throw new Error('different_server');
+      await testStream(url, c.token, data.cursor);
+      if (epoch !== this.epoch) throw new Error('not_paired');
+      if (this.speech.active) throw new Error('speech_busy');
+      if (this.endpoint(next) !== url) throw new Error('connection_lost');
+      next.manage = !!data.self.manage;
+      this.vault.write(next);
+      this.epoch++;
+      this.unwatch();
+      if (c.sshHost) {
+        this.tunnel.close();
+        this.verifiedTunnel = undefined;
+      }
+      return this.opened(next);
+    } catch (error) {
+      if (!c.sshHost) {
+        this.tunnel.close();
+        this.verifiedTunnel = undefined;
+      }
+      throw error;
+    } finally {
+      this.busy = false;
+    }
   }
   private opened(value: Credential) {
     this.credentials = value;
@@ -151,7 +255,12 @@ export class Link {
       const d = await json(endpoint, 'devices', undefined, c.token);
       if (d.instanceId !== c.instanceId || d.self?.id !== c.deviceId) throw new Error('different_server');
       if (epoch !== this.epoch) throw new Error('not_paired');
-      return this.opened({ ...c, origin: serverAddress(c.origin), manage: !!d.self.manage });
+      return this.opened(
+        this.rememberDirect(
+          { ...c, origin: serverAddress(c.origin), manage: !!d.self.manage },
+          d.publicOrigin,
+        ),
+      );
     } catch (error) {
       if (c.sshHost && epoch === this.epoch) this.tunnel.close();
       throw error;
@@ -203,8 +312,9 @@ export class Link {
         manage: !!r.device.manage,
       };
       if (epoch !== this.epoch) throw new Error('not_paired');
-      this.vault.write(cred);
-      return this.opened(cred);
+      const paired = this.rememberDirect(cred, r.publicOrigin);
+      if (paired === cred) this.vault.write(cred);
+      return this.opened(paired);
     } finally {
       if (!this.credentials) this.tunnel.close();
       this.pairing = undefined;

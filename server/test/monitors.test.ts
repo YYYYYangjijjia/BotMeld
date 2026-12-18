@@ -265,3 +265,37 @@ test('a Bot can only propose an approved target based on actual input, withdrawa
   });
   assert.ok(page().items[1]?.settings);
 });
+
+test('host-only catalog accepts a revision-bound proposal without changing live sampling', async (t) => {
+  const { cmd, app } = team(t);
+  cmd('home', 'bot', { name: 'Home' });
+  const page = () => app.monitors.page(administrator);
+  const before = page().items[0]!;
+  const messageId = 'changeHost';
+  const args = { messageId, target: 'host', paused: true, notify: true, interval: 60 };
+  await app.command({
+    sessionId: 'home',
+    id: messageId,
+    kind: 'message',
+    text: 'Test tool:' + JSON.stringify({ tool: 'monitor_propose', args }),
+  });
+  await until(() => page().proposals.length === 1);
+  const p = page().proposals[0]!;
+  assert.equal(p.paused, true);
+  assert.deepEqual(page().items[0]!.settings, before.settings);
+  const save = {
+    id: 'edit',
+    kind: 'save',
+    target: 'host',
+    revision: before.revision,
+    proposalId: p.id,
+    interval: 60,
+    notify: true,
+    paused: true,
+  };
+  assert.throws(() => app.monitors.command({ id: 'guest', manage: false }, save), /device_admin_required/);
+  app.monitors.command(administrator, save);
+  assert.equal(page().items[0]!.settings?.paused, true);
+  assert.equal(page().proposals.length, 0);
+  assert.throws(() => app.monitors.command(administrator, { ...save, id: 'late' }), /stale_monitor/);
+});

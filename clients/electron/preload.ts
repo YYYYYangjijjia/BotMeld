@@ -13,6 +13,8 @@ const platform: Platform = {
     ipcRenderer.on('bm:update-status', listener);
     return () => ipcRenderer.removeListener('bm:update-status', listener);
   },
+  transports: () => ipcRenderer.invoke('bm:transports'),
+  switchTransport: (target) => ipcRenderer.invoke('bm:switch-transport', target),
   restore: () => ipcRenderer.invoke('bm:restore'),
   pair: (data) => ipcRenderer.invoke('bm:pair', data),
   forget: () => ipcRenderer.invoke('bm:forget'),

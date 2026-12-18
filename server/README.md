@@ -1,6 +1,8 @@
 # BotMeld Server
 
-这是 BotMeld 的单用户本机服务。用户可以连续给常驻 Bot 发消息。Worker 共用引擎适配和消息存储，各有独立执行会话。Server 管理通用派工、项目共享板、原委托对话中的提问与审批、设备配对及重连。先读[协作协议与联调边界](../docs/server-work.md)和[开发计划](../docs/v0.1-plan.md#第一阶段开发与验收)。受管成员通过 Codex 执行任务，常驻 Bot 与独立对话也支持 [Claude Code 和 Antigravity 文字私聊](../docs/desktop-v0.3.2.md)。另有[原生会话直连](../docs/desktop-native-sessions.md)，支持 Codex、Claude Code 和只读的 Antigravity。
+这是 BotMeld 的单用户本机服务。用户可以连续给常驻 Bot 发消息。Worker 共用引擎适配和消息存储，各有独立执行会话。Server 管理通用派工、项目共享板、原委托对话中的提问与审批、设备配对及重连。先读[协作协议与联调边界](../docs/server-work.md)和[开发计划](../docs/v0.1-plan.md#第一阶段开发与验收)。受管成员可通过 [Codex、Claude Code 或 Antigravity 执行任务](../docs/desktop-v0.3.3.md)。独立对话中的 Claude Code 与 Antigravity 仍仅支持文字。另有[原生会话直连](../docs/desktop-native-sessions.md)，支持 Codex、Claude Code 和只读的 Antigravity。
+
+管理设备的[服务器文件浏览](../docs/file-previews.md)可通过 `BOTMELD_FILE_ROOTS` 配置额外的只读目录。与项目接入和 Bot 权限独立，默认关闭。
 
 ## 本地验收
 
@@ -211,4 +213,4 @@ SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按�
 - 先保留命令 ID，落盘最终状态、事件和回执。进程意外退出时，无法确认的回执标为 `receipt_uncertain`，新投递按[原生证据和投递阶段](../docs/engine-recovery.md)恢复。确认尚未发出的队列可继续，已尝试的输入先核对，不能确认时才请求人工处理。缺少投递证据的旧版队列保留暂停。
 - 默认空闲时限为查看中 10 分钟、普通 Bot 2 分钟、Worker 1 分钟。生成中、待审批、排队中和存在未核实后台终端的进程受保护。断线只撤销查看状态。Bot 收到消息却缺少进程时，优先释放无人查看且空闲最久的宿主，必要时释放正在查看的空闲宿主，保留对话和绑定。
 - [handoff.ts](src/handoff.ts) 通过模拟接收方验证方案 C。只接收显式登记的短事实和版本引用，按目标原生线程独立确认。受管成员的跨引擎自动交接尚未开放。此模块与个人原生会话直连相互独立。
-- 当前处理受管的本机 Codex 会话。[原生子代理](src/codex/native.ts)由引擎管理，Server 只向父轮次发中断，并按需向引擎核对仍有活动的子线程。不能保证发现已脱离进程树的后代、远程任务或外部副作用。无法确认时只标记相应执行待核对。`resourceId` 可排斥同一作用域内显式声明的冲突任务，无法自动识别任意文件或外部资源冲突。真实远端执行、平台权限与客户端展示仍需联调。
+- 以下执行控制说明针对本机 Codex 会话。[原生子代理](src/codex/native.ts)由引擎管理，Server 只向父轮次发中断，并按需向引擎核对仍有活动的子线程。不能保证发现已脱离进程树的后代、远程任务或外部副作用。无法确认时只标记相应执行待核对。`resourceId` 可排斥同一作用域内显式声明的冲突任务，无法自动识别任意文件或外部资源冲突。真实远端执行、平台权限与客户端展示仍需联调。

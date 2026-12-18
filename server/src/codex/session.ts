@@ -172,6 +172,7 @@ export class CodexSession {
   private readonly host?: Host;
   private shared?: SharedWriter;
   private limited = false;
+  private sharedInstructions?: string;
   private readOnly = false;
   get sharing() {
     return this.shared && { limited: this.limited, readOnly: this.readOnly };
@@ -259,6 +260,9 @@ export class CodexSession {
       session.owner = await accountKey(session.wire);
       if (options.accountKey && options.accountKey !== session.owner) throw new Fault('profile_changed', 409);
       const cold = await session.shared?.cold();
+      // A hot shared thread cannot replace its session configuration. Supply
+      // current managed instructions only on turns started through BotMeld.
+      if (session.shared && !cold) session.sharedInstructions = options.instructions;
       const base = {
         cwd: launch.cwd,
         model: options.model,
@@ -557,7 +561,10 @@ export class CodexSession {
       };
       params.collaborationMode = {
         mode: options.plan ? 'plan' : 'default',
-        settings: { model: options.model ?? this.model, reasoning_effort: options.effort },
+        settings: {
+          model: options.model ?? this.model, reasoning_effort: options.effort,
+          ...(this.sharedInstructions && { developer_instructions: this.sharedInstructions }),
+        },
       };
       const ack = object(await this.wire.request('turn/start', params));
       const id = string(object(ack.turn).id);

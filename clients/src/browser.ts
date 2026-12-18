@@ -1,16 +1,20 @@
 export type PageRect = { x: number; y: number; width: number; height: number };
 export type PageCommand =
-  | { action: 'go'; address: string }
+  | { action: 'go' | 'open'; address: string }
+  | { action: 'select' | 'remove'; tab: number }
+  | { action: 'new' }
   | { action: 'place'; rect?: PageRect }
   | { action: 'status' | 'reload' | 'back' | 'forward' | 'stop' | 'close' };
 export type PageState = {
+  active: number;
+  tabs: { id: number; title: string; url: string; loading: boolean }[];
   url: string;
   loading: boolean;
   back: boolean;
   forward: boolean;
   revision: number;
   focusAddress?: true;
-  problem?: 'blocked' | 'download' | 'failed' | 'popup';
+  problem?: 'blocked' | 'download' | 'failed' | 'popup' | 'limit';
 };
 
 export function isLocal(url: URL) {

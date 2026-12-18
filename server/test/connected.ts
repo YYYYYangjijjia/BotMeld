@@ -23,10 +23,11 @@ export async function connected(
   monitorTargets: Target[] = [],
   nativeProviders?: NativeProvider[],
   engines?: Pick<NonNullable<Parameters<typeof team>[1]>, 'harness' | 'chatEngines'>,
+  folders?: Parameters<typeof listen>[1]['folders'],
 ) {
   const suite = team(t, { clock, monitorTargets, nativeProviders, ...engines });
   const token = randomBytes(32).toString('hex');
-  const server = await listen(suite.app, { token });
+  const server = await listen(suite.app, { token, folders });
   const admin = new Client(server.port, token);
   const invite = (c = admin, manage = false) =>
     request<{ inviteId: string; instanceId: string; code: string; protocol: number }>(c, '/devices', {

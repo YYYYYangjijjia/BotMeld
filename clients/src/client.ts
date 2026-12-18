@@ -179,12 +179,28 @@ export class Client {
       void this.persist();
     };
   }
-  async connect(pair?: Pairing) {
+  private switching = false;
+  async switchTransport(target: import('./platform.ts').Transport) {
+    if (this.switching || !this.bridge.switchTransport) throw Error('pairing_busy');
+    this.switching = true;
+    clearTimeout(this.reconnectTimer);
+    let next: Connection;
+    try {
+      next = value(await this.bridge.switchTransport(target));
+    } finally {
+      this.switching = false;
+      if (this.data.status === 'offline')
+        this.reconnectTimer = setTimeout(() => void this.connect(), this.retryDelay);
+    }
+    await this.connect(undefined, next);
+  }
+  async connect(pair?: Pairing, switched?: Connection) {
+    if (this.switching) return;
     this.cancel();
     const g = this.generation;
     this.patch({ status: 'connecting', problem: undefined });
     try {
-      const account = value(await (pair ? this.bridge.pair(pair) : this.bridge.restore()));
+      const account = switched ?? value(await (pair ? this.bridge.pair(pair) : this.bridge.restore()));
       if (g !== this.generation) return;
       if (!account) {
         this.patch({ status: 'pair' });
@@ -307,10 +323,11 @@ export class Client {
       return;
     }
     this.patch({ status: 'offline', problem: explain(error) });
-    this.reconnectTimer = setTimeout(() => void this.connect(), this.retryDelay);
+    if (!this.switching) this.reconnectTimer = setTimeout(() => void this.connect(), this.retryDelay);
     this.retryDelay = Math.min(20000, this.retryDelay * 1.7);
   }
   async forget() {
+    if (this.switching) throw Error('pairing_busy');
     this.cancel();
     clearTimeout(this.saveTimer);
     value(await this.bridge.forget());

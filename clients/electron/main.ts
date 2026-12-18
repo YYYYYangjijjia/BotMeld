@@ -104,6 +104,8 @@ async function launch() {
       win.webContents.send('bm:update-status', state);
   });
   bind('update', (command: UpdateCommand) => update(win!, command));
+  bind('transports', () => link.transports());
+  bind('switch-transport', link.switchTransport.bind(link));
   bind('pair', link.pair.bind(link));
   let browser: Browser;
   bind('browser', (command: PageCommand) => browser.command(command));

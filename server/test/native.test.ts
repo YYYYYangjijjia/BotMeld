@@ -439,10 +439,10 @@ test('permissions apply to direct API and read/list through a managed Bot, even 
       text: 'Test tool:' + JSON.stringify({ tool: 'native_session', args }),
     });
     await request(guest, '/messages', ask('guest' + i));
-    await until(() => replies(alice.sessionId).length > 2 * i);
+    await until(() => replies(alice.sessionId)[2 * i]?.status === 'complete');
     assert.doesNotMatch(replies(alice.sessionId).at(-1)!.text, /personal original content|canRelay/);
     await request(a, '/messages', ask('owner' + i));
-    await until(() => replies(alice.sessionId).length > 2 * i + 1);
+    await until(() => replies(alice.sessionId)[2 * i + 1]?.status === 'complete');
     assert.match(replies(alice.sessionId).at(-1)!.text, i ? /personal original content/ : /canRelay/);
   }
   const links = store.db.prepare('SELECT data FROM native_links').all();

@@ -72,3 +72,70 @@ test('managed chats switch providers at idle, preserve distinct bindings, hide r
   assert.deepEqual(l.state('a')!.binding, codex);
   assert.doesNotMatch(JSON.stringify([app.snapshot(), app.store.after(0, 100), info]), /PRIVATE/);
 });
+
+test('Workers inherit the Bot engine or use an explicit engine, then report to the original conversation', async (t) => {
+  const { app, cmd, l, task, worker, state, replies } = team(t, { chatEngines: engineFixture(t) });
+  await app.inspect('claude');
+  cmd('boss', 'bot', {
+    name: 'Bot',
+    provider: 'claude',
+    model: 'sonnet',
+    delegation: 'Prefer independent reviews.',
+  });
+  assert.equal(l.actor('boss')?.delegation, 'Prefer independent reviews.');
+  const one = task('boss', 'First');
+  const two = task('boss', 'Second', 'review', { workerProvider: 'antigravity' });
+  assert.equal(worker(one).provider, 'claude');
+  assert.equal(worker(one).model, 'sonnet');
+  assert.equal(worker(two).provider, 'antigravity');
+  assert.equal(worker(two).model, undefined);
+  assert.equal(worker(two).delegation, undefined);
+  assert.throws(
+    () => task('boss', 'Bad', 'review', { workerId: worker(one).id, workerProvider: 'codex' }),
+    /invalid_worker/,
+  );
+  await until(
+    () =>
+      [one, two].every((id) => l.task(id).status === 'submitted') &&
+      replies('boss').length > 0 &&
+      !state('boss')?.active,
+  );
+  assert.ok([one, two].every((id) => !l.state(worker(id).sessionId)?.binding));
+  cmd('boss', 'profile', { delegation: null });
+  assert.equal(l.actor('boss')?.delegation, undefined);
+});
+
+test('managed tool permissions reject outside paths and stale approvals', async (t) => {
+  const { ManagedTools } = await import('../src/managed-tools.ts');
+  const { symlinkSync } = await import('node:fs');
+  const { root } = team(t);
+  symlinkSync('/tmp', root + '/outside');
+  let request = '';
+  const tools = new ManagedTools(
+    {
+      cwd: root,
+      approvals: true,
+      instructions: '',
+      tools: [],
+      policy: { write: true, web: false, memory: false, apps: false, extensions: [], subagents: false },
+    },
+    () => 'turn',
+    (e) => {
+      if (e.type === 'request.opened') request = e.requestId;
+    },
+  );
+  const decisions: boolean[] = [];
+  const capture = (yes: boolean) => decisions.push(yes);
+  tools.permission(1, 'Write', { file_path: root + '/proof.txt' }, capture);
+  tools.permission(2, 'edit', { Path: root + '/outside/file' }, capture);
+  tools.permission(3, 'edit', { Path: root + '/../sibling' }, capture);
+  tools.permission(4, 'Bash', { command: 'pwd' }, capture);
+  assert.deepEqual(decisions, [true, false, false]);
+  assert.ok(request);
+  tools.answer(request, { decision: 'accept' });
+  assert.deepEqual(decisions, [true, false, false, true]);
+  tools.permission(5, 'execute', { CommandLine: 'pwd' }, capture);
+  tools.end();
+  assert.equal(decisions.at(-1), false);
+  assert.throws(() => tools.answer(request, { decision: 'accept' }), /request_expired/);
+});

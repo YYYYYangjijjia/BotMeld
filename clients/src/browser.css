@@ -10,7 +10,7 @@
   flex: none;
   align-items: center;
   gap: 2px;
-  padding: 8px 7px;
+  padding: 5px 7px 7px;
   border-bottom: 1px solid var(--line);
 }
 .web-bar .icon {
@@ -74,3 +74,44 @@
 .web-start > small {
   line-height: 1.65;
 }
+.web-tabs, .web-strip, .web-tab, .web-tab [role=tab] {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.web-tabs {
+  padding: 6px 6px 0;
+  min-height: 38px;
+  flex: none;
+  gap: 2px;
+}
+.web-strip {
+  gap: 3px;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+}
+.web-strip::-webkit-scrollbar { display: none; }
+.web-tab {
+  flex: 1 1 158px;
+  min-width: 89px;
+  max-width: 192px;
+  color: var(--dim);
+  padding-right: 3px;
+  border-radius: 8px;
+}
+.web-tab:hover { background: var(--hover); }
+.web-tab.active { color: var(--ink); background: var(--soft); }
+.web-tab [role=tab] {
+  flex: 1;
+  gap: 6px;
+  padding: 0 4px 0 9px;
+  height: 30px;
+  color: inherit;
+  font-size: 12px;
+  background: transparent;
+}
+.web-tab svg { flex: none; }
+.web-tab .icon { width: 22px; height: 22px; }
+.web-tabs > .icon { width: 27px; height: 27px; flex: none; }
+.web-tab button:focus-visible { outline-offset: -2px; }

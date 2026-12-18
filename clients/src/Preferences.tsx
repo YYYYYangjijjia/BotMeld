@@ -1,3 +1,4 @@
+import { TransportSwitch } from './Connect.tsx';
 import { Language } from './Language.tsx';
 import { sharedInfo } from './recovery.ts';
 import { tr, translated } from './locale.ts';
@@ -202,6 +203,7 @@ export function Devices() {
           <small>{connectionLabel(self)}</small>
         </div>
       </div>
+      <TransportSwitch client={client} />
       {!self.persistent && (
         <small className="caution">{tr("系统安全存储不可用。配对、草稿和离线消息仅在本次运行期间保留。")}</small>
       )}
@@ -400,7 +402,7 @@ function ProviderPicker({ provider, change }: { provider: Member['provider']; ch
         <option value="claude">Claude Code</option>
         <option value="antigravity">Antigravity</option>
       </select>
-      {provider && <small>{tr('文字私聊使用独立的引擎上下文。附件和派工工具仅在 Codex 可用，后台任务仍由 Codex 处理。')}</small>}
+      {provider && <small>{home.managedEngines ? tr('Bot 和 Worker 用所选引擎执行工作。独立对话仅支持文字，附件请使用 Codex。') : tr('文字私聊使用独立的引擎上下文。附件和派工工具仅在 Codex 可用，后台任务仍由 Codex 处理。')}</small>}
     </Field>
   );
 }
@@ -458,7 +460,7 @@ export function Models({usageOnly = false}: {usageOnly?: boolean}) {
         }, tr('已保存，下轮执行生效'));
       }}
     >
-      {!m?.direct && m?.role !== 'worker' && <ProviderPicker provider={provider} change={p => {
+      {!m?.direct && (home.managedEngines || m?.role !== 'worker') && <ProviderPicker provider={provider} change={p => {
         pick(p); setModel(''); setEffort('');
       }} />}
       <div className="row">

@@ -599,31 +599,8 @@ export function Inspector({
     select({ taskId: t.taskId, version: t.report!.version });
     show('files');
   };
-  return (
+  const controls = (
     <>
-      {phone && bot && !project && <Grip full={full} change={setFull} hide={hide} />}
-      <header className="panel-caption">
-        {phone && project && <Icon label={tr("返回")} icon={ArrowLeft} onClick={hide} />}
-        {project ? <ProjectIcon p={project} /> : bot && <Avatar member={bot} size={28} />}
-        <strong className="clip">
-          {project ? project.name : bot ? bot.name + tr(' 的工作') : current?.name}
-        </strong>
-        <span className="fill" />
-        {available && (
-          <Icon label={tr('打开网页')} icon={Globe} aria-pressed={web}
-            onClick={() => web ? show(previous.current) : show('web')} />
-        )}
-        {project ? (
-          <Icon label={tr("项目设置")} icon={Settings2} onClick={() => open({ kind: 'project', project })} />
-        ) : (
-          bot && (
-            <Icon
-              label={bot.name + tr(' 的成员设置')}
-              icon={Settings2}
-              onClick={() => open({ kind: 'profile', member: bot })}
-            />
-          )
-        )}
         {!narrow && (
           <Icon
             label={expanded ? tr('还原右栏') : tr('展开右栏')}
@@ -633,24 +610,56 @@ export function Inspector({
           />
         )}
         <Icon label={tr("关闭右栏")} size={16} icon={X} onClick={hide} />
-      </header>
-      <header className="panel-head" hidden={half}>
-        <div className="tabs scroll" role="group" aria-label={tr("工作栏页面")}>
-          {options.map((p) => (
-            <button
-              key={p}
-              aria-pressed={tab === p}
-              onClick={() => {
-                if (p === 'files' && tab === 'files') select(undefined);
-                show(p);
-              }}
-            >
-              {!project && p === 'members' ? (locale()==='en'?tr('工作者'):'Worker') : tabs[p]}
-            </button>
-          ))}
+    </>
+  );
+  return (
+    <>
+      {phone && bot && !project && <Grip full={full} change={setFull} hide={hide} />}
+      {!web && (
+        <div className="panel-top">
+          <header className="panel-caption">
+            {phone && project && <Icon label={tr("返回")} icon={ArrowLeft} onClick={hide} />}
+            {project ? <ProjectIcon p={project} /> : bot && <Avatar member={bot} size={28} />}
+            <strong className="clip">
+              {project ? project.name : bot ? bot.name + tr(' 的工作') : current?.name}
+            </strong>
+            <span className="fill" />
+            {available && (
+              <Icon label={tr('打开网页')} icon={Globe}
+                onClick={() => show('web')} />
+            )}
+            {project ? (
+              <Icon label={tr("项目设置")} icon={Settings2} onClick={() => open({ kind: 'project', project })} />
+            ) : (
+              bot && (
+                <Icon
+                  label={bot.name + tr(' 的成员设置')}
+                  icon={Settings2}
+                  onClick={() => open({ kind: 'profile', member: bot })}
+                />
+              )
+            )}
+            {controls}
+          </header>
+          <header className="panel-head" hidden={half}>
+            <div className="tabs scroll" role="group" aria-label={tr("工作栏页面")}>
+              {options.map((p) => (
+                <button
+                  key={p}
+                  aria-pressed={tab === p}
+                  onClick={() => {
+                    if (p === 'files' && tab === 'files') select(undefined);
+                    show(p);
+                  }}
+                >
+                  {!project && p === 'members' ? (locale()==='en'?tr('工作者'):'Worker') : tabs[p]}
+                </button>
+              ))}
+            </div>
+          </header>
         </div>
-      </header>
-      {web && <BrowserPane close={() => show(previous.current)} />}
+      )}
+      {web && <BrowserPane controls={controls} close={() => show(previous.current)} />}
       {(!web && fallback) || (
         <>
           <Page offsets={offsets} visible={tab === 'overview'}>
@@ -681,7 +690,7 @@ export function Inspector({
                 <ReportView key={file.taskId + file.version} {...file} botId={bot.id} />
               </>
             ) : (tab === 'files' || (web && previous.current === 'files')) && (
-              <ProjectFiles key={project?.id} projectId={project?.id}>
+              <ProjectFiles key={project?.id ?? current?.sessionId} projectId={project?.id}>
                 <Attachments />
                 {bot && (
                   <Group name={tr("成果文件")}>

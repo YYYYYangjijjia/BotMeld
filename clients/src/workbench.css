@@ -331,3 +331,25 @@
     gap: 0;
   }
 }
+
+/* Only the panel width determines whether title and sections fit together. */
+.panel-top { flex: none; min-width: 0; }
+@container panel (min-width: 690px) {
+  .panel-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px 0 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .panel-top .panel-caption { display: contents; }
+  .panel-top .panel-caption strong { max-width: min(27cqw, 320px); }
+  .panel-top .panel-caption .fill { display: none; }
+  .panel-top .panel-caption > .icon { order: 1; flex: none; }
+  .right .panel-top .panel-head {
+    height: 47px;
+    border: 0;
+    flex: 1;
+    min-width: 0;
+  }
+}

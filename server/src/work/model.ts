@@ -16,6 +16,7 @@ export type Member = {
   role: Role;
   title?: string;
   instructions?: string;
+  delegation?: string;
   quick?: true;
   hidden?: boolean;
   archivePending?: boolean;
@@ -77,6 +78,7 @@ export type Task = {
   chain: string[];
   ownerId: string;
   assignedBy?: string;
+  workerProvider?: 'codex' | 'claude' | 'antigravity';
   executorId?: string;
   origin: { botId: string; sessionId: string; turnId?: string; basedOn: Ref[]; sourceDevice?: string };
   reportTo: { botId: string; sessionId: string };

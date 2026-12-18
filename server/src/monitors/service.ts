@@ -19,6 +19,7 @@ type Proposal = {
   at: number;
   interval: number;
   notify: boolean;
+  paused?: boolean;
 };
 type Check = {
   due: number;
@@ -222,16 +223,16 @@ export class Monitors {
         return { refs, items: Array.from(this.targets.values(), (t) => this.describe(t)) };
       },
     );
-    if (this.targets.size === 1) return [list];
     return [
       list,
       localTool(
         'monitor_propose',
-        'Draft a new monitor for a target from monitor_list. Use the exact user message ID from refs. A human manager must confirm before any probe starts. Do not claim activation.',
+        'Draft a new monitor or change settings for an approved target from monitor_list, including the server. Use the exact human message ID from refs. Preserve settings the user did not mention. A human manager must confirm this draft. Never claim it took effect.',
         {
           target: { type: 'string' },
           interval: { type: 'integer' },
           notify: { type: 'boolean' },
+          paused: { type: 'boolean', description: 'True to pause, false to resume. Omit to preserve.' },
           messageId: { type: 'string' },
         },
         ['target', 'interval', 'notify', 'messageId'],
@@ -241,9 +242,19 @@ export class Monitors {
           const target = safeId(args.target),
             t = this.targets.get(target);
           if (!t) throw new Fault('unknown_monitor', 404);
-          const { interval, notify } = preferences(t, { ...args, paused: false });
           const cfg = this.config(target);
-          if (cfg.settings) throw new Fault('monitor_registered', 409);
+          const { interval, notify, paused } = preferences(t, {
+            paused: cfg.settings?.paused ?? false,
+            ...args,
+          });
+          if (!cfg.settings && paused) throw new Fault('invalid_monitor_settings', 400);
+          if (
+            cfg.settings &&
+            cfg.settings.interval === interval &&
+            cfg.settings.notify === notify &&
+            cfg.settings.paused === paused
+          )
+            return { unchanged: true, awaitingHumanConfirmation: false };
           const id = localId('monitor', state.id, ref, target, cfg.revision);
           const p: Proposal = {
             id,
@@ -254,6 +265,7 @@ export class Monitors {
             at: this.clock(),
             interval,
             notify,
+            paused,
           };
           this.store.transaction(() => {
             const { db } = this.store;
@@ -264,7 +276,7 @@ export class Monitors {
                 .run(id, p.at, JSON.stringify(p)).changes
             ) {
               const old = this.drafts().find((d) => d.id === id);
-              if (old?.interval !== interval || old.notify !== notify)
+              if (old?.interval !== interval || old.notify !== notify || !!old.paused !== paused)
                 throw new Fault('monitor_proposal_conflict', 409);
               return;
             }

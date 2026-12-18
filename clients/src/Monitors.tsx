@@ -358,7 +358,8 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
       },
       cfg ? (paused ? tr('监控已暂停') : tr('监控设置已更新')) : tr('已添加监控 · ') + monitorName(m),
     );
-  const dirty = !cfg || cfg.interval !== interval || cfg.notify !== notify;
+  const paused = proposal?.paused ?? cfg?.paused ?? false;
+  const dirty = !cfg || cfg.interval !== interval || cfg.notify !== notify || paused !== cfg.paused;
   return (
     <div className="mon-editor">
       <div className="setting">
@@ -395,7 +396,7 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
             {tr("忽略")}
           </button>
         )}
-        {cfg && m.kind !== 'host' && (
+        {cfg && !proposal && m.kind !== 'host' && (
           <Icon
             icon={Trash2}
             label={tr("移除监控")}
@@ -413,14 +414,14 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
           />
         )}
         <span className="fill" />
-        {cfg && (
+        {cfg && !proposal && (
           <button className="secondary" disabled={disabled} onClick={() => save(!cfg.paused)}>
             {cfg.paused ? <Play size={14} /> : <Pause size={14} />}
             {cfg.paused ? tr('恢复监控') : tr('暂停监控')}
           </button>
         )}
-        <button className="primary" disabled={disabled || !dirty} onClick={() => save(cfg?.paused ?? false)}>
-          {cfg ? tr('保存') : tr('确认添加')}
+        <button className="primary" disabled={disabled || !dirty} onClick={() => save(paused)}>
+          {!cfg ? tr('确认添加') : !proposal ? tr('保存') : paused === cfg.paused ? tr('确认修改') : paused ? tr('确认暂停') : tr('确认恢复')}
         </button>
       </div>
     </div>
@@ -575,16 +576,17 @@ function ProposalCards({ drafts }: { drafts: Proposal[] }) {
   const { items } = useMonitors();
   return drafts.map((p) => {
     const m = items.find((t) => t.id === p.target);
-    if (!m || m.settings) return null;
+    if (!m || m.revision !== p.revision) return null;
     return (
       <section className="mon-proposal" key={p.id}>
         <h3>
           <Activity size={16} />
-          {tr("添加监控 ·")} {monitorName(m)}
+          {m.settings ? tr('调整监控 ·') : tr("添加监控 ·")} {monitorName(m)}
         </h3>
         <small>
           {source(m)} · <Time at={p.at} />
         </small>
+        {m.settings && <small>{tr('当前设置')} · {m.settings.paused ? tr('已暂停') : tr('运行中')} · {every(m.settings.interval)} · {m.settings.notify ? tr('提醒已开启') : tr('提醒已关闭')}</small>}
         <Editor m={m} proposal={p} />
       </section>
     );

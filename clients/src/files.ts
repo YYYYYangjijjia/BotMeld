@@ -97,9 +97,10 @@ export async function readFile(
 }
 
 export type ProjectEntry = Extract<Results['projectFiles'], { items: unknown }>['items'][number];
+export type FileLocation = {projectId: string} | {memberId: string} | {server: '1'};
 export async function readProjectFile(
   api: Api,
-  projectId: string,
+  location: FileLocation,
   path: string,
   item: ProjectEntry,
   valid: () => boolean,
@@ -111,7 +112,7 @@ export async function readProjectFile(
   let offset = 0;
   do {
     if (!valid()) throw new Error('connection_lost');
-    const chunk = await api.call('projectFiles', { projectId, path, revision: item.revision, offset });
+    const chunk = await api.call('projectFiles', { ...location, path, revision: item.revision, offset });
     if (!valid()) throw new Error('connection_lost');
     if (
       !('content' in chunk) ||

@@ -41,7 +41,7 @@ function External({ href, children }: { href?: string; children?: ReactNode }) {
         e.preventDefault();
         if (inside && !e.ctrlKey && !e.metaKey && !e.currentTarget.closest('dialog')) {
           show('web');
-          void api.platform.browser!({ action: 'go', address: href }).then(value).catch(notifyError);
+          void api.platform.browser!({ action: 'open', address: href }).then(value).catch(notifyError);
           return;
         }
         void api.platform.external(href).then(value).catch(notifyError);

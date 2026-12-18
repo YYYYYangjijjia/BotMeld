@@ -458,6 +458,50 @@ test('SSH pairing, events, tunnel loss and application restart retain one device
   assert.equal(vault.read(), null);
 });
 
+test('switch routes without re-pairing, including a cold offline start and failure before promotion', async t => {
+  const {server, grant, vault, app} = await setup(t);
+  const other = await setup(t);
+  // A tunnel double supplies only the TCP endpoint. Verify with real
+  // identity, authenticated requests and a real events WebSocket.
+  let endpoint = other.origin;
+  class TestTunnel extends SshTunnel {
+    opened = false;
+    override async open() { this.opened = true; return endpoint }
+    override url() { assert.ok(this.opened); return endpoint }
+    override close() { this.opened = false }
+  }
+  const tunnel = new TestTunnel();
+  const link = new Link(vault, () => {}, tunnel);
+  t.after(() => link.disconnect());
+  const paired = await link.pair(grant);
+  link.drafts(paired.deviceId, 'drafts');
+  const original = vault.read()!;
+  const ssh = {kind:'ssh' as const, host:'test',port:server.port};
+  await assert.rejects(link.switchTransport(ssh), /different_server/);
+  assert.equal(tunnel.opened, false);
+  assert.equal(vault.read(), original);
+  assert.ok(await link.call('workspace'));
+  endpoint = grant.origin;
+  link.disconnect();
+  const cold = new Link(vault, () => {}, tunnel);
+  t.after(() => cold.disconnect());
+  const next = await cold.switchTransport(ssh);
+  assert.equal(next.deviceId, paired.deviceId);
+  assert.equal(next.sshHost, 'test');
+  assert.ok(!JSON.stringify([next,cold.transports()]).includes(original.token));
+  assert.equal(cold.transports()?.direct, grant.origin);
+  assert.equal(cold.drafts(),'drafts');
+  assert.equal((await cold.restore())?.sshHost, 'test');
+  const back = await cold.switchTransport({kind:'direct'});
+  assert.equal(tunnel.opened, false);
+  assert.equal(back.origin, paired.origin);
+  assert.equal(back.sshHost, undefined);
+  assert.equal(vault.read()?.token, original.token);
+  assert.equal(app.devices.list().filter(d=>d.id===paired.deviceId).length,1);
+  assert.equal(cold.drafts(),'drafts');
+  assert.ok(await cold.call('workspace'));
+});
+
 test('one-time SSH bootstrap pins HTTPS, spends one invite and restores with no SSH or renderer secret', async (t) => {
   const { vault, grant, origin, w } = await setup(t);
   w.register('alice');

@@ -147,6 +147,9 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
     >
       <section>
         <h3>{name}</h3>
+        {home.managedEngines && memberId && home.members.some(m => m.id === memberId && m.provider && !m.quick) && (
+          <small>{tr('工作区写入跟随这里的设置。Codex 的审批方式、应用、插件与 Skills 仅在使用 Codex 时生效。')}</small>
+        )}
         {global && view.review && (
           <>
             <Field label={tr('Codex 审批方式')}>

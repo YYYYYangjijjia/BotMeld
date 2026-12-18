@@ -40,6 +40,7 @@ export class ResumeTools {
   private nonce = randomBytes(32).toString('hex');
   private peer?: Socket;
   private listed = false;
+  private acpCall?: (name: string, args: Dict, reply: ToolReply) => void;
   private verified = false;
   private closed = false;
 
@@ -86,6 +87,24 @@ export class ResumeTools {
     } catch {
       throw unavailable();
     }
+  }
+
+  // A dedicated ACP child has exactly one session and one prompt in flight.
+  // The relay is authenticated by its one-use nonce and owned child PID.
+  // This path is never used for a shared/resumed Codex host.
+  async acpConfig(call: NonNullable<ResumeTools['acpCall']>) {
+    const entry = Object.values(await this.config())[0]!;
+    this.acpCall = call;
+    return {
+      name: 'botmeld',
+      command: entry.command,
+      args: entry.args,
+      env: Object.entries(entry.env).map(([name, value]) => ({ name, value })),
+    };
+  }
+
+  get connected() {
+    return this.listed && !!this.peer && !this.peer.destroyed;
   }
 
   async verify(wire: Wire) {
@@ -205,6 +224,29 @@ export class ResumeTools {
       return this.send(id, { tools: this.tools });
     }
     if (method !== 'tools/call') return this.send(id, { code: -32601, message: 'unsupported_method' }, true);
+    if (this.acpCall) {
+      const key = JSON.stringify(id);
+      const args = p.arguments ?? {};
+      const turnId = this.active();
+      if (
+        !this.connected ||
+        !turnId ||
+        this.used.has(key) ||
+        !record(args) ||
+        typeof p.name !== 'string' ||
+        !this.tools.some((t) => t.name === p.name) ||
+        this.tickets.size >= 32
+      )
+        return this.respond(id, false, 'tool_unavailable');
+      this.used.add(key);
+      const reply: ToolReply = (success, text) => {
+        if (!this.tickets.delete(key)) return;
+        this.respond(id, success, text);
+      };
+      this.tickets.set(key, { reply, call: { id, name: p.name, args, turnId } });
+      this.acpCall(p.name, args, reply);
+      return;
+    }
     const meta = record(p._meta) ? p._meta : {};
     const context = meta['x-codex-turn-metadata'];
     const turnId = this.active();

@@ -14,6 +14,7 @@ import { nativeLimits } from './harness.ts';
 import { Runtime, workspaceKey } from './runtime.ts';
 import { Store } from './store.ts';
 import { listen } from './http.ts';
+import { serverFolders } from './project-files.ts';
 
 function stateFile(cwd: string) {
   const dir = process.env.BOTMELD_STATE_DIR ?? join(homedir(), '.local', 'state', 'botmeld');
@@ -69,6 +70,8 @@ async function main() {
   )
     throw new Fault('invalid_shared_host');
   const file = stateFile(cwd);
+  const folders = serverFolders(process.env.BOTMELD_FILE_ROOTS ?? '', [cwd, dirname(file)]);
+  delete process.env.BOTMELD_FILE_ROOTS;
   const options = {
     chatEngines: { root: join(dirname(file), 'chat-engines') },
     sharedCodex: socket
@@ -111,6 +114,8 @@ async function main() {
     }
     const server = await listen(runtime, {
       token,
+      folders,
+      publicOrigin: process.env.BOTMELD_SSH_PAIRING_URL,
       speech: { directory: dirname(file), apiKey: speechKey },
       port: Number(process.env.BOTMELD_PORT ?? (desktop ? 47380 : 0)),
     });

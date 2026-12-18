@@ -1,5 +1,9 @@
-// Text conversations have a private native session per member and provider.
-// Never open a personal thread, import project hooks or grant tools on this path.
+// Each member owns a separate binding per provider. Only explicitly managed
+// sessions receive workspace tools. Discovery and quick chats remain isolated.
+import { Host } from './codex/host.ts';
+import { ResumeTools } from './codex/resume-tools.ts';
+import { ManagedTools, type Managed } from './managed-tools.ts';
+import type { Answer } from './codex/events.ts';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
@@ -9,14 +13,7 @@ import { digest, Fault, object, record, type Dict } from './common.ts';
 import { planName, type EngineEvent } from './codex/events.ts';
 import { Wire } from './codex/wire.ts';
 import type { StopResult, inspectCodex } from './codex/session.ts';
-import {
-  directory,
-  launchPersonal,
-  nativeId,
-  personalEnv,
-  stamp,
-  type PersonalCLI,
-} from './native/personal.ts';
+import { directory, nativeId, personalEnv, stamp, type PersonalCLI } from './native/personal.ts';
 
 export type ChatProvider = 'claude' | 'antigravity';
 type UsageGroup = { label: string; primary: Window; secondary: Window };
@@ -25,11 +22,17 @@ export type EngineInfo = Awaited<ReturnType<typeof inspectCodex>> & {
   measuredAt?: number;
 };
 export type ChatOptions = { root: string; claude?: PersonalCLI; antigravity?: PersonalCLI };
-export type ChatBinding = { nativeId: string; model: string; accountKey: string };
+export type ChatBinding = {
+  workspace?: string;
+  legacyCwd?: true;
+  nativeId: string;
+  model: string;
+  accountKey: string;
+};
 type Output = (event: EngineEvent) => void;
 type Window = NonNullable<Awaited<ReturnType<typeof inspectCodex>>['quota']>['primary'];
-type Params = { model?: string; effort?: string; saved?: ChatBinding };
-type Child = ReturnType<typeof launchPersonal>;
+type Params = { managed?: Managed; model?: string; effort?: string; saved?: ChatBinding };
+type Child = Host['child'];
 
 const agent = `---
 name: botmeld-chat
@@ -67,6 +70,27 @@ function workspace(root: string, provider: ChatProvider) {
   return cwd;
 }
 
+function agyProfile(root: string, work: Managed) {
+  const tools = ['read_file'];
+  if (work.policy.write) tools.push('write_file', 'edit_file');
+  if (work.approvals) tools.push('run_command');
+  const name = 'botmeld-work-' + tools.length;
+  const path = join(root, '.agents/agents', name + '.md');
+  const source = [
+    '---',
+    'name: ' + name,
+    'description: Managed BotMeld workspace',
+    'mainAgent: true',
+    'subagent: false',
+    'tools: ' + JSON.stringify(tools),
+    'excludeDefaultComponents: true',
+    '---',
+    'Use the assigned workspace only. Use absolute paths. Use the provided BotMeld MCP tools for collaboration.',
+  ].join('\n');
+  if (!existsSync(path)) writeFileSync(path, source, { flag: 'wx', mode: 0o600 });
+  if (!stamp(path, true) || readFileSync(path, 'utf8') !== source) throw new Fault('native_unverified');
+  return name;
+}
 export function claudeQuota(data: unknown) {
   if (!record(data) || !record(data.unifiedWindows)) return null;
   const window = (v: unknown, minutes: number): Window => {
@@ -171,6 +195,10 @@ export class ChatSession {
   readonly dynamicToolNames: string[] = [];
   readonly provider: ChatProvider;
   private readonly proc: Child;
+  private readonly host: Host;
+  private tools?: ManagedTools;
+  private bridge?: ResumeTools;
+  private allowed?: string[];
   private readonly emit: Output;
   private wire?: Wire;
   private running?: Turn;
@@ -182,9 +210,10 @@ export class ChatSession {
   model = '';
   info: EngineInfo = { signedIn: false, models: [], quota: null, quotaError: undefined };
 
-  private constructor(provider: ChatProvider, proc: Child, emit: Output) {
+  private constructor(provider: ChatProvider, host: Host, emit: Output) {
     this.provider = provider;
-    this.proc = proc;
+    this.host = host;
+    this.proc = host.child;
     this.emit = emit;
   }
 
@@ -203,15 +232,38 @@ export class ChatSession {
     const claude = provider === 'claude';
     if (!claude && existsSync(join(env.HOME!, '.gemini/config/hooks.json')))
       throw new Fault('native_unverified');
+    const work = params.managed;
+    if (work && params.saved?.workspace && digest(directory(work.cwd)) !== params.saved.workspace)
+      throw new Fault('native_changed', 409);
+    const legacy = !!params.saved && (!params.saved.workspace || params.saved.legacyCwd);
+    const allowed = [
+      'Read',
+      'Glob',
+      'Grep',
+      ...(work?.policy.write ? ['Edit', 'Write'] : []),
+      ...(work?.approvals ? ['Bash'] : []),
+      ...(work?.policy.web ? ['WebSearch'] : []),
+      ...(work?.policy.subagents ? ['Agent'] : []),
+    ];
     const args = claude
       ? [
           '-p',
           '--verbose',
           '--restricted',
-          '--safe-mode',
           '--strict-mcp-config',
-          '--tools',
-          '',
+          ...(work
+            ? [
+                '--tools',
+                allowed.join(','),
+                '--permission-prompt-tool',
+                'stdio',
+                '--permission-mode',
+                'default',
+                '--mcp-config',
+                JSON.stringify({ mcpServers: { botmeld: { type: 'sdk', name: 'botmeld' } } }),
+                ...(legacy ? ['--add-dir', work.cwd] : []),
+              ]
+            : ['--safe-mode', '--tools', '']),
           '--input-format',
           'stream-json',
           '--output-format',
@@ -227,12 +279,26 @@ export class ChatSession {
           '--stdio',
           '--process-per-session',
           '--agent',
-          'botmeld-chat',
+          work ? agyProfile(cwd, work) : 'botmeld-chat',
           '--sandbox',
           '--disable-telemetry',
         ];
-    const proc = launchPersonal(cli.bin ?? (claude ? 'claude' : 'agy'), args, cwd, env);
-    const session = new ChatSession(provider, proc, emit);
+    const host = new Host({
+      bin: cli.bin ?? (claude ? 'claude' : 'agy'),
+      args,
+      cwd: claude && work && !legacy ? work.cwd : cwd,
+      env,
+    });
+    const session = new ChatSession(provider, host, emit);
+    if (work) {
+      session.allowed = allowed.includes('Agent') ? [...allowed, 'Task'] : allowed;
+      session.tools = new ManagedTools(
+        work,
+        () =>
+          session.running && !session.running.stopping && !session.closed ? session.running.id : undefined,
+        emit,
+      );
+    }
     session.threadId = id;
     try {
       if (claude) await session.initializeClaude(params);
@@ -254,6 +320,34 @@ export class ChatSession {
       this.proc,
       (method, value, id) => {
         if (id !== undefined) {
+          if (
+            method === 'session/request_permission' &&
+            record(value) &&
+            value.sessionId === this.threadId &&
+            this.tools &&
+            this.running &&
+            record(value.toolCall) &&
+            Array.isArray(value.options)
+          ) {
+            const tc = value.toolCall;
+            const once = value.options.find((o) => record(o) && o.kind === 'allow_once');
+            const name =
+              tc.kind === 'other' && typeof tc.title === 'string' && tc.title.startsWith('Run mcp_botmeld_')
+                ? tc.title.slice(4)
+                : String(tc.kind);
+            const turn = this.running;
+            this.ack(turn);
+            this.tools.permission(id, name, record(tc.rawInput) ? tc.rawInput : {}, (ok) => {
+              if (!this.closed && this.running === turn)
+                wire.respond(id, {
+                  outcome:
+                    ok && typeof once?.optionId === 'string'
+                      ? { outcome: 'selected', optionId: once.optionId }
+                      : { outcome: 'cancelled' },
+                });
+            });
+            return;
+          }
           wire.decline(id);
           return;
         }
@@ -266,6 +360,17 @@ export class ChatSession {
         )
           return;
         const update = value.update;
+        if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+          this.ack(this.running);
+          const name =
+            update.kind === 'other' &&
+            typeof update.title === 'string' &&
+            update.title.startsWith('Run mcp_botmeld_')
+              ? update.title.slice(16)
+              : update.kind;
+          this.tools?.activity(update.toolCallId, name, update.status, update.rawInput);
+          this.host.capture();
+        }
         if (
           update.sessionUpdate === 'agent_message_chunk' &&
           record(update.content) &&
@@ -274,7 +379,7 @@ export class ChatSession {
           this.chunk(update.content.text);
       },
       () => this.lost(),
-      4 * 1024 * 1024,
+      26 * 1024 * 1024,
       true,
     );
     this.wire = wire;
@@ -288,10 +393,29 @@ export class ChatSession {
     if (!existsSync(scope)) throw new Fault('login_required', 409);
     this.accountKey = digest([directory(cwd), stamp(scope, true)]);
     if (params.saved && this.accountKey !== params.saved.accountKey) throw new Fault('profile_changed');
+    const mcpServers = [];
+    const tools = this.tools;
+    if (tools) {
+      this.bridge = new ResumeTools(
+        this.host,
+        this.threadId,
+        tools.catalog,
+        tools.requests,
+        () => (!this.running?.stopping ? this.activeTurn : undefined),
+        () => this.lost(),
+      );
+      mcpServers.push(
+        await this.bridge.acpConfig((name, args, reply) => {
+          if (this.running) this.ack(this.running);
+          tools.call(name, args, reply);
+        }),
+      );
+    }
     const result = object(
       await wire.request(params.saved ? 'session/load' : 'session/new', {
-        cwd,
-        mcpServers: [],
+        cwd: tools?.config.cwd ?? cwd,
+        mcpServers,
+        ...(tools && { _meta: { antigravity: { systemPrompt: { append: tools.config.instructions } } } }),
         ...(params.saved && { sessionId: this.threadId }),
       }),
     );
@@ -302,6 +426,24 @@ export class ChatSession {
     )
       throw new Fault('wrong_thread');
     this.threadId = result.sessionId;
+    if (this.bridge && !this.bridge.connected) throw new Fault('resume_tools_unavailable', 409);
+    if (tools) {
+      const mode = Array.isArray(result.configOptions) && result.configOptions.find((o) => o.id === 'mode');
+      if (mode?.currentValue !== 'default') {
+        const changed = object(
+          await wire.request('session/set_config_option', {
+            sessionId: this.threadId,
+            configId: 'mode',
+            value: 'default',
+          }),
+        );
+        if (
+          !Array.isArray(changed.configOptions) ||
+          !changed.configOptions.some((o) => o.id === 'mode' && o.currentValue === 'default')
+        )
+          throw new Fault('native_policy_mismatch');
+      }
+    }
     const models = object(result.models);
     const tier = record(result._meta) && record(result._meta.antigravity) && result._meta.antigravity.tier;
     const available = Array.isArray(models.availableModels)
@@ -361,7 +503,14 @@ export class ChatSession {
     });
     const timer = setTimeout(() => init.reject(new Fault('engine_timeout')), 20000);
     try {
-      this.write({ type: 'control_request', request_id, request: { subtype: 'initialize' } });
+      this.write({
+        type: 'control_request',
+        request_id,
+        request: {
+          subtype: 'initialize',
+          ...(params.managed && { appendSystemPrompt: params.managed.instructions }),
+        },
+      });
       const reply = await init.promise;
       const account = object(reply.account);
       if (reply.pid !== proc.pid || reply.session_state !== 'idle') throw new Fault('native_unverified');
@@ -389,12 +538,75 @@ export class ChatSession {
 
   private claudeFrame(d: Dict) {
     const current = this.running;
-    if (d.type === 'control_request') throw new Fault('native_unsupported');
+    const tools = this.tools;
+    if (d.type === 'control_cancel_request' && typeof d.request_id === 'string') {
+      tools?.cancel(d.request_id);
+      return;
+    }
+    if (d.type === 'control_request') {
+      const id = d.request_id;
+      if (!tools || typeof id !== 'string' || !record(d.request)) throw new Fault('native_unsupported');
+      const req = d.request;
+      const reply = (response: Dict) => {
+        if (!this.closed)
+          this.write({
+            type: 'control_response',
+            response: { subtype: 'success', request_id: id, response },
+          });
+      };
+      if (req.subtype === 'mcp_message' && req.server_name === 'botmeld' && record(req.message)) {
+        if (current && req.message.method === 'tools/call') this.ack(current);
+        tools.sdk(id, req.message, (mcp_response) => reply({ mcp_response }));
+      } else if (
+        req.subtype === 'can_use_tool' &&
+        current &&
+        record(req.input) &&
+        typeof req.tool_name === 'string'
+      ) {
+        this.ack(current);
+        tools.permission(id, req.tool_name, req.input, (ok) =>
+          reply(
+            ok
+              ? { behavior: 'allow', updatedInput: req.input }
+              : { behavior: 'deny', message: 'Not authorized for this workspace' },
+          ),
+        );
+      } else
+        this.write({
+          type: 'control_response',
+          response: { subtype: 'error', request_id: id, error: 'unsupported_method' },
+        });
+      return;
+    }
     if (!current || d.parent_tool_use_id) return;
     if (d.session_id !== undefined && d.session_id !== this.threadId) throw new Fault('wrong_thread');
     if (d.session_id !== this.threadId) return;
-    if (d.type === 'system' && d.subtype === 'init' && Array.isArray(d.tools) && d.tools.length)
+    if (
+      d.type === 'system' &&
+      d.subtype === 'init' &&
+      Array.isArray(d.tools) &&
+      d.tools.some(
+        (name) =>
+          typeof name !== 'string' ||
+          !tools ||
+          (!this.allowed?.includes(name) &&
+            !tools.catalog.some((t) => name === 'mcp__botmeld__' + t.name) &&
+            name !== 'ToolSearch'),
+      )
+    )
       throw new Fault('native_policy_mismatch');
+    if (tools && record(d.message) && Array.isArray(d.message.content)) {
+      for (const block of d.message.content) {
+        if (!record(block)) continue;
+        if (d.type === 'assistant' && block.type === 'tool_use') {
+          this.ack(current);
+          this.host.capture();
+          tools.activity(block.id, block.name, 'in_progress', block.input);
+        }
+        if (d.type === 'user' && block.type === 'tool_result')
+          tools.activity(block.tool_use_id, null, block.is_error ? 'failed' : 'completed', null);
+      }
+    }
     if (d.type === 'user' && d.uuid === current.id && d.isReplay === true) this.ack(current);
     if (
       d.type === 'stream_event' &&
@@ -445,6 +657,8 @@ export class ChatSession {
         text: turn.text,
         phase: 'final_answer',
       });
+    this.tools?.end();
+    this.bridge?.reset();
     this.running = undefined;
     turn.done.resolve(status !== 'failed');
     this.emit({ type: 'turn.completed', turnId: turn.id, status });
@@ -480,6 +694,7 @@ export class ChatSession {
       stopping: false,
       done: Promise.withResolvers<boolean>(),
     };
+    this.tools?.begin();
     this.running = turn;
     if (this.wire) {
       void this.wire
@@ -505,13 +720,16 @@ export class ChatSession {
   async intent(): Promise<never> {
     throw new Fault('unsupported_method', 409);
   }
-  answer(): never {
+  answer(id: string, answer: Answer) {
+    if (this.tools) return this.tools.answer(id, answer);
     throw new Fault('request_expired', 409);
   }
   async interrupt(turnId: string): Promise<StopResult> {
     const turn = this.running;
     if (!turn || turn.id !== turnId || turn.stopping) throw new Fault('stale_turn', 409);
     turn.stopping = true;
+    this.tools?.end();
+    this.bridge?.reset();
     let timer: NodeJS.Timeout | undefined;
     let confirmed = false;
     try {
@@ -533,25 +751,15 @@ export class ChatSession {
     return {
       model: confirmed ? 'interrupted' : 'unknown',
       localProcesses: exited ? 'exited' : 'unknown',
-      effects: 'none',
+      effects: this.tools?.effects ? 'unknown' : 'none',
     };
   }
   close() {
     if (this.closing) return this.closing;
     this.closed = true;
-    const proc = this.proc;
-    this.closing = new Promise<boolean>((resolve) => {
-      if (!proc.pid || proc.exitCode !== null || proc.signalCode !== null) return resolve(true);
-      const term = setTimeout(() => proc.kill('SIGTERM'), 2200);
-      const timeout = setTimeout(() => resolve(false), 5000);
-      proc.once('close', () => {
-        clearTimeout(term);
-        clearTimeout(timeout);
-        resolve(true);
-      });
-      this.wire?.end();
-      proc.stdin.end();
-    });
-    return this.closing;
+    this.tools?.end();
+    this.bridge?.close();
+    this.wire?.end();
+    return (this.closing = this.host.close());
   }
 }

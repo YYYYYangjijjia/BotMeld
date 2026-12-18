@@ -72,6 +72,8 @@ export type Connection = {
   manage: boolean;
   persistent: boolean;
 };
+export type Transport = { kind: 'ssh'; host: string; port: number } | { kind: 'direct' };
+export type Routes = { ssh: boolean; host?: string; port?: number; direct?: string };
 export type Pairing = { origin: string; name: string } & (
   | { invitation: string; sshHost?: string; pairViaSsh?: never }
   | { pairViaSsh: string; invitation?: never; sshHost?: never }
@@ -105,6 +107,8 @@ export type UpdateStatus = UpdatePreferences & {
 export type UpdateCommand = 'status' | 'check' | 'download' | 'install' | UpdatePreferences;
 export interface Platform {
   voice?(frame:import('./speech.ts').VoiceInput):Promise<Reply<null>>;
+  transports?(): Promise<Reply<Routes | null>>;
+  switchTransport?(target: Transport): Promise<Reply<Connection>>;
   sshProfile?(): Promise<Reply<string>>;
   update?(command: UpdateCommand): Promise<Reply<UpdateStatus>>;
   onUpdate?(listen: (state: UpdateStatus) => void): () => void;
