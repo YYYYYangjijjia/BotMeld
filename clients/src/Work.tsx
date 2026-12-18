@@ -282,7 +282,7 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
           (action === 'cancel'
             ? tr('\n将停止这项工作的后续执行，已完成的外部操作不会撤销。')
             : action === 'resume'
-              ? tr('\n请先核对中断前的执行结果。')
+              ? tr('\n请先核对上轮执行结果。')
               : ''),
         danger: action === 'cancel',
         onConfirm: () => control(action),

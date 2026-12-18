@@ -1,0 +1,58 @@
+.recovery {
+  flex: none;
+  padding: 5px clamp(12px, 3cqw, 22px);
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.recovery.caution {
+  color: var(--bm-mandate);
+  background: var(--bm-mandate-bg);
+  border-color: var(--bm-mandate-line);
+}
+.recovery-line,
+.recovery-message,
+.recovery-actions,
+.recovery-details {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.recovery-line {
+  gap: 2px 10px;
+}
+.recovery-message {
+  flex: 1 1 195px;
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.recovery-message svg {
+  flex-shrink: 0;
+}
+.recovery-message small {
+  display: inline-block;
+  color: var(--dim);
+  white-space: nowrap;
+  margin-left: 6px;
+}
+.recovery-actions {
+  margin-left: auto;
+  gap: 2px;
+}
+.recovery-actions .icon {
+  height: 26px;
+  width: 26px;
+}
+.recovery-actions [aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.recovery-details {
+  max-height: min(25vh, 148px);
+  overflow: auto;
+  padding: 4px 0 3px 23px;
+  gap: 3px 14px;
+  color: var(--dim);
+  font-size: 12px;
+}

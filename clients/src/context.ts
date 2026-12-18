@@ -16,6 +16,7 @@ import type {
   Prop,
 } from './api.ts';
 import { explain } from './errors.ts';
+import { recoveryNotice } from './recovery.ts';
 
 export type Panel = 'overview' | 'work' | 'members' | 'board' | 'files' | 'memory' | 'web';
 export type PanelRoute = {
@@ -227,11 +228,14 @@ export function caption(m: Member) {
 export function status(m: Member, s?: Session) {
   if (m.archived) return tr('已归档');
   if (m.nativeAway) return tr('已交给原生端');
-  if (s?.review || m.taskStatus === 'needs_check') return tr('需核对');
+  const notice = s && recoveryNotice(s);
+  if (notice) return notice.short;
+  if (m.taskStatus === 'needs_check') return tr('需核对');
   if (m.needsHuman) return tr('等你回复');
   if (m.taskStatus && m.taskStatus !== 'running') return taskLabels[m.taskStatus];
   if (s?.paused) return tr('已暂停');
   if (s?.waiting) return tr('排队中');
+  if (s?.active?.phase === 'starting') return s.bound ? tr('正在恢复会话') : tr('正在启动');
   if (s?.active) return s.active.phase === 'stopping' ? tr('停止中') : tr('处理中');
   return s?.queue.length ? tr('待投递') : m.busy ? tr('处理中') : tr('空闲');
 }

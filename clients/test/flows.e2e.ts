@@ -1,6 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Target } from '../../server/src/monitors/probes.ts';
+import { Harness } from '../../server/src/harness.ts';
 import { connected } from '../../server/test/connected.ts';
 import { until } from '../../server/test/util.ts';
 import { desktop, pair } from './desktop.ts';
@@ -1372,3 +1373,129 @@ test(
     await shot('memory-en');
   },
 );
+
+test('session recovery keeps chat available and separates retry, recheck and confirmation', { timeout: 35000 }, async (t) => {
+  const { p, app, sid, state, chat, replies, store, l, send, button, read, sheet, close, size, shot, contact, mark } = await open(t);
+  // The local NDJSON peer never uses an account. Keep its queue paused while
+  // simulating the precise engine snapshots a device receives over HTTP.
+  await chat(sid, 'ready');
+  await until(() => replies(sid).length && !state(sid)?.active);
+  await app.command({ id: 'pause-local', kind: 'pause', sessionId: sid });
+  const snapshot = app.snapshot.bind(app);
+  type Frame = ReturnType<typeof snapshot>['sessions'][number];
+  const busy = {
+    id: 'recovery-one',
+    stage: 'resume',
+    status: 'waiting',
+    reason: 'thread_busy',
+    category: 'busy',
+    method: '/private/method',
+    retries: 2,
+    rpcCode: -32001,
+  } as const;
+  let patch: Partial<Frame> = {};
+  t.mock.method(app, 'snapshot', () => {
+    const data = snapshot();
+    Object.assign(data.sessions.find((s) => s.id === sid)!, {
+      paused: false, shared: true, sharedReadOnly: true, sharedLimited: true, ...patch,
+    });
+    return data;
+  });
+  const update = (fields: Partial<Frame>) => {
+    patch = fields;
+    store.record(l.state(sid)!, { type: 'session.recovery' }, 'server', false);
+  };
+  const calls: Record<string, string>[] = [];
+  const original = app.command.bind(app);
+  t.mock.method(app, 'command', async (body: Record<string, string>) => {
+    if (body.sessionId === sid && (body.kind === 'pause' || body.kind === 'resume')) {
+      update({ ...patch, paused: body.kind === 'pause' });
+      return { id: body.id, sessionId: body.sessionId };
+    }
+    if (!['retry', 'recheck', 'confirm'].includes(body.kind)) return original(body);
+    calls.push(body);
+    return { id: body.id, sessionId: body.sessionId };
+  });
+  update({ recovery: busy });
+  const notice = p.locator('.chat .recovery');
+  await notice.getByText(/其他客户端/).waitFor();
+  await send('ping');
+  await read('ping').getByText('服务器已接收').waitFor();
+  await notice.getByText('已保存 1 条，等待投递').waitFor();
+  assert.doesNotMatch(await p.locator('.chat').innerText(), /需核对|条待投递|RPC|thread_busy/);
+  assert.equal(await button('核对结果').count(), 0);
+  await shot('recovery-wait');
+  await button('恢复详情').click();
+  assert.match(await notice.innerText(), /已重试 2 次[\s\S]*RPC 代码 · -32001/);
+  assert.doesNotMatch(await notice.innerText(), /private|thread_busy/);
+  await button('恢复详情').click();
+  await button('暂停后续投递').click();
+  await notice.getByText(/已暂停新的执行/).waitFor();
+  await notice.getByRole('button', { name: '恢复', exact: true }).click();
+  await notice.getByText(/其他客户端/).waitFor();
+  await contact('Bob').click();
+  await mark('Bob');
+  assert.equal(await notice.count(), 0);
+  await contact('Alice').click();
+  await mark('Alice');
+  await notice.getByRole('button', { name: '重试', exact: true }).click();
+  await until(() => calls.length === 1);
+  assert.equal(calls[0].sessionId, sid);
+  assert.equal(calls[0].kind, 'retry');
+  assert.equal(calls[0].recoveryId, busy.id);
+  update({ recovery: { ...busy, category: 'transient', status: 'retrying', reason: 'engine_disconnected' } });
+  await notice.getByText(/正在自动重试/).waitFor();
+  update({ recovery: { ...busy, status: 'checking' } });
+  await notice.getByText(/正在核对/).waitFor();
+  assert.equal(await notice.getByRole('button', { name: /重试|核对结果/ }).count(), 0);
+  update({ recovery: { ...busy, status: 'running' } });
+  await notice.getByText(/仍在执行/).waitFor();
+  assert.equal(await notice.getByRole('button', { name: /重试|核对结果/ }).count(), 0);
+  update({ recovery: { ...busy, status: 'failed', category: 'login', reason: 'login_required' } });
+  await button('查看登录状态').click();
+  await sheet.getByText(/文件只读。.*部分 BotMeld 工具/).waitFor();
+  await close();
+  update({ recovery: { ...busy, status: 'failed', category: 'quota', reason: 'quota_exhausted' } });
+  await notice.getByRole('button', { name: '查看额度' }).waitFor();
+  update({ recovery: { ...busy, status: 'failed', category: 'configuration', reason: 'invalid_config' } });
+  await notice.getByRole('button', { name: '查看引擎' }).waitFor();
+  update({ recovery: { ...busy, status: 'failed', category: 'permission', reason: 'permission_denied' } });
+  await notice.getByText(/当前权限不足/).waitFor();
+  assert.equal(await button('检查权限').count(), 0);
+  // A server that does not expose its member settings has no permissions link.
+  Object.assign(app, { harness: new Harness(app.work, {}, () => false) });
+  update(patch);
+  await button('检查权限').click();
+  await sheet.getByRole('switch', { name: '工作区写入' }).waitFor();
+  await close();
+  update({
+    review: {
+      id: 'review-one',
+      reason: 'engine_rpc_error',
+      canRecheck: true,
+      diagnostic: { ...busy, stage: 'dispatch', category: 'unknown', reason: 'engine_rpc_error' },
+    },
+  });
+  await button('重新检查').click();
+  await until(() => calls.length === 2);
+  assert.equal(calls[1].kind, 'recheck');
+  assert.equal(calls[1].reviewId, 'review-one');
+  await send('follow-up');
+  await notice.getByText('已保存 2 条，等待投递').waitFor();
+  await button('核对结果').click();
+  assert.equal(calls.length, 2);
+  await button('已核对').click();
+  await until(() => calls.length === 3);
+  assert.equal(calls[2].kind, 'confirm');
+  assert.equal(calls[2].reviewId, 'review-one');
+  assert.equal(new Set(calls.map((c) => c.id)).size, 3);
+  assert.equal(state(sid)?.queue.length, 2);
+  await button('设置').click();
+  await p.locator('select[aria-label^=Language]').selectOption('en');
+  await button('Close window').click();
+  await size(390, 800);
+  await button('Recovery details').click();
+  assert.doesNotMatch(await notice.innerText(), /\p{Script=Han}|engine_rpc_error|thread_busy|private/u);
+  assert.ok(await notice.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await shot('recovery-mobile-en');
+});

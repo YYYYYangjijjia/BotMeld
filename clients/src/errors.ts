@@ -138,9 +138,25 @@ const errors: Record<string, string> = translated({
   explicit_approval_required: '请使用独立的审批操作。',
   clarification_required: '请先选中要回答的问题。',
   approval_not_supported: '引擎未提供这项批准操作。',
-  review_required: '请先在执行会话核对中断结果。',
+  review_required: '请先在执行会话核对上轮结果。',
   stale_turn: '这一轮已结束。',
   stale_review: '核对状态已更新。',
+  stale_recovery: '会话状态已更新，请查看最新进展。',
+  recovery_in_progress: '正在核对执行情况，无需重新发送。',
+  thread_busy: '其他客户端正在使用此会话。',
+  quota_exhausted: 'Codex 额度已用完。',
+  rate_limited: 'Codex 暂时限制了请求频率。',
+  permission_denied: '当前权限不足，请检查成员和服务器权限。',
+  invalid_config: '请检查服务器上的 Codex 配置。',
+  thread_missing: '找不到原生会话，请检查服务器上的 Codex 记录。',
+  thread_archived: '请先在 Codex 中恢复已归档的会话。',
+  profile_changed: 'Codex 的运行配置已变更，请在服务器上核对。',
+  engine_overloaded: 'Codex 当前繁忙。',
+  engine_timeout: '等待 Codex 响应超时。',
+  engine_disconnected: '与 Codex 的连接已断开。',
+  engine_rpc_error: 'Codex 暂时无法处理请求。',
+  server_restarted: '服务器已重启。',
+  exit_unconfirmed: '尚未确认引擎已退出。',
   answer_required: '请先回答待处理的问题。',
   use_task_control: '请从当前任务中操作。',
   resource_busy: '此资源仍有任务占用。',
@@ -179,9 +195,12 @@ const errors: Record<string, string> = translated({
 export function code(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
+export function knownReason(key: string) {
+  return Object.hasOwn(errors, key) ? errors[key] : undefined;
+}
 export function explain(error: unknown) {
   const key = code(error);
-  return errors[key] ?? (/^[a-z0-9_]+$/.test(key) ? tr('操作未完成（{0}）',key) : tr('操作未完成，请稍后重试。'));
+  return knownReason(key) ?? tr('操作未完成，请稍后重试。');
 }
 export const networkProblem = (e: unknown) =>
   [
