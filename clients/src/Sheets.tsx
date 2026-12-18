@@ -1,4 +1,5 @@
 import { tr, translated } from './locale.ts';
+import { knownReason } from './errors.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import {
   ArrowLeft,
@@ -223,6 +224,7 @@ const labels: Record<Attention['kind'], string> = translated({
 function Mail({ item: i }: { item: Attention }) {
   const { go, jump, members, api, open, client, home } = useUI();
   const external = nativeTarget(i);
+  const reason = i.reason && (i.kind === 'review' || i.kind === 'quota') ? knownReason(i.reason) : i.reason;
   const m = members.find((m) => m.sessionId === i.sessionId);
   const monitor = useMonitors().items.find((t) => t.id === i.monitorId);
   const { busy, run } = useAction();
@@ -243,7 +245,7 @@ function Mail({ item: i }: { item: Attention }) {
           <>
             {external ? home.projects.find((p) => p.id === external.projectId)?.name ?? tr('外部会话')
               : i.monitorId ? monitor?.name ?? tr('监控目标') : m?.name} · <Time at={i.at} />
-            {i.reason === 'routine_invalid' ? tr(' · 来源或项目授权已变更') : i.reason && !i.monitorId && !external ? ' · ' + i.reason : ''}
+            {i.reason === 'routine_invalid' ? tr(' · 来源或项目授权已变更') : reason && !i.monitorId && !external ? ' · ' + reason : ''}
           </>
         }
         onClick={() => {

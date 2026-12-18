@@ -1,0 +1,105 @@
+import type { Session } from './api.ts';
+import { knownReason } from './errors.ts';
+import { tr, translated } from './locale.ts';
+
+type Frame = Pick<Session, 'recovery' | 'review' | 'paused'>;
+type Recovery = NonNullable<Session['recovery']>;
+type Diagnostic = NonNullable<NonNullable<Session['review']>['diagnostic']>;
+type Notice = {
+  short: string;
+  message: string;
+  attention?: boolean;
+  action?: 'retry' | 'recheck' | 'resume';
+  review?: boolean;
+};
+
+export function sharedInfo(
+  s?: Pick<Session, 'shared'> & { sharedLimited?: boolean; sharedReadOnly?: boolean },
+) {
+  if (!s?.shared) return;
+  return {
+    readOnly: s.sharedReadOnly,
+    limited: s.sharedLimited,
+    text: [
+      tr('此会话使用 Codex 原生端当前加载的工具。'),
+      s.sharedReadOnly && tr('文件只读。'),
+      s.sharedLimited && tr('部分 BotMeld 工具需等原会话重新加载后才能使用。'),
+    ]
+      .filter(Boolean)
+      .join(' '),
+  };
+}
+
+const stages = translated({
+  launch: '启动 Codex',
+  initialize: '连接引擎',
+  login: '检查登录',
+  open: '打开会话',
+  resume: '恢复会话',
+  tools: '加载协作工具',
+  dispatch: '投递消息',
+  running: '执行任务',
+  reconcile: '核对投递结果',
+});
+
+// Only display local descriptions and numeric diagnostics. Never interpolate
+// provider method names, errors, native IDs or a raw engine payload.
+export function recoveryDetails(problem: Diagnostic) {
+  return {
+    stage: Object.hasOwn(stages, problem.stage) ? stages[problem.stage] : undefined,
+    reason: knownReason(problem.reason),
+    retries: Number.isSafeInteger(problem.retries) && problem.retries >= 0 ? problem.retries : undefined,
+    rpcCode: Number.isSafeInteger(problem.rpcCode) ? problem.rpcCode : undefined,
+  };
+}
+
+function failedMessage(problem: Recovery) {
+  switch (problem.category) {
+    case 'busy':
+      return tr('其他客户端仍在使用此会话，空闲后可重试。');
+    case 'login':
+      return tr('请在服务器登录 Codex 后重试。');
+    case 'quota':
+      return problem.reason === 'rate_limited' ? tr('请求过于频繁，请稍后重试。') : tr('Codex 额度已用完。');
+    case 'permission':
+      return tr('当前权限不足，请检查成员和服务器权限。');
+    case 'missing':
+    case 'configuration':
+      return knownReason(problem.reason) ?? tr('请检查服务器上的 Codex 配置。');
+    default:
+      return tr('未能恢复会话，可从上次中断处重试。');
+  }
+}
+
+// Reconciling delivery never implies permission to resend. A manual review
+// remains a distinct action, including when an older server omits diagnostics.
+export function recoveryNotice(s: Frame): Notice | undefined {
+  const r = s.recovery;
+  if (r?.status === 'checking')
+    return { short: tr('正在核对'), message: tr('正在核对上条消息是否已送达，无需重发。') };
+  if (r?.status === 'running')
+    return { short: tr('执行中'), message: tr('Codex 仍在执行，正在等待本轮结果。') };
+  if (s.review)
+    return {
+      short: tr('需核对'),
+      message: tr('暂时无法确认上轮结果，请核对后再继续。'),
+      attention: true,
+      review: true,
+      action: s.review.canRecheck ? 'recheck' : undefined,
+    };
+  if (!r) return;
+  if (s.paused) return { short: tr('已暂停'), message: tr('已暂停新的执行。'), action: 'resume' };
+  if (r.status === 'failed')
+    return { short: tr('待重试'), message: failedMessage(r), attention: true, action: 'retry' };
+  if (r.status === 'waiting' || r.category === 'busy')
+    return {
+      short: tr('等待会话'),
+      message: tr('其他客户端正在使用此会话，空闲后自动继续。'),
+      action: 'retry',
+    };
+  return {
+    short: tr('恢复中'),
+    message: tr('Codex 暂时不可用，正在自动重试。'),
+    action: 'retry',
+  };
+}

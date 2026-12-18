@@ -1,4 +1,5 @@
 import { Language } from './Language.tsx';
+import { sharedInfo } from './recovery.ts';
 import { tr, translated } from './locale.ts';
 import { copyText, connectionLabel } from './platform.ts';
 import { UpdateEntry } from './Updates.tsx';
@@ -397,6 +398,7 @@ export function Models() {
     return client.snapshot().engine!;
   });
   const engine = data.engine ?? value;
+  const shared = sharedInfo(session);
   const current = engine?.models.find((v) => v.id === model);
   const blocked = !!(
     session?.active ||
@@ -427,6 +429,8 @@ export function Models() {
         <span className="fill" />
         <Icon label={tr("刷新引擎")} icon={RefreshCw} onClick={retry} />
       </div>
+      {shared && <small className="notice">{shared.text}</small>}
+      {engine && !engine.signedIn && <small>{tr('在服务器登录 Codex 后，请点「刷新引擎」。')}</small>}
       {(!engine || error) && <Loading error={error} retry={retry} />}
       {engine && (
         <>

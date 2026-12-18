@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Clock3,
   FileText,
+  Link2,
   Ellipsis,
   Menu,
   MessagesSquare,
@@ -40,6 +41,8 @@ import {
 } from './context.ts';
 import { Avatar, Badge, Icon, ProjectIcon, Time } from './shared.tsx';
 import { Messages } from './Messages.tsx';
+import { SessionRecovery } from './SessionRecovery.tsx';
+import { sharedInfo } from './recovery.ts';
 import { Picker, Picks } from './Attachments.tsx';
 import { QuestionCards } from './Questions.tsx';
 import { useVoice } from './Voice.tsx';
@@ -48,16 +51,21 @@ function EngineButton() {
   const { current, open, data, session, online } = useUI();
   const m = current!;
   const pct = data.engine?.quota?.primary?.remainingPercent;
+  const shared = sharedInfo(session);
   return (
     <button
       className="engine"
       aria-label={tr("查看 Codex 模型与额度")}
-      title={['Codex', m.model || session?.model, m.effort, tr('切换模型与推理强度')].filter(Boolean).join(' · ')}
+      aria-description={shared?.text}
+      title={['Codex', m.model || session?.model, m.effort, shared?.text, tr('切换模型与推理强度')]
+        .filter(Boolean).join(' · ')}
       onClick={() => open({ kind: 'engine' })}
     >
       <span className="clip">
-        Codex{(m.model || session?.model) && <span className="model"> · {m.model || session?.model}</span>}
+        Codex{shared?.readOnly && ' · ' + tr('只读')}
+        {(m.model || session?.model) && <span className="model"> · {m.model || session?.model}</span>}
       </span>
+      {shared && <Link2 size={14} aria-hidden className={shared.limited || shared.readOnly ? 'caution' : 'accent'} />}
       {pct != null && online && (
         <>
           <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
@@ -233,7 +241,7 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
         {m.quick && <EngineButton />}
         <div className="route-line">
           {project && assistant && <ProjectRoute key={project.id} project={project} />}
-          {(worker || state !== tr('空闲')) && !m.quick && (
+          {(worker || (state !== tr('空闲') && !session?.recovery && !session?.review)) && !m.quick && (
             <small className="state" role="status">
               <i className={m.needsHuman ? 'ask' : 'ok'} />
               {worker ? 'Worker · ' : ''}
@@ -260,7 +268,7 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
           <Icon
             label={session?.paused ? tr('恢复 Worker') : tr('暂停 Worker')}
             icon={session?.paused ? Play : Pause}
-            disabled={!online || busy}
+            disabled={!online || busy || !!session?.review}
             onClick={() =>
               void run(() =>
                 api.post('command', { kind: session?.paused ? 'resume' : 'pause', sessionId: m.sessionId }),
@@ -314,7 +322,7 @@ function TaskBar({ t }: { t: Task }) {
           label={action === 'pause' ? tr('暂停任务') : tr('继续任务')}
           icon={action === 'pause' ? Pause : Play}
           size={15}
-          disabled={!ui.online || busy}
+          disabled={!ui.online || busy || (action === 'resume' && !!(ui.session?.review || ui.session?.paused))}
           onClick={() => void run(() => control(ui, t, action))}
         />
       )}
@@ -322,32 +330,10 @@ function TaskBar({ t }: { t: Task }) {
   );
 }
 function SessionNotice({ m }: { m: Member }) {
-  const { session, api, online, open } = useUI();
+  const { session, api, online } = useUI();
   const { busy, run } = useAction();
-  const reviewed = session?.review;
-  const command = (kind: string) =>
-    api.post('command', { sessionId: m.sessionId, kind, reviewId: reviewed?.id });
-  if (reviewed)
-    return (
-      <div className="notice caution">
-        {tr('上轮执行结果不确定（{0}）', reviewed.reason)}
-        <button
-          className="link"
-          disabled={!online}
-          onClick={() =>
-            open({
-              kind: 'confirm',
-              title: tr('已核对执行结果？'),
-              description: tr('请先检查实际产物和活动记录。确认会清除待核对标记，暂停的工作仍需手动恢复。'),
-              action: tr('已核对'),
-              onConfirm: () => command('confirm'),
-            })
-          }
-        >
-          {tr("核对结果")}
-        </button>
-      </div>
-    );
+  if (session?.review || session?.recovery)
+    return <SessionRecovery key={session.recovery?.id ?? session.review?.id} m={m} s={session} />;
   const archive = m.archived;
   if (!archive && !session?.paused) return null;
   return (
@@ -362,7 +348,9 @@ function SessionNotice({ m }: { m: Member }) {
         disabled={!online || busy}
         onClick={() =>
           void run(() =>
-            archive && m.quick ? changeQuick(api, 'restore', [m]) : command(archive ? 'wake' : 'resume'),
+            archive && m.quick
+              ? changeQuick(api, 'restore', [m])
+              : api.post('command', { sessionId: m.sessionId, kind: archive ? 'wake' : 'resume' }),
           )
         }
       >
@@ -755,7 +743,7 @@ export function Conversation({
             </button>
           )}
           {questions.length > 0 && <QuestionCards questions={questions} />}
-          {session?.queue.length && !session.paused && !task ? (
+          {session?.queue.length && !session.paused && !session.recovery && !session.review && !task ? (
             <button
               className="link pause"
               disabled={busy || !online}

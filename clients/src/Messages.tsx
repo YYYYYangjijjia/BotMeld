@@ -23,9 +23,9 @@ import { Rich } from './Rich.tsx';
 import type { Outgoing } from './client.ts';
 
 const states: Record<NonNullable<Message['delivery']>, string> = translated({
-  received: '已接收',
+  received: '服务器已接收',
   sending: '投递中',
-  submitted: '已提交',
+  submitted: '已提交，等待引擎确认',
   delivered: '已送达引擎',
   cancelled: '已取消',
   withdrawn: '已撤回',
@@ -298,7 +298,7 @@ function LocalMessage({ m }: { m: Outgoing }) {
       </div>
       <div className="message-meta">
         <Time at={m.at} />
-        <span>{m.error || (m.accepted ? tr('已接收') : online ? tr('发送中') : tr('等待连接'))}</span>
+        <span>{m.error || (m.accepted ? tr('服务器已接收') : online ? tr('发送中') : tr('等待连接'))}</span>
         {m.error && <Icon label={tr("重试")} size={14} icon={RefreshCw} onClick={() => client.retry(m.id)} />}
         {!m.accepted && (m.error || !online) && (
           <Icon label={tr("移出待发送列表")} icon={X} size={14} onClick={() => client.discard(m.id)} />
@@ -543,7 +543,7 @@ export function Messages() {
           {pending.map((m) => (
             <LocalMessage key={m.id} m={m} />
           ))}
-          {active && !timeline?.messages.some((m) => m.status === 'streaming') && (
+          {active && !session?.recovery && !session?.review && !timeline?.messages.some((m) => m.status === 'streaming') && (
             <div className="thinking" role="status">
               <Avatar member={current} size={25} mood={active.questions.length ? 'asking' : 'working'} />
               {active.phase === 'stopping'
@@ -551,12 +551,12 @@ export function Messages() {
                 : active.questions.length
                   ? tr('等待处理')
                   : active.phase === 'starting'
-                    ? tr('正在启动')
+                    ? session?.bound ? tr('正在恢复会话') : tr('正在启动')
                     : tr('正在处理')}
               <span className="dots" />
             </div>
           )}
-          {session?.queue.length ? (
+          {session?.queue.length && !session.recovery && !session.review ? (
             <div className="thinking">
               <FileText size={14} />
               {session.queue.length} {tr("条待投递")}{session.waiting ? tr(' · 正在等候引擎资源') : ''}
