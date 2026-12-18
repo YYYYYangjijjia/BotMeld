@@ -423,6 +423,7 @@ export class NativeSessions {
             throw unsupported();
           const convertedSession = this.app.adoptNative(projectId, commandId, label(data.name), {
             nativeId: thread.id,
+            toolNames: [],
             accountKey: thread.account,
             model: thread.model,
           });

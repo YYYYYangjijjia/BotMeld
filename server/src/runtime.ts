@@ -52,6 +52,28 @@ type Options = {
   pressure?: () => boolean;
   idleMs?: Partial<{ watched: number; bot: number; worker: number }>;
 };
+// Earlier bindings predate saved registration inventories. This is the
+// 0.2.5 fallback only when the validated native header cannot be read.
+const previousTools = new Set([
+  'work_current',
+  'work_progress',
+  'work_submit',
+  'work_delegate',
+  'work_assign',
+  'work_control',
+  'work_evidence',
+  'work_list',
+  'work_read',
+  'work_silent',
+  'work_remind',
+  'board_ack',
+  'board_subscribe',
+  'board_read',
+  'board_post',
+  'quick_search',
+  'quick_read',
+  'quick_handoff',
+]);
 type Waiting = 'capacity' | 'memory';
 const refused = (reason: string) =>
   [
@@ -981,6 +1003,14 @@ export class Runtime {
               return s.host.intent(text, signal);
             }),
           );
+        const tools = [...managedTools, ...(this.options.toolsFor?.(state.id) ?? [])];
+        const resumeTools =
+          state.binding &&
+          (state.binding.toolNames ?? [
+            'botmeld_ask',
+            'botmeld_consult',
+            ...tools.map((t) => t.name).filter((n) => previousTools.has(n)),
+          ]);
         s.host = await CodexSession.open(
           launch,
           {
@@ -991,7 +1021,8 @@ export class Runtime {
                   approvalPolicy: policy.write ? this.options.session?.approvalPolicy : 'never',
                 }
               : {}),
-            tools: [...managedTools, ...(this.options.toolsFor?.(state.id) ?? [])],
+            tools,
+            resumeTools,
             instructions: [
               defaults,
               policy &&
@@ -1019,7 +1050,12 @@ export class Runtime {
         );
         const resumed = !!state.binding;
         s.launchKey = launchKey;
-        state.binding = { nativeId: s.host.threadId, accountKey: s.host.accountKey, model: s.host.model };
+        state.binding = {
+          nativeId: s.host.threadId,
+          accountKey: s.host.accountKey,
+          model: s.host.model,
+          toolNames: s.host.dynamicToolNames,
+        };
         this.store.record(state, { type: 'host.ready', model: s.host.model, resumed, turnId: work.id });
       }
       await s.host.send(

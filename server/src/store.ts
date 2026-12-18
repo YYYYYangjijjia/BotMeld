@@ -31,7 +31,7 @@ export type State = {
   role: Role;
   paused: boolean;
   archived: boolean;
-  binding?: { nativeId: string; accountKey: string; model: string };
+  binding?: { nativeId: string; accountKey: string; model: string; toolNames?: string[] };
   active?: Active;
   followups?: Active['questions'];
   background?: 'busy' | 'unknown';

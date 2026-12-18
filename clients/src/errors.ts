@@ -25,6 +25,7 @@ const errors: Record<string, string> = translated({
   preset_capacity: '个人预设已满，请删除不再使用的模板后重试。',
   preset_import: '部分本机预设未能同步，原件仍保留在本机。请检查模板和服务器空间。',
   stale_presets: '另一台设备更新了预设。已保留你的输入，请核对最新版本后重试。',
+  resume_tools_unavailable: '旧会话的协作工具尚未就绪，请重试或核对服务器的 Codex 和 Node 版本。',
   native_settings_pending: '还有任务正在使用这组设置，请在运行结束后重试。',
   native_capability_denied: '当前范围没有这项权限，请检查上级设置。',
   native_policy_mismatch: '引擎返回的工作目录或权限不符，已停止本次执行。',

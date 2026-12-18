@@ -1400,6 +1400,7 @@ export const english = {
     'Some presets couldn’t sync. Local copies are safe. Check the templates and available server space.',
   '另一台设备更新了预设。已保留你的输入，请核对最新版本后重试。':
     'Another device updated this preset. Your input is saved. Review the latest version and try again.',
+  '旧会话的协作工具尚未就绪，请重试或核对服务器的 Codex 和 Node 版本。': 'Tools for this older session are not ready. Retry or check the server’s Codex and Node versions.',
   '还有任务正在使用这组设置，请在运行结束后重试。':
     'Tasks are still using these settings. Try again when they finish.',
   '当前范围没有这项权限，请检查上级设置。': 'This permission is unavailable here. Check the parent settings.',
