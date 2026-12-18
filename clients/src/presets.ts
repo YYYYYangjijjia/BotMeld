@@ -4,7 +4,7 @@ export type Spec = Choice & { name: string; title: string; instructions: string;
 export type Role = { name: string; title: string; instructions: string };
 export type Template = { name: string; icon: string; color: string; team: Spec[] };
 export type PetPreset = Member['pet'] & { name: string };
-export type Presets = { roles: Role[]; templates: Template[]; pets?: PetPreset[] };
+export type Presets = { roles: Role[]; templates: Template[]; pets?: PetPreset[]; serverVersion?: number };
 export function presetLocation(server?: boolean, persistent?: boolean) {
   return server ? '服务器' : persistent ? '本机' : '本次连接';
 }

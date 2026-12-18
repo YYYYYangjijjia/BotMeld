@@ -45,6 +45,7 @@ export type Data = {
   inbox: Attention[];
   openItem?: string;
   presets: Presets;
+  pendingLibrary?: Presets;
   drafts: Record<string, Draft>;
   outbox: Outgoing[];
   staged: Record<string, Picked[]>;
@@ -194,12 +195,35 @@ export class Client {
           staged: {},
           transfers: {},
           presets: saved.presets ?? blankPresets(),
+          pendingLibrary: undefined,
           drafts: saved.drafts ?? {},
           outbox: saved.outbox ?? [],
         });
       }
       const home = await this.api.call('workspace');
       if (g !== this.generation) return;
+      let { presets, pendingLibrary } = this.data;
+      if (home.serverPresets) {
+        if (
+          presets.serverVersion === undefined &&
+          (presets.roles.length || presets.templates.length || presets.pets?.length)
+        )
+          pendingLibrary = presets;
+        let result;
+        if (pendingLibrary) {
+          try {
+            result = await this.api.call('savePresets', { kind: 'import', value: pendingLibrary });
+            pendingLibrary = undefined;
+          } catch (e) {
+            if (g !== this.generation) return;
+            if (networkProblem(e)) throw e;
+            this.warn('preset_import');
+          }
+        }
+        result ??= await this.api.call('presets');
+        if (g !== this.generation) return;
+        presets = { ...result.value, serverVersion: result.version };
+      } else if (presets.serverVersion !== undefined) presets = pendingLibrary ?? blankPresets();
       this.cursor = home.cursor;
       // Reconcile before the offline queue can replay. Colons are reserved
       // for local reply / board drafts, never server session identifiers.
@@ -215,6 +239,8 @@ export class Client {
       this.patch({
         account,
         home,
+        presets,
+        pendingLibrary,
         selected,
         timeline: undefined,
         desk: undefined,
@@ -224,6 +250,7 @@ export class Client {
         moreBusy: false,
         scopeVersion: this.data.scopeVersion + 1,
       });
+      if (home.serverPresets) this.saveSoon();
       await this.watch();
     } catch (e) {
       if (g !== this.generation) return;
@@ -411,10 +438,13 @@ export class Client {
       const pick = this.choose(home);
       const m = home.members.find((m) => m.sessionId === pick);
       const b = m && botFor(m, home);
-      const [page, desk, board] = await Promise.all([
+      const [page, desk, board, library] = await Promise.all([
         m ? this.api.call('timeline', { sessionId: pick }) : undefined,
         b ? this.api.call('desk', { botId: b.id, viewing: pick }) : undefined,
         m?.scope.kind === 'project' ? this.loadBoard(m) : undefined,
+        home.serverPresets && home.presetsVersion !== this.data.presets.serverVersion
+          ? this.api.call('presets')
+          : undefined,
       ]);
       if (stale()) return;
       const prev = pick === selected ? this.data.timeline : undefined;
@@ -432,6 +462,9 @@ export class Client {
       );
       this.patch({
         home,
+        ...(library && library.version > (this.data.presets.serverVersion ?? -1)
+          ? { presets: { ...library.value, serverVersion: library.version } }
+          : {}),
         selected: pick,
         desk,
         board,
@@ -551,7 +584,25 @@ export class Client {
     this.patch({ drafts });
     this.saveSoon();
   }
-  setPresets(presets: Presets) {
+  async setPresets(presets: Presets) {
+    if (this.data.home?.serverPresets) {
+      const { serverVersion: version, ...value } = presets;
+      const g = this.generation;
+      try {
+        if (this.data.status !== 'ready') throw Error('connection_lost');
+        const result = await this.api.call('savePresets', { kind: 'save', version, value });
+        if (g !== this.generation) return false;
+        if (result.version >= (this.data.presets.serverVersion ?? -1))
+          this.patch({ presets: { ...result.value, serverVersion: result.version } });
+        return true;
+      } catch (e) {
+        if (g === this.generation) {
+          this.warn(e);
+          this.schedule(0);
+        }
+        return false;
+      }
+    }
     this.patch({ presets });
     return this.persist();
   }
@@ -614,7 +665,7 @@ export class Client {
       JSON.stringify({
         device: account.deviceId,
         drafts,
-        presets,
+        presets: presets.serverVersion === undefined ? presets : this.data.pendingLibrary,
         selected,
         outbox: outbox.filter((i) => i.accepted === undefined),
         notify,

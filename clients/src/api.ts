@@ -48,6 +48,7 @@ export type Home = Snapshot & {
   nativeHarness?: boolean;
   petAccessories?: boolean;
   serverPresets?: boolean;
+  presetsVersion?: number;
   sourceLinks?: ReturnType<typeof workspace>['sourceLinks'];
   members: Member[];
   quickArchiveDays: number;
@@ -70,6 +71,8 @@ export type Attention = ReturnType<Runtime['inbox']['page']>['items'][number];
 export type Engine = Awaited<ReturnType<Runtime['inspect']>>;
 export type HarnessView = ReturnType<NonNullable<Runtime['harness']>['read']>;
 export type Results = {
+  presets: ReturnType<Runtime['presets']['read']>;
+  savePresets: ReturnType<Runtime['presets']['read']>;
   harness: HarnessView;
   saveHarness: HarnessView;
   skills: Awaited<ReturnType<Runtime['skills']>>;

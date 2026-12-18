@@ -1,5 +1,9 @@
 const errors: Record<string, string> = {
   stale_settings: '其他设备已修改设置。请重新打开后再试。',
+  invalid_preset: '请检查预设的名称、成员和内容。',
+  preset_capacity: '个人预设已满，请删除不再使用的模板后重试。',
+  preset_import: '部分本机预设未能同步，原件仍保留在本机。请检查模板和服务器空间。',
+  stale_presets: '另一台设备更新了预设。已保留你的输入，请核对最新版本后重试。',
   native_settings_pending: '还有任务正在使用这组设置，请在运行结束后重试。',
   native_capability_denied: '当前范围没有这项权限，请检查上级设置。',
   native_policy_mismatch: '引擎返回的工作目录或权限不符，已停止本次执行。',

@@ -16,6 +16,7 @@ import {
 import { Store, type State, type Receipt } from './store.ts';
 import { Independent, lookupRules, transferRules } from './independent.ts';
 import { Notes } from './notes.ts';
+import { PresetLibrary } from './presets.ts';
 import { QuickChats } from './quick.ts';
 import { Devices } from './devices.ts';
 import { DeviceActions } from './device-actions.ts';
@@ -82,6 +83,7 @@ export class Runtime {
   readonly harness?: Harness;
   readonly independent: Independent;
   readonly notes: Notes;
+  readonly presets: PresetLibrary;
   readonly quick: QuickChats;
   readonly devices: Devices;
   readonly deviceActions: DeviceActions;
@@ -137,6 +139,7 @@ export class Runtime {
     this.deviceActions = new DeviceActions(this.devices, this.work);
     this.inbox = new Inbox(store, this.decisions);
     this.notes = new Notes(this.work.ledger);
+    this.presets = new PresetLibrary(store);
     this.independent = new Independent(this, (member, id, text) => {
       if (this.closing) throw new Fault('shutting_down', 503);
       const { sessionId, role } = member;

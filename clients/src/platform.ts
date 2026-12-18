@@ -2,6 +2,8 @@
 // No URL/token-bearing requests or Node primitives in the React component tree.
 export const routes = {
   workspace: 'workspace',
+  presets: 'presets',
+  savePresets: 'presets',
   timeline: 'timeline',
   engine: 'engine',
   harness: 'harness',
@@ -35,6 +37,7 @@ export const routes = {
 } as const;
 export const reads = new Set([
   'workspace',
+  'presets',
   'memory',
   'projectFiles',
   'timeline',

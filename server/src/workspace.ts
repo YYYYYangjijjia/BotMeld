@@ -55,6 +55,8 @@ export function workspace(app: Runtime, device = 'server') {
   return {
     ...snapshot,
     nativeHarness: !!app.harness,
+    serverPresets: true,
+    presetsVersion: app.presets.version,
     sourceLinks: app.independent.links(),
     quickArchiveDays: app.quick.days(),
     petAccessories: true,

@@ -106,6 +106,7 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
     if ((pathname === '/v1/harness' || pathname === '/v1/skills') && !peer.manage)
       throw new Fault('device_admin_required', 403);
     if (request.method === 'GET') {
+      if (pathname === '/v1/presets') return json(response,200,app.presets.read());
       if (pathname === '/v1/harness' && app.harness)
         return json(response, 200, app.harness.read(Object.fromEntries(searchParams)));
       if (pathname === '/v1/skills') {
@@ -223,6 +224,7 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
         return json(response, 200, result);
       }
       const result = await app.store.fromDevice(peer.id, () => {
+        if (pathname === '/v1/presets') return app.presets.save(data,peer.id);
         if (pathname === '/v1/harness' && app.harness) return app.harness.save(data);
         if (pathname === '/v1/handoff') return app.independent.handoff(data, peer.id);
         if (pathname === '/v1/memory') return app.notes.save(data);
