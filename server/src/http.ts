@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { WebSocket, WebSocketServer } from 'ws';
 import { Fault, safeId, record } from './common.ts';
 import type { Runtime } from './runtime.ts';
+import { SpeechService, type SpeechOptions } from './speech/service.ts';
 import { administrator } from './devices.ts';
 import { workspace, timeline, search } from './workspace.ts';
 
@@ -67,11 +68,12 @@ function number(value: string | null, fallback: number) {
 
 // Bind only to loopback. The HTTPS entry point overwrites X-Forwarded-Proto
 // on both HTTP and WebSocket requests. Only device credentials cross it.
-export async function listen(app: Runtime, config: { token: string; port?: number; tickMs?: number }) {
+export async function listen(app: Runtime, config: { token: string; port?: number; tickMs?: number; speech?: SpeechOptions }) {
   if (!/^[A-Za-z0-9_-]{32,128}$/.test(config.token)) throw new Fault('invalid_server_token', 400);
   const port = config.port ?? 0;
   if (!Number.isInteger(port) || (port !== 0 && (port < 1024 || port > 65535 || port === 8443)))
     throw new Fault('invalid_port', 400);
+  const speech = new SpeechService(app.devices, app.work.ledger, config.speech);
   const expected = Buffer.from('Bearer ' + config.token);
   function authenticate(request: IncomingMessage) {
     const value = Buffer.from(request.headers.authorization ?? '');
@@ -227,6 +229,7 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
       const result = await app.store.fromDevice(peer.id, () => {
         if (pathname === '/v1/presets') return app.presets.save(data,peer.id);
         if (pathname === '/v1/harness' && app.harness) return app.harness.save(data);
+        if (pathname === '/v1/speech') return speech.command(peer, data);
         if (pathname === '/v1/handoff') return app.independent.handoff(data, peer.id);
         if (pathname === '/v1/monitors') return app.monitors.command(peer, data);
         if (pathname === '/v1/memory') return app.notes.save(data);
@@ -259,12 +262,18 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
     });
   });
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 4096 });
+  const audio = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 16_384 });
   server.maxConnections = 64;
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => socket.destroy());
     try {
       const url = route(req);
       const peer = authenticate(req);
+      if (url.pathname === '/v1/speech') {
+        if (peer.id === administrator.id) throw new Fault('paired_device_required', 403);
+        audio.handleUpgrade(req, socket, head, (ws) => speech.accept(peer, ws));
+        return;
+      }
       if (url.pathname !== '/v1/events' || url.searchParams.has('limit'))
         throw new Fault('invalid_stream', 400);
       const watch = url.searchParams.has('watch') ? safeId(url.searchParams.get('watch')) : undefined;
@@ -343,11 +352,14 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
     port: address,
     async close() {
       clearInterval(interval);
+      speech.close();
+      const silenced = new Promise<void>((resolve) => audio.close(() => resolve()));
+      for (const client of audio.clients) client.terminate();
       const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
       const disconnected = new Promise<void>((resolve) => wss.close(() => resolve()));
       for (const client of wss.clients) client.terminate();
       server.closeAllConnections();
-      await Promise.all([ticking, stopped, disconnected]);
+      await Promise.all([ticking, stopped, disconnected, silenced]);
       await app.shutdown();
     },
   };
