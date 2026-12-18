@@ -11,7 +11,7 @@ const maxBody = 512 * 1024;
 const queries = new Map<string, string[]>([
   ['/v1/harness', ['memberId', 'projectId']],
   ['/v1/skills', ['memberId', 'projectId']],
-  ['/v1/memory', ['botId', 'projectId']],
+  ['/v1/memory', ['botId', 'projectId', 'details', 'sharedProject']],
   ['/v1/project-files', ['projectId', 'path', 'offset', 'revision']],
   ['/v1/events', ['after', 'limit', 'watch']],
   ['/v1/messages', ['after', 'limit', 'sessionId']],

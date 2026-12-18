@@ -57,7 +57,7 @@ async function catalog(wire: Wire) {
   return list;
 }
 
-async function initialize(wire: Wire) {
+export async function initialize(wire: Wire) {
   await wire.request('initialize', {
     clientInfo: { name: 'botmeld', title: 'BotMeld', version: '0.1.0' },
     capabilities: { experimentalApi: true },

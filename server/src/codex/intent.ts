@@ -39,6 +39,30 @@ export class IntentCheck {
   }
 
   async check(wire: Wire, model: string, text: string, signal: AbortSignal): Promise<Intent> {
+    const result = await this.structured(wire, model, policy, { utterance: text }, outputSchema, signal);
+    const { action, subject } = result;
+    if (
+      (action !== 'search' && action !== 'handoff') ||
+      typeof subject !== 'string' ||
+      subject.length > 120 ||
+      subject.trim().length < (action === 'search' ? 2 : 1) ||
+      !text.includes(subject) ||
+      /[\r\n]/.test(subject)
+    )
+      throw new Fault('explicit_intent_required', 403);
+    return { action, subject };
+  }
+
+  // Same one-shot, no-tool protocol for narrowly scoped background selection.
+  async structured(
+    wire: Wire,
+    model: string | undefined,
+    instructions: string,
+    payload: Dict,
+    schema: Dict,
+    signal: AbortSignal,
+    guard?: () => boolean,
+  ) {
     if (this.busy || signal.aborted) throw new Fault('intent_pending', 409);
     this.busy = true;
     const done = Promise.withResolvers<boolean>();
@@ -52,8 +76,8 @@ export class IntentCheck {
           model,
           sandbox: 'read-only',
           approvalPolicy: 'never',
-          baseInstructions: policy,
-          developerInstructions: policy,
+          baseInstructions: instructions,
+          developerInstructions: instructions,
           dynamicTools: [],
           config: {
             project_doc_max_bytes: 0,
@@ -67,13 +91,22 @@ export class IntentCheck {
           },
         }),
       );
+      if (
+        guard &&
+        (reply.approvalPolicy !== 'never' ||
+          !reply.sandbox ||
+          object(reply.sandbox).type !== 'readOnly' ||
+          object(reply.sandbox).networkAccess !== false)
+      )
+        throw new Fault('native_policy_mismatch', 409);
       const id = string(object(reply.thread).id);
       this.active = { id, complete: done.resolve };
+      if (guard && !guard()) throw new Fault('stale_memory', 409);
       if (!signal.aborted)
         await wire.request('turn/start', {
           threadId: id,
-          input: [{ type: 'text', text: JSON.stringify({ utterance: text }) }],
-          outputSchema,
+          input: [{ type: 'text', text: JSON.stringify(payload) }],
+          outputSchema: schema,
           effort: 'low',
         });
       if (!(await done.promise) || !this.active.body || signal.aborted)
@@ -84,17 +117,7 @@ export class IntentCheck {
       } catch {
         throw new Fault('intent_unavailable', 409);
       }
-      const { action, subject } = result;
-      if (
-        (action !== 'search' && action !== 'handoff') ||
-        typeof subject !== 'string' ||
-        subject.length > 120 ||
-        subject.trim().length < (action === 'search' ? 2 : 1) ||
-        !text.includes(subject) ||
-        /[\r\n]/.test(subject)
-      )
-        throw new Fault('explicit_intent_required', 403);
-      return { action, subject };
+      return result;
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', stop);
