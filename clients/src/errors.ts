@@ -27,7 +27,7 @@ const errors: Record<string, string> = {
   file_unavailable: '无法读取本地文件，请重新选择。',
   unknown_model: '所选模型不在服务器返回的列表中，请刷新后重新选择。',
   unsupported_effort: '当前模型不支持这种推理强度，请重新选择。',
-  connection_lost: '暂时连不上服务器。请检查服务是否已启动和 SSH 转发是否仍然连接。',
+  connection_lost: '暂时连不上服务器。请检查服务器地址、网络和服务状态。',
   not_paired: '请先连接服务器。',
   already_paired: '这台设备已经绑定，请先解除本地连接。',
   pairing_busy: '正在配对，请稍候。',

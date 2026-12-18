@@ -11,16 +11,16 @@ BotMeld 是一个个人自托管的多 Agent 协作工作台。把任务交给�
 
 **[下载 Windows x64 客户端](https://github.com/YYYYYangjijjia/BotMeld/releases/latest)**　建议安装 Setup 版，在「设置 → 关于与更新」检查或自动下载新版。安装前会请求确认。便携版通过 ZIP 手动升级。
 
-**桌面预览 0.2.3**　点助手头像看它的工作，点项目名看全队进展。用独立对话讨论临时问题。之后可以让常驻助手找回一个明确话题，或把摘要交给指定助手。[交互、隔离和删除边界](docs/conversation-navigation.md#正式端验收) · [安装及更新](docs/windows-release.md)
+**桌面预览 0.2.4**　手动安装可以选择目录。应用内更新保留安装位置。首次连接可填自己的 HTTPS 地址，或选择本机与 SSH 转发。[安装及更新](docs/windows-release.md) · [独立对话与工作面板](docs/conversation-navigation.md#正式端验收)
 
 ## 开始使用
 
 1. **准备服务端。** 在 Linux 上安装 Node.js 24.15 或以上的 24.x 版本、npm 和 Codex。使用准备运行服务的账户完成 Codex 登录。在仓库根目录执行 `npm ci --prefix server`。仅在可信的单用户环境使用，首次启动前阅读[数据与权限说明](SECURITY.md)。
 2. **准备客户端。** 使用来源可信的 Windows x64 安装包或完整解压便携 ZIP。自行构建时参见[打包说明](docs/windows-release.md)。当前安装包未做 Windows 代码签名。更新清单单独使用 Ed25519 签名。
-3. **连接。** 从开始菜单打开「BotMeld SSH」或运行便携包的 `Connect.cmd`。输入自己的 SSH 别名和远端 `server` 目录的绝对路径，再将终端显示的一次性配对码粘贴到工作台。保留终端，关闭它可能中断任务。
+3. **连接。** 在服务器终端运行 `npm run desktop --prefix server`，保持服务运行。多设备日常使用推荐为服务配置[自己的 HTTPS 入口](server/README.md#https-接入)。打开 BotMeld，填写服务地址，粘贴服务器终端签发的一次性配对码。每台设备单独配对。
 4. **试用。** 新建全局助手或项目，请助手委派 Worker 核对一组样本。在 Worker 运行期间继续问助手其他问题，再到「工作」查看任务与报告。
 
-如已单独运行 `npm run desktop`，只需转发端口。详见[连接、个人配置与故障排查](clients/README.md)和[服务端参数](server/README.md#连接桌面客户端)。
+没有域名也可以试用。在客户端选择「本机 / SSH」，使用本机服务或[SSH 转发](clients/README.md#个人-ssh-配置)。服务默认只监听回环地址。安装包不预设任何人的主机、域名或账号。
 
 ## 项目资料
 

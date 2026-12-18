@@ -216,7 +216,9 @@ try {
       },
       nsis: {
         artifactName: setup,
-        oneClick: true,
+        oneClick: false,
+        allowToChangeInstallationDirectory: true,
+        allowElevation: false,
         perMachine: false,
         deleteAppDataOnUninstall: false,
         installerIcon: icon,

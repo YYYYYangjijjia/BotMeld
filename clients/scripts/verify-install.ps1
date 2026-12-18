@@ -20,22 +20,26 @@ try {
     }
   } finally { $stream.Dispose() }
 } finally { $zip.Dispose() }
-$folder = Join-Path $env:LOCALAPPDATA 'Programs\botmeld'
+$defaultFolder = Join-Path $env:LOCALAPPDATA 'Programs\botmeld'
 $links = [Environment]::GetFolderPath('Programs')
-$paths = @("$folder\BotMeld.exe", "$folder\Uninstall BotMeld.exe", "$folder\resources\app.asar",
-           "$folder\resources\app-update.yml", "$folder\Connect.cmd", "$links\BotMeld.lnk", "$links\BotMeld SSH.lnk")
-$paths += $notices | ForEach-Object { Join-Path $folder $_ }
-if (Test-Path $folder) { throw 'Unexpected existing installation' }
+$shell = New-Object -ComObject WScript.Shell
+if (Test-Path $defaultFolder) { throw 'Unexpected existing installation' }
 
-function Invoke-Installer([string]$File) {
-  $process = Start-Process -FilePath $File -ArgumentList '/S' -PassThru -Wait
+function Invoke-Installer([string]$File, [string]$Options = '/S') {
+  $process = Start-Process -FilePath $File -ArgumentList $Options -PassThru -Wait
   if ($process.ExitCode -ne 0) { throw "Installer failed with code $($process.ExitCode)" }
 }
 
-foreach ($attempt in 1..2) {
-  Invoke-Installer $installer
+function Assert-Installation([string]$folder) {
+  $paths = @("$folder\BotMeld.exe", "$folder\Uninstall BotMeld.exe", "$folder\resources\app.asar",
+             "$folder\resources\app-update.yml", "$folder\Connect.cmd", "$links\BotMeld.lnk", "$links\BotMeld SSH.lnk")
+  $paths += $notices | ForEach-Object { Join-Path $folder $_ }
   foreach ($file in $paths) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Installed file missing: $file" }
+  }
+  if ($shell.CreateShortcut("$links\BotMeld.lnk").TargetPath -ne "$folder\BotMeld.exe" -or
+      $shell.CreateShortcut("$links\BotMeld SSH.lnk").TargetPath -ne "$folder\Connect.cmd") {
+    throw 'Start menu targets do not match installation directory'
   }
   if ((Get-FileHash -Algorithm SHA256 "$folder\BotMeld-LICENSE.txt").Hash -ne $licenseHash) {
     throw 'Installed BotMeld license differs from repository'
@@ -51,7 +55,42 @@ foreach ($attempt in 1..2) {
     }
   }
 }
-Invoke-Installer "$folder\Uninstall BotMeld.exe"
-foreach ($file in $paths) {
-  if (Test-Path -LiteralPath $file) { throw "Uninstall left $file" }
+function Remove-Installation([string]$folder) {
+  Invoke-Installer "$folder\Uninstall BotMeld.exe"
+  foreach ($file in @($folder, "$links\BotMeld.lnk", "$links\BotMeld SSH.lnk")) {
+    if (Test-Path -LiteralPath $file) { throw "Uninstall left $file" }
+  }
 }
+
+# Exercise the transition from the original one-click installer on official builds.
+if ($env:BOTMELD_RELEASE_REPOSITORY -eq 'YYYYYangjijjia/BotMeld') {
+  $old = Join-Path $env:RUNNER_TEMP 'BotMeld-Setup-0.2.3-x64.exe'
+  Invoke-WebRequest "https://github.com/$env:BOTMELD_RELEASE_REPOSITORY/releases/download/v0.2.3/BotMeld-Setup-0.2.3-x64.exe" -OutFile $old -MaximumRetryCount 3
+  if ((Get-FileHash $old -Algorithm SHA256).Hash -ne '605655b6c869148d4bbfb17edf999b5f07aa080bdeb11bc57f0bae6741c8f5a6') {
+    throw 'Unexpected baseline installer'
+  }
+  Invoke-Installer $old
+  if ((Get-Item "$defaultFolder\BotMeld.exe").VersionInfo.ProductVersion -ne '0.2.3') { throw 'Missing baseline' }
+} else {
+  Invoke-Installer $installer
+}
+Invoke-Installer $installer '--updated /S'
+Assert-Installation $defaultFolder
+Remove-Installation $defaultFolder
+
+# /D must be the final argument, without quotes, even for paths with spaces.
+$parent = Join-Path $env:RUNNER_TEMP 'BotMeld test 安装'
+$customFolder = Join-Path $parent 'BotMeld'
+New-Item -ItemType Directory -Path $parent | Out-Null
+$sentinel = Join-Path $parent 'keep.txt'
+Set-Content -LiteralPath $sentinel 'unrelated'
+Start-Process -FilePath $installer -ArgumentList "/S /D=$parent" -Wait
+if ((Test-Path "$parent\BotMeld.exe") -or (Test-Path $defaultFolder)) { throw 'Adopted a non-empty folder' }
+Invoke-Installer $installer "/S /D=$customFolder"
+Assert-Installation $customFolder
+Invoke-Installer $installer '--updated /S'
+Assert-Installation $customFolder
+if (Test-Path $defaultFolder) { throw 'Update reverted to default folder' }
+Remove-Installation $customFolder
+if ((Get-Content -LiteralPath $sentinel) -ne 'unrelated') { throw 'Parent data lost' }
+Write-Host 'Verified upgrade, custom directory, shortcuts, silent update and removal'

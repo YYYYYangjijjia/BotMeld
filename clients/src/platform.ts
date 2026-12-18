@@ -109,7 +109,7 @@ export async function copyText(text: string) {
   const r = await window.botmeld.copyText(text);
   if (!r.ok) throw new Error(r.error);
 }
-export const defaultOrigin = 'http://127.0.0.1:47380';
+export const loopbackOrigin = 'http://127.0.0.1:47380';
 export const serverProtocol = 1;
 export type Invite = { protocol: number; instanceId: string; inviteId: string; code: string };
 export function inviteText(i: Invite) {

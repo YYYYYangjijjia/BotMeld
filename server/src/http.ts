@@ -63,8 +63,8 @@ function number(value: string | null, fallback: number) {
   return Number(value);
 }
 
-// This local protocol is for trusted test clients. Browser origins, URL credentials
-// and arbitrary executable / workspace selection are deliberately unsupported.
+// Bind only to loopback. The HTTPS entry point overwrites X-Forwarded-Proto
+// on both HTTP and WebSocket requests. Only device credentials cross it.
 export async function listen(app: Runtime, config: { token: string; port?: number; tickMs?: number }) {
   if (!/^[A-Za-z0-9_-]{32,128}$/.test(config.token)) throw new Fault('invalid_server_token', 400);
   const port = config.port ?? 0;
@@ -73,7 +73,14 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
   const expected = Buffer.from('Bearer ' + config.token);
   function authenticate(request: IncomingMessage) {
     const value = Buffer.from(request.headers.authorization ?? '');
-    if (value.length === expected.length && timingSafeEqual(value, expected)) return administrator;
+    if (
+      request.headers['x-forwarded-proto'] === undefined &&
+      request.headers.forwarded === undefined &&
+      request.headers['x-forwarded-for'] === undefined &&
+      value.length === expected.length &&
+      timingSafeEqual(value, expected)
+    )
+      return administrator;
     return app.devices.authenticate(request.headers.authorization ?? '');
   }
   function route(request: IncomingMessage) {

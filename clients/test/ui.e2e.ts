@@ -25,6 +25,14 @@ test(
       await size(1440, 900);
       await p.getByLabel('一次性配对码').waitFor();
       await shot('pairing');
+      const address = p.getByLabel('服务器地址');
+      assert.equal(await address.inputValue(), '');
+      assert.equal(await button('HTTPS 服务器').getAttribute('aria-pressed'), 'true');
+      await address.fill('https://server.example.com/team');
+      await button('本机 / SSH').click();
+      assert.equal(await address.inputValue(), 'http://127.0.0.1:47380');
+      await button('HTTPS 服务器').click();
+      assert.equal(await address.inputValue(), 'https://server.example.com/team');
       await pair(p, server.port, await invite(admin, true));
       assert.equal(await p.evaluate(() => typeof (window as any).require), 'undefined');
       assert.equal(

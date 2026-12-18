@@ -42,6 +42,21 @@ test('one-time paired devices, instance checks before spend, no reusable secrets
   }
 });
 
+test('forwarded HTTP and WebSocket requests require a paired device, even with the local token', async (t) => {
+  const { server, admin, pair } = await connected(t);
+  try {
+    const { c } = await pair('windows', true);
+    for (const client of [admin, c]) client.headers['X-Forwarded-Proto'] = 'https';
+    await assert.rejects(admin.device(), /unauthorized/);
+    await assert.rejects(admin.stream(), /stream_failed/);
+    await c.device();
+    const stream = await c.stream();
+    await stream.close();
+  } finally {
+    await server.close();
+  }
+});
+
 test('Windows, iOS, Android receive a common cursor. Revoke one socket, preserve the other devices and live turn', async (t) => {
   const { server, pair, invite, app, state } = await connected(t);
   try {

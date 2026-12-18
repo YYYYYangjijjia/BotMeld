@@ -1,8 +1,8 @@
 # 从零部署到三端接续
 
-2026-12-17 · 产品讨论稿 · [架构速览](../README.md) · [Matrix 源码审查](matrix-sdk-review.md)
+2026-12-18 · 连接设计与实现 · [架构速览](../README.md) · [Matrix 源码审查](matrix-sdk-review.md)
 
-当前[本机 Server](../server/README.md)仅监听回环地址，已用多条独立连接验证一次性配对、撤销、断线补齐和审批去重。[Windows 预览版](../clients/README.md)支持通过现有 SSH 别名临时启动服务并转发端口，也可填写已配置好的 HTTPS 地址。可在 Electron 中启用桌面通知。配对、恢复与撤销使用[同一协议](server-work.md#设备接续与恢复)。下文的公网部署、自动托管隧道、移动推送与真机接入仍是目标。
+当前[本机 Server](../server/README.md)仅监听回环地址，已用多条独立连接验证一次性配对、撤销、断线补齐和审批去重。[Windows 预览版](../clients/README.md)支持通过现有 SSH 别名临时启动服务并转发端口，也可填写已配置好的 HTTPS 地址。可在 Electron 中启用桌面通知。配对、恢复与撤销使用[同一协议](server-work.md#设备接续与恢复)。已提供 [Nginx 自托管示例](../server/README.md#https-接入)并验证 HTTPS、带前缀的 WSS 和撤权断连。自动托管隧道、移动推送与真机接入仍是目标。
 
 **首版已选方案 B，服务端自托管，外部隧道可选。** 用户在一台常开的主机安装 BotMeld Server，选择设备可达的入口。已有 HTTPS 地址、局域网或私网可以直接使用。没有公网入口又需要远程访问时，可接入已有的外部隧道。Tailscale 只是私网的一种。
 
@@ -12,7 +12,7 @@
 
 连接目标跟随使用者，构建产物不预填主机。参考 [T3 Code 的本地连接配置](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/desktop/src/app/DesktopConnectionCatalogStore.ts)将连接参数保留在本机。Windows 脚本只读一份[可选配置](../clients/README.md#个人-ssh-配置)，使用系统 OpenSSH 完成认证。另选主机时重新询问路径。
 
-[OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/electron/ssh-client.mjs) 分开管理远程命令和端口转发，适合后续多连接管理。当前只需前台会话，未移植连接管理器。[Agentix](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/app/Swarm/API.swift) 支持构建时提供默认地址。公开通用包沿用本机回环地址，SSH 主机和账户目录均在运行时指定。
+[OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/electron/ssh-client.mjs) 分开管理远程命令和端口转发，适合后续多连接管理。当前只需前台会话，未移植连接管理器。[Agentix](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/app/Swarm/API.swift) 支持构建时提供默认地址。公开包优先显示 HTTPS 入口，地址留空，示例地址仅作占位。选择「本机 / SSH」才预填回环地址。两种模式分别保留当前输入，配对成功后沿用已验证的地址。SSH 主机和账户目录均在运行时指定。
 
 ## 两种安装入口
 

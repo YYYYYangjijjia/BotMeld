@@ -1,21 +1,21 @@
 # BotMeld 桌面预览版
 
-[共享 React 工作台](src/index.tsx)直接连接[本机 Server](../server/README.md)。当前提供 Windows x64 安装包和便携包，使用服务器上已登录的 Codex。应用启动时没有示例项目，聊天、派工、文件和待办都来自自己的服务。原 [HTML](../prototype/BotMeld.html) 继续用作完整交互参照，原 [WinUI](windows/BotMeld.csproj) 工程保留。
+[共享 React 工作台](src/index.tsx)连接你自己的 [BotMeld Server](../server/README.md)。安装包和便携包都支持带路径的 HTTPS 地址、本机服务或 SSH 转发。首次连接时没有预设主机和示例数据。
 
 ## 第一次在 Windows 上使用
 
 桌面端适用 [SUL 1.0](../LICENSE)。个人自用和企业内部使用免费，收费托管或商业再分发需[另行授权](../COMMERCIAL.md)。在安装目录或解压后的 BotMeld 目录中可查看 `BotMeld-LICENSE.txt` 和[第三方声明](../docs/third-party.md)。
 
-1. 在 Linux 安装 Node.js 24.15 或以上的 24.x 版本与 Codex，完成登录。在仓库的 `server/` 目录运行 `npm ci`，用 `pwd` 查看绝对路径。确认从 Windows 用 OpenSSH 可以登录同一账户，并能在非交互式 SSH 会话中找到 npm 和 Codex。
-2. 在 [GitHub Releases](https://github.com/YYYYYangjijjia/BotMeld/releases/latest) 下载 Windows x64 安装包和对应的 `.sha256`，核对来源和 SHA-256 后运行安装程序。当前安装包没有 Windows 代码签名。安装仅针对当前用户，无需安装 Node.js 或 Codex。使用过便携版时先退出旧客户端，保留已连接的 SSH 终端。
-3. 从开始菜单打开「BotMeld SSH」，或完整解压便携包后双击 `Connect.cmd`。输入自己的 SSH 主机别名或 `用户名@主机名`，再输入上一步的目录，如 `/srv/botmeld/server`。核对 SSH 主机身份。工具会启动前台服务，将本机 47380 端口转发到远端相同的回环端口。**服务已运行时只需[建立转发](#后续连接)。**
-4. 保持命令窗口打开。将终端显示的整段以 `BM1.` 开头的配对码粘贴到客户端的「一次性配对码」，服务器地址保留默认值，给这台电脑起名，选择「连接工作台」。终端签发的是管理设备邀请，三分钟内一次有效。过期后在终端按回车再生成一份。不要发送到聊天或其他人。
+1. 使用自己的 [Linux Server](../server/README.md#连接桌面客户端)，在交互式终端启动它。已有服务时跳过启动步骤。跨设备访问推荐[配置 HTTPS](../server/README.md#https-接入)，同一地址可供不同设备分别配对。
+2. 从 [GitHub Releases](https://github.com/YYYYYangjijjia/BotMeld/releases/latest) 下载 x64 安装包及对应的 `.sha256`，核对来源和摘要后运行。选择当前用户可写的专用目录。当前安装包没有 Windows 代码签名。便携版请完整解压。
+3. 打开「BotMeld」，选择「HTTPS 服务器」。输入自己部署的完整基地址，例如 `https://server.example.com/botmeld`，保留路径前缀，无需追加 `/v1`。这个地址是 API 入口，需在客户端使用。
+4. 将服务器终端显示的整段 `BM1.` 配对码粘贴到「一次性配对码」，给设备起名，选择「连接工作台」。终端签发的管理设备邀请三分钟内一次有效，过期按回车换新。也可以让已配对管理设备在「设置 → 服务器与设备」生成另一个邀请。不要把配对码发到聊天里。
 5. 建议先选「新建全局助手」，取名 Alice。打开设置里的「Codex 与用量」检查登录和可用模型。也可以「新建项目 → 轻量启动」，直接和项目协调者交流。
 
 如需在 PowerShell 校验下载，将安装包与对应的摘要文件放在同一个目录，将下方文件名改为实际版本。摘要只能核对文件内容，请另行确认来源。
 
 ```powershell
-$package = "BotMeld-Setup-0.2.3-x64.exe"
+$package = "BotMeld-Setup-0.2.4-x64.exe"
 $expected = ((Get-Content -LiteralPath "$package.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath $package -ErrorAction Stop).Hash -ne $expected) {
     throw "SHA-256 校验不符，请重新获取两个文件。"
@@ -24,6 +24,8 @@ Start-Process -FilePath ".\$package"
 ```
 
 ### 个人 SSH 配置
+
+没有 HTTPS 入口时，可选择「本机 / SSH」。仅当当前电脑运行服务或已建立端口转发时，`http://127.0.0.1:47380` 才能使用。安装版打开「BotMeld SSH」，便携版双击 `Connect.cmd`。确认 SSH 主机身份后输入别名或 `用户名@主机名` 和服务器端目录，如 `/srv/botmeld/server`。SSH 方式需保持终端打开。已有运行中的 Server 时请使用下文的转发方式，避免启动第二份。
 
 常用同一台服务器时，可在 Windows 的 `%APPDATA%\BotMeld\ssh.json` 保存以下 UTF-8 JSON。没有该文件时手动输入，空主机名会停止连接。配置只由本机连接脚本读取，不随应用分发。
 
@@ -40,7 +42,7 @@ Start-Process -FilePath ".\$package"
 
 ### 关于与更新
 
-配对页和「设置 → 关于与更新」都可以查看版本。绑定正式发布源的安装版默认自动检查、下载，左下角提示进度。确认「重启并安装」才会应用更新，退出窗口不会自动安装。可关闭自动下载或选择 Beta。保持 SSH 窗口打开，服务器中的任务会继续运行。
+配对页和「设置 → 关于与更新」都可以查看版本。绑定正式发布源的安装版默认自动检查、下载，左下角提示进度。确认「重启并安装」才会应用更新，退出窗口不会自动安装。可关闭自动下载或选择 Beta。服务器中的任务会继续运行。使用 SSH 转发时请保持终端打开。
 
 使用 0.2.1 等未绑定更新源的本地包时，请先手动安装一次 [GitHub Release 的 Setup 版](https://github.com/YYYYYangjijjia/BotMeld/releases/latest)。从 0.2.3 起，正式安装版默认在启动约 12 秒后和每 6 小时检查更新。也可手动点「检查更新」。便携版一直采用手动升级。卸载默认保留本机数据，转交电脑前请在「服务器与设备」清除连接。
 
@@ -59,6 +61,8 @@ Start-Process -FilePath ".\$package"
 这个选项只连接名为 `botmeld` 的 tmux 服务中的 `server` 会话。要在 Linux 端创建这样的会话，可在已经安装依赖的 `server/` 目录中运行 `tmux -L botmeld new-session -d -s server npm run desktop`。此命令不会设置开机自启。未启动过服务时也可以直接按前面的常规目录方式连接。
 
 ### 后续连接
+
+使用 HTTPS 时直接打开工作台。客户端会核对实例并恢复已配对设备，不需要日常登录 SSH。下面的转发操作仅适用于 SSH 连接。
 
 - **终端还在运行**时，关闭工作台后可直接打开 `BotMeld.exe`。只关闭窗口不会停止服务器上的任务。关闭启动服务的终端、SSH 断开或按 Ctrl+C 可能中断任务，下次打开后先检查待核对项。
 - **终端已关闭**时，再运行 `Connect.cmd`。已配对设备通常能自动恢复。密钥存储不可用时只在内存保留当前连接和草稿，应用内会提示。

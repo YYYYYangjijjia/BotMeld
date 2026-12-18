@@ -587,6 +587,25 @@ button.primary.wide {
   text-align: left;
   margin: 14px 0;
 }
+.connection-method {
+  display: flex;
+  padding: 3px;
+  background: var(--soft);
+  border-radius: 11px;
+}
+.connection-method button {
+  flex: 1;
+  min-height: 34px;
+  color: var(--dim);
+  font-size: 13px;
+  border-radius: 8px;
+}
+.connection-method button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--paper);
+  box-shadow: 0 1px 4px #0001;
+  font-weight: 600;
+}
 .connect button.wide {
   margin: 8px 0 12px;
 }
