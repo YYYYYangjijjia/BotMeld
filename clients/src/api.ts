@@ -47,6 +47,7 @@ export type Member = {
 export type Home = Snapshot & {
   speech?: boolean;
   nativeHarness?: boolean;
+  nativeSessions?: boolean;
   petAccessories?: boolean;
   serverPresets?: boolean;
   presetsVersion?: number;
@@ -71,7 +72,9 @@ export type Issue = ReturnType<Runtime['decisions']['list']>['items'][number];
 export type Attention = ReturnType<Runtime['inbox']['page']>['items'][number];
 export type Engine = Awaited<ReturnType<Runtime['inspect']>>;
 export type HarnessView = ReturnType<NonNullable<Runtime['harness']>['read']>;
+export type { NativePage, NativeRow, NativeRun, NativeCommand, NativeSource } from '../../server/src/native/contracts.ts';
 export type Results = {
+  native: import('../../server/src/native/contracts.ts').NativePage;
   speech:import('./speech.ts').SpeechStatus;
   presets: ReturnType<Runtime['presets']['read']>;
   savePresets: ReturnType<Runtime['presets']['read']>;

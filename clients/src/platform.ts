@@ -2,6 +2,7 @@
 // No URL/token-bearing requests or Node primitives in the React component tree.
 import type { PageCommand, PageState } from './browser.ts';
 export const routes = {
+  native: 'native',
   speech: 'speech',
   workspace: 'workspace',
   presets: 'presets',
