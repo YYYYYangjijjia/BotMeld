@@ -95,3 +95,40 @@ export async function readFile(
   if (!valid()) throw new Error('connection_lost');
   return result;
 }
+
+export type ProjectEntry = Extract<Results['projectFiles'], { items: unknown }>['items'][number];
+export async function readProjectFile(
+  api: Api,
+  projectId: string,
+  path: string,
+  item: ProjectEntry,
+  valid: () => boolean,
+  progress: (offset: number) => void,
+) {
+  if (!Number.isSafeInteger(item.bytes) || item.bytes < 0 || item.bytes > maxFile)
+    throw new Error('project_file_too_large');
+  const result = new Uint8Array(item.bytes);
+  let offset = 0;
+  do {
+    if (!valid()) throw new Error('connection_lost');
+    const chunk = await api.call('projectFiles', { projectId, path, revision: item.revision, offset });
+    if (!valid()) throw new Error('connection_lost');
+    if (
+      !('content' in chunk) ||
+      chunk.revision !== item.revision ||
+      chunk.bytes !== item.bytes ||
+      chunk.offset !== offset ||
+      typeof chunk.content !== 'string' ||
+      chunk.content.length > 350000
+    )
+      throw new Error('project_file_changed');
+    const decoded = atob(chunk.content);
+    if (decoded.length !== Math.min(256 * 1024, result.length - offset))
+      throw new Error('project_file_changed');
+    for (let i = 0; i < decoded.length; i++) result[offset + i] = decoded.charCodeAt(i);
+    offset += decoded.length;
+    progress(offset);
+  } while (offset < result.length);
+  if (!valid()) throw new Error('connection_lost');
+  return result;
+}

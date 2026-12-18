@@ -4,25 +4,9 @@ import { value } from './api.ts';
 import { memberName, useAction, useRead, useUI } from './context.ts';
 import { readFile, sizeLabel, type Part, type Picked, type Stored } from './files.ts';
 import { Empty, Icon, Loading, Row, Time } from './shared.tsx';
-import { Rich } from './Rich.tsx';
+import { FilePreview, useUrl } from './FilePreview.tsx';
+import { mime } from './file-types.ts';
 
-function mime(name: string) {
-  const extension = name.toLowerCase().split('.').pop();
-  if (extension === 'png' || extension === 'gif' || extension === 'webp') return 'image/' + extension;
-  if (extension === 'jpg' || extension === 'jpeg') return 'image/jpeg';
-  if (/\.(md|txt|log|csv|tsv|json|ya?ml|toml|ts|tsx|js|py|rs|c|h|css|html|xml|sql)$/i.test(name))
-    return 'text/plain';
-}
-function useUrl(source?: Blob) {
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
-    if (!source) return;
-    const src = URL.createObjectURL(source);
-    setUrl(src);
-    return () => URL.revokeObjectURL(src);
-  }, [source]);
-  return url;
-}
 function Thumbnail({ file }: { file: File }) {
   const isPicture = mime(file.name)?.startsWith('image/');
   const url = useUrl(isPicture ? file : undefined);
@@ -103,28 +87,6 @@ export function Chips({ files, pending }: { files?: Part[]; pending?: boolean })
   ));
 }
 
-function Preview({ name, bytes }: { name: string; bytes: Uint8Array<ArrayBuffer> }) {
-  const type = mime(name);
-  const [image] = useState(() => (type?.startsWith('image/') ? new Blob([bytes], { type }) : undefined));
-  const url = useUrl(image);
-  const [broken, fail] = useState(false);
-  if (image && !broken) return <img className="file-view" src={url} alt={name} onError={() => fail(true)} />;
-  if (type === 'text/plain') {
-    const text = new TextDecoder().decode(bytes.subarray(0, 64000));
-    if (!text.includes('\0'))
-      return (
-        <>
-          {name.toLowerCase().endsWith('.md') && text.length < 20000 ? (
-            <Rich text={text} />
-          ) : (
-            <pre className="file-view scroll">{text}</pre>
-          )}
-          {bytes.length > 64000 && <small>仅展示开头约 64 KB，保存副本可查看全文。</small>}
-        </>
-      );
-  }
-  return <Empty>当前格式请保存副本后查看</Empty>;
-}
 export function AttachmentShelf({ sid }: { sid: string }) {
   const { api, open } = useUI();
   const [part, select] = useState<Part>();
@@ -208,7 +170,7 @@ export function AttachmentView({ file }: { file: Part }) {
         </div>
       </div>
       {loaded ? (
-        <Preview name={file.name} bytes={loaded} />
+        <FilePreview name={file.name} bytes={loaded} />
       ) : busy ? (
         <progress aria-label="正在读取附件" value={progress} max={file.bytes} />
       ) : (

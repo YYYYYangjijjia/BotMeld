@@ -12,7 +12,7 @@ const queries = new Map<string, string[]>([
   ['/v1/harness', ['memberId', 'projectId']],
   ['/v1/skills', ['memberId', 'projectId']],
   ['/v1/memory', ['botId', 'projectId']],
-  ['/v1/project-files', ['projectId', 'path']],
+  ['/v1/project-files', ['projectId', 'path', 'offset', 'revision']],
   ['/v1/events', ['after', 'limit', 'watch']],
   ['/v1/messages', ['after', 'limit', 'sessionId']],
   ['/v1/timeline', ['before', 'limit', 'sessionId']],
@@ -165,7 +165,10 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
         return json(response, 200, app.work.read(bot(), task(), number(searchParams.get('version'), 0)));
       if (pathname === '/v1/project-files') {
         const project = app.work.ledger.project(safeId(searchParams.get('projectId')));
-        const page = await app.work.files.browse(project.id, searchParams.get('path') ?? '');
+        const chunk = searchParams.has('offset') || searchParams.has('revision')
+          ? { offset: number(searchParams.get('offset'), -1), revision: searchParams.get('revision') ?? '' }
+          : undefined;
+        const page = await app.work.files.browse(project.id, searchParams.get('path') ?? '', chunk);
         authenticate(request);
         return json(response, 200, page);
       }

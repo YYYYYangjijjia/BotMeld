@@ -660,10 +660,9 @@ export function Inspector({
                 </button>
                 <ReportView key={file.taskId + file.version} {...file} botId={bot.id} />
               </>
-            ) : (
-              <>
-                {tab === 'files' && project && <ProjectFiles key={project.id} projectId={project.id}/>}
-                {tab === 'files' && <Attachments />}
+            ) : tab === 'files' && (
+              <ProjectFiles key={project?.id} projectId={project?.id}>
+                <Attachments />
                 {bot && (
                   <Group name="成果文件">
                     {reports.map((t) => (
@@ -672,7 +671,7 @@ export function Inspector({
                     {!reports.length && <Empty>Worker 提交的报告会出现在这里。</Empty>}
                   </Group>
                 )}
-              </>
+              </ProjectFiles>
             )}
           </Page>
           {project && (

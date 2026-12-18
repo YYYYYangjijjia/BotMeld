@@ -981,3 +981,100 @@ test(
     assert.equal(app.work.desk('papers').routines.length, 0);
   },
 );
+
+// Two vector pages. Include a real cross-reference table so the renderer
+// never has to guess or repair this test document.
+function samplePdf() {
+  const draw = (color: string) => {
+    const data = color + ' rg 10 10 180 160 re f';
+    return '<< /Length ' + data.length + ' >>\nstream\n' + data + '\nendstream';
+  };
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /MediaBox [0 0 200 180] /Resources << >> /Kids [3 0 R 4 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>',
+    draw('0.1 0.4 0.8'),
+    draw('0.9 0.2 0.1'),
+  ];
+  let result = '%PDF-1.6\n';
+  const offsets = objects.map((object, i) => {
+    const offset = result.length;
+    result += i + 1 + ' 0 obj\n' + object + '\nendobj\n';
+    return String(offset).padStart(10, '0') + ' 00000 n \n';
+  });
+  const xref = result.length;
+  return Buffer.from(
+    result +
+      'xref\n0 7\n0000000000 65535 f \n' +
+      offsets.join('') +
+      'trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n' +
+      xref +
+      '\n%%EOF\n',
+  );
+}
+
+test(
+  'project previews display PDF, quoted tables and safe HTML and can stage a verified file in the current draft',
+  { timeout: 32000 },
+  async (t) => {
+    const { p, app, root, instance, button, tab, shot, size } = await open(t);
+    const dir = app.work.files.workspace({ kind: 'project', id: 'sample' });
+    const pdf = samplePdf();
+    writeFileSync(join(dir, 'chart.pdf'), pdf, { mode: 0o600 });
+    writeFileSync(
+      join(dir, 'read.html'),
+      '<h1>静态报告</h1><script>window.bad = true</script><img src="https://invalid.test/x" onerror="window.bad = true"><a href="javascript:window.bad=true">结果</a>',
+      { mode: 0o600 },
+    );
+    const csv = '项目,状态,记录数,备注\n示例 A,完成,140,"保留, 已校对"\n示例 B,待核对,19,"待访谈"\n';
+    writeFileSync(join(dir, 'sample.csv'), csv, { mode: 0o600 });
+    const view = p.locator('.right .project-file');
+    const files = p.locator('.right');
+    const back = () => button('返回文件列表').click();
+    await p.locator('.project-route').click();
+    await tab('文件').click();
+    await files.getByText('chart.pdf', { exact: true }).click();
+    const canvas = view.locator('canvas:visible');
+    await canvas.waitFor();
+    const pixel = () =>
+      canvas.evaluate((c) =>
+        Array.from((c as HTMLCanvasElement).getContext('2d')!.getImageData(100, 100, 1, 1).data),
+      );
+    assert.ok((await pixel())[2] > 160);
+    await view.getByLabel('下一页').click();
+    await view.getByLabel('PDF 第 2 页').waitFor();
+    assert.ok((await pixel())[0] > 180);
+    await shot('project-pdf');
+    const saved = join(root, 'chart.pdf');
+    await instance.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    }, saved);
+    await view.getByText('保存副本').click();
+    await p.getByText('已保存副本').last().waitFor();
+    assert.deepEqual(readFileSync(saved), pdf);
+    await back();
+    await files.getByText('read.html', { exact: true }).click();
+    await view.getByRole('heading', { name: '静态报告' }).waitFor();
+    assert.equal(await view.locator('img, a, script').count(), 0);
+    assert.equal(await p.evaluate(() => 'bad' in window), false);
+    await back();
+    await files.getByText('sample.csv', { exact: true }).click();
+    await view.getByRole('cell', { name: '保留, 已校对' }).waitFor();
+    await shot('project-csv');
+    await view.getByText('查看原文').click();
+    await view.locator('pre').filter({ hasText: '示例 A,完成,140' }).waitFor();
+    await view.getByText('添加到消息').click();
+    await button('移除 sample.csv').waitFor();
+    assert.equal(await view.getByText('已添加到草稿').isDisabled(), true);
+    assert.equal(app.uploads.list('server').used, 0);
+    await back();
+    await files
+      .getByLabel('选择本地预览文件')
+      .setInputFiles({ name: 'draft.md', mimeType: 'text/markdown', buffer: Buffer.from('# 本地草稿') });
+    await view.getByRole('heading', { name: '本地草稿' }).waitFor();
+    assert.equal(app.uploads.list('server').used, 0);
+    await size(390, 830);
+    assert.ok(await view.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  },
+);
