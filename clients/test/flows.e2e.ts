@@ -719,3 +719,62 @@ test(
     }
   },
 );
+
+test(
+  'bilingual starter roles are editable without changing personal presets, names or project drafts',
+  { timeout: 35000 },
+  async (t) => {
+    const { button, sheet, p, size, shot } = await open(t);
+    await button('新建全局助手').click();
+    const title = sheet.getByLabel('职责', { exact: true });
+    const prompt = sheet.getByRole('textbox', { name: '工作指令' });
+    const name = sheet.getByLabel('名字', { exact: true });
+    await name.fill('小苗');
+    await title.fill('自由配置');
+    await prompt.fill('追踪未解决的问题');
+    await button('研究助理').click();
+    assert.equal(await name.inputValue(), '小苗');
+    assert.match(await prompt.inputValue(), /原始资料/);
+    await button('还原职责与指令').click();
+    assert.equal(await title.inputValue(), '自由配置');
+    assert.equal(await prompt.inputValue(), '追踪未解决的问题');
+    await button('独立审阅').click();
+    await prompt.fill('侧重验证图与结论的一致性');
+    await sheet.locator('summary').filter({ hasText: '角色预设' }).click();
+    await sheet.getByLabel('角色预设名称').fill('论文复核');
+    await button('保存角色预设').click();
+    await button('论文复核').waitFor();
+    await button('取消').click();
+    await button('新建全局助手').click();
+    assert.equal(await title.inputValue(), '');
+    assert.equal(await prompt.inputValue(), '');
+    await button('独立审阅').click();
+    assert.match(await prompt.inputValue(), /独立核对目标/);
+    await shot('starter-role');
+    await sheet.locator('summary').filter({ hasText: '角色预设' }).click();
+    await button('论文复核').click();
+    assert.equal(await prompt.inputValue(), '侧重验证图与结论的一致性');
+    await button('取消').click();
+    await p.evaluate(() => {
+      document.documentElement.lang = 'en';
+    });
+    await button('新建项目').click();
+    const template = sheet.getByRole('combobox', { name: '团队模板' });
+    await template.selectOption({ label: 'Software development' });
+    await sheet.locator('.branch-row button').first().click();
+    assert.equal(await title.inputValue(), 'Implementation');
+    assert.match(await prompt.inputValue(), /repository conventions/);
+    await button('Reviewer').click();
+    assert.equal(await name.inputValue(), 'Kai');
+    assert.match(await prompt.inputValue(), /original unchanged/);
+    await template.selectOption({ label: 'Research' });
+    await sheet.locator('.branch-row button').first().click();
+    assert.match(await prompt.inputValue(), /primary sources/);
+    await template.selectOption({ label: 'Build your own' });
+    await sheet.getByRole('button', { name: '添加成员' }).click();
+    assert.equal(await title.inputValue(), '');
+    assert.equal(await prompt.inputValue(), '');
+    await size(320, 735);
+    assert.ok(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  },
+);
