@@ -1,3 +1,4 @@
+import { verifyAppFiles } from './app-files.mjs';
 import { build } from 'esbuild';
 import { releaseChannel, source } from '../electron/release.ts';
 import { copyFile, mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
@@ -51,3 +52,4 @@ await writeFile(
     description: 'BotMeld personal agent workspace',
   }),
 );
+verifyAppFiles(await readdir('build', { recursive: true }));

@@ -106,8 +106,21 @@ $sentinel = Join-Path $parent 'keep.txt'
 Set-Content -LiteralPath $sentinel 'unrelated'
 Start-Process -FilePath $installer -ArgumentList "/S /D=$parent" -Wait
 if ((Test-Path "$parent\BotMeld.exe") -or (Test-Path $defaultFolder)) { throw 'Adopted a non-empty folder' }
-Invoke-Installer $installer "/S /D=$customFolder"
-Assert-Installation $customFolder
+# Exercise an actual 0.2.5-to-current update in the chosen folder too.
+if ($env:BOTMELD_RELEASE_REPOSITORY -eq 'YYYYYangjijjia/BotMeld') {
+  Invoke-Installer $installer "/S /D=$customFolder"
+  Assert-Installation $customFolder
+  Remove-Installation $customFolder
+  $previous = Join-Path $env:RUNNER_TEMP 'BotMeld-Setup-0.2.5-x64.exe'
+  Invoke-WebRequest "https://github.com/$env:BOTMELD_RELEASE_REPOSITORY/releases/download/v0.2.5/BotMeld-Setup-0.2.5-x64.exe" -OutFile $previous -MaximumRetryCount 3
+  if ((Get-FileHash $previous -Algorithm SHA256).Hash -ne 'f8d250abc43924b237328135ccae98d06204a5151dcf2d7d1b315d4e010bd677') {
+    throw 'Unexpected prior installer'
+  }
+  Invoke-Installer $previous "/S /D=$customFolder"
+  if ((Get-Item "$customFolder\BotMeld.exe").VersionInfo.ProductVersion -ne '0.2.5') { throw 'Missing prior custom install' }
+} else {
+  Invoke-Installer $installer "/S /D=$customFolder"
+}
 Invoke-Installer $installer '--updated /S'
 Assert-Installation $customFolder
 if (Test-Path $defaultFolder) { throw 'Update reverted to default folder' }

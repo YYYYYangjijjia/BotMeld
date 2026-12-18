@@ -1,3 +1,4 @@
+import { verifyAppFiles } from './app-files.mjs';
 import { packager } from '@electron/packager';
 import { sign } from '@electron/windows-sign';
 import { build, Platform, Arch } from 'electron-builder';
@@ -106,16 +107,7 @@ async function verify(dir, exe) {
     { alg: 'SHA256', file: 'resources\\app.asar', value },
   ]);
   const files = listPackage(asar).map((file) => file.replaceAll('\\', '/'));
-  assert.ok(
-    files.every((file) =>
-      /^\/(LICENSE|main\.cjs|preload\.cjs|package\.json|ui(\/(?:index\.html|mark\.svg|THIRD-PARTY\.md|assets(\/[\w.-]+\.(?:css|js))?))?)$/.test(
-        file,
-      ),
-    ),
-    'Unexpected file in application',
-  );
-  for (const path of ['/main.cjs', '/preload.cjs', '/ui/index.html', '/ui/mark.svg', '/ui/THIRD-PARTY.md'])
-    assert.ok(files.includes(path), path);
+  verifyAppFiles(files);
   const html = extractFile(asar, 'ui/index.html').toString('utf8');
   const packedMetadata = JSON.parse(extractFile(asar, 'package.json').toString('utf8'));
   assert.equal(packedMetadata.license, 'SEE LICENSE IN LICENSE');
