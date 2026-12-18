@@ -19,7 +19,7 @@ export type Link = {
   revision?: string;
   grants?: Record<string, string>;
   watches?: Record<string, string>;
-  lastNotified?: string;
+  generation?: string;
 };
 
 export function sameBinding(a: NativeThread, b: NativeThread) {
@@ -39,6 +39,7 @@ export const version = (link: Link) =>
     link.revision,
     link.epoch,
     link.thread.version,
+    link.thread.externalTurn,
     link.thread.account,
     link.thread.profile,
     link.invalid,
@@ -73,7 +74,7 @@ export class NativeJournal {
         run.phase = run.phase === 'opening' ? 'rejected' : 'uncertain';
         run.endedAt = Date.now();
         run.reason = 'native_interrupted_unknown';
-        this.write(String(key), run, true);
+        this.saveReceipt(String(key), run, true);
       }
     });
   }
@@ -126,10 +127,13 @@ export class NativeJournal {
   receipts(key: string, limit = 16): NativeRun[] {
     return this.db
       .prepare('SELECT data FROM native_receipts WHERE key=? ORDER BY rowid DESC LIMIT ?')
-      .all(key, limit)
+      .all(this.get(key)?.generation ?? key, limit)
       .map((r) => JSON.parse(String(r.data)));
   }
   write(key: string, run: NativeRun, done = false) {
+    this.saveReceipt(this.get(key)?.generation ?? key, run, done);
+  }
+  private saveReceipt(key: string, run: NativeRun, done: boolean) {
     const { text, tools, approval, ...receipt } = run;
     this.db
       .prepare(

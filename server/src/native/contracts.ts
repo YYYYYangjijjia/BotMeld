@@ -20,6 +20,7 @@ export type NativeRun = {
     | 'interrupting'
     | 'completed'
     | 'interrupted'
+    | 'released'
     | 'failed'
     | 'uncertain'
     | 'rejected';
@@ -62,7 +63,8 @@ export type NativeCommand = { projectId: string } & (
   | { kind: 'list' }
   | { kind: 'read' | 'status'; key: string; before?: string }
   | ({ key: string; version: string; commandId: string } & (
-      | { kind: 'link' | 'unlink' | 'claim' | 'release' | 'review' }
+      | { kind: 'link' | 'claim' | 'release' | 'review' }
+      | { kind: 'unlink'; abandon?: true }
       | { kind: 'follow'; enabled: boolean; botId?: string }
       | { kind: 'grant'; writable: boolean; allowedBots: string[] }
       | { kind: 'send'; text: string; botId?: string; source?: NativeSource; attachments?: string[] }

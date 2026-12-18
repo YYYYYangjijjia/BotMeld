@@ -106,6 +106,19 @@ export class Harness {
     };
   }
 
+  // Managed defaults are not injected into direct sessions. A manager's
+  // explicit denial is still a ceiling. An unmodified personal environment
+  // cannot guarantee a restricted tool subset, so refuse it in that case.
+  permitsOriginal(projectId: string, member?: Member) {
+    if (Object.values(this.limits).includes(false)) return false;
+    const path = member ? target(member).path : this.resolve({ projectId }).path;
+    const read = this.work.ledger.db.prepare('SELECT flags FROM native_settings WHERE scope=?');
+    return path.every((scope) => {
+      const row = read.get(scope);
+      return !row || !Object.values(JSON.parse(String(row.flags))).includes(false);
+    });
+  }
+
   effective(m: Member): NativePolicy {
     const { items, extensions } = this.view(target(m));
     return {

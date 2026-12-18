@@ -237,7 +237,11 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
       }
       const result = await app.store.fromDevice(peer.id, () => {
         if (pathname === '/v1/presets') return app.presets.save(data,peer.id);
-        if (pathname === '/v1/harness' && app.harness) return app.harness.save(data);
+        if (pathname === '/v1/harness' && app.harness) {
+          const saved=app.harness.save(data);
+          app.native?.runs.revalidate();
+          return saved;
+        }
         if (pathname === '/v1/speech') return speech.command(peer, data);
         if (pathname === '/v1/handoff') return app.independent.handoff(data, peer.id);
         if (pathname === '/v1/monitors') return app.monitors.command(peer, data);
