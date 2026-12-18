@@ -78,6 +78,36 @@ test('chat tool creates a recurring plan, trial does not shift the slot, edits a
   assert.equal(s.b.inbox(s.m.id).items.length, 0);
 });
 
+function routineTools(s: ReturnType<typeof setup>, turnId: string) {
+  const state: State = {
+    id: s.m.sessionId,
+    role: 'bot',
+    queue: [],
+    archived: false,
+    paused: false,
+    active: { turnId, phase: 'running', questions: [] },
+  };
+  const tools = [...workTools(s.w, s.m, state), ...s.app.notes.tools(state)];
+  return (name: string, args = {}) =>
+    tools.find((tool) => name === tool.name)!.run(args, new AbortController().signal);
+}
+
+test('a personal check can read private notes without borrowing project access', async (t) => {
+  const s = setup(t);
+  s.cmd('home', 'project', { projectId: 'a', name: 'Project a' });
+  s.grant('a', 'view');
+  s.app.notes.save({ botId: s.m.id, text: 'personal', visibility: 'scope' });
+  s.app.notes.save({ projectId: 'a', text: 'outside', visibility: 'grant' });
+  s.create();
+  s.advance(60000);
+  s.b.due();
+  const use = routineTools(s, s.b.inbox(s.m.id).items[0]!.id);
+  const { items } = JSON.parse(await use('memory_index'));
+  assert.deepEqual(items.map((i: { preview: string }) => i.preview), ['personal']);
+  assert.equal(JSON.parse(await use('memory_read', { handle: items[0].handle })).text, 'personal');
+  await assert.rejects(use('memory_index', { projectId: 'a' }), /memory_unavailable/);
+});
+
 test('cross-project checks stay in the chosen projects, and revocation before delivery invalidates pending notices', async (t) => {
   const s = setup(t);
   for (const id of ['a', 'b', 'unselected']) {
@@ -94,17 +124,17 @@ test('cross-project checks stay in the chosen projects, and revocation before de
   assert.match(prompt, /Project a/);
   assert.match(prompt, /Project b/);
   assert.doesNotMatch(prompt, /unselected/);
-  const state: State = {
-    id: s.m.sessionId,
-    role: 'bot',
-    queue: [],
-    archived: false,
-    paused: false,
-    active: { turnId: notice.id, phase: 'running', questions: [] },
-  };
-  const tools = workTools(s.w, s.m, state);
-  const use = (name: string, args = {}) =>
-    tools.find((tool) => name === tool.name)!.run(args, new AbortController().signal);
+  const use = routineTools(s, notice.id);
+  s.app.notes.save({ botId: s.m.id, text: 'personal', visibility: 'scope' });
+  s.app.notes.save({ projectId: 'a', text: 'local only', visibility: 'scope' });
+  s.app.notes.save({ projectId: 'a', text: 'selected', visibility: 'grant' });
+  s.app.notes.save({ projectId: 'unselected', text: 'unrelated', visibility: 'grant' });
+  await assert.rejects(use('memory_index'), /memory_unavailable/);
+  await assert.rejects(use('memory_index', { projectId: 'unselected' }), /memory_unavailable/);
+  const { items } = JSON.parse(await use('memory_index', { projectId: 'a' }));
+  assert.deepEqual(items.map((i: { preview: string }) => i.preview), ['selected']);
+  const handle = items[0].handle;
+  assert.equal(JSON.parse(await use('memory_read', { handle })).text, 'selected');
   const desk = JSON.parse(await use('work_list'));
   assert.deepEqual(desk.directory.projects.map((p: { id: string }) => p.id).sort(), ['a', 'b']);
   await assert.rejects(use('board_read', { projectId: 'unselected' }), /project_not_found/);
@@ -120,6 +150,8 @@ test('cross-project checks stay in the chosen projects, and revocation before de
   assert.deepEqual(s.list()[0]?.projectIds, []);
   assert.equal(s.b.prompt(notice.id), undefined);
   await assert.rejects(use('work_list'), /stale_routine/);
+  await assert.rejects(use('memory_index', { projectId: 'a' }), /stale_routine/);
+  await assert.rejects(use('memory_read', { handle }), /stale_routine/);
   assert.throws(() => s.command('run', { routineId: r.id, revision: 2 }), /stale_routine/);
   assert.ok(s.app.inbox.page('test').items.some((a) => a.reason === 'routine_invalid'));
   s.command('cancel', { routineId: r.id, revision: 2 });

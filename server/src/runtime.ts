@@ -143,7 +143,7 @@ export class Runtime {
       this.harness = new Harness(this.work, options.harness, (scope) => this.work.files.writable(scope));
     this.deviceActions = new DeviceActions(this.devices, this.work);
     this.inbox = new Inbox(store, this.decisions);
-    this.notes = new Notes(this.work.ledger, this.clock, {
+    this.notes = new Notes(this.work, this.clock, {
       available: (automatic) => {
         if (this.closing || this.options.pressure?.() || this.inspection || this.discovery) return false;
         const slots = [...this.slots.values()];

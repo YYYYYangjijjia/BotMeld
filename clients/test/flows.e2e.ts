@@ -1362,5 +1362,13 @@ test(
     cmd('papers', 'access', { projectId: 'sample', mode: 'none' });
     await shared.waitFor({ state: 'hidden' });
     assert.match(await composer.inputValue(), /本周核对抽样方案/);
+    await button('设置').click();
+    await p.locator('select[aria-label^=Language]').selectOption('en');
+    await button('Close window').click();
+    await notes.locator('summary').filter({ hasText: 'Memory review' }).click();
+    assert.equal(await notes.getByLabel('Automatic review').inputValue(), 'off');
+    await button('Review now').waitFor();
+    assert.doesNotMatch(await notes.innerText(), /\p{Script=Han}/u);
+    await shot('memory-en');
   },
 );

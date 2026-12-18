@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { digest, Fault, inputText, safeId, type Dict } from './common.ts';
 import { fields, localId, positive } from './work/model.ts';
-import type { Ledger } from './work/ledger.ts';
+import type { WorkService } from './work/service.ts';
 import type { State } from './store.ts';
 import { Dreams } from './dreams.ts';
 import { memoryTools, visibility, type Note } from './recall.ts';
@@ -9,10 +9,14 @@ import { memoryTools, visibility, type Note } from './recall.ts';
 // Device notes remain private by default. Engines get only the filtered,
 // versioned view in recall.ts, never the device editor or the proposal queue.
 export class Notes {
-  private readonly ledger: Ledger;
+  private readonly work: WorkService;
+  private get ledger() {
+    return this.work.ledger;
+  }
   readonly dreams: Dreams;
-  constructor(ledger: Ledger, clock: () => number, engine: ConstructorParameters<typeof Dreams>[2]) {
-    this.ledger = ledger;
+  constructor(work: WorkService, clock: () => number, engine: ConstructorParameters<typeof Dreams>[2]) {
+    this.work = work;
+    const { ledger } = work;
     ledger.store.transaction(() => {
       ledger.db.exec(`CREATE TABLE IF NOT EXISTS notes(
         scope TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL, updatedAt INTEGER NOT NULL,
@@ -26,7 +30,7 @@ export class Notes {
   }
 
   tools(state: State) {
-    return memoryTools(this.ledger, state, (origin) => !!this.dreams.source(origin)?.valid);
+    return memoryTools(this.work, state, (origin) => !!this.dreams.source(origin)?.valid);
   }
   private target(input: Dict) {
     if ((input.botId === undefined) === (input.projectId === undefined))
