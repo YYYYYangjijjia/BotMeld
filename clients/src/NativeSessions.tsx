@@ -13,7 +13,6 @@ import {
   sending,
   type NativeDraft,
   type NativePanel,
-  type NativeRelay,
 } from './native-state.ts';
 import { useNative } from './useNative.ts';
 import {
@@ -108,7 +107,13 @@ function Directory({
                       titleText={row.title}
                       detail={
                         <>
-                          {meta(row)} · <Time at={row.updatedAt} />
+                          {meta(row)}
+                          {row.updatedAt > 0 && (
+                            <>
+                              {' '}
+                              · <Time at={row.updatedAt} />
+                            </>
+                          )}
                         </>
                       }
                       tail={
@@ -267,7 +272,6 @@ function Editor({
   projectId,
   props,
   bots,
-  relay,
   grant,
   via,
   choose,
@@ -275,7 +279,6 @@ function Editor({
   projectId: string;
   props: NativeActions;
   bots: Member[];
-  relay?: NativeRelay;
   grant: () => void;
 } & Sender) {
   const { row, disabled, change } = props;
@@ -295,7 +298,7 @@ function Editor({
       (current && (current.version !== source.version || current.withdrawn)));
   const ack = row.run?.commandId === draft.pending ? row.run : undefined;
   const pending = !!draft.pending;
-  const delivered = pending && ack?.received && inProgress(ack);
+  const delivered = pending && !via && ack?.received && inProgress(ack);
   const write = (next?: NativeDraft) => client.nativeDraft(slot, next);
   const ready =
     canWrite(row, via) &&
@@ -306,6 +309,16 @@ function Editor({
     !!draft.text.trim() &&
     (!selected.length || row.features.images);
   const blocked = !row.writable || !allowed;
+  const senders = bots.filter((b) => data.nativeDrafts[draftKey(projectId, row.key, b.id)]?.source);
+  if (via && !source)
+    return (
+      <div className="native-bar">
+        <small className="fill">{tr('要转达另一条消息，请在 Bot 的对话中点选「转达」。')}</small>
+        <button className="link" onClick={() => choose('')}>
+          {tr('我直接发')}
+        </button>
+      </div>
+    );
   return (
     <div className="native-editor">
       {blocked && (
@@ -343,7 +356,10 @@ function Editor({
                 <label key={file.id} className="row">
                   <input
                     type="checkbox"
-                    disabled={pending || !row.features.images}
+                    disabled={
+                      pending ||
+                      (!selected.includes(file.id) && (!row.features.images || selected.length >= 8))
+                    }
                     checked={selected.includes(file.id)}
                     onChange={(e) =>
                       write({
@@ -371,25 +387,18 @@ function Editor({
         onChange={(e) => write(delivered ? { text: e.target.value } : { ...draft, text: e.target.value })}
       />
       <div className="native-bar">
-        <select aria-label={tr('发送方式')} value={via} onChange={(e) => choose(e.target.value)}>
-          <option value="">
-            {tr('我直接发')}
-            {via && data.nativeDrafts[draftKey(projectId, row.key, '')] ? ' · ' + tr('草稿') : ''}
-          </option>
-          {via && !actor && (
-            <option value={via} disabled>
-              {tr('未授权任何 Bot')}
+        {senders.length || via ? (
+          <select aria-label={tr('发送方式')} value={via} onChange={(e) => choose(e.target.value)}>
+            <option value="">
+              {tr('我直接发')}
+              {via && data.nativeDrafts[draftKey(projectId, row.key, '')] ? ' · ' + tr('草稿') : ''}
             </option>
-          )}
-          {bots
-            .filter(
-              (b) =>
-                row.allowedBots.includes(b.id) ||
-                b.id === relay?.botId ||
-                b.id === via ||
-                data.nativeDrafts[draftKey(projectId, row.key, b.id)],
-            )
-            .map((b) => (
+            {via && !actor && (
+              <option value={via} disabled>
+                {tr('未授权任何 Bot')}
+              </option>
+            )}
+            {senders.map((b) => (
               <option key={b.id} value={b.id}>
                 {tr('{0} 代发', b.name)}
                 {b.id !== via && data.nativeDrafts[draftKey(projectId, row.key, b.id)]
@@ -397,7 +406,10 @@ function Editor({
                   : ''}
               </option>
             ))}
-        </select>
+          </select>
+        ) : (
+          <span>{tr('我直接发')}</span>
+        )}
         <small className="fill">
           {via ? tr('只发正文及勾选的图片') : tr('沿用原生设置，不附加团队上下文')}
         </small>
@@ -451,11 +463,20 @@ function Detail({
 } & Sender) {
   const { online, client, open } = useUI();
   const { projectId, relay } = page;
-  const { row, page: record, busy, loading, error, load, change } = useNative(projectId, selected, seed);
+  const {
+    row,
+    page: record,
+    busy,
+    loading,
+    error,
+    load,
+    change,
+  } = useNative(projectId, selected, back, seed);
   const [preview, view] = useState(false);
   const [access, show] = useState(false);
   useLayoutEffect(() => {
-    if (!relay || !row?.linked || row.managed || !row.features.send || used.has(selected)) return;
+    if (!relay || !row?.linked || row.managed || (!row.features.send && !row.writable) || used.has(selected))
+      return;
     used.add(selected);
     const key = draftKey(projectId, selected, relay.botId);
     const existing = client.snapshot().nativeDrafts[key];
@@ -550,12 +571,11 @@ function Detail({
               {!preview && (
                 <>
                   <NativeControl {...props} />
-                  {row.features.send ? (
+                  {row.features.send || row.writable ? (
                     <Editor
                       projectId={projectId}
                       props={props}
                       bots={bots}
-                      relay={relay}
                       grant={() => show(true)}
                       via={via}
                       choose={choose}

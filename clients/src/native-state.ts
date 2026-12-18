@@ -8,7 +8,6 @@ import type {
   NativeSource,
 } from './api.ts';
 
-export type NativeTarget = { projectId: string; key: string };
 export type NativeRelay = {
   botId: string;
   source: NativeSource;
@@ -28,7 +27,7 @@ type Payload<T> = T extends Edit ? Omit<T, 'projectId' | 'key' | 'version' | 'co
 export type NativeEdit = Payload<Edit>;
 
 export function nativeTarget(item?: Attention) {
-  const target = (item as (Attention & { native?: NativeTarget }) | undefined)?.native;
+  const target = item?.native;
   return target && { projectId: target.projectId, key: target.key };
 }
 
@@ -71,8 +70,11 @@ export function canWrite(row: NativeRow, via: string) {
 }
 
 export function sending(draft: NativeDraft, via: string): Extract<NativeEdit, { kind: 'send' }> {
-  if (!via && draft.source) throw Error('native_source_changed');
-  if (draft.selected?.some((id) => !draft.images?.some((file) => file.id === id)))
+  if (!!via !== !!draft.source) throw Error('native_source_changed');
+  if (
+    (draft.selected?.length ?? 0) > 8 ||
+    draft.selected?.some((id) => !draft.images?.some((file) => file.id === id))
+  )
     throw Error('native_attachment_unavailable');
   return {
     kind: 'send',
@@ -88,7 +90,10 @@ export function sending(draft: NativeDraft, via: string): Extract<NativeEdit, { 
 export function reconcile(draft: NativeDraft, page: NativePage) {
   if (!draft.pending) return draft;
   const run = [page.items[0]?.run, ...(page.receipts ?? [])].find((r) => r?.commandId === draft.pending);
-  if (!run || run.phase === 'uncertain' || inProgress(run)) return draft;
+  // Review removes the uncertain run from current status, preserving the
+  // original receipt as history. Never remove the user's text on review.
+  if (!run || (run.phase === 'uncertain' && page.items[0]?.run?.id === run.id) || inProgress(run))
+    return draft;
   if (run.received && ['completed', 'interrupted'].includes(run.phase)) return;
   return { ...draft, pending: undefined };
 }

@@ -1670,6 +1670,7 @@ export const english = {
   '每周{0}': 'Weekly on {0}',
   界面语言: 'Language',
   正在打开原生会话: 'Opening native session',
+  '要转达另一条消息，请在 Bot 的对话中点选「转达」。': 'To forward another message, select Forward in the Bot chat.',
   正在中断: 'Interrupting',
   已完成: 'Completed',
   已中断: 'Interrupted',

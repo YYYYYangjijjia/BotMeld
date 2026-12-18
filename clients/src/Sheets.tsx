@@ -206,7 +206,7 @@ function Search() {
     </div>
   );
 }
-const labels: Record<Attention['kind'] | 'native', string> = translated({
+const labels: Record<Attention['kind'], string> = translated({
   native: '原生会话有新进展',
   question: '待回答',
   approval: '待审批',

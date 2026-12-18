@@ -100,6 +100,8 @@ export function Access({ props, bots, done }: { props: NativeActions; bots: Memb
     allowed.length !== row.allowedBots.length ||
     allowed.some((id) => !row.allowedBots.includes(id));
   const idle = row.state === 'idle' && !inProgress(row.run) && row.run?.phase !== 'uncertain';
+  const other = row.controller === 'other';
+  const canEnable = row.features.send && idle && !other;
   return (
     <div className="native-access scroll">
       <div className="section-title">
@@ -108,13 +110,13 @@ export function Access({ props, bots, done }: { props: NativeActions; bots: Memb
           {tr('返回会话')}
         </button>
       </div>
-      {row.features.send && (
+      {(row.features.send || row.writable) && (
         <label className="row">
           <input
             type="checkbox"
             role="switch"
             checked={writable}
-            disabled={disabled}
+            disabled={disabled || (!row.writable && !canEnable)}
             onChange={(e) => write(e.target.checked)}
           />
           <span>{tr('允许按原生权限发送')}</span>
@@ -136,7 +138,7 @@ export function Access({ props, bots, done }: { props: NativeActions; bots: Memb
                 type="checkbox"
                 aria-label={tr('授权 {0}', b.name)}
                 checked={allowed.includes(b.id)}
-                disabled={disabled}
+                disabled={disabled || (other && !granted)}
                 onChange={(e) =>
                   allow(e.target.checked ? [...allowed, b.id] : allowed.filter((id) => id !== b.id))
                 }
@@ -162,7 +164,7 @@ export function Access({ props, bots, done }: { props: NativeActions; bots: Memb
       </small>
       <button
         className="primary"
-        disabled={disabled || !changed}
+        disabled={disabled || !changed || (other && writable)}
         onClick={() =>
           confirm(
             { kind: 'grant', writable, allowedBots: allowed },
@@ -178,7 +180,7 @@ export function Access({ props, bots, done }: { props: NativeActions; bots: Memb
       >
         {tr('保存权限')}
       </button>
-      {row.features.convert && idle && (
+      {row.features.convert && row.model && idle && !other && (
         <details>
           <summary>{tr('转为受管会话')}</summary>
           <Field label={tr('项目成员名称')}>
@@ -233,7 +235,8 @@ export function NativeToolbar({ props, show }: { props: NativeActions; show: () 
     !active &&
     row.run?.phase !== 'uncertain' &&
     row.writable &&
-    ((row.state === 'idle' && row.features.send) || (row.state === 'busy' && row.features.takeover));
+    row.state === 'idle' &&
+    row.features.send;
   return (
     <div className="native-bar">
       <button className="link" onClick={show}>
@@ -292,7 +295,7 @@ export function NativeControl(props: NativeActions) {
         <span>{tr('执行结果待核对，请先检查原生历史和工具状态。')}</span>
         <button
           className="secondary"
-          disabled={disabled}
+          disabled={disabled || row.controller === 'other' || row.state === 'busy'}
           onClick={() =>
             confirm(
               { kind: 'review' },

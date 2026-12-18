@@ -81,7 +81,9 @@ function Workspace(props: Props) {
   const pending = data.issues.filter((i) => i.available && !i.automatic);
   const api = client.api;
   const open = (s: Sheet, scoped = false) => {
-    if (!stack.length) fromPanel(scoped);
+    // Native sessions bind their own project and turn. Keep this modal
+    // mounted when a window resize collapses or restores the inspector.
+    if (!stack.length) fromPanel(scoped && s.kind !== 'native');
     say('');
     stackTo((prior) => [...prior, s]);
   };

@@ -97,6 +97,8 @@ test('native sender drafts and exact source permissions are separate from model 
     ['f1', 'f4'],
   );
   assert.throws(() => sending(draft, ''), /native_source_changed/);
+  assert.throws(() => sending({ text }, 'alice'), /native_source_changed/);
+  assert.throws(() => sending({ ...draft, selected: ['f2'] }, 'alice'), /native_attachment_unavailable/);
   assert.deepEqual(sending({ ...draft, text: 'edited', selected: ['f1'] }, 'alice'), {
     kind: 'send',
     text: 'edited',
@@ -114,6 +116,10 @@ test('acknowledgments never consume a different draft or retry an uncertain nati
   const draft = { text: 'keep', pending: 'send1' };
   assert.equal(reconcile(draft, { items: [{ ...idle, run }] }), draft);
   assert.equal(reconcile(draft, { items: [{ ...idle, run: { ...run, phase: 'uncertain' } }] }), draft);
+  assert.deepEqual(reconcile(draft, { items: [idle], receipts: [{ ...run, phase: 'uncertain' }] }), {
+    text: 'keep',
+    pending: undefined,
+  });
   assert.equal(
     reconcile(draft, { items: [{ ...idle, run: { ...run, phase: 'completed', commandId: 'other' } }] }),
     draft,

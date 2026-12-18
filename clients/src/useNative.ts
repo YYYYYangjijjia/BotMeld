@@ -14,7 +14,7 @@ const unavailable = new Set([
 
 // Native writes are deliberately outside the chat outbox. Only this view
 // polls for a live turn. Never resubmit after losing a reply.
-export function useNative(projectId: string, key: string, seed?: NativeRow) {
+export function useNative(projectId: string, key: string, unlinked: () => void, seed?: NativeRow) {
   const ui = useUI();
   const { client, api, online, data } = ui;
   // An unlinked candidate has no readable history or status endpoint.
@@ -128,7 +128,8 @@ export function useNative(projectId: string, key: string, seed?: NativeRow) {
   }, [page, busy, loading, online, error]);
 
   async function change(edit: NativeEdit, slot?: string) {
-    if (!row || !usable() || gate.current || row.version !== current.current?.items[0]?.version) {
+    if (gate.current) return;
+    if (!row || !usable() || row.version !== current.current?.items[0]?.version) {
       fail(explain('native_changed'));
       return;
     }
@@ -164,7 +165,10 @@ export function useNative(projectId: string, key: string, seed?: NativeRow) {
       dispatched = true;
       const next = await call({ ...edit, commandId, projectId, key, version: row.version });
       if (id !== serial.current || !usable()) return;
-      if (next.convertedSession || (edit.kind === 'claim' && row.managed)) {
+      if (edit.kind === 'unlink') {
+        clearDrafts();
+        unlinked();
+      } else if (next.convertedSession || (edit.kind === 'claim' && row.managed)) {
         const sid = next.convertedSession ?? row.managed!.sessionId;
         clearDrafts();
         ui.go(sid, undefined, true);
