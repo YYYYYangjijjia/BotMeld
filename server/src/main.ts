@@ -1,0 +1,110 @@
+import { homedir } from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { createInterface } from 'node:readline';
+import { administrator } from './devices.ts';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join, relative } from 'node:path';
+import { codeOf, Fault } from './common.ts';
+import { localCodex } from './codex/host.ts';
+import { Runtime, workspaceKey } from './runtime.ts';
+import { Store } from './store.ts';
+import { listen } from './http.ts';
+
+function stateFile(cwd: string) {
+  const dir = process.env.BOTMELD_STATE_DIR ?? join(homedir(), '.local', 'state', 'botmeld');
+  if (!isAbsolute(dir)) throw new Fault('absolute_state_dir_required');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const info = lstatSync(dir);
+  if (!info.isDirectory() || info.uid !== process.getuid!() || info.mode & 0o077)
+    throw new Fault('private_state_dir_required');
+  const local = relative(cwd, realpathSync(dir));
+  if (local !== '..' && !local.startsWith('../')) throw new Fault('state_inside_workspace');
+  const file = join(dir, 'server.sqlite');
+  const existing = lstatSync(file, { throwIfNoEntry: false });
+  if (
+    existing &&
+    (!existing.isFile() || existing.nlink !== 1 || existing.uid !== info.uid || existing.mode & 0o077)
+  )
+    throw new Fault('private_database_required');
+  return file;
+}
+
+function memoryPressure() {
+  const available = readFileSync('/proc/meminfo', 'utf8').match(/^MemAvailable:\s+(\d+)\s+kB$/m);
+  return !!available && Number(available[1]) < 256 * 1024;
+}
+
+async function main() {
+  if (process.platform !== 'linux') throw new Fault('linux_host_required');
+  process.umask(0o077);
+  const desktop = process.argv.includes('--desktop');
+  if (desktop && (!process.stdin.isTTY || !process.stdout.isTTY))
+    throw new Fault('interactive_terminal_required');
+  const initial = join(homedir(), '.local', 'share', 'botmeld', 'workspace');
+  if (desktop && process.env.BOTMELD_WORKDIR === undefined)
+    mkdirSync(initial, { recursive: true, mode: 0o700 });
+  const dir = process.env.BOTMELD_WORKDIR ?? (desktop ? initial : undefined);
+  if (!dir || !isAbsolute(dir) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory())
+    throw new Fault('absolute_workdir_required');
+  const token = process.env.BOTMELD_TOKEN ?? (desktop ? randomBytes(32).toString('base64url') : '');
+  delete process.env.BOTMELD_TOKEN;
+  const cwd = realpathSync(dir);
+  const approval = process.env.BOTMELD_APPROVAL_POLICY ?? 'never';
+  if (approval !== 'never' && approval !== 'untrusted' && approval !== 'on-request')
+    throw new Fault('invalid_approval_policy');
+  const options = {
+    launch: localCodex(cwd, process.env.BOTMELD_NATIVE_SUBAGENTS === '1'),
+    autoRegister: true,
+    approvalTtlMs: 24 * 60 * 60 * 1000,
+    pressure: memoryPressure,
+    maxHosts: Number(process.env.BOTMELD_MAX_HOSTS ?? 4),
+    session: {
+      ...(approval === 'never' ? {} : { approvalPolicy: approval as 'untrusted' | 'on-request' }),
+      instructions:
+        'You are a managed BotMeld assistant. Ask the user with botmeld_ask when a decision is required. Keep commands in the foreground. Do not launch background tasks.',
+    },
+  };
+  const store = new Store(stateFile(cwd), workspaceKey(options));
+  try {
+    const runtime = new Runtime(store, options);
+    const server = await listen(runtime, {
+      token,
+      port: Number(process.env.BOTMELD_PORT ?? (desktop ? 47380 : 0)),
+    });
+    console.log('BotMeld Server listening on loopback, port', server.port);
+    await new Promise<void>((resolve) => {
+      if (desktop) {
+        const terminal = createInterface({ input: process.stdin, output: process.stdout });
+        const issue = () => {
+          try {
+            const invite = runtime.devices.command(administrator, { kind: 'invite', manage: true });
+            if ('code' in invite) {
+              // Only on an explicitly interactive terminal. No URLs, long-term
+              // credentials, shell history or generated files in the pairing flow.
+              process.stdout.write('管理设备配对码（3 分钟内一次有效，仅粘贴到自己的客户端）\n');
+              process.stdout.write(['BM1', invite.instanceId, invite.inviteId, invite.code].join('.') + '\n');
+            }
+          } catch (e) {
+            console.error('暂时无法签发配对码', codeOf(e));
+          }
+        };
+        console.log('工作目录', cwd);
+        console.log('按回车重新签发配对码，按 Ctrl+C 关闭服务。');
+        terminal.on('line', issue);
+        terminal.once('SIGINT', () => terminal.close());
+        terminal.once('close', resolve);
+        issue();
+      }
+      process.once('SIGINT', resolve);
+      process.once('SIGTERM', resolve);
+    });
+    await server.close();
+  } finally {
+    store.close();
+  }
+}
+
+main().catch((e: unknown) => {
+  console.error('BotMeld Server stopped', codeOf(e));
+  process.exitCode = 1;
+});

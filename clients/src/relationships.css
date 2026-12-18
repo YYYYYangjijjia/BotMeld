@@ -1,0 +1,254 @@
+.relation-map {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 18px;
+  margin: 14px 0 10px;
+  border: 1px solid var(--line);
+  height: clamp(320px, 53dvh, 420px);
+  background: var(--soft);
+  --edge: var(--line2);
+}
+.relation-map.orbit {
+  background-color: #14213e;
+  color: #f0f6ff;
+}
+.space {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+.space:active,
+.space:active button {
+  cursor: grabbing;
+}
+.space > svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.space [data-vertex] {
+  position: absolute;
+  translate: -50% -50%;
+  justify-content: center;
+  flex-direction: column;
+  font-size: 13px;
+  line-height: 1.35;
+  gap: 3px;
+  transition: opacity 0.18s var(--ease-standard);
+  cursor: pointer;
+  overflow: visible;
+}
+.space [data-vertex]:active {
+  transform: none;
+}
+.organization .space [data-vertex] {
+  width: 126px;
+  height: 96px;
+  padding: 5px 8px;
+  background: color-mix(in srgb, var(--card) 91%, transparent);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+}
+.organization .space [data-vertex]:is(:hover, [aria-pressed='true']) {
+  border-color: var(--accent);
+  background: var(--paper);
+}
+.vertex-name {
+  font-weight: 600;
+  max-width: 100%;
+}
+.vertex-face {
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+.orbit .space [data-vertex] {
+  height: 52px;
+  width: 52px;
+  color: inherit;
+  background: none;
+  border-radius: 50%;
+  font-size: 12px;
+}
+.orbit .vertex-face {
+  position: relative;
+  border-radius: 50%;
+  width: 100%;
+  height: 100%;
+  background: #263a62;
+  border: 1px solid #bfdaff91;
+  box-shadow:
+    0 0 0 4px #85b4ff12,
+    0 0 26px #73acf640,
+    inset 6px 7px 16px -3px #b4d4ff55,
+    inset -6px -7px 14px #111d3e;
+}
+.orbit .vertex-face::before {
+  content: '';
+  position: absolute;
+  inset: 36% -16%;
+  transform: rotate(-24deg);
+  border: 1px solid #a7ceff96;
+  border-top-color: transparent;
+  border-radius: 50%;
+}
+.orbit .space [data-vertex]:is(:hover, [aria-pressed='true']) .vertex-face {
+  border-color: #fff;
+  box-shadow:
+    0 0 0 4px #78beff42,
+    0 0 24px #84b4fb87;
+}
+.orbit .vertex-name {
+  position: absolute;
+  top: calc(100% + 7px);
+  width: max-content;
+  max-width: 104px;
+  color: #f6f8ff;
+  background: #0d193ac9;
+  border: 1px solid #bed6ff42;
+  border-radius: 14px;
+  padding: 3px 9px;
+}
+.orbit .star {
+  position: absolute;
+  top: calc(50% - 5px);
+  left: calc(50% - 5px);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow:
+    0 0 8px 3px #81b3ff,
+    0 0 22px 10px #b5d6ff50;
+}
+.orbit .star::before,
+.orbit .star::after {
+  content: '';
+  position: absolute;
+  inset: -85% 40%;
+  border-radius: 50%;
+  background: white;
+}
+.orbit .star::after {
+  transform: rotate(90deg);
+}
+.orbit .star.waiting {
+  outline: 2px solid #ffbd65;
+  outline-offset: 9px;
+}
+.orbit [data-vertex]:is(:hover, :focus-visible, [aria-pressed='true']) .vertex-name {
+  opacity: 1 !important;
+}
+.orbit-path {
+  fill: none;
+  stroke: var(--edge);
+  stroke-width: 1.6;
+  transition: opacity 0.2s;
+}
+:is(.orbit, .legend) .delegate {
+  --edge: #c4b5fd;
+}
+:is(.orbit, .legend) .execute {
+  --edge: #82d8ff;
+}
+:is(.orbit, .legend) .mention {
+  --edge: #ffcf8a;
+}
+.orbit marker path {
+  fill: var(--edge);
+}
+.orbit .orbit-path {
+  filter: drop-shadow(0 0 3px var(--edge));
+  stroke-dasharray: 4 5;
+  animation: trace 3.5s linear infinite;
+}
+@keyframes trace {
+  to {
+    stroke-dashoffset: -36;
+  }
+}
+.zoom-controls {
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+}
+.orbit .zoom-controls {
+  background: #172644e8;
+  border-color: #acbde445;
+  color: inherit;
+}
+.zoom-controls .icon {
+  width: 29px;
+  height: 29px;
+  color: inherit;
+}
+.orbit .zoom-controls button:hover {
+  background: #edf6ff20;
+}
+.zoom-label {
+  font-size: 12px;
+  width: 44px;
+  font-variant-numeric: tabular-nums;
+}
+.orbit-label {
+  position: absolute;
+  bottom: 19px;
+  left: 15px;
+  color: #c4d4f6;
+  font-size: 12px;
+  pointer-events: none;
+}
+.legend,
+.selected-peer {
+  margin: 13px 0;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  font-size: 13px;
+}
+.legend span::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--edge);
+  outline: 1px solid var(--line2);
+  margin-right: 6px;
+}
+.selected-peer {
+  gap: 9px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  padding: 9px 13px;
+}
+.selected-peer small {
+  display: block;
+}
+@container panel (min-width:590px) {
+  .relation-map {
+    height: clamp(400px, 60dvh, 610px);
+  }
+}
+@media (pointer: coarse) {
+  .zoom-controls .icon {
+    width: 36px;
+    height: 36px;
+  }
+}

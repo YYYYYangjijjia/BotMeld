@@ -1,0 +1,299 @@
+:root {
+  --t-press: 110ms;
+  --t-quick: 150ms;
+  --t-standard: 220ms;
+  --t-slow: 300ms;
+  --ease-press: cubic-bezier(0.2, 0, 0, 1);
+  --ease-standard: cubic-bezier(0.2, 0.9, 0.2, 1);
+  --ease-slow: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+/* Theme tokens and member glyphs adapted from antigravity/botmeld-ui-prototype.html. */
+.pal-mist.light {
+  --bm-ground: #f2f3f6;
+  --bm-sidebar: #f5f6f9;
+  --bm-paper: #ffffff;
+  --bm-card: #ffffff;
+  --bm-card-soft: #f7f8fa;
+  --bm-hover: rgba(15, 23, 42, 0.045);
+  --bm-active: rgba(15, 23, 42, 0.075);
+  --bm-line: rgba(15, 23, 42, 0.07);
+  --bm-line-strong: rgba(15, 23, 42, 0.125);
+  --bm-ink: #111622;
+  --bm-ink2: #5a6373;
+  --bm-quiet: #8d96a6;
+  --bm-span: rgba(110, 120, 138, 0.105);
+  --bm-span-hover: rgba(110, 120, 138, 0.18);
+  --bm-user-bg: #e6f0fc;
+  --bm-user-ink: #111827;
+  --bm-user-span: rgba(17, 24, 39, 0.08);
+  --bm-accent: #1a62d6;
+  --bm-accent-soft: #eaf2fe;
+  --bm-accent-ring: rgba(26, 98, 214, 0.22);
+  --bm-accent-ink: #ffffff;
+  --bm-mandate: #b45d12;
+  --bm-mandate-bg: #fef8f0;
+  --bm-mandate-line: rgba(180, 93, 18, 0.25);
+  --bm-ok: #1a7f45;
+  --bm-ok-soft: #e8f6ee;
+  --bm-warn: #c76810;
+  --bm-warn-soft: #fff2e3;
+  --bm-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px -4px rgba(15, 23, 42, 0.05);
+  --bm-dock-shadow: 0 8px 26px -8px rgba(15, 23, 42, 0.12), 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+.pal-mist.dark {
+  --bm-ground: #0c0e12;
+  --bm-sidebar: #101217;
+  --bm-paper: #15181f;
+  --bm-card: #1b1f28;
+  --bm-card-soft: #181c24;
+  --bm-hover: rgba(255, 255, 255, 0.055);
+  --bm-active: rgba(255, 255, 255, 0.09);
+  --bm-line: rgba(255, 255, 255, 0.08);
+  --bm-line-strong: rgba(255, 255, 255, 0.145);
+  --bm-ink: #f1f5fc;
+  --bm-ink2: #97a2b4;
+  --bm-quiet: #667082;
+  --bm-span: rgba(152, 166, 190, 0.16);
+  --bm-span-hover: rgba(152, 166, 190, 0.25);
+  --bm-user-bg: #1b314e;
+  --bm-user-ink: #f1f5fc;
+  --bm-user-span: rgba(255, 255, 255, 0.14);
+  --bm-accent: #68a5ff;
+  --bm-accent-soft: rgba(104, 165, 255, 0.15);
+  --bm-accent-ring: rgba(104, 165, 255, 0.28);
+  --bm-accent-ink: #091322;
+  --bm-mandate: #efa34a;
+  --bm-mandate-bg: rgba(239, 163, 74, 0.09);
+  --bm-mandate-line: rgba(239, 163, 74, 0.3);
+  --bm-ok: #46c87d;
+  --bm-ok-soft: rgba(70, 200, 125, 0.13);
+  --bm-warn: #efa34a;
+  --bm-warn-soft: rgba(239, 163, 74, 0.14);
+  --bm-card-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.07), 0 4px 16px rgba(0, 0, 0, 0.24);
+  --bm-dock-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.09), 0 12px 30px -6px rgba(0, 0, 0, 0.55);
+}
+.pal-warm.light {
+  --bm-ground: #f1ede6;
+  --bm-sidebar: #f6f2eb;
+  --bm-paper: #fdfcfa;
+  --bm-card: #ffffff;
+  --bm-card-soft: #f8f4ee;
+  --bm-hover: rgba(48, 38, 24, 0.05);
+  --bm-active: rgba(48, 38, 24, 0.08);
+  --bm-line: rgba(48, 38, 24, 0.075);
+  --bm-line-strong: rgba(48, 38, 24, 0.145);
+  --bm-ink: #1c1915;
+  --bm-ink2: #645c51;
+  --bm-quiet: #948b7e;
+  --bm-span: rgba(112, 98, 78, 0.105);
+  --bm-span-hover: rgba(112, 98, 78, 0.18);
+  --bm-user-bg: #efe6d8;
+  --bm-user-ink: #1c1915;
+  --bm-user-span: rgba(28, 25, 21, 0.08);
+  --bm-accent: #9c5a21;
+  --bm-accent-soft: #f7eae0;
+  --bm-accent-ring: rgba(156, 90, 33, 0.24);
+  --bm-accent-ink: #ffffff;
+  --bm-mandate: #9c5a21;
+  --bm-mandate-bg: #fbf5ec;
+  --bm-mandate-line: rgba(156, 90, 33, 0.28);
+  --bm-ok: #2d6b48;
+  --bm-ok-soft: #e9f4ee;
+  --bm-warn: #b86318;
+  --bm-warn-soft: #fdf1e3;
+  --bm-card-shadow: 0 1px 2px rgba(45, 34, 18, 0.04), 0 4px 14px -4px rgba(45, 34, 18, 0.06);
+  --bm-dock-shadow: 0 8px 26px -8px rgba(45, 34, 18, 0.13), 0 1px 2px rgba(45, 34, 18, 0.05);
+}
+.pal-warm.dark {
+  --bm-ground: #0f0d0b;
+  --bm-sidebar: #14120f;
+  --bm-paper: #191613;
+  --bm-card: #211d19;
+  --bm-card-soft: #1d1a16;
+  --bm-hover: rgba(245, 236, 222, 0.06);
+  --bm-active: rgba(245, 236, 222, 0.095);
+  --bm-line: rgba(245, 236, 222, 0.08);
+  --bm-line-strong: rgba(245, 236, 222, 0.15);
+  --bm-ink: #f4efe7;
+  --bm-ink2: #aca295;
+  --bm-quiet: #787064;
+  --bm-span: rgba(210, 195, 175, 0.14);
+  --bm-span-hover: rgba(210, 195, 175, 0.23);
+  --bm-user-bg: #2d251c;
+  --bm-user-ink: #f4efe7;
+  --bm-user-span: rgba(255, 248, 238, 0.13);
+  --bm-accent: #dda04b;
+  --bm-accent-soft: rgba(221, 160, 75, 0.16);
+  --bm-accent-ring: rgba(221, 160, 75, 0.28);
+  --bm-accent-ink: #17120a;
+  --bm-mandate: #e5a752;
+  --bm-mandate-bg: rgba(229, 167, 82, 0.1);
+  --bm-mandate-line: rgba(229, 167, 82, 0.32);
+  --bm-ok: #65be89;
+  --bm-ok-soft: rgba(101, 190, 137, 0.14);
+  --bm-warn: #e8a349;
+  --bm-warn-soft: rgba(232, 163, 73, 0.15);
+  --bm-card-shadow: inset 0 0.5px 0 rgba(255, 245, 230, 0.07), 0 4px 16px rgba(0, 0, 0, 0.3);
+  --bm-dock-shadow: inset 0 0.5px 0 rgba(255, 245, 230, 0.09), 0 12px 30px -6px rgba(0, 0, 0, 0.6);
+}
+
+/* 1. Curated Palettes: Mist, Warm & New Astral (星砚雅青) + Cosmic Stage Tokens */
+.pal-mist.light {
+  --cosmic-bg: #0c1324;
+  --cosmic-nebula-a: rgba(68, 132, 245, 0.28);
+  --cosmic-nebula-b: rgba(124, 92, 232, 0.22);
+  --cosmic-ring: rgba(164, 196, 255, 0.14);
+  --cosmic-star: #dceaff;
+}
+.pal-mist.dark {
+  --cosmic-bg: #080c17;
+  --cosmic-nebula-a: rgba(74, 138, 252, 0.25);
+  --cosmic-nebula-b: rgba(114, 94, 235, 0.2);
+  --cosmic-ring: rgba(154, 190, 255, 0.13);
+  --cosmic-star: #dbeafe;
+}
+.pal-warm.light {
+  --cosmic-bg: #151118;
+  --cosmic-nebula-a: rgba(217, 138, 66, 0.26);
+  --cosmic-nebula-b: rgba(138, 86, 152, 0.2);
+  --cosmic-ring: rgba(246, 212, 166, 0.14);
+  --cosmic-star: #fff1dc;
+}
+.pal-warm.dark {
+  --cosmic-bg: #0f0c11;
+  --cosmic-nebula-a: rgba(224, 152, 74, 0.24);
+  --cosmic-nebula-b: rgba(132, 84, 146, 0.2);
+  --cosmic-ring: rgba(242, 206, 156, 0.13);
+  --cosmic-star: #ffefd6;
+}
+.pal-astral.light {
+  --bm-ground: #f8f9fd;
+  --bm-sidebar: #f1f3fa;
+  --bm-paper: #ffffff;
+  --bm-card: #ffffff;
+  --bm-card-soft: #f4f6fc;
+  --bm-hover: rgba(42, 48, 96, 0.05);
+  --bm-active: rgba(42, 48, 96, 0.085);
+  --bm-line: #e5e8f2;
+  --bm-line-strong: #d8dceb;
+  --bm-ink: #14172a;
+  --bm-ink2: #585f7a;
+  --bm-quiet: #8991ab;
+  --bm-span: rgba(94, 104, 148, 0.11);
+  --bm-span-hover: rgba(94, 104, 148, 0.19);
+  --bm-user-bg: #eceefe;
+  --bm-user-ink: #14172a;
+  --bm-user-span: rgba(20, 23, 42, 0.08);
+  --bm-accent: #4c57d4;
+  --bm-accent-soft: #eef0ff;
+  --bm-accent-ring: rgba(76, 87, 212, 0.24);
+  --bm-accent-ink: #ffffff;
+  --bm-mandate: #b65814;
+  --bm-mandate-bg: #fef7ef;
+  --bm-mandate-line: rgba(182, 88, 20, 0.26);
+  --bm-ok: #177c56;
+  --bm-ok-soft: #e6f6ef;
+  --bm-warn: #c46212;
+  --bm-warn-soft: #fff2e4;
+  --bm-card-shadow: 0 1px 2px rgba(24, 28, 64, 0.04), 0 6px 18px -6px rgba(24, 28, 64, 0.07);
+  --bm-dock-shadow: 0 10px 28px -8px rgba(24, 28, 64, 0.14), 0 1px 2px rgba(24, 28, 64, 0.05);
+  --cosmic-bg: #0c0e1e;
+  --cosmic-nebula-a: rgba(108, 118, 255, 0.3);
+  --cosmic-nebula-b: rgba(56, 189, 248, 0.2);
+  --cosmic-ring: rgba(184, 192, 255, 0.15);
+  --cosmic-star: #e9ecff;
+}
+.pal-astral.dark {
+  --bm-ground: #0a0c15;
+  --bm-sidebar: #0e111d;
+  --bm-paper: #131726;
+  --bm-card: #191e31;
+  --bm-card-soft: #161b2c;
+  --bm-hover: rgba(214, 222, 255, 0.06);
+  --bm-active: rgba(214, 222, 255, 0.095);
+  --bm-line: rgba(214, 222, 255, 0.085);
+  --bm-line-strong: rgba(214, 222, 255, 0.155);
+  --bm-ink: #eff2ff;
+  --bm-ink2: #9aa3c2;
+  --bm-quiet: #687292;
+  --bm-span: rgba(154, 166, 214, 0.16);
+  --bm-span-hover: rgba(154, 166, 214, 0.25);
+  --bm-user-bg: #20284c;
+  --bm-user-ink: #eff2ff;
+  --bm-user-span: rgba(255, 255, 255, 0.14);
+  --bm-accent: #8c96ff;
+  --bm-accent-soft: rgba(140, 150, 255, 0.16);
+  --bm-accent-ring: rgba(140, 150, 255, 0.3);
+  --bm-accent-ink: #0a0d1c;
+  --bm-mandate: #f2a750;
+  --bm-mandate-bg: rgba(242, 167, 80, 0.1);
+  --bm-mandate-line: rgba(242, 167, 80, 0.32);
+  --bm-ok: #46d196;
+  --bm-ok-soft: rgba(70, 209, 150, 0.14);
+  --bm-warn: #f2a750;
+  --bm-warn-soft: rgba(242, 167, 80, 0.15);
+  --bm-card-shadow: inset 0 0.5px 0 rgba(230, 236, 255, 0.08), 0 6px 20px rgba(0, 0, 0, 0.32);
+  --bm-dock-shadow: inset 0 0.5px 0 rgba(230, 236, 255, 0.1), 0 14px 34px -6px rgba(0, 0, 0, 0.62);
+  --cosmic-bg: #070914;
+  --cosmic-nebula-a: rgba(122, 130, 255, 0.28);
+  --cosmic-nebula-b: rgba(56, 189, 248, 0.2);
+  --cosmic-ring: rgba(176, 186, 255, 0.14);
+  --cosmic-star: #e5e9ff;
+}
+body.pal-astral.light {
+  --bm-sidebar: #f1f3fa;
+  --bm-ground: #f8f9fd;
+  --bm-ink2: #585f7a;
+  --bm-line: #e5e8f2;
+  --bm-line-strong: #d8dceb;
+  --bm-user-bg: #eceefe;
+}
+body.pal-mist.light {
+  --bm-bot-bubble: #f1f4f9;
+  --bm-bot-bubble-line: rgba(15, 23, 42, 0.055);
+  --bm-user-bubble: #e7f0fe;
+  --bm-user-bubble-line: rgba(26, 98, 214, 0.11);
+  --bm-work-bar: #f7f9fc;
+  --bm-work-well: #f5f7fb;
+}
+body.pal-mist.dark {
+  --bm-bot-bubble: #1d222d;
+  --bm-bot-bubble-line: rgba(255, 255, 255, 0.068);
+  --bm-user-bubble: #1b3154;
+  --bm-user-bubble-line: rgba(104, 165, 255, 0.22);
+  --bm-work-bar: #191d27;
+  --bm-work-well: #11141c;
+}
+body.pal-warm.light {
+  --bm-bot-bubble: #f3eee6;
+  --bm-bot-bubble-line: rgba(68, 52, 32, 0.068);
+  --bm-user-bubble: #ede1d1;
+  --bm-user-bubble-line: rgba(156, 90, 33, 0.13);
+  --bm-work-bar: #f8f4ed;
+  --bm-work-well: #f5f0e8;
+}
+body.pal-warm.dark {
+  --bm-bot-bubble: #25201c;
+  --bm-bot-bubble-line: rgba(255, 240, 220, 0.072);
+  --bm-user-bubble: #3a2b1c;
+  --bm-user-bubble-line: rgba(221, 160, 75, 0.24);
+  --bm-work-bar: #201c18;
+  --bm-work-well: #15120f;
+}
+body.pal-astral.light {
+  --bm-bot-bubble: #f0f2fa;
+  --bm-bot-bubble-line: rgba(42, 48, 96, 0.065);
+  --bm-user-bubble: #e7ebfe;
+  --bm-user-bubble-line: rgba(76, 87, 212, 0.14);
+  --bm-work-bar: #f6f7fd;
+  --bm-work-well: #f3f5fc;
+}
+body.pal-astral.dark {
+  --bm-bot-bubble: #1c2238;
+  --bm-bot-bubble-line: rgba(190, 202, 255, 0.088);
+  --bm-user-bubble: #263060;
+  --bm-user-bubble-line: rgba(140, 150, 255, 0.25);
+  --bm-work-bar: #171c2f;
+  --bm-work-well: #0f1322;
+}

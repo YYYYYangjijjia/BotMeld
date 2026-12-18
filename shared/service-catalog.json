@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "speech": {"name":"豆包语音识别","short":"豆包","model":"seed-asr-realtime-2.0","hotwords":true},
+  "apps": [
+    {"name":"Google Drive","resourceLabel":"目录","resources":["共享资料","研究文献"],"description":"检索已授权的共享资料。","connected":true},
+    {"name":"OneDrive","resourceLabel":"目录","resources":["共享资料","研究文献"],"description":"查阅同步目录。","connected":false},
+    {"name":"GitHub","resourceLabel":"仓库","resources":["BotMeld","研究工具"],"description":"查询关联仓库的拉取请求。","connected":true}
+  ],
+  "monitorSamples": [
+    {"name":"示例文档站","target":"网站首页","http":200,"responseMs":125,"summary":"HTTP 200 · 125 ms","meters":[]},
+    {"name":"演示主机","target":"主机资源","summary":"内存 38% · 磁盘 54%","meters":[["内存",38],["磁盘",54],["CPU",18]]},
+    {"name":"计算节点 A","target":"示例节点 A","model":"模拟 GPU 24G","cards":[[24,17,80],[24,3,5]]},
+    {"name":"计算节点 B","target":"示例节点 B","model":"模拟 GPU 16G","cards":[[16,9,52],[16,14,88],[16,1,0]]}
+  ],
+  "templates": [
+    {
+      "version":1, "adapter":"monitor", "name":"论文库", "fields":[
+        {"key":"target","label":"服务器上的检查目标","value":"论文库"},
+        {"key":"interval","label":"检查间隔","options":["1 分钟","5 分钟","15 分钟","60 分钟"],"value":"5 分钟"},
+        {"key":"notify","label":"异常提醒","options":["通知我","只记录状态"],"value":"通知我"}
+      ]
+    },
+    {
+      "version":1, "adapter":"app", "name":"团队文档库", "resourceLabel":"资料库","resources":["公开文档","团队共享"],
+      "fields":[{"key":"alias","label":"连接别名","value":"文档服务"}]
+    },
+    {
+      "version":1, "adapter":"speech", "name":"实验室听写", "hotwords":false,
+      "fields":[{"key":"model","label":"语音模型","value":"实验室流式模型"},{"key":"language","label":"语言","options":["自动","普通话","英文"],"value":"自动"}]
+    }
+  ]
+}

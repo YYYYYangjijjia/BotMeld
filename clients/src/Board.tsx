@@ -1,0 +1,365 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import {
+  ArrowUp,
+  AtSign,
+  Bell,
+  Check,
+  CornerUpLeft,
+  FileText,
+  Pencil,
+  Star,
+  Undo2,
+  Workflow,
+  X,
+} from 'lucide-react';
+import type { Post, Ref } from './api.ts';
+import { memberName, postRef, useAction, useUI } from './context.ts';
+import { Avatar, Empty, Field, Footer, Icon, Loading, Time } from './shared.tsx';
+import { Rich } from './Rich.tsx';
+
+const states: Record<string, string> = {
+  pending: '待投递',
+  queued: '已排队',
+  recorded: '已记录',
+  delivered: '已投递',
+  applied: '已处理',
+  uncertain: '待核对',
+  invalid: '已失效',
+  expired: '已过期',
+  revoked: '访问已撤销',
+  cancelled: '已取消',
+  suppressed: '静默',
+};
+function BoardPost({ post: p, quote }: { post: Post; quote: (r: Ref) => void }) {
+  const { home, open, bot, data } = useUI();
+  const author = home.members.find((m) => m.id === p.senderId);
+  const previous = p.reply?.valid
+    ? data.board?.items.find((i) => i.messageId === p.reply?.messageId && !i.withdrawn)
+    : undefined;
+  const decision = p.kind === 'decision';
+  const active = data.board?.activeDecision?.messageId === p.messageId;
+  const own = p.senderId === 'user';
+  return (
+    <article className={'board-post' + (active ? ' decision' : '')}>
+      <div className="line-meta">
+        {author && <Avatar member={author} size={26} />}
+        <strong className="clip">{memberName(home, p.senderId)}</strong>
+        {decision && (
+          <span className="caution">
+            <Star size={12} /> {active ? '全队决定' : '历史决定'}
+          </span>
+        )}
+        <span className="fill" />
+        {p.version > 1 && !p.withdrawn && '已编辑'}
+        <Time at={p.at} />
+      </div>
+      {p.withdrawn ? (
+        <small>消息已撤回</small>
+      ) : (
+        <>
+          {p.reply && (
+            <div className="citation">
+              <span>{previous?.text ?? '引用的消息已变化'}</span>
+            </div>
+          )}
+          {p.mentions.length > 0 && (
+            <small className="accent">{p.mentions.map((m) => '@' + memberName(home, m)).join(' ')}</small>
+          )}
+          <Rich text={p.text} />
+          {p.report && bot && (
+            <button className="chip" onClick={() => open({ kind: 'report', botId: bot.id, ...p.report! })}>
+              <FileText size={14} />
+              关联报告 v{p.report.version}
+            </button>
+          )}
+          <div className="row board-buttons">
+            <button onClick={() => quote(postRef(p))}>
+              <CornerUpLeft size={14} />
+              引用
+            </button>
+            {bot && (
+              <button onClick={() => open({ kind: 'delegate', bot, board: postRef(p) })}>
+                <Workflow size={14} />
+                据此派工
+              </button>
+            )}
+            <span className="fill" />
+            {own && (!decision || active) && (
+              <>
+                <Icon
+                  size={14}
+                  label="修改公告"
+                  icon={Pencil}
+                  onClick={() => open({ kind: 'revisePost', post: p })}
+                />
+                <Icon
+                  size={14}
+                  label="撤回公告"
+                  icon={Undo2}
+                  onClick={() => open({ kind: 'revisePost', post: p, withdraw: true })}
+                />
+              </>
+            )}
+          </div>
+        </>
+      )}
+      {!!p.receipts?.length && (
+        <details className="receipts">
+          <summary>投递详情 · {p.receipts.length}</summary>
+          {p.receipts.map((r, n) => (
+            <div key={n}>
+              {memberName(home, r.memberId)} · {states[r.state] ?? r.state}
+              <Time at={r.at} />
+            </div>
+          ))}
+        </details>
+      )}
+    </article>
+  );
+}
+
+export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
+  const { project, current, members, home, data, client, api, open, online, panel } = useUI();
+  const b = data.board,
+    sessionId = current!.sessionId;
+  const { busy, run } = useAction();
+  const [decision, decide] = useState(false),
+    [choose, pick] = useState(false);
+  const [mentions, mention] = useState<string[]>([]);
+  const key = (decision ? 'decision:' : 'post:') + project!.id;
+  const draft = data.drafts[key];
+  const text = draft?.text ?? '';
+  const reply = draft?.quote;
+  const quote = (r?: Ref) => client.draft(key, text, r);
+  const area = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const position = 'board:' + project!.id;
+  const follow = useRef(!offsets.has(position));
+  const last = b?.items.at(-1)?.seq;
+  useLayoutEffect(() => {
+    if (area.current && panel === 'board')
+      area.current.scrollTop = follow.current ? area.current.scrollHeight : (offsets.get(position) ?? 0);
+  }, [panel, last, offsets, position]);
+  if (!b) return <Loading />;
+  const source = b.items.find(
+    (i) => i.messageId === reply?.messageId && i.version === reply.version && !i.withdrawn,
+  );
+  async function send() {
+    await api.post('postBoard', {
+      kind: decision ? 'decision' : 'post',
+      sessionId,
+      projectId: project!.id,
+      text: text.trim(),
+      reply,
+      ...(decision ? { confirmed: true, replaces: b?.activeDecision } : { mentions }),
+    });
+    if (client.snapshot().drafts[key] === draft) client.draft(key, '');
+    follow.current = true;
+    mention([]);
+    pick(false);
+    decide(false);
+  }
+  function publish() {
+    if (!online || !text.trim() || busy || (reply && !source)) return;
+    if (decision)
+      open({
+        kind: 'confirm',
+        title: '发布全队决定',
+        description: '这条决定会通知相关成员，取代本项目的现行决定。\n\n' + text,
+        action: '确认发布',
+        onConfirm: send,
+      });
+    else void run(send, '已发布到共享板');
+  }
+  return (
+    <>
+      <div className="board-scope">
+        <span className="clip">{project!.name}</span>
+        <button title={'管理 ' + current!.name + ' 的订阅'} onClick={() => open({ kind: 'subscribe' })}>
+          <Bell size={14} />
+          {b.subscription && b.subscription.mode !== 'off' ? '已订阅' : '订阅'}
+        </button>
+      </div>
+      <div
+        className="board-posts scroll"
+        ref={area}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          if (!el.clientHeight) return;
+          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          if (follow.current) offsets.delete(position);
+          else offsets.set(position, el.scrollTop);
+        }}
+      >
+        {b.items.map((p) => (
+          <BoardPost
+            key={p.messageId}
+            post={p}
+            quote={(r) => {
+              quote(r);
+              field.current?.focus();
+            }}
+          />
+        ))}
+        {!b.items.length && <Empty>在这里分享进展或文件结论。用 @ 唤醒需要回应的成员。</Empty>}
+      </div>
+      <div className="board-footer">
+        <div className={'composer' + (decision ? ' mandate-mode' : '')}>
+          {reply && (
+            <div className="preface">
+              <span className="clip">
+                {source ? memberName(home, source.senderId) + ' · ' + source.text : '引用已失效'}
+              </span>
+              <Icon label="取消引用" icon={X} onClick={() => quote(undefined)} />
+            </div>
+          )}
+          {!decision && (choose || mentions.length > 0) && (
+            <div className="mention-options">
+              {members
+                .filter(
+                  (m) =>
+                    m.scope.kind === 'project' &&
+                    m.scope.id === project?.id &&
+                    !m.archived &&
+                    (choose || mentions.includes(m.id)),
+                )
+                .map((m) => (
+                  <button
+                    key={m.id}
+                    className="chip"
+                    aria-pressed={mentions.includes(m.id)}
+                    onClick={() =>
+                      mention((v) => (v.includes(m.id) ? v.filter((id) => id !== m.id) : [...v, m.id]))
+                    }
+                  >
+                    <Avatar member={m} size={19} />
+                    {m.name}
+                  </button>
+                ))}
+              {choose && <Icon label="完成提及" icon={Check} onClick={() => pick(false)} />}
+            </div>
+          )}
+          <textarea
+            ref={field}
+            aria-label="共享板消息"
+            maxLength={4000}
+            rows={2}
+            placeholder={decision ? '写下新的全队决定…' : '发到共享板…'}
+            value={text}
+            onChange={(e) => client.draft(key, e.target.value, reply)}
+            onKeyDown={(e) => {
+              if (
+                e.key === 'Enter' &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing &&
+                !matchMedia('(pointer: coarse)').matches
+              ) {
+                e.preventDefault();
+                publish();
+              }
+            }}
+          />
+          <div className="row">
+            {!decision && <Icon label="提及团队成员" icon={AtSign} onClick={() => pick(!choose)} />}
+            <button className="compact-action" aria-pressed={decision} onClick={() => decide(!decision)}>
+              <Star size={14} />
+              {decision ? '作为全队决定' : '全队决定'}
+            </button>
+            <span className="fill" />
+            <button
+              className="send"
+              aria-label={decision ? '发布决定' : '发布消息'}
+              disabled={!online || busy || !text.trim() || (!!reply && !source)}
+              onClick={publish}
+            >
+              <ArrowUp size={18} />
+            </button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function Subscription() {
+  const { data, current, project, home, api, back } = useUI();
+  const sub = data.board?.subscription;
+  const [mode, change] = useState<string>(sub?.mode ?? 'always'),
+    [wake, setWake] = useState(sub?.wake ?? true);
+  const [author, filter] = useState(sub?.author ?? '');
+  const [types, set] = useState(sub?.types ?? ['message', 'decision']);
+  const { busy, run } = useAction();
+  return (
+    <form
+      className="form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void run(async () => {
+          await api.post('postBoard', {
+            kind: 'subscribe',
+            sessionId: current?.sessionId,
+            projectId: project?.id,
+            mode,
+            wake,
+            types: types.length ? types : undefined,
+            author: author || undefined,
+          });
+          back();
+        }, '订阅已更新');
+      }}
+    >
+      <div className="row">
+        <Avatar member={current} />
+        {current?.name} · {project?.name}
+      </div>
+      <Field label="接收频率" hint="手动设置后，此成员不能自行覆盖该订阅。">
+        <select value={mode} onChange={(e) => change(e.target.value)}>
+          <option value="always">持续订阅</option>
+          <option value="once">仅下一次</option>
+          <option value="off">关闭订阅</option>
+        </select>
+      </Field>
+      {mode !== 'off' && (
+        <>
+          <div className="wrap">
+            {[
+              ['message', '普通消息'],
+              ['decision', '全队决定'],
+              ['result', '成果'],
+              ['exception', '异常'],
+            ].map(([v, t]) => (
+              <label key={v} className="check">
+                <input
+                  type="checkbox"
+                  checked={types.includes(v)}
+                  onChange={() =>
+                    set((prev) => (prev.includes(v) ? prev.filter((x) => x !== v) : [...prev, v]))
+                  }
+                />
+                {t}
+              </label>
+            ))}
+          </div>
+          <Field label="来源">
+            <select value={author} onChange={(e) => filter(e.target.value)}>
+              <option value="">所有人</option>
+              <option value="user">仅我</option>
+              {home.members
+                .filter((m) => m.scope.kind === 'project' && m.scope.id === project?.id)
+                .map((m) => (
+                  <option value={m.id} key={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+            </select>
+          </Field>
+          <label className="check">
+            <input type="checkbox" checked={wake} onChange={(e) => setWake(e.target.checked)} />
+            有匹配消息时唤醒 {current?.name}
+          </label>
+        </>
+      )}
+      <Footer busy={busy} disabled={mode !== 'off' && !types.length} />
+    </form>
+  );
+}

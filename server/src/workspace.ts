@@ -1,0 +1,156 @@
+import { inputText } from './common.ts';
+import type { Runtime } from './runtime.ts';
+import type { EngineEvent } from './codex/events.ts';
+import { fields, type Member, type Project } from './work/model.ts';
+import { fallback } from './work/ledger.ts';
+
+// These reads belong to the paired human's device. Model tools use the
+// per-member ledger and never get the user's personal directory or search.
+const visible = `NOT EXISTS (SELECT 1 FROM messages newer WHERE newer.session=m.session
+  AND newer.id=m.id AND newer.version>m.version)
+  AND json_extract(detail,'$.hidden') IS NOT 1 AND json_extract(detail,'$.withdrawn') IS NOT 1 AND body<>''`;
+
+export function workspace(app: Runtime, device = 'server') {
+  const l = app.work.ledger;
+  const counts = app.decisions.counts();
+  const projects = l.db
+    .prepare('SELECT data FROM projects ORDER BY rowid')
+    .all()
+    .map((r) => JSON.parse(String(r.data)) as Project);
+  const preview = l.db.prepare(`SELECT substr(body,1,160) text,first_seq seq,json_extract(detail,'$.at') at,
+    json_extract(detail,'$.direction') direction FROM messages m WHERE session=? AND ${visible}
+      AND (json_extract(detail,'$.direction')='out' OR json_extract(detail,'$.source')='user')
+    ORDER BY first_seq DESC LIMIT 1`);
+  const members = l.db
+    .prepare('SELECT data FROM members ORDER BY rowid')
+    .all()
+    .map((r) => {
+      const m = JSON.parse(String(r.data)) as Member;
+      return {
+        ...l.profile(m, undefined, counts.sessions),
+        instructions: m.instructions,
+        quick: m.quick,
+        model: m.model,
+        effort: m.effort,
+        ...(m.quick ? app.quick.info(m.sessionId, device) : {}),
+        recent: m.role === 'bot' ? preview.get(m.sessionId) : undefined,
+      };
+    });
+  // Direct sessions from before the introduction of managed Bots remain usable.
+  const snapshot = app.snapshot();
+  const known = new Set(members.map((m) => m.sessionId));
+  const direct = snapshot.sessions
+    .filter((s) => !known.has(s.id))
+    .map((s) => ({
+      id: s.id,
+      sessionId: s.id,
+      role: s.role,
+      name: s.id,
+      scope: { kind: 'private' as const, id: s.id },
+      direct: true,
+      archived: s.archived,
+      pet: fallback,
+      recent: s.role === 'bot' ? preview.get(s.id) : undefined,
+    }));
+  return {
+    ...snapshot,
+    sourceLinks: app.independent.links(),
+    quickArchiveDays: app.quick.days(),
+    projects,
+    members: [...members, ...direct],
+    counts,
+    reminders: app.work.board.scheduled(),
+  };
+}
+
+export function search(app: Runtime, input: unknown) {
+  fields(input, ['text']);
+  const text = inputText(input.text, 200).trim();
+  // A hit identifies one visible version. Never surface a body from a
+  // withdrawn, revised or hidden Worker dispatch in a snippet.
+  const items = app.store.db
+    .prepare(
+      `SELECT session sessionId,id messageId,first_seq seq,
+    json_extract(detail,'$.at') at, substr(body,max(1,instr(lower(body),lower(?))-24),128) text
+    FROM messages m WHERE ${visible} AND instr(lower(body),lower(?))>0
+    ORDER BY first_seq DESC LIMIT 60`,
+    )
+    .all(text, text);
+  return { items, cursor: app.store.latest() };
+}
+
+type Tool = Extract<EngineEvent, { type: 'tool.started' | 'tool.completed' }>;
+// A managed dispatch itself is a hidden input. Expose small navigation
+// markers on the two relevant conversation timelines, never that prompt.
+// Resolve titles, reports and permissions from the viewer's current desk.
+function moments(app: Runtime, sid: string, start: number, end: number) {
+  const ledger = app.work.ledger;
+  const m = ledger.actor(sid);
+  type Marker = {
+    taskId: string;
+    seq: number;
+    at: number;
+    version: number;
+    kind: 'requested' | 'assigned' | 'completed' | 'accepted';
+  };
+  if (!m || m.quick) return [] as Marker[];
+  const worker = m.role === 'worker';
+  const rows = ledger.db
+    .prepare(
+      `SELECT a.task AS taskId,a.seq,a.at,json_extract(a.data,'$.version') AS version,
+    json_extract(a.data,'$.kind') AS kind FROM task_activity a JOIN tasks t ON a.task=t.id
+    WHERE a.seq>=? AND a.seq<? AND ${
+      worker
+        ? `t.executor=? AND (kind IN ('completed','accepted')
+      OR (kind='assigned' AND json_extract(a.data,'$.workerId')=t.executor))`
+        : `json_extract(t.data,'$.origin.botId')=? AND kind='requested'`
+    }
+    ORDER BY a.seq DESC LIMIT 100`,
+    )
+    .all(start, end, m.id);
+  return (rows as Marker[]).filter((row) => ledger.visible(m, ledger.task(row.taskId))).reverse();
+}
+export function timeline(app: Runtime, sessionId: string, before: number, limit: number) {
+  const page = app.messages.page(sessionId, before, limit, true);
+  const since = page.more ? page.after : 0;
+  // Include tools with no visible message (e.g. a Worker awaiting approval).
+  // Hydrate a bounded recent window, then use the ordinary event stream.
+  const rows = app.store.db
+    .prepare(
+      `SELECT seq,at,payload FROM events WHERE session_id=? AND seq>=? AND seq<?
+    AND json_extract(payload,'$.type') IN ('tool.started','tool.completed','tool.delta')
+    ORDER BY seq DESC LIMIT 256`,
+    )
+    .all(sessionId, since, before || page.cursor + 1);
+  const tools = new Map<string, Tool & { seq: number; at: number; lastSeq: number }>();
+  for (const row of rows.reverse()) {
+    const event = JSON.parse(String(row.payload)) as Tool | Extract<EngineEvent, { type: 'tool.delta' }>;
+    const k = event.turnId + '_' + event.itemId;
+    const old = tools.get(k);
+    const seq = Number(row.seq);
+    if (event.type === 'tool.delta') {
+      if (old) {
+        old.output = ((old.output ?? '') + event.text).slice(-4096);
+        old.lastSeq = seq;
+      }
+      continue;
+    }
+    const output = event.output ?? old?.output;
+    tools.set(k, {
+      ...old,
+      ...event,
+      seq: old?.seq ?? seq,
+      at: old?.at ?? Number(row.at),
+      lastSeq: seq,
+      output: output?.slice(-4096),
+      truncated: event.truncated || !!(output && output.length > 4096),
+    });
+  }
+  const milestones = moments(app, sessionId, since, before || page.cursor + 1);
+  return {
+    ...page,
+    tools: [...tools.values()],
+    milestones,
+    limited: rows.length === 256 || milestones.length === 100,
+  };
+}

@@ -1,0 +1,116 @@
+// Compile-time contracts only. No Server, SQLite or Node code is shipped to the renderer.
+import type { Runtime } from '../../server/src/runtime.ts';
+import type { Entry, Receipt } from '../../server/src/store.ts';
+import type { Project, Scope, WorkReceipt, Prop } from '../../server/src/work/model.ts';
+import type { Ref } from '../../server/src/commands.ts';
+import type { Device } from '../../server/src/devices.ts';
+import type { timeline, workspace } from '../../server/src/workspace.ts';
+import type { Connection, Platform, Reply, Route, Params, Invite } from './platform.ts';
+
+export type { Entry, Receipt, Project, Scope, Prop, Ref, Device, Connection, Platform, Params };
+type Work = Runtime['work'];
+type Snapshot = ReturnType<Runtime['snapshot']>;
+export type Session = Snapshot['sessions'][number];
+export type Member = {
+  id: string;
+  sessionId: string;
+  scope: Scope;
+  role: 'bot' | 'worker';
+  name: string;
+  title?: string;
+  instructions?: string;
+  creatorId?: string;
+  globalId?: string;
+  taskId?: string;
+  model?: string;
+  effort?: string;
+  pet: { color: string; kind: string };
+  inherits?: boolean;
+  tool?: Prop;
+  displayTool?: Prop;
+  pinned?: boolean;
+  needsHuman?: boolean;
+  busy?: boolean;
+  archived?: boolean;
+  direct?: boolean;
+  visible?: boolean;
+  pending?: number;
+  quick?: boolean;
+  quickVersion?: number;
+  hidden?: boolean;
+  archivePending?: boolean;
+  draftBlocked?: boolean;
+  deviceDraft?: boolean;
+  taskStatus?: Task['status'];
+  recent?: { text: string; at: number; seq: number; direction: 'in' | 'out' };
+};
+export type Home = Snapshot & {
+  sourceLinks?: ReturnType<typeof workspace>['sourceLinks'];
+  members: Member[];
+  quickArchiveDays: number;
+  projects: Project[];
+  counts: ReturnType<Runtime['decisions']['counts']>;
+  reminders: ReturnType<typeof workspace>['reminders'];
+};
+export type Desk = ReturnType<Work['desk']>;
+export type Task = Desk['current'][number];
+export type Detail = ReturnType<Work['detail']>;
+export type Report = ReturnType<Work['read']>;
+export type Board = ReturnType<Work['board']['page']>;
+export type Post = Board['items'][number];
+export type Notices = ReturnType<Work['board']['inbox']>;
+export type Timeline = ReturnType<typeof timeline>;
+export type Message = Timeline['messages'][number];
+export type Tool = Timeline['tools'][number];
+export type Issue = ReturnType<Runtime['decisions']['list']>['items'][number];
+export type Attention = ReturnType<Runtime['inbox']['page']>['items'][number];
+export type Engine = Awaited<ReturnType<Runtime['inspect']>>;
+export type Results = {
+  workspace: Home;
+  timeline: Timeline;
+  engine: Engine;
+  devices: { self: Device; devices: Device[] };
+  inbox: ReturnType<Runtime['inbox']['page']>;
+  desk: Desk;
+  task: Detail;
+  report: Report;
+  board: Board;
+  notices: Notices;
+  requests: ReturnType<Runtime['decisions']['list']>;
+  operations: ReturnType<Runtime['deviceActions']['page']>;
+  postMessage: Receipt;
+  projectFiles: Awaited<ReturnType<Work['files']['browse']>>;
+  memory: { items: { id: string; text: string; updatedAt: number; version: number }[] };
+  saveMemory: unknown;
+  quick: { ok: true };
+  handoff: { sessionId: string; messageId: string };
+  command: Receipt;
+  work: WorkReceipt;
+  postBoard: ReturnType<Work['board']['command']>;
+  mark: unknown;
+  device: Invite;
+  operation: unknown;
+  attachments: ReturnType<Runtime['uploads']['list']>;
+  upload: ReturnType<Runtime['uploads']['command']>;
+  search: {
+    items: { sessionId: string; messageId: string; seq: number; at: number; text: string }[];
+    cursor: number;
+  };
+};
+export function value<T>(r: Reply<T>): T {
+  if (!r.ok) throw new Error(r.error);
+  return r.data;
+}
+export const operationId = () => crypto.randomUUID().replaceAll('-', '');
+export class Api {
+  readonly platform: Platform;
+  constructor(platform: Platform) {
+    this.platform = platform;
+  }
+  async call<K extends Route>(key: K, params?: Params): Promise<Results[K]> {
+    return value(await this.platform.call(key, params)) as Results[K];
+  }
+  post<K extends 'work' | 'postBoard' | 'command' | 'postMessage' | 'saveMemory'>(key: K, params: Params) {
+    return this.call(key, { id: operationId(), ...params });
+  }
+}

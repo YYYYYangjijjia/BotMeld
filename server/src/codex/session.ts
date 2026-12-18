@@ -1,0 +1,440 @@
+import { delay, digest, Fault, inputText, object, record, string, type Dict } from '../common.ts';
+import { Host, type Launch } from './host.ts';
+import { Wire, type RpcId } from './wire.ts';
+import { limits, notification, type Answer, type EngineEvent, type FileAction } from './events.ts';
+import { askTool, consultTool, Requests, type LocalTool } from './requests.ts';
+import { IntentCheck } from './intent.ts';
+import { NativeActivity } from './native.ts';
+
+export type SessionOptions = {
+  nativeId?: string;
+  model?: string;
+  ephemeral?: boolean;
+  instructions?: string;
+  approvalPolicy?: 'never' | 'on-request' | 'untrusted';
+  accountKey?: string;
+  tools?: LocalTool[];
+};
+export type TurnOptions = { model?: string; effort?: string; plan?: boolean };
+export type StopResult = {
+  model: 'interrupted' | 'ended' | 'unknown';
+  localProcesses: 'exited' | 'unknown';
+  effects: 'none' | 'unknown';
+  native?: 'clear' | 'busy' | 'unknown';
+};
+
+type Model = { id: string; name: string; efforts: string[]; isDefault: boolean };
+async function catalog(wire: Wire) {
+  const list: Model[] = [];
+  let cursor: string | undefined;
+  const seen = new Set<string>();
+  do {
+    const page = object(await wire.request('model/list', cursor ? { cursor } : {}));
+    if (!Array.isArray(page.data)) throw new Fault('invalid_engine_payload');
+    for (const row of page.data) {
+      const m = object(row);
+      if (m.hidden === true) continue;
+      const id = string(m.model ?? m.id);
+      const efforts = Array.isArray(m.supportedReasoningEfforts)
+        ? m.supportedReasoningEfforts.flatMap((o) =>
+            record(o) && typeof o.reasoningEffort === 'string' ? [o.reasoningEffort] : [],
+          )
+        : [];
+      list.push({
+        id,
+        name: typeof m.displayName === 'string' ? m.displayName : id,
+        efforts,
+        isDefault: m.isDefault === true,
+      });
+    }
+    cursor = typeof page.nextCursor === 'string' ? page.nextCursor : undefined;
+    if (cursor) {
+      if (seen.has(cursor) || seen.size >= 100) throw new Fault('invalid_model_cursor');
+      seen.add(cursor);
+    }
+  } while (cursor);
+  return list;
+}
+
+async function initialize(wire: Wire) {
+  await wire.request('initialize', {
+    clientInfo: { name: 'botmeld', title: 'BotMeld', version: '0.1.0' },
+    capabilities: { experimentalApi: true },
+  });
+  wire.notify('initialized');
+}
+
+async function accountKey(wire: Wire) {
+  const { account } = object(await wire.request('account/read', { refreshToken: false }));
+  if (!record(account)) throw new Fault('login_required', 409);
+  // Only use a verifiable, locally logged-in profile for persistent conversations.
+  if (account.type !== 'chatgpt' || typeof account.email !== 'string' || !account.email)
+    throw new Fault('unidentified_profile', 409);
+  return digest([account.type, account.email, account.workspaceName ?? null]);
+}
+
+// Inspection never starts a model turn and never returns account identifiers or raw config.
+export async function inspectCodex(launch: Launch) {
+  const host = new Host(launch);
+  const wire: Wire = new Wire(
+    host.child,
+    (_method, _params, id) => {
+      if (id !== undefined) wire.decline(id);
+    },
+    () => {},
+  );
+  try {
+    await initialize(wire);
+    const account = object(await wire.request('account/read', { refreshToken: false }));
+    const models = await catalog(wire);
+    let quota = null,
+      quotaError: string | undefined;
+    try {
+      const result = object(await wire.request('account/rateLimits/read', {}));
+      quota = limits(result.rateLimits);
+      if (!quota) quotaError = 'unavailable';
+    } catch (e) {
+      if (!(e instanceof Fault)) throw e;
+      quotaError = e.code;
+    }
+    return { signedIn: !!account.account, models, quota, quotaError };
+  } finally {
+    wire.end();
+    await host.close();
+  }
+}
+
+type Running = {
+  id?: string;
+  stopping: boolean;
+  commands: Set<string>;
+  files: Map<string, FileAction[]>;
+  effects: boolean;
+  done: Promise<void>;
+  complete: () => void;
+  status?: string;
+};
+
+export class CodexSession {
+  private readonly host: Host;
+  private readonly wire: Wire;
+  private readonly requests: Requests;
+  private readonly emit: (event: EngineEvent) => void;
+  private running?: Running;
+  private closing?: Promise<boolean>;
+  private closed = false;
+  private connected = false;
+  private current = '';
+  private selectedModel = '';
+  private owner = '';
+  private readonly finished = new Set<string>();
+  private checkTerminals = false;
+  private readonly review = new IntentCheck();
+  async intent(text: string, signal: AbortSignal) {
+    if (this.closed || !this.running || (await accountKey(this.wire)) !== this.owner)
+      throw new Fault('stale_turn', 409);
+    return this.review.check(this.wire, this.model, text, signal);
+  }
+  private readonly native = new NativeActivity();
+
+  private constructor(launch: Launch, emit: (event: EngineEvent) => void, tools?: LocalTool[]) {
+    this.host = new Host(launch);
+    this.emit = emit;
+    this.wire = new Wire(
+      this.host.child,
+      (method, params, id) => this.receive(method, params, id),
+      (error) => {
+        if (this.connected && !this.closed) {
+          this.emit({ type: 'engine.failed', code: error.code });
+          void this.close();
+        }
+      },
+    );
+    this.requests = new Requests(this.wire, emit, tools);
+  }
+
+  static async open(launch: Launch, options: SessionOptions, emit: (event: EngineEvent) => void) {
+    const session = new CodexSession(launch, emit, options.tools);
+    try {
+      await initialize(session.wire);
+      session.owner = await accountKey(session.wire);
+      if (options.accountKey && options.accountKey !== session.owner) throw new Fault('profile_changed', 409);
+      const base = {
+        cwd: launch.cwd,
+        model: options.model,
+        sandbox: 'read-only',
+        approvalPolicy: options.approvalPolicy ?? 'never',
+        developerInstructions: options.instructions,
+      };
+      const dynamicTools = [
+        askTool,
+        ...(options.tools?.some((tool) => tool.name === 'work_current') ? [consultTool] : []),
+        ...(options.tools ?? []).map(({ name, description, inputSchema }) => ({
+          type: 'function',
+          name,
+          description,
+          inputSchema,
+          deferLoading: false,
+        })),
+      ];
+      const reply = object(
+        options.nativeId
+          ? await session.wire.request('thread/resume', { ...base, threadId: options.nativeId })
+          : await session.wire.request('thread/start', {
+              ...base,
+              ephemeral: options.ephemeral ?? false,
+              dynamicTools,
+            }),
+      );
+      const thread = object(reply.thread);
+      session.current = string(thread.id);
+      if (options.nativeId && session.current !== options.nativeId) throw new Fault('wrong_thread');
+      if (record(thread.status) && thread.status.type === 'active') throw new Fault('thread_busy', 409);
+      session.selectedModel = string(reply.model);
+      session.connected = true;
+      return session;
+    } catch (e) {
+      await session.close();
+      throw e;
+    }
+  }
+  get threadId() {
+    return this.current;
+  }
+  get accountKey() {
+    return this.owner;
+  }
+  get model() {
+    return this.selectedModel;
+  }
+  get activeTurn() {
+    return this.running?.id;
+  }
+  get busy() {
+    return !!this.running || this.requests.size > 0;
+  }
+  get stopped() {
+    return this.closed;
+  }
+  get needsTerminalCheck() {
+    return this.checkTerminals || this.native.pending;
+  }
+
+  // A finished turn may still own a background terminal. An unknown result cannot
+  // prove that idle reclamation is safe.
+  async idleCheck(): Promise<'clear' | 'busy' | 'unknown'> {
+    if (this.busy) return 'busy';
+    if (this.native.pending) {
+      const state = await this.native.status(this.wire);
+      if (state === 'busy' || state === 'unknown') return state;
+    }
+    if (!this.checkTerminals) return 'clear';
+    try {
+      const list = object(
+        await this.wire.request(
+          'thread/backgroundTerminals/list',
+          { threadId: this.current, limit: 1 },
+          3000,
+        ),
+      );
+      if (!Array.isArray(list.data)) return 'unknown';
+      if (list.data.length || list.nextCursor) return 'busy';
+      this.checkTerminals = false;
+      return 'clear';
+    } catch (e) {
+      if (e instanceof Fault) return 'unknown';
+      throw e;
+    }
+  }
+
+  private receive(method: string, params: unknown, id?: RpcId) {
+    if (this.closed) return;
+    if (method === 'account/rateLimits/updated' && record(params) && id === undefined) {
+      this.emit({ type: 'quota.updated', limits: limits(params.rateLimits) });
+      return;
+    }
+    if (id === undefined && record(params) && this.review.receive(method, params)) return;
+    // A Codex host can emit native helper threads. Never settle or approve work for one of those.
+    if (!record(params) || !this.current || params.threadId !== this.current) {
+      if (id !== undefined) this.wire.decline(id);
+      return;
+    }
+    const run = this.running;
+    if (id !== undefined) {
+      if (!run || run.stopping || !run.id || run.id !== params.turnId) this.wire.decline(id);
+      else {
+        if (
+          method === 'item/tool/call' &&
+          params.tool !== askTool.name &&
+          params.tool !== consultTool.name &&
+          !this.requests.tracked(params.tool)
+        )
+          run.effects = true;
+        const files =
+          method === 'item/fileChange/requestApproval' && typeof params.itemId === 'string'
+            ? run.files.get(params.itemId)
+            : undefined;
+        this.requests.open(id, method, params, files);
+      }
+      return;
+    }
+    if (method === 'serverRequest/resolved') {
+      this.requests.resolve(params.requestId);
+      return;
+    }
+    const event = notification(method, params);
+    if (!event) return;
+    if (event.type === 'engine.failed') throw new Fault(event.code);
+    if (!('turnId' in event)) return;
+    if (this.finished.has(event.turnId)) {
+      if (
+        event.type === 'input.observed' ||
+        event.type === 'tool.completed' ||
+        event.type === 'tool.delta' ||
+        event.type === 'message.delta' ||
+        event.type === 'message.completed' ||
+        event.type === 'usage.updated'
+      )
+        this.emit(event);
+      return;
+    }
+    if (!run) return;
+    if (event.type === 'turn.started' && !run.id) run.id = event.turnId;
+    if (event.turnId !== run.id) return;
+    if (event.type === 'tool.started' || event.type === 'tool.completed') {
+      const item = object(params.item);
+      this.native.observe(item, event.type === 'tool.started');
+      if (event.type === 'tool.started' && event.files) run.files.set(event.itemId, event.files);
+      if (event.type === 'tool.completed') run.files.delete(event.itemId);
+      if (item.type === 'commandExecution') {
+        this.checkTerminals = true;
+        this.host.capture();
+        if (typeof item.processId === 'string') {
+          if (event.type === 'tool.started') run.commands.add(item.processId);
+          else run.commands.delete(item.processId);
+        }
+      }
+      if (['commandExecution', 'mcpToolCall', 'fileChange'].includes(String(item.type))) run.effects = true;
+    }
+    if (event.type === 'turn.completed') {
+      this.finished.add(event.turnId);
+      if (this.finished.size > 32) this.finished.delete(this.finished.values().next().value!);
+      run.status = event.status;
+      this.requests.cancel(run.id);
+      this.running = undefined;
+      run.complete();
+    }
+    this.emit(event);
+  }
+
+  async send(
+    input: string | (() => { text: string; clientUserMessageId?: string; images?: string[] }),
+    options: TurnOptions = {},
+  ) {
+    if (typeof input === 'string') inputText(input);
+    if (this.closed) throw new Fault('engine_closed', 409);
+    if (this.busy) throw new Fault('turn_in_progress', 409);
+    const completion = Promise.withResolvers<void>();
+    const run: Running = {
+      stopping: false,
+      commands: new Set(),
+      files: new Map(),
+      effects: false,
+      done: completion.promise,
+      complete: completion.resolve,
+    };
+    this.native.begin();
+    this.running = run;
+    try {
+      if ((await accountKey(this.wire)) !== this.owner) throw new Fault('profile_changed', 409);
+      // Resolve queued text after the last async profile check. A revision or
+      // withdrawal during cold start must win before bytes reach the engine.
+      const { text, clientUserMessageId, images } = typeof input === 'string' ? { text: input } : input();
+      const params: Dict = {
+        threadId: this.current,
+        input: [{ type: 'text', text }, ...(images ?? []).map((path) => ({ type: 'localImage', path }))],
+        clientUserMessageId,
+        model: options.model,
+        effort: options.effort,
+      };
+      params.collaborationMode = {
+        mode: options.plan ? 'plan' : 'default',
+        settings: { model: options.model ?? this.model, reasoning_effort: options.effort },
+      };
+      const ack = object(await this.wire.request('turn/start', params));
+      const id = string(object(ack.turn).id);
+      if (run.id && run.id !== id) throw new Fault('wrong_turn');
+      // turn/started and even turn/completed may arrive before the RPC response.
+      run.id = id;
+      return id;
+    } catch (e) {
+      if (this.running === run) this.running = undefined;
+      run.complete();
+      throw e;
+    }
+  }
+
+  private target(turnId: string) {
+    const run = this.running;
+    if (!run || run.stopping || run.id !== turnId) throw new Fault('stale_turn', 409);
+    return run;
+  }
+  async steer(turnId: string, text: string, clientUserMessageId?: string, timeoutMs = 10_000) {
+    this.target(turnId);
+    const response = object(
+      await this.wire.request(
+        'turn/steer',
+        {
+          threadId: this.current,
+          expectedTurnId: turnId,
+          clientUserMessageId,
+          input: [{ type: 'text', text: inputText(text, 160_000) }],
+        },
+        timeoutMs,
+      ),
+    );
+    if (response.turnId !== turnId) throw new Fault('wrong_turn');
+  }
+  answer(requestId: string, value: Answer) {
+    this.requests.answer(requestId, value);
+  }
+
+  // An interrupt receipt cannot prove a command exited. Retire this conversation's host
+  // and check its local descendants separately; external effects remain unverified.
+  async interrupt(turnId: string): Promise<StopResult> {
+    const run = this.target(turnId);
+    run.stopping = true;
+    this.host.capture();
+    const commands = [...run.commands];
+    const interrupt = this.wire.request('turn/interrupt', { threadId: this.current, turnId }, 1500);
+    const stops = commands.map((processId) =>
+      this.wire.request('thread/backgroundTerminals/terminate', { threadId: this.current, processId }, 1500),
+    );
+    await Promise.allSettled([interrupt, ...stops]);
+    if (!run.status) await Promise.race([run.done, delay(750)]);
+    const native = await this.native.status(this.wire);
+    const exited = await this.close();
+    return {
+      model: run.status === 'interrupted' ? 'interrupted' : run.status ? 'ended' : 'unknown',
+      localProcesses: exited ? 'exited' : 'unknown',
+      effects: run.effects ? 'unknown' : 'none',
+      ...(native ? { native } : {}),
+    };
+  }
+
+  // Only the live-test harness invokes archive, on a thread it just created.
+  async archive() {
+    if (this.busy) throw new Fault('turn_in_progress', 409);
+    await this.wire.request('thread/archive', { threadId: this.current });
+  }
+  close(): Promise<boolean> {
+    if (!this.closing) {
+      this.closed = true;
+      this.host.capture();
+      this.requests.cancel();
+      this.wire.end();
+      this.closing = this.host.close();
+    }
+    return this.closing;
+  }
+}

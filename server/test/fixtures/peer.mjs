@@ -1,0 +1,717 @@
+// Local NDJSON peer. Does not use an account, network, shell, or model.
+import { createInterface } from 'node:readline';
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+const send = (frame) => process.stdout.write(JSON.stringify(frame) + '\n');
+const result = (id, value = {}) => send({ id, result: value });
+const reject = (id, code = -32601) => send({ id, error: { code, message: 'PRIVATE raw error' } });
+let threadId = 'local-' + randomBytes(5).toString('hex'),
+  turnId = '',
+  serial = 0,
+  child,
+  background = false;
+const note = (method, data = {}) => send({ method, params: { threadId, turnId, ...data } });
+const item = (status, extra = {}) =>
+  note('item/' + status, {
+    item: { type: 'agentMessage', id: 'm', phase: 'final_answer', text: '', ...extra },
+  });
+const complete = (status = 'completed') => note('turn/completed', { turn: { id: turnId, status } });
+const observed = (p) => {
+  if (p.clientUserMessageId)
+    item('completed', {
+      type: 'userMessage',
+      id: 'input-' + p.clientUserMessageId,
+      clientId: p.clientUserMessageId,
+      content: [{ type: 'text', text: 'PRIVATE' }],
+    });
+};
+function answer(text) {
+  item('started');
+  note('item/agentMessage/delta', { delta: 'must not leak', threadId: 'child-thread', itemId: 'm' });
+  note('item/agentMessage/delta', { delta: text.slice(0, 1), itemId: 'm' });
+  note('item/agentMessage/delta', { delta: text.slice(1), itemId: 'm' });
+  item('completed', { text });
+  complete();
+}
+// Simulate a provider calling the real local tools through the reverse RPC.
+// All test-only scripting lives on this side of the stdio boundary.
+const call = (id, tool, args) =>
+  send({ id, method: 'item/tool/call', params: { threadId, turnId, itemId: id, tool, arguments: args } });
+let assignment;
+const callbacks = new Map();
+function assigned(text) {
+  const brief = text.startsWith('Execute the following assigned work.');
+  if (!brief && !text.startsWith('The human updated this assignment.')) return false;
+  assignment = JSON.parse(text.slice(text.indexOf('{')));
+  const { taskId, version } = assignment;
+  if (brief && assignment.brief === 'search') {
+    item('completed', {
+      type: 'collabAgentToolCall',
+      id: 'child',
+      tool: 'spawnAgent',
+      receiverThreadIds: ['child-secret'],
+      agentsStates: { 'child-secret': { status: 'completed', message: 'SECRET CHILD' } },
+    });
+    item('completed', {
+      type: 'subAgentActivity',
+      id: 'child2',
+      kind: 'completed',
+      agentThreadId: 'child-secret',
+      prompt: 'SECRET PROMPT',
+    });
+  }
+  if (brief && assignment.brief.startsWith('native-')) {
+    item('completed', {
+      type: 'collabAgentToolCall',
+      id: 'child',
+      tool: 'spawnAgent',
+      status: 'completed',
+      receiverThreadIds: ['child-secret'],
+      agentsStates: { 'child-secret': { status: 'running' } },
+    });
+    if (assignment.brief === 'native-ended')
+      item('completed', {
+        type: 'subAgentActivity',
+        id: 'end',
+        agentThreadId: 'child-secret',
+        kind: 'completed',
+      });
+  }
+  if (assignment.brief === 'repeat')
+    call('submitted', 'work_submit', {
+      key: 'fixed',
+      taskId,
+      version,
+      summary: 'same',
+      markdown: 'No changed evidence',
+    });
+  else if (assignment.brief === 'missing') complete();
+  else if (['deferred', 'async-running'].includes(assignment.brief)) {
+    const data = {
+      delivery: 'async',
+      id: 'later',
+      phase: 'commentary',
+      questions: [{ title: 'Choose?', options: ['green', 'blue'] }],
+    };
+    item('started', data);
+    item('completed', data);
+    if (assignment.brief === 'deferred') complete();
+  } else if (['routine', 'personal'].includes(assignment.brief))
+    call('preference', assignment.brief === 'routine' ? 'botmeld_consult' : 'botmeld_ask', {
+      question: 'Sample policy?',
+      options: ['exclude', 'include'],
+    });
+  else if (assignment.brief === 'nested') {
+    callbacks.clear();
+    for (const name of ['left', 'right'])
+      send({
+        id: name,
+        method: 'item/commandExecution/requestApproval',
+        params: {
+          threadId,
+          turnId,
+          itemId: 'request',
+          approvalId: 'private-' + name,
+          command: 'echo ' + name,
+          availableDecisions: ['accept', 'decline'],
+        },
+      });
+  } else if (['decision', 'mismatch'].includes(assignment.brief))
+    send({
+      id: 'needs-decision',
+      method: 'item/commandExecution/requestApproval',
+      params: {
+        threadId,
+        turnId,
+        itemId: 'request',
+        command: 'echo test',
+        availableDecisions: ['accept', 'decline'],
+      },
+    });
+  else if (
+    assignment.text === 'deliver' ||
+    assignment.brief === 'deliver' ||
+    assignment.changes?.some((c) => c.text === 'deliver')
+  )
+    call('submitted', 'work_submit', {
+      key: 'final',
+      taskId,
+      version,
+      summary: 'complete',
+      markdown: '## Evidence\nReport only ' + version,
+    });
+  else
+    call('progress', 'work_progress', {
+      key: 'progress' + version,
+      taskId,
+      version,
+      text: 'examined ' + version,
+    });
+  return true;
+}
+const input = createInterface({ input: process.stdin });
+input.on('close', () => {
+  if (process.env.SLOW_EXIT) setTimeout(() => process.exit(), 200);
+  else process.exit();
+});
+for await (const line of input) {
+  const { id, method, params: p, result: value, error } = JSON.parse(line);
+  if (!method) {
+    if (id === 'expand' && value?.success) {
+      call('expanded', 'quick_read', {});
+      continue;
+    }
+    if (id === 'progress' && value?.success) continue;
+    if (id === 'owner-question' && value?.success) {
+      call('assign', 'work_assign', { key: 'claim', taskId: assignment.taskId, version: assignment.version });
+      continue;
+    }
+    if (id === 'quiet' && value?.success) {
+      await new Promise((resolve) => setTimeout(resolve, 90));
+      answer('hidden residual text');
+      item('completed', { id: 'late-residual', text: 'must also be hidden' });
+      continue;
+    }
+    if (id === 'submitted' && value?.success) {
+      complete();
+      continue;
+    }
+    if (id === 'preference' && value?.success) {
+      const { taskId, version } = assignment;
+      const text = value.contentItems[0].text;
+      call('submitted', 'work_submit', {
+        key: 'policy',
+        taskId,
+        version,
+        summary: 'choice recorded',
+        markdown: text,
+      });
+      continue;
+    }
+    if ((id === 'left' || id === 'right') && value?.decision) {
+      callbacks.set(id, value.decision);
+      if (callbacks.size === 2) {
+        item('completed', {
+          type: 'commandExecution',
+          id: 'request',
+          status: 'completed',
+          command: 'echo parent',
+          exitCode: 0,
+        });
+        const { taskId, version } = assignment;
+        call('submitted', 'work_submit', {
+          key: 'pair',
+          taskId,
+          version,
+          summary: 'done',
+          markdown: callbacks.get('left') + ' ' + callbacks.get('right'),
+        });
+      }
+      continue;
+    }
+    if (id === 'needs-decision' && value?.decision === 'accept') {
+      item('completed', {
+        type: 'commandExecution',
+        id: 'request',
+        status: 'completed',
+        command: assignment.brief === 'mismatch' ? 'echo changed' : 'echo test',
+        exitCode: 0,
+      });
+      const { taskId, version } = assignment;
+      call('submitted', 'work_submit', {
+        key: 'decision',
+        taskId,
+        version,
+        summary: 'approved',
+        markdown: 'approved by human',
+      });
+      continue;
+    }
+    if (id === 'report' && value?.success) {
+      answer(JSON.parse(value.contentItems[0].text).markdown);
+      continue;
+    }
+    if (id === 'unrelated' || id === 'unknown') {
+      if (!error) process.exit(7);
+      continue;
+    }
+    if (error) continue;
+    answer(
+      value?.answers?.color?.answers[0] ?? value?.decision ?? value?.contentItems?.[0]?.text ?? 'unexpected',
+    );
+    continue;
+  }
+  switch (method) {
+    case 'initialize':
+      result(id, { userAgent: 'local' });
+      break;
+    case 'initialized':
+      break;
+    case 'account/read':
+      result(id, { account: { type: 'chatgpt', email: process.env.PROFILE || 'PRIVATE' } });
+      break;
+    case 'model/list':
+      result(id, {
+        data: [
+          { model: p.cursor ? 'large' : 'small', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] },
+        ],
+        nextCursor: p.cursor ? null : 'more',
+      });
+      break;
+    case 'account/rateLimits/read':
+      if (process.env.MISSING_LIMITS) reject(id);
+      else
+        result(id, {
+          rateLimits: {
+            primary: { usedPercent: 17, windowDurationMins: 300 },
+            secondary: { usedPercent: 100 },
+          },
+        });
+      break;
+    case 'thread/unsubscribe':
+      result(id);
+      break;
+    case 'thread/start':
+      if (p.ephemeral && p.dynamicTools?.length === 0 && p.baseInstructions?.includes('Classify')) {
+        result(id, { thread: { id: 'intent' }, model: 'small' });
+        break;
+      }
+    // fall through
+    case 'thread/resume': {
+      if (process.env.SLOW_OPEN) await new Promise((resolve) => setTimeout(resolve, 200));
+      if (method === 'thread/start' && !p.dynamicTools?.some((t) => t.name === 'botmeld_ask')) {
+        reject(id, -32602);
+        break;
+      }
+      if (p.threadId === 'gone') {
+        reject(id);
+        break;
+      }
+      if (p.threadId && p.threadId !== 'wrong') threadId = p.threadId;
+      result(id, { thread: { id: threadId, status: { type: 'idle' } }, model: p.model || 'small' });
+      break;
+    }
+    case 'turn/start': {
+      const text = p.input[0].text;
+      if (p.threadId === 'intent') {
+        const { utterance } = JSON.parse(text);
+        const verdict = {
+          找独立对话中睡眠分期的讨论: ['search', '睡眠分期'],
+          慢查独立对话中睡眠分期的讨论: ['search', '睡眠分期'],
+          读独立对话中睡眠分期的讨论: ['search', '睡眠分期'],
+          找独立对话中食谱的讨论: ['search', '食谱'],
+          转交给论文助手跟进: ['handoff', '论文助手'],
+          慢转交给论文助手跟进: ['handoff', '论文助手'],
+          转交给小明跟进: ['handoff', '小明'],
+          模型编造主题: ['search', '睡眠分期'],
+        }[utterance] ?? ['none', ''];
+        result(id, { turn: { id: 'classification' } });
+        const emit = () => {
+          note('item/completed', {
+            threadId: 'intent',
+            item: { type: 'agentMessage', text: JSON.stringify({ action: verdict[0], subject: verdict[1] }) },
+          });
+          note('turn/completed', { threadId: 'intent', turn: { id: 'classification', status: 'completed' } });
+        };
+        if (utterance.startsWith('慢')) setTimeout(emit, 150);
+        else emit();
+        break;
+      }
+      if (text === 'crash') process.exit(42);
+      if (text === 'reject') {
+        reject(id, -32602);
+        break;
+      }
+      const previous = turnId;
+      turnId = 'turn-' + randomBytes(5).toString('hex') + '-' + ++serial;
+      const turn = { id: turnId, status: 'inProgress' };
+      if (text === 'delayed-start') {
+        result(id, { turn });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        note('turn/started', { turn });
+        observed(p);
+        break;
+      }
+      note('turn/started', { turn });
+      observed(p);
+      if (text !== 'early') result(id, { turn });
+      if (text.startsWith('check-upload\n[用户上传的只读资料。')) {
+        const files = JSON.parse(text.split('\n').at(-1));
+        const images = p.input.filter((x) => x.type === 'localImage');
+        answer(
+          files
+            .map((f) =>
+              f.removed
+                ? 'removed'
+                : readFileSync(f.path).length + (images.some((x) => x.path === f.path) ? ' image' : ' file'),
+            )
+            .join(', '),
+        );
+        break;
+      }
+      if (text === 'check-config') {
+        const cfg = p.collaborationMode.settings;
+        answer([cfg.model, cfg.reasoning_effort ?? 'default', p.model ?? 'default'].join('/'));
+        break;
+      }
+      if (assigned(text)) break;
+      if (text.startsWith('Project board update.') && text.includes('routine-silent')) {
+        call('quiet', 'work_silent', {});
+        break;
+      }
+      if (text.startsWith('Answer to the pending question.')) {
+        const data = JSON.parse(text.slice(text.indexOf('{')));
+        call('submitted', 'work_submit', {
+          key: 'after',
+          taskId: data.taskId,
+          version: data.version,
+          summary: 'response',
+          markdown: data.answer,
+        });
+        break;
+      }
+      if (text.startsWith('A colleague requests help.')) {
+        const { taskId, version, title } = JSON.parse(text.slice(text.indexOf('{')));
+        if (title === 'ask before assigning') {
+          assignment = { taskId, version };
+          call('owner-question', 'botmeld_ask', { question: 'Check the scope?', options: [] });
+          break;
+        }
+        call('assign', 'work_assign', { key: 'claim', taskId, version });
+        break;
+      }
+      if (text.startsWith('A Worker submitted a report.')) {
+        const { taskId, report } = JSON.parse(text.slice(text.indexOf('{')));
+        call('report', 'work_read', { taskId, reportVersion: report.version });
+        break;
+      }
+      // Request the privileged operation even on negative / quoted prompts:
+      // the production admission logic, not a cooperative assistant, must refuse.
+      if (
+        [
+          '找独立对话中睡眠分期的讨论',
+          '慢查独立对话中睡眠分期的讨论',
+          '找独立对话中食谱的讨论',
+          '不要找独立对话中睡眠分期的讨论',
+          '模型编造主题',
+          '普通问题',
+        ].includes(text) ||
+        (text.startsWith('[引用 ') && text.endsWith('普通问题'))
+      ) {
+        call('search', 'quick_search', {});
+        break;
+      }
+      if (['转交给论文助手跟进', '慢转交给论文助手跟进', '转交给小明跟进'].includes(text)) {
+        call('handoff', 'quick_handoff', { goal: '完成复核', summary: '仅传递这个摘要' });
+        break;
+      }
+      if (text === '睡眠分期的复核采用哪个方案？') {
+        answer('采用方案 B。');
+        break;
+      }
+      if (text === '读独立对话中睡眠分期的讨论') {
+        call('expand', 'quick_search', {});
+        break;
+      }
+      if (text.startsWith('来自独立对话的交接') && text.endsWith('找独立对话中睡眠分期的讨论')) {
+        call('bad_transfer', 'quick_search', {});
+        break;
+      }
+      if (text.startsWith('Test tool:')) {
+        const { tool, args } = JSON.parse(text.slice(10));
+        call('script', tool, args);
+        break;
+      }
+      if (text === 'late') {
+        note('item/commandExecution/outputDelta', { turnId: previous, itemId: 'm', delta: 'delayed' });
+        note('turn/completed', { turn: { id: previous, status: 'completed' } });
+        break;
+      }
+      if (text === 'fail') {
+        complete('failed');
+        break;
+      }
+      if (text === 'quota') {
+        const error = { codexErrorInfo: 'usageLimitExceeded', message: 'PRIVATE' };
+        note('error', { willRetry: false, error });
+        note('turn/completed', { turn: { id: turnId, status: 'failed', error } });
+        break;
+      }
+      if (text === 'stream') {
+        item('started');
+        note('item/agentMessage/delta', { itemId: 'm', delta: 'first' });
+        break;
+      }
+      if (text === 'crash-after') {
+        setTimeout(() => process.exit(1), 20);
+        break;
+      }
+      if (text === 'background') {
+        item('started', { type: 'commandExecution', id: 'bg', processId: 'bg' });
+        item('completed', { type: 'commandExecution', id: 'bg', processId: 'bg' });
+        background = true;
+      }
+      if (text === 'foreground') background = false;
+      if (text === 'hold') break;
+      if (text === 'silent') {
+        complete();
+        break;
+      }
+      if (text === 'empty') {
+        item('started');
+        item('completed');
+        complete();
+        break;
+      }
+      if (text === 'multi') {
+        item('started', { phase: 'commentary', id: 'short' });
+        note('item/agentMessage/delta', { itemId: 'short', delta: 'Working' });
+        item('completed', { phase: 'commentary', id: 'short', text: 'Working' });
+        item('started', { type: 'commandExecution', command: 'check', id: 'c' });
+        item('completed', { type: 'commandExecution', id: 'c', status: 'completed' });
+        item('started', { id: 'long' });
+        note('item/agentMessage/delta', { itemId: 'long', delta: 'Done' });
+        item('completed', { id: 'long', text: 'Done.' });
+        item('completed', { id: 'long', text: 'Done.' });
+        note('item/agentMessage/delta', { itemId: 'long', delta: 'ignore' });
+        complete();
+        break;
+      }
+      if (text === 'async-hold' || text === 'async-end') {
+        const questions = [{ title: 'Which color?', options: ['green', 'blue'] }];
+        const message = { delivery: 'async', id: 'ask-message', phase: 'commentary', questions };
+        item('started', message);
+        item('completed', message);
+        item('completed', message);
+        if (text === 'async-end') complete();
+        break;
+      }
+      if (text === 'leak') {
+        child = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 12000)'], {
+          stdio: 'ignore',
+          detached: true,
+        });
+        child.unref();
+        item('started', {
+          type: 'commandExecution',
+          id: 'step',
+          processId: 'terminal',
+          command: 'timer ' + child.pid,
+        });
+        break;
+      }
+      if (
+        [
+          'ask',
+          'approve',
+          'dynamic',
+          'file',
+          'secret',
+          'cancel',
+          'anonymous',
+          'expanded',
+          'other-kind',
+          'optional',
+        ].includes(text)
+      ) {
+        const base = { threadId, turnId, itemId: 'actor' };
+        send({
+          id: 'unrelated',
+          method: 'item/commandExecution/requestApproval',
+          params: { ...base, threadId: 'other' },
+        });
+        send({ id: 'unknown', method: 'vendor/extension', params: base });
+        if (text === 'ask' || text === 'optional')
+          send({
+            id: 0,
+            method: 'item/tool/requestUserInput',
+            params: {
+              ...base,
+              isBlocking: text !== 'optional',
+              autoResolutionMs: text === 'optional' ? 1 : undefined,
+              questions: [
+                {
+                  id: 'color',
+                  question: 'Color?',
+                  options: [{ label: 'green' }, { label: 'blue' }],
+                  isOther: false,
+                  isSecret: false,
+                },
+              ],
+            },
+          });
+        if (text === 'approve')
+          send({
+            id: 'approval',
+            method: 'item/commandExecution/requestApproval',
+            params: { ...base, command: 'echo hello', availableDecisions: ['accept', 'decline'] },
+          });
+        if (['anonymous', 'expanded', 'other-kind'].includes(text))
+          send({
+            id: 'approval',
+            method: 'item/commandExecution/requestApproval',
+            params: {
+              ...base,
+              command: text === 'anonymous' ? null : 'echo demo',
+              additionalPermissions: text === 'expanded' ? { network: { enabled: true } } : undefined,
+              kind: text === 'other-kind' ? 'stdin' : 'command',
+              availableDecisions: ['accept', 'cancel'],
+            },
+          });
+        if (text === 'cancel')
+          send({
+            id: 'approval',
+            method: 'item/commandExecution/requestApproval',
+            params: { ...base, command: 'node --version', availableDecisions: ['accept', 'cancel'] },
+          });
+        if (text === 'file')
+          send({
+            id: 'patch',
+            method: 'item/fileChange/requestApproval',
+            params: { ...base, reason: 'Edit', grantRoot: 'docs' },
+          });
+        if (text === 'secret') {
+          send({
+            id: 'unknown',
+            method: 'item/tool/requestUserInput',
+            params: { ...base, questions: [{ id: 'token', isSecret: true, question: 'PRIVATE' }] },
+          });
+          answer('end');
+        }
+        if (text === 'dynamic')
+          send({
+            id: 'custom',
+            method: 'item/tool/call',
+            params: { ...base, tool: 'botmeld_ask', arguments: { question: 'How?', options: [] } },
+          });
+        break;
+      }
+      if (text === 'tools') {
+        item('started', { type: 'commandExecution', command: 'list' });
+        note('item/commandExecution/outputDelta', { itemId: 'm', delta: 'output' });
+        item('completed', { type: 'commandExecution', exitCode: 0, status: 'completed' });
+        item('completed', {
+          type: 'fileChange',
+          id: 'f',
+          changes: [{ path: 'note.md', kind: { type: 'update', move_path: 'final.md' }, diff: 'PRIVATE' }],
+        });
+        item('completed', { type: 'reasoning', content: ['PRIVATE'] });
+        note('thread/tokenUsage/updated', { tokenUsage: { last: { inputTokens: 6, outputTokens: 4 } } });
+        note('account/rateLimits/updated', { rateLimits: { primary: { usedPercent: 33 } } });
+      }
+      answer(text);
+      if (text === 'early') result(id, { turn });
+      break;
+    }
+    case 'turn/interrupt':
+      if (p.threadId !== threadId) process.exit(8);
+      if (p.turnId !== turnId) {
+        reject(id, -32602);
+        break;
+      }
+      result(id);
+      complete('interrupted');
+      break;
+    case 'turn/steer':
+      if (p.expectedTurnId !== turnId) {
+        reject(id, -32602);
+        break;
+      }
+      if (assignment?.brief === 'async-running') {
+        const input = p.input[0].text;
+        const before = input.includes('completion-first');
+        if (before) complete();
+        if (before || input.includes('revoke-while-sending'))
+          await new Promise((resolve) => setTimeout(resolve, 80));
+        if (input.endsWith('ack-only')) result(id, { turnId });
+        else reject(id, input.endsWith('lost-answer') ? -32603 : -32602);
+        if (!before) {
+          await new Promise((resolve) => setTimeout(resolve, 24));
+          complete();
+        }
+        break;
+      }
+      if (p.input[0].text === 'refuse') {
+        reject(id, -32602);
+        break;
+      }
+      if (p.input[0].text === 'unsupported') {
+        reject(id);
+        break;
+      }
+      if (p.input[0].text === 'ambiguous') {
+        reject(id, -32603);
+        break;
+      }
+      if (p.input[0].text === 'ended') {
+        complete();
+        reject(id, -32602);
+        break;
+      }
+      if (p.input[0].text === 'timeout') break;
+      if (p.input[0].text === 'ack-only') {
+        result(id, { turnId });
+        break;
+      }
+      if (assignment?.brief === 'approval-before-steer' || assignment?.brief === 'approval-after-steer') {
+        const late = assignment.brief === 'approval-before-steer';
+        if (!late) observed(p);
+        send({
+          id: 'needs-decision',
+          method: 'item/commandExecution/requestApproval',
+          params: {
+            threadId,
+            turnId,
+            itemId: 'request',
+            command: 'echo test',
+            availableDecisions: ['accept', 'decline'],
+          },
+        });
+        if (late) observed(p);
+        result(id, { turnId });
+        break;
+      }
+      observed(p);
+      if (assigned(p.input[0].text)) {
+        result(id, { turnId });
+        break;
+      }
+      if (p.input[0].text === 'lost-receipt') break;
+      if (p.input[0].text === 'multiple') {
+        result(id, { turnId });
+        break;
+      }
+      if (p.input[0].text.includes('early-steer')) {
+        answer(p.input[0].text);
+        result(id, { turnId });
+        break;
+      }
+      result(id, { turnId });
+      answer(p.input[0].text);
+      break;
+    case 'thread/read':
+      if (p.includeTurns !== false || p.threadId !== 'child-secret') process.exit(9);
+      if (assignment?.brief === 'native-ended') process.exit(10);
+      if (assignment?.brief === 'native-unknown') reject(id);
+      else
+        result(id, {
+          thread: {
+            id: p.threadId,
+            status: { type: assignment?.brief === 'native-active' ? 'active' : 'idle' },
+          },
+        });
+      break;
+    case 'thread/backgroundTerminals/terminate':
+      result(id, { terminated: true });
+      break; // child intentionally still alive
+    case 'thread/backgroundTerminals/list':
+      result(id, { data: background ? [{ processId: 'bg' }] : [] });
+      break;
+    case 'thread/archive':
+      result(id);
+      break;
+    default:
+      reject(id);
+  }
+}

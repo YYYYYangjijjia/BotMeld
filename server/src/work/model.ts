@@ -1,0 +1,154 @@
+import { Fault, digest, inputText, record, safeId, type Dict } from '../common.ts';
+import type { Ref, Role } from '../commands.ts';
+import type { Receipt } from '../store.ts';
+
+export type Scope = { kind: 'private' | 'project'; id: string };
+export type Access = 'none' | 'view' | 'delegate' | 'join';
+export type Pet = { kind: string; color: string };
+export const tools = ['auto', 'lens', 'wrench', 'brush', 'pencil', 'graph', 'book', 'none'] as const;
+export type Prop = (typeof tools)[number];
+export type Member = {
+  id: string;
+  sessionId: string;
+  name: string;
+  role: Role;
+  title?: string;
+  instructions?: string;
+  quick?: true;
+  hidden?: boolean;
+  archivePending?: boolean;
+  restoredAt?: number;
+  autoTitle?: boolean;
+  model?: string;
+  effort?: string;
+  scope: Scope;
+  creatorId?: string;
+  globalId?: string;
+  pet?: Pet;
+  lastPet?: Pet;
+  tool: Prop;
+  pinned: boolean;
+  archived: boolean;
+  retire?: boolean;
+};
+export type Project = { id: string; name: string; coordinatorId: string; icon?: string; color?: string };
+export type Grant = { mode: Access; epoch: number; memberId?: string };
+export type Status =
+  | 'blocked'
+  | 'requested'
+  | 'queued'
+  | 'running'
+  | 'waiting'
+  | 'pausing'
+  | 'paused'
+  | 'needs_check'
+  | 'submitted'
+  | 'accepted'
+  | 'cancelled';
+export const actions = ['pause', 'resume', 'add', 'cancel', 'accept', 'rework'] as const;
+export type Action = (typeof actions)[number];
+export type Source = 'bot' | 'panel' | 'worker' | 'board';
+export type Outcome = 'received' | 'delivered' | 'applied' | 'uncertain' | 'refused' | 'superseded';
+export type Intervention = {
+  id: string;
+  action: Action;
+  from: Source;
+  sessionId: string;
+  at: number;
+  version: number;
+  text?: string;
+  outcome: Outcome;
+  basedOn?: Ref[];
+  decision?: Ref;
+};
+export type Artifact = { version: number; name: string; digest: string; bytes: number; summary: string };
+export type Task = {
+  id: string;
+  number: number;
+  title: string;
+  brief: string;
+  prop: Prop;
+  scope: Scope;
+  createdBy: string;
+  delegatedBy: string;
+  chain: string[];
+  ownerId: string;
+  assignedBy?: string;
+  executorId?: string;
+  origin: { botId: string; sessionId: string; turnId?: string; basedOn: Ref[]; sourceDevice?: string };
+  reportTo: { botId: string; sessionId: string };
+  previous?: { id: string; mode: 'continue' | 'independent' };
+  parentTaskId?: string;
+  reason?: string;
+  needs?: string[];
+  boardRefs?: Ref[];
+  version: number; // changes to instructions or human decisions, never ordinary progress
+  run: number; // which execution may still submit a result
+  status: Status;
+  progress?: string;
+  interventions: Intervention[];
+  reports: Artifact[];
+  maxReports: number;
+  reviewStop?: 'budget' | 'unchanged';
+  resourceId?: string;
+  pendingQuestions: string[];
+  stale?: boolean;
+  stop?: { turnId: string; commandId: string; cancel: boolean };
+  createdAt: number;
+  updatedAt: number;
+  seq: number;
+};
+export type DeliveryKind = 'brief' | 'supplement' | 'request' | 'result' | 'exception' | 'correction';
+export type Delivery = {
+  id: string;
+  taskId: string;
+  kind: DeliveryKind;
+  run: number;
+  version: number;
+  targetId: string;
+  senderId: string;
+  sessionId: string;
+  accessEpoch?: number;
+  requestId?: string;
+  reason?: string;
+};
+export type WorkReceipt = Receipt & {
+  memberId?: string;
+  projectId?: string;
+  taskId?: string;
+  version?: number;
+  workerId?: string;
+  status?: Status;
+  outcome?: Outcome;
+};
+export type Caller = { member: Member; turnId: string; basedOn: Ref[] };
+export const localId = (prefix: string, ...key: unknown[]) => prefix + '_' + digest(key).slice(0, 24);
+export const scopeKey = (s: Scope) => s.kind + ':' + s.id;
+export const sameScope = (a: Scope, b: Scope) => a.kind === b.kind && a.id === b.id;
+export const terminal = (t: Task) => t.status === 'accepted' || t.status === 'cancelled';
+export function oneOf<T extends string>(v: unknown, opts: readonly T[]): T {
+  if (typeof v !== 'string' || !opts.includes(v as T)) throw new Fault('invalid_option', 400);
+  return v as T;
+}
+export function positive(v: unknown) {
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1) throw new Fault('invalid_version', 400);
+  return v;
+}
+export function identifiers(v: unknown, max = 16) {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > max) throw new Fault('invalid_list', 400);
+  return [...new Set(v.map(safeId))];
+}
+export function fields(v: unknown, keys: string[]): asserts v is Dict {
+  if (!record(v) || Object.keys(v).some((k) => !keys.includes(k))) throw new Fault('unknown_field', 400);
+}
+export function pet(value: unknown): Pet {
+  fields(value, ['kind', 'color']);
+  const kind = safeId(value.kind);
+  if (kind.length > 32 || typeof value.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(value.color))
+    throw new Fault('invalid_appearance', 400);
+  return { kind, color: value.color };
+}
+export function label(v: unknown) {
+  return inputText(v, 120).trim();
+}

@@ -1,0 +1,34 @@
+{
+  "name": "@botmeld/server",
+  "private": true,
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN ../LICENSE",
+  "type": "module",
+  "engines": {
+    "node": ">=24.15.0 <25"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "desktop": "node src/main.ts --desktop",
+    "check": "tsc --noEmit",
+    "test": "node --test --test-concurrency=1 test/*.test.ts",
+    "verify": "npm run check && npm test",
+    "smoke:codex": "node scripts/smoke.ts",
+    "smoke:live": "node scripts/smoke.ts --live",
+    "smoke:dual": "node scripts/dual.ts",
+    "smoke:conversation": "node scripts/conversation.ts",
+    "smoke:work": "node scripts/work.ts",
+    "smoke:independent": "node scripts/independent.ts",
+    "smoke:requests": "node scripts/requests.ts",
+    "smoke:controls": "node scripts/controls.ts"
+  },
+  "dependencies": {
+    "smol-toml": "1.9.1",
+    "ws": "8.23.3"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/ws": "8.18.2",
+    "typescript": "6.0.3"
+  }
+}

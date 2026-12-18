@@ -1,0 +1,132 @@
+# 委派、用户请求与工作回放
+
+适用范围是单用户、回环地址、本机 Codex。启动和费用说明见 [Server README](../server/README.md)。以下接口与[原型演示](../prototype/README.md#在入口对话处理-worker-请求)分别验收，客户端可直接按这份契约联调。所有时间均按服务端 Unix 毫秒记录，原生额度窗口除外。
+
+## 沿原始委派关系处理请求
+
+用户委托 Alice，Alice 请 Bob 处理，Bob 再安排一个 Worker。用户只需在 Alice 的对话里看一次问题。Bob、Worker、收件箱和任务详情都能打开同一张卡。直接委托 Bob 时到 Bob 为止，手动管理且没有受管任务的 Worker 留在自己的会话。
+
+### 三层分别负责什么
+
+| 层次 | 已实现的职责 | 不能推断的内容 |
+|---|---|---|
+| 原生适配器 | [Requests](../server/src/codex/requests.ts) 按原线程、原轮次接收反向 RPC，保存调用句柄，校验问题和引擎实际给出的选项。每次申请分配独立的随机请求 ID | 原生句柄只在该进程内有效。进程退出后不能靠历史文本、相同的命令或父任务编号重新执行 |
+| 第一阶段的会话和持久化 | [Runtime](../server/src/runtime.ts) 统一收信，在执行者的串行队列复核目标。[请求记录](../server/src/work/requests.ts) 保存来源、版本、受理者、设备和时间线。[收件箱](../server/src/inbox.ts) 从事件重建提醒 | 回执只能证明对应阶段。选了批准、引擎读到答案、操作执行成功和负责人验收是不同事实 |
+| 项目协作 | [委派关系](../server/src/work/links.ts) 与[请求路由](../server/src/work/decisions.ts) 逐级检查委派者、访问授权和执行版本。入口提示直接来自 Server。模型无需复述审批内容 | 禁止根据项目协调者、头像继承、Worker 创建者、上次任务、前置依赖或最近打开的聊天猜测目标 |
+
+主参考 [OpenMausBot 的问题转达](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/server/host/question-routing.ts#L70-L133)。它有原任务定位、转达和回退路径，直接搬用会引入其 Chief 权限与宿主依赖。借鉴 [T3 Code 的父级待办汇总](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/packages/client-runtime/src/state/threadShell.ts#L216-L260)，按原始入口聚合并防环。保留 [Agentix 的直接介入](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/app/Swarm/ThreadsView.swift#L186-L220)，仅在直管场景由 Worker 自己承接待办。三者核对固定源码，未移植它们的存储、UI 或授权代码。
+
+### 读取、回复和同步
+
+1. 用 `GET /v1/requests?sessionId=...` 取入口待办。`scope=related` 取经手者和执行者的未结请求。`scope=history` 按最近一次变更序号增量取历史，支持 `after`。可按 `projectId`、`taskId`、`requestId` 过滤。通知跳转用 `sessionId`、`scope=history` 和 `requestId` 精确查当前状态。历史页过滤后即使为空，若 `more=true` 仍按返回的 `after` 继续。读取不唤醒模型。`path` 从执行会话到当前有权入口，`executorSession` 始终指向真实执行者。请求关联任务时还会给出 `taskId`、`taskVersion`、`run` 和范围。
+2. 用 `GET /v1/requests/counts` 取 `sessions`、`projects`、`total`。上述例子的两个 Worker 分别提问和审批，得到 Alice 2、项目 2、总计 2。缺项按 0 处理。无需自动展开 Worker。`GET /v1/inbox` 返回同一 `requestId`，`requestRevision` 用于答题，收件箱自己的 `revision` 只用于已读和通知回执。
+3. 入口卡片提交 `POST /v1/commands`。`sessionId` 填实际作答入口，服务端自行找到目标原生调用。`requestId`、`revision` 都从当前卡片取得。多题使用各自的题目 ID，只有 `allowOther` 为真才可提交选项之外的答案。批准、拒绝或取消必须显式选择本次申请支持的操作。
+4. 正常输入框处于“回复问题”状态时，使用 `POST /v1/messages` 和 `kind: "reply"`。只处理单题。省略请求 ID 时仅允许当前入口恰有一道可回答的问题，其他情况返回 `clarification_required`。离线草稿必须保留明确的请求 ID 和版本，重连时先核对。普通聊天不走答题接口。输入“好的”“批准”或转述某个决定都不会授权。
+5. 监听 `session.request`、`task.access` 及设备撤销事件。收到变更或重连时按事件游标补齐，并重查入口计数和卡片。权限变化时丢弃旧链接及缓存。审批原始 RPC、引擎原生线程编号和设备凭据都不交给客户端。所有配对端当前属于同一位用户，完整回放仅面向该用户。Bot 工具另按角色、委派和授权过滤。
+
+以下三种写法各自独立。示意值须替换成服务端返回的实际 ID、题目和版本。重试同一动作必须沿用同一命令 ID。
+
+```json
+{"kind":"answer","id":"choice1","sessionId":"entry","requestId":"question","revision":"current","answer":{"answers":{"answer":["排除并注明原因"]}}}
+```
+
+```json
+{"kind":"reply","id":"reply1","sessionId":"entry","requestId":"question","revision":"current","text":"排除并注明原因"}
+```
+
+```json
+{"kind":"answer","id":"decision1","sessionId":"entry","requestId":"approval","revision":"current","answer":{"decision":"cancel"}}
+```
+
+### 哪些请求可以自动处理
+
+Worker 先按已有指令和项目决定工作。仅 `botmeld_consult` 的单题常规偏好可沿本次委派，在相同范围内从近至远寻找已有决定。用户用 `POST /v1/work` 的 `preference` 保存准确题干和一个允许的选项，传 `answer: null` 删除。题干和选项都要匹配。没有合适依据、本人专属的 `botmeld_ask`、原生问题或任何审批均直接交给用户。规则由用户管理，模型无权创建审批豁免。
+
+原生阻塞调用随轮次失效。原生异步问题 `via=message` 可以在轮次结束后继续回答。回答绑定原任务和执行版本，只插入原轮次或单独排入后续轮次。回复处记录 `phase=reply` 或原异步输入及 `requestId`，其他 Bot 不复制无关私聊。已经提交给引擎的决定不能靠编辑气泡收回，需追加任务要求或重新申请。
+
+### 回执和失效条件
+
+| 状态 | 可确认的事实 |
+|---|---|
+| `open` | 出现真实请求。以 `available`、`paused` 和当前授权决定能否处理 |
+| `received` | Server 已持久化选项、来源和时间 |
+| `submitted` | 已向原调用提交，或异步回复已进入对应队列。不能据此显示执行成功 |
+| `observed` | 已有输入或对应步骤结束等证据，查看 `reason` 区分取消、失败和送达 |
+| `applied` | 已匹配本轮具体原生步骤的完成证据。提问工具完成仅说明回答交付，不保证建议已被采纳 |
+| `expired` | 原请求失效。重新申请会有新 ID |
+| `uncertain` | 发送或外部效果无法确认。保留核对，禁止自动重复 |
+
+- 服务启动入口默认给审批 24 小时有效期，原生轮次可更早结束。任务撤回、重新执行、改派、操作版本变更或绑定不一致时拒绝旧卡。授权撤销后入口退回仍有权限的委派者，重新授权也需取最新版本。直接进入 Worker 回答不会改变原委托。两台设备竞争时只有一次提交能送达调用。
+- 对未标明具体目标、要求追加权限或会扩大授权范围的申请，只保留引擎实际允许的拒绝或取消选择。命令、工作目录、已知文件操作及范围分字段展示。某些原生版本只提供取消，客户端不得补造拒绝或批准选项。
+- 追加指令以原生输入项出现为送达依据。新指令仍在路上时产生的旧审批不能套上新版本。同一个原生步骤可以有多次独立审批。父步骤结束无法证明某个子操作已执行。用户先前已读的问题，若提交后回执丢失，会保留同一请求并更新待核对通知。
+- 异步提问即使先收到轮次完成事件，仍要等插话回执。只有引擎明确拒收且原委派、权限和问题仍有效时，才把同一条回答延至下一轮投递一次。途中撤权后拒收的回答不会转交给新入口。新入口可处理原问题。超时或只有 RPC 受理而没有输入证据时，禁止自动重发。
+- 回执不明时，收件箱以原问题为准，合并同轮次的会话核对和任务异常提醒。人类核实后向 `executorSession` 发送带 `reviewId` 的 `confirm`。`reviewedAt` 表示已人工核对，提醒关闭，原记录仍为 `uncertain`。任务的恢复或改派另行决定。
+- 直接在 Worker 处答复后，相关委派人可在任务详情的 `outcomes` 按需查询最近处理状态、时间和审批选择。摘要不转发自由文本和设备信息。完整请求和个人回复由本人在有权入口按请求编号查看。
+- 作用范围和处理身份以当前单用户模型为限。后续扩展多用户权限、真实跨引擎改派、主动征求多个 Bot 的建议、原端专属处理和系统推送。切换引擎时旧进程的反向调用不能迁移。必须先处理或作废旧请求，再由新执行重新申请。
+
+## 工作与干预
+
+[工作服务](../server/src/work/service.ts)把每个成员的身份、原生会话和宿主进程分开。普通私聊自动注册全局 Bot，也可先创建成员再交谈。查看待办、派工回执和工作面板无需拉起对应原生进程。
+
+- `POST /v1/work` 接收 `id`、`sessionId` 和 `kind`。`project` 建项目并返回新协调者的 `memberId` 和 `sessionId`。`bot`、`worker` 和 `profile` 管理成员、形象与置顶。清除独立形象后恢复引用创建者。未置顶的 Worker 在工作结束且会话空闲后归档，接续任务时唤醒。折叠、查看和归档不决定权限。
+- `access` 管理全局助手的项目授权。`view` 可查看，`delegate` 可请项目协调者接手，`join` 建立独立项目身份，`none` 撤销跨域访问。每次读取、投递、处理请求都重新检查权限。撤销访问不会取消项目自身的工作，也不能抹掉模型之前已经读到的内容。
+- `delegate` 接受目标、说明、来源和可选负责人。`ownerId` 指向协作 Bot，`projectId` 按授权选择项目负责人，二者互斥。负责人用 `assign` 为原任务选执行者。直接交给自己的 Worker 时可一步完成。`mode=continue` 接续已验收任务，`mode=independent` 用新会话独立复核。这两种模式都带 `previousTaskId`。`parentTaskId` 单独表示上级任务，`needs` 只表示先决条件。历史、组织与依赖关系都不能改写请求路径。
+- `control` 带 `taskId`、`version`、`from`、`action`。同一目标可从 Bot、面板或执行会话暂停、补充、恢复或取消。`reassign` 先检查旧执行已停且没有未决请求，再变更执行者。历史报告、任务身份和原委托保留。人工操作用当前版本，过期或目标不明确时重新读取并澄清。
+- `GET /v1/work?botId=...` 取当前工作、历史、可用成员和待办数量。`/v1/work/task` 按 `botId`、`taskId` 取详情和活动，`/v1/work/report` 再加 `version` 取报告。`/v1/work/changes` 使用 `botId` 和 `after`。权限变化后应重新读取清单。界面中的短编号可以在不同范围重复，提交时始终使用稳定 ID。
+
+以下为两个独立的命令示例。第二条返回后可以立即开始普通聊天。
+
+```jsonl
+{"kind":"bot","id":"createAlice","sessionId":"alice","name":"Alice"}
+{"kind":"delegate","id":"reviewA","sessionId":"alice","title":"核对摘要","brief":"检查样本比例。48 条中缺失 3 条，写出计算和局限。","maxReports":3}
+```
+
+[模型工具](../server/src/work/tools.ts)按实际身份和已投递的输入绑定调用，模型可查工作再决定直接回答、找同伴、复用或新建 Worker。进度只更新面板。Worker 提交 Markdown 后，Server 在受管目录的 `bots/<id>/workspace/reports` 或 `projects/<id>/workspace/reports` 中写入不可覆盖的版本文件，读取时校验摘要。负责人用 `accept` 验收或 `rework` 返工。默认最多提交 3 版，允许用户选择 1–20 版。连续两版正文相同也会停止自动返工。用户可明确追加一轮。声明相同 `resourceId` 的任务在同一范围内互斥，停止结果不明时保留占用直到核对。
+
+[原生子代理](../server/src/codex/native.ts)由引擎调度、回收和停止。Server 将可见活动归入上级执行。父轮次中断后如果仍缺少子线程结束的证据，只读查询引擎状态，无法核实则标记相应执行待核对。没有独立 BotMeld 会话、审批路径或伪造的子代理控制。需要直接接管、独立归档和长期跟进的工作用受管 Worker。
+
+主参考 [Agentix 的短委派](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/plugin/skills/orchestrate/SKILL.md#L24-L49)。它适合快速交接，提示词本身无法保证权限与重试。借鉴 [OpenMausBot 的子代理回报](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/server/host/subagent-messages.ts#L44-L85)和 [T3 Code 的工具契约](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/packages/contracts/src/orchestratorMcp.ts#L234-L265)。BotMeld 自行保存委派和任务版本，复用现有 SQLite 与原生适配器。
+
+## 共享板与唤醒
+
+[共享板](../server/src/work/board.ts)以项目为范围，正文只放摘要，报告使用任务 ID 和版本引用。`POST /v1/board` 接收 `post`、`edit`、`withdraw`、`decision`、`subscribe`、`ack`。`GET /v1/board` 使用 `memberId` 和 `projectId`，`GET /v1/board/inbox` 使用 `memberId`。两者可用 `after` 补齐。消息的发送、送达、阅读与采纳分别记录。
+
+- 订阅可按作者、类别和有效期筛选，一次、持续或关闭。有人工配置时模型不能改写。点名、订阅和结果回报只触发必要的投递。同项目同一发送者对同一接收者的自动唤醒在 5 分钟内最多 8 次。人工消息不受该自动限额影响。
+- 私聊来源、共享板引用和任务依赖均带稳定标识。修改或撤回影响已声明的来源及下游工作，等待中的旧内容不得继续投递，已执行的效果需要核对。先决任务全部验收后，才自动启动依赖工作。人工暂停优先。系统无法从自由对话还原未声明的隐性依赖。
+- `remind` 和 `cancelReminder` 管理一次性提醒。`mode=alert` 到时仅进入收件箱，`followup` 到时调用 Bot 处理。后台常规检查可用 `work_silent` 明确静默。不会按正文里碰巧出现的 `NO_REPLY` 删除消息。审批、额度不足和异常独立提醒。
+- 采用 [Agentix 的订阅和自动唤醒限制](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/swarmd/src/board.ts#L54-L56)，参考 [OpenMausBot 的目标停止条件](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/server/group-goal-run.ts#L321-L373)与 [T3 Code 的工作流持久化](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/server/src/workflows/WorkflowStore.ts#L1114-L1136)。本机使用一套有序事件和版本检查，未引入另外的任务运行时或系统定时器服务。
+
+## 设备接续与恢复
+
+[配对接口](../server/src/devices.ts)服务于同一用户的多个设备。独立凭据用于识别设备、撤销连接和限制管理操作。单用户完整事件流仍含私人对话，仅供本人信任的设备使用。部署目标与本机实现差异见[连接设计](connection.md)。
+
+1. `GET /v1/identity` 识别实例与协议。管理端在 `POST /v1/devices` 提交 `invite`，邀请仅一次有效，3 分钟到期，最多尝试 5 次。新设备用 `POST /v1/pair` 交换独立凭据，客户端应存入系统凭据库。`revoke` 立即断开该设备并阻止重连，保留其他设备和任务。
+2. 新连接从本地已持久化的事件序号开始补齐。`POST /v1/devices` 的 `ack` 确认已保存的游标。[离线驱动](../server/scripts/offline.ts)用 SQLite 演示实例核对、编辑草稿、重发和处理失效卡片。普通草稿和定向回复分别存储。排队重发保留原命令，授权不走离线聊天队列。
+3. `GET /v1/inbox?after=...` 读取待办变化，包括关闭的条目。`POST /v1/inbox` 的 `ack` 只确认当前设备通知，`read` 同步已读。两者都带 `itemId` 和 `revision`，都不能批准或完成任务。
+4. 重启时，只自动投递确定还没有交给引擎的受管工作。已发送但中间失联的调用保留待核对。已消失的阻塞请求不能恢复。独立异步问题可在绑定仍有效时接续。见[故障恢复测试](../server/test/recovery.test.ts)和[设备与离线测试](../server/test/devices.test.ts)。
+
+## 设备操作模拟
+
+`GET /v1/device-actions` 提供操作同步和可选 `capability` 查询。`POST /v1/device-actions` 接收下表各类动作。协议仅供联调，当前没有安装原生执行器，也没有向模型开放通用设备控制。
+
+| 动作 | 约束 |
+|---|---|
+| `register` | 配对端注册 `alarm.create`、`notification.show` 的版本、前台要求、确认要求和系统权限。60 秒未刷新视作离线，服务重启后重新注册 |
+| `prefer`、`grant` | 管理端配置按能力和来源设备的偏好、按成员和目标的权限。默认优先发出要求的设备，其次是备用目标或唯一候选。多个候选无默认时让用户选择。可选固定设备或每次询问 |
+| `request`、`select`、`authorize` | 服务端从配对身份或原始委派判定来源。单次改选不改偏好。目标选择与授权分开，Worker 与负责人权限都必须满足 |
+| `claim`、`result`、`cancel` | 只有目标端可凭操作编号和版本领取。只有首次成功领取返回执行参数。已调起系统应用、执行后丢失回执或无法确认取消均不能当作已完成。收到迟到结果按原编号核对，不创建第二个操作 |
+
+[平台差异及三份参考源码的比较](device-actions.md)与[四端模拟](../server/test/device-actions.test.ts)分别记录。真机权限弹窗、系统通知、闹钟和 Windows 文件交付仍需原生客户端验证。
+
+## 联调记录
+
+以下为 2026-12-17 本机 Codex CLI 0.177.3 实测。使用合成材料和隔离目录，计时来自服务端。模型生成存在波动，数据不代表延迟承诺。所有命令均在 `server/` 下执行。
+
+| 命令 | 判据与本次结果 |
+|---|---|
+| `npm run smoke:work` | 真实 Alice 委派两项工作并在 10.515 秒时结束派工轮次。暂停一项，向另一项追加要求。在 Worker 仍等待样本时，Alice 在连发后 3.011 秒内答对三题。恢复、断开客户端、释放 Alice，两个结果各唤醒一次，读回 Markdown 中的随机码和 6.25%，验收并归档 |
+| `npm run smoke:requests` | Bob 进程释放后，Worker 的 `botmeld_ask` 仍在 Alice 入口等待。Alice 用 3.542 秒答对临时随机题，原请求不变。相同回复重发只投递一次。原生工具完成，Worker 把结果写入报告，Alice 读回独立的样本码，Bob 无需重新启动 |
+| `npm run smoke:requests -- --native` | Worker 使用计划模式，两次都收到 Codex 异步提问。Bob 已释放，Alice 在等待期间答对无关问题，分别用时 2.760 秒和 3.650 秒。选择原生选项后，Server 观测到引擎收到答案，Alice 从报告中核对选择。单独运行 `npm run smoke:controls -- question` 也通过了阻塞式原生提问 |
+| `npm run smoke:requests -- --decline` | 真实 Worker 申请运行 `node --version`。从 Alice 显式选择该次原生请求允许的 `cancel`，重复提交只受理一次。未批准命令，没有成功执行事件 |
+
+常规 `npm run verify` 使用本地模拟引擎。见[多级请求与改派](../server/test/requests.test.ts)、[工作与干预](../server/test/work.test.ts)、[共享板与订阅](../server/test/board.test.ts)。真实脚本使用测试信号控制材料何时可读，因此能排除 Worker 已经结束后 Alice 才回答的情况。原生子代理状态、跨引擎切换和四设备操作分别按模拟范围验收。

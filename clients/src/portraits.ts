@@ -1,0 +1,256 @@
+// BotMeld V2/V4 companion artwork from prototype/BotMeld.html, rendered as
+// isolated SVG images. Only allow preset artwork, known states and a CSS hex color.
+import motion from './pet-motion.css?inline';
+import type { Prop, Member } from './api.ts';
+const feelings = { idle: '休息', working: '工作', asking: '待回复', paused: '暂停', done: '完成' };
+export const pets = [
+  { name: '琥珀', kind: 'cat', color: '#EF915E', item: 'leaf' },
+  { name: '小波', kind: 'pup', color: '#729DF1', item: 'band' },
+  { name: '桃酥', kind: 'bunny', color: '#EB95AB', item: 'bloom' },
+  { name: '松果', kind: 'bear', color: '#82B89D', item: 'specs' },
+  { name: '阿栗', kind: 'fox', color: '#DE7751', item: 'star' },
+  { name: '米粒', kind: 'bot', color: '#A496E6', item: 'band' },
+] as const;
+// Shape comes from the creator. Changing a task only changes the prop and expression.
+export const workerTools = {
+  auto: '按分工',
+  lens: '放大镜',
+  wrench: '扳手',
+  brush: '画笔',
+  pencil: '铅笔',
+  graph: '图表',
+  book: '书本',
+  none: '空手',
+};
+
+type Pet = Omit<(typeof pets)[number], 'color'> & { color: string };
+type Tool = Exclude<Prop, 'auto'>;
+export type Mood = keyof typeof feelings;
+export function imageFor(pet: Member['pet'], size: number, mood: Mood, prop?: Prop) {
+  const preset = pets.find((p) => p.kind === pet.kind) ?? pets[0];
+  const color = /^#[0-9a-f]{6}$/i.test(pet.color) ? pet.color : preset.color;
+  const tool = prop && (Object.hasOwn(workerTools, prop) && prop !== 'auto' ? prop : 'none');
+  const svg = portrait({ ...preset, color }, size, mood, tool)
+    .replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ')
+    .replace('<defs>', '<style>' + motion + '</style><defs>');
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string) {
+  const tilt = tool === 'lens',
+    small = sz < 28,
+    ink = '#221d38',
+    hue = p.color;
+  const gid = 'orb';
+  const orbDefs = `<defs>
+          <radialGradient id="${gid}g" cx=".34" cy=".24" r=".78">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity=".56"/>
+            <stop offset="46%" stop-color="${hue}" stop-opacity=".08"/>
+            <stop offset="86%" stop-color="#191330" stop-opacity=".18"/>
+            <stop offset="100%" stop-color="#191330" stop-opacity=".30"/>
+          </radialGradient>
+          <linearGradient id="${gid}r" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity=".52"/>
+            <stop offset="42%" stop-color="#ffffff" stop-opacity="0"/>
+            <stop offset="100%" stop-color="#ffffff" stop-opacity=".16"/>
+          </linearGradient>
+        </defs>`;
+  const mirror = (part: string) => part + '<g transform="translate(100,0) scale(-1,1)">' + part + '</g>';
+  const earStroke = `stroke="${ink}" stroke-opacity="${small ? '.16' : '.11'}" stroke-width="${small ? '2.2' : '1.6'}"`;
+  const parts = {
+    bunny: `<rect x="22" y="1" width="18" height="39" rx="9" transform="rotate(-14 31 35)" ${earStroke}/><path d="M26 10 30 24" stroke="#ffd4db" stroke-width="6.5" stroke-linecap="round"/>`,
+    bear: `<circle cx="19" cy="28" r="13.2" ${earStroke}/><circle cx="19" cy="28" r="7.4" fill="#fff5e0" opacity=".82"/>`,
+    fox: `<path d="M13 47Q1 4 13 7Q31 12 43 30Z" ${earStroke}/><path d="M18 31 14 14 31 25Z" fill="#fff4e2" opacity=".9"/>`,
+    cat: `<path d="M12 45Q7 8 17 11Q31 15 40 31Z" ${earStroke}/><path d="M18 33 16 18 31 28Z" fill="#ffd8bd" opacity=".9"/>`,
+    pup: `<path d="M24 27Q6 22 4 56Q4 74 22 54Z" fill="${hue}" ${earStroke}/><path d="M22 30Q10 27 8 52Q9 65 20 51Z" fill="#2c3e73" opacity=".26"/>`,
+    bot: `<rect x="3" y="40" rx="6" width="13" height="24" fill="${hue}" ${earStroke}/><rect x="5" y="43" rx="4" width="9" height="18" fill="#2b2654" opacity=".28"/>`,
+  };
+  const ear = mirror(parts[p.kind] || parts.cat);
+  // Plump, bouncy World-of-Goo style living sphere (slightly squashed base, generous dome, no body)
+  const body = 'M9 57C8 33 25 18 50 18C75 18 92 33 91 57C90 82 72 91 50 91C28 91 10 82 9 57Z';
+  const ornament =
+    p.kind === 'cat'
+      ? '<path d="M49 22Q47 6 69 6Q66 21 49 22Q32 21 34 11Q45 10 49 22" fill="#6ab062" stroke="#355e34" stroke-opacity=".24" stroke-width="1.4"/>'
+      : p.kind === 'bot'
+        ? '<path d="M50 19 55 7" stroke="#5f5588" stroke-width="3.6" stroke-linecap="round"/><circle cx="56" cy="6.5" r="5.2" fill="#8b7ef0" stroke="#ffffff" stroke-opacity=".65" stroke-width="1.3"/>'
+        : p.kind === 'pup'
+          ? '<path d="M14 42Q19 15 50 15Q81 15 86 42" stroke="#3e4b7a" stroke-opacity=".7" fill="none" stroke-width="4.2" stroke-linecap="round"/>'
+          : '';
+  // Lively eye gaze offsets per pose & species
+  const xo =
+    pose === 'working'
+      ? 4.2
+      : pose === 'asking'
+        ? -1.5
+        : tilt
+          ? -3.2
+          : p.kind === 'fox'
+            ? 3
+            : p.kind === 'bunny'
+              ? -3
+              : p.kind === 'pup'
+                ? -2
+                : p.kind === 'bot'
+                  ? 2.5
+                  : 1.5;
+  const yo = pose === 'working' ? 3.2 : pose === 'asking' ? -4.5 : tilt ? -1.5 : -1.2;
+  const eye = (x: number, y: number, r: number, sgn: number) => {
+    if (pose === 'paused')
+      return `<path d="M${x - 8.5} ${y + 1} q8.5 8 17 0" stroke="${ink}" stroke-width="4.4" stroke-linecap="round" fill="none"/>`;
+    if (pose === 'done')
+      return `<path d="M${x - 8.5} ${y + 2} q8.5 -11.5 17 0" stroke="${ink}" stroke-width="4.4" stroke-linecap="round" fill="none"/>`;
+    const pr = small ? 8.8 : 8.1;
+    const px = x + xo + sgn,
+      py = y + yo;
+    const brow =
+      pose === 'asking'
+        ? `<path d="M${x - 7} ${y - r - 2} q7 -4 14 -1" stroke="${ink}" stroke-opacity=".45" stroke-width="2.6" stroke-linecap="round" fill="none"/>`
+        : '';
+    const subGlint = small
+      ? ''
+      : `<circle cx="${px + 2.8}" cy="${py + 2.6}" r="1.35" fill="#ffffff" opacity=".72"/>`;
+    return `${brow}<circle cx="${x}" cy="${y + 1.8}" r="${r + 0.6}" fill="#1f1530" opacity=".14"/>
+            <circle cx="${x}" cy="${y}" r="${r}" fill="#fffefb"/>
+            <g class="orb-pupils">
+              <circle cx="${px}" cy="${py}" r="${pr}" fill="${ink}"/>
+              <circle cx="${px - 2.6}" cy="${py - 2.8}" r="${small ? 3.0 : 2.8}" fill="#ffffff"/>
+              ${subGlint}
+            </g>`;
+  };
+  // Asymmetric big goo-ball eyes placed slightly higher so lower-right tools never cover them
+  const look = tilt
+    ? eye(34, 47, 15.8, 1) + eye(66, 48, 17.4, -1)
+    : eye(33, 49, 17.4, 1) + eye(66, 47, 15.6, -1);
+  const halo =
+    'paint-order="stroke" stroke="#ffffff" stroke-opacity=".92" stroke-linejoin="round" stroke-linecap="round"';
+  const props = {
+    lens: `<g ${halo} stroke-width="${small ? 6.5 : 4.5}"><path d="M77 77 95 95" stroke="#47415d" stroke-width="9.5" stroke-linecap="round"/><path d="M81 81 94 94" stroke="#e89f44" stroke-width="5.6" stroke-linecap="round"/><circle cx="71" cy="70" r="13" fill="#cbf0ff" fill-opacity=".94" stroke="#2d4f7c" stroke-width="5"/></g><path d="M64 68Q65 62 71 62" fill="none" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round"/>`,
+    wrench: `<g ${halo} stroke-width="${small ? 5.5 : 3.8}"><path d="M64 88 77 73Q73 60 88 57L85 67 91 71 99 63Q102 78 86 81L74 95Q64 100 64 88Z" fill="#9fb2cf" stroke="#314568" stroke-width="3.6" stroke-linejoin="round"/></g><path d="M70 88 81 76" stroke="#eef6ff" stroke-width="3" stroke-linecap="round"/>`,
+    brush: `<g ${halo} stroke-width="${small ? 5 : 3.6}"><path d="M76 77Q99 48 101 55Q102 59 83 82Z" fill="#b96d3b" stroke="#6f3b1e" stroke-width="2.6"/><path d="M74 77Q82 78 83 83Q82 95 61 93Q67 89 68 83Q69 79 74 77" fill="#7c56c8" stroke="#4c3185" stroke-width="2.6"/></g><path d="M77 74 85 80" stroke="#e2e6f5" stroke-width="5" stroke-linecap="round"/><path d="M62 93Q74 94 78 89L72 87Z" fill="#f08ec7"/>`,
+    pencil: `<g transform="rotate(38 82 78)" ${halo} stroke-width="${small ? 5 : 3.6}"><rect x="76" y="54" width="12" height="36" rx="2.5" fill="#ffd154" stroke="#8a4e26" stroke-width="2.6"/><rect x="76" y="54" width="12" height="8.5" rx="2.2" fill="#f0757e"/><rect x="75.5" y="61.5" width="13" height="4.2" fill="#f0f2fa"/><path d="M76 90 82 101 88 90Z" fill="#ffe0b5" stroke="#8a4e26" stroke-width="2.2"/><path d="M78.5 96 82 102 85.5 96Z" fill="#2c2b42"/></g>`,
+    graph: `<g transform="rotate(-7 80 79)" ${halo} stroke-width="${small ? 5 : 3.5}"><rect x="63" y="63" width="35" height="30" rx="6.5" fill="#ffffff" stroke="#355e8a" stroke-width="3.2"/></g><g transform="rotate(-7 80 79)"><rect x="68" y="77" width="5.8" height="11" rx="1.6" fill="#eb8f54"/><rect x="77.5" y="72.5" width="5.8" height="15.5" rx="1.6" fill="#52aa82"/><rect x="87" y="68" width="5.8" height="20" rx="1.6" fill="#538cf0"/></g>`,
+    book: `<g transform="rotate(7 80 78)" ${halo} stroke-width="${small ? 5 : 3.6}"><path d="M80 68Q70 62 60 65V90Q70 87 80 94Q90 87 100 90V65Q90 62 80 68Z" fill="#fffaf0" stroke="#7d4c31" stroke-width="3.4" stroke-linejoin="round"/></g><g transform="rotate(7 80 78)"><path d="M80 68V93" stroke="#b58d67" stroke-width="2.4"/><path d="M85 66v10l3-2.4 3 2.4V65" fill="#e6735c"/>${small ? '' : '<path d="M65 73 74 75M65 79 74 81M86 79 95 77" stroke="#b58d67" stroke-width="1.9" stroke-linecap="round"/>'}</g>`,
+  };
+  const toolPos =
+    tool === 'lens'
+      ? pose === 'working'
+        ? 'translate(2 -4) scale(.98)'
+        : pose === 'done'
+          ? 'translate(8 7) scale(.88)'
+          : 'translate(6 6) scale(.90)'
+      : small
+        ? 'translate(-4 -4) scale(1.04)'
+        : 'translate(0 0) scale(.96)';
+  const toolArt = tool !== 'none' ? `<g transform="${toolPos}">${props[tool]}</g>` : '';
+  const orient =
+    pose === 'asking'
+      ? 'rotate(-8 50 53)'
+      : tilt && pose === 'working'
+        ? 'rotate(5 50 53)'
+        : pose === 'working'
+          ? 'rotate(4 50 53)'
+          : '';
+  const cheeks = small
+    ? ''
+    : mirror('<ellipse cx="22" cy="66" rx="6.2" ry="3.0" fill="#ff9f92" opacity=".78"/>');
+  const extraMood =
+    pose === 'done' && !small
+      ? '<path d="M86 24l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#fbbf24" opacity=".9"/>'
+      : pose === 'paused' && !small
+        ? '<text x="79" y="29" fill="#64748b" font-size="13" font-weight="700" font-family="system-ui" opacity=".72">z</text>'
+        : '';
+  return `<svg class="companion worker-orb pet-${pose}" data-tool="${tool}" style="--pet-delay:${petDelay};--pet-hue:${hue}"
+          role="img" aria-label="Worker · ${workerTools[tool]} · ${feelings[pose]}" width="${sz}" height="${sz}"
+          viewBox="${small ? '0 0 100 100' : '-4 -4 108 108'}">
+          ${orbDefs}<ellipse cx="50" cy="94" rx="31" ry="4" fill="#232c48" opacity=".13"/>
+          <g class="pet-body" fill="${hue}"><g transform="${orient}">
+            ${ear}<path d="${body}"/><path d="${body}" fill="url(#${gid}g)" stroke="${ink}" stroke-opacity="${small ? '.16' : '.10'}" stroke-width="${small ? '2.2' : '1.6'}"/>
+            <path d="${body}" fill="url(#${gid}r)" opacity=".62"/>
+            <ellipse cx="36" cy="26" rx="11" ry="3.4" transform="rotate(-17 36 26)" fill="#ffffff" fill-opacity=".50"/>
+            ${ornament}${cheeks}<g class="pet-eyes">${look}</g></g>
+            ${extraMood}
+            <g class="orb-tool">${toolArt}</g>
+          </g></svg>`;
+}
+function portrait(p: Pet, size: number, mood: Mood, worker?: Tool) {
+  const ink = '#23203d',
+    light = '#fff9ef',
+    id = 'pet',
+    rimId = 'rim',
+    hue = p.color;
+  const tiny = size < 30,
+    showChevrons = mood === 'asking' && size >= 72,
+    rest = mood === 'paused',
+    happy = mood === 'done',
+    ask = mood === 'asking',
+    work = mood === 'working';
+  const hash = [...(p.name + hue)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 997, 7);
+  const petDelay = ((hash % 24) * -0.18).toFixed(2) + 's';
+  const defs = `<defs><radialGradient id="${id}" cx=".34" cy=".2" r=".86"><stop stop-color="white" stop-opacity=".58"/><stop offset=".52" stop-color="${hue}"/><stop offset="1" stop-color="#22112c" stop-opacity=".3"/></radialGradient><linearGradient id="${rimId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="white" stop-opacity=".48"/><stop offset="45%" stop-color="white" stop-opacity="0"/><stop offset="100%" stop-color="#1e1b4b" stop-opacity=".14"/></linearGradient></defs>`;
+  if (worker) return workerArt(p, size, mood, worker, petDelay);
+  const ears = {
+    cat: 'M18 49 Q12 7 21 12 Q34 15 45 31Z',
+    bunny: 'M29 50 C-1 59 11 0 22 3 Q36 4 38 36Z',
+    bear: 'M17 45 A15 15 0 1 1 39 30Z',
+    fox: 'M19 54 Q2 4 14 8 Q39 14 44 34Z',
+    pup: 'M27 26 C9 16 0 57 7 68 Q16 78 29 48 Z',
+    bot: 'M20 41 Q5 38 5 53 L5 64 Q6 74 20 71Z',
+  };
+  const mirror = (part: string) => part + '<g transform="translate(100 0) scale(-1 1)">' + part + '</g>';
+  const ear =
+    `<path d="${ears[p.kind]}" fill="url(#${id})" stroke="${ink}" stroke-opacity=".14" stroke-width="1.3"/>` +
+    (p.kind === 'pup' || p.kind === 'bot'
+      ? ''
+      : `<path transform="translate(11 11) scale(.58)" d="${ears[p.kind]}" fill="#ffcdc1"/>`);
+  const accessory = {
+    none: '',
+    specs: mirror(
+      `<circle cx="35" cy="55" r="12.8" fill="white" fill-opacity=".16" stroke="${ink}" stroke-width="2.5"/><path d="M47 55H51" stroke="${ink}" stroke-width="2.5"/>`,
+    ),
+    leaf: '<path d="M50 26Q46 5 67 5Q70 20 50 23Q30 20 33 10Q49 9 50 26" fill="#5CA45E"/><path d="M52 19L63 10" stroke="#c3ee93" stroke-width="2"/>',
+    bloom:
+      '<g transform="translate(75 29)">' +
+      Array.from(
+        { length: 5 },
+        (_, i) => `<ellipse transform="rotate(${i * 72})" cy="-6" rx="4.5" ry="6" fill="#fff9ee"/>`,
+      ).join('') +
+      '<circle r="5" fill="#faba4c"/></g>',
+    band: mirror(
+      `<path d="M12 58Q7 16 50 16" fill="none" stroke="#35355a" stroke-width="5"/><rect x="5" y="42" width="14" height="27" rx="7" fill="#36395d"/><rect x="6" y="46" width="7" height="17" rx="3" fill="#747ca1"/>`,
+    ),
+    star: '<path d="M75 12L79 22L90 23L82 31L84 42L75 36L65 42L68 31L60 23L71 22Z" fill="#ffdf77" stroke="#fff8dd" stroke-width="2"/>',
+  };
+  const eyes = rest ? 'M28 55 Q35 61 42 55' : happy ? 'M28 56 Q35 46 42 56' : '';
+  const eye = eyes
+    ? `<path d="${eyes}" stroke="${ink}" stroke-width="4" fill="none" stroke-linecap="round"/>`
+    : `<ellipse cx="35" cy="54" rx="${tiny ? 6 : 4.8}" ry="${ask ? 7.8 : 6.5}" fill="${ink}"/><circle cx="36.6" cy="51.4" r="1.7" fill="white"/>`;
+  const prop = work
+    ? '<path d="M25 75H75L70 94H30Z" fill="#2e3a59"/><path d="M23 94H77" stroke="#7d90b0" stroke-width="4" stroke-linecap="round"/><circle class="pet-work-dot" cx="50" cy="84.5" r="3.2" fill="#93c5fd"/>'
+    : ask
+      ? showChevrons
+        ? `<g class="pet-crown-fan" style="--fan-delay:${petDelay}" transform="translate(50 6)">${crownFanPaths('#fff7ed', 1.2)}</g>`
+        : ''
+      : rest
+        ? '<g class="pet-zzz"><path d="M80 11h11l-11 11h11M68 1h7l-7 7h7" stroke="#7c91ba" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>'
+        : happy
+          ? '<g class="pet-sparkle"><path fill="#efa829" d="M85 0L88 10L98 13L88 16L85 26L82 16L72 13L82 10ZM12 1L14 7L20 9L14 11L12 17L10 11L4 9L10 7Z"/></g>'
+          : '';
+  return `<svg class="companion pet-${mood}" style="--pet-delay:${petDelay};--pet-hue:${hue}" aria-label="${p.name} · ${feelings[mood]}" role="img" width="${size}" height="${size}" viewBox="${tiny ? '3 6 94 92' : showChevrons ? '-4 -24 108 126' : '-2 -2 104 104'}">
+        ${defs}
+        <ellipse cx="50" cy="94" rx="33" ry="4" fill="#273455" opacity=".14"/>
+        <g class="pet-body" fill="${hue}">${mirror(`<path d="${ears[p.kind]}"/>` + ear)}
+        <rect x="12" y="21" width="76" height="69" rx="${p.kind === 'bot' ? 22 : 33}"/><rect x="12" y="21" width="76" height="69" rx="${p.kind === 'bot' ? 22 : 33}" fill="url(#${id})"/><rect x="13" y="22" width="74" height="67" rx="${p.kind === 'bot' ? 21 : 32}" fill="none" stroke="url(#${rimId})" stroke-width="2"/>
+        <path d="M20 57 C20 36 40 34 50 42 C60 34 80 36 80 57 Q80 77 50 77 Q20 77 20 57" fill="${light}"/>
+        ${mirror('<ellipse cx="26" cy="63" rx="5.5" ry="3.2" fill="#ffa79a" opacity=".74"/>')}
+        <g class="pet-eyes">${mirror(eye)}</g>
+        ${ask ? `<circle cx="50" cy="64" r="3.4" fill="${ink}"/>` : `<path d="M44 62Q47 67 50 62Q53 67 56 62" fill="none" stroke="${ink}" stroke-linecap="round" stroke-width="2.3"/>`}
+        ${p.kind === 'cat' || p.kind === 'fox' ? mirror('<path d="M21 60L10 58M21 64L11 67" stroke="#583f42" stroke-width="1.6" stroke-linecap="round"/>') : ''}
+        ${mirror('<ellipse cx="33" cy="85" rx="11" ry="8" stroke="#222139" stroke-opacity=".13"/><ellipse cx="33" cy="82" rx="6" ry="3" fill="white" opacity=".32"/>')}
+        ${accessory[p.item]}</g><g class="pet-prop">${prop}</g></svg>`;
+}
+function crownFanPaths(stroke = '#fff7ed', sw = 1.1) {
+  return (
+    `<g class="fan-w" style="--dx:-2px;--dy:-2.4px;--d:0.08s"><path d="M-11 -6 L-24 -21 Q-19 -25 -14 -22 L-8 -7 Z" fill="#f59e0b" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/></g>` +
+    `<g class="fan-w" style="--dx:0px;--dy:-3.4px;--d:0s"><path d="M-2.2 -8 L-6.2 -28 Q0 -30.5 6.2 -28 L2.2 -8 Z" fill="#ea580c" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/></g>` +
+    `<g class="fan-w" style="--dx:2px;--dy:-2.4px;--d:0.08s"><path d="M11 -6 L24 -21 Q19 -25 14 -22 L8 -7 Z" fill="#f59e0b" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/></g>`
+  );
+}

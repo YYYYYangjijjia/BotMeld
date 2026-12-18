@@ -1,0 +1,1299 @@
+import { randomBytes } from 'node:crypto';
+import { codeOf, digest, Fault, safeId, record } from './common.ts';
+import { parseCommand, type Command } from './commands.ts';
+import type { EngineEvent } from './codex/events.ts';
+import { messageAnswer } from './codex/requests.ts';
+import type { Launch } from './codex/host.ts';
+import {
+  CodexSession,
+  inspectCodex,
+  type SessionOptions,
+  type StopResult,
+  type TurnOptions,
+} from './codex/session.ts';
+import { Store, type State, type Receipt } from './store.ts';
+import { Independent, lookupRules, transferRules } from './independent.ts';
+import { Notes } from './notes.ts';
+import { QuickChats } from './quick.ts';
+import { Devices } from './devices.ts';
+import { DeviceActions } from './device-actions.ts';
+import { Inbox } from './inbox.ts';
+import { Uploads } from './uploads.ts';
+import { Messages, type Signal } from './messages.ts';
+import { WorkService } from './work/service.ts';
+import { Decisions } from './work/decisions.ts';
+import { localId, type Member } from './work/model.ts';
+import { workTools, botRules, workerRules } from './work/tools.ts';
+
+type Options = {
+  launch: Launch;
+  autoRegister?: boolean;
+  approvalTtlMs?: number;
+  session?: Pick<SessionOptions, 'instructions' | 'model' | 'approvalPolicy'>;
+  toolsFor?: (sessionId: string) => SessionOptions['tools'];
+  turn?: TurnOptions;
+  maxHosts?: number;
+  autoSteer?: boolean;
+  steerTimeoutMs?: number;
+  clock?: () => number;
+  pressure?: () => boolean;
+  idleMs?: Partial<{ watched: number; bot: number; worker: number }>;
+};
+type Waiting = 'capacity' | 'memory';
+const refused = (reason: string) =>
+  [
+    'stale_turn',
+    'unsupported_method',
+    'invalid_params',
+    'invalid_text',
+    'request_too_large',
+    'engine_overloaded',
+  ].includes(reason);
+type Slot = {
+  state: State;
+  host?: CodexSession;
+  opening: boolean;
+  generation: number;
+  turns: Map<string, string>;
+  quiet: Set<string>;
+  idleSince: number;
+  waiting?: Waiting;
+  noSteer?: boolean;
+  finalizing?: string;
+  jobs: number;
+  tail: Promise<void>;
+};
+
+export function workspaceKey(options: Options) {
+  const { cwd, bin, args, env } = options.launch;
+  return digest(['codex-stdio-1', cwd, bin, args, env?.CODEX_HOME ?? env?.HOME, options.session]);
+}
+
+export class Runtime {
+  readonly store: Store;
+  readonly messages: Messages;
+  readonly uploads: Uploads;
+  readonly work: WorkService;
+  readonly independent: Independent;
+  readonly notes: Notes;
+  readonly quick: QuickChats;
+  readonly devices: Devices;
+  readonly deviceActions: DeviceActions;
+  readonly decisions: Decisions;
+  readonly inbox: Inbox;
+  private readonly stopping = new Set<string>();
+  private readonly options: Options;
+  private readonly clock: () => number;
+  private readonly slots = new Map<string, Slot>();
+  private readonly views = new Map<string, number>();
+  private readonly pending = new Map<string, { hash: string; result: Promise<Receipt> }>();
+  private readonly capacity: number;
+  private readonly workerLimit: number;
+  private readonly idle: { watched: number; bot: number; worker: number };
+  private scheduled = false;
+  private closing = false;
+  private inspection?: ReturnType<typeof inspectCodex>;
+
+  constructor(store: Store, options: Options) {
+    this.store = store;
+    this.options = options;
+    this.clock = options.clock ?? Date.now;
+    this.uploads = new Uploads(
+      store,
+      options.launch.cwd,
+      this.clock,
+      (sid) => (this.work.ledger.actor(sid) ?? this.slots.get(sid)?.state)?.role === 'bot',
+      (sid) => {
+        const s = this.slots.get(sid)?.state;
+        if (s && (s.active || s.review || s.queue.length || s.followups?.length || s.background)) return true;
+        return !!store.db
+          .prepare(
+            `SELECT 1 FROM tasks WHERE open=1 AND
+          (json_extract(data,'$.origin.sessionId')=? OR json_extract(data,'$.reportTo.sessionId')=?) LIMIT 1`,
+          )
+          .get(sid, sid);
+      },
+    );
+    this.messages = new Messages(store, this.uploads);
+    this.devices = new Devices(store, this.clock);
+    this.work = new WorkService(
+      store,
+      this.messages,
+      options.launch.cwd,
+      (id) => this.slots.get(id)?.state,
+      () => this.schedule(),
+      this.clock,
+    );
+    this.decisions = this.work.decisions;
+    this.deviceActions = new DeviceActions(this.devices, this.work);
+    this.inbox = new Inbox(store, this.decisions);
+    this.notes = new Notes(this.work.ledger);
+    this.independent = new Independent(this, (member, id, text) => {
+      if (this.closing) throw new Fault('shutting_down', 503);
+      const { sessionId, role } = member;
+      let slot = this.slots.get(sessionId);
+      if (!slot) {
+        slot = this.add({ id: sessionId, role, paused: false, archived: false, queue: [] });
+        this.store.record(slot.state, { type: 'session.created', role });
+      }
+      if (slot.state.archived) throw new Fault('target_unavailable', 409);
+      this.messages.accept(slot.state, { kind: 'message', id, sessionId, text }, { id, sessionId });
+      this.schedule();
+    });
+    this.quick = new QuickChats(this.work.ledger, this.devices, {
+      busy: (sid) => {
+        const s = this.slots.get(sid);
+        return !!(s?.jobs || s?.opening || s?.host?.busy);
+      },
+      loaded: (sid) => !!this.slots.get(sid)?.host,
+      release: (sid) => {
+        const s = this.slots.get(sid)!;
+        return this.run(s, () => this.release(s, 'archive'));
+      },
+      forget: (sid) => {
+        this.slots.delete(sid);
+      },
+      closing: () => this.closing,
+    });
+    store.projectWork = (entry, state) => {
+      this.work.project(entry, state);
+      this.quick.project(entry);
+      this.independent.project(entry);
+    };
+    this.capacity = options.maxHosts ?? 4;
+    if (!Number.isSafeInteger(this.capacity) || this.capacity < 1) throw new Fault('invalid_host_limit', 400);
+    // Long-running Workers may all be waiting on the human at the same time.
+    // Keep one host available for conversation whenever concurrency permits.
+    this.workerLimit = Math.max(1, this.capacity - 1);
+    this.idle = { watched: 600_000, bot: 120_000, worker: 60_000, ...options.idleMs };
+    const interrupted = store.interruptedCommands();
+    for (const state of store.sessions()) {
+      const slot = this.add(state);
+      this.store.transaction(() => {
+        for (const q of [...(state.active?.questions ?? []), ...(state.followups ?? [])])
+          this.decisions.records.observe(state, q, this.clock());
+      });
+      if (state.active || state.background || interrupted.has(state.id)) {
+        this.store.transaction(() => this.review(slot, 'server_restarted'));
+      } else if (state.queue.some((q) => !q.managed) && !state.paused) {
+        // Never start ordinary interrupted user input on our own. Managed
+        // dispatches still in the queue have not crossed the engine boundary
+        // and are checked against current grants and versions before start.
+        state.paused = true;
+        store.record(state, { type: 'session.paused', reason: 'server_restarted' });
+      }
+    }
+    store.finishInterrupted();
+    this.schedule();
+  }
+
+  private add(state: State): Slot {
+    const slot: Slot = {
+      state,
+      jobs: 0,
+      tail: Promise.resolve(),
+      turns: new Map(),
+      quiet: new Set(),
+      opening: false,
+      generation: 0,
+      idleSince: this.clock(),
+    };
+    this.slots.set(state.id, slot);
+    return slot;
+  }
+
+  snapshot() {
+    const sessions = [...this.slots.values()].map((s) => {
+      const { state } = s;
+      const { id, role, active, review, paused, archived, queue, binding } = state;
+      return {
+        id,
+        role,
+        active,
+        review,
+        paused,
+        archived,
+        followups: state.followups ?? [],
+        queue: queue.map((entry) => entry.id),
+        loaded: !!s.host,
+        watchers: this.views.get(id) ?? 0,
+        waiting: s.waiting,
+        background: state.background,
+        model: binding?.model,
+        bound: !!binding,
+      };
+    });
+    return { cursor: this.store.latest(), sessions: structuredClone(sessions) };
+  }
+
+  // Only an explicit capability request launches the short-lived probe.
+  async inspect() {
+    if (this.closing) throw new Fault('shutting_down', 503);
+    if (this.inspection) return this.inspection;
+    const occupied = [...this.slots.values()].filter((s) => s.host || s.opening).length;
+    if (this.options.pressure?.() || occupied >= this.capacity) throw new Fault('server_busy', 503);
+    this.inspection = inspectCodex(this.options.launch)
+      .then((result) => {
+        this.work.models = result.models;
+        return result;
+      })
+      .finally(() => {
+        this.inspection = undefined;
+        this.schedule();
+      });
+    return this.inspection;
+  }
+
+  watch(id: string) {
+    this.views.set(id, (this.views.get(id) ?? 0) + 1);
+    let disposed = false;
+    return () => {
+      if (disposed) return;
+      disposed = true;
+      const left = this.views.get(id)! - 1;
+      if (left) this.views.set(id, left);
+      else this.views.delete(id);
+    };
+  }
+
+  // Serialize short control operations and host ownership changes. Model generation
+  // stays outside this lane, so an answer or interrupt can get through immediately.
+  private run<T>(slot: Slot, fn: () => Promise<T>): Promise<T> {
+    slot.jobs++;
+    const result = slot.tail.then(fn);
+    const done = () => {
+      slot.jobs--;
+      this.schedule();
+    };
+    slot.tail = result.then(done, done);
+    return result;
+  }
+
+  async command(input: unknown): Promise<Receipt> {
+    const c = parseCommand(record(input) && input.kind === 'reply' ? this.decisions.reply(input) : input);
+    if (/^(dispatch|tool|halt|retire|notice|rule)_/.test(c.id)) throw new Fault('reserved_command_id', 400);
+    const l = this.work.ledger;
+    const actor = l.actor(c.sessionId);
+    if (c.kind === 'message' && c.taskVersion !== undefined) {
+      if (!c.taskId || actor?.role !== 'worker' || c.references?.length)
+        throw new Fault('invalid_task_message', 400);
+      const result = this.work.command({
+        kind: 'control',
+        sessionId: c.sessionId,
+        id: c.id,
+        action: 'add',
+        from: 'worker',
+        taskId: c.taskId,
+        version: c.taskVersion,
+        text: c.text,
+      });
+      return { ...result, taskVersion: result.version, version: 1 };
+    }
+    if (
+      actor?.role === 'worker' &&
+      l.current(actor.id) &&
+      ['send', 'queue', 'steer', 'stop', 'pause', 'archive', 'cancel'].includes(c.kind)
+    )
+      throw new Fault('use_task_control', 409);
+    const task = 'taskId' in c && c.taskId ? l.findTask(c.taskId) : undefined;
+    if (task) {
+      if (!actor || !l.visible(actor, task)) throw new Fault('task_not_found', 404);
+      if (actor.role === 'worker') throw new Fault('use_task_control', 409);
+    }
+    return this.submit(c);
+  }
+
+  // Trusted in-process result input. HTTP callers cannot impersonate a Worker.
+  async report(signal: Signal) {
+    const { id, sessionId, taskId, text, references } = signal;
+    const sender = this.slots.get(safeId(signal.senderId));
+    if (
+      sender?.state.role !== 'worker' ||
+      this.slots.get(sessionId)?.state.role !== 'bot' ||
+      this.work.ledger.actor(sessionId)?.quick
+    )
+      throw new Fault('invalid_report_target', 409);
+    safeId(taskId);
+    return this.submit(parseCommand({ kind: 'message', id, sessionId, taskId, text, references }), signal);
+  }
+
+  private async submit(command: Command, signal?: Signal): Promise<Receipt> {
+    if (this.closing) throw new Fault('shutting_down', 503);
+    const { id, sessionId } = command;
+    const hash = digest(signal ? [command, signal.senderId] : command);
+    const pending = this.pending.get(id);
+    if (pending) {
+      if (pending.hash !== hash) throw new Fault('command_id_conflict', 409);
+      return pending.result;
+    }
+    if (this.pending.size >= 128) throw new Fault('server_busy', 503);
+    // Recovery belongs to the engine that was called. A pending Worker
+    // answer must not put the original Bot into review after a crash.
+    const target =
+      command.kind === 'answer' ? this.decisions.records.get(command.requestId)?.executorSession : undefined;
+    const saved = this.store.reserve(id, target ?? sessionId, hash);
+    if (saved) return saved;
+    const result = this.dispatch(command, signal)
+      .catch((e) => {
+        const failure = e instanceof Fault ? e : new Fault('internal_error', 500);
+        this.store.finish(id, { error: failure.code, status: failure.status });
+        throw failure;
+      })
+      .finally(() => this.pending.delete(id));
+    this.pending.set(id, { hash, result });
+    return result;
+  }
+
+  private async dispatch(c: Command, signal?: Signal) {
+    const destination = c.kind === 'answer' ? this.decisions.target(c).executorSession : c.sessionId;
+    let slot = this.slots.get(destination);
+    if (!slot) {
+      if (this.work.ledger.deleted(c.sessionId)) throw new Fault('quick_not_found', 404);
+      let member = this.work.ledger.actor(c.sessionId);
+      const unstartedArchive = c.kind === 'archive' && (member?.role === 'worker' || member?.quick);
+      if (!unstartedArchive && c.kind !== 'send' && c.kind !== 'queue' && c.kind !== 'message')
+        throw new Fault('session_not_found', 404);
+      if (c.kind === 'message' && c.references?.length) throw new Fault('stale_reference', 409);
+      if (!member && this.options.autoRegister && !('role' in c && c.role === 'worker'))
+        member = this.work.register(c.sessionId);
+      if (member && 'role' in c && c.role && c.role !== member.role) throw new Fault('different_role', 409);
+      slot = this.add({
+        id: c.sessionId,
+        role: member?.role ?? ('role' in c ? (c.role ?? 'bot') : 'bot'),
+        queue: [],
+        paused: false,
+        archived: member?.archived ?? false,
+      });
+      this.store.record(slot.state, { type: 'session.created', role: slot.state.role });
+    }
+    if (c.kind === 'message' || c.kind === 'edit' || c.kind === 'withdraw') {
+      if (slot.state.archived && (c.kind !== 'message' || !this.work.ledger.actor(c.sessionId)))
+        throw new Fault('archived', 409);
+      const receipt = this.store.transaction(() => {
+        const admitted = this.messages.accept(slot.state, c, { id: c.id, sessionId: c.sessionId }, signal);
+        this.wakeMember(slot);
+        return admitted;
+      });
+      if (!slot.state.queue.length) slot.waiting = undefined;
+      this.schedule();
+      return receipt;
+    }
+    return this.run(slot, async () => {
+      try {
+        return await this.execute(slot, c);
+      } catch (e) {
+        if (c.kind === 'answer') this.decisions.records.ambiguous(c.requestId, codeOf(e));
+        throw e;
+      }
+    });
+  }
+
+  private async execute(s: Slot, c: Command): Promise<Receipt> {
+    const device = this.store.sourceDevice(c.id);
+    if (device && !this.devices.active(device)) throw new Fault('device_revoked', 403);
+    const state = s.state;
+    const receipt: Receipt = { id: c.id, sessionId: state.id };
+    if (state.review && !['confirm', 'cancel', 'answer', 'stop', 'pause'].includes(c.kind))
+      throw new Fault('review_required', 409);
+    if (
+      state.archived &&
+      c.kind !== 'wake' &&
+      !((c.kind === 'send' || c.kind === 'queue') && this.work.ledger.actor(state.id)?.quick)
+    )
+      throw new Fault('archived', 409);
+    const target = (turnId: string) => {
+      if (!s.host?.activeTurn || state.active?.turnId !== turnId) throw new Fault('stale_turn', 409);
+      return { host: s.host, native: s.host.activeTurn };
+    };
+    const steer = async (turnId: string, text: string, reply?: { requestId: string; revision: string }) => {
+      if (state.active?.silent) throw new Fault('silent_turn', 409);
+      const { host, native } = target(turnId);
+      const requestId = reply?.requestId;
+      const work = this.messages.beginSteer(state, turnId, text, receipt, requestId);
+      try {
+        await host.steer(native, text, c.id, this.options.steerTimeoutMs);
+        if (requestId && state.active?.turnId !== turnId && !this.messages.delivered(state, work))
+          throw new Fault('delivery_uncertain', 409);
+        this.messages.transition(state, work, 'submitted');
+      } catch (e) {
+        if (this.messages.delivered(state, work)) return;
+        const reason = codeOf(e);
+        if (
+          reply &&
+          refused(reason) &&
+          (!device || this.devices.active(device)) &&
+          this.decisions.mayDefer(reply.requestId, reply.revision)
+        ) {
+          // Only message-style questions have a second delivery path. The
+          // receiver and original task are immutable across the fallback.
+          this.store.transaction(() => {
+            work.managed = this.work.bindAnswer(state.id, turnId, reply.requestId, work.id, text);
+            work.automatic = false;
+            state.queue.unshift(work);
+            this.messages.transition(state, work, 'received', undefined, undefined, reason);
+            receipt.turnId = work.id;
+          });
+          return;
+        }
+        if (requestId && refused(reason)) {
+          // Permissions or the assignment changed during the RPC. The
+          // original question can still be live on its new authorized path.
+          this.decisions.records.refused(requestId);
+        } else if (requestId) {
+          this.dropQuestion(state, requestId);
+          this.store.record(state, {
+            type: 'request.closed',
+            turnId,
+            requestId,
+            reason: 'cancelled',
+            taskId: work.taskId,
+          });
+        }
+        this.messages.transition(
+          state,
+          work,
+          refused(reason) ? 'refused' : 'uncertain',
+          turnId,
+          'steer',
+          reason,
+        );
+        if (requestId && !refused(reason)) await this.deliveryReview(s, turnId, work.id);
+        throw e;
+      }
+    };
+    switch (c.kind) {
+      case 'send':
+      case 'queue': {
+        if (c.role && c.role !== state.role) throw new Fault('different_role', 409);
+        if (c.kind === 'send') {
+          if (state.paused) throw new Fault('paused', 409);
+          if (state.active || state.queue.length) throw new Fault('turn_in_progress', 409);
+        }
+        return this.store.transaction(() => {
+          const admitted = this.messages.accept(state, c, receipt);
+          this.wakeMember(s);
+          return admitted;
+        });
+      }
+      case 'cancel': {
+        const index = state.queue.findIndex((q) => q.id === c.targetId);
+        if (index < 0) throw new Fault('not_queued', 409);
+        const [cancelled] = state.queue.splice(index, 1);
+        if (cancelled?.ref) this.messages.transition(state, cancelled, 'cancelled');
+        if (!state.queue.length) s.waiting = undefined;
+        this.store.record(state, { type: 'input.cancelled', turnId: c.targetId }, 'user', true, receipt);
+        break;
+      }
+      case 'steer': {
+        await steer(c.turnId, c.text);
+        this.store.record(
+          state,
+          { type: 'input.steered', turnId: c.turnId, messageId: c.id, version: 1 },
+          'user',
+          false,
+          receipt,
+        );
+        break;
+      }
+      case 'answer': {
+        const route = this.decisions.target(c);
+        if (route.executorSession !== state.id) throw new Fault('request_expired', 409);
+        receipt.sessionId = c.sessionId;
+        const current = state.active?.questions.find((q) => q.requestId === c.requestId);
+        const request = current ?? state.followups?.find((q) => q.requestId === c.requestId);
+        if (!request) throw new Fault('request_expired', 409);
+        const { turnId } = request;
+        if (request.via === 'message' && !current && state.queue.length >= 16)
+          throw new Fault('queue_full', 409);
+        Object.assign(receipt, this.decisions.records.start(c));
+        if (request.via === 'message') {
+          const text = messageAnswer(request.request, c.answer);
+          if (current) {
+            await steer(turnId, text, { requestId: c.requestId, revision: route.revision });
+            // Completion may race the steering acknowledgment.
+            this.dropQuestion(state, c.requestId);
+          } else {
+            this.store.transaction(() => {
+              const managedAnswer = this.work.bindAnswer(state.id, turnId, c.requestId, c.id, text);
+              this.messages.accept(
+                state,
+                {
+                  id: c.id,
+                  sessionId: state.id,
+                  kind: 'queue',
+                  text,
+                  requestId: c.requestId,
+                  taskId: request.taskId,
+                  managedAnswer,
+                },
+                receipt,
+              );
+            });
+          }
+          this.store.record(
+            state,
+            {
+              type: 'request.closed',
+              turnId,
+              requestId: c.requestId,
+              reason: 'answered',
+              taskId: request.taskId,
+            },
+            'user',
+          );
+        } else {
+          if (!s.host) throw new Fault('request_expired', 409);
+          s.host.answer(c.requestId, c.answer);
+        }
+        this.store.record(
+          state,
+          {
+            type: 'input.answered',
+            fromSession: c.sessionId,
+            deviceId: device,
+            revision: route.revision,
+            requestId: c.requestId,
+            turnId,
+            answer: c.answer,
+            taskId: request.taskId,
+            messageId: receipt.messageId,
+          },
+          c.id.startsWith('rule_') ? 'server' : 'user',
+          false,
+          receipt,
+          () => {
+            if (
+              'answers' in c.answer &&
+              !c.id.startsWith('rule_') &&
+              (c.sessionId !== state.id || request.via !== 'message')
+            )
+              this.messages.reply(
+                receipt,
+                c.requestId,
+                request.taskId,
+                Object.values(c.answer.answers).flat().join('\n'),
+              );
+          },
+        );
+        break;
+      }
+      case 'stop':
+      case 'pause': {
+        const current = c.turnId ? target(c.turnId) : undefined;
+        if (c.kind === 'pause') {
+          state.paused = true;
+          s.waiting = undefined;
+          this.store.record(
+            state,
+            { type: 'session.paused', turnId: c.turnId },
+            'user',
+            true,
+            current ? undefined : receipt,
+          );
+        }
+        if (current) {
+          state.active!.phase = 'stopping';
+          this.store.record(state, { type: 'session.stopping', turnId: c.turnId }, 'user');
+          const result = await current.host.interrupt(current.native);
+          this.detach(s);
+          receipt.turnId = c.turnId;
+          receipt.stop = result;
+          this.store.record(state, {
+            type: 'host.released',
+            reason: 'interrupt',
+            turnId: c.turnId,
+            stop: result,
+          });
+          if (
+            result.model === 'unknown' ||
+            result.localProcesses === 'unknown' ||
+            result.native === 'unknown' ||
+            result.native === 'busy' ||
+            result.effects === 'unknown'
+          ) {
+            this.review(s, 'check_interruption', result, receipt);
+          } else {
+            this.cancelQuestions(state);
+            state.active = undefined;
+            this.store.record(
+              state,
+              { type: 'session.stopped', turnId: c.turnId, stop: result },
+              'server',
+              true,
+              receipt,
+            );
+          }
+          return receipt;
+        }
+        break;
+      }
+      case 'confirm': {
+        if (state.review?.id !== c.reviewId) throw new Fault('stale_review', 409);
+        if (s.host) throw new Fault('host_still_running', 409);
+        state.review = undefined;
+        this.store.record(state, { type: 'session.confirmed', reviewId: c.reviewId }, 'user', true, receipt);
+        break;
+      }
+      case 'resume':
+        state.paused = false;
+        this.store.record(state, { type: 'session.resumed' }, 'user', true, receipt);
+        break;
+      case 'release':
+        if (!this.idleCandidate(s)) throw new Fault('not_idle', 409);
+        if (!(await this.release(s, 'manual', receipt))) throw new Fault('release_unconfirmed', 409);
+        break;
+      case 'archive':
+      case 'wake': {
+        if (state.role !== 'worker' && !this.work.ledger.actor(state.id)?.quick)
+          throw new Fault('not_worker', 409);
+        if (state.active || state.queue.length || (c.kind === 'archive' && state.followups?.length))
+          throw new Fault('not_idle', 409);
+        if (c.kind === 'archive' && s.host && !(await this.release(s, 'archive')))
+          throw new Fault('release_unconfirmed', 409);
+        // Chat admission bypasses this control lane, including during process exit.
+        const worker = this.work.ledger.actor(state.id);
+        if (
+          state.queue.length ||
+          (c.kind === 'archive' && worker?.quick && this.quick.draftBlocked(state.id)) ||
+          (c.kind === 'archive' &&
+            worker &&
+            (this.work.ledger.current(worker.id) || (c.id.startsWith('retire_') && !worker.retire)))
+        )
+          throw new Fault('not_idle', 409);
+        state.archived = c.kind === 'archive';
+        this.store.record(
+          state,
+          { type: state.archived ? 'session.archived' : 'session.awake' },
+          'user',
+          true,
+          receipt,
+        );
+        break;
+      }
+    }
+    return receipt;
+  }
+
+  private dropQuestion(state: State, id: string) {
+    if (state.active) state.active.questions = state.active.questions.filter((q) => q.requestId !== id);
+    state.followups = state.followups?.filter((q) => q.requestId !== id);
+  }
+
+  // A replay must close the same questions that disappear from the snapshot.
+  // Independent followups from earlier, successful turns remain answerable.
+  private cancelQuestions(state: State) {
+    const active = state.active;
+    if (!active) return;
+    while (active.questions.length) {
+      const { requestId, turnId } = active.questions.shift()!;
+      this.store.record(state, {
+        type: 'request.closed',
+        turnId,
+        requestId,
+        reason: 'cancelled',
+        taskId: active.taskId,
+      });
+    }
+  }
+
+  private review(s: Slot, reason: string, stop?: StopResult, receipt?: Receipt) {
+    const { state } = s;
+    const answer = reason === 'server_restarted' ? this.decisions.records.interrupted(state.id) : undefined;
+    const turnId = state.active?.turnId ?? answer?.turnId;
+    this.cancelQuestions(state);
+    if (answer?.via === 'message' && state.active?.turnId !== answer.turnId) {
+      this.dropQuestion(state, answer.requestId);
+      this.store.record(state, {
+        type: 'request.closed',
+        turnId: answer.turnId,
+        requestId: answer.requestId,
+        taskId: answer.taskId,
+        reason: 'cancelled',
+      });
+    }
+    if (turnId) this.messages.finalize(state, turnId, true);
+    state.review = { id: randomBytes(12).toString('hex'), reason, turnId, stop };
+    state.background = undefined;
+    state.active = undefined;
+    state.paused = true;
+    s.waiting = undefined;
+    this.store.record(
+      state,
+      { type: 'session.review', review: state.review, requestId: answer?.requestId },
+      'server',
+      true,
+      receipt,
+    );
+  }
+
+  private detach(s: Slot) {
+    s.host = undefined;
+    s.state.background = undefined;
+    s.generation++;
+    s.turns.clear();
+    s.quiet.clear();
+  }
+
+  private receive(s: Slot, generation: number, e: EngineEvent) {
+    if (generation !== s.generation) return;
+    const { state } = s;
+    const active = state.active;
+    if (e.type === 'engine.failed') {
+      this.store.record(state, e, 'codex', false);
+      if (active?.phase === 'stopping') return;
+      if (active || state.background) this.review(s, e.code);
+      void this.run(s, async () => {
+        if (s.generation !== generation) return;
+        const exited = await s.host?.close();
+        this.detach(s);
+        if (!exited && !state.review) this.review(s, 'exit_unconfirmed');
+        this.store.record(state, { type: 'host.released', reason: 'failed', exited });
+      });
+      return;
+    }
+    if (e.type === 'quota.updated') {
+      this.store.record(state, e, 'codex', false);
+      return;
+    }
+    // Native identifiers are private to the binding. Late output remains on its original turn.
+    if (!s.turns.has(e.turnId) && active) {
+      s.turns.set(e.turnId, active.turnId);
+      if (s.turns.size > 33) {
+        const old = s.turns.keys().next().value!;
+        s.quiet.delete(s.turns.get(old)!);
+        s.turns.delete(old);
+      }
+    }
+    const turnId = s.turns.get(e.turnId);
+    if (!turnId) return;
+    if (e.type === 'input.observed') return this.messages.observed(state, turnId, e);
+    if (e.type === 'message.started' || e.type === 'message.delta' || e.type === 'message.completed') {
+      if ((turnId === active?.turnId && active.silent) || s.quiet.has(turnId)) return;
+      if (e.phase === 'final_answer' && active?.turnId === turnId) s.finalizing = turnId;
+      return this.messages.output(state, turnId, e);
+    }
+    const event = { ...e, turnId };
+    if (event.type === 'request.closed' && !active?.questions.some((q) => q.requestId === event.requestId))
+      return;
+    if ('itemId' in event && event.itemId)
+      event.itemId = digest([state.id, turnId, event.itemId]).slice(0, 24);
+    let changed = false;
+    if (active && active.turnId === turnId) {
+      switch (event.type) {
+        case 'turn.started':
+          active.phase = 'running';
+          changed = true;
+          break;
+        case 'request.opened':
+          if (active.questions.some((q) => q.requestId === event.requestId)) return;
+          {
+            const delivery = this.work.ledger.delivery(turnId);
+            const d =
+              delivery?.sessionId === state.id && delivery.taskId === active.taskId ? delivery : undefined;
+            const taskVersion = d ? (this.work.ledger.deliveredVersion(d, turnId) ?? d.version) : undefined;
+            const at = this.clock();
+            const ttl =
+              event.request.kind === 'approval' ? this.options.approvalTtlMs : event.autoResolutionMs;
+            const expiresAt = ttl === undefined ? undefined : at + ttl;
+            active.questions.push({
+              ...event,
+              taskId: active.taskId,
+              taskVersion,
+              run: d?.run,
+              at,
+              expiresAt,
+            });
+          }
+          changed = true;
+          break;
+        case 'request.closed':
+          active.questions = active.questions.filter((q) => q.requestId !== event.requestId);
+          changed = true;
+          break;
+        case 'turn.completed':
+          if (active.silent) s.quiet.add(turnId);
+          if (active.phase !== 'stopping' && event.status === 'completed') {
+            const later = active.questions.filter((q) => q.via === 'message');
+            if (later.length) state.followups = [...(state.followups ?? []), ...later];
+            if (s.host?.needsTerminalCheck) state.background = 'unknown';
+            state.active = undefined;
+            s.idleSince = this.clock();
+            changed = true;
+          }
+          break;
+      }
+    }
+    this.store.record(
+      state,
+      { ...event, taskId: active?.turnId === turnId ? active.taskId : undefined },
+      'codex',
+      changed,
+    );
+    // turn/start may acknowledge before turn/started. Reconsider queued
+    // messages as soon as steering becomes possible, even without new traffic.
+    if (event.type === 'turn.started' || event.type === 'request.opened' || event.type === 'request.closed')
+      this.schedule();
+    if (event.type === 'turn.completed') {
+      const unconfirmed = this.messages.finalize(state, turnId);
+      if (
+        unconfirmed &&
+        active?.turnId === turnId &&
+        active.phase !== 'stopping' &&
+        event.status === 'completed'
+      )
+        this.markDeliveryReview(s, turnId, unconfirmed);
+    }
+    if (active?.turnId === turnId && event.type === 'turn.completed' && active.phase !== 'stopping') {
+      if (event.status !== 'completed') this.review(s, event.issue ?? 'turn_' + event.status);
+      if (state.review) {
+        void this.run(s, async () => {
+          if (s.host) await this.closeHost(s, 'failed');
+        });
+      } else if (state.background) {
+        void this.run(s, async () => {
+          if (s.host && s.generation === generation && !state.active) await this.checkBackground(s);
+        });
+      }
+      this.schedule();
+    }
+  }
+
+  private async start(s: Slot) {
+    const { state } = s;
+    if (!this.ready(s) || this.closing) {
+      s.opening = false;
+      return;
+    }
+    const work = state.queue[0]!;
+    if (work.managed && !this.work.valid(work.id)) {
+      state.queue.shift();
+      this.messages.transition(state, work, 'superseded', undefined, undefined, 'stale_report');
+      s.opening = false;
+      return;
+    }
+    state.active = { turnId: work.id, phase: 'starting', questions: [], taskId: work.taskId };
+    s.waiting = undefined;
+    this.store.record(state, { type: 'session.starting', turnId: work.id, taskId: work.taskId });
+    try {
+      const member = this.work.ledger.actor(state.id);
+      if (!s.host) {
+        const generation = ++s.generation;
+        const defaults =
+          state.role === 'bot'
+            ? 'You are the human-facing assistant. Answer briefly in the user’s language. When a delegation tool is available, delegate long work and return to chat without waiting. Never claim work you have not assigned.'
+            : 'You are an execution worker. Focus on the assigned task, supporting evidence, risks, and deliverables. Respond to direct user intervention.';
+        const managedTools = member && !member.quick ? workTools(this.work, member, state) : [];
+        if (member)
+          managedTools.push(
+            ...this.independent.tools(member, state, (text, signal) => {
+              if (!s.host || s.generation !== generation) throw new Fault('stale_turn', 409);
+              return s.host.intent(text, signal);
+            }),
+          );
+        const launch = member
+          ? { ...this.options.launch, cwd: this.work.files.workspace(member.scope) }
+          : this.options.launch;
+        s.host = await CodexSession.open(
+          launch,
+          {
+            ...this.options.session,
+            tools: [...managedTools, ...(this.options.toolsFor?.(state.id) ?? [])],
+            instructions: [
+              defaults,
+              member &&
+                'Your BotMeld profile, set by the user: ' +
+                  JSON.stringify({
+                    name: member.name,
+                    title: member.title,
+                    instructions: member.instructions,
+                  }),
+              member && !member.quick ? (member.role === 'bot' ? botRules : workerRules) : undefined,
+              member?.role === 'bot' ? (member.quick ? transferRules : lookupRules) : undefined,
+              this.options.session?.instructions,
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            nativeId: state.binding?.nativeId,
+            accountKey: state.binding?.accountKey,
+          },
+          (e) => this.receive(s, generation, e),
+        );
+        const resumed = !!state.binding;
+        state.binding = { nativeId: s.host.threadId, accountKey: s.host.accountKey, model: s.host.model };
+        this.store.record(state, { type: 'host.ready', model: s.host.model, resumed, turnId: work.id });
+      }
+      await s.host.send(
+        () => {
+          if (state.queue[0] !== work || this.closing) throw new Fault('input_superseded', 409);
+          const images: string[] = [];
+          const text = work.managed ? this.work.prompt(work.id) : this.messages.render(state, work, images);
+          if (text === undefined) throw new Fault('stale_report', 409);
+          state.queue.shift();
+          this.messages.transition(state, work, 'sending', work.id, 'start');
+          return { text, images, clientUserMessageId: work.ref ? work.id : undefined };
+        },
+        member?.model
+          ? { ...this.options.turn, model: member.model, effort: member.effort }
+          : this.options.turn,
+      );
+      this.messages.transition(state, work, 'submitted');
+    } catch (e) {
+      if (codeOf(e) === 'input_superseded' || codeOf(e) === 'stale_report') {
+        if (codeOf(e) === 'stale_report') {
+          state.queue.shift();
+          this.messages.transition(state, work, 'superseded', undefined, undefined, 'stale_report');
+        }
+        state.active = undefined;
+        s.idleSince = this.clock();
+        this.store.record(state, { type: 'session.skipped', turnId: work.id });
+        return;
+      }
+      if (!state.review) this.review(s, codeOf(e));
+      if (s.host) await this.closeHost(s, 'start_failed');
+    } finally {
+      s.opening = false;
+    }
+  }
+
+  private canSteer(s: Slot) {
+    const { state, host } = s;
+    return (
+      this.options.autoSteer !== false &&
+      !s.noSteer &&
+      (state.role === 'bot' ||
+        (state.queue[0]?.managed &&
+          state.active &&
+          this.work.canSupplement(state.queue[0].id, state.active.turnId))) &&
+      state.queue[0]?.automatic &&
+      !state.paused &&
+      !state.review &&
+      host?.activeTurn &&
+      state.active?.phase === 'running' &&
+      !state.active.silent &&
+      s.finalizing !== state.active.turnId &&
+      !state.active.questions.some((q) => q.request.kind === 'approval' || q.request.blocking)
+    );
+  }
+  private async supplement(s: Slot) {
+    if (this.closing || !this.canSteer(s)) return;
+    const { state } = s;
+    const turnId = state.active!.turnId;
+    const work = state.queue.shift()!;
+    const text = work.managed ? this.work.prompt(work.id) : this.messages.render(state, work);
+    if (text === undefined) {
+      this.messages.transition(state, work, 'superseded');
+      return;
+    }
+    this.messages.transition(state, work, 'sending', turnId, 'steer');
+    try {
+      await s.host!.steer(s.host!.activeTurn!, text, work.id, this.options.steerTimeoutMs);
+      this.messages.transition(state, work, 'submitted');
+    } catch (e) {
+      if (this.messages.delivered(state, work)) return;
+      const reason = codeOf(e);
+      if (refused(reason)) {
+        if (reason === 'unsupported_method') s.noSteer = true;
+        if (this.messages.current(state, work)) {
+          // A refusal is safe to defer, once. Keep all later messages behind it.
+          work.automatic = false;
+          state.queue.unshift(work);
+          this.messages.transition(state, work, 'received', undefined, undefined, reason);
+        } else this.messages.transition(state, work, 'superseded');
+        return;
+      }
+      // No receipt is ambiguous. Do not stop the active turn or replay its input.
+      this.messages.transition(state, work, 'uncertain', turnId, 'steer', reason);
+      await this.deliveryReview(s, turnId, work.ref?.messageId);
+    }
+  }
+
+  private markDeliveryReview(s: Slot, turnId: string, messageId?: string) {
+    const { state } = s;
+    if (state.review) return;
+    state.review = { id: randomBytes(12).toString('hex'), reason: 'delivery_uncertain', turnId };
+    state.paused = true;
+    this.store.record(state, { type: 'session.review', review: state.review, messageId });
+  }
+  private async deliveryReview(s: Slot, turnId: string, messageId?: string) {
+    if (s.state.review) return;
+    this.markDeliveryReview(s, turnId, messageId);
+    if (!s.state.active && s.host) await this.closeHost(s, 'uncertain');
+  }
+
+  private ready(s: Slot) {
+    const { state } = s;
+    return !state.active && !state.review && !state.paused && !state.archived && state.queue.length > 0;
+  }
+  private idleCandidate(s: Slot) {
+    return !!s.host && !s.state.active && !s.state.review && !s.host.busy && !s.state.queue.length;
+  }
+  private wakeMember(s: Slot) {
+    if (!s.state.archived) return;
+    s.state.archived = false;
+    this.store.record(s.state, { type: 'session.awake' });
+  }
+
+  // Dispatch admission and transition out of 'pending' share one commit.
+  // A full inbox holds back only this recipient. An admitted signal contains
+  // no private brief or report body until the final authorization check.
+  private enqueue(member: Member, signal: Signal) {
+    const { sessionId, role } = member;
+    let slot = this.slots.get(sessionId);
+    if (!slot) {
+      slot = this.add({ id: sessionId, role, paused: false, archived: false, queue: [] });
+      this.store.record(slot.state, { type: 'session.created', role });
+    }
+    if (slot.state.queue.length >= 16) return;
+    this.wakeMember(slot);
+    const { id, text, taskId, references } = signal;
+    this.messages.accept(
+      slot.state,
+      { kind: 'message', id, sessionId, text, taskId, references },
+      { id, sessionId },
+      signal,
+    );
+  }
+  private pump() {
+    this.independent.reconcile();
+    const l = this.work.ledger;
+    for (const c of this.decisions.automatic()) {
+      if (this.pending.has(c.id)) continue;
+      void this.submit(c).catch((e) => {
+        // A human can win the race. An ambiguous write is never repeated.
+        if (codeOf(e) === 'server_busy') return;
+        this.decisions.records.ambiguous(c.requestId, codeOf(e));
+        this.decisions.records.manual(c.requestId);
+      });
+    }
+    for (const d of l.pending()) {
+      const signal = this.work.signal(d);
+      if (!signal) this.work.skipped(d.id);
+      else this.enqueue(l.member(d.targetId), signal);
+    }
+    for (const signal of this.work.board.pending()) this.enqueue(l.actor(signal.sessionId)!, signal);
+    for (const t of l.stopping()) {
+      const { turnId, commandId } = t.stop!;
+      if (this.stopping.has(commandId)) continue;
+      const sessionId = l.member(t.executorId!).sessionId;
+      const s = this.slots.get(sessionId);
+      if (!s) {
+        this.work.stopped(t.id, commandId, true);
+        continue;
+      }
+      this.stopping.add(commandId);
+      void this.run(s, async () => {
+        let failed = false;
+        try {
+          // A late acknowledgement can never interrupt the next turn.
+          if (s.state.active?.turnId === turnId)
+            await this.execute(s, { id: localId('halt', commandId), kind: 'stop', sessionId, turnId });
+        } catch {
+          failed = true;
+          if (!s.state.review) this.review(s, 'interruption_unconfirmed');
+        } finally {
+          this.stopping.delete(commandId);
+          this.work.stopped(t.id, commandId, failed || !!s.state.review || !!s.state.background);
+        }
+      });
+    }
+    // Keep expired native approvals from holding a Worker indefinitely.
+    // Interrupt only their original turn. Never synthesize an approval.
+    for (const card of this.decisions.list(undefined, undefined, 'related').items) {
+      if (card.available) continue;
+      const s = this.slots.get(card.executorSession);
+      if (!s || s.jobs || s.state.review) continue;
+      const { state } = s;
+      const { requestId, turnId } = card;
+      if (state.followups?.some((q) => q.requestId === requestId)) {
+        state.followups = state.followups.filter((q) => q.requestId !== requestId);
+        this.store.record(state, {
+          type: 'request.closed',
+          requestId,
+          turnId,
+          taskId: card.taskId,
+          reason: 'cancelled',
+        });
+      } else if (state.active?.turnId === turnId && s.host?.activeTurn) {
+        void this.run(s, async () => {
+          if (state.active?.turnId !== turnId || this.decisions.get(requestId)?.available) return;
+          try {
+            await this.execute(s, {
+              kind: 'stop',
+              id: localId('halt', requestId),
+              sessionId: state.id,
+              turnId,
+            });
+          } catch (e) {
+            if (!state.review) this.review(s, codeOf(e));
+          }
+        });
+      }
+    }
+    for (const m of l.retiring()) {
+      const s = this.slots.get(m.sessionId);
+      if (
+        !s ||
+        s.jobs ||
+        s.state.active ||
+        s.state.review ||
+        s.state.archived ||
+        s.state.background ||
+        s.state.followups?.length ||
+        s.state.paused ||
+        s.state.queue.length ||
+        m.pinned ||
+        l.current(m.id)
+      )
+        continue;
+      void this.run(s, async () => {
+        try {
+          await this.execute(s, { id: localId('retire', m.id), sessionId: m.sessionId, kind: 'archive' });
+        } catch (e) {
+          // A new message, pin or assignment takes precedence over archiving.
+          if (codeOf(e) !== 'not_idle' && codeOf(e) !== 'release_unconfirmed' && !s.state.review)
+            this.review(s, codeOf(e));
+        }
+      });
+    }
+  }
+  private schedule() {
+    if (this.scheduled || this.closing) return;
+    this.scheduled = true;
+    queueMicrotask(() => {
+      this.scheduled = false;
+      if (this.closing) return;
+      this.pump();
+      const all = [...this.slots.values()].sort(
+        (a, b) => Number(a.state.role === 'worker') - Number(b.state.role === 'worker'),
+      );
+      const occupied = all.filter((s) => s.host || s.opening);
+      let count = occupied.length + Number(!!this.inspection);
+      let workers = occupied.filter((s) => s.state.role === 'worker').length;
+      for (const s of all) {
+        if (s.jobs) continue;
+        if (this.canSteer(s)) {
+          void this.run(s, () => this.supplement(s));
+          continue;
+        }
+        if (!this.ready(s)) continue;
+        const full = count >= this.capacity || (s.state.role === 'worker' && workers >= this.workerLimit);
+        const waiting = !s.host && (this.options.pressure?.() ? 'memory' : full ? 'capacity' : undefined);
+        if (waiting) {
+          if (s.waiting !== waiting) {
+            s.waiting = waiting;
+            this.store.record(s.state, { type: 'session.waiting', reason: waiting }, 'server', false);
+          }
+          continue;
+        }
+        if (!s.host) {
+          s.opening = true;
+          count++;
+          if (s.state.role === 'worker') workers++;
+        }
+        void this.run(s, () => this.start(s));
+      }
+    });
+  }
+
+  private async closeHost(s: Slot, reason: string, receipt?: Receipt) {
+    const exited = await s.host!.close();
+    this.detach(s);
+    if (!exited && !s.state.review) this.review(s, 'exit_unconfirmed');
+    this.store.record(
+      s.state,
+      { type: 'host.released', reason, exited },
+      'server',
+      true,
+      exited ? receipt : undefined,
+    );
+    return exited;
+  }
+  private async checkBackground(s: Slot) {
+    const host = s.host!;
+    const status = await host.idleCheck();
+    if (host.stopped) return false;
+    if (status !== 'clear') {
+      if (s.state.background !== status) {
+        s.state.background = status;
+        this.store.record(s.state, { type: 'host.background', status });
+      }
+      return false;
+    }
+    if (s.state.background) {
+      s.state.background = undefined;
+      s.idleSince = this.clock();
+      this.store.record(s.state, { type: 'host.background', status: 'clear' });
+    }
+    return true;
+  }
+  private async release(s: Slot, reason: string, receipt?: Receipt) {
+    if (!this.idleCandidate(s)) return false;
+    const pending = s.state.background;
+    if (!(await this.checkBackground(s)) || (pending && reason === 'idle')) return false;
+    if (!this.idleCandidate(s)) return false;
+    return this.closeHost(s, reason, receipt);
+  }
+
+  // Called periodically by the local server and directly by deterministic tests.
+  async sweep() {
+    if (this.closing) return;
+    this.work.board.due();
+    this.deviceActions.sweep();
+    const pressure = this.options.pressure?.() ?? false;
+    const all = [...this.slots.values()];
+    const waiting = all.filter((s) => s.waiting === 'capacity');
+    let bots = waiting.filter((s) => s.state.role === 'bot').length;
+    let workers = waiting.length - bots;
+    let workerSlots =
+      this.workerLimit - all.filter((s) => s.state.role === 'worker' && (s.host || s.opening)).length;
+    const watched = (s: Slot) => this.views.has(s.state.id);
+    const idle = all
+      .filter((s) => !s.jobs && this.idleCandidate(s))
+      .sort((a, b) => Number(watched(a)) - Number(watched(b)) || a.idleSince - b.idleSince);
+    for (const s of idle) {
+      if (this.closing || s.jobs || !this.idleCandidate(s)) continue;
+      const ttl = watched(s) ? this.idle.watched : this.idle[s.state.role];
+      const expired = this.clock() - s.idleSince >= ttl;
+      // A live conversation takes priority over a cached host, even if a
+      // client is watching it. A Worker cannot displace the reserved Bot.
+      const forWorker = workers > 0 && !watched(s) && (s.state.role === 'worker' || workerSlots > 0);
+      const reason = pressure ? 'memory' : bots > 0 || forWorker ? 'capacity' : expired ? 'idle' : undefined;
+      if (!reason) {
+        if (s.state.background) await this.run(s, () => this.checkBackground(s));
+        continue;
+      }
+      if (await this.run(s, () => this.release(s, reason))) {
+        if (pressure) break;
+        if (s.state.role === 'worker') workerSlots++;
+        if (bots) bots--;
+        else if (workers && workerSlots) {
+          workers--;
+          workerSlots--;
+        }
+      }
+    }
+    await this.quick.sweep();
+    this.schedule();
+  }
+
+  async shutdown() {
+    this.closing = true;
+    await Promise.allSettled([this.inspection, ...[...this.pending.values()].map((p) => p.result)]);
+    await Promise.all(
+      [...this.slots.values()].map((s) =>
+        this.run(s, async () => {
+          if (!s.host) return;
+          if (s.state.active) {
+            s.state.active.phase = 'stopping';
+            const turn = s.host.activeTurn;
+            const result = turn ? await s.host.interrupt(turn) : undefined;
+            this.review(s, 'server_shutdown', result);
+          } else if (s.state.background) {
+            this.review(s, 'background_unconfirmed');
+          }
+          await this.closeHost(s, 'shutdown');
+        }),
+      ),
+    );
+  }
+}

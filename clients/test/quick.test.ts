@@ -1,0 +1,61 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { type Member, Api } from '../src/api.ts';
+import { assistant, changeQuick, recentConversations } from '../src/quick.ts';
+import type { Platform, Params } from '../src/platform.ts';
+
+const member = (id: string, seq: number, obj: Partial<Member> = {}): Member => ({
+  id,
+  name: id,
+  scope: { kind: 'private', id },
+  sessionId: id,
+  role: 'bot',
+  pet: { kind: 'cat', color: '#001122' },
+  recent: { text: 'hello', seq, at: seq, direction: 'in' },
+  ...obj,
+});
+
+test('only human contact enters recent, with the device eye independent of Server hide and archive', () => {
+  const members = [
+    member('worker', 8, { role: 'worker' }),
+    member('hidden', 6, { quick: true, hidden: true }),
+    member('archived', 7, { quick: true, archived: true }),
+    member('unstarted', 10, { quick: true, recent: undefined }),
+    member('created', 12, { recent: undefined }),
+    member('direct', 11, { direct: true }),
+    member('latest', 5, { quick: true }),
+    member('assistant', 4, { recent: { text: 'results', seq: 4, at: 4, direction: 'out' } }),
+    member('older', 2, { scope: { kind: 'project', id: 'papers' } }),
+    member('pinned', 1, { quick: true, pinned: true }),
+  ];
+  const ids = (ms: Member[]) => ms.map((m) => m.id);
+  assert.deepEqual(ids(recentConversations(members, true)), ['pinned', 'latest', 'assistant', 'older']);
+  assert.deepEqual(ids(recentConversations(members, false)), ['assistant', 'older']);
+  assert.deepEqual(ids(recentConversations(members, true, true)), ['pinned', 'latest']);
+  assert.deepEqual(ids(recentConversations(members, false, true)), []);
+  assert.deepEqual(ids(members.filter(assistant)), ['created', 'assistant', 'older']);
+});
+
+test('a batch is one versioned command with explicit deletion confirmation and no source text', async () => {
+  const sent: Params[] = [];
+  const api = new Api({
+    call: async (route, params) => {
+      assert.equal(route, 'quick');
+      sent.push(JSON.parse(JSON.stringify(params)));
+      return { ok: true, data: { ok: true } };
+    },
+  } as Platform);
+  const items = [
+    member('one', 1, { quick: true, quickVersion: 3 }),
+    member('two', 2, { quick: true, quickVersion: 22 }),
+  ];
+  await changeQuick(api, 'archive', items);
+  await changeQuick(api, 'delete', items);
+  const targets = [
+    { sessionId: 'one', version: 3 },
+    { sessionId: 'two', version: 22 },
+  ];
+  assert.deepEqual(sent[0], { kind: 'archive', targets, commandId: sent[0].commandId });
+  assert.deepEqual(sent[1], { kind: 'delete', targets, commandId: sent[1].commandId, confirmed: true });
+  assert.notEqual(sent[0].commandId, sent[1].commandId);
+});

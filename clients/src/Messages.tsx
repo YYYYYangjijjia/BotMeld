@@ -1,0 +1,565 @@
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Chips } from './Attachments.tsx';
+import {
+  ArrowDown,
+  ChevronDown,
+  ChevronRight,
+  CornerUpLeft,
+  FileText,
+  Pencil,
+  RefreshCw,
+  SquareTerminal,
+  Undo2,
+  X,
+} from 'lucide-react';
+import type { Message, Tool, Timeline } from './api.ts';
+import { useUI, memberName, openTask, ref, taskLabels } from './context.ts';
+import { Avatar, CopyButton, Icon, Loading, Time, day } from './shared.tsx';
+import { Rich } from './Rich.tsx';
+import type { Outgoing } from './client.ts';
+
+const states: Record<NonNullable<Message['delivery']>, string> = {
+  received: '已接收',
+  sending: '投递中',
+  submitted: '已提交',
+  delivered: '已送达引擎',
+  cancelled: '已取消',
+  withdrawn: '已撤回',
+  uncertain: '送达待核对',
+  superseded: '已更正',
+  refused: '未送达',
+};
+function receipt(m: Message) {
+  if (m.withdrawn) return '已撤回';
+  if (m.status === 'partial') return '已中止';
+  if (m.status === 'streaming') return '正在回复';
+  if (m.observedAt) return '引擎已响应';
+  return m.delivery ? states[m.delivery] : null;
+}
+const tools: Record<string, string> = {
+  quick_search: '检索独立对话',
+  quick_read: '核对来源原文',
+  quick_handoff: '转交给助手',
+  work_current: '核对当前任务',
+  work_evidence: '核对工作依据',
+  work_progress: '更新进度',
+  work_submit: '提交报告',
+  work_silent: '静默处理',
+  work_remind: '安排提醒',
+  work_list: '查看工作列表',
+  work_read: '查看任务与报告',
+  work_delegate: '委派任务',
+  work_assign: '分配执行者',
+  work_control: '调整任务',
+  board_read: '查看共享板',
+  board_subscribe: '更新订阅',
+  board_ack: '确认已读',
+  board_post: '发布共享板消息',
+  botmeld_ask: '向你提问',
+  botmeld_consult: '征询委派方',
+};
+function Tools({ items }: { items: Tool[] }) {
+  const [expanded, set] = useState(false);
+  const latest = items.at(-1)!;
+  const active = items.some((t) => t.type === 'tool.started');
+  const files = items.flatMap((t) => t.files ?? []).length;
+  const commands = items.filter((t) => t.command).length;
+  return (
+    <div className="activity">
+      <button className="tool-bar" aria-expanded={expanded} onClick={() => set(!expanded)}>
+        <SquareTerminal size={15} />
+        <span className="clip">
+          {active ? '正在执行' : `${items.length} 项操作`}
+          {commands ? ` · ${commands} 条命令` : ''}
+          {files ? ` · ${files} 个文件` : ''}
+          {!files && !commands
+            ? ' · ' + (Object.hasOwn(tools, latest.tool) ? tools[latest.tool] : latest.tool)
+            : ''}
+        </span>
+        <Time at={latest.at} />
+        {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+      </button>
+      {expanded &&
+        items.map((t) => (
+          <div className="tool" key={t.itemId}>
+            <div className="row caption">
+              <strong>{t.tool}</strong>
+              {t.type === 'tool.started' ? '进行中' : (t.status ?? '已结束')}
+              {t.exitCode != null && <span>退出码 {t.exitCode}</span>}
+              <span className="fill" />
+              <Time at={t.at} />
+            </div>
+            {t.command && (
+              <div className="source">
+                <CopyButton text={t.command} />
+                <pre>{t.command}</pre>
+              </div>
+            )}
+            {t.cwd && <small>{t.cwd}</small>}
+            {t.files?.map((f, i) => (
+              <p key={i}>
+                {f.operation} · {f.path} {f.movedTo && '→ ' + f.movedTo}
+              </p>
+            ))}
+            {t.agents?.map((a, i) => (
+              <p key={i}>
+                原生子代理 {i + 1} · {a.status}
+              </p>
+            ))}
+            {t.output && <pre className="scroll">{t.output}</pre>}
+            {t.truncated && <small>仅展示部分输出</small>}
+          </div>
+        ))}
+    </div>
+  );
+}
+function Bubble({ m }: { m: Message }) {
+  const ui = useUI();
+  const { current: who, client, data, tasks, open, focus, jump } = ui;
+  const source = ui.home.sourceLinks?.find(
+    (l) => l.sessionId === m.sessionId && l.messageId === m.id && l.version === m.version,
+  );
+  const origin = source && ui.home.members.find((b) => b.sessionId === source.sourceSession && b.quick);
+  const forwarded = m.withdrawn
+    ? undefined
+    : ui.home.sourceLinks?.find(
+        (l) =>
+          l.kind === 'handoff' &&
+          l.sourceSession === m.sessionId &&
+          l.sourceMessage === m.id &&
+          l.sourceVersion === m.version,
+      );
+  const recipient = forwarded && ui.home.members.find((b) => b.sessionId === forwarded.sessionId);
+  const mine = m.direction === 'in' && m.source === 'user';
+  const task = m.taskId ? tasks.find((t) => t.taskId === m.taskId) : undefined;
+  const worker = who?.role === 'worker';
+  const latest = m.delivery === 'received' || m.delivery === 'sending';
+  const canEdit = mine && !m.requestId && !m.taskId && !m.withdrawn;
+  const canQuote = !m.withdrawn && !who?.taskId && m.status !== 'streaming' && !!m.text;
+  const [full, setFull] = useState(false);
+  const tall = mine && (m.text.length > 1200 || m.text.split('\n').length > 18);
+  function quote() {
+    ui.reply();
+    const draft = data.drafts[m.sessionId];
+    client.draft(m.sessionId, draft?.text ?? '', ref(m), draft?.paste);
+    focus();
+  }
+  return (
+    <article
+      className={
+        'message ' +
+        (mine ? 'mine' : 'theirs') +
+        (m.withdrawn ? ' removed' : '') +
+        (m.status === 'streaming' ? ' streaming' : '')
+      }
+      data-message={m.id}
+    >
+      {!mine && worker && (
+        <div className="line-meta">
+          <Avatar member={who} size={21} />
+          <strong>{who.name}</strong>
+          <Time at={m.at} />
+        </div>
+      )}
+      {task && (
+        <button className="chip" onClick={() => openTask(ui, task)}>
+          T-{task.number} · {task.title}
+        </button>
+      )}
+      <div className="bubble">
+        {/* Output references carry provenance for corrections and delegation.
+        Only the human's explicit reply should repeat text above a bubble. */}
+        {!m.withdrawn &&
+          mine &&
+          m.references.map((r) => {
+            const src = data.timeline?.messages.find((mm) => mm.id === r.messageId);
+            const valid = r.valid && (!src || (src.version === r.version && !src.withdrawn));
+            return (
+              <button
+                className="citation"
+                key={r.messageId}
+                disabled={!valid}
+                onClick={() => jump(m.sessionId, r.messageId)}
+              >
+                {valid ? (
+                  <>
+                    <strong>{src ? memberName(ui.home, src.senderId) : '引用消息'}</strong>
+                    <span>{src?.text || '查看原文'}</span>
+                  </>
+                ) : (
+                  '引用的消息已更正或撤回'
+                )}
+              </button>
+            );
+          })}
+        {m.withdrawn ? (
+          '你撤回了一条消息'
+        ) : mine ? (
+          <div className="plain">
+            {tall && !full ? m.text.slice(0, 320) + '…' : m.text}
+            {tall && (
+              <button className="link" onClick={() => setFull(!full)}>
+                {full ? '收起' : '展开全文'}
+              </button>
+            )}
+          </div>
+        ) : (
+          <Rich text={m.text} />
+        )}
+        {!m.withdrawn && <Chips files={m.attachments} />}
+        {m.status === 'streaming' && <span className="pulse" aria-label="正在输入" />}
+      </div>
+      {source && !m.withdrawn && (
+        <button
+          className="chip provenance"
+          disabled={!source.valid || !origin}
+          onClick={() => jump(source.sourceSession, source.sourceMessage)}
+        >
+          <CornerUpLeft size={13} />
+          {!origin
+            ? '来源已删除'
+            : !source.valid
+              ? '来源已更正或撤回'
+              : (source.kind === 'lookup' ? '查阅 · ' : '来源 · ') + origin.name}
+        </button>
+      )}
+      {forwarded && recipient && (
+        <button className="chip provenance" onClick={() => jump(forwarded.sessionId, forwarded.messageId)}>
+          已转交 · {recipient.name}
+          <ChevronRight size={13} />
+        </button>
+      )}
+      <div className="message-meta">
+        {(mine || !worker) && <Time at={m.at} />}
+        {m.version > 1 && !m.withdrawn && <span title={new Date(m.updatedAt).toLocaleString()}>已编辑</span>}
+        {!m.withdrawn && (
+          <span
+            className={latest ? 'accent' : ''}
+            title={m.deliveredAt ? '投递于 ' + new Date(m.deliveredAt).toLocaleString() : undefined}
+          >
+            {receipt(m)}
+          </span>
+        )}
+        {m.needsNotice && <span>已通知相关成员</span>}
+        {canQuote && (
+          <button className="reply" onClick={quote}>
+            <CornerUpLeft size={13} />
+            引用
+          </button>
+        )}
+        {!m.withdrawn && (
+          <div className="inline-actions">
+            <CopyButton text={m.text} label="复制消息" />
+            {canEdit && (
+              <>
+                <Icon
+                  label="修改消息"
+                  size={13}
+                  icon={Pencil}
+                  onClick={() => open({ kind: 'revise', message: m })}
+                />
+                <Icon
+                  label="撤回消息"
+                  size={14}
+                  icon={Undo2}
+                  onClick={() => open({ kind: 'revise', message: m, withdraw: true })}
+                />
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+function LocalMessage({ m }: { m: Outgoing }) {
+  const { client, online } = useUI();
+  return (
+    <article className="message mine">
+      <div className="bubble plain">
+        {m.text.slice(0, 1000)}
+        {m.text.length > 1000 && '…'}
+        <Chips files={m.attachments} pending />
+      </div>
+      <div className="message-meta">
+        <Time at={m.at} />
+        <span>{m.error || (m.accepted ? '已接收' : online ? '发送中' : '等待连接')}</span>
+        {m.error && <Icon label="重试" size={14} icon={RefreshCw} onClick={() => client.retry(m.id)} />}
+        {!m.accepted && (m.error || !online) && (
+          <Icon label="移出待发送列表" icon={X} size={14} onClick={() => client.discard(m.id)} />
+        )}
+      </div>
+    </article>
+  );
+}
+function Greeting() {
+  const { current: m, open } = useUI();
+  return (
+    <div className="greeting">
+      <Avatar member={m} size={68} />
+      <h2>{m?.name}</h2>
+      <p>
+        {m?.title ||
+          (m?.role === 'worker'
+            ? '直接交代任务或补充要求。'
+            : m?.quick
+              ? '随时提问，开始这段对话。'
+              : '直接说说你的想法，我会跟进后续工作。')}
+      </p>
+      {!!m && !m.direct && !m.quick && (
+        <button className="link" onClick={() => open({ kind: 'profile', member: m })}>
+          编辑{m.role === 'worker' ? ' Worker' : '助手'} <ChevronRight size={14} />
+        </button>
+      )}
+    </div>
+  );
+}
+type Moment = Timeline['milestones'][number];
+function Milestone({ event: e }: { event: Moment }) {
+  const ui = useUI();
+  const t = ui.tasks.find((task) => task.taskId === e.taskId);
+  if (!t) return null;
+  const requested = e.kind === 'requested',
+    completed = e.kind === 'completed';
+  const person = ui.members.find((m) => m.id === (requested ? t.executor?.id : t.ownerId));
+  const label = requested
+    ? t.executor
+      ? '已委派'
+      : '已发起'
+    : completed
+      ? '提交成果'
+      : e.kind === 'accepted'
+        ? '验收通过'
+        : '收到任务';
+  return (
+    <div className="milestone">
+      <button className="milestone-info" onClick={() => openTask(ui, t)}>
+        <Avatar size={27} member={person} />
+        <span className="milestone-summary">
+          <span className="clip">
+            {label} · <b>{t.title}</b>
+          </span>
+          <small className="clip">
+            T-{t.number}
+            {person ? ' · ' + person.name : ''} · <Time at={e.at} />
+          </small>
+        </span>
+        {requested && <span className={'job-status ' + t.status}>{taskLabels[t.status]}</span>}
+        <ChevronRight size={14} />
+      </button>
+      {completed && t.report && !t.stale && t.report.version === e.version && ui.bot && (
+        <button
+          className="milestone-body"
+          onClick={() => ui.open({ kind: 'report', taskId: t.taskId, botId: ui.bot!.id, version: e.version })}
+        >
+          <FileText size={16} />
+          <span>{t.report.summary}</span>
+          <span className="link">阅读报告</span>
+        </button>
+      )}
+      {!requested && !completed && e.kind === 'assigned' && t.progress && !t.report && <p>{t.progress}</p>}
+    </div>
+  );
+}
+type Block = { seq: number; at: number; message?: Message; items?: Tool[]; moment?: Moment };
+type Bookmark = { messageId?: string; offset: number; top: number };
+// Account lifetime only. Anchor by message so reflow and incoming activity
+// do not move somebody who is reading history away from their place.
+const positions = new WeakMap<object, Map<string, Bookmark>>();
+export function Messages() {
+  const ui = useUI();
+  const { data, session, current, client, jumpTo, clearJump } = ui;
+  const timeline = data.timeline,
+    selected = data.selected;
+  const area = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  const preserve = useRef<number>(undefined);
+  const [down, arrow] = useState(false);
+  const account = data.account;
+  const rest = useRef<Bookmark | undefined>(
+    account && selected ? positions.get(account)?.get(selected) : undefined,
+  );
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el || !selected || !account) return;
+    const saved = positions.get(account) ?? new Map<string, Bookmark>();
+    positions.set(account, saved);
+    return () => {
+      el.closest('.chat')?.classList.remove('reading');
+      if (!el.clientHeight || !el.querySelector('[data-message]')) return;
+      if (atEnd.current) saved.delete(selected);
+      else {
+        const top = el.getBoundingClientRect().top;
+        const first = Array.from(el.querySelectorAll<HTMLElement>('[data-message]')).find(
+          (x) => x.getBoundingClientRect().bottom > top,
+        );
+        saved.set(selected, {
+          messageId: first?.dataset.message,
+          offset: first ? first.getBoundingClientRect().top - top : 0,
+          top: el.scrollTop,
+        });
+      }
+    };
+  }, [selected, account]);
+  const pending = data.outbox.filter(
+    (i) => i.sessionId === selected && !timeline?.messages.some((m) => m.id === i.id),
+  );
+  const items = useMemo(() => {
+    if (!timeline) return [];
+    const all: Block[] = [
+      ...timeline.messages.map((m) => ({ message: m, seq: m.seq, at: m.at })),
+      ...timeline.tools.map((t) => ({ seq: t.seq, at: t.at, items: [t] })),
+      ...timeline.milestones.map((m) => ({ seq: m.seq, at: m.at, moment: m })),
+    ];
+    const blocks: Block[] = [];
+    for (const a of all.sort((a, b) => a.seq - b.seq)) {
+      const prev = blocks.at(-1);
+      if (a.items && prev?.items && a.items[0].turnId === prev.items[0].turnId) prev.items.push(a.items[0]);
+      else blocks.push(a);
+    }
+    return blocks;
+  }, [timeline]);
+  function scroll() {
+    const el = area.current;
+    if (!el) return;
+    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    el.closest('.chat')?.classList.toggle('reading', !atEnd.current);
+    arrow(!atEnd.current);
+  }
+  function older() {
+    if (data.moreBusy || !area.current) return;
+    preserve.current = area.current.scrollHeight - area.current.scrollTop;
+    void client.older().catch((e) => {
+      preserve.current = undefined;
+      clearJump();
+      client.warn(e);
+    });
+  }
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el || !timeline) return;
+    if (preserve.current !== undefined && !data.moreBusy) {
+      el.scrollTop = el.scrollHeight - preserve.current;
+      preserve.current = undefined;
+    }
+    if (jumpTo) rest.current = undefined;
+    if (rest.current && el.clientHeight) {
+      const pos = rest.current;
+      const anchor = Array.from(el.querySelectorAll<HTMLElement>('[data-message]')).find(
+        (x) => x.dataset.message === pos.messageId,
+      );
+      if (!anchor && pos.messageId && timeline.more) {
+        if (!data.moreBusy) older();
+        return;
+      }
+      rest.current = undefined;
+      el.scrollTop = anchor
+        ? el.scrollTop + anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - pos.offset
+        : pos.top;
+      scroll();
+      return;
+    }
+    if (jumpTo) {
+      const found = Array.from(el.querySelectorAll<HTMLElement>('[data-message]')).find(
+        (x) => x.dataset.message === jumpTo,
+      );
+      if (found) {
+        found.scrollIntoView({ block: 'center' });
+        found.animate([{ background: 'var(--bm-accent-ring)' }, { background: 'transparent' }], {
+          duration: 1800,
+        });
+        atEnd.current = false;
+        clearJump();
+      } else if (!data.moreBusy) {
+        if (timeline.more) older();
+        else {
+          ui.say('原消息已不可见');
+          clearJump();
+        }
+      }
+    } else if (atEnd.current) el.scrollTop = el.scrollHeight;
+  }, [timeline, pending.length, jumpTo, data.moreBusy]);
+  useLayoutEffect(() => {
+    const areaNode = area.current;
+    if (!areaNode) return;
+    const observer = new ResizeObserver(() => {
+      if (atEnd.current) areaNode.scrollTop = areaNode.scrollHeight;
+    });
+    observer.observe(areaNode);
+    return () => observer.disconnect();
+  }, []);
+  const active = session?.active;
+  return (
+    <div className="thread">
+      <div
+        ref={area}
+        className="bubbles scroll"
+        role="log"
+        aria-label="消息记录"
+        aria-live="off"
+        onScroll={scroll}
+      >
+        <div className="column">
+          {!timeline ? (
+            <Loading />
+          ) : (
+            <>
+              {timeline.more && (
+                <button className="link earlier" disabled={data.moreBusy} onClick={older}>
+                  {data.moreBusy ? '正在加载…' : '查看更早的消息'}
+                </button>
+              )}
+              {timeline.limited && <small>操作记录仅显示最近一部分</small>}
+              {!items.length && !pending.length && !active && <Greeting />}
+              {items.map((b, i) => (
+                <div key={b.message?.id ?? 'step' + b.seq}>
+                  {(!i || day(b.at) !== day(items[i - 1].at)) && <div className="day">{day(b.at)}</div>}
+                  {b.message ? (
+                    <Bubble m={b.message} />
+                  ) : b.moment ? (
+                    <Milestone event={b.moment} />
+                  ) : (
+                    <Tools items={b.items!} />
+                  )}
+                </div>
+              ))}
+            </>
+          )}
+          {pending.map((m) => (
+            <LocalMessage key={m.id} m={m} />
+          ))}
+          {active && !timeline?.messages.some((m) => m.status === 'streaming') && (
+            <div className="thinking" role="status">
+              <Avatar member={current} size={25} mood={active.questions.length ? 'asking' : 'working'} />
+              {active.phase === 'stopping'
+                ? '正在停止'
+                : active.questions.length
+                  ? '等待处理'
+                  : active.phase === 'starting'
+                    ? '正在启动'
+                    : '正在处理'}
+              <span className="dots" />
+            </div>
+          )}
+          {session?.queue.length ? (
+            <div className="thinking">
+              <FileText size={14} />
+              {session.queue.length} 条待投递{session.waiting ? ' · 正在等候引擎资源' : ''}
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {down && (
+        <Icon
+          className="down"
+          label="回到最新消息"
+          icon={ArrowDown}
+          onClick={() => {
+            atEnd.current = true;
+            area.current!.scrollTop = area.current!.scrollHeight;
+          }}
+        />
+      )}
+    </div>
+  );
+}

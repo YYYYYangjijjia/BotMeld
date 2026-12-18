@@ -1,0 +1,244 @@
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import type { Client, Data } from './client.ts';
+import type { Api, Home, Project, Member, Session, Task, Ref, Issue, Message, Post, Params } from './api.ts';
+import { explain } from './errors.ts';
+
+export type Panel = 'overview' | 'work' | 'members' | 'board' | 'files' | 'memory';
+export type PanelRoute = {
+  kind: 'project' | 'bot' | 'session';
+  id: string;
+  tab: Panel;
+  full: boolean;
+};
+export type HomePage = 'messages' | 'projects' | 'me';
+export type Audience = { team: boolean; mentions: string[] };
+export type Sheet =
+  | {
+      kind:
+        | 'settings'
+        | 'updates'
+        | 'devices'
+        | 'inbox'
+        | 'search'
+        | 'engine'
+        | 'create'
+        | 'newProject'
+        | 'remind'
+        | 'history'
+        | 'subscribe';
+    }
+  | { kind: 'access'; member?: Member }
+  | { kind: 'quick'; sessionId: string }
+  | { kind: 'quickRename'; sessionId: string }
+  | { kind: 'handoff'; sessionId: string }
+  | { kind: 'project'; project: Project }
+  | { kind: 'newBot'; project?: Project }
+  | { kind: 'newWorker'; bot: Member }
+  | { kind: 'profile'; member: Member }
+  | { kind: 'issue'; issue: Issue }
+  | { kind: 'task'; taskId: string; botId: string }
+  | { kind: 'report'; taskId: string; botId: string; version: number }
+  | { kind: 'delegate'; bot: Member; workerId?: string; board?: Ref; basis?: Ref; previous?: Task }
+  | { kind: 'revise'; message: Message; withdraw?: boolean }
+  | { kind: 'revisePost'; post: Post; withdraw?: boolean }
+  | {
+      kind: 'confirm';
+      title: string;
+      description: string;
+      action: string;
+      danger?: boolean;
+      allowOffline?: boolean;
+      onConfirm: () => Promise<unknown>;
+    }
+  | { kind: 'paste'; text: string }
+  | { kind: 'cache'; sid?: string }
+  | { kind: 'attachment'; file: import('./files.ts').Part };
+export type Theme = 'mist' | 'warm' | 'astral';
+type Workspace = {
+  client: Client;
+  api: Api;
+  data: Data;
+  home: Home;
+  current?: Member;
+  project?: Project;
+  bot?: Member;
+  session?: Session;
+  members: Member[];
+  tasks: Task[];
+  pending: Issue[];
+  online: boolean;
+  panel: Panel;
+  show: (panel: Panel) => void;
+  showProject: (project: Project, tab?: Panel) => void;
+  showBot: (member: Member, tab?: Panel) => void;
+  navigateBack: () => void;
+  audience: Audience;
+  setAudience: (value: Audience) => void;
+  open: (sheet: Sheet) => void;
+  close: () => void;
+  back: () => void;
+  go: (sessionId: string, panel?: Panel, created?: boolean) => void;
+  jump: (sessionId: string, messageId: string) => void;
+  jumpTo?: string;
+  clearJump: () => void;
+  reply: (issue?: Issue) => void;
+  answer?: Issue;
+  focus: () => void;
+  say: (text: string) => void;
+  notifyError: (error: unknown) => void;
+  theme: Theme;
+  dark: boolean;
+  setTheme: (theme: Theme) => void;
+  setDark: (dark: boolean) => void;
+};
+export const Context = createContext<Workspace | null>(null);
+export function useUI() {
+  const ui = useContext(Context);
+  if (!ui) throw Error('no_workspace');
+  return ui;
+}
+export function useAction() {
+  const { client, notifyError, say } = useUI();
+  const [busy, set] = useState(false);
+  const working = useRef(false);
+  async function run(f: () => Promise<unknown>, message?: string) {
+    if (working.current) return;
+    working.current = true;
+    set(true);
+    try {
+      await f();
+      if (message) say(message);
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      working.current = false;
+      set(false);
+      client.schedule(0);
+    }
+  }
+  return { busy, run };
+}
+// Keep the last successful read during a background refresh, but never across
+// resource or authorization changes. Ignore responses to unmounted panels.
+export function useRead<T>(key: string, load: () => Promise<T>, watch = false, enabled = true) {
+  const { data, online } = useUI();
+  key = data.scopeVersion + ':' + key;
+  const [version, retry] = useState(0);
+  const [state, set] = useState<{ key: string; value?: T; error?: string }>();
+  const read = useRef(load);
+  read.current = load;
+  const stamp = watch ? data.refresh : 0;
+  useEffect(() => {
+    if (!online || !enabled) return;
+    let gone = false;
+    read.current().then(
+      (value) => {
+        if (!gone) set({ key, value });
+      },
+      (e) => {
+        if (!gone) set({ key, error: explain(e) });
+      },
+    );
+    return () => {
+      gone = true;
+    };
+  }, [key, stamp, online, version, enabled]);
+  const s = state?.key === key ? state : undefined;
+  return {
+    value: s?.value,
+    error: s?.error ?? (!online ? '连接恢复后可刷新' : undefined),
+    retry: () => retry((n) => n + 1),
+  };
+}
+export const taskLabels: Record<Task['status'], string> = {
+  blocked: '等依赖',
+  requested: '待分派',
+  queued: '排队中',
+  running: '执行中',
+  waiting: '等回复',
+  pausing: '暂停中',
+  paused: '已暂停',
+  needs_check: '需核对',
+  submitted: '待验收',
+  accepted: '已验收',
+  cancelled: '已取消',
+};
+export const actions: Record<string, string> = {
+  pause: '暂停',
+  resume: '继续',
+  add: '补充要求',
+  cancel: '取消任务',
+  accept: '验收通过',
+  rework: '要求修改',
+};
+export const phases: Record<Issue['phase'], string> = {
+  open: '待处理',
+  received: '已接收',
+  submitted: '已提交引擎',
+  observed: '引擎已响应',
+  applied: '已生效',
+  expired: '已失效',
+  uncertain: '生效待核对',
+};
+export function issueText(i: Issue) {
+  return i.request.kind === 'approval'
+    ? i.request.detail || i.request.command || '请求授权'
+    : i.request.questions.map((q) => q.text).join(' · ');
+}
+export function caption(m: Member) {
+  return (
+    m.title ||
+    (m.role === 'worker'
+      ? 'Worker'
+      : m.direct
+        ? '独立会话'
+        : m.globalId
+          ? '全局助手'
+          : m.scope.kind === 'project'
+            ? '项目成员'
+            : '全局助手')
+  );
+}
+export function status(m: Member, s?: Session) {
+  if (m.archived) return '已归档';
+  if (s?.review || m.taskStatus === 'needs_check') return '需核对';
+  if (m.needsHuman) return '等你回复';
+  if (m.taskStatus && m.taskStatus !== 'running') return taskLabels[m.taskStatus];
+  if (s?.paused) return '已暂停';
+  if (s?.waiting) return '排队中';
+  if (s?.active) return s.active.phase === 'stopping' ? '停止中' : '处理中';
+  return s?.queue.length ? '待投递' : m.busy ? '处理中' : '空闲';
+}
+export function ref(m: Message): Ref {
+  return { messageId: m.id, version: m.version };
+}
+export function postRef(p: Post): Ref {
+  return { messageId: p.messageId, version: p.version };
+}
+export function memberName(home: Home, id?: string) {
+  if (id === 'human' || id === 'user') return '我';
+  return home.members.find((m) => m.id === id || m.sessionId === id)?.name ?? '成员';
+}
+export function teamBots(home: Home, project: Project) {
+  return home.members
+    .filter((m) => m.role === 'bot' && !m.archived && m.scope.kind === 'project' && m.scope.id === project.id)
+    .sort((a, b) => Number(b.id === project.coordinatorId) - Number(a.id === project.coordinatorId));
+}
+export function openTask(ui: Workspace, t: Task) {
+  const botId =
+    ui.project && t.scope.kind === 'project' && ui.project.id === t.scope.id ? t.ownerId : ui.bot?.id;
+  if (botId) ui.open({ kind: 'task', taskId: t.taskId, botId });
+}
+export function control(ui: Workspace, t: Task, action: string, text?: string) {
+  const worker = ui.current?.role === 'worker' && ui.current.id === t.executor?.id;
+  const params: Params = {
+    kind: 'control',
+    sessionId: worker ? ui.current!.sessionId : ui.bot?.sessionId,
+    from: worker ? 'worker' : 'panel',
+    taskId: t.taskId,
+    version: t.version,
+    action,
+  };
+  if (text) params.text = text;
+  return ui.api.post('work', params);
+}

@@ -1,0 +1,208 @@
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import type { Home, Issue, Member, Project } from './api.ts';
+import { botFor, type Client } from './client.ts';
+import type { Audience, HomePage, Panel, PanelRoute } from './context.ts';
+import type { useLayout } from './layout.tsx';
+
+type Frame = {
+  sid?: string;
+  page?: HomePage;
+  panel?: PanelRoute;
+  audience: Audience;
+  replyId?: string;
+  replyVersion?: Issue['revision'];
+};
+const empty: Audience = { team: false, mentions: [] };
+
+function panelFor(member: Member, home: Home, tab?: Panel): PanelRoute {
+  const bot = botFor(member, home);
+  if (!bot) return { kind: 'session', id: member.id, tab: tab ?? 'overview', full: true };
+  if (member.scope.kind === 'project' && tab !== 'work')
+    return { kind: 'project', id: member.scope.id, tab: tab ?? 'overview', full: true };
+  return { kind: 'bot', id: bot.id, tab: tab ?? 'work', full: true };
+}
+
+// Navigation retains only identities and presentation state. Re-resolve members,
+// requests and authorization from the latest workspace on every return.
+export function useNavigation(
+  client: Client,
+  home: Home,
+  current: Member | undefined,
+  panes: ReturnType<typeof useLayout>,
+  close: () => void,
+  say: (text: string) => void,
+) {
+  const { phone, narrow } = panes;
+  const [page, setPage] = useState<HomePage | undefined>(() => (phone ? 'messages' : undefined));
+  const [lastPage, retain] = useState<HomePage>('messages');
+  const [route, setRoute] = useState<PanelRoute>();
+  const [requested, request] = useState<{ sid: string; tab: Panel }>();
+  const [answer, replyTo] = useState<Issue>();
+  const [audience, setAudience] = useState<Audience>(empty);
+  const [jumpTo, target] = useState<string>();
+  const history = useRef<Frame[]>([]);
+  const member = (id?: string) => home.members.find((m) => m.sessionId === id);
+  const valid = (r: PanelRoute) =>
+    r.kind === 'project' ? home.projects.some((p) => p.id === r.id) : home.members.some((m) => m.id === r.id);
+  const initialTab = requested?.sid === current?.sessionId ? requested?.tab : undefined;
+  const panel = route && valid(route) ? route : current && panelFor(current, home, initialTab);
+  const focus = () =>
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('#message')?.focus());
+  function remember() {
+    if (!phone) return;
+    const list = history.current;
+    list.push({
+      sid: current?.sessionId,
+      page,
+      panel: panes.drawer === 'right' ? panel : undefined,
+      audience,
+      replyId: answer?.requestId,
+      replyVersion: answer?.revision,
+    });
+    if (list.length > 40) list.shift();
+  }
+  function selectPage(value: HomePage) {
+    close();
+    history.current = [];
+    panes.read();
+    setPage(value);
+    retain(value);
+  }
+  const resetAfterIdle = useEffectEvent(() => selectPage('messages'));
+  useEffect(() => {
+    if (!phone) return;
+    let hiddenAt: number | undefined;
+    const resume = () => {
+      if (document.hidden) hiddenAt = Date.now();
+      else {
+        if (hiddenAt && Date.now() - hiddenAt > 15 * 60_000 && !client.snapshot().openItem) {
+          resetAfterIdle();
+        }
+        hiddenAt = undefined;
+      }
+    };
+    document.addEventListener('visibilitychange', resume);
+    return () => document.removeEventListener('visibilitychange', resume);
+  }, [client, phone]);
+  function view(next: PanelRoute) {
+    if (panes.drawer !== 'right' || panel?.kind !== next.kind || panel?.id !== next.id) remember();
+    request(undefined);
+    setRoute(next);
+    panes.reveal();
+  }
+  function showBot(m: Member, tab: Panel = 'work') {
+    const bot = botFor(m, home);
+    if (bot) view({ kind: 'bot', id: bot.id, tab, full: tab !== 'work' });
+  }
+  function showProject(p: Project, tab: Panel = 'overview') {
+    view({ kind: 'project', id: p.id, tab, full: true });
+  }
+  function show(tab: Panel) {
+    if (current && tab === 'work' && panel?.kind === 'project' && panel.id === current.scope.id)
+      view({ ...panel, tab });
+    else if (current) view(panelFor(current, home, tab));
+  }
+  function go(sid: string, tab?: Panel, created = false) {
+    const next = member(sid);
+    if (!created && !next) {
+      say('成员已变更，请刷新后再试');
+      return;
+    }
+    if (sid !== current?.sessionId || page || panes.drawer === 'right') remember();
+    close();
+    panes.read();
+    setPage(undefined);
+    target(undefined);
+    if (sid !== current?.sessionId) {
+      replyTo(undefined);
+      setAudience(empty);
+    }
+    // Desktop project tabs follow other members of that same project.
+    const keep = panel?.kind === 'project' && next?.scope.kind === 'project' && panel.id === next.scope.id;
+    // A creation receipt can arrive before the workspace's member projection.
+    request(created && tab && !next ? { sid, tab } : undefined);
+    setRoute(tab && next ? panelFor(next, home, tab) : keep ? panel : undefined);
+    void client.select(sid, created).catch(client.warn);
+    if (tab) panes.reveal();
+    else if (!narrow) focus();
+  }
+  function navigateBack() {
+    if (!phone) {
+      panes.read();
+      return;
+    }
+    let prior = history.current.pop();
+    while (prior && !prior.page && !member(prior.sid)) prior = history.current.pop();
+    if (!prior) {
+      if (panes.drawer) panes.read();
+      else selectPage('messages');
+      return;
+    }
+    const sid = member(prior.sid)?.sessionId;
+    request(undefined);
+    if (sid && sid !== current?.sessionId) void client.select(sid).catch(client.warn);
+    target(undefined);
+    const { replyId, replyVersion } = prior;
+    replyTo(
+      client
+        .snapshot()
+        .issues.find(
+          (i) => i.requestId === replyId && i.revision === replyVersion && i.available && !i.automatic,
+        ),
+    );
+    setAudience(prior.audience);
+    setPage(prior.page);
+    if (prior.panel && valid(prior.panel)) {
+      setRoute(prior.panel);
+      panes.reveal();
+    } else {
+      setRoute(undefined);
+      panes.read();
+    }
+  }
+  useEffect(() => {
+    if (phone) return;
+    history.current = [];
+    setPage(undefined);
+  }, [phone]);
+  function reply(i?: Issue) {
+    close();
+    if (i && (!current || !i.path.includes(current.sessionId) || page)) go(i.sessionId);
+    panes.read();
+    replyTo(i);
+    focus();
+  }
+  function jump(sid: string, mid: string) {
+    if (!member(sid)) return say('来源已不可用');
+    go(sid);
+    target(mid);
+  }
+  return {
+    page,
+    lastPage,
+    selectPage,
+    route: panel,
+    setRoute,
+    toggleRight: () => {
+      if (phone && panes.drawer === 'right') navigateBack();
+      else if (phone && current) view(panelFor(current, home));
+      else panes.toggleRight();
+    },
+    bindings: {
+      panel: panel?.tab ?? 'overview',
+      show,
+      showProject,
+      showBot,
+      navigateBack,
+      jump,
+      jumpTo,
+      clearJump: () => target(undefined),
+      audience,
+      setAudience,
+      answer,
+      reply,
+      focus,
+      go,
+    },
+  };
+}

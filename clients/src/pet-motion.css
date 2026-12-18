@@ -1,0 +1,270 @@
+.pet-body,
+.pet-eyes,
+.pet-prop {
+  transform-origin: 50px 86px;
+}
+.pet-eyes {
+  transform-origin: 50px 54px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pet-body {
+    animation: petIdle 4s ease-in-out infinite;
+  }
+  .pet-idle .pet-eyes,
+  .pet-working .pet-eyes {
+    animation: petBlink 5.3s infinite;
+  }
+  .pet-working .pet-body {
+    animation: petWork 1.45s ease-in-out infinite;
+  }
+  .pet-asking .pet-body {
+    animation: petAsk 2.6s ease-in-out infinite;
+  }
+  .pet-paused .pet-body {
+    animation: petIdle 6.3s ease-in-out infinite;
+  }
+  .pet-done .pet-body {
+    animation: petJoy 3.6s ease-out infinite;
+  }
+}
+@keyframes petBlink {
+  0%,
+  88%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  90% {
+    transform: scaleY(0.06);
+  }
+}
+@keyframes petIdle {
+  50% {
+    transform: scale(0.98, 1.035) translateY(-1px);
+  }
+}
+@keyframes petWork {
+  35%,
+  75% {
+    transform: translateY(2px) rotate(-3deg);
+  }
+  55% {
+    transform: rotate(2deg);
+  }
+}
+@keyframes petAsk {
+  25%,
+  60% {
+    transform: rotate(7deg) translateY(-2px);
+  }
+}
+@keyframes petJoy {
+  10%,
+  24% {
+    transform: translateY(-5px);
+  }
+  17% {
+    transform: scaleY(0.95);
+  }
+  30%,
+  100% {
+    transform: none;
+  }
+}
+.worker-orb .pet-body {
+  transform-origin: 50px 91px;
+}
+.worker-orb .pet-eyes {
+  transform-origin: 50px 48px;
+}
+.worker-orb .orb-pupils {
+  transform-origin: 50px 48px;
+}
+.worker-orb .orb-tool {
+  transform-origin: 80px 80px;
+}
+.worker-orb.pet-paused {
+  filter: saturate(0.84) brightness(0.98);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .worker-orb.pet-idle .pet-body {
+    animation: orbSquish 3.8s ease-in-out infinite;
+    animation-delay: var(--pet-delay);
+  }
+  .worker-orb.pet-idle .pet-eyes {
+    animation: orbBlink 5.2s ease-in-out infinite;
+    animation-delay: var(--pet-delay);
+  }
+  .worker-orb.pet-idle .orb-pupils {
+    animation: orbGlanceIdle 7.4s ease-in-out infinite;
+    animation-delay: var(--pet-delay);
+  }
+  .worker-orb.pet-working .pet-body {
+    animation: orbWorkSquish 1.65s ease-in-out infinite;
+    animation-delay: var(--pet-delay);
+  }
+  .worker-orb.pet-working .pet-eyes {
+    animation: orbBlink 4.6s ease-in-out infinite;
+    animation-delay: var(--pet-delay);
+  }
+  .worker-orb.pet-working .orb-pupils {
+    animation: orbGlanceWork 2.8s ease-in-out infinite;
+    animation-delay: var(--pet-delay);
+  }
+  .worker-orb.pet-working .orb-tool {
+    animation: orbInspect 2.1s cubic-bezier(0.36, 0.08, 0.25, 1) infinite;
+    animation-delay: var(--pet-delay);
+  }
+  .worker-orb.pet-asking .pet-body {
+    animation: orbAskTilt 2.7s ease-in-out infinite;
+    animation-delay: var(--pet-delay);
+  }
+  .worker-orb.pet-asking .orb-pupils {
+    animation: orbGlanceAsk 2.7s ease-in-out infinite;
+    animation-delay: var(--pet-delay);
+  }
+  .worker-orb.pet-paused .pet-body {
+    animation: orbSleep 5.8s ease-in-out infinite;
+    animation-delay: var(--pet-delay);
+  }
+  .worker-orb.pet-done .pet-body {
+    animation: orbHop 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    animation-delay: var(--pet-delay);
+  }
+  .worker-orb.pet-done .orb-tool {
+    animation: orbCelebrateTool 3.2s ease-out infinite;
+    animation-delay: var(--pet-delay);
+  }
+}
+@keyframes orbSquish {
+  0%,
+  100% {
+    transform: scale(1, 1) translateY(0);
+  }
+  48% {
+    transform: scale(1.032, 0.966) translateY(0.8px);
+  }
+  74% {
+    transform: scale(0.986, 1.022) translateY(-0.6px);
+  }
+}
+@keyframes orbWorkSquish {
+  0%,
+  100% {
+    transform: scale(1, 1) translateY(0) rotate(0deg);
+  }
+  30% {
+    transform: scale(1.04, 0.955) translateY(1.2px) rotate(-2deg);
+  }
+  65% {
+    transform: scale(0.98, 1.028) translateY(-1px) rotate(2.5deg);
+  }
+}
+@keyframes orbAskTilt {
+  0%,
+  100% {
+    transform: rotate(0deg) translateY(0);
+  }
+  35%,
+  62% {
+    transform: rotate(-6deg) translateY(-1.6px) scale(0.99, 1.02);
+  }
+}
+@keyframes orbSleep {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.035, 0.96) translateY(1px);
+  }
+}
+@keyframes orbHop {
+  0%,
+  38%,
+  100% {
+    transform: scale(1, 1) translateY(0);
+  }
+  8% {
+    transform: scale(1.06, 0.92) translateY(1.5px);
+  }
+  19% {
+    transform: scale(0.95, 1.06) translateY(-5.5px);
+  }
+  29% {
+    transform: scale(1.03, 0.965) translateY(0.6px);
+  }
+}
+@keyframes orbBlink {
+  0%,
+  86%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  89% {
+    transform: scaleY(0.06);
+  }
+}
+@keyframes orbGlanceIdle {
+  0%,
+  40%,
+  100% {
+    transform: translate(0, 0);
+  }
+  48%,
+  62% {
+    transform: translate(-2.6px, -0.6px);
+  }
+  72%,
+  86% {
+    transform: translate(2.2px, -0.8px);
+  }
+}
+@keyframes orbGlanceWork {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  35%,
+  65% {
+    transform: translate(2.6px, 2px);
+  }
+  80% {
+    transform: translate(-1px, 0.5px);
+  }
+}
+@keyframes orbGlanceAsk {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  35%,
+  65% {
+    transform: translate(0.5px, -2.5px);
+  }
+}
+@keyframes orbInspect {
+  0%,
+  100% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  42%,
+  58% {
+    transform: translate(-2.8px, -2.6px) rotate(-11deg);
+  }
+}
+@keyframes orbCelebrateTool {
+  0%,
+  36%,
+  100% {
+    transform: rotate(0deg);
+  }
+  18% {
+    transform: translateY(-2.5px) rotate(10deg);
+  }
+}
+.pet-body,
+.pet-eyes {
+  animation-delay: var(--pet-delay);
+}

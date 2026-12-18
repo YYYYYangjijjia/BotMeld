@@ -1,0 +1,356 @@
+.nav-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--title-height);
+  padding: 0 24px;
+  justify-content: space-between;
+}
+.nav-head .brand {
+  margin-right: auto;
+}
+.shortcuts,
+.directory,
+.nav-bottom {
+  padding-inline: 14px;
+}
+.shortcuts {
+  padding-top: 5px;
+  display: grid;
+  gap: 3px;
+}
+.shortcuts > button,
+.new-chat {
+  padding: 0 12px;
+  justify-content: flex-start;
+  gap: 11px;
+  min-height: 36px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.new-chat {
+  flex: 1;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.shortcuts > button:hover,
+.contact:hover,
+.project-title:hover,
+.board-shortcut:hover,
+.placeholder:hover {
+  background: var(--hover);
+}
+.directory {
+  overflow: auto;
+  overflow-x: hidden;
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 20px;
+}
+.nav-group {
+  margin-top: 23px;
+}
+.nav-group > .label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--dim);
+  font-size: 12px;
+  min-height: 34px;
+  padding: 0 6px 0 10px;
+  margin-bottom: 3px;
+}
+.nav-group > .label .icon {
+  width: 27px;
+  height: 27px;
+}
+.placeholder {
+  display: flex;
+  justify-content: flex-start;
+  color: var(--dim);
+  width: 100%;
+  min-height: 36px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.contact {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  position: relative;
+  padding-right: 3px;
+  border-radius: 10px;
+  gap: 3px;
+  isolation: isolate;
+  margin: 2px 0;
+  border: 1px solid transparent;
+}
+.contact.selected {
+  box-shadow: var(--shadow);
+  border-color: var(--line);
+  background: var(--paper);
+}
+.contact.selected .nav-title > :first-child {
+  font-weight: 600;
+}
+.contact > .identity {
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+  justify-content: flex-start;
+  text-align: left;
+  height: 39px;
+  padding: 0 0 0 8px;
+}
+.contact .identity:hover:not(:disabled) {
+  background: none;
+}
+.nav-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+.nav-title,
+.preview {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.nav-title {
+  justify-content: space-between;
+}
+.nav-title > small {
+  flex: 0 1 auto;
+  max-width: 48%;
+}
+.nav-title > span {
+  flex: 1 0 40%;
+}
+.contact > .icon {
+  width: 21px;
+  height: 26px;
+}
+.contact .more {
+  opacity: 0;
+}
+.contact:is(:hover, :focus-within) .more {
+  opacity: 1;
+}
+.contact .count {
+  width: 19px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.contact .count:empty {
+  visibility: hidden;
+}
+.busy-dot,
+.state i,
+.connection i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.busy-dot {
+  box-shadow: 0 0 0 3px var(--tint);
+  animation: working 2s ease-in-out infinite;
+}
+@keyframes working {
+  50% {
+    box-shadow: 0 0 0 1px var(--tint);
+  }
+}
+.contact.global {
+  padding: 0 10px 0 0;
+  margin: 4px 0;
+  gap: 0;
+}
+.contact.global > .identity {
+  height: 59px;
+  gap: 8px;
+  padding: 0 0 0 8px;
+}
+.contact.global .nav-info {
+  gap: 3px;
+  position: relative;
+}
+.global .nav-title {
+  font-size: 15px;
+}
+.global .nav-title time {
+  min-width: 40px;
+  text-align: right;
+}
+.global .preview {
+  padding-right: 32px;
+}
+.global .count {
+  position: absolute;
+  right: 10px;
+  bottom: 9px;
+  min-height: 18px;
+  width: auto;
+}
+.global > .icon {
+  position: absolute;
+  bottom: 5px;
+  right: 7px;
+}
+.global:hover > .icon {
+  background: var(--hover);
+}
+.global:not(:hover, :focus-within) > .fold {
+  opacity: 0;
+}
+.global:is(:hover, :focus-within) .count {
+  visibility: hidden;
+}
+.child {
+  margin-left: 27px;
+}
+.child > .identity {
+  height: 32px;
+  gap: 6px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.child .nav-title > svg {
+  color: var(--accent);
+}
+.project-title {
+  display: flex;
+  align-items: center;
+  height: 38px;
+  border-radius: 9px;
+  padding: 0 4px 0 2px;
+  gap: 3px;
+}
+.project-title > button:first-child {
+  display: flex;
+  justify-content: flex-start;
+  text-align: left;
+  flex: 1;
+  gap: 8px;
+  height: 100%;
+  padding: 0 0 0 10px;
+}
+.project-title > button:first-child:hover:not(:disabled) {
+  background: none;
+}
+.project-title .badge {
+  margin-left: auto;
+}
+.project-title svg {
+  color: var(--dim);
+}
+.project-title .icon {
+  width: 24px;
+  height: 26px;
+}
+.project-list {
+  margin-left: 8px;
+  padding-bottom: 2px;
+}
+.board-shortcut {
+  width: 100%;
+  height: 35px;
+  text-align: left;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 0 12px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.nav-bottom {
+  border-top: 1px solid var(--line);
+  padding: 10px 13px max(10px, env(safe-area-inset-bottom));
+  margin-top: auto;
+}
+.update-pill {
+  width: 100%;
+  gap: 7px;
+  margin-bottom: 6px;
+  padding: 7px;
+  border-radius: 9px;
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 12px;
+}
+.nav-bottom > .caution {
+  display: block;
+  margin: 0 auto 6px;
+  font-size: 12px;
+}
+.nav-bottom .row {
+  gap: 2px;
+}
+.nav-bottom .icon {
+  width: 27px;
+}
+.connection {
+  gap: 9px;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--dim);
+  padding: 6px 7px;
+}
+.connection i,
+.state i {
+  background: var(--warn);
+}
+.connection i.ok,
+.state i.ok {
+  background: var(--ok);
+}
+.swatches {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  gap: 3px;
+  padding: 3px 6px;
+  background: var(--soft);
+}
+.swatches button {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  padding: 3px;
+  position: relative;
+}
+.swatches button::before {
+  display: block;
+  content: '';
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border-bottom: 7px solid var(--sample2);
+  outline: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--sample1);
+  transform: rotate(-45deg);
+}
+.swatches .mist {
+  --sample1: #e9f2ff;
+  --sample2: #2570d9;
+}
+.swatches .warm {
+  --sample1: #f8edd5;
+  --sample2: #b56532;
+}
+.swatches .astral {
+  --sample1: #e1e3ff;
+  --sample2: #6266d8;
+}
+.swatches [aria-pressed='true'] {
+  background: none;
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1px;
+}

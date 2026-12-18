@@ -1,0 +1,36 @@
+# Local workspace instructions and attachments
+/AGENTS.md
+/AGENTS.override.md
+/.codex-attachments/
+
+# Credentials, private SSH launch settings and signing material
+ssh.json
+*.local.json
+*.pfx
+*.p12
+*.key
+*.pem
+.ssh/
+.env
+.env.*
+!.env.example
+
+# Server state and generated user content
+.botmeld/
+.botmeld-uploads/
+**/bots/*/workspace/
+**/projects/*/workspace/
+*.sqlite*
+connection.bin
+connection.bin.new
+drafts.bin
+drafts.bin.new
+
+# Local diagnostics and test output
+*.log
+*.bak
+*.dmp
+*.dump
+test-results/
+playwright-report/
+blob-report/

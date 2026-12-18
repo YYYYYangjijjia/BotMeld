@@ -1,0 +1,685 @@
+import {ProjectFiles} from './ProjectFiles.tsx';
+import { Memory } from './Memory.tsx';
+import { Relationships } from './Relationships.tsx';
+import { useState, useRef, useLayoutEffect, type ReactNode } from 'react';
+import {
+  ArrowLeft,
+  BellPlus,
+  ChevronUp,
+  ChevronRight,
+  ChevronDown,
+  FileText,
+  History,
+  Maximize2,
+  Minimize2,
+  Network,
+  Pin,
+  Plus,
+  Settings2,
+  SquareStack,
+  UserPlus,
+  UsersRound,
+  Workflow,
+  X,
+} from 'lucide-react';
+import type { Member, Task } from './api.ts';
+import { caption, memberName, openTask, status, taskLabels, teamBots, type Panel, useUI } from './context.ts';
+import { Avatar, Badge, Empty, Icon, ProjectIcon, Row, Time } from './shared.tsx';
+import { IssueRow } from './Questions.tsx';
+import { BoardPanel } from './Board.tsx';
+import { ReportView } from './Work.tsx';
+import { AttachmentShelf } from './Attachments.tsx';
+
+const tabs: Record<Panel, string> = {
+  overview: '总览',
+  work: '工作',
+  board: '共享板',
+  members: '成员',
+  files: '文件',
+  memory: '记忆',
+};
+function Page({
+  visible,
+  children,
+  offsets,
+}: {
+  visible: boolean;
+  children: ReactNode;
+  offsets: Map<string, number>;
+}) {
+  const { data, bot, project, current, panel } = useUI();
+  const el = useRef<HTMLDivElement>(null);
+  const key = (project ? 'project:' + project.id : 'session:' + current?.id) + ':' + panel;
+  const pending = !!bot && !data.desk;
+  // The inspector is keyed by project / private scope. Keep only the pixel
+  // offset, never another member's answers or task data, between loads.
+  useLayoutEffect(() => {
+    if (visible && !pending && el.current) el.current.scrollTop = offsets.get(key) ?? 0;
+  }, [visible, pending, offsets, key]);
+  return (
+    <div
+      ref={el}
+      className="panel-body scroll"
+      hidden={!visible}
+      onScroll={(e) => {
+        if (visible && !pending && e.currentTarget.clientHeight) offsets.set(key, e.currentTarget.scrollTop);
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+function Group({ name, action, children }: { name: ReactNode; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="group">
+      <div className="section-title">
+        <h3>{name}</h3>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+export function Job({ t }: { t: Task }) {
+  const ui = useUI(),
+    { home } = ui;
+  const executor = home.members.find((m) => m.id === t.executor?.id);
+  const project = t.scope.kind === 'project' && home.projects.find((p) => p.id === t.scope.id);
+  return (
+    <Row
+      className="job"
+      lead={executor ? <Avatar member={executor} size={29} /> : <Workflow size={17} />}
+      titleText={t.title}
+      detail={
+        <>
+          {project ? project.name + ' · ' : ''}T-{t.number} ·{' '}
+          {t.executor?.name ?? memberName(home, t.ownerId)} · <Time at={t.updatedAt} />
+        </>
+      }
+      tail={<span className={'job-status ' + t.status}>{t.stale ? '依据变更' : taskLabels[t.status]}</span>}
+      onClick={() => openTask(ui, t)}
+    />
+  );
+}
+function FileRow({ t, read }: { t: Task; read: () => void }) {
+  return t.report ? (
+    <Row
+      icon={FileText}
+      title={t.report.name}
+      titleText={t.title + '.md'}
+      detail={
+        <>
+          T-{t.number} · v{t.report.version} · <Time at={t.updatedAt} />
+        </>
+      }
+      onClick={read}
+    />
+  ) : null;
+}
+function Pending() {
+  const { pending, project, bot, current, open } = useUI();
+  const relevant = pending.filter((i) =>
+    project ? i.projectId === project.id : i.path.includes((bot ?? current)!.sessionId),
+  );
+  if (!relevant.length) return null;
+  return (
+    <Group
+      name={
+        <>
+          待处理 <small>{relevant.length}</small>
+        </>
+      }
+      action={
+        <button className="link" onClick={() => open({ kind: 'inbox' })}>
+          收件箱
+        </button>
+      }
+    >
+      {relevant.map((i) => (
+        <IssueRow key={i.requestId} issue={i} />
+      ))}
+    </Group>
+  );
+}
+function Roster() {
+  const { home, data, project, go, open, show } = useUI();
+  if (!project) return null;
+  return (
+    <Group
+      name="项目成员"
+      action={
+        <button className="link" onClick={() => show('members')}>
+          全部 <ChevronRight size={13} />
+        </button>
+      }
+    >
+      <div className="mini-team team-roster scroll">
+        {teamBots(home, project).map((m) => (
+          <button
+            key={m.id}
+            onClick={() => go(m.sessionId)}
+            aria-current={m.sessionId === data.selected}
+            title={'与 ' + m.name + ' 聊天'}
+          >
+            <Avatar member={m} size={37} />
+            <span className="clip">{m.name}</span>
+            <small className="clip">{project.coordinatorId === m.id ? '协调者' : caption(m)}</small>
+            <Badge count={home.counts.sessions[m.sessionId]} />
+          </button>
+        ))}
+        <Icon label="添加成员" icon={Plus} onClick={() => open({ kind: 'newBot', project })} />
+      </div>
+    </Group>
+  );
+}
+function Overview({ read }: { read: (t: Task) => void }) {
+  const ui = useUI();
+  const { home, project, bot, current, show, open, tasks, data } = ui;
+  const currentTasks = data.desk?.current ?? [];
+  const files = tasks.filter((t) => t.report).slice(0, 3);
+  const active = tasks.toSorted((a, b) => b.updatedAt - a.updatedAt).slice(0, 4);
+  const taskLink = (
+    <button className="link" onClick={() => show('work')}>
+      任务看板 <ChevronRight size={13} />
+    </button>
+  );
+  return (
+    <>
+      <Roster />
+      <Pending />
+      {current?.quick && (
+        <Row
+          titleText="管理独立对话"
+          icon={Settings2}
+          onClick={() => open({ kind: 'quick', sessionId: current.sessionId })}
+        />
+      )}
+      {bot && !bot.quick && (
+        <Group
+          name={
+            <>
+              进行中 <small>{currentTasks.length}</small>
+            </>
+          }
+          action={taskLink}
+        >
+          {currentTasks.slice(0, 3).map((t) => (
+            <Job t={t} key={t.taskId} />
+          ))}
+          {!currentTasks.length && (
+            <Row
+              icon={Workflow}
+              titleText="派发工作"
+              detail={'交给 ' + bot.name + ' 跟进'}
+              onClick={() => open({ kind: 'delegate', bot })}
+            />
+          )}
+        </Group>
+      )}
+      {files.length > 0 && (
+        <Group
+          name={project ? '项目成果' : '最近成果'}
+          action={
+            <button className="link" onClick={() => show('files')}>
+              全部 <ChevronRight size={13} />
+            </button>
+          }
+        >
+          {files.map((t) => (
+            <FileRow t={t} read={() => read(t)} key={t.taskId} />
+          ))}
+        </Group>
+      )}
+      {active.length > 0 && (
+        <Group name="最近动态" action={<History size={15} />}>
+          <div className="activity-list">
+            {active.map((t) => (
+              <button key={t.taskId} onClick={() => openTask(ui, t)}>
+                <span>
+                  <b className="clip">
+                    {t.executor?.name ?? memberName(home, t.ownerId)} · {taskLabels[t.status]}
+                  </b>
+                  <Time at={t.updatedAt} />
+                </span>
+                <span>{t.progress || t.report?.summary || t.title}</span>
+              </button>
+            ))}
+          </div>
+        </Group>
+      )}
+      {project && bot && (
+        <Row
+          lead={<Avatar member={bot} size={27} />}
+          titleText={'查看 ' + bot.name + ' 的工作'}
+          onClick={() => ui.showBot(bot)}
+        />
+      )}
+    </>
+  );
+}
+
+function Seat({ m }: { m: Member }) {
+  const { data, go, home, open, showBot } = useUI();
+  const s = home.sessions.find((v) => v.id === m.sessionId);
+  return (
+    <div className={'seat' + (data.selected === m.sessionId ? ' active' : '')}>
+      <button
+        title={'打开 ' + m.name + ' 的会话'}
+        onClick={() => go(m.sessionId)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          open({ kind: 'profile', member: m });
+        }}
+      >
+        {m.pinned && <Pin className="pinned" size={12} />}
+        <Avatar member={m} size={m.role === 'worker' ? 43 : 48} />
+        <strong className="clip">{m.name}</strong>
+        <small className="clip">
+          {m.role === 'worker' && m.creatorId && !m.title
+            ? memberName(home, m.creatorId) + ' 的 Worker'
+            : caption(m)}
+        </small>
+        <small
+          className={
+            m.needsHuman ? 'caution' : m.busy && (!m.taskStatus || m.taskStatus === 'running') ? 'live' : ''
+          }
+        >
+          {status(m, s)}
+        </small>
+      </button>
+      {m.role === 'bot' && (
+        <button className="link seat-work" onClick={() => showBot(m)}>
+          查看工作
+        </button>
+      )}
+      <Icon
+        label={'编辑 ' + m.name}
+        icon={Settings2}
+        size={13}
+        onClick={() => open({ kind: 'profile', member: m })}
+      />
+    </div>
+  );
+}
+function People() {
+  const { bot, data, project, open } = useUI();
+  const [mode, setMode] = useState<'seats' | 'org' | 'live'>('seats');
+  const members = data.desk?.members ?? [];
+  const bots = members.filter((m) => m.role === 'bot' && !m.archived);
+  const archived = members.filter((m) => m.archived);
+  const coordinator = bots.find((m) => m.id === project?.coordinatorId) ?? bot;
+  const [showPast, setPast] = useState(false);
+  if (!bot) return null;
+  return (
+    <>
+      <div className="section-title">
+        <h3>{project ? '项目团队' : bot.name + ' 的工作组'}</h3>
+        <div className="row">
+          {project && (
+            <button className="link" onClick={() => open({ kind: 'newBot', project })}>
+              <UserPlus size={14} />
+              Bot
+            </button>
+          )}
+          <button className="link" onClick={() => open({ kind: 'newWorker', bot })}>
+            <Plus size={14} />
+            Worker
+          </button>
+        </div>
+      </div>
+      <div className="segments">
+        <button aria-pressed={mode === 'seats'} onClick={() => setMode('seats')}>
+          <UsersRound size={14} />
+          工位
+        </button>
+        <button aria-pressed={mode === 'org'} onClick={() => setMode('org')}>
+          组织结构
+        </button>
+        <button aria-pressed={mode === 'live'} onClick={() => setMode('live')}>
+          <Network size={14} />
+          协作
+        </button>
+      </div>
+      {mode === 'seats' && (
+        <div className="seats">
+          {members
+            .filter((m) => !m.archived)
+            .map((m) => (
+              <Seat key={m.id} m={m} />
+            ))}
+        </div>
+      )}
+      {mode !== 'seats' && coordinator && (
+        <Relationships key={mode} stars={mode === 'live'} leader={coordinator} group={members} />
+      )}
+      {archived.length > 0 && (
+        <Group
+          name={
+            <button onClick={() => setPast(!showPast)}>
+              <ChevronDown size={13} />
+              已归档 · {archived.length}
+            </button>
+          }
+        >
+          {showPast && (
+            <div className="seats">
+              {archived.map((m) => (
+                <Seat key={m.id} m={m} />
+              ))}
+            </div>
+          )}
+        </Group>
+      )}
+    </>
+  );
+}
+function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
+  const { data, bot, project, home, open, showProject, go } = useUI();
+  const [scope, choose] = useState('all');
+  const desk = data.desk;
+  const workers = desk?.members.filter((m) => m.role === 'worker' && !m.archived) ?? [];
+  const relatedProjects =
+    !bot || project
+      ? []
+      : home.projects.filter((p) =>
+          bot.scope.kind === 'project'
+            ? bot.scope.id === p.id
+            : desk?.directory.projects.some((d) => d.id === p.id && d.mode !== 'none'),
+        );
+  const count = home.reminders.filter((r) => r.sessionId === bot?.sessionId).length;
+  const matches = (t: Task) =>
+    scope === 'all' || (scope === 'private' && t.scope.kind === 'private') || scope === t.scope.id;
+  const current = desk?.current.filter(matches) ?? [],
+    history = desk?.history.filter(matches) ?? [];
+  return (
+    <>
+      {bot?.scope.kind === 'project' &&
+        relatedProjects.map((p) => (
+          <Row key={p.id} lead={<ProjectIcon p={p} />} titleText={p.name} onClick={() => showProject(p)} />
+        ))}
+      <Pending />
+      {desk?.directory.projects.some((p) => p.mode !== 'none') && (
+        <select aria-label="工作范围" value={scope} onChange={(e) => choose(e.target.value)}>
+          <option value="all">全部工作</option>
+          <option value="private">私下委派及助手协作</option>
+          {desk.directory.projects
+            .filter((p) => p.mode !== 'none')
+            .map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+        </select>
+      )}
+      <Group
+        name={(project ? '全队进行中 · ' : '进行中 · ') + current.length}
+        action={
+          bot && (
+            <button
+              className="link"
+              aria-label={'交给 ' + bot.name + ' 派工'}
+              onClick={() => open({ kind: 'delegate', bot })}
+            >
+              <Plus size={15} />
+              派工
+            </button>
+          )
+        }
+      >
+        {current.map((t) => (
+          <Job key={t.taskId} t={t} />
+        ))}
+        {!current.length && <Empty>暂时没有进行中的任务</Empty>}
+      </Group>
+      {half && (
+        <button className="item all-work" onClick={expand}>
+          全部工作与 Worker <ChevronUp size={16} />
+        </button>
+      )}
+      {!half && !!history.length && (
+        <Group name={'历史任务 · ' + history.length}>
+          {history.map((t) => (
+            <Job key={t.taskId} t={t} />
+          ))}
+        </Group>
+      )}
+      {!project && bot && !half && (
+        <>
+          <Group
+            name={'Worker · ' + workers.length}
+            action={
+              <button className="link" onClick={() => open({ kind: 'newWorker', bot })}>
+                添加
+              </button>
+            }
+          >
+            {workers.map((m) => (
+              <Row
+                key={m.id}
+                lead={<Avatar member={m} size={29} />}
+                titleText={m.name}
+                tail={<small>{status(m)}</small>}
+                onClick={() => go(m.sessionId)}
+              />
+            ))}
+          </Group>
+          {bot.scope.kind === 'private' && (
+            <Group name="相关项目">
+              {relatedProjects.map((p) => (
+                <Row
+                  key={p.id}
+                  lead={<ProjectIcon p={p} />}
+                  titleText={p.name}
+                  onClick={() => showProject(p)}
+                />
+              ))}
+              <Row
+                icon={SquareStack}
+                titleText="跨项目协作"
+                onClick={() => open({ kind: 'access', member: bot })}
+              />
+              <Row
+                icon={BellPlus}
+                titleText="定时任务"
+                detail={count + ' 项计划'}
+                onClick={() => open({ kind: 'remind' })}
+              />
+            </Group>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+function Grip({ full, change, hide }: { full: boolean; change: (full: boolean) => void; hide: () => void }) {
+  const from = useRef<number | undefined>(undefined);
+  const moved = useRef(false);
+  return (
+    <button
+      className="grip"
+      aria-label={full ? '缩小工作面板' : '展开工作面板'}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        moved.current = false;
+        from.current = e.clientY;
+      }}
+      onPointerCancel={() => {
+        from.current = undefined;
+      }}
+      onPointerUp={(e) => {
+        if (from.current === undefined) return;
+        const distance = e.clientY - from.current;
+        from.current = undefined;
+        if (Math.abs(distance) < 32) return;
+        moved.current = true;
+        if (distance > 0 && !full) hide();
+        else change(distance < 0);
+      }}
+      onClick={(e) => {
+        if (!moved.current || !e.detail) change(!full);
+      }}
+    >
+      <i />
+    </button>
+  );
+}
+function Attachments() {
+  const { home, project, current, bot } = useUI();
+  const [member, pick] = useState('');
+  if (!project) return current?.role === 'bot' ? <AttachmentShelf sid={current.sessionId} /> : null;
+  const team = teamBots(home, project);
+  const actor = team.find((m) => m.id === member) ?? bot ?? team[0];
+  if (!actor) return null;
+  return (
+    <>
+      <div className="row attachment-source">
+        <Avatar member={actor} size={24} />
+        <select aria-label="查看成员的对话附件" value={actor.id} onChange={(e) => pick(e.target.value)}>
+          {team.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <AttachmentShelf key={actor.sessionId} sid={actor.sessionId} />
+    </>
+  );
+}
+export function Inspector({
+  offsets,
+  hide,
+  expanded,
+  expand,
+  narrow,
+  phone,
+  full,
+  setFull,
+  fallback,
+}: {
+  offsets: Map<string, number>;
+  hide: () => void;
+  expanded: boolean;
+  expand: () => void;
+  narrow: boolean;
+  phone: boolean;
+  full: boolean;
+  setFull: (value: boolean) => void;
+  fallback: ReactNode;
+}) {
+  const { panel, show, project, bot, tasks, current, open } = useUI();
+  const [file, select] = useState<{ taskId: string; version: number }>();
+  const options: Panel[] = !bot
+    ? ['overview', 'files']
+    : project
+      ? ['overview', 'board', 'members', 'work', 'files', 'memory']
+      : ['work', 'members', 'files', 'memory'];
+  const tab = options.includes(panel) ? panel : options[0];
+  const half = phone && !full && !!bot && !project;
+  const reports = tasks.filter((t) => t.report);
+  const read = (t: Task) => {
+    select({ taskId: t.taskId, version: t.report!.version });
+    show('files');
+  };
+  return (
+    <>
+      {phone && bot && !project && <Grip full={full} change={setFull} hide={hide} />}
+      <header className="panel-caption">
+        {phone && project && <Icon label="返回" icon={ArrowLeft} onClick={hide} />}
+        {project ? <ProjectIcon p={project} /> : bot && <Avatar member={bot} size={28} />}
+        <strong className="clip">
+          {project ? project.name : bot ? bot.name + ' 的工作' : current?.name}
+        </strong>
+        <span className="fill" />
+        {project ? (
+          <Icon label="项目设置" icon={Settings2} onClick={() => open({ kind: 'project', project })} />
+        ) : (
+          bot && (
+            <Icon
+              label={bot.name + ' 的成员设置'}
+              icon={Settings2}
+              onClick={() => open({ kind: 'profile', member: bot })}
+            />
+          )
+        )}
+        {!narrow && (
+          <Icon
+            label={expanded ? '还原右栏' : '展开右栏'}
+            size={15}
+            icon={expanded ? Minimize2 : Maximize2}
+            onClick={expand}
+          />
+        )}
+        <Icon label="关闭右栏" size={16} icon={X} onClick={hide} />
+      </header>
+      <header className="panel-head" hidden={half}>
+        <div className="tabs scroll" role="group" aria-label="工作栏页面">
+          {options.map((p) => (
+            <button
+              key={p}
+              aria-pressed={tab === p}
+              onClick={() => {
+                if (p === 'files' && tab === 'files') select(undefined);
+                show(p);
+              }}
+            >
+              {!project && p === 'members' ? 'Worker' : tabs[p]}
+            </button>
+          ))}
+        </div>
+      </header>
+      {fallback || (
+        <>
+          <Page offsets={offsets} visible={tab === 'overview'}>
+            <Overview read={read} />
+          </Page>
+          {bot && (
+            <>
+              <Page offsets={offsets} visible={tab === 'work'}>
+                <WorkList half={half} expand={() => setFull(true)} />
+              </Page>
+              <Page offsets={offsets} visible={tab === 'members'}>
+                <People />
+              </Page>
+              {tab === 'memory' && (
+                <Page offsets={offsets} visible>
+                  <Memory />
+                </Page>
+              )}
+            </>
+          )}
+          <Page offsets={offsets} visible={tab === 'files'}>
+            {bot && file && reports.some((t) => t.taskId === file.taskId) ? (
+              <>
+                <button className="link" onClick={() => select(undefined)}>
+                  <ArrowLeft size={15} />
+                  全部成果
+                </button>
+                <ReportView key={file.taskId + file.version} {...file} botId={bot.id} />
+              </>
+            ) : (
+              <>
+                {tab === 'files' && project && <ProjectFiles key={project.id} projectId={project.id}/>}
+                {tab === 'files' && <Attachments />}
+                {bot && (
+                  <Group name="成果文件">
+                    {reports.map((t) => (
+                      <FileRow key={t.taskId} t={t} read={() => read(t)} />
+                    ))}
+                    {!reports.length && <Empty>Worker 提交的报告会出现在这里。</Empty>}
+                  </Group>
+                )}
+              </>
+            )}
+          </Page>
+          {project && (
+            <div className="board-panel" hidden={tab !== 'board'}>
+              <BoardPanel offsets={offsets} />
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,1743 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BotMeld · UI 交互与动效定稿原型（Antigravity 交付稿）</title>
+  <style>
+    /* ==========================================================================
+       BotMeld UI & Motion Prototype (100% Self-Contained / Offline-Ready)
+       Author: Antigravity | Date: 2026-12-15
+       Spec companion: ./UI_DESIGN_SPEC.md
+       ========================================================================== */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      /* Motion Tokens (Single Source of Truth — matches UI_DESIGN_SPEC.md §5.1) */
+      --t-press: 110ms;
+      --t-quick: 150ms;
+      --t-standard: 220ms;
+      --t-slow: 300ms;
+      --ease-press: cubic-bezier(0.2, 0, 0, 1);
+      --ease-standard: cubic-bezier(0.2, 0.9, 0.2, 1);
+      --ease-slow: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+      /* Gallery Outer Shell */
+      --shell-bg: #F6F7F9;
+      --shell-card: #FFFFFF;
+      --shell-fg: #141821;
+      --shell-muted: #5F6878;
+      --shell-border: #E2E5EC;
+      --shell-primary: #1A62D6;
+      --shell-primary-fg: #FFFFFF;
+    }
+    body.shell-dark {
+      --shell-bg: #0B0D11;
+      --shell-card: #14171F;
+      --shell-fg: #EEF2F8;
+      --shell-muted: #8E98AA;
+      --shell-border: #252A36;
+      --shell-primary: #5D9BFF;
+      --shell-primary-fg: #081222;
+    }
+
+    body {
+      background: var(--shell-bg);
+      color: var(--shell-fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+      transition: background-color var(--t-standard) ease, color var(--t-standard) ease;
+    }
+
+    button, input { font: inherit; color: inherit; }
+    button { background: none; border: none; cursor: pointer; }
+    .tnum { font-variant-numeric: tabular-nums; }
+    .mono {
+      font-family: "Cascadia Code", "SF Mono", SFMono-Regular, ui-monospace, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .scroll-y { overflow-y: auto; }
+    .scroll-y::-webkit-scrollbar { width: 5px; height: 5px; }
+    .scroll-y::-webkit-scrollbar-track { background: transparent; }
+    .scroll-y::-webkit-scrollbar-thumb { background: rgba(128,128,128,0.22); border-radius: 999px; }
+    .no-sb::-webkit-scrollbar { display: none; }
+    .no-sb { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Tactile Physical Press (110ms crisp micro-feedback) */
+    .tactile {
+      transition: transform var(--t-press) var(--ease-press), background-color var(--t-quick) ease, color var(--t-quick) ease, box-shadow var(--t-standard) var(--ease-standard), border-color var(--t-standard) var(--ease-standard);
+    }
+    .tactile:active { transform: scale(0.972); }
+
+    /* Smooth Height Collapse / Expand (Zero abrupt popping!) */
+    .glide-wrap {
+      display: grid;
+      grid-template-rows: 0fr;
+      opacity: 0;
+      transition: grid-template-rows var(--t-slow) var(--ease-slow), opacity var(--t-standard) ease;
+    }
+    .glide-wrap.is-open {
+      grid-template-rows: 1fr;
+      opacity: 1;
+    }
+    .glide-inner { overflow: hidden; min-height: 0; }
+    .chev { display: inline-block; transition: transform var(--t-standard) var(--ease-standard); }
+    .chev.rot { transform: rotate(-90deg); }
+
+    /* Shell Wrapper */
+    .shell-wrap {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 20px 24px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .shell-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 14px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--shell-border);
+    }
+    .shell-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--shell-muted);
+      margin-bottom: 4px;
+    }
+    .shell-pill {
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--shell-card);
+      border: 1px solid var(--shell-border);
+      font-weight: 600;
+      color: var(--shell-fg);
+    }
+    .shell-title { font-size: 20px; font-weight: 650; letter-spacing: -0.015em; }
+    .shell-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+    .seg-group {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 11px;
+      background: var(--shell-card);
+      border: 1px solid var(--shell-border);
+      gap: 2px;
+    }
+    .seg-btn {
+      padding: 5px 11px;
+      border-radius: 8px;
+      font-weight: 500;
+      color: var(--shell-muted);
+    }
+    .seg-btn:hover { color: var(--shell-fg); }
+    .seg-btn.active { background: var(--shell-primary); color: var(--shell-primary-fg); }
+    .shell-action-btn {
+      padding: 7px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--shell-border);
+      background: var(--shell-card);
+      color: var(--shell-fg);
+      font-weight: 500;
+    }
+    .shell-action-btn.active {
+      background: var(--shell-primary);
+      border-color: var(--shell-primary);
+      color: var(--shell-primary-fg);
+    }
+    .shell-footer {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--shell-muted);
+      padding-top: 8px;
+      border-top: 1px solid var(--shell-border);
+    }
+
+    /* ==========================================================================
+       DESIGN TOKENS: 2 Palettes x Light/Dark (Matches UI_DESIGN_SPEC.md §2)
+       ========================================================================== */
+    .pal-mist.light {
+      --bm-ground: #F2F3F6;
+      --bm-sidebar: #F5F6F9;
+      --bm-paper: #FFFFFF;
+      --bm-card: #FFFFFF;
+      --bm-card-soft: #F7F8FA;
+      --bm-hover: rgba(15, 23, 42, 0.045);
+      --bm-active: rgba(15, 23, 42, 0.075);
+      --bm-line: rgba(15, 23, 42, 0.07);
+      --bm-line-strong: rgba(15, 23, 42, 0.125);
+      --bm-ink: #111622;
+      --bm-ink2: #5A6373;
+      --bm-quiet: #8D96A6;
+      --bm-span: rgba(110, 120, 138, 0.105);
+      --bm-span-hover: rgba(110, 120, 138, 0.18);
+      --bm-user-bg: #E6F0FC;
+      --bm-user-ink: #111827;
+      --bm-user-span: rgba(17, 24, 39, 0.08);
+      --bm-accent: #1A62D6;
+      --bm-accent-soft: #EAF2FE;
+      --bm-accent-ring: rgba(26, 98, 214, 0.22);
+      --bm-accent-ink: #FFFFFF;
+      --bm-mandate: #B45D12;
+      --bm-mandate-bg: #FEF8F0;
+      --bm-mandate-line: rgba(180, 93, 18, 0.25);
+      --bm-ok: #1A7F45;
+      --bm-ok-soft: #E8F6EE;
+      --bm-warn: #C76810;
+      --bm-warn-soft: #FFF2E3;
+      --bm-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px -4px rgba(15, 23, 42, 0.05);
+      --bm-dock-shadow: 0 8px 26px -8px rgba(15, 23, 42, 0.12), 0 1px 2px rgba(15, 23, 42, 0.05);
+    }
+    .pal-mist.dark {
+      --bm-ground: #0C0E12;
+      --bm-sidebar: #101217;
+      --bm-paper: #15181F;
+      --bm-card: #1B1F28;
+      --bm-card-soft: #181C24;
+      --bm-hover: rgba(255, 255, 255, 0.055);
+      --bm-active: rgba(255, 255, 255, 0.09);
+      --bm-line: rgba(255, 255, 255, 0.08);
+      --bm-line-strong: rgba(255, 255, 255, 0.145);
+      --bm-ink: #F1F5FC;
+      --bm-ink2: #97A2B4;
+      --bm-quiet: #667082;
+      --bm-span: rgba(152, 166, 190, 0.16);
+      --bm-span-hover: rgba(152, 166, 190, 0.25);
+      --bm-user-bg: #1B314E;
+      --bm-user-ink: #F1F5FC;
+      --bm-user-span: rgba(255, 255, 255, 0.14);
+      --bm-accent: #68A5FF;
+      --bm-accent-soft: rgba(104, 165, 255, 0.15);
+      --bm-accent-ring: rgba(104, 165, 255, 0.28);
+      --bm-accent-ink: #091322;
+      --bm-mandate: #EFA34A;
+      --bm-mandate-bg: rgba(239, 163, 74, 0.09);
+      --bm-mandate-line: rgba(239, 163, 74, 0.30);
+      --bm-ok: #46C87D;
+      --bm-ok-soft: rgba(70, 200, 125, 0.13);
+      --bm-warn: #EFA34A;
+      --bm-warn-soft: rgba(239, 163, 74, 0.14);
+      --bm-card-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.07), 0 4px 16px rgba(0, 0, 0, 0.24);
+      --bm-dock-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.09), 0 12px 30px -6px rgba(0, 0, 0, 0.55);
+    }
+    .pal-warm.light {
+      --bm-ground: #F1EDE6;
+      --bm-sidebar: #F6F2EB;
+      --bm-paper: #FDFCFA;
+      --bm-card: #FFFFFF;
+      --bm-card-soft: #F8F4EE;
+      --bm-hover: rgba(48, 38, 24, 0.05);
+      --bm-active: rgba(48, 38, 24, 0.08);
+      --bm-line: rgba(48, 38, 24, 0.075);
+      --bm-line-strong: rgba(48, 38, 24, 0.145);
+      --bm-ink: #1C1915;
+      --bm-ink2: #645C51;
+      --bm-quiet: #948B7E;
+      --bm-span: rgba(112, 98, 78, 0.105);
+      --bm-span-hover: rgba(112, 98, 78, 0.18);
+      --bm-user-bg: #EFE6D8;
+      --bm-user-ink: #1C1915;
+      --bm-user-span: rgba(28, 25, 21, 0.08);
+      --bm-accent: #9C5A21;
+      --bm-accent-soft: #F7EAE0;
+      --bm-accent-ring: rgba(156, 90, 33, 0.24);
+      --bm-accent-ink: #FFFFFF;
+      --bm-mandate: #9C5A21;
+      --bm-mandate-bg: #FBF5EC;
+      --bm-mandate-line: rgba(156, 90, 33, 0.28);
+      --bm-ok: #2D6B48;
+      --bm-ok-soft: #E9F4EE;
+      --bm-warn: #B86318;
+      --bm-warn-soft: #FDF1E3;
+      --bm-card-shadow: 0 1px 2px rgba(45, 34, 18, 0.04), 0 4px 14px -4px rgba(45, 34, 18, 0.06);
+      --bm-dock-shadow: 0 8px 26px -8px rgba(45, 34, 18, 0.13), 0 1px 2px rgba(45, 34, 18, 0.05);
+    }
+    .pal-warm.dark {
+      --bm-ground: #0F0D0B;
+      --bm-sidebar: #14120F;
+      --bm-paper: #191613;
+      --bm-card: #211D19;
+      --bm-card-soft: #1D1A16;
+      --bm-hover: rgba(245, 236, 222, 0.06);
+      --bm-active: rgba(245, 236, 222, 0.095);
+      --bm-line: rgba(245, 236, 222, 0.08);
+      --bm-line-strong: rgba(245, 236, 222, 0.15);
+      --bm-ink: #F4EFE7;
+      --bm-ink2: #ACA295;
+      --bm-quiet: #787064;
+      --bm-span: rgba(210, 195, 175, 0.14);
+      --bm-span-hover: rgba(210, 195, 175, 0.23);
+      --bm-user-bg: #2D251C;
+      --bm-user-ink: #F4EFE7;
+      --bm-user-span: rgba(255, 248, 238, 0.13);
+      --bm-accent: #DDA04B;
+      --bm-accent-soft: rgba(221, 160, 75, 0.16);
+      --bm-accent-ring: rgba(221, 160, 75, 0.28);
+      --bm-accent-ink: #17120A;
+      --bm-mandate: #E5A752;
+      --bm-mandate-bg: rgba(229, 167, 82, 0.10);
+      --bm-mandate-line: rgba(229, 167, 82, 0.32);
+      --bm-ok: #65BE89;
+      --bm-ok-soft: rgba(101, 190, 137, 0.14);
+      --bm-warn: #E8A349;
+      --bm-warn-soft: rgba(232, 163, 73, 0.15);
+      --bm-card-shadow: inset 0 0.5px 0 rgba(255, 245, 230, 0.07), 0 4px 16px rgba(0, 0, 0, 0.3);
+      --bm-dock-shadow: inset 0 0.5px 0 rgba(255, 245, 230, 0.09), 0 12px 30px -6px rgba(0, 0, 0, 0.6);
+    }
+
+    /* ==========================================================================
+       SIGNATURE MOTION KEYFRAMES (§5.3)
+       ========================================================================== */
+    /* 1. Soft Area-Preserving Bloub Breath + Staggered Micro-Blink + Hover Tilt */
+    @keyframes gentleBreath {
+      0%, 100% { transform: scale(1, 1); }
+      50% { transform: scale(1.036, 0.968); }
+    }
+    @keyframes softBlink {
+      0%, 94%, 100% { transform: scaleY(1); }
+      97% { transform: scaleY(0.12); }
+    }
+    .bm-alive { animation: gentleBreath 2.1s ease-in-out infinite; transform-origin: center bottom; }
+    .bm-eye { transform-box: fill-box; transform-origin: center; animation: softBlink var(--blink-dur, 5.4s) ease-in-out var(--blink-delay, 0s) infinite; }
+    .bloub-hoverable { transition: transform var(--t-standard) var(--ease-standard); }
+    .bloub-hoverable:hover { transform: translateY(-1px) rotate(-2.5deg); }
+
+    /* 2. Page Crossfade & Contextual Unfold */
+    @keyframes fadeArrive {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    @keyframes boardUnfold {
+      from { opacity: 0; transform: scale(0.986); }
+      to { opacity: 1; transform: scale(1); }
+    }
+    .bm-arrive { animation: fadeArrive var(--t-standard) ease-out both; }
+    .board-unfold { animation: boardUnfold 260ms var(--ease-slow) both; }
+
+    /* 3. New Message Bottom-Right Bloom In (Agentix-grade restraint) */
+    @keyframes bloomIn {
+      from { opacity: 0; transform: translateY(10px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .bloom-in { animation: bloomIn 260ms var(--ease-slow) both; transform-origin: right bottom; }
+
+    /* 4. Team Mandate Chip Stagger */
+    @keyframes chipReveal {
+      from { opacity: 0; transform: translateY(4px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .chip-stagger { animation: chipReveal 240ms var(--ease-slow) var(--stagger, 0ms) both; }
+
+    /* 5. Atomic Approval Seal Pop & One-Shot Sweep */
+    @keyframes sealPop {
+      0% { transform: scale(0.55); opacity: 0; }
+      65% { transform: scale(1.16); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    @keyframes sealSweep {
+      0% { transform: translateX(-110%); opacity: 0.7; }
+      100% { transform: translateX(130%); opacity: 0; }
+    }
+    .seal-pop { display: inline-block; animation: sealPop 320ms var(--ease-pop) both; }
+    .seal-banner { position: relative; overflow: hidden; }
+    .seal-banner::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      width: 55%;
+      background: linear-gradient(90deg, transparent, rgba(255,255,255,0.38), transparent);
+      animation: sealSweep 560ms var(--ease-slow) 1 forwards;
+      pointer-events: none;
+    }
+
+    /* 6. Causal Trail -> Right Inspector Soft Pulse */
+    @keyframes causalPing {
+      0% { box-shadow: 0 0 0 0 var(--bm-accent-ring), var(--bm-card-shadow); }
+      45% { box-shadow: 0 0 0 3px var(--bm-accent-ring), var(--bm-card-shadow); }
+      100% { box-shadow: 0 0 0 0 transparent, var(--bm-card-shadow); }
+    }
+    .causal-ping { animation: causalPing 540ms ease-out 1; }
+
+    /* Streaming Caret */
+    @keyframes blinkCaret { 0%, 100% { opacity: 1; } 50% { opacity: 0.15; } }
+    .stream-caret {
+      display: inline-block;
+      width: 2px; height: 14px;
+      background: var(--bm-accent);
+      vertical-align: -2px;
+      margin-left: 2px;
+      border-radius: 1px;
+      animation: blinkCaret 1.1s ease-in-out infinite;
+    }
+
+    /* Respect System Reduced Motion */
+    @media (prefers-reduced-motion: reduce) {
+      .bm-alive, .bm-eye, .stream-caret, .bloom-in, .board-unfold, .chip-stagger, .seal-pop, .causal-ping, .seal-banner::after {
+        animation: none !important;
+      }
+      .tactile:active { transform: none !important; }
+      .glide-wrap { transition: opacity 0.12s ease !important; }
+    }
+
+    /* ==========================================================================
+       APP LAYOUT & COMPONENTS
+       ========================================================================== */
+    .stage-host { display: flex; justify-content: center; }
+
+    .app-window {
+      width: 100%;
+      height: 700px;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid var(--shell-border);
+      background: var(--bm-ground);
+      color: var(--bm-ink);
+      display: grid;
+      box-shadow: 0 18px 48px -18px rgba(0, 0, 0, 0.22);
+    }
+    .app-window.cols-3 { grid-template-columns: 248px minmax(0, 1fr) 312px; }
+    .app-window.cols-2-l { grid-template-columns: 248px minmax(0, 1fr); }
+    .app-window.cols-2-r { grid-template-columns: minmax(0, 1fr) 312px; }
+    .app-window.cols-1 { grid-template-columns: minmax(0, 1fr); }
+
+    @media (max-width: 980px) {
+      .app-window.cols-3 { grid-template-columns: 224px minmax(0, 1fr); }
+      .app-window.cols-3 .pane-right { display: none; }
+    }
+
+    .phone-frame {
+      width: 100%;
+      max-width: 392px;
+      height: 700px;
+      border-radius: 38px;
+      overflow: hidden;
+      border: 6px solid var(--shell-border);
+      background: var(--bm-paper);
+      color: var(--bm-ink);
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 24px 56px -16px rgba(0, 0, 0, 0.28);
+    }
+    .phone-status {
+      height: 32px;
+      padding: 0 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--bm-paper);
+      flex-shrink: 0;
+    }
+    .phone-notch { width: 82px; height: 16px; border-radius: 999px; background: rgba(0,0,0,0.85); }
+
+    .bm-hover { transition: background-color var(--t-quick) ease; }
+    .bm-hover:hover { background: var(--bm-hover); }
+    .r-card { border-radius: 20px; background: var(--bm-card); box-shadow: var(--bm-card-shadow); }
+    .r-inner { border-radius: 12px; }
+    .r-tile { border-radius: 10px; }
+
+    /* Sidebar */
+    .sidebar {
+      height: 100%;
+      background: var(--bm-sidebar);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      user-select: none;
+      overflow: hidden;
+    }
+    .sidebar-body {
+      flex: 1;
+      padding: 14px 12px 64px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .sidebar-brand { padding: 0 6px; display: flex; align-items: center; justify-content: space-between; }
+    .sidebar-sec-title {
+      padding: 0 8px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--bm-quiet);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+    .nav-row {
+      width: 100%;
+      padding: 6px 10px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      color: var(--bm-ink2);
+      text-align: left;
+    }
+    .nav-row.is-active { background: var(--bm-active); color: var(--bm-ink); font-weight: 550; }
+    .proj-head {
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: var(--bm-card);
+      box-shadow: var(--bm-card-shadow);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .sidebar-foot {
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      padding: 26px 14px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+      background: linear-gradient(to bottom, transparent, var(--bm-sidebar) 60%);
+    }
+    .foot-icon-btn {
+      pointer-events: auto;
+      width: 32px; height: 32px;
+      border-radius: 999px;
+      background: var(--bm-card);
+      box-shadow: var(--bm-card-shadow);
+      color: var(--bm-ink2);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+    }
+    .badge-unread {
+      min-width: 18px; height: 18px; padding: 0 5px;
+      border-radius: 999px;
+      background: var(--bm-span);
+      color: var(--bm-ink2);
+      font-size: 11px; font-weight: 600;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .dot-warn { width: 8px; height: 8px; border-radius: 999px; background: var(--bm-warn); flex-shrink: 0; }
+    .dot-ok { width: 7px; height: 7px; border-radius: 999px; background: var(--bm-ok); flex-shrink: 0; }
+
+    /* Center Chat Column */
+    .center-pane {
+      height: 100%;
+      background: var(--bm-paper);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .top-bar {
+      height: 48px;
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .icon-btn {
+      width: 32px; height: 32px;
+      border-radius: 999px;
+      display: inline-flex; align-items: center; justify-content: center;
+      color: var(--bm-ink2);
+      position: relative;
+      flex-shrink: 0;
+    }
+    .chat-scroll { flex: 1; padding: 8px 28px 136px; }
+    .chat-scroll.is-mobile { padding: 8px 18px 164px; }
+    .read-col { max-width: 650px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+
+    .bm-span {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 1px 8px 1px 4px;
+      border-radius: 999px;
+      background: var(--bm-span);
+      color: var(--bm-ink);
+      font-weight: 500; font-size: 13px; line-height: 1.24;
+      white-space: nowrap; vertical-align: -1px;
+      cursor: pointer;
+    }
+    .bm-span:hover { background: var(--bm-span-hover); }
+
+    .user-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+    .user-bubble {
+      max-width: 82%;
+      padding: 10px 15px;
+      border-radius: 18px 18px 5px 18px;
+      background: var(--bm-user-bg);
+      color: var(--bm-user-ink);
+      font-size: 14px; line-height: 1.48;
+    }
+    .user-bubble .bm-span { background: var(--bm-user-span); color: var(--bm-user-ink); }
+    .bm-earlier { opacity: 0.6; transition: opacity var(--t-standard) ease; }
+    .bm-earlier:hover { opacity: 1; }
+
+    .turn-source { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--bm-quiet); }
+    .bm-arc {
+      width: 10px; height: 8px;
+      border-left: 1.3px solid var(--bm-quiet);
+      border-top: 1.3px solid var(--bm-quiet);
+      border-top-left-radius: 7px;
+      opacity: 0.52; margin-top: 4px; flex-shrink: 0;
+    }
+
+    .mandate-card {
+      border-radius: 20px;
+      padding: 12px 16px;
+      background: var(--bm-mandate-bg);
+      border: 1px solid var(--bm-mandate-line);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .chip-sm {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 8px; border-radius: 999px;
+      font-size: 11px; font-weight: 500;
+    }
+
+    .exec-card {
+      border-radius: 14px;
+      background: var(--bm-card-soft);
+      border: 1px solid var(--bm-line);
+      overflow: hidden;
+    }
+    .exec-head {
+      width: 100%; padding: 8px 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      font-size: 12px; color: var(--bm-ink2);
+    }
+    .exec-body {
+      padding: 8px 12px 10px;
+      border-top: 1px solid var(--bm-line);
+      display: flex; flex-direction: column; gap: 6px;
+      font-size: 12px; color: var(--bm-ink2);
+    }
+
+    /* Bottom Dock */
+    .bottom-dock {
+      position: absolute; left: 0; right: 0; bottom: 0;
+      padding: 28px 20px 14px;
+      pointer-events: none;
+      background: linear-gradient(to bottom, transparent, var(--bm-paper) 38%);
+    }
+    .dock-inner { max-width: 650px; margin: 0 auto; pointer-events: auto; display: flex; flex-direction: column; gap: 8px; }
+    .approval-strip {
+      margin: 0 10px;
+      border-radius: 16px 16px 0 0;
+      background: var(--bm-card-soft);
+      border: 1px solid var(--bm-line-strong);
+      border-bottom: none;
+      overflow: hidden;
+    }
+    .composer-box {
+      border-radius: 20px;
+      padding: 8px 12px;
+      background: var(--bm-card);
+      border: 1px solid var(--bm-line-strong);
+      box-shadow: var(--bm-dock-shadow);
+      display: flex; align-items: center; gap: 8px;
+      transition: border-color var(--t-standard) var(--ease-standard), box-shadow var(--t-standard) var(--ease-standard);
+    }
+    .composer-box.mandate-on {
+      border-color: var(--bm-mandate);
+      box-shadow: 0 0 0 2.5px var(--bm-mandate-line), var(--bm-dock-shadow);
+    }
+
+    /* Right Inspector */
+    .pane-right {
+      height: 100%;
+      background: var(--bm-ground);
+      display: flex; flex-direction: column;
+      user-select: none; overflow: hidden;
+    }
+    .pane-right-body { flex: 1; padding: 0 12px 16px; display: flex; flex-direction: column; gap: 12px; }
+
+    /* Expanded Full Shared Board */
+    .expanded-board {
+      height: 100%;
+      background: var(--bm-ground);
+      display: flex; flex-direction: column;
+      min-width: 0; overflow: hidden;
+    }
+    .board-topbar {
+      padding: 10px 20px;
+      background: var(--bm-paper);
+      border-bottom: 1px solid var(--bm-line);
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      flex-shrink: 0;
+    }
+    .board-master-detail {
+      max-width: 980px; margin: 0 auto;
+      display: grid; grid-template-columns: 300px minmax(0, 1fr);
+      gap: 16px; align-items: start;
+    }
+    .board-master-detail.is-mobile { grid-template-columns: 1fr; }
+    .meta-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 640px) { .meta-grid-3 { grid-template-columns: 1fr; } }
+    pre.code-block {
+      padding: 12px 14px; border-radius: 12px;
+      background: var(--bm-card-soft); color: var(--bm-ink);
+      font-size: 12px; line-height: 1.65; overflow-x: auto; white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell-wrap">
+    <header class="shell-header">
+      <div>
+        <div class="shell-badge">
+          <span class="shell-pill">BotMeld · Antigravity 美学与动效交付稿</span>
+          <span>离线自包含 · 完整规范见 <span class="mono">antigravity/UI_DESIGN_SPEC.md</span></span>
+        </div>
+        <h1 class="shell-title">BotMeld 旗舰界面与动效原型（供 Codex 完整实现参照）</h1>
+      </div>
+
+      <div class="shell-controls">
+        <button id="btn-board-demo" class="shell-action-btn tactile" onclick="toggleExpandedBoard()">⤢ 展开共享板详览</button>
+
+        <div class="seg-group">
+          <button id="btn-pal-mist" class="seg-btn tactile" onclick="setPalette('mist')">柔雾纸面</button>
+          <button id="btn-pal-warm" class="seg-btn tactile" onclick="setPalette('warm')">温润书桌</button>
+        </div>
+
+        <div class="seg-group">
+          <button id="btn-light" class="seg-btn tactile" onclick="setMode('light')">浅色</button>
+          <button id="btn-dark" class="seg-btn tactile" onclick="setMode('dark')">暗色</button>
+        </div>
+
+        <div class="seg-group">
+          <button id="btn-desktop" class="seg-btn tactile" onclick="setDevice('desktop')">Windows 桌面</button>
+          <button id="btn-mobile" class="seg-btn tactile" onclick="setDevice('mobile')">iOS / Android</button>
+        </div>
+      </div>
+    </header>
+
+    <main id="stage" class="stage-host"></main>
+
+    <footer class="shell-footer">
+      <span>动效试玩：① 点左栏折叠 / 执行记录 / 交接分割线 / 审批详情感受 300ms 平滑高度滑移 ② 点「批准」感受弹簧落印 + 柔和扫光 ③ 切「★ 全队决定」后在输入框敲字回车体验柔起入场与采纳波纹 ④ 点正文接力链看右栏脉冲联动 ⑤ 点「⤢ 展开详览」体验共享板铺开（Esc 返回）。</span>
+      <span class="mono">Author: Antigravity · 2026-12-15</span>
+    </footer>
+  </div>
+
+  <script>
+    const state = {
+      palette: 'mist',
+      mode: 'light',
+      device: 'desktop',
+      leftOpen: true,
+      rightOpen: true,
+      rightTab: 'board',
+      boardExpanded: false,
+      boardSubTab: 'tasks',
+      selectedTaskId: 'T-14',
+      activeBot: 'coord',
+      projectFolded: false,
+      execOpen: false,
+      approvalState: 'pending',
+      approvalDetailOpen: false,
+      handoffSummaryOpen: false,
+      sendMandate: false,
+      inspectedStep: 'v2',
+      mobileDrawer: 'none',
+      sentMessages: [],
+      pulseInspector: false,
+      justApproved: false
+    };
+
+    const members = {
+      coord: {
+        id: 'coord', name: '协调助手', short: '协', role: '项目协调', shape: 'cercle', color: '#D97757',
+        engine: 'Claude Opus', quotaPct: 84, quotaTone: 'ok', quotaLabel: '84% · 2分钟前刷新',
+        mandateDone: true, mandateText: '已采用', mandateAt: '19:14', blinkDelay: '0.4s', blinkDur: '5.2s'
+      },
+      worker: {
+        id: 'worker', name: '编码 Worker', short: '编', role: '执行与测试', shape: 'squircle', color: '#2A9D8F',
+        engine: 'Codex', quotaPct: 28, quotaTone: 'warn', quotaLabel: '28% · 1分钟前刷新',
+        mandateDone: false, mandateText: '安全点待生效', mandateAt: '本轮结束后', blinkDelay: '2.1s', blinkDur: '6.1s'
+      },
+      reviser: {
+        id: 'reviser', name: '审阅助手', short: '审', role: '独立审阅', shape: 'nuage', color: '#4B7CE6',
+        engine: 'Gemini', quotaPct: null, quotaTone: 'unknown', quotaLabel: '余量未知 · 官方未提供',
+        mandateDone: true, mandateText: '已采用', mandateAt: '19:15', blinkDelay: '3.6s', blinkDur: '5.7s'
+      }
+    };
+
+    const tasks = [
+      {
+        id: 'T-14', title: '审批去重迁移与并发测试', owner: 'worker', status: 'pending', version: 'v2',
+        basedOn: '决定 #3（待安全点对齐）', dependsOn: 'T-12（审阅意见已合入）', unlocks: 'T-15（导出只读 BOARD.md）',
+        summary: '在 SQLite 中建立 approval_receipts 原子回执表，增加 settled_by_device 唯一锁，并覆盖 Windows/iOS 双端并发批准+拒绝及断线重放 6 组测试用例。',
+        artifacts: [
+          { name: 'db/migrations/receipts.sql', ver: 'v2', note: '已合入 Reviser 竞态修补' },
+          { name: 'tests/receipts.race.test.ts', ver: 'v2', note: '新增 6 组并发用例' }
+        ],
+        diffSnippet: `  CREATE TABLE approval_receipts (\n    request_id TEXT PRIMARY KEY,\n-   status TEXT NOT NULL\n+   status TEXT NOT NULL CHECK(status IN ('approved','rejected')),\n+   settled_by_device TEXT NOT NULL,\n+   settled_at INTEGER NOT NULL\n  );`
+      },
+      {
+        id: 'T-15', title: '导出只读 BOARD.md 投影视图', owner: 'worker', status: 'queued', version: '未开工',
+        basedOn: '决定 #3（生效中）', dependsOn: '等待 T-14 完成', unlocks: '阶段 1 演示闭环验收',
+        summary: '每当共享板事务提交后，异步生成带序号（seq）和只读声明的项目根目录 BOARD.md，方便本地编辑器直接查看而不引入双向覆盖冲突。',
+        artifacts: [{ name: 'BOARD.md', ver: '投影预览', note: '当前快照 seq #48' }],
+        diffSnippet: null
+      },
+      {
+        id: 'T-12', title: '双端并发审批边界独立审阅', owner: 'reviser', status: 'done', version: 'v1',
+        basedOn: '决定 #2 → 已按 #3 复核', dependsOn: '无前置依赖', unlocks: '已驱动 T-14 升级至 v2',
+        summary: '独立审查了编码 Worker 提交的 v1 方案，发现客户端断线重连重放旧回执时可能二次回调引擎，提出设备级原子锁方案并复核 v2 通过。',
+        artifacts: [{ name: 'reports/race-review.md', ver: 'v1', note: '结论：修改后通过' }],
+        diffSnippet: null
+      }
+    ];
+
+    const decisions = [
+      {
+        num: 3, active: true, time: '19:14', source: '你从 iPhone 在 编码 Worker 会话提交',
+        supersedes: '替代 决定 #2',
+        text: '共享板先以 SQLite 事务为唯一权威源，异步导出只读 BOARD.md 供查看，首版不做双向自动回写。',
+        impact: '已自动调整 T-15 实现方案；T-14 完成后由编码 Worker 在下一安全点切换遵循。'
+      },
+      {
+        num: 2, active: false, time: '16:40', source: '你从 Windows 在 协调助手 会话提交',
+        supersedes: '已被 决定 #3 替代',
+        text: '尝试让多个 Bot 直接共同读写项目根目录的一份 Markdown 共享文件。',
+        impact: '历史产物 v1 仍保留原依据记录，不篡改旧审计。'
+      },
+      {
+        num: 1, active: false, time: '14:15', source: '项目初始化默认约定',
+        supersedes: '持续有效（基础规则）',
+        text: '所有涉及写入项目目录与执行测试的操作，首次需经用户单次原子审批。',
+        impact: '当前审批流均受此规则约束。'
+      }
+    ];
+
+    const boardFeed = [
+      { seq: '#48', time: '19:15', from: 'worker', to: 'coord', kind: '提交 v2', text: '已按审阅助手意见在 receipts.sql 补入 settled_by_device 唯一锁，新增 6 组并发用例，于安全点暂停等待用户审批。' },
+      { seq: '#47', time: '19:14', from: 'user', to: 'all', kind: '全队决定 #3', text: '共享板先以数据库事务为唯一权威源，异步导出只读 BOARD.md，首版不做双向回写。' },
+      { seq: '#46', time: '19:12', from: 'reviser', to: 'worker', kind: '审阅异议', text: '检查 receipts.sql (v1) 发现边界漏洞：客户端断线重连后重放已结算审批回执可能二次触发回调，建议增加设备级唯一锁。' },
+      { seq: '#45', time: '19:02', from: 'coord', to: 'worker', kind: '派工 T-14', text: '请先实现跨端审批去重回执表与幂等测试，产出后交审阅助手独立核查边界。' }
+    ];
+
+    const trailDetails = {
+      assign: { tag: '① 拆解 · 19:02', title: '协调助手拆分并行任务', body: '将跨端审批去重拆为实现与独立审阅两项任务。', artifact: null },
+      v1: { tag: '② 初版 · 19:08', title: '编码 Worker 提交 receipts.sql v1', body: '完成基础回执表设计与单端重发拦截测试。', artifact: 'receipts.sql · v1' },
+      review: { tag: '③ 审阅 · 19:12', title: '审阅助手定位 1 处重连竞态漏洞', body: '提出增加 settled_by_device 唯一锁挡住重放回调。', artifact: 'race-review.md · v1' },
+      v2: { tag: '④ 更新 · 19:15', title: '编码 Worker 补入防重锁并更新至 v2', body: '合入审阅意见并新增 6 个并发单测，等你批准运行。', artifact: 'receipts.sql · v2' }
+    };
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, s => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[s]));
+    }
+
+    function bloub(shape, color, size = 22, opts = {}) {
+      const { alive = false, hollow = false, dot = false, blink = false, hoverable = false, delay = '0s', dur = '5.5s' } = opts;
+      const gid = `bm-${shape}-${color.slice(1)}-${size}`;
+      const fillAttr = hollow ? `${color}30` : `url(#${gid})`;
+      const strokeAttr = hollow ? `stroke="${color}" stroke-width="1.6"` : '';
+      const eyeClass = blink ? 'bm-eye' : '';
+      const paths = {
+        cercle: `<circle cx="12" cy="12" r="9.4" fill="${fillAttr}" ${strokeAttr}/>`,
+        squircle: `<rect x="2.6" y="2.6" width="18.8" height="18.8" rx="6" fill="${fillAttr}" ${strokeAttr}/>`,
+        nuage: `<path d="M8.5 5.3 C10.4 3.4 13.7 3.4 15.5 5.4 C18.6 5.3 20.9 7.8 20.5 11.2 C21.5 14.1 19.3 17.9 16.1 18.5 C14.3 20.9 10.1 20.9 8.3 18.6 C4.8 18.3 2.7 15.1 3.6 11.7 C3.1 8.4 5.4 5.4 8.5 5.3 Z" fill="${fillAttr}" ${strokeAttr}/>`,
+        galet: `<path d="M12 2.7 C17.5 2.7 21.4 6.6 21.1 12.5 C20.8 17.9 16.8 21.3 11.4 21.3 C6.1 21.3 2.5 17.6 2.8 11.8 C3.1 6.4 6.7 2.7 12 2.7 Z" fill="${fillAttr}" ${strokeAttr}/>`
+      };
+      return `
+        <span class="${hoverable ? 'bloub-hoverable' : ''}" style="position:relative;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;--blink-delay:${delay};--blink-dur:${dur};">
+          <svg width="${size}" height="${size}" viewBox="0 0 24 24" class="${alive ? 'bm-alive' : ''}" style="display:block;">
+            ${hollow ? '' : `
+              <defs>
+                <radialGradient id="${gid}" cx="34%" cy="28%" r="74%">
+                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+                  <stop offset="38%" stop-color="${color}" stop-opacity="0.96"/>
+                  <stop offset="100%" stop-color="${color}" stop-opacity="1"/>
+                </radialGradient>
+              </defs>
+            `}
+            ${paths[shape] || paths.cercle}
+            ${hollow ? '' : `
+              <ellipse cx="8.3" cy="7.3" rx="2.4" ry="1.3" transform="rotate(-32 8.3 7.3)" fill="#ffffff" opacity="0.35"/>
+              <circle cx="11.5" cy="5.8" r="0.58" fill="#ffffff" opacity="0.45"/>
+            `}
+            <circle class="${eyeClass}" cx="10.2" cy="11.3" r="1.2" fill="${hollow ? color : '#111827'}" opacity="${hollow ? '0.9' : '0.82'}"/>
+            <circle class="${eyeClass}" cx="15.1" cy="11.3" r="1.2" fill="${hollow ? color : '#111827'}" opacity="${hollow ? '0.9' : '0.82'}"/>
+          </svg>
+          ${dot ? `<span style="position:absolute;top:-2px;right:-2px;width:8px;height:8px;border-radius:999px;background:var(--bm-warn);border:1.5px solid var(--bm-sidebar);"></span>` : ''}
+        </span>
+      `;
+    }
+
+    function quotaArc(pct, tone, title) {
+      const r = 4.6, c = 2 * Math.PI * r;
+      if (pct === null) {
+        return `<svg width="13" height="13" viewBox="0 0 14 14" style="flex-shrink:0;" title="${title}"><circle cx="7" cy="7" r="${r}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.2 2.2" opacity="0.42"/></svg>`;
+      }
+      const dash = (c * pct) / 100;
+      const strokeColor = tone === 'warn' ? 'var(--bm-warn)' : 'var(--bm-ok)';
+      return `<svg width="13" height="13" viewBox="0 0 14 14" style="flex-shrink:0;" title="${title}"><circle cx="7" cy="7" r="${r}" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.16"/><circle cx="7" cy="7" r="${r}" fill="none" stroke="${strokeColor}" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="${dash.toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 7 7)"/></svg>`;
+    }
+
+    const iconLeftBar = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 9h16M4 15h10"/></svg>`;
+    const iconRightBar = `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="8.5" cy="8.5" r="1.75"/><circle cx="15.5" cy="8.5" r="1.75"/><circle cx="8.5" cy="15.5" r="1.75"/><circle cx="15.5" cy="15.5" r="1.75"/></svg>`;
+    const iconExpand = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>`;
+
+    function taskStatusMeta(t) {
+      if (t.id === 'T-14') {
+        if (state.approvalState === 'approved') return { label: '后台执行中', bg: 'var(--bm-ok-soft)', fg: 'var(--bm-ok)' };
+        if (state.approvalState === 'rejected') return { label: '返工修改中', bg: 'var(--bm-warn-soft)', fg: 'var(--bm-warn)' };
+        return { label: '等你批准', bg: 'var(--bm-warn-soft)', fg: 'var(--bm-warn)' };
+      }
+      if (t.status === 'done') return { label: '✓ 已完成', bg: 'var(--bm-ok-soft)', fg: 'var(--bm-ok)' };
+      return { label: '等待依赖', bg: 'var(--bm-span)', fg: 'var(--bm-ink2)' };
+    }
+
+    /* Smooth in-place toggle helper so CSS grid-template-rows actually glides without DOM rebuild! */
+    function glideToggle(id, flagName, chevId, labelId, openTxt, closedTxt) {
+      state[flagName] = !state[flagName];
+      const wrap = document.getElementById(id);
+      if (wrap) wrap.classList.toggle('is-open', state[flagName]);
+      if (chevId) {
+        const ch = document.getElementById(chevId);
+        if (ch) ch.classList.toggle('rot', !state[flagName]);
+      }
+      if (labelId) {
+        const lb = document.getElementById(labelId);
+        if (lb) lb.textContent = state[flagName] ? openTxt : closedTxt;
+      }
+    }
+
+    function toggleProjectFoldSmooth() {
+      state.projectFolded = !state.projectFolded;
+      const wrap = document.getElementById('proj-members-glide');
+      const ctrl = document.getElementById('proj-fold-indicator');
+      if (wrap) wrap.classList.toggle('is-open', !state.projectFolded);
+      if (ctrl) {
+        const hasPending = state.approvalState === 'pending';
+        ctrl.innerHTML = state.projectFolded && hasPending
+          ? bloub('squircle', '#2A9D8F', 17, { dot: true })
+          : `<span style="display:inline-flex;align-items:center;margin-right:2px;"><span style="width:6px;height:6px;border-radius:999px;background:${hasPending ? 'var(--bm-warn)' : 'var(--bm-ok)'};"></span><span style="width:6px;height:6px;border-radius:999px;background:#4B7CE6;opacity:0.45;margin-left:-2px;"></span></span><span class="chev ${state.projectFolded ? 'rot' : ''}" style="font-size:12px;color:var(--bm-quiet);">⌄</span>`;
+      }
+    }
+
+    function renderSidebar() {
+      const hasPending = state.approvalState === 'pending';
+      return `
+        <aside class="sidebar">
+          <div class="sidebar-body scroll-y">
+            <div class="sidebar-brand">
+              <span style="font-weight:650;font-size:14px;letter-spacing:-0.01em;">BotMeld</span>
+              <span style="display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--bm-quiet);">
+                <span class="dot-ok"></span>演示主机
+              </span>
+            </div>
+
+            <button class="nav-row bm-hover tactile" style="justify-content:space-between;">
+              <span style="display:inline-flex;align-items:center;gap:8px;"><span>✎</span><span>新建临时对话</span></span>
+              <span class="mono" style="font-size:11px;color:var(--bm-quiet);">⌘N</span>
+            </button>
+
+            <div>
+              <div class="sidebar-sec-title"><span>Global Bot</span></div>
+              <div style="display:flex;flex-direction:column;gap:2px;">
+                <button class="nav-row bm-hover tactile" style="align-items:flex-start;">
+                  ${bloub('galet', '#6D8B74', 20)}
+                  <div style="flex:1;min-width:0;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                      <span class="truncate" style="color:var(--bm-ink);font-weight:500;">每日技术简报</span>
+                      <span class="tnum" style="font-size:11px;color:var(--bm-quiet);">08:30</span>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:1px;">
+                      <span class="truncate" style="font-size:11.5px;color:var(--bm-quiet);">今天有 3 篇值得读</span>
+                      <span class="badge-unread tnum" title="普通未读消息（非待审批）">1</span>
+                    </div>
+                  </div>
+                </button>
+                <button class="nav-row bm-hover tactile">
+                  ${bloub('cercle', '#8570C9', 20)}
+                  <span class="truncate" style="flex:1;">随手翻译助手</span>
+                  <span class="tnum" style="font-size:11px;color:var(--bm-quiet);">08:00</span>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div class="sidebar-sec-title"><span>Projects</span><span style="cursor:pointer;">+ 新建</span></div>
+
+              <div style="display:flex;flex-direction:column;gap:4px;">
+                <div class="proj-head">
+                  <span class="truncate" style="font-size:13px;font-weight:600;flex:1;">个人同步引擎</span>
+                  <button id="proj-fold-indicator" onclick="toggleProjectFoldSmooth()" class="bm-hover tactile" style="height:24px;padding:0 5px;border-radius:6px;display:inline-flex;align-items:center;gap:4px;" title="点击平滑折叠 / 展开（折叠时求助小精灵替掉箭头）">
+                    ${state.projectFolded && hasPending ? bloub('squircle', '#2A9D8F', 17, { dot: true }) : `
+                      <span style="display:inline-flex;align-items:center;margin-right:2px;">
+                        <span style="width:6px;height:6px;border-radius:999px;background:${hasPending ? 'var(--bm-warn)' : 'var(--bm-ok)'};"></span>
+                        <span style="width:6px;height:6px;border-radius:999px;background:#4B7CE6;opacity:0.45;margin-left:-2px;"></span>
+                      </span>
+                      <span class="chev ${state.projectFolded ? 'rot' : ''}" style="font-size:12px;color:var(--bm-quiet);">⌄</span>
+                    `}
+                  </button>
+                </div>
+
+                <!-- Smooth Grid-Rows Glide Container -->
+                <div id="proj-members-glide" class="glide-wrap ${!state.projectFolded ? 'is-open' : ''}">
+                  <div class="glide-inner" style="padding-left:10px;display:flex;flex-direction:column;gap:2px;">
+                    <button onclick="selectBot('coord')" class="nav-row bm-hover tactile ${!state.boardExpanded && state.activeBot==='coord' ? 'is-active' : ''}">
+                      ${bloub(members.coord.shape, members.coord.color, 19)}
+                      <span class="truncate" style="flex:1;">协调助手</span>
+                      <span style="font-size:11px;color:var(--bm-quiet);">主</span>
+                    </button>
+                    <div style="padding-left:14px;">
+                      <button onclick="selectBot('worker')" class="nav-row bm-hover tactile ${!state.boardExpanded && state.activeBot==='worker' ? 'is-active' : ''}">
+                        ${bloub(members.worker.shape, members.worker.color, 17, { dot: hasPending })}
+                        <span class="truncate" style="flex:1;">编码 Worker</span>
+                        ${hasPending ? `<span class="dot-warn" title="等你批准"></span>` : ''}
+                      </button>
+                    </div>
+                    <button onclick="selectBot('reviser')" class="nav-row bm-hover tactile ${!state.boardExpanded && state.activeBot==='reviser' ? 'is-active' : ''}">
+                      ${bloub(members.reviser.shape, members.reviser.color, 19)}
+                      <span class="truncate" style="flex:1;">审阅助手</span>
+                    </button>
+                    <button onclick="openExpandedBoard('tasks')" class="nav-row bm-hover tactile ${state.boardExpanded ? 'is-active' : ''}">
+                      <span style="width:19px;height:19px;border-radius:6px;background:var(--bm-span);display:inline-flex;align-items:center;justify-content:center;font-size:11px;color:${state.boardExpanded?'var(--bm-accent)':'var(--bm-ink2)'};">▤</span>
+                      <span class="truncate" style="flex:1;">项目共享板</span>
+                      <span class="mono" style="font-size:11px;color:var(--bm-quiet);">#48</span>
+                    </button>
+                  </div>
+                </div>
+
+                <button class="nav-row bm-hover tactile" style="margin-top:2px;">
+                  <span class="truncate" style="flex:1;">家庭 NAS 脚本</span>
+                  <span class="dot-ok" style="opacity:0.55;"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="sidebar-foot">
+            <button class="foot-icon-btn bm-hover tactile" title="设置与模型额度">⚙</button>
+            <button class="foot-icon-btn bm-hover tactile" title="快速搜索 (⌘K)">⌕</button>
+          </div>
+        </aside>
+      `;
+    }
+
+    function renderCenter(isMobile = false) {
+      const m = members[state.activeBot];
+      const hasPending = state.approvalState === 'pending';
+
+      const replyCopy = state.activeBot === 'coord' ? `
+        <p>
+          已按全队决定 #3 收敛设计。
+          <span onclick="selectBot('reviser')" class="bm-span tactile">${bloub('nuage', '#4B7CE6', 14)}审阅助手</span>
+          指出断线重连后重放审批可能二次触发回调，
+          <span onclick="selectBot('worker')" class="bm-span tactile">${bloub('squircle', '#2A9D8F', 14)}编码 Worker</span>
+          已在第 2 版补入设备防重锁与 6 项并发单测，正在继续整理合并后的验收清单<span class="stream-caret" title="正文流式输出中"></span>
+        </p>
+      ` : state.activeBot === 'worker' ? `
+        <p>
+          已按 <span onclick="selectBot('reviser')" class="bm-span tactile">${bloub('nuage', '#4B7CE6', 14)}审阅助手</span> 建议把 <code class="mono" style="font-size:12px;padding:1px 6px;border-radius:5px;background:var(--bm-span);">receipts.sql</code> 升至第 2 版。全队决定 #3 已记录，等本次测试完成后自动按新方案导出只读 <code class="mono" style="font-size:12px;padding:1px 6px;border-radius:5px;background:var(--bm-span);">BOARD.md</code>。
+        </p>
+      ` : `
+        <p>
+          复核了第 2 版补丁：设备防重锁已经彻底挡住双端同时「批准/拒绝」的竞态，也与决定 #3 一致。我这边没有其他异议，可以直接放行跑测试。
+        </p>
+      `;
+
+      const extraMessagesHtml = state.sentMessages.map(msg => {
+        if (msg.mandate) {
+          return `
+            <div class="mandate-card ${msg.fresh ? 'bloom-in' : ''}">
+              <div style="display:flex;justify-content:space-between;font-size:12px;">
+                <span style="font-weight:600;color:var(--bm-mandate);">★ 全队决定 #${msg.num} · 刚刚提交</span>
+                <span class="tnum" style="color:var(--bm-quiet);">${msg.time} · 来自当前设备</span>
+              </div>
+              <p style="font-size:14px;line-height:1.55;font-weight:500;">${escapeHtml(msg.text)}</p>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                ${Object.values(members).map((mem, idx) => `
+                  <span class="chip-sm ${msg.fresh ? 'chip-stagger' : ''}" style="--stagger:${idx * 55}ms;background:var(--bm-warn-soft);color:var(--bm-warn);">
+                    <span>⏳</span><span>${mem.name} · 下一安全点生效</span>
+                  </span>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        }
+        return `
+          <div class="user-wrap ${msg.fresh ? 'bloom-in' : ''}">
+            <span class="tnum" style="font-size:11px;color:var(--bm-quiet);padding-right:8px;">${msg.time}</span>
+            <div class="user-bubble">${escapeHtml(msg.text)}</div>
+          </div>
+        `;
+      }).join('');
+
+      return `
+        <section class="center-pane bm-arrive">
+          <div class="top-bar">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+              <button onclick="${isMobile ? "setMobileDrawer('nav')" : 'toggleLeft()'}" class="icon-btn bm-hover tactile" title="展开/收起左侧栏">${iconLeftBar}</button>
+              ${bloub(m.shape, m.color, 22, { blink: true, delay: m.blinkDelay, dur: m.blinkDur })}
+              <span class="truncate" style="font-size:14px;font-weight:600;">${m.name}</span>
+              ${!isMobile ? `
+                <span style="display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:999px;background:var(--bm-card-soft);color:var(--bm-ink2);font-size:11.5px;" class="tnum" title="${m.quotaLabel}">
+                  ${quotaArc(m.quotaPct, m.quotaTone, m.quotaLabel)}
+                  <span>${m.engine}</span>
+                  ${m.quotaPct !== null && m.quotaPct <= 35 ? `<span style="color:var(--bm-warn);">${m.quotaPct}%</span>` : ''}
+                </span>
+              ` : ''}
+            </div>
+
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              ${isMobile ? `<span style="font-size:11px;color:var(--bm-quiet);">与桌面同步</span>` : (!state.leftOpen && !state.rightOpen ? `<span style="font-size:11px;color:var(--bm-quiet);">专注态</span>` : '')}
+              <button onclick="${isMobile ? "setMobileDrawer('board')" : 'toggleRight()'}" class="icon-btn bm-hover tactile" title="展开/收起右侧面板">
+                ${iconRightBar}
+                ${((!state.rightOpen || isMobile) && hasPending) ? `<span style="position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:999px;background:var(--bm-warn);"></span>` : ''}
+              </button>
+            </div>
+          </div>
+
+          <div id="chat-scroll-box" class="chat-scroll scroll-y ${isMobile ? 'is-mobile' : ''}">
+            <div class="read-col">
+              <div style="text-align:center;font-size:12px;color:var(--bm-quiet);">今天</div>
+
+              <div class="bm-earlier user-wrap">
+                <span class="tnum" style="font-size:11px;color:var(--bm-quiet);padding-right:8px;">19:02</span>
+                <div class="user-bubble">
+                  把跨端审批去重先拆成最小闭环，交给 <span onclick="selectBot('worker')" class="bm-span tactile">${bloub('squircle', '#2A9D8F', 14)}编码 Worker</span> 写，让 <span onclick="selectBot('reviser')" class="bm-span tactile">${bloub('nuage', '#4B7CE6', 14)}审阅助手</span> 独立检查边界漏洞。
+                </div>
+              </div>
+
+              <!-- Smooth Glide Handoff Divider -->
+              <div style="display:flex;flex-direction:column;gap:6px;">
+                <button onclick="glideToggle('handoff-glide','handoffSummaryOpen','handoff-chev')" style="width:100%;display:flex;align-items:center;gap:12px;padding:2px 0;">
+                  <span style="flex:1;height:1px;background:var(--bm-line);"></span>
+                  <span class="tnum" style="font-size:11px;color:var(--bm-quiet);display:inline-flex;align-items:center;gap:6px;">
+                    <span>19:10 · 协调助手由 Sonnet 切至 Opus · 原生恢复</span>
+                    <span id="handoff-chev" class="chev ${state.handoffSummaryOpen ? '' : 'rot'}">⌄</span>
+                  </span>
+                  <span style="flex:1;height:1px;background:var(--bm-line);"></span>
+                </button>
+                <div id="handoff-glide" class="glide-wrap ${state.handoffSummaryOpen ? 'is-open' : ''}">
+                  <div class="glide-inner">
+                    <div class="r-inner" style="margin:0 auto;max-width:520px;padding:8px 14px;background:var(--bm-card-soft);color:var(--bm-ink2);font-size:12px;display:flex;justify-content:space-between;gap:12px;">
+                      <span>身份与上下文完整延续，无历史截断；绑定记录已存入项目日志。</span>
+                      <span class="mono" style="color:var(--bm-quiet);flex-shrink:0;">同引擎热切</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Team Decision Bookmark -->
+              <div class="mandate-card">
+                <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:12px;">
+                  <span style="font-weight:600;color:var(--bm-mandate);display:inline-flex;align-items:center;gap:6px;">
+                    <span>★</span><span>全队决定 #3</span><span style="font-weight:400;opacity:0.75;">· 替代 #2</span>
+                  </span>
+                  <button onclick="openExpandedBoard('decisions')" class="tactile" style="font-size:11.5px;color:var(--bm-mandate);">查看全部决定 ›</button>
+                </div>
+                <p style="font-size:14px;line-height:1.55;font-weight:500;">
+                  共享板以数据库事务为唯一权威源，自动导出只读 Markdown，首版不做双向自动回写。
+                </p>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                  ${Object.values(members).map(mem => `
+                    <button onclick="selectBot('${mem.id}')" class="chip-sm tactile" style="background:${mem.mandateDone?'var(--bm-ok-soft)':'var(--bm-warn-soft)'};color:${mem.mandateDone?'var(--bm-ok)':'var(--bm-warn)'};">
+                      <span>${mem.mandateDone?'✓':'⏳'}</span><span>${mem.name} · ${mem.mandateText}</span>
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+
+              <!-- Current Reply + Smooth Glide Execution Record -->
+              <div style="display:flex;flex-direction:column;gap:11px;">
+                <div class="turn-source">
+                  <span class="bm-arc"></span>
+                  <span class="bm-span">${bloub(m.shape, m.color, 14)}${m.name}</span>
+                  <span class="tnum">19:16</span>
+                </div>
+
+                <div class="exec-card">
+                  <button onclick="glideToggle('exec-glide','execOpen',null,'exec-lbl','收起 ▴','展开详情 ▾')" class="exec-head bm-hover">
+                    <span style="display:inline-flex;align-items:center;gap:8px;min-width:0;">
+                      <span class="dot-ok"></span>
+                      <span class="truncate">执行记录 · 已读取 2 个文件，对照审阅意见完成 v2 核对</span>
+                    </span>
+                    <span id="exec-lbl" style="flex-shrink:0;color:var(--bm-quiet);">${state.execOpen ? '收起 ▴' : '展开详情 ▾'}</span>
+                  </button>
+                  <div id="exec-glide" class="glide-wrap ${state.execOpen ? 'is-open' : ''}">
+                    <div class="glide-inner">
+                      <div class="exec-body">
+                        <div style="display:flex;justify-content:space-between;gap:8px;">
+                          <span>✓ 读取 <code class="mono">reports/race-review.md</code></span>
+                          <span class="mono" style="color:var(--bm-quiet);">0.1s</span>
+                        </div>
+                        <div style="display:flex;justify-content:space-between;gap:8px;">
+                          <span>✓ 比对 <code class="mono">db/migrations/receipts.sql</code>（v1 → v2，+3/-1）</span>
+                          <span class="mono" style="color:var(--bm-quiet);">0.3s</span>
+                        </div>
+                        <div style="font-size:11px;color:var(--bm-quiet);">注：手动收起后，后续新输出不会自动重新展开</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div style="font-size:14px;line-height:1.62;color:var(--bm-ink);">${replyCopy}</div>
+
+                <!-- Single-line Handoff Trail -->
+                <div class="no-sb" style="display:flex;align-items:center;gap:4px;overflow-x:auto;white-space:nowrap;padding-top:2px;">
+                  ${[
+                    { key: 'assign', label: '协·拆解' },
+                    { key: 'v1', label: '编·v1' },
+                    { key: 'review', label: '审·1 处漏洞' },
+                    { key: 'v2', label: '编·更新 v2' }
+                  ].map((s, idx) => {
+                    const sel = state.inspectedStep === s.key;
+                    return `
+                      ${idx > 0 ? `<span style="font-size:10px;color:var(--bm-quiet);padding:0 2px;">→</span>` : ''}
+                      <button onclick="inspectStep('${s.key}')" class="tactile" style="padding:3px 10px;border-radius:999px;font-size:12px;display:inline-flex;align-items:center;gap:6px;flex-shrink:0;background:${sel?'var(--bm-accent-soft)':'var(--bm-card-soft)'};color:${sel?'var(--bm-accent)':'var(--bm-ink2)'};font-weight:${sel?600:400};">
+                        <span style="width:6px;height:6px;border-radius:999px;background:${sel?'var(--bm-accent)':'var(--bm-quiet)'};opacity:${sel?1:0.45};"></span>
+                        <span>${s.label}</span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+
+                <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--bm-quiet);padding-top:2px;">
+                  ${bloub('squircle', '#2A9D8F', 22, { alive: state.approvalState === 'approved', blink: true, delay: '1.3s', dur: '5.8s' })}
+                  <span class="tnum truncate">
+                    ${state.approvalState === 'pending'
+                      ? '编码 Worker 于安全点暂停 · 19:15'
+                      : state.approvalState === 'approved'
+                      ? '编码 Worker 正在演示主机上运行并发单测（可关掉客户端）…'
+                      : '编码 Worker 正在准备第 3 版补丁…'}
+                  </span>
+                </div>
+              </div>
+
+              ${extraMessagesHtml}
+            </div>
+          </div>
+
+          <!-- Slim Bottom Dock -->
+          <div class="bottom-dock">
+            <div class="dock-inner">
+              ${isMobile ? `
+                <div class="no-sb" style="display:flex;justify-content:center;gap:6px;overflow-x:auto;">
+                  ${Object.values(members).map(mem => {
+                    const active = state.activeBot === mem.id;
+                    return `
+                      <button onclick="selectBot('${mem.id}')" class="tactile" style="padding:4px 10px;border-radius:999px;font-size:12px;display:inline-flex;align-items:center;gap:6px;flex-shrink:0;background:${active?'var(--bm-card)':'var(--bm-card-soft)'};border:1px solid ${active?'var(--bm-line-strong)':'transparent'};color:${active?'var(--bm-ink)':'var(--bm-ink2)'};font-weight:${active?600:400};">
+                        ${bloub(mem.shape, mem.color, 15, { dot: mem.id==='worker' && hasPending })}
+                        <span>${mem.name.replace('助手','').replace('编码 ','')}</span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              ` : ''}
+
+              <div>
+                ${state.approvalState === 'pending' ? `
+                  <div class="approval-strip">
+                    <div id="approval-detail-glide" class="glide-wrap ${state.approvalDetailOpen ? 'is-open' : ''}">
+                      <div class="glide-inner">
+                        <div style="padding:9px 14px 8px;border-bottom:1px solid var(--bm-line);font-size:12px;color:var(--bm-ink2);display:flex;flex-direction:column;gap:3px;">
+                          <div class="mono" style="font-size:11.5px;color:var(--bm-ink);">写入 db/migrations/receipts.sql (v2) && pnpm test:receipts</div>
+                          <div>范围：仅限项目隔离分支 · 跨端原子锁，仅生效一次</div>
+                        </div>
+                      </div>
+                    </div>
+                    <div style="padding:7px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;">
+                      <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                        <span class="dot-warn"></span>
+                        <span class="truncate">允许 <strong>编码 Worker</strong> 写入 v2 并运行测试？</span>
+                        <button id="appr-detail-lbl" onclick="glideToggle('approval-detail-glide','approvalDetailOpen',null,'appr-detail-lbl','收起','详情')" style="font-size:11px;color:var(--bm-quiet);flex-shrink:0;">${state.approvalDetailOpen ? '收起' : '详情'}</button>
+                      </div>
+                      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                        <button onclick="setApproval('approved')" class="tactile" style="padding:4px 12px;border-radius:999px;font-weight:550;background:var(--bm-accent);color:var(--bm-accent-ink);">批准</button>
+                        <button onclick="setApproval('rejected')" class="bm-hover tactile" style="padding:4px 10px;border-radius:999px;color:var(--bm-ink2);">退回</button>
+                      </div>
+                    </div>
+                  </div>
+                ` : `
+                  <div class="${state.justApproved ? 'seal-banner' : ''}" style="margin:0 10px;padding:6px 14px;border-radius:14px 14px 0 0;display:flex;justify-content:space-between;font-size:12px;background:${state.approvalState==='approved'?'var(--bm-ok-soft)':'var(--bm-warn-soft)'};color:${state.approvalState==='approved'?'var(--bm-ok)':'var(--bm-warn)'};">
+                    <span style="font-weight:550;">
+                      <span class="${state.justApproved ? 'seal-pop' : ''}">${state.approvalState==='approved'?'✓':'↺'}</span>
+                      ${state.approvalState==='approved'?' 已批准 · 其他设备已自动锁定':' 已退回修改'}
+                    </span>
+                    <button onclick="setApproval('pending')" style="text-decoration:underline;opacity:0.85;">重置</button>
+                  </div>
+                `}
+
+                <form onsubmit="submitDemoMessage(event)" class="composer-box ${state.sendMandate ? 'mandate-on' : ''}">
+                  <button type="button" class="bm-hover tactile" style="width:28px;height:28px;border-radius:999px;font-size:16px;color:var(--bm-ink2);flex-shrink:0;" title="附件 / 切换模型">+</button>
+                  <button type="button" onclick="toggleMandate()" class="tactile" style="padding:4px 10px;border-radius:999px;font-size:12px;font-weight:550;flex-shrink:0;background:${state.sendMandate?'var(--bm-mandate-bg)':'var(--bm-span)'};color:${state.sendMandate?'var(--bm-mandate)':'var(--bm-ink2)'};" title="点击切换发言作用域">
+                    ${state.sendMandate ? '★ 全队决定' : m.name.replace('助手','').replace('编码 ','')}
+                  </button>
+                  <input id="demo-input" type="text" placeholder="${state.sendMandate ? '输入新全队决定并按回车体验入场动效…' : `给 ${m.name} 发消息（回车可预览柔起动效）…`}" style="flex:1;min-width:0;border:none;outline:none;background:transparent;font-size:14px;padding:2px 0;" />
+                  <button type="submit" class="tactile" style="width:28px;height:28px;border-radius:999px;font-size:13px;font-weight:700;flex-shrink:0;background:${state.sendMandate?'var(--bm-mandate)':'var(--bm-accent)'};color:${state.sendMandate?'#FFFFFF':'var(--bm-accent-ink)'};" title="发送">↑</button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </section>
+      `;
+    }
+
+    function renderRight(isMobile = false) {
+      const detail = trailDetails[state.inspectedStep];
+      return `
+        <aside class="pane-right">
+          <div class="top-bar" style="padding:0 14px;">
+            <div style="display:flex;align-items:center;gap:8px;">
+              ${isMobile ? `<button onclick="setMobileDrawer('none')" class="tactile" style="font-size:12px;font-weight:550;color:var(--bm-accent);">‹ 返回</button>` : ''}
+              <div style="display:inline-flex;padding:2px;border-radius:999px;background:var(--bm-span);font-size:12px;">
+                <button onclick="setRightTab('overview')" class="tactile" style="padding:2px 12px;border-radius:999px;font-weight:550;background:${state.rightTab==='overview'?'var(--bm-card)':'transparent'};color:${state.rightTab==='overview'?'var(--bm-ink)':'var(--bm-ink2)'};box-shadow:${state.rightTab==='overview'?'var(--bm-card-shadow)':'none'};">概览</button>
+                <button onclick="setRightTab('board')" class="tactile" style="padding:2px 12px;border-radius:999px;font-weight:550;background:${state.rightTab==='board'?'var(--bm-card)':'transparent'};color:${state.rightTab==='board'?'var(--bm-ink)':'var(--bm-ink2)'};box-shadow:${state.rightTab==='board'?'var(--bm-card-shadow)':'none'};">共享板</button>
+              </div>
+            </div>
+            <button onclick="openExpandedBoard('tasks')" class="tactile" style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:550;display:inline-flex;align-items:center;gap:4px;background:var(--bm-accent-soft);color:var(--bm-accent);">
+              ${iconExpand}<span>展开详览</span>
+            </button>
+          </div>
+
+          <div class="pane-right-body scroll-y">
+            ${state.rightTab === 'overview' ? `
+              <div class="r-card ${state.pulseInspector ? 'causal-ping' : ''}" style="padding:16px;display:flex;flex-direction:column;gap:14px;">
+                <div style="display:flex;justify-content:space-around;position:relative;padding-top:4px;">
+                  <svg style="position:absolute;left:28px;right:28px;top:0;width:calc(100% - 56px);height:20px;pointer-events:none;" viewBox="0 0 200 24" fill="none">
+                    <path d="M26 22 Q100 0 174 22" stroke="currentColor" stroke-width="1.2" opacity="0.18" style="color:var(--bm-ink2);"/>
+                    <path d="M26 22 Q63 7 100 22" stroke="currentColor" stroke-width="1.4" opacity="0.45" style="color:var(--bm-accent);"/>
+                  </svg>
+                  ${Object.values(members).map(m => {
+                    const sel = state.activeBot === m.id;
+                    return `
+                      <button onclick="selectBot('${m.id}'); ${isMobile ? "setMobileDrawer('none');" : ''}" class="r-inner tactile" style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 10px 6px;background:${sel?'var(--bm-hover)':'transparent'};">
+                        ${bloub(m.shape, m.color, 26, { alive: m.id==='worker' && state.approvalState==='approved', dot: m.id==='worker' && state.approvalState==='pending', blink: true, hoverable: true, delay: m.blinkDelay, dur: m.blinkDur })}
+                        <span style="font-size:11px;font-weight:${sel?600:400};color:${sel?'var(--bm-ink)':'var(--bm-ink2)'};">${m.name.replace('助手','').replace('编码 ','')}</span>
+                        <span class="tnum" style="display:inline-flex;align-items:center;gap:3px;font-size:10px;color:var(--bm-quiet);" title="${m.quotaLabel}">
+                          ${quotaArc(m.quotaPct, m.quotaTone, m.quotaLabel)}
+                          <span>${m.quotaPct !== null ? m.quotaPct + '%' : '未知'}</span>
+                        </span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+
+                <div class="bm-arrive" style="padding-top:12px;border-top:1px solid var(--bm-line);display:flex;flex-direction:column;gap:5px;">
+                  <div style="display:flex;justify-content:space-between;font-size:11px;">
+                    <span style="font-weight:600;color:var(--bm-accent);">${detail.tag}</span>
+                    ${detail.artifact ? `<span class="mono" style="color:var(--bm-quiet);">${detail.artifact}</span>` : ''}
+                  </div>
+                  <div style="font-size:13px;font-weight:550;">${detail.title}</div>
+                  <p style="font-size:12px;line-height:1.55;color:var(--bm-ink2);">${detail.body}</p>
+                </div>
+
+                <div style="padding-top:10px;border-top:1px solid var(--bm-line);display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+                  <span style="display:inline-flex;align-items:center;gap:8px;color:var(--bm-ink2);">
+                    ${bloub('squircle', '#2A9D8F', 17, { hollow: true })}
+                    <span>Codex 子代理 · test-runner</span>
+                  </span>
+                  <span style="font-size:11px;padding:1px 7px;border-radius:999px;background:var(--bm-span);color:var(--bm-quiet);">只读</span>
+                </div>
+              </div>
+
+              <div class="r-card" style="padding:16px;display:flex;flex-direction:column;gap:10px;font-size:12px;">
+                <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:600;color:var(--bm-quiet);">
+                  <span>项目成果</span>
+                  <button onclick="openExpandedBoard('raw')" class="tactile" style="color:var(--bm-accent);font-weight:500;">看 BOARD.md ›</button>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:4px;">
+                  <button onclick="openExpandedBoard('tasks','T-14')" class="r-tile bm-hover tactile" style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;margin:0 -8px;">
+                    <span class="mono">receipts.sql</span>
+                    <span class="mono" style="font-size:11px;padding:1px 8px;border-radius:999px;background:var(--bm-accent-soft);color:var(--bm-accent);">v2 ›</span>
+                  </button>
+                  <button onclick="openExpandedBoard('tasks','T-12')" class="r-tile bm-hover tactile" style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;margin:0 -8px;">
+                    <span class="mono" style="color:var(--bm-ink2);">race-review.md</span>
+                    <span class="mono" style="font-size:11px;padding:1px 8px;border-radius:999px;background:var(--bm-span);color:var(--bm-ink2);">v1 ›</span>
+                  </button>
+                </div>
+              </div>
+            ` : `
+              <div class="r-card bm-arrive" style="padding:14px;display:flex;flex-direction:column;gap:8px;font-size:12px;">
+                <div style="display:flex;justify-content:space-between;padding:0 4px;font-size:11px;font-weight:600;color:var(--bm-quiet);">
+                  <span>任务（点击展开详览）</span><span class="mono">#48</span>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:4px;">
+                  ${tasks.map(t => {
+                    const tst = taskStatusMeta(t);
+                    return `
+                      <button onclick="openExpandedBoard('tasks','${t.id}')" class="r-inner bm-hover tactile" style="width:100%;text-align:left;padding:8px 10px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                        <div style="min-width:0;">
+                          <div class="truncate" style="font-weight:550;color:var(--bm-ink);">${t.title}</div>
+                          <div class="truncate" style="font-size:11px;color:var(--bm-quiet);">${t.id} · ${members[t.owner].name} · ${t.version}</div>
+                        </div>
+                        <span style="font-size:11px;padding:2px 8px;border-radius:999px;flex-shrink:0;background:${tst.bg};color:${tst.fg};">${tst.label}</span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <button onclick="openExpandedBoard('decisions')" class="r-card tactile bm-arrive" style="width:100%;text-align:left;padding:15px;display:flex;flex-direction:column;gap:8px;font-size:12px;">
+                <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:600;color:var(--bm-quiet);">
+                  <span>全队决定</span><span style="color:var(--bm-accent);font-weight:500;">全部 3 条 ›</span>
+                </div>
+                <div class="r-inner" style="padding:10px;background:var(--bm-mandate-bg);display:flex;flex-direction:column;gap:4px;">
+                  <div style="display:flex;justify-content:space-between;font-weight:600;color:var(--bm-mandate);"><span>★ 决定 #3 · 生效中</span><span class="tnum">19:14</span></div>
+                  <div style="color:var(--bm-ink);">数据库事务为唯一权威源 + 只读 BOARD.md。</div>
+                </div>
+              </button>
+
+              <div class="bm-arrive" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;">
+                <button onclick="openExpandedBoard('feed')" class="r-card bm-hover tactile" style="padding:12px;text-align:left;display:flex;flex-direction:column;gap:2px;">
+                  <span style="font-weight:550;">成员交接记录</span>
+                  <span style="font-size:11px;color:var(--bm-quiet);">4 条动态 ›</span>
+                </button>
+                <button onclick="openExpandedBoard('raw')" class="r-card bm-hover tactile" style="padding:12px;text-align:left;display:flex;flex-direction:column;gap:2px;">
+                  <span class="mono" style="font-weight:550;">BOARD.md</span>
+                  <span style="font-size:11px;color:var(--bm-quiet);">只读原文 ›</span>
+                </button>
+              </div>
+            `}
+          </div>
+        </aside>
+      `;
+    }
+
+    function renderExpandedBoard(isMobile = false) {
+      const activeTask = tasks.find(t => t.id === state.selectedTaskId) || tasks[0];
+      const owner = members[activeTask.owner];
+      const st = taskStatusMeta(activeTask);
+      const returnMember = members[state.activeBot];
+
+      return `
+        <section class="expanded-board board-unfold">
+          <div class="board-topbar">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+              ${!isMobile ? `<button onclick="toggleLeft()" class="icon-btn bm-hover tactile" title="展开/收起左侧栏">${iconLeftBar}</button>` : ''}
+              <button onclick="closeExpandedBoard()" class="bm-hover tactile" style="padding:5px 12px;border-radius:999px;font-size:12px;font-weight:550;background:var(--bm-card-soft);display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
+                <span>‹</span><span>返回对话</span>${!isMobile ? `<span style="opacity:0.65;">(${returnMember.name})</span>` : ''}
+              </button>
+              <span class="truncate" style="font-size:14px;font-weight:600;">个人同步引擎 · 项目共享板</span>
+            </div>
+
+            <div class="no-sb" style="display:flex;gap:3px;padding:3px;border-radius:999px;background:var(--bm-card-soft);font-size:12px;overflow-x:auto;">
+              ${[
+                { k: 'tasks', l: '任务与依赖' },
+                { k: 'decisions', l: '全队决定 (3)' },
+                { k: 'feed', l: '成员交接记录' },
+                { k: 'raw', l: 'BOARD.md 原文' }
+              ].map(tab => `
+                <button onclick="setBoardSubTab('${tab.k}')" class="tactile" style="padding:4px 12px;border-radius:999px;white-space:nowrap;font-weight:550;background:${state.boardSubTab===tab.k?'var(--bm-card)':'transparent'};color:${state.boardSubTab===tab.k?'var(--bm-ink)':'var(--bm-ink2)'};box-shadow:${state.boardSubTab===tab.k?'var(--bm-card-shadow)':'none'};">
+                  ${tab.l}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="scroll-y bm-arrive" style="flex:1;padding:20px;">
+            ${state.boardSubTab === 'tasks' ? `
+              <div class="board-master-detail ${isMobile ? 'is-mobile' : ''}">
+                <div style="display:flex;flex-direction:column;gap:10px;">
+                  <div style="display:flex;justify-content:space-between;padding:0 4px;font-size:11px;font-weight:600;color:var(--bm-quiet);">
+                    <span>全部任务（点选看详情）</span><span class="mono">seq #48</span>
+                  </div>
+                  ${tasks.map(t => {
+                    const sel = t.id === activeTask.id;
+                    const tOwner = members[t.owner];
+                    const tst = taskStatusMeta(t);
+                    return `
+                      <button onclick="selectTask('${t.id}')" class="r-card tactile" style="width:100%;text-align:left;padding:14px;display:flex;flex-direction:column;gap:8px;border:1.5px solid ${sel?'var(--bm-accent)':'transparent'};">
+                        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;">
+                          <span class="mono" style="color:var(--bm-quiet);">${t.id} · ${t.version}</span>
+                          <span style="padding:2px 8px;border-radius:999px;font-weight:550;background:${tst.bg};color:${tst.fg};">${tst.label}</span>
+                        </div>
+                        <div style="font-size:13.5px;font-weight:600;color:var(--bm-ink);">${t.title}</div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--bm-ink2);">
+                          <span style="display:inline-flex;align-items:center;gap:6px;">${bloub(tOwner.shape, tOwner.color, 15)}${tOwner.name}</span>
+                          <span class="truncate" style="max-width:125px;color:var(--bm-quiet);">${t.dependsOn}</span>
+                        </div>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+
+                <div class="r-card bm-arrive" style="padding:20px;display:flex;flex-direction:column;gap:16px;">
+                  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:12px;padding-bottom:14px;border-bottom:1px solid var(--bm-line);">
+                    <div style="display:flex;flex-direction:column;gap:6px;">
+                      <div style="display:flex;align-items:center;gap:8px;font-size:12px;">
+                        <span class="mono" style="padding:2px 8px;border-radius:999px;background:var(--bm-span);color:var(--bm-ink2);">${activeTask.id}</span>
+                        <span style="padding:2px 10px;border-radius:999px;font-weight:550;background:${st.bg};color:${st.fg};">${st.label}</span>
+                        <span class="mono" style="color:var(--bm-quiet);">版本 ${activeTask.version}</span>
+                      </div>
+                      <h2 style="font-size:16px;font-weight:650;">${activeTask.title}</h2>
+                    </div>
+                    <button onclick="jumpToMemberChat('${owner.id}')" class="bm-hover tactile" style="padding:6px 12px;border-radius:999px;border:1px solid var(--bm-line-strong);font-size:12px;font-weight:550;display:inline-flex;align-items:center;gap:6px;">
+                      ${bloub(owner.shape, owner.color, 15)}<span>去跟 ${owner.name} 聊 ›</span>
+                    </button>
+                  </div>
+
+                  <p style="font-size:13.5px;line-height:1.65;color:var(--bm-ink2);">${activeTask.summary}</p>
+
+                  <div class="meta-grid-3" style="font-size:12px;">
+                    <div class="r-inner" style="padding:11px 12px;background:var(--bm-card-soft);">
+                      <div style="font-size:11px;color:var(--bm-quiet);margin-bottom:2px;">依据的用户决定</div>
+                      <div style="font-weight:550;">${activeTask.basedOn}</div>
+                    </div>
+                    <div class="r-inner" style="padding:11px 12px;background:var(--bm-card-soft);">
+                      <div style="font-size:11px;color:var(--bm-quiet);margin-bottom:2px;">前置依赖</div>
+                      <div style="font-weight:550;">${activeTask.dependsOn}</div>
+                    </div>
+                    <div class="r-inner" style="padding:11px 12px;background:var(--bm-card-soft);">
+                      <div style="font-size:11px;color:var(--bm-quiet);margin-bottom:2px;">完成后自动解锁</div>
+                      <div style="font-weight:550;">${activeTask.unlocks}</div>
+                    </div>
+                  </div>
+
+                  ${activeTask.id === 'T-14' && state.approvalState === 'pending' ? `
+                    <div class="r-inner" style="padding:12px 14px;background:var(--bm-warn-soft);border:1px solid var(--bm-mandate-line);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;font-size:12px;">
+                      <span><strong>待你批准：</strong>允许写入 receipts.sql (v2) 并运行 6 项并发测试？</span>
+                      <div style="display:flex;gap:8px;">
+                        <button onclick="setApproval('approved')" class="tactile" style="padding:5px 14px;border-radius:999px;font-weight:550;background:var(--bm-accent);color:var(--bm-accent-ink);">批准执行</button>
+                        <button onclick="setApproval('rejected')" class="tactile" style="padding:5px 12px;border-radius:999px;background:var(--bm-card);color:var(--bm-ink2);">退回</button>
+                      </div>
+                    </div>
+                  ` : ''}
+
+                  <div style="display:flex;flex-direction:column;gap:8px;">
+                    <div style="font-size:12px;font-weight:600;color:var(--bm-quiet);">关联的版本化产物</div>
+                    ${activeTask.artifacts.map(a => `
+                      <div class="r-inner" style="padding:9px 12px;background:var(--bm-card-soft);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:12px;">
+                        <span class="mono" style="font-weight:550;">${a.name}</span>
+                        <div style="display:flex;align-items:center;gap:8px;">
+                          <span style="color:var(--bm-quiet);">${a.note}</span>
+                          <span class="mono" style="font-size:11px;padding:1px 8px;border-radius:999px;background:var(--bm-accent-soft);color:var(--bm-accent);">${a.ver}</span>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+
+                  ${activeTask.diffSnippet ? `
+                    <div style="display:flex;flex-direction:column;gap:6px;">
+                      <div style="font-size:12px;font-weight:600;color:var(--bm-quiet);">关键改动摘要（v1 → v2）</div>
+                      <pre class="code-block mono">${activeTask.diffSnippet}</pre>
+                    </div>
+                  ` : ''}
+                </div>
+              </div>
+            ` : state.boardSubTab === 'decisions' ? `
+              <div style="max-width:780px;margin:0 auto;display:flex;flex-direction:column;gap:14px;">
+                <div style="font-size:12px;color:var(--bm-quiet);padding:0 4px;">按时间倒序记录每一次可信用户决定、来源设备、替代关系与各成员采纳进度</div>
+                ${decisions.map(d => `
+                  <div class="r-card" style="padding:18px;display:flex;flex-direction:column;gap:10px;background:${d.active?'var(--bm-mandate-bg)':'var(--bm-card)'};border:1px solid ${d.active?'var(--bm-mandate-line)':'transparent'};opacity:${d.active?1:0.78};">
+                    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:12px;">
+                      <div style="display:flex;align-items:center;gap:8px;">
+                        <span style="font-weight:600;color:${d.active?'var(--bm-mandate)':'var(--bm-ink2)'};">${d.active?'★':'○'} 全队决定 #${d.num}</span>
+                        <span style="font-size:11px;padding:2px 8px;border-radius:999px;background:${d.active?'var(--bm-card)':'var(--bm-span)'};color:${d.active?'var(--bm-mandate)':'var(--bm-quiet)'};">${d.supersedes}</span>
+                      </div>
+                      <span class="tnum" style="color:var(--bm-quiet);">${d.time} · ${d.source}</span>
+                    </div>
+                    <p style="font-size:14px;font-weight:550;line-height:1.55;text-decoration:${!d.active && d.num===2?'line-through':'none'};">${d.text}</p>
+                    <div style="font-size:12px;color:var(--bm-ink2);">${d.impact}</div>
+                    ${d.active ? `
+                      <div style="padding-top:10px;border-top:1px solid var(--bm-mandate-line);display:flex;flex-wrap:wrap;gap:8px;font-size:12px;">
+                        ${Object.values(members).map((mem, idx) => `
+                          <button onclick="jumpToMemberChat('${mem.id}')" class="chip-sm tactile chip-stagger" style="--stagger:${idx*45}ms;padding:4px 10px;background:${mem.mandateDone?'var(--bm-ok-soft)':'var(--bm-warn-soft)'};color:${mem.mandateDone?'var(--bm-ok)':'var(--bm-warn)'};">
+                            ${bloub(mem.shape, mem.color, 14)}<span>${mem.name}：${mem.mandateText}（${mem.mandateAt}）</span>
+                          </button>
+                        `).join('')}
+                      </div>
+                    ` : ''}
+                  </div>
+                `).join('')}
+              </div>
+            ` : state.boardSubTab === 'feed' ? `
+              <div style="max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:12px;">
+                <div style="font-size:12px;color:var(--bm-quiet);padding:0 4px;">仅保留跨成员派工、审阅异议、提交与用户决定；不混入各成员私聊噪音</div>
+                ${boardFeed.map(item => {
+                  const isUser = item.from === 'user';
+                  const sender = isUser ? null : members[item.from];
+                  const target = item.to === 'all' ? null : members[item.to];
+                  return `
+                    <div class="r-card" style="padding:16px;display:flex;flex-direction:column;gap:8px;">
+                      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:12px;">
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                          ${isUser
+                            ? `<span class="chip-sm" style="background:var(--bm-mandate-bg);color:var(--bm-mandate);">★ 你（用户决定）</span>`
+                            : `<button onclick="jumpToMemberChat('${sender.id}')" class="bm-span tactile">${bloub(sender.shape, sender.color, 14)}${sender.name}</button>`}
+                          <span style="color:var(--bm-quiet);">→</span>
+                          ${target
+                            ? `<button onclick="jumpToMemberChat('${target.id}')" class="bm-span tactile">${bloub(target.shape, target.color, 14)}${target.name}</button>`
+                            : `<span class="chip-sm" style="background:var(--bm-span);color:var(--bm-ink2);">全队成员</span>`}
+                          <span class="chip-sm" style="background:var(--bm-card-soft);color:var(--bm-ink2);">${item.kind}</span>
+                        </div>
+                        <span class="mono" style="font-size:11px;color:var(--bm-quiet);">${item.seq} · ${item.time}</span>
+                      </div>
+                      <p style="font-size:13.5px;line-height:1.6;">${item.text}</p>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            ` : `
+              <div class="r-card" style="max-width:780px;margin:0 auto;padding:20px;display:flex;flex-direction:column;gap:12px;">
+                <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--bm-line);font-size:12px;">
+                  <span class="mono" style="font-weight:650;">BOARD.md</span>
+                  <span style="font-size:11px;padding:2px 10px;border-radius:999px;background:var(--bm-span);color:var(--bm-ink2);">只读投影 · seq #48 · 由 SQLite 事务自动生成</span>
+                </div>
+                <pre class="code-block mono" style="color:var(--bm-ink2);"># 个人同步引擎 · 项目共享板 (seq #48)
+
+## 当前生效决定
+- [决定 #3 | 19:14 | 来源: iPhone → 编码 Worker | 替代 #2]
+  共享板以 SQLite 事务为唯一权威源，异步导出只读 BOARD.md。
+  采纳状态: 协调助手(已采用), 审阅助手(已采用), 编码 Worker(下一安全点)
+
+## 任务状态
+- [待批准] T-14 审批去重迁移与并发测试 (@编码 Worker, 产物 receipts.sql v2)
+- [排队中] T-15 导出只读 BOARD.md (依赖: T-14)
+- [已完成] T-12 双端并发审批边界独立审阅 (@审阅助手, 产物 race-review.md v1)
+
+## 产物索引
+- db/migrations/receipts.sql @ v2
+- tests/receipts.race.test.ts @ v2
+- reports/race-review.md @ v1</pre>
+              </div>
+            `}
+          </div>
+        </section>
+      `;
+    }
+
+    function updateShellControls() {
+      document.body.classList.toggle('shell-dark', state.mode === 'dark');
+      const demoBtn = document.getElementById('btn-board-demo');
+      demoBtn.textContent = state.boardExpanded ? '‹ 返回三栏对话视图' : '⤢ 展开共享板详览';
+      demoBtn.classList.toggle('active', state.boardExpanded);
+
+      ['mist', 'warm'].forEach(p => document.getElementById('btn-pal-' + p).classList.toggle('active', state.palette === p));
+      ['light', 'dark'].forEach(m => document.getElementById('btn-' + m).classList.toggle('active', state.mode === m));
+      ['desktop', 'mobile'].forEach(d => document.getElementById('btn-' + d).classList.toggle('active', state.device === d));
+    }
+
+    function render() {
+      updateShellControls();
+      const stage = document.getElementById('stage');
+      const themeCls = `pal-${state.palette} ${state.mode}`;
+
+      if (state.device === 'desktop') {
+        if (state.boardExpanded) {
+          const cols = state.leftOpen ? 'cols-2-l' : 'cols-1';
+          stage.innerHTML = `
+            <div class="app-window ${cols} ${themeCls}">
+              ${state.leftOpen ? renderSidebar() : ''}
+              ${renderExpandedBoard(false)}
+            </div>
+          `;
+        } else {
+          const cols = state.leftOpen && state.rightOpen ? 'cols-3' : state.leftOpen ? 'cols-2-l' : state.rightOpen ? 'cols-2-r' : 'cols-1';
+          stage.innerHTML = `
+            <div class="app-window ${cols} ${themeCls}">
+              ${state.leftOpen ? renderSidebar() : ''}
+              ${renderCenter(false)}
+              ${state.rightOpen ? renderRight(false) : ''}
+            </div>
+          `;
+        }
+      } else {
+        stage.innerHTML = `
+          <div class="phone-frame ${themeCls}">
+            <div class="phone-status tnum">
+              <span>19:16</span><span class="phone-notch"></span><span>5G</span>
+            </div>
+            <div style="flex:1;overflow:hidden;position:relative;">
+              ${state.boardExpanded ? renderExpandedBoard(true) : state.mobileDrawer === 'nav' ? `
+                <div style="height:100%;display:flex;flex-direction:column;">
+                  <div style="height:44px;padding:0 16px;display:flex;align-items:center;justify-content:space-between;background:var(--bm-sidebar);flex-shrink:0;">
+                    <span style="font-weight:600;">项目与助手</span>
+                    <button onclick="setMobileDrawer('none')" class="tactile" style="font-size:12px;font-weight:550;color:var(--bm-accent);">完成</button>
+                  </div>
+                  <div style="flex:1;overflow:hidden;">${renderSidebar()}</div>
+                </div>
+              ` : state.mobileDrawer === 'board' ? renderRight(true) : renderCenter(true)}
+            </div>
+          </div>
+        `;
+      }
+
+      // Reset one-shot animation flags after paint so switching tabs never replays them!
+      state.pulseInspector = false;
+      state.justApproved = false;
+      state.sentMessages.forEach(m => { m.fresh = false; });
+    }
+
+    function submitDemoMessage(e) {
+      e.preventDefault();
+      const input = document.getElementById('demo-input');
+      if (!input) return;
+      const text = input.value.trim();
+      if (!text) return;
+      const now = new Date();
+      const hhmm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+      state.sentMessages.push({
+        text,
+        mandate: state.sendMandate,
+        num: 3 + state.sentMessages.filter(m => m.mandate).length + 1,
+        time: hhmm,
+        fresh: true
+      });
+      render();
+      const box = document.getElementById('chat-scroll-box');
+      if (box) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+    }
+
+    function openExpandedBoard(subTab = 'tasks', taskId = null) {
+      state.boardExpanded = true;
+      state.boardSubTab = subTab;
+      if (taskId) state.selectedTaskId = taskId;
+      state.mobileDrawer = 'none';
+      render();
+    }
+    function closeExpandedBoard() { state.boardExpanded = false; render(); }
+    function toggleExpandedBoard() { state.boardExpanded = !state.boardExpanded; render(); }
+    function setBoardSubTab(t) { state.boardSubTab = t; render(); }
+    function selectTask(id) { state.selectedTaskId = id; render(); }
+    function jumpToMemberChat(id) { state.activeBot = id; state.boardExpanded = false; state.mobileDrawer = 'none'; render(); }
+    function setPalette(p) { state.palette = p; render(); }
+    function setMode(m) { state.mode = m; render(); }
+    function setDevice(d) { state.device = d; state.mobileDrawer = 'none'; render(); }
+    function toggleLeft() { state.leftOpen = !state.leftOpen; render(); }
+    function toggleRight() { state.rightOpen = !state.rightOpen; render(); }
+    function setRightTab(t) { state.rightTab = t; render(); }
+    function selectBot(id) { state.activeBot = id; state.boardExpanded = false; render(); }
+    function setApproval(val) {
+      state.approvalState = val;
+      state.approvalDetailOpen = false;
+      state.justApproved = (val !== 'pending');
+      render();
+    }
+    function toggleMandate() { state.sendMandate = !state.sendMandate; render(); }
+    function inspectStep(k) {
+      state.inspectedStep = k;
+      state.rightOpen = true;
+      state.rightTab = 'overview';
+      state.pulseInspector = true;
+      render();
+    }
+    function setMobileDrawer(d) { state.mobileDrawer = d; render(); }
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && state.boardExpanded) closeExpandedBoard();
+    });
+
+    render();
+  </script>
+</body>
+</html>

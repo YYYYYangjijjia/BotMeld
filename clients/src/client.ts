@@ -1,0 +1,706 @@
+import {
+  Api,
+  value,
+  operationId,
+  type Entry,
+  type Member,
+  type Connection,
+  type Timeline,
+  type Desk,
+  type Attention,
+  type Board,
+  type Issue,
+  type Home,
+  type Platform,
+  type Ref,
+  type Engine,
+} from './api.ts';
+import { blankPresets, type Presets } from './presets.ts';
+import { code, explain, networkProblem } from './errors.ts';
+import type { Pairing, Frame } from './platform.ts';
+import { hasDraft } from './quick.ts';
+import { mergePages, projectEvents } from './timeline.ts';
+import { maxFile, upload, type Picked, type Part } from './files.ts';
+
+type Draft = { text: string; quote?: Ref; paste?: string };
+export type Outgoing = {
+  id: string;
+  sessionId: string;
+  at: number;
+  text: string;
+  references?: Ref[];
+  attachments?: Part[];
+  error?: string;
+  accepted?: number;
+};
+export type Data = {
+  status: 'boot' | 'pair' | 'connecting' | 'ready' | 'offline' | 'locked';
+  account?: Connection;
+  home?: Home;
+  selected?: string;
+  timeline?: Timeline;
+  board?: Board;
+  desk?: Desk;
+  issues: Issue[];
+  inbox: Attention[];
+  openItem?: string;
+  presets: Presets;
+  drafts: Record<string, Draft>;
+  outbox: Outgoing[];
+  staged: Record<string, Picked[]>;
+  transfers: Record<string, number>;
+  engine?: Engine;
+  problem?: string;
+  warning?: string;
+  refresh: number;
+  scopeVersion: number;
+  notify: boolean;
+  showQuick: boolean;
+  undoArchive?: { ids: string[]; until: number };
+  moreBusy: boolean;
+};
+const fresh = (): Data => ({
+  status: 'boot',
+  refresh: 0,
+  scopeVersion: 0,
+  issues: [],
+  inbox: [],
+  outbox: [],
+  presets: blankPresets(),
+  drafts: {},
+  staged: {},
+  transfers: {},
+  notify: false,
+  showQuick: true,
+  moreBusy: false,
+});
+export function botFor(m: Member, home: Home) {
+  if (m.direct || m.quick) return;
+  if (m.role === 'bot') return m;
+  return (
+    home.members.find((b) => b.id === m.creatorId) ??
+    home.members.find((b) => b.role === 'bot' && b.scope.id === m.scope.id && b.scope.kind === m.scope.kind)
+  );
+}
+const labels: Record<string, string> = {
+  approval: '有操作需要确认',
+  question: '有问题等你回答',
+  review: '执行状态待核对',
+  quota: '请检查引擎额度',
+  exception: '有任务需要关注',
+  result: '有新的工作成果',
+  reminder: '提醒时间到了',
+  handoff: '助手已收到独立对话的交接',
+  device: '有设备操作待处理',
+  goal: '工作已达停止条件',
+};
+const locked = [
+  'different_server',
+  'unauthorized',
+  'not_paired',
+  'device_revoked',
+  'unsupported_version',
+  'keyring_unavailable',
+  'not_found',
+  'certificate_invalid',
+];
+export class Client {
+  readonly api: Api;
+  private data = fresh();
+  private listeners = new Set<() => void>();
+  private bridge: Platform;
+  private unbind?: () => void;
+  private generation = 0;
+  private cursor = 0;
+  private watchKey = '';
+  private retryDelay = 900;
+  private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private timer?: ReturnType<typeof setTimeout>;
+  private saveTimer?: ReturnType<typeof setTimeout>;
+  private refreshing = false;
+  private dirty = false;
+  private collecting?: Entry[];
+  private flushing = false;
+  private seen = new Set<string>();
+  // Keep draft text and pending files local. Only transitions between empty
+  // and nonempty are reported, serialized per session across rapid edits.
+  private draftMarks = new Map<string, boolean>();
+  private marking = new Set<string>();
+  constructor(bridge: Platform) {
+    this.bridge = bridge;
+    this.api = new Api(bridge);
+  }
+  snapshot = () => this.data;
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  };
+  private patch(change: Partial<Data>) {
+    this.data = { ...this.data, ...change };
+    this.listeners.forEach((fn) => fn());
+    if (change.drafts || change.staged || change.outbox || change.status === 'ready') this.syncDrafts();
+  }
+  warn = (error?: unknown) => {
+    this.patch({ warning: error ? explain(error) : undefined });
+  };
+  private cancel() {
+    this.generation++;
+    this.watchKey = '';
+    this.marking.clear();
+    this.draftMarks.clear();
+    this.bridge.unwatch();
+    clearTimeout(this.timer);
+    clearTimeout(this.reconnectTimer);
+    this.timer = undefined;
+    this.dirty = false;
+    this.collecting = undefined;
+  }
+  start() {
+    this.unbind = this.bridge.subscribe(this.receive);
+    void this.connect();
+    return () => {
+      this.unbind?.();
+      this.cancel();
+      void this.persist();
+    };
+  }
+  async connect(pair?: Pairing) {
+    this.cancel();
+    const g = this.generation;
+    this.patch({ status: 'connecting', problem: undefined });
+    try {
+      const account = value(await (pair ? this.bridge.pair(pair) : this.bridge.restore()));
+      if (g !== this.generation) return;
+      if (!account) {
+        this.patch({ status: 'pair' });
+        return;
+      }
+      if (this.data.account?.deviceId !== account.deviceId) {
+        const raw = value(await this.bridge.readDrafts());
+        if (g !== this.generation) return;
+        const local = raw ? JSON.parse(raw) : {};
+        const saved = local.device === account.deviceId ? local : {};
+        this.patch({
+          account,
+          selected: saved.selected,
+          notify: !!saved.notify,
+          showQuick: saved.showQuick !== false,
+          staged: {},
+          transfers: {},
+          presets: saved.presets ?? blankPresets(),
+          drafts: saved.drafts ?? {},
+          outbox: saved.outbox ?? [],
+        });
+      }
+      const home = await this.api.call('workspace');
+      if (g !== this.generation) return;
+      this.cursor = home.cursor;
+      // Reconcile before the offline queue can replay. Colons are reserved
+      // for local reply / board drafts, never server session identifiers.
+      const ids = new Set(home.members.map((m) => m.sessionId));
+      const pending = [
+        ...Object.keys(this.data.drafts).filter((id) => !id.includes(':')),
+        ...Object.keys(this.data.staged),
+        ...this.data.outbox.map((item) => item.sessionId),
+      ];
+      this.prune(new Set(pending.filter((id) => !ids.has(id))));
+      for (const m of home.members) if (m.quick) this.draftMarks.set(m.sessionId, !!m.deviceDraft);
+      const selected = this.choose(home);
+      this.patch({
+        account,
+        home,
+        selected,
+        timeline: undefined,
+        desk: undefined,
+        board: undefined,
+        issues: [],
+        inbox: [],
+        moreBusy: false,
+        scopeVersion: this.data.scopeVersion + 1,
+      });
+      await this.watch();
+    } catch (e) {
+      if (g !== this.generation) return;
+      if (pair && !this.data.account && code(e) !== 'already_paired')
+        this.patch({ status: 'pair', problem: explain(e) });
+      else this.lost(e);
+    }
+  }
+  private prune(ids: Set<string>) {
+    if (!ids.size) return;
+    const { drafts, staged, transfers, outbox, selected } = this.data;
+    const keep = <T>(items: Record<string, T>) =>
+      Object.fromEntries(Object.entries(items).filter(([id]) => !ids.has(id)));
+    for (const id of ids) this.draftMarks.delete(id);
+    this.patch({
+      drafts: keep(drafts),
+      staged: keep(staged),
+      transfers: keep(transfers),
+      outbox: outbox.filter((item) => !ids.has(item.sessionId)),
+      timeline: selected && ids.has(selected) ? undefined : this.data.timeline,
+      scopeVersion: this.data.scopeVersion + 1,
+    });
+    this.saveSoon();
+  }
+  private choose(home: Home) {
+    return (
+      home.members.find((m) => m.sessionId === this.data.selected)?.sessionId ??
+      home.members.find((m) => m.role === 'bot' && !m.quick && !m.archived)?.sessionId ??
+      home.members.find((m) => !m.archived && (!m.quick || (this.data.showQuick && !m.hidden && m.recent)))
+        ?.sessionId
+    );
+  }
+  private async watch() {
+    const key = (this.watchKey = operationId());
+    const r = await this.bridge.watch(key, this.cursor, this.data.selected);
+    if (key === this.watchKey && !r.ok) this.lost(r.error);
+  }
+  private lost(error: unknown) {
+    this.cancel();
+    if (locked.includes(code(error))) {
+      clearTimeout(this.saveTimer);
+      this.seen.clear();
+      this.data = fresh();
+      this.patch({ status: 'locked', problem: explain(error) });
+      return;
+    }
+    this.patch({ status: 'offline', problem: explain(error) });
+    this.reconnectTimer = setTimeout(() => void this.connect(), this.retryDelay);
+    this.retryDelay = Math.min(20000, this.retryDelay * 1.7);
+  }
+  async forget() {
+    this.cancel();
+    clearTimeout(this.saveTimer);
+    value(await this.bridge.forget());
+    this.seen.clear();
+    this.data = fresh();
+    this.patch({ status: 'pair' });
+  }
+  async select(sessionId: string, created = false) {
+    if (!created && !this.data.home?.members.some((m) => m.sessionId === sessionId)) return;
+    if (this.data.selected === sessionId) return;
+    this.collecting = undefined;
+    this.patch({
+      selected: sessionId,
+      timeline: undefined,
+      desk: undefined,
+      board: undefined,
+      moreBusy: false,
+      outbox: this.data.outbox.filter((i) => i.accepted === undefined),
+    });
+    this.saveSoon();
+    if (this.data.status === 'ready') {
+      this.schedule(0);
+      await this.watch();
+    }
+  }
+  private receive = (frame: Frame) => {
+    if (frame.kind === 'openInbox') {
+      this.patch({ openItem: frame.item });
+      return;
+    }
+    if (frame.key !== this.watchKey || !this.watchKey) return;
+    if (frame.kind === 'closed') {
+      this.lost(frame.error);
+      return;
+    }
+    if (frame.kind === 'ready') {
+      this.retryDelay = 900;
+      this.patch({ status: 'ready', problem: undefined });
+      this.schedule(0);
+      void this.flush();
+      return;
+    }
+    const current: Entry[] = [];
+    let dirty = false;
+    for (const entry of frame.entries as Entry[]) {
+      if (entry.seq <= this.cursor) continue;
+      if (entry.seq !== this.cursor + 1) {
+        this.lost('invalid_cursor');
+        return;
+      }
+      this.cursor = entry.seq;
+      const e = entry.event;
+      // Discard scoped views and invalidate any in-flight refresh, even on
+      // a revoke followed immediately by another grant.
+      if (e.type === 'session.deleted' && entry.sessionId && this.data.home) {
+        const home = this.data.home;
+        this.patch({
+          home: { ...home, members: home.members.filter((m) => m.sessionId !== entry.sessionId) },
+        });
+        this.prune(new Set([entry.sessionId]));
+      }
+      if (e.type === 'task.access')
+        this.patch({ scopeVersion: this.data.scopeVersion + 1, desk: undefined, issues: [], inbox: [] });
+      if (e.type === 'device.revoked' && e.deviceId === this.data.account?.deviceId) {
+        this.lost('device_revoked');
+        return;
+      }
+      if (entry.sessionId === this.data.selected) current.push(entry);
+      if (e.type === 'quota.updated' && this.data.engine)
+        this.patch({ engine: { ...this.data.engine, quota: e.limits } });
+      if (
+        !['message.delta', 'tool.delta', 'usage.updated', 'tool.started', 'message.started'].includes(e.type)
+      )
+        dirty = true;
+    }
+    const { home, selected, timeline } = this.data;
+    const member = home?.members.find((m) => m.sessionId === selected);
+    if (current.length && member) {
+      this.collecting?.push(...current);
+      if (timeline) this.patch({ timeline: projectEvents(timeline, current, member) });
+    }
+    if (dirty) this.schedule();
+  };
+  schedule = (ms = 75) => {
+    if (this.data.status !== 'ready') return;
+    this.dirty = true;
+    if (this.refreshing || this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.refresh();
+    }, ms);
+  };
+  private async loadInbox() {
+    let after = 0;
+    const all: Attention[] = [];
+    for (;;) {
+      const page = await this.api.call('inbox', { after });
+      all.push(...page.items.filter((i) => !i.closed));
+      if (page.items.length < 100 || page.after <= after || page.after >= page.cursor) break;
+      after = page.after;
+    }
+    return all.reverse();
+  }
+  async refresh() {
+    if (this.data.status !== 'ready') return;
+    if (this.refreshing) {
+      this.dirty = true;
+      return;
+    }
+    this.dirty = false;
+    this.refreshing = true;
+    const g = this.generation,
+      selected = this.data.selected,
+      scope = this.data.scopeVersion;
+    const stale = () =>
+      g !== this.generation || selected !== this.data.selected || scope !== this.data.scopeVersion;
+    const collected: Entry[] = [];
+    this.collecting = collected;
+    try {
+      const [home, issues, inbox] = await Promise.all([
+        this.api.call('workspace'),
+        this.api.call('requests', { scope: 'related' }),
+        this.loadInbox(),
+      ]);
+      if (stale()) return;
+      const ids = new Set(home.members.map((m) => m.sessionId));
+      const removed = this.data.home!.members.filter((m) => m.quick && !ids.has(m.sessionId));
+      if (removed.length) {
+        this.patch({ home });
+        this.prune(new Set(removed.map((m) => m.sessionId)));
+        this.dirty = true;
+        return;
+      }
+      const pick = this.choose(home);
+      const m = home.members.find((m) => m.sessionId === pick);
+      const b = m && botFor(m, home);
+      const [page, desk, board] = await Promise.all([
+        m ? this.api.call('timeline', { sessionId: pick }) : undefined,
+        b ? this.api.call('desk', { botId: b.id, viewing: pick }) : undefined,
+        m?.scope.kind === 'project' ? this.loadBoard(m) : undefined,
+      ]);
+      if (stale()) return;
+      const prev = pick === selected ? this.data.timeline : undefined;
+      const timeline =
+        page && m
+          ? projectEvents(
+              prev && page.more && prev.after < page.after ? mergePages(prev, page) : page,
+              collected,
+              m,
+            )
+          : undefined;
+      const outbox = this.data.outbox.filter(
+        (item) =>
+          item.accepted === undefined || (pick === item.sessionId && (!page || item.accepted > page.cursor)),
+      );
+      this.patch({
+        home,
+        selected: pick,
+        desk,
+        board,
+        timeline,
+        inbox,
+        issues: issues.items,
+        outbox,
+        refresh: this.data.refresh + 1,
+      });
+      if (selected !== pick) {
+        this.saveSoon();
+        void this.watch();
+      }
+      this.notifications(inbox);
+    } catch (e) {
+      if (stale()) return;
+      if (networkProblem(e) || locked.includes(code(e))) this.lost(e);
+      else this.warn(e);
+    } finally {
+      if (this.collecting === collected) this.collecting = undefined;
+      this.refreshing = false;
+      if (this.dirty) this.schedule(20);
+    }
+  }
+  async loadBoard(m: Member) {
+    const query = { memberId: m.id, projectId: m.scope.id };
+    const b = await this.api.call('board', query);
+    let n = b.items.length;
+    while (n === 50 && b.after < b.cursor) {
+      const next = await this.api.call('board', { ...query, after: b.after });
+      b.items.push(...next.items);
+      n = next.items.length;
+      b.after = next.after;
+    }
+    return b;
+  }
+  async older() {
+    const { selected, timeline, moreBusy } = this.data;
+    if (!timeline?.more || moreBusy) return;
+    const g = this.generation;
+    this.patch({ moreBusy: true });
+    try {
+      const page = await this.api.call('timeline', { sessionId: selected, before: timeline.after });
+      if (g === this.generation && this.data.selected === selected && this.data.timeline)
+        this.patch({ timeline: mergePages(page, this.data.timeline) });
+    } finally {
+      if (g === this.generation && this.data.selected === selected) this.patch({ moreBusy: false });
+    }
+  }
+  async inspect() {
+    const g = this.generation;
+    const engine = await this.api.call('engine');
+    if (g === this.generation) this.patch({ engine });
+  }
+  private notifications(inbox: Attention[]) {
+    if (!this.data.notify) return;
+    for (const i of inbox.filter((i) => i.notify && !this.seen.has(i.notificationId)).slice(0, 4)) {
+      this.seen.add(i.notificationId);
+      const account = this.data.account;
+      void this.bridge
+        .notify(i.id, 'BotMeld', labels[i.kind] ?? '有新的待办')
+        .then((ok) => {
+          if (account === this.data.account && !ok) this.warn('notice_failed');
+          if (ok && account === this.data.account)
+            return this.api.call('mark', { kind: 'ack', itemId: i.id, revision: i.revision });
+        })
+        .catch(() => this.seen.delete(i.notificationId));
+    }
+  }
+  handled() {
+    this.patch({ openItem: undefined });
+  }
+  offerArchiveUndo(ids: string[]) {
+    this.patch({ undoArchive: ids.length ? { ids, until: Date.now() + 8000 } : undefined });
+  }
+  setShowQuick(showQuick: boolean) {
+    this.patch({ showQuick });
+    void this.persist();
+  }
+  private syncDrafts() {
+    const { home, status } = this.data;
+    if (status !== 'ready' || !home) return;
+    for (const m of home.members) {
+      const sid = m.sessionId;
+      if (!m.quick || this.marking.has(sid)) continue;
+      const present = hasDraft(this.data, sid);
+      if (present === (this.draftMarks.get(sid) ?? !!m.deviceDraft)) continue;
+      this.marking.add(sid);
+      const generation = this.generation;
+      void this.api.call('quick', { kind: 'draft', sessionId: sid, commandId: operationId(), present }).then(
+        () => {
+          if (generation !== this.generation) return;
+          this.marking.delete(sid);
+          this.draftMarks.set(sid, present);
+          this.syncDrafts();
+        },
+        (error) => {
+          if (generation !== this.generation) return;
+          this.marking.delete(sid);
+          if (networkProblem(error)) this.lost(error);
+          else if (code(error) === 'quick_not_found') this.schedule(0);
+          else this.warn(error);
+        },
+      );
+    }
+  }
+  setNotify(notify: boolean) {
+    if (notify) this.seen.clear();
+    this.patch({ notify });
+    this.saveSoon();
+    this.schedule(0);
+  }
+  draft(id: string, text: string, quote?: Ref, paste?: string) {
+    const drafts = { ...this.data.drafts };
+    if (text || quote || paste) drafts[id] = { text, quote, paste };
+    else delete drafts[id];
+    this.patch({ drafts });
+    this.saveSoon();
+  }
+  setPresets(presets: Presets) {
+    this.patch({ presets });
+    void this.persist();
+  }
+  selectFiles(sid: string, incoming: File[]) {
+    if (Object.hasOwn(this.data.transfers, sid)) return;
+    const list = this.data.staged[sid] ?? [];
+    if (incoming.length + list.length > 8) return this.warn('invalid_attachment');
+    if (incoming.some((f) => !f.size || f.size > maxFile)) return this.warn('attachment_size');
+    if (incoming.some((f) => !f.name.trim() || f.name.length > 220)) return this.warn('invalid_attachment');
+    const picked = incoming.map((file) => ({ id: operationId(), file }));
+    this.patch({ staged: { ...this.data.staged, [sid]: [...list, ...picked] } });
+  }
+  unselect(sid: string, id: string) {
+    if (Object.hasOwn(this.data.transfers, sid)) return;
+    this.patch({
+      staged: { ...this.data.staged, [sid]: this.data.staged[sid]?.filter((p) => p.id !== id) ?? [] },
+    });
+  }
+  async sendFiles(sid: string, text: string, quote?: Ref) {
+    const files = this.data.staged[sid];
+    if (!files?.length || Object.hasOwn(this.data.transfers, sid)) return;
+    const total = files.reduce((sum, p) => sum + p.file.size, 0);
+    const account = this.data.account;
+    const draft = this.data.drafts[sid];
+    const valid = () =>
+      this.data.status === 'ready' && this.data.account === account && this.data.staged[sid] === files;
+    const progress = (bytes: number) => {
+      if (valid())
+        this.patch({ transfers: { ...this.data.transfers, [sid]: Math.round((100 * bytes) / total) } });
+    };
+    let done = 0;
+    const parts: Part[] = [];
+    try {
+      progress(0);
+      for (const file of files) {
+        parts.push(await upload(this.api, sid, file, valid, (n) => progress(done + n)));
+        done += file.file.size;
+      }
+      if (!valid()) throw Error('connection_lost');
+      if (this.data.drafts[sid] !== draft) throw Error('stale_message');
+      this.enqueue(sid, text, quote, parts);
+    } finally {
+      if (this.data.account?.deviceId === account?.deviceId) {
+        const transfers = { ...this.data.transfers };
+        delete transfers[sid];
+        this.patch({ transfers });
+      }
+    }
+  }
+  private saveSoon() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => void this.persist(), 200);
+  }
+  async persist() {
+    clearTimeout(this.saveTimer);
+    const { account, drafts, presets, selected, outbox, notify } = this.data;
+    if (!account) return;
+    const r = await this.bridge.saveDrafts(
+      account.deviceId,
+      JSON.stringify({
+        device: account.deviceId,
+        drafts,
+        presets,
+        selected,
+        outbox: outbox.filter((i) => i.accepted === undefined),
+        notify,
+        showQuick: this.data.showQuick,
+      }),
+    );
+    if (!r.ok && account === this.data.account) this.warn(r.error);
+    return r.ok && account === this.data.account;
+  }
+  async prepareUpdate() {
+    const { staged, transfers, account, drafts, outbox, status } = this.data;
+    if (status === 'connecting' || status === 'boot') return '请等连接完成后再试。';
+    if (Object.keys(transfers).length || Object.values(staged).some((files) => files.length))
+      return '请先发送或移除待发附件，并等待文件传输完成。';
+    if (account && !account.persistent && (Object.keys(drafts).length || outbox.length))
+      return '本机安全存储不可用，请先处理草稿和待发消息。';
+    if (account && !(await this.persist())) return '无法保存本机草稿，请稍后重试。';
+  }
+  // Only ordinary chat is replayable. Approvals, answers, task commands
+  // and announcements never enter the offline queue.
+  enqueue(sessionId: string, text: string, reference?: Ref, attachments?: Part[]) {
+    const drafts = { ...this.data.drafts };
+    delete drafts[sessionId];
+    const staged = { ...this.data.staged };
+    if (attachments) delete staged[sessionId];
+    const item = {
+      sessionId,
+      text,
+      id: operationId(),
+      at: Date.now(),
+      references: reference ? [reference] : undefined,
+      attachments,
+    };
+    this.patch({ drafts, staged, outbox: [...this.data.outbox, item] });
+    void this.persist().then(() => this.flush());
+  }
+  discard(id: string) {
+    this.patch({ outbox: this.data.outbox.filter((i) => i.id !== id) });
+    void this.persist();
+  }
+  retry(id: string) {
+    this.patch({ outbox: this.data.outbox.map((i) => (i.id === id ? { ...i, error: undefined } : i)) });
+    void this.flush();
+  }
+  private async flush() {
+    if (this.flushing) return;
+    this.flushing = true;
+    try {
+      while (this.data.status === 'ready') {
+        const item = this.data.outbox.find((i) => !i.error && i.accepted === undefined);
+        if (!item) break;
+        const { id, text, sessionId, references } = item;
+        const g = this.generation;
+        try {
+          const receipt = await this.api.call('postMessage', {
+            kind: 'message',
+            id,
+            text,
+            sessionId,
+            references,
+            attachments: item.attachments?.map((f) => f.id),
+          });
+          if (g !== this.generation) continue;
+          // Keep the bubble until the server timeline catches up, without
+          // persisting or replaying anything already acknowledged.
+          if (
+            this.data.selected === sessionId &&
+            receipt.seq &&
+            (this.data.timeline?.cursor ?? 0) < receipt.seq
+          ) {
+            this.patch({
+              outbox: this.data.outbox.map((i) => (i.id === id ? { ...i, accepted: receipt.seq } : i)),
+            });
+            void this.persist();
+          } else this.discard(id);
+          this.schedule(0);
+        } catch (e) {
+          if (g !== this.generation) continue;
+          if (networkProblem(e)) {
+            this.lost(e);
+            break;
+          }
+          this.patch({
+            outbox: this.data.outbox.map((i) => (i.id === id ? { ...i, error: explain(e) } : i)),
+          });
+          void this.persist();
+        }
+      }
+    } finally {
+      this.flushing = false;
+    }
+  }
+}

@@ -1,0 +1,97 @@
+import { operationId, type Api, type Results, type Message } from './api.ts';
+
+export type Part = NonNullable<Message['attachments']>[number];
+export type Stored = Results['attachments']['items'][number];
+export type Picked = { id: string; file: File };
+export const maxFile = 32 * 1024 * 1024;
+export function sizeLabel(n: number) {
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KiB';
+  return (n / 1024 / 1024).toFixed(1) + ' MiB';
+}
+function encode(bytes: Uint8Array) {
+  let binary = '';
+  for (let n = 0; n < bytes.length; n += 8192) binary += String.fromCharCode(...bytes.subarray(n, n + 8192));
+  return btoa(binary);
+}
+async function sha256(data: ArrayBuffer) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), (n) =>
+    n.toString(16).padStart(2, '0'),
+  ).join('');
+}
+
+export async function upload(
+  api: Api,
+  sessionId: string,
+  p: Picked,
+  valid: () => boolean,
+  progress: (bytes: number) => void,
+): Promise<Part> {
+  const { id, file } = p;
+  const bytes = await file.arrayBuffer().catch(() => {
+    throw new Error('file_unavailable');
+  });
+  const hash = await sha256(bytes);
+  if (!valid()) throw new Error('connection_lost');
+  let res = await api.call('upload', {
+    kind: 'begin',
+    id,
+    sessionId,
+    name: file.name,
+    bytes: bytes.byteLength,
+    hash,
+  });
+  let previous = -1;
+  for (;;) {
+    if (!valid()) throw new Error('connection_lost');
+    if (
+      res.id !== id ||
+      !('ready' in res) ||
+      !Number.isSafeInteger(res.offset) ||
+      res.offset <= previous ||
+      res.offset > file.size
+    )
+      throw new Error('attachment_offset');
+    const { offset, chunk, ready } = res;
+    progress(offset);
+    if (ready && offset === file.size) break;
+    if (offset >= file.size || !Number.isSafeInteger(chunk) || chunk < 1 || chunk > 256 * 1024)
+      throw new Error('attachment_offset');
+    previous = offset;
+    const content = encode(new Uint8Array(bytes, offset, Math.min(chunk, file.size - offset)));
+    res = await api.call('upload', { kind: 'append', id, offset, content });
+  }
+  return { id, name: file.name, bytes: file.size };
+}
+
+export async function readFile(
+  api: Api,
+  item: Stored,
+  valid: () => boolean,
+  progress: (bytes: number) => void,
+) {
+  if (!Number.isSafeInteger(item.bytes) || item.bytes < 1 || item.bytes > maxFile)
+    throw new Error('attachment_size');
+  const reader = operationId();
+  const result = new Uint8Array(item.bytes);
+  for (let offset = 0; offset < item.bytes; ) {
+    if (!valid()) throw new Error('connection_lost');
+    const res = await api.call('upload', { kind: 'read', id: item.id, offset, reader });
+    if (
+      res.id !== item.id ||
+      !('content' in res) ||
+      !res.content ||
+      res.offset !== offset ||
+      res.content.length > 350000
+    )
+      throw new Error('attachment_changed');
+    const binary = atob(res.content);
+    if (offset + binary.length > item.bytes) throw new Error('attachment_changed');
+    for (let i = 0; i < binary.length; i++) result[offset + i] = binary.charCodeAt(i);
+    offset += binary.length;
+    progress(offset);
+  }
+  if ((await sha256(result.buffer)) !== item.hash) throw new Error('attachment_checksum');
+  if (!valid()) throw new Error('connection_lost');
+  return result;
+}

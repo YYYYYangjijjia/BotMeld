@@ -1,0 +1,212 @@
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  protocol,
+  session,
+  shell,
+  dialog,
+  clipboard,
+  type IpcMainInvokeEvent,
+} from 'electron';
+import { identify, showNotice, testNotice } from './notifications.ts';
+import { join, extname } from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
+import { Link, result } from './link.ts';
+import { LocalVault } from './vault.ts';
+import { desktopUpdates } from './desktop-updates.ts';
+import type { Frame, UpdateCommand } from '../src/platform.ts';
+
+const home = 'botmeld://workspace/';
+const mime: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css',
+  '.js': 'text/javascript',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.woff2': 'font/woff2',
+};
+identify();
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'botmeld', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+]);
+let win: BrowserWindow | undefined;
+function focus() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+function allowed(e: IpcMainInvokeEvent) {
+  return (
+    !!win &&
+    !win.isDestroyed() &&
+    e.sender === win.webContents &&
+    e.senderFrame === e.sender.mainFrame &&
+    e.senderFrame.url === home
+  );
+}
+async function launch() {
+  Menu.setApplicationMenu(null);
+  session.defaultSession.setPermissionCheckHandler(() => false);
+  session.defaultSession.setPermissionRequestHandler((_wc, _perm, done) => done(false));
+  protocol.handle('botmeld', async (req) => {
+    const url = new URL(req.url);
+    const local = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+    const type = mime[extname(local)];
+    if (
+      url.host !== 'workspace' ||
+      req.method !== 'GET' ||
+      !type ||
+      !/^([a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/.test(local)
+    )
+      return new Response(null, { status: 404 });
+    try {
+      const bytes = await readFile(join(__dirname, 'ui', local));
+      return new Response(new Uint8Array(bytes), {
+        headers: { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' },
+      });
+    } catch {
+      return new Response(null, { status: 404 });
+    }
+  });
+  const send = (frame: Frame) => {
+    if (win && !win.isDestroyed() && win.webContents.getURL() === home)
+      win.webContents.send('bm:frame', frame);
+  };
+  const link = new Link(new LocalVault(app.getPath('userData')), send);
+  const bind = <T extends unknown[]>(name: string, fn: (...args: T) => unknown) => {
+    ipcMain.handle('bm:' + name, (e, ...args) =>
+      allowed(e) ? result(() => fn(...(args as T))) : { ok: false, error: 'invalid_sender' },
+    );
+  };
+  bind('restore', () => link.restore());
+  const update = desktopUpdates((state) => {
+    if (win && !win.isDestroyed() && win.webContents.getURL() === home)
+      win.webContents.send('bm:update-status', state);
+  });
+  bind('update', (command: UpdateCommand) => update(win!, command));
+  bind('pair', link.pair.bind(link));
+  bind('forget', () => link.forget());
+  bind('call', link.call.bind(link));
+  bind('watch', link.watch.bind(link));
+  bind('unwatch', () => link.unwatch());
+  bind('readDrafts', () => link.drafts());
+  bind('saveDrafts', (device: string, value: string) => link.drafts(device, value));
+  bind('saveFile', async (name: string, bytes: Uint8Array) => {
+    if (
+      typeof name !== 'string' ||
+      !name ||
+      !(bytes instanceof Uint8Array) ||
+      bytes.byteLength > 32 * 1024 * 1024 ||
+      !win?.isFocused()
+    )
+      throw new Error('invalid_attachment');
+    let safe =
+      name
+        .replace(/[\x00-\x1f/\\:*?"<>|\u202a-\u202e\u2066-\u2069]/gu, '_')
+        .replace(/^[. ]+|[. ]+$/g, '')
+        .slice(0, 180) || '附件';
+    if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(safe)) safe = '_' + safe;
+    if (
+      !/\.(jpe?g|png|gif|webp|bmp|tiff?|heic|md|txt|pdf|docx?|xlsx?|pptx?|csv|tsv|json|mp4|mp3|wav|aac|zip)$/i.test(
+        safe,
+      )
+    )
+      safe += '.bin';
+    const selected = await dialog.showSaveDialog(win, {
+      title: '保存附件副本',
+      defaultPath: join(app.getPath('downloads'), safe),
+    });
+    if (selected.canceled || !selected.filePath) return false;
+    try {
+      await writeFile(selected.filePath, bytes, { flag: 'wx', mode: 0o600 });
+    } catch (e) {
+      throw new Error((e as NodeJS.ErrnoException).code === 'EEXIST' ? 'file_exists' : 'save_failed');
+    }
+    return true;
+  });
+  // Copy plain text from the active workspace. Paste is still a user gesture
+  // in the editor. No host clipboard read is exposed to renderer code.
+  bind('copyText', async (text: string) => {
+    if (typeof text !== 'string' || text.length > 4_000_000 || !win?.isFocused())
+      throw new Error('clipboard_denied');
+    await clipboard.writeText(text);
+    return null;
+  });
+  bind('external', async (raw: string) => {
+    const url = new URL(raw);
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || raw.length > 4096)
+      throw new Error('invalid_link');
+    const answer = await dialog.showMessageBox(win!, {
+      type: 'question',
+      title: 'BotMeld',
+      message: '在系统浏览器中打开？',
+      detail: url.href,
+      buttons: ['取消', '打开'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (answer.response === 1) await shell.openExternal(url.href);
+    return null;
+  });
+  bind('testNotification', () => testNotice(win!, focus));
+  ipcMain.handle('bm:notify', (e, item: string, title: string, body: string) => {
+    if (!allowed(e) || ![item, title, body].every((v) => typeof v === 'string')) return false;
+    if (win?.isFocused()) return true;
+    return showNotice(title, body, () => {
+      focus();
+      send({ kind: 'openInbox', item });
+    });
+  });
+  const open = async () => {
+    const w = (win = new BrowserWindow({
+      width: 1436,
+      height: 930,
+      minWidth: 760,
+      minHeight: 530,
+      backgroundColor: '#f5f6f9',
+      show: false,
+      title: 'BotMeld',
+      autoHideMenuBar: true,
+      webPreferences: {
+        preload: join(__dirname, 'preload.cjs'),
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+        webviewTag: false,
+        devTools: !app.isPackaged,
+        spellcheck: false,
+      },
+    }));
+    w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    w.webContents.on('will-navigate', (e) => e.preventDefault());
+    w.webContents.on('will-attach-webview', (e) => e.preventDefault());
+    w.webContents.on('did-start-navigation', () => link.unwatch());
+    w.once('ready-to-show', () => w.show());
+    w.on('closed', () => {
+      link.unwatch();
+      if (win === w) win = undefined;
+    });
+    await w.loadURL(home);
+  };
+  app.on('activate', () => {
+    if (!win) void open();
+  });
+  await open();
+}
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', focus);
+  app.on('window-all-closed', () => app.quit());
+  app
+    .whenReady()
+    .then(launch)
+    .catch(() => {
+      dialog.showErrorBox('BotMeld', '无法启动工作台，请确认已完整解压客户端。');
+      app.exit(1);
+    });
+}

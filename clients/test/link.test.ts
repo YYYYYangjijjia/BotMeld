@@ -1,0 +1,326 @@
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { connected, request } from '../../server/test/connected.ts';
+import { until } from '../../server/test/util.ts';
+import { Client } from '../src/client.ts';
+import { inviteText, parseInvite, type Frame, type Platform, type Route } from '../src/platform.ts';
+import { Link, result, serverAddress, type Credential, type Vault } from '../electron/link.ts';
+
+class MemoryVault implements Vault {
+  persistent = true;
+  value: Credential | null = null;
+  contents = '';
+  read() {
+    return this.value;
+  }
+  write(value: Credential) {
+    this.value = value;
+  }
+  forget() {
+    this.value = null;
+    this.contents = '';
+  }
+  drafts(next?: string) {
+    if (next !== undefined) this.contents = next;
+    return this.contents;
+  }
+}
+// Exercise the same host and renderer state machines as Electron, including
+// the actual local HTTP/WebSocket transport. Only IPC and key storage differ.
+function host(vault = new MemoryVault()) {
+  let sink: ((event: Frame) => void) | undefined;
+  let current = '';
+  const link = new Link(vault, (frame) => sink?.(frame));
+  const bridge: Platform = {
+    watch: (key, after, session) =>
+      result(() => {
+        current = key;
+        return link.watch(key, after, session);
+      }),
+    unwatch: () => link.unwatch(),
+    subscribe: (fn) => {
+      sink = fn;
+      return () => {
+        sink = undefined;
+      };
+    },
+    readDrafts: () => result(() => link.drafts() as string),
+    saveDrafts: (device, contents) => result(() => link.drafts(device, contents) as null),
+    pair: (p) => result(() => link.pair(p)),
+    restore: () => result(() => link.restore()),
+    forget: () => result(() => link.forget()),
+    call: (route, p) => result(() => link.call(route, p)),
+    notify: async () => true,
+    external: async () => ({ ok: false, error: 'invalid_link' }),
+  };
+  return {
+    bridge,
+    vault,
+    link,
+    disconnect: () => sink?.({ kind: 'closed', key: current, error: 'connection_lost' }),
+  };
+}
+async function setup(t: TestContext) {
+  const suite = await connected(t);
+  t.after(() => suite.server.close());
+  const origin = 'http://127.0.0.1:' + suite.server.port;
+  const h = host();
+  const grant = { origin, name: '设备', invitation: inviteText(await suite.invite(suite.admin, true)) };
+  return { ...suite, ...h, origin, grant };
+}
+test('only loopback HTTP or HTTPS, one-use grants, no renderer credential or arbitrary endpoints', async (t) => {
+  for (const raw of [
+    'http://example.invalid',
+    'http://localhost.evil.invalid',
+    'ws://localhost',
+    'file:///test',
+    'https://a:b@x/',
+    'https://x?secret=1',
+    'https://x#fragment',
+    'https://x\\bad',
+  ])
+    assert.throws(() => serverAddress(raw));
+  for (const raw of ['', 'BM1.any', 'BM2.', 'https://x', 'BM1.' + 'a'.repeat(200)])
+    assert.throws(() => parseInvite(raw), /bad_invitation/);
+  assert.equal(serverAddress('  http://localhost:4545/ '), 'http://127.0.0.1:4545');
+  assert.equal(serverAddress('https://example.invalid/a/b/'), 'https://example.invalid/a/b');
+  const { link, grant, vault } = await setup(t);
+  const parsed = parseInvite(grant.invitation);
+  await assert.rejects(
+    link.pair({ ...grant, invitation: inviteText({ ...parsed, instanceId: 'z'.repeat(22) }) }),
+    /different_server/,
+  );
+  assert.equal(vault.value, null);
+  const info = await link.pair(grant);
+  assert.ok(info.manage && info.persistent);
+  assert.ok(vault.read()?.token && !JSON.stringify(info).includes(vault.read()!.token));
+  assert.ok(!('token' in (await host(vault).link.restore())!));
+  await assert.rejects(host().link.pair(grant), /invalid_invitation/);
+  await assert.rejects(link.pair(grant), /already_paired/);
+  for (const key of ['../devices', 'constructor', 'identity', '__proto__', 'pair', 'https://other.invalid'])
+    await assert.rejects(link.call(key as Route), /invalid_route/);
+  await assert.rejects(link.call('workspace', { bad: {} }), /invalid_query/);
+  assert.throws(() => link.drafts('another', 'draft'), /invalid_drafts/);
+  assert.throws(() => link.watch('x', -1), /invalid_cursor/);
+  link.forget();
+  assert.ok((await link.restore()) === null);
+  await assert.rejects(link.call('workspace'), /not_paired/);
+});
+
+test('restart flushes drafts and refuses to lose staged files or failed writes', async (t) => {
+  const { bridge, grant, w, vault } = await setup(t);
+  w.register('alice');
+  const client = new Client(bridge);
+  const stop = client.start();
+  t.after(stop);
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => client.snapshot().status === 'ready');
+  const sid = client.snapshot().selected!;
+  client.draft(sid, 'not sent');
+  assert.equal(await client.prepareUpdate(), undefined);
+  assert.equal(JSON.parse(vault.contents).drafts[sid].text, 'not sent');
+  client.selectFiles(sid, [new File(['sample'], 'sample.txt')]);
+  assert.match((await client.prepareUpdate())!, /附件/);
+  client.unselect(sid, client.snapshot().staged[sid][0].id);
+  bridge.saveDrafts = async () => ({ ok: false, error: 'keyring_write_failed' });
+  assert.match((await client.prepareUpdate())!, /无法保存/);
+});
+test('disconnect after Server commit, offline draft and restart replay only ordinary messages, once', async (t) => {
+  const { bridge, grant, w, vault, app, replies } = await setup(t);
+  w.register('alice');
+  w.register('bob');
+  const client = new Client(bridge);
+  const stop = client.start();
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => !!client.snapshot().timeline);
+  const call = bridge.call;
+  let attempts = 0;
+  bridge.call = async (key, p) => {
+    const r = await call(key, p);
+    if (key === 'postMessage' && r.ok && attempts++ === 0) return { ok: false, error: 'connection_lost' };
+    return r;
+  };
+  client.enqueue('alice', '已送到服务端，回执丢失');
+  await until(() => client.snapshot().status === 'offline');
+  client.draft('bob', '写到一半', undefined, '一段没有发出的文字');
+  client.draft('board:lab', '公开内容');
+  client.enqueue('alice', '离线时追加的问题');
+  await client.select('bob');
+  await client.persist();
+  stop();
+  assert.equal(JSON.parse(vault.contents).outbox.length, 2);
+  const next = host(vault);
+  const restarted = new Client(next.bridge);
+  t.after(restarted.start());
+  await until(() => restarted.snapshot().status === 'ready' && !restarted.snapshot().outbox.length);
+  assert.equal(restarted.snapshot().selected, 'bob');
+  assert.equal(restarted.snapshot().drafts.bob.paste, '一段没有发出的文字');
+  assert.equal(restarted.snapshot().drafts['board:lab'].text, '公开内容');
+  assert.equal(app.messages.page('bob').messages.length, 0);
+  await restarted.select('alice');
+  await until(
+    () =>
+      replies('alice').length >= 1 &&
+      restarted.snapshot().timeline?.messages.some((m) => m.direction === 'out'),
+  );
+  const sent = app.messages.page('alice').messages.filter((m) => m.direction === 'in');
+  assert.deepEqual(
+    sent.map((m) => m.text),
+    ['已送到服务端，回执丢失', '离线时追加的问题'],
+  );
+  assert.equal(new Set(sent.map((m) => m.id)).size, 2);
+  assert.equal(JSON.parse(vault.contents).outbox.length, 0);
+});
+
+test('late timeline cannot replace the next session, and device revocation closes every surface', async (t) => {
+  const { bridge, grant, w, admin, chat, vault } = await setup(t);
+  w.register('alice');
+  w.register('bob');
+  await chat('alice', 'alpha');
+  await chat('bob', 'beta');
+  const client = new Client(bridge);
+  t.after(client.start());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => client.snapshot().timeline?.messages.some((m) => m.text === 'alpha'));
+  const original = bridge.call;
+  const hold = Promise.withResolvers<void>();
+  let delayed = false;
+  bridge.call = async (key, p) => {
+    const r = await original(key, p);
+    if (key === 'timeline' && p?.sessionId === 'alice' && !delayed) {
+      delayed = true;
+      await hold.promise;
+    }
+    return r;
+  };
+  void client.refresh();
+  await until(() => delayed);
+  await client.select('bob');
+  hold.resolve();
+  await until(() => client.snapshot().timeline?.messages.some((m) => m.text === 'beta'));
+  assert.ok(client.snapshot().timeline?.messages.every((m) => m.sessionId === 'bob'));
+  await request(admin, '/devices', { kind: 'revoke', deviceId: vault.value!.deviceId });
+  await until(() => client.snapshot().status === 'locked', 8000);
+  for (const key of ['home', 'account', 'timeline', 'board', 'desk', 'selected'] as const)
+    assert.ok(!client.snapshot()[key]);
+  await client.forget();
+  assert.equal(client.snapshot().status, 'pair');
+  assert.ok(!vault.value && !vault.contents);
+});
+
+test('streamed output appears before completion and an interrupted stream stays distinct from the next turn', async (t) => {
+  const { bridge, grant, w, app, state } = await setup(t);
+  w.register('alice');
+  const client = new Client(bridge);
+  t.after(client.start());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => !!client.snapshot().timeline);
+  client.enqueue('alice', 'stream');
+  await until(() =>
+    client.snapshot().timeline?.messages.some((m) => m.status === 'streaming' && m.text === 'first'),
+  );
+  assert.ok(state('alice')?.active);
+  await client.api.post('command', {
+    kind: 'stop',
+    sessionId: 'alice',
+    turnId: state('alice')!.active!.turnId,
+  });
+  await until(() => !state('alice')?.active);
+  client.enqueue('alice', 'next');
+  await until(() =>
+    client.snapshot().timeline?.messages.some((m) => m.status === 'complete' && m.text.includes('next')),
+  );
+  const live = client.snapshot().timeline!.messages;
+  assert.ok(live.find((m) => m.text === 'first')?.status === 'partial');
+  assert.deepEqual(
+    live.map((m) => m.id),
+    app.messages.page('alice').messages.map((m) => m.id),
+  );
+});
+
+test('quick drafts protect only their device, and deletion prunes an offline outbox before replay', async (t) => {
+  const { bridge, grant, w, admin, vault, disconnect } = await setup(t);
+  w.register('alice');
+  const client = new Client(bridge);
+  const stop = client.start();
+  t.after(stop);
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => !!client.snapshot().timeline);
+  const sid = 'private_chat';
+  await client.api.post('work', { kind: 'chat', sessionId: sid, name: '独立对话' });
+  const m = () => client.snapshot().home?.members.find((member) => member.sessionId === sid);
+  await until(() => m()?.quick);
+  assert.equal(m()?.recent, undefined);
+  await client.select(sid);
+  client.enqueue(sid, 'text in a private chat');
+  await until(() =>
+    client
+      .snapshot()
+      .timeline?.messages.some((item) => item.direction === 'out' && item.status === 'complete'),
+  );
+  await until(() => !m()?.busy && !m()?.draftBlocked);
+  const call = bridge.call;
+  const flags: boolean[] = [];
+  bridge.call = async (key, p) => {
+    if (key === 'quick' && p?.kind === 'draft') {
+      assert.deepEqual(Object.keys(p).sort(), ['commandId', 'kind', 'present', 'sessionId']);
+      flags.push(p.present as boolean);
+    }
+    return call(key, p);
+  };
+  client.draft(sid, 'local');
+  client.draft(sid, 'local secret');
+  await until(() => m()?.deviceDraft && m()?.draftBlocked);
+  await assert.rejects(
+    client.api.call('quick', {
+      kind: 'delete',
+      commandId: 'in_use',
+      confirmed: true,
+      targets: [{ sessionId: sid, version: m()!.quickVersion }],
+    }),
+    /quick_busy/,
+  );
+  client.selectFiles(sid, [new File(['sample'], 'sample.txt')]);
+  client.draft(sid, '');
+  assert.ok(m()?.deviceDraft);
+  client.unselect(sid, client.snapshot().staged[sid][0].id);
+  await until(() => !m()?.draftBlocked);
+  assert.deepEqual(flags, [true, false]);
+  client.setShowQuick(false);
+  disconnect();
+  client.enqueue(sid, 'offline message');
+  client.draft(sid, 'local draft');
+  client.draft('board:papers', 'unrelated');
+  await client.persist();
+  stop();
+  await request(admin, '/quick', {
+    commandId: 'remote_delete',
+    kind: 'delete',
+    targets: [{ sessionId: sid, version: m()!.quickVersion }],
+    confirmed: true,
+  });
+  const restored = host(vault);
+  const restoredCall = restored.bridge.call;
+  let replayed = false;
+  restored.bridge.call = async (key, p) => {
+    if (key === 'postMessage') replayed = true;
+    return restoredCall(key, p);
+  };
+  const restarted = new Client(restored.bridge);
+  t.after(restarted.start());
+  await until(() => !!restarted.snapshot().timeline);
+  const state = restarted.snapshot();
+  assert.equal(state.showQuick, false);
+  assert.equal(state.selected, 'alice');
+  assert.equal(state.drafts['board:papers']?.text, 'unrelated');
+  assert.equal(state.drafts[sid], undefined);
+  assert.equal(state.outbox.length, 0);
+  assert.equal(replayed, false);
+  await restarted.persist();
+  assert.doesNotMatch(vault.contents, /offline message|local draft/);
+});

@@ -1,0 +1,307 @@
+import { digest, Fault, inputText, safeId } from '../common.ts';
+import type { Command } from '../commands.ts';
+import { messageAnswer } from '../codex/requests.ts';
+import type { Ledger } from './ledger.ts';
+import { binding, RequestRecords, type RequestRecord } from './requests.ts';
+import { fields, localId, type Member } from './model.ts';
+
+type Answer = Extract<Command, { kind: 'answer' }>;
+
+// Only the live delegation path may handle a request. A Worker may belong to
+// someone else, have worked on many earlier tasks, or have no owner at all.
+export class Decisions {
+  readonly l: Ledger;
+  readonly clock: () => number;
+  readonly records: RequestRecords;
+  constructor(l: Ledger, clock: () => number) {
+    this.l = l;
+    this.clock = clock;
+    this.records = new RequestRecords(l.store, (q) => this.route(q).sessionId);
+  }
+  private route(q: RequestRecord) {
+    const l = this.l;
+    const state = l.state(q.executorSession);
+    const d = l.delivery(q.turnId);
+    const receiving = d?.kind === 'request';
+    const t =
+      d &&
+      (receiving || d.kind === 'brief' || d.kind === 'supplement') &&
+      d.taskId === q.taskId &&
+      d.sessionId === q.executorSession
+        ? l.task(d.taskId)
+        : undefined;
+    const member = l.actor(q.executorSession);
+    const projectId =
+      t?.scope.kind === 'project'
+        ? t.scope.id
+        : member?.scope.kind === 'project'
+          ? member.scope.id
+          : undefined;
+    const path = [q.executorSession];
+    const epochs: number[] = [];
+    if (t) {
+      // A colleague can need clarification before assigning any Worker.
+      // Start with that colleague and visit only their actual predecessors.
+      const chain = receiving ? t.chain.slice(0, -1) : t.chain;
+      for (const id of [...chain].reverse()) {
+        const b = l.lookup(id);
+        if (!b || path.includes(b.sessionId) || !l.visible(b, t)) break;
+        if (projectId && b.scope.kind === 'private') {
+          const grant = l.grant(b.id, projectId);
+          if (grant.mode !== 'delegate' && grant.mode !== 'join') break;
+          epochs.push(grant.epoch);
+        }
+        path.push(b.sessionId);
+      }
+    }
+    const revision = digest([
+      q.requestId,
+      q.turnId,
+      q.request,
+      q.taskId,
+      q.taskVersion,
+      q.run,
+      path,
+      epochs,
+      q.binding,
+    ]).slice(0, 32);
+    const stale = !!(
+      t &&
+      (t.stale ||
+        t.run !== q.run ||
+        t.stop ||
+        (receiving
+          ? t.ownerId !== member?.id || t.status !== 'requested'
+          : t.executorId !== member?.id || !['waiting', 'running'].includes(t.status)) ||
+        (q.request.kind === 'approval' && t.version !== q.taskVersion))
+    );
+    const live =
+      state &&
+      (state.active?.questions.some((a) => a.requestId === q.requestId) ||
+        state.followups?.some((a) => a.requestId === q.requestId));
+    const available = !!(
+      live &&
+      q.phase === 'open' &&
+      !stale &&
+      (q.expiresAt === undefined || q.expiresAt > this.clock()) &&
+      !state?.review &&
+      binding(state) === q.binding
+    );
+    return {
+      path,
+      sessionId: path.at(-1)!,
+      memberId: member?.id,
+      projectId,
+      revision,
+      available,
+      paused: !!state?.paused,
+      scope: t?.scope ?? member?.scope,
+      parentTaskId: t?.parentTaskId,
+      delegatedBy: receiving ? t?.delegatedBy : t?.assignedBy,
+    };
+  }
+
+  // Only explicitly reusable, exact ordinary preferences are automatic.
+  // Provider approvals, personal questions and free-form answers never match.
+  private rule(q: RequestRecord, path: string[]) {
+    if (
+      q.via !== 'botmeld_consult' ||
+      q.reason === 'manual_required' ||
+      q.request.kind !== 'question' ||
+      !q.request.routine ||
+      q.request.questions.length !== 1
+    )
+      return;
+    const question = q.request.questions[0]!;
+    if (!question.options.length) return;
+    const source = this.l.actor(q.executorSession);
+    for (const sid of path) {
+      const m = this.l.actor(sid);
+      if (!m || m.scope.kind !== source?.scope.kind || m.scope.id !== source.scope.id) continue;
+      const row = this.l.db
+        .prepare('SELECT answer FROM routine_rules WHERE member=? AND question=?')
+        .get(m.id, question.text);
+      if (row && question.options.includes(String(row.answer)))
+        return { sessionId: sid, answer: String(row.answer) };
+    }
+  }
+  preference(m: Member, question: unknown, answer: unknown) {
+    const key = inputText(question, 4096);
+    if (answer === null)
+      this.l.db.prepare('DELETE FROM routine_rules WHERE member=? AND question=?').run(m.id, key);
+    else
+      this.l.db
+        .prepare('INSERT OR REPLACE INTO routine_rules VALUES(?,?,?)')
+        .run(m.id, key, inputText(answer, 1024));
+    this.l.store.append(m.sessionId, {
+      type: 'session.preference',
+      cleared: answer === null,
+      memberId: m.id,
+    });
+  }
+  private view(q: RequestRecord) {
+    const route = this.route(q);
+    const { binding: _binding, ...card } = q;
+    const automatic = route.available && !route.paused ? this.rule(q, route.path) : undefined;
+    return { ...card, ...route, automatic: automatic?.sessionId };
+  }
+  get(id: string) {
+    const q = this.records.get(id);
+    return q ? this.view(q) : undefined;
+  }
+  // On-demand evidence for a delegate following up after a human stepped
+  // into the Worker. Keep reply text and private device metadata out of tools.
+  outcomes(sessionId: string, taskId: string) {
+    return this.records
+      .recent(taskId)
+      .filter((q) => this.route(q).path.includes(sessionId))
+      .map((q) => ({
+        requestId: q.requestId,
+        kind: q.request.kind,
+        run: q.run,
+        taskVersion: q.taskVersion,
+        actor: q.actor,
+        phase: q.phase,
+        reviewedAt: q.reviewedAt,
+        updatedAt: q.updatedAt,
+        reason: q.reason,
+        decision: q.answer && 'decision' in q.answer ? q.answer.decision : undefined,
+      }));
+  }
+  list(
+    sessionId?: string,
+    projectId?: string,
+    scope = 'pending',
+    after = 0,
+    taskId?: string,
+    requestId?: string,
+  ) {
+    if (sessionId !== undefined) safeId(sessionId);
+    if (projectId !== undefined) safeId(projectId);
+    if (taskId !== undefined) safeId(taskId);
+    if (!['pending', 'related', 'history'].includes(scope)) throw new Fault('invalid_scope', 400);
+    if (!Number.isSafeInteger(after) || after < 0 || after > this.l.store.latest())
+      throw new Fault('invalid_cursor', 409);
+    const history = scope === 'history';
+    let rows: RequestRecord[];
+    if (requestId !== undefined) {
+      const q = this.records.get(safeId(requestId));
+      rows = q && (history ? q.seq > after : q.phase === 'open') ? [q] : [];
+    } else rows = history ? this.records.history(after) : this.records.unresolved();
+    // History is scanned in journal order. Even an empty filtered page may
+    // have a continuation. A notification deep link bypasses pagination.
+    const more = history && rows.length > 100;
+    if (more) rows.pop();
+    const items = rows
+      .map((q) => this.view(q))
+      .filter(
+        (q) =>
+          (!sessionId || (scope === 'pending' ? sessionId === q.sessionId : q.path.includes(sessionId))) &&
+          (!projectId || projectId === q.projectId) &&
+          (!taskId || taskId === q.taskId) &&
+          (scope !== 'pending' || (q.available && !q.automatic)),
+      );
+    return { items, after: rows.at(-1)?.seq ?? after, cursor: this.l.store.latest(), more };
+  }
+  counts() {
+    const sessions: Record<string, number> = Object.create(null);
+    const projects: Record<string, number> = Object.create(null);
+    const { items, cursor } = this.list();
+    for (const i of items) {
+      sessions[i.sessionId] = (sessions[i.sessionId] ?? 0) + 1;
+      if (i.projectId) projects[i.projectId] = (projects[i.projectId] ?? 0) + 1;
+    }
+    return { sessions, projects, total: items.length, cursor };
+  }
+  automatic(): Answer[] {
+    const pending: Answer[] = [];
+    for (const q of this.records.unresolved()) {
+      const route = this.route(q);
+      if (!route.available || route.paused) continue;
+      const rule = this.rule(q, route.path);
+      if (!rule) continue;
+      pending.push({
+        id: localId('rule', q.requestId, route.revision, rule),
+        sessionId: rule.sessionId,
+        kind: 'answer',
+        requestId: q.requestId,
+        revision: route.revision,
+        answer: { answers: { answer: [rule.answer] } },
+      });
+    }
+    return pending;
+  }
+  mayDefer(requestId: string, revision: string) {
+    const q = this.records.get(requestId);
+    if (!q || q.via !== 'message' || q.phase !== 'received') return false;
+    // Recheck the original route after awaiting a definite RPC refusal.
+    const route = this.route({ ...q, phase: 'open' });
+    return route.available && route.revision === revision;
+  }
+  target(c: Answer) {
+    const q = this.records.get(c.requestId);
+    if (!q) throw new Fault('request_expired', 409);
+    const r = this.route(q);
+    if (!r.available || !r.path.includes(c.sessionId)) throw new Fault('request_expired', 409);
+    // A session-only pause blocks starting future inputs, not user
+    // responses to an existing call. Pausing the task invalidates its run.
+    if (r.paused && c.id.startsWith('rule_')) throw new Fault('rule_expired', 409);
+    if (
+      (c.revision !== undefined || c.sessionId !== q.executorSession || q.run !== undefined) &&
+      c.revision !== r.revision
+    )
+      throw new Fault('stale_request', 409);
+    if (c.id.startsWith('rule_')) {
+      const current = this.rule(q, r.path);
+      if (
+        !current ||
+        c.sessionId !== current.sessionId ||
+        c.id !== localId('rule', q.requestId, r.revision, current)
+      )
+        throw new Fault('rule_expired', 409);
+    }
+    if (q.request.kind === 'approval') {
+      if (!('decision' in c.answer) || !q.request.choices.includes(c.answer.decision))
+        throw new Fault('invalid_decision', 400);
+    } else messageAnswer(q.request, c.answer);
+    return { ...r, executorSession: q.executorSession };
+  }
+  // Explicit composer reply. Unaddressed ordinary chat never enters here.
+  reply(input: unknown) {
+    fields(input, ['kind', 'id', 'sessionId', 'requestId', 'revision', 'text']);
+    const id = safeId(input.id),
+      sessionId = safeId(input.sessionId);
+    const hash = digest([sessionId, input.text, input.requestId, input.revision]);
+    const known = this.l.db.prepare('SELECT * FROM request_replies WHERE id=?').get(id);
+    if (known && known.hash !== hash) throw new Fault('command_id_conflict', 409);
+    const requested = known
+      ? String(known.request)
+      : input.requestId === undefined
+        ? undefined
+        : safeId(input.requestId);
+    let q: RequestRecord | undefined;
+    if (requested) q = this.records.get(requested);
+    else {
+      const choices = this.list(sessionId).items.filter((i) => i.request.kind === 'question');
+      if (choices.length !== 1) throw new Fault('clarification_required', 409);
+      q = this.records.get(choices[0]!.requestId);
+    }
+    if (!q || !this.route(q).path.includes(sessionId)) throw new Fault('request_expired', 409);
+    if (q.request.kind !== 'question') throw new Fault('explicit_approval_required', 403);
+    if (q.request.questions.length !== 1) throw new Fault('use_question_form', 409);
+    const key = q.request.questions[0]!.id;
+    const revision = known
+      ? String(known.revision)
+      : input.revision !== undefined
+        ? safeId(input.revision)
+        : this.route(q).revision;
+    const answer = { answers: { [key]: [inputText(input.text, 8192)] } };
+    messageAnswer(q.request, answer);
+    const command: Answer = { kind: 'answer', id, sessionId, requestId: q.requestId, revision, answer };
+    if (!known) {
+      this.target(command);
+      this.l.db.prepare('INSERT INTO request_replies VALUES(?,?,?,?)').run(id, hash, q.requestId, revision);
+    }
+    return command;
+  }
+}

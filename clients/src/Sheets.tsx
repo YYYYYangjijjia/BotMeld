@@ -1,0 +1,546 @@
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import {
+  ArrowLeft,
+  Bell,
+  Check,
+  Clock,
+  FileCheck,
+  History,
+  MessageSquare,
+  Search as Find,
+  X,
+} from 'lucide-react';
+import type { Attention, Issue, Results } from './api.ts';
+import { memberName, type Sheet, useAction, useRead, useUI } from './context.ts';
+import {
+  Avatar,
+  CopyButton,
+  Empty,
+  Field,
+  Footer,
+  Icon,
+  Loading,
+  ProjectIcon,
+  Row,
+  Time,
+} from './shared.tsx';
+import { Handoff, HistoryList, QuickMenu, RenameQuick } from './QuickChats.tsx';
+import { ProfileEditor, ProjectEditor, StartChat } from './Profiles.tsx';
+import { IssueRow, Question } from './Questions.tsx';
+import { Delegate, ReportView, TaskView } from './Work.tsx';
+import { Access, Devices, Models, Reminders, Settings } from './Preferences.tsx';
+import { Subscription } from './Board.tsx';
+import { AttachmentView, Cache } from './Attachments.tsx';
+import { UpdatesPanel } from './Updates.tsx';
+
+const titles: Record<Sheet['kind'], string> = {
+  settings: '设置',
+  updates: '关于与更新',
+  devices: '服务器与设备',
+  inbox: '收件箱',
+  search: '搜索',
+  engine: '引擎与模型',
+  create: '新建独立对话',
+  newProject: '新建项目',
+  remind: '定时提醒',
+  history: '独立对话与归档',
+  quick: '管理独立对话',
+  quickRename: '重命名',
+  handoff: '交给 Bot 跟进',
+  subscribe: '订阅与唤醒',
+  access: '跨项目协作',
+  newBot: '新建 Bot',
+  newWorker: '新建 Worker',
+  profile: '成员设置',
+  project: '项目设置',
+  issue: '待处理',
+  task: '任务详情',
+  report: '成果报告',
+  delegate: '派工',
+  revise: '修改消息',
+  revisePost: '修改共享板消息',
+  confirm: '确认操作',
+  paste: '粘贴的文字',
+  cache: '附件缓存',
+  attachment: '附件详情',
+};
+function title(page: Sheet) {
+  if (page.kind === 'confirm') return page.title;
+  if (page.kind === 'issue') return page.issue.request.kind === 'approval' ? '审批请求' : '回复问题';
+  if (page.kind === 'newBot') return page.project ? '新建项目 Bot' : '新建全局助手';
+  if (page.kind === 'profile') return page.member.name + ' · 设置';
+  if ((page.kind === 'revise' || page.kind === 'revisePost') && page.withdraw) return '撤回消息';
+  return titles[page.kind];
+}
+
+function Search() {
+  const { api, members, go, home, jump, notifyError, showProject, close, data } = useUI();
+  const [text, edit] = useState(''),
+    [result, set] = useState<Results['search']>();
+  const query = text.trim();
+  const people = members.filter(
+    (m) =>
+      (!m.quick || m.recent) && [m.name, m.title].some((t) => t?.toLowerCase().includes(query.toLowerCase())),
+  );
+  useEffect(() => {
+    set(undefined);
+    if (!query) return;
+    let ignore = false;
+    const timer = setTimeout(() => {
+      void api.call('search', { text: query }).then(
+        (r) => {
+          if (!ignore) set(r);
+        },
+        (e) => {
+          if (!ignore) {
+            notifyError(e);
+            set({ items: [], cursor: 0 });
+          }
+        },
+      );
+    }, 220);
+    return () => {
+      ignore = true;
+      clearTimeout(timer);
+    };
+  }, [query, api, data.scopeVersion]);
+  return (
+    <div className="form">
+      <div className="search-bar">
+        <Find size={17} />
+        <input
+          type="search"
+          aria-label="关键词"
+          autoFocus
+          maxLength={200}
+          placeholder="搜索成员、项目和消息"
+          value={text}
+          onChange={(e) => {
+            edit(e.target.value);
+            set(undefined);
+          }}
+        />
+      </div>
+      {query ? (
+        <div>
+          {people.map((m) => (
+            <Row
+              key={m.id}
+              lead={m.quick ? <MessageSquare size={18} /> : <Avatar member={m} />}
+              titleText={m.name}
+              detail={
+                m.quick
+                  ? ['独立对话', m.archived && '已归档', m.hidden && '已隐藏'].filter(Boolean).join(' · ')
+                  : m.title
+              }
+              onClick={() => go(m.sessionId)}
+            />
+          ))}
+          {home.projects
+            .filter((p) => p.name.toLowerCase().includes(query.toLowerCase()))
+            .map((p) => {
+              const c = members.find((m) => m.id === p.coordinatorId);
+              return (
+                c && (
+                  <Row
+                    key={p.id}
+                    lead={<ProjectIcon p={p} />}
+                    titleText={p.name}
+                    detail={'项目 · ' + c.name}
+                    onClick={() => {
+                      close();
+                      showProject(p);
+                    }}
+                  />
+                )
+              );
+            })}
+          {!result ? (
+            <Loading />
+          ) : (
+            result.items
+              .filter((r) => members.some((m) => m.sessionId === r.sessionId))
+              .map((r) => (
+                <Row
+                  key={r.messageId}
+                  titleText={r.text}
+                  detail={
+                    <>
+                      {memberName(home, r.sessionId)} · <Time at={r.at} />
+                    </>
+                  }
+                  onClick={() => jump(r.sessionId, r.messageId)}
+                />
+              ))
+          )}
+          {result && !result.items.length && !people.length && <Empty>没有匹配的对话消息</Empty>}
+        </div>
+      ) : (
+        <Empty>输入名称或一句话，直接回到原对话。</Empty>
+      )}
+    </div>
+  );
+}
+const labels: Record<Attention['kind'], string> = {
+  question: '待回答',
+  approval: '待审批',
+  review: '执行结果待核对',
+  result: '报告已提交',
+  exception: '工作需要跟进',
+  quota: '请检查引擎额度',
+  reminder: '提醒',
+  handoff: '独立对话已转交',
+  device: '设备操作',
+  goal: '已达复核限制',
+};
+function Mail({ item: i }: { item: Attention }) {
+  const { go, jump, members, api, open, client } = useUI();
+  const m = members.find((m) => m.sessionId === i.sessionId);
+  const { busy, run } = useAction();
+  const mark = async () => {
+    if (i.readAt) return;
+    await api.call('mark', { kind: 'read', itemId: i.id, revision: i.revision });
+    client.schedule(0);
+  };
+  return (
+    <div className="row mail">
+      <Row
+        icon={i.kind === 'reminder' ? Clock : i.kind === 'result' ? FileCheck : Bell}
+        titleText={typeof i.reminder === 'string' ? i.reminder : labels[i.kind]}
+        className={i.readAt ? '' : 'unread'}
+        detail={
+          <>
+            {m?.name} · <Time at={i.at} />
+            {i.reason ? ' · ' + i.reason : ''}
+          </>
+        }
+        onClick={() => {
+          void run(mark);
+          if (i.kind === 'quota') open({ kind: 'engine' });
+          else if (m && i.taskId && m.role === 'bot') open({ kind: 'task', botId: m.id, taskId: i.taskId });
+          else if (m && i.messageId && !i.closed) jump(i.sessionId,i.messageId);
+          else if (m) go(i.sessionId);
+        }}
+      />
+      {!i.readAt && (
+        <Icon label="标记已读" icon={Check} size={15} disabled={busy} onClick={() => void run(mark)} />
+      )}
+    </div>
+  );
+}
+function Past() {
+  const { api } = useUI();
+  const { value, error, retry } = useRead(
+    'history',
+    async () => {
+      const all: Issue[] = [];
+      let after = 0;
+      for (;;) {
+        const p = await api.call('requests', { scope: 'history', after });
+        all.push(...p.items.filter((q) => q.phase !== 'open'));
+        if (!p.more || p.after <= after) break;
+        after = p.after;
+      }
+      return all.reverse();
+    },
+    true,
+  );
+  if (!value) return <Loading error={error} retry={retry} />;
+  return value.length ? (
+    value.map((i) => <IssueRow key={i.requestId} issue={i} />)
+  ) : (
+    <Empty>暂无处理记录</Empty>
+  );
+}
+function Inbox() {
+  const { home, pending, data } = useUI();
+  const [history, past] = useState(false);
+  const others = data.inbox.filter((i) => !i.requestId);
+  return (
+    <div className="form">
+      <div className="segments">
+        <button aria-pressed={!history} onClick={() => past(false)}>
+          待办与提醒
+        </button>
+        <button aria-pressed={history} onClick={() => past(true)}>
+          <History size={15} />
+          处理记录
+        </button>
+      </div>
+      {history ? (
+        <Past />
+      ) : (
+        <>
+          {home.members.map((m) => {
+            const issues = pending.filter((i) => i.sessionId === m.sessionId);
+            if (!issues.length) return null;
+            return (
+              <section key={m.sessionId}>
+                <h3>
+                  <Avatar member={m} size={24} />
+                  {m.name} · {issues.length}
+                </h3>
+                {issues.map((i) => (
+                  <IssueRow key={i.requestId} issue={i} />
+                ))}
+              </section>
+            );
+          })}
+          {others.length > 0 && (
+            <section>
+              <h3>动态与提醒</h3>
+              {others.map((i) => (
+                <Mail key={i.id} item={i} />
+              ))}
+            </section>
+          )}
+          {!pending.length && !others.length && <Empty>没有待处理的消息</Empty>}
+        </>
+      )}
+    </div>
+  );
+}
+function Revise({ page }: { page: Extract<Sheet, { kind: 'revise' | 'revisePost' }> }) {
+  const { api, current, back } = useUI(),
+    { busy, run } = useAction();
+  const board = page.kind === 'revisePost';
+  const item = board ? page.post : page.message;
+  const [text, edit] = useState(item.text);
+  const decision = board && page.post.kind === 'decision';
+  const withdraw = page.withdraw;
+  return (
+    <form
+      className="form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void run(
+          async () => {
+            const kind = withdraw ? 'withdraw' : 'edit';
+            const params = { kind, text: withdraw ? undefined : text.trim(), version: item.version };
+            if (board) {
+              await api.post('postBoard', {
+                ...params,
+                sessionId: current!.sessionId,
+                projectId: page.post.projectId,
+                messageId: page.post.messageId,
+                confirmed: decision ? true : undefined,
+              });
+            } else {
+              await api.post('postMessage', {
+                ...params,
+                sessionId: page.message.sessionId,
+                messageId: page.message.id,
+                references: withdraw
+                  ? undefined
+                  : page.message.references.map(({ messageId, version }) => ({ messageId, version })),
+              });
+            }
+            back();
+          },
+          withdraw ? '消息已撤回' : '消息已更正',
+        );
+      }}
+    >
+      {withdraw ? (
+        <p className="citation">{text}</p>
+      ) : (
+        <Field label="修改内容">
+          <textarea
+            rows={6}
+            required
+            maxLength={board ? 4000 : 128000}
+            value={text}
+            onChange={(e) => edit(e.target.value)}
+          />
+        </Field>
+      )}
+      <small>
+        {decision ? '这会更新全队决定。' : ''}将同步给引用此消息的任务。已经执行的操作无法自动撤销。
+      </small>
+      <Footer
+        busy={busy}
+        label={withdraw ? '确认撤回' : '提交更正'}
+        disabled={!withdraw && (!text.trim() || text === item.text)}
+      />
+    </form>
+  );
+}
+function Confirm({ page }: { page: Extract<Sheet, { kind: 'confirm' }> }) {
+  const { back, online } = useUI(),
+    { busy, run } = useAction();
+  return (
+    <div className="form">
+      <p className="plain">{page.description}</p>
+      <div className="actions">
+        <button className="secondary" type="button" onClick={back} disabled={busy}>
+          返回
+        </button>
+        <button
+          className={'primary' + (page.danger ? ' destructive' : '')}
+          type="button"
+          disabled={busy || (!online && !page.allowOffline)}
+          onClick={() =>
+            void run(async () => {
+              await page.onConfirm();
+              back();
+            })
+          }
+        >
+          {page.action}
+        </button>
+      </div>
+    </div>
+  );
+}
+function View({ page }: { page: Sheet }) {
+  const { client, home } = useUI();
+  switch (page.kind) {
+    case 'quick':
+    case 'quickRename':
+    case 'handoff': {
+      const member = home.members.find((m) => m.quick && m.sessionId === page.sessionId);
+      if (!member) return <Empty>独立对话已删除</Empty>;
+      if (page.kind === 'quick') return <QuickMenu member={member} />;
+      if (page.kind === 'quickRename') return <RenameQuick member={member} />;
+      return <Handoff member={member} />;
+    }
+    case 'updates':
+      return <UpdatesPanel client={client} />;
+    case 'search':
+      return <Search />;
+    case 'cache':
+      return <Cache sid={page.sid} />;
+    case 'attachment':
+      return <AttachmentView file={page.file} />;
+    case 'inbox':
+      return <Inbox />;
+    case 'settings':
+      return <Settings />;
+    case 'devices':
+      return <Devices />;
+    case 'access':
+      return <Access member={page.member} />;
+    case 'remind':
+      return <Reminders />;
+    case 'engine':
+      return <Models />;
+    case 'subscribe':
+      return <Subscription />;
+    case 'create':
+      return <StartChat />;
+    case 'history':
+      return <HistoryList />;
+    case 'newBot':
+    case 'newWorker':
+    case 'profile':
+      return <ProfileEditor page={page} />;
+    case 'project':
+      return <ProjectEditor project={page.project} />;
+    case 'newProject':
+      return <ProjectEditor />;
+    case 'issue':
+      return <Question issue={page.issue} />;
+    case 'task':
+      return <TaskView {...page} />;
+    case 'report':
+      return <ReportView {...page} />;
+    case 'delegate':
+      return <Delegate {...page} />;
+    case 'revise':
+    case 'revisePost':
+      return <Revise page={page} />;
+    case 'confirm':
+      return <Confirm page={page} />;
+    case 'paste':
+      return (
+        <div className="plain">
+          <CopyButton text={page.text} />
+          {page.text}
+        </div>
+      );
+  }
+}
+export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
+  const { back, close } = useUI();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const pull = useRef<{ id: number; from: number }>(undefined);
+  const settle = (e: PointerEvent, cancel = false) => {
+    const drag = pull.current,
+      el = dialog.current;
+    if (!drag || drag.id !== e.pointerId || !el) return;
+    pull.current = undefined;
+    el.classList.remove('pulling');
+    el.style.removeProperty('translate');
+    if (!cancel && e.clientY - drag.from > 72) back();
+  };
+  const page = stack.at(-1)!;
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    const previous = document.activeElement;
+    el.showModal();
+    return () => {
+      el.close();
+      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const pane = dialog.current?.querySelector<HTMLElement>('.sheet-body:not([hidden])');
+    const input = pane?.querySelector<HTMLElement>('input:not([type=checkbox],[type=color]),textarea');
+    if ((page.kind === 'search' || !matchMedia('(pointer: coarse), (max-width:759px)').matches) && input)
+      input.focus({ preventScroll: true });
+    else pane?.focus({ preventScroll: true });
+  }, [stack.length]);
+  return (
+    <dialog
+      ref={dialog}
+      aria-labelledby="dialog-title"
+      className={'sheet sheet-' + page.kind}
+      onCancel={(e) => {
+        e.preventDefault();
+        back();
+      }}
+      onClick={(e) => {
+        if (e.target === dialog.current) {
+          const box = dialog.current.getBoundingClientRect();
+          if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom)
+            back();
+        }
+      }}
+    >
+      <header
+        onPointerDown={(e) => {
+          if (
+            !matchMedia('(max-width:759px)').matches ||
+            !e.isPrimary ||
+            e.button !== 0 ||
+            (e.target as Element).closest('button')
+          )
+            return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          pull.current = { id: e.pointerId, from: e.clientY };
+          dialog.current?.classList.add('pulling');
+        }}
+        onPointerMove={(e) => {
+          if (pull.current?.id === e.pointerId && dialog.current)
+            dialog.current.style.translate = '0 ' + Math.max(0, e.clientY - pull.current.from) + 'px';
+        }}
+        onPointerUp={(e) => settle(e)}
+        onPointerCancel={(e) => settle(e, true)}
+        onLostPointerCapture={(e) => settle(e, true)}
+      >
+        {stack.length > 1 && <Icon label="返回上一页" icon={ArrowLeft} onClick={back} />}
+        <h2 className="clip" id="dialog-title">
+          {title(page)}
+        </h2>
+        <span className="fill" />
+        <Icon label="关闭窗口" icon={X} onClick={close} />
+      </header>
+      {stack.map((s, n) => (
+        <div className="sheet-body scroll" tabIndex={-1} key={n + s.kind} hidden={n !== stack.length - 1}>
+          <View page={s} />
+        </div>
+      ))}
+      {snack}
+    </dialog>
+  );
+}

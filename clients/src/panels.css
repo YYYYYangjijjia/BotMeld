@@ -1,0 +1,465 @@
+.panel-head,
+.tabs,
+.board-scope,
+.section-title {
+  display: flex;
+  align-items: center;
+}
+.panel-head {
+  gap: 1px;
+  flex: none;
+  height: 46px;
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 0 5px 0 9px;
+}
+.panel-head .icon {
+  width: 28px;
+  height: 28px;
+}
+.tabs {
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 4px;
+  min-width: 0;
+  height: 100%;
+}
+.tabs button {
+  height: 100%;
+  padding: 0 6px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  flex: none;
+}
+.tabs button[aria-pressed='true'] {
+  color: var(--ink);
+  background: transparent;
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+.panel-body {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 9px 12px 26px 14px;
+}
+.panel-body > .section-title {
+  margin: 3px 0 12px;
+}
+.panel-body .item {
+  font-size: 13px;
+  padding: 11px 10px;
+  text-align: left;
+}
+.panel-body .item:has(.job-status) {
+  padding-inline: 6px;
+}
+.panel-body .item.highlight {
+  padding: 9px;
+}
+.panel-body .item > svg {
+  width: 16px;
+}
+.panel-body .link {
+  color: var(--dim);
+  font-size: 12px;
+}
+.panel-body .link:hover {
+  color: var(--accent);
+}
+.section-title {
+  justify-content: space-between;
+  min-height: 31px;
+  gap: 8px;
+}
+.section-title > svg {
+  color: var(--dim);
+}
+.group {
+  padding: 4px 0 10px;
+}
+.group + .group {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.group h3 {
+  font-size: 13px;
+}
+.group .section-title {
+  margin-bottom: 5px;
+}
+.group .empty {
+  padding: 15px 5px;
+  font-size: 13px;
+}
+.job-status {
+  font-size: 11px;
+  color: var(--dim);
+  flex: none;
+  padding: 3px 6px;
+  border-radius: 7px;
+  background: var(--soft);
+}
+.job-status.waiting,
+.job-status.needs_check,
+.job-status.submitted {
+  color: var(--bm-mandate);
+  background: var(--warning);
+}
+.job-status.running,
+.job-status.accepted {
+  color: var(--ok);
+  background: var(--bm-ok-soft);
+}
+.mini-team {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-bottom: 4px;
+}
+.mini-team > button:not(.icon) {
+  display: grid;
+  justify-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  width: 61px;
+  padding: 6px 4px 5px;
+  font-size: 12px;
+  gap: 4px;
+}
+.mini-team .clip {
+  max-width: 100%;
+}
+.activity-list {
+  padding: 6px 0 0 8px;
+}
+.activity-list button {
+  display: grid;
+  position: relative;
+  gap: 5px;
+  justify-content: stretch;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  padding: 7px 5px 10px 14px;
+  background: transparent;
+}
+.activity-list button::after {
+  position: absolute;
+  left: -3px;
+  top: 15px;
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 72%, var(--muted));
+}
+.activity-list button:not(:last-child)::before {
+  position: absolute;
+  left: -0.5px;
+  top: 19px;
+  height: 100%;
+  content: '';
+  width: 1px;
+  background: var(--line2);
+}
+.activity-list button > span {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.activity-list button > span:nth-child(2) {
+  color: var(--dim);
+}
+.segments {
+  display: flex;
+  align-items: center;
+  border-radius: 11px;
+  background: var(--side);
+  padding: 3px;
+  gap: 2px;
+  font-size: 13px;
+}
+.segments button {
+  flex: 1;
+  padding: 6px 2px;
+  gap: 5px;
+  white-space: nowrap;
+  min-height: 32px;
+  color: var(--dim);
+}
+.segments button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  font-weight: 550;
+}
+.seats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  gap: 10px;
+  padding: 14px 0;
+}
+.seat {
+  position: relative;
+  border-radius: 15px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  min-width: 0;
+}
+.seat.active {
+  background: color-mix(in srgb, var(--tint) 58%, var(--paper));
+  border-color: var(--ring);
+}
+.seat > button:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 154px;
+  width: 100%;
+  padding: 12px 9px 11px;
+  border-radius: 14px;
+}
+.seat .avatar {
+  margin-bottom: 6px;
+}
+.seat .clip {
+  max-width: 100%;
+}
+.seat .icon {
+  position: absolute;
+  right: 3px;
+  top: 4px;
+  height: 24px;
+  width: 24px;
+}
+.seat .pinned {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  color: var(--accent);
+}
+.seat small.live {
+  color: var(--ok);
+}
+.relation {
+  display: grid;
+  margin: 14px 0;
+  padding: 13px 7px 3px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  border-radius: 13px;
+}
+.relation > div {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+.relation > div > span {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 7px;
+}
+.relation > div button {
+  max-width: 100px;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.relation .job > .avatar {
+  display: none;
+}
+.board-panel {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  padding-left: 1px;
+}
+.board-scope {
+  flex: none;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--dim);
+  padding: 7px 14px;
+}
+.board-scope button {
+  flex: none;
+  padding: 4px 6px;
+  color: var(--accent);
+}
+.board-posts {
+  min-height: 0;
+  overflow-y: auto;
+  flex: 1;
+  padding: 4px 12px;
+  overflow-anchor: none;
+}
+.board-post {
+  padding: 13px;
+  border-radius: 15px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  margin: 0 0 12px;
+}
+.board-post .line-meta {
+  gap: 6px;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+.board-post.decision {
+  background: var(--bm-mandate-bg);
+  border-color: var(--bm-mandate-line);
+}
+.board-post .rich {
+  font-size: 14px;
+  line-height: 1.65;
+}
+.board-post .chip {
+  margin-top: 10px;
+}
+.board-buttons {
+  margin: 9px -4px -4px;
+  gap: 3px;
+}
+.receipts {
+  color: var(--dim);
+  font-size: 12px;
+  margin-top: 9px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+.receipts summary {
+  font-size: 12px;
+}
+.receipts div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.board-footer {
+  padding: 12px 12px max(16px, env(safe-area-inset-bottom));
+}
+.board-footer .composer {
+  border-radius: 17px;
+  padding: 9px;
+}
+.board-footer textarea {
+  font-size: 14px;
+  field-sizing: content;
+  min-height: 58px;
+}
+.mandate-mode {
+  border-color: var(--bm-mandate-line);
+}
+.report {
+  line-height: 1.76;
+  padding: 10px 4px;
+  max-width: 770px;
+  margin: 0 auto;
+}
+.report > .row {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+  margin-bottom: 18px;
+  font-size: 13px;
+}
+.report > .row > :is(small, .link) {
+  flex: none;
+  white-space: nowrap;
+}
+.report svg {
+  color: var(--accent);
+}
+@container panel (min-width:510px) {
+  .panel-head {
+    height: 52px;
+    gap: 5px;
+    padding-inline: 14px;
+  }
+  .tabs {
+    gap: 10px;
+  }
+  .tabs button {
+    padding-inline: 11px;
+    font-size: 14px;
+  }
+  .panel-body {
+    padding: 12px 24px 34px;
+  }
+  .panel-body .item {
+    font-size: 14px;
+  }
+  .panel-body > .group,
+  .panel-body > .section-title,
+  .panel-body > .segments,
+  .seats,
+  .relations,
+  .organization {
+    max-width: 1050px;
+    margin-inline: auto;
+  }
+  .seats {
+    grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
+    gap: 14px;
+  }
+  .relation {
+    display: flex;
+    gap: 24px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px;
+  }
+  .relation > div {
+    min-width: 35%;
+  }
+  .relation .job {
+    flex: 1;
+  }
+  .board-panel {
+    background: var(--side);
+  }
+  .board-footer,
+  .board-scope,
+  .board-post {
+    width: min(100%, 760px);
+    margin-inline: auto;
+  }
+  .board-post {
+    padding: 18px 23px;
+    background: var(--paper);
+    border-radius: 17px;
+    box-shadow: var(--shadow);
+  }
+  .board-post .rich {
+    font-size: 15px;
+  }
+  .board-footer .composer {
+    padding: 12px;
+  }
+}
+@container panel (max-width:352px) {
+  .panel-head {
+    padding: 0 2px 0 6px;
+    gap: 0;
+  }
+  .panel-head .icon {
+    width: 25px;
+  }
+  .tabs {
+    gap: 1px;
+  }
+  .tabs button {
+    padding-inline: 6px;
+  }
+}

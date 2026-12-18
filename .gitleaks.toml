@@ -1,0 +1,7 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Prototype localStorage name for independent conversation history"
+regexTarget = "line"
+regexes = ['''^\s*const quickKey = 'botmeld\.standalone\.1';\s*$''']

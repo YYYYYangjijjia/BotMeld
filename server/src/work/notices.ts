@@ -1,0 +1,185 @@
+import { Fault, safeId } from '../common.ts';
+import { localId, type Member } from './model.ts';
+import type { Ledger } from './ledger.ts';
+import type { Entry } from '../store.ts';
+import type { Ref } from '../commands.ts';
+
+export type Notice = {
+  id: string;
+  memberId: string;
+  sessionId: string;
+  source: 'mention' | 'decision' | 'change' | 'subscription' | 'reminder' | 'result' | 'exception';
+  projectId?: string;
+  post?: Ref;
+  taskId?: string;
+  version?: number;
+  subscription?: string;
+  timerId?: string;
+  epoch?: number;
+  state: string;
+  seq: number;
+  at: number;
+  updatedAt: number;
+  turn?: string;
+};
+export type Timer = {
+  id: string;
+  memberId: string;
+  at: number;
+  text: string;
+  expiresAt: number;
+  mode: 'alert' | 'followup';
+  sessionId: string;
+  basedOn: Ref[];
+  taskId?: string;
+  version?: number;
+  accessEpoch?: number;
+};
+
+type Row = Record<string, unknown>;
+export const value = <T>(r: Row) => JSON.parse(String(r.data)) as T;
+
+// One durable row per cause and recipient. Queue markers and replay events
+// contain only identifiers, so an old cursor cannot retrieve a withdrawn body.
+export class Notices {
+  readonly l: Ledger;
+  constructor(l: Ledger) {
+    this.l = l;
+    l.db.exec(`
+      CREATE TABLE IF NOT EXISTS notices(
+        id TEXT PRIMARY KEY,recipient TEXT NOT NULL,project TEXT,source TEXT NOT NULL,
+        state TEXT NOT NULL,seq INTEGER NOT NULL,data TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS notice_target ON notices(recipient,seq);
+      CREATE INDEX IF NOT EXISTS notice_pending ON notices(state);
+      CREATE INDEX IF NOT EXISTS notice_source ON notices(source);
+      CREATE TABLE IF NOT EXISTS timers(
+        id TEXT PRIMARY KEY,member TEXT NOT NULL,due INTEGER NOT NULL,status TEXT NOT NULL,data TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS timers_due ON timers(status,due);
+    `);
+  }
+  item(id: string) {
+    const row = this.l.db.prepare('SELECT data FROM notices WHERE id=?').get(id);
+    return row ? value<Notice>(row) : undefined;
+  }
+  deliver(
+    m: Member,
+    sourceKey: string,
+    item: Pick<Notice, 'source' | 'projectId' | 'post' | 'taskId' | 'version' | 'subscription' | 'timerId'>,
+    state = 'pending',
+  ) {
+    const id = localId('notice', sourceKey, m.id);
+    if (this.item(id)) return id;
+    const epoch =
+      item.projectId && m.scope.kind === 'private' ? this.l.grant(m.id, item.projectId).epoch : undefined;
+    const n: Notice = {
+      id,
+      memberId: m.id,
+      sessionId: m.sessionId,
+      epoch,
+      ...item,
+      seq: 0,
+      at: 0,
+      updatedAt: 0,
+      state,
+    };
+    this.save(n, sourceKey);
+    return id;
+  }
+  private save(n: Notice, sourceKey: string) {
+    const { seq, at } = this.l.store.append(n.sessionId, {
+      type: 'board.receipt',
+      id: n.id,
+      source: n.source,
+      post: n.post,
+      taskId: n.taskId,
+      memberId: n.memberId,
+      state: n.state,
+      projectId: n.projectId,
+    });
+    n.seq = seq;
+    n.at ||= at;
+    n.updatedAt = at;
+    this.l.db
+      .prepare(
+        `INSERT INTO notices VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+        state=excluded.state,seq=excluded.seq,data=excluded.data`,
+      )
+      .run(n.id, n.memberId, n.projectId ?? null, sourceKey, n.state, seq, JSON.stringify(n));
+  }
+  update(n: Notice, state: string, turn?: string) {
+    if (n.state === state || ['superseded', 'applied'].includes(n.state)) return;
+    if (n.state === 'delivered' && state !== 'applied' && state !== 'superseded') return;
+    n.state = state;
+    if (turn) n.turn = turn;
+    this.save(n, '');
+  }
+  forSource(source: string) {
+    return this.l.db
+      .prepare('SELECT data FROM notices WHERE source=?')
+      .all(source)
+      .map(value<Notice>);
+  }
+  pending() {
+    return this.l.db
+      .prepare("SELECT data FROM notices WHERE state='pending' ORDER BY seq")
+      .all()
+      .map(value<Notice>);
+  }
+  list(m: Member, after: number) {
+    return this.l.db
+      .prepare('SELECT data FROM notices WHERE recipient=? AND seq>? ORDER BY seq LIMIT 100')
+      .all(m.id, after)
+      .map(value<Notice>);
+  }
+  project({ event: e, sessionId }: Entry) {
+    if (e.type !== 'input.accepted' && e.type !== 'input.delivery') return;
+    if (typeof e.messageId !== 'string' || !e.messageId.startsWith('notice_')) return;
+    const n = this.item(e.messageId);
+    if (!n || n.sessionId !== sessionId) return;
+    this.update(
+      n,
+      e.type === 'input.accepted' ? 'queued' : String(e.delivery),
+      typeof e.turnId === 'string' ? e.turnId : undefined,
+    );
+    return n;
+  }
+  timer(id: string) {
+    const row = this.l.db.prepare('SELECT status,data FROM timers WHERE id=?').get(safeId(id));
+    if (row) return { status: String(row.status), ...value<Timer>(row) };
+  }
+  set(timer: Timer) {
+    this.l.db
+      .prepare("INSERT INTO timers VALUES(?,?,?,'scheduled',?)")
+      .run(timer.id, timer.memberId, timer.at, JSON.stringify(timer));
+    this.l.store.append(timer.sessionId, {
+      type: 'board.reminder',
+      at: timer.at,
+      id: timer.id,
+      status: 'scheduled',
+    });
+  }
+  cancel(id: string, m: Member) {
+    const timer = this.timer(id);
+    if (!timer || timer.memberId !== m.id) throw new Fault('reminder_not_found', 404);
+    this.setState(timer, 'cancelled');
+    for (const n of this.forSource(id)) this.update(n, 'superseded');
+  }
+  setState(timer: Timer, status: string) {
+    this.l.db.prepare('UPDATE timers SET status=? WHERE id=?').run(status, timer.id);
+    this.l.store.append(timer.sessionId, {
+      type: 'board.reminder',
+      at: timer.at,
+      id: timer.id,
+      status,
+      mode: timer.mode,
+    });
+  }
+  due(now: number) {
+    return this.l.db
+      .prepare("SELECT data FROM timers WHERE status='scheduled' AND due<=? ORDER BY due LIMIT 100")
+      .all(now)
+      .map(value<Timer>);
+  }
+}

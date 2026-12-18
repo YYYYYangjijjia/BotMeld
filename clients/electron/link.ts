@@ -1,0 +1,256 @@
+import WebSocket from 'ws';
+import {
+  parseInvite,
+  reads,
+  routes,
+  serverProtocol,
+  type Connection,
+  type Pairing,
+  type Frame,
+  type Route,
+  type Params,
+  type Reply,
+} from '../src/platform.ts';
+
+export type Credential = Omit<Connection, 'persistent'> & { token: string };
+export interface Vault {
+  persistent: boolean;
+  read(): Credential | null;
+  write(value: Credential): void;
+  forget(): void;
+  drafts(value?: string): string;
+}
+export function serverAddress(raw: string) {
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    throw new Error('bad_address');
+  }
+  if (url.username || url.password || url.search || url.hash || raw.includes('\\'))
+    throw new Error('bad_address');
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local))
+    throw new Error('secure_connection_required');
+  if (!/^\/[\w./-]*$/.test(url.pathname)) throw new Error('bad_address');
+  if (url.hostname === 'localhost') url.hostname = '127.0.0.1';
+  return url.href.replace(/\/+$/, '');
+}
+const id = (v: unknown) => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(v);
+export function problem(e: unknown) {
+  const cause = (e as { cause?: { code?: string } })?.cause;
+  if (/CERT|TLS|SELF_SIGNED|UNABLE_TO_VERIFY/.test(String(cause?.code))) return 'certificate_invalid';
+  if (e instanceof Error) {
+    if (['AbortError', 'TimeoutError'].includes(e.name)) return 'timeout';
+    if (/^[a-z][a-z0-9_]{1,64}$/.test(e.message)) return e.message;
+  }
+  return 'connection_lost';
+}
+export async function result<T>(action: () => Promise<T> | T): Promise<Reply<T>> {
+  try {
+    return { ok: true, data: await action() };
+  } catch (error) {
+    return { ok: false, error: problem(error) };
+  }
+}
+async function json(origin: string, path: string, body?: unknown, token?: string) {
+  const response = await fetch(origin + '/v1/' + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    redirect: 'error',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(path === 'engine' ? 45000 : 25000),
+    headers: {
+      ...(token ? { authorization: 'Bearer ' + token } : {}),
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (response.status === 401) throw new Error('unauthorized');
+  if (!response.headers.get('content-type')?.startsWith('application/json')) throw new Error('not_botmeld');
+  const data = await response.json();
+  if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : 'request_failed');
+  return data;
+}
+async function verify(origin: string, expected: string) {
+  const identity = await json(origin, 'identity');
+  if (identity.protocol !== serverProtocol) throw new Error('unsupported_version');
+  if (!id(expected) || identity.instanceId !== expected) throw new Error('different_server');
+}
+export class Link {
+  private credentials: Credential | null = null;
+  private close?: () => void;
+  private busy = false;
+  private epoch = 0;
+  private vault: Vault;
+  private emit: (frame: Frame) => void;
+  constructor(vault: Vault, emit: (frame: Frame) => void) {
+    this.vault = vault;
+    this.emit = emit;
+  }
+  private opened(value: Credential) {
+    this.credentials = value;
+    const { origin, name, instanceId, deviceId, manage } = value;
+    return { origin, name, instanceId, deviceId, manage, persistent: this.vault.persistent };
+  }
+  private current() {
+    if (!this.credentials) throw new Error('not_paired');
+    return this.credentials;
+  }
+  async restore() {
+    if (this.busy) throw new Error('pairing_busy');
+    const c = this.credentials ?? this.vault.read();
+    if (!c) return null;
+    const epoch = this.epoch;
+    const origin = serverAddress(c.origin);
+    await verify(origin, c.instanceId);
+    const d = await json(origin, 'devices', undefined, c.token);
+    if (d.instanceId !== c.instanceId || d.self?.id !== c.deviceId) throw new Error('different_server');
+    if (epoch !== this.epoch) throw new Error('not_paired');
+    return this.opened({ ...c, origin, manage: !!d.self.manage });
+  }
+  async pair(input: Pairing) {
+    if (this.busy) throw new Error('pairing_busy');
+    if (this.credentials || this.vault.read()) throw new Error('already_paired');
+    const origin = serverAddress(input.origin),
+      invite = parseInvite(input.invitation);
+    const name = input.name.trim();
+    if (!name || name.length > 80) throw new Error('invalid_device');
+    this.busy = true;
+    this.epoch++;
+    try {
+      await verify(origin, invite.instanceId);
+      const r = await json(origin, 'pair', { ...invite, name, platform: 'windows' });
+      if (
+        r.instanceId !== invite.instanceId ||
+        r.protocol !== serverProtocol ||
+        !id(r.device?.id) ||
+        !id(r.token)
+      )
+        throw new Error('invalid_pairing');
+      const cred = {
+        origin,
+        name,
+        token: r.token,
+        instanceId: r.instanceId,
+        deviceId: r.device.id,
+        manage: !!r.device.manage,
+      };
+      this.vault.write(cred);
+      return this.opened(cred);
+    } finally {
+      this.busy = false;
+    }
+  }
+  forget() {
+    if (this.busy) throw new Error('pairing_busy');
+    this.epoch++;
+    this.unwatch();
+    this.credentials = null;
+    this.vault.forget();
+    return null;
+  }
+  async call(route: Route, params: Params = {}) {
+    if (!Object.hasOwn(routes, route) || !params || typeof params !== 'object' || Array.isArray(params))
+      throw new Error('invalid_route');
+    const c = this.current();
+    let path: string = routes[route];
+    if (reads.has(route)) {
+      const query = new URLSearchParams();
+      for (const [k, v] of Object.entries(params)) {
+        if (v === undefined) continue;
+        if (typeof v !== 'string' && typeof v !== 'number') throw new Error('invalid_query');
+        query.set(k, String(v));
+      }
+      if (query.size) path += '?' + query;
+    }
+    const epoch = this.epoch;
+    const response = await json(c.origin, path, reads.has(route) ? undefined : params, c.token);
+    if (epoch !== this.epoch) throw new Error('not_paired');
+    return response as unknown;
+  }
+  drafts(deviceId?: string, contents?: string) {
+    const c = this.current();
+    if (contents !== undefined) {
+      if (c.deviceId !== deviceId || typeof contents !== 'string' || contents.length > 4_000_000)
+        throw new Error('invalid_drafts');
+      this.vault.drafts(contents);
+      return null;
+    }
+    return this.vault.drafts();
+  }
+  unwatch() {
+    this.close?.();
+    this.close = undefined;
+  }
+  watch(key: string, after: number, session?: string) {
+    const c = this.current();
+    if (!id(key) || !Number.isSafeInteger(after) || after < 0 || (session !== undefined && !id(session)))
+      throw new Error('invalid_cursor');
+    this.unwatch();
+    const url = new URL(c.origin.replace(/^http/, 'ws') + '/v1/events');
+    url.searchParams.set('after', String(after));
+    if (session) url.searchParams.set('watch', session);
+    const socket = new WebSocket(url, {
+      headers: { authorization: 'Bearer ' + c.token },
+      perMessageDeflate: false,
+      handshakeTimeout: 12000,
+      maxPayload: 8 * 1024 * 1024,
+      followRedirects: false,
+    });
+    let batch: unknown[] = [];
+    let timer: NodeJS.Timeout | undefined;
+    let active = true,
+      alive = true;
+    const flush = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      if (active && batch.length) this.emit({ kind: 'batch', key, entries: batch });
+      batch = [];
+    };
+    const heartbeat = setInterval(() => {
+      if (!alive) return socket.terminate();
+      if (socket.readyState === WebSocket.OPEN) {
+        alive = false;
+        socket.ping();
+      }
+    }, 20000);
+    const end = (error?: string) => {
+      if (!active) return;
+      clearInterval(heartbeat);
+      flush();
+      active = false;
+      socket.terminate();
+      if (error) this.emit({ kind: 'closed', key, error });
+    };
+    this.close = () => end();
+    socket.on('pong', () => {
+      alive = true;
+    });
+    socket.on('open', () => {
+      if (active) this.emit({ kind: 'ready', key });
+    });
+    socket.on('message', (buf) => {
+      if (!active) return;
+      try {
+        batch.push(JSON.parse(buf.toString()));
+      } catch {
+        return end('invalid_frame');
+      }
+      if (batch.length >= 48) flush();
+      else timer ??= setTimeout(flush, 16);
+    });
+    socket.on('unexpected-response', (_, res) => {
+      res.destroy();
+      end(
+        res.statusCode === 401
+          ? 'unauthorized'
+          : res.statusCode === 409
+            ? 'invalid_cursor'
+            : 'connection_lost',
+      );
+    });
+    socket.on('error', () => end('connection_lost'));
+    socket.on('close', () => end('connection_lost'));
+    return null;
+  }
+}

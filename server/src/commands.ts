@@ -1,0 +1,131 @@
+import { Fault, inputText, record, safeId } from './common.ts';
+import { attachmentIds } from './uploads.ts';
+import type { Answer } from './codex/events.ts';
+
+export type Role = 'bot' | 'worker';
+export type Ref = { messageId: string; version: number };
+export type Input = { kind: 'send' | 'queue'; text: string; role?: Role; taskId?: string };
+export type ChatInput =
+  | {
+      kind: 'message';
+      text: string;
+      references?: Ref[];
+      attachments?: string[];
+      taskId?: string;
+      taskVersion?: number;
+    }
+  | { kind: 'edit'; text: string; messageId: string; version: number; references?: Ref[] }
+  | { kind: 'withdraw'; messageId: string; version: number };
+export type Command = { id: string; sessionId: string } & (
+  | Input
+  | ChatInput
+  | { kind: 'steer'; turnId: string; text: string }
+  | { kind: 'stop'; turnId: string }
+  | { kind: 'pause'; turnId?: string }
+  | { kind: 'answer'; requestId: string; answer: Answer; revision?: string }
+  | { kind: 'cancel'; targetId: string }
+  | { kind: 'confirm'; reviewId: string }
+  | { kind: 'resume' | 'release' | 'archive' | 'wake' }
+);
+
+function version(v: unknown) {
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1) throw new Fault('invalid_version', 400);
+  return v;
+}
+export function refs(value: unknown): Ref[] | undefined {
+  if (value === undefined) return;
+  if (!Array.isArray(value) || value.length > 12) throw new Fault('invalid_references', 400);
+  const seen = new Set<string>();
+  return value.map((ref) => {
+    if (!record(ref) || Object.keys(ref).length !== 2) throw new Fault('invalid_reference', 400);
+    const id = safeId(ref.messageId);
+    if (seen.has(id)) throw new Fault('duplicate_reference', 400);
+    seen.add(id);
+    return { messageId: id, version: version(ref.version) };
+  });
+}
+
+export function parseCommand(value: unknown): Command {
+  if (!record(value)) throw new Fault('invalid_command', 400);
+  const { kind } = value;
+  const key = { id: safeId(value.id), sessionId: safeId(value.sessionId) };
+  const turn = () => safeId(value.turnId);
+  const text = () => inputText(value.text);
+  const taskId = () => (value.taskId === undefined ? undefined : safeId(value.taskId));
+  let parsed: Command;
+  switch (kind) {
+    case 'send':
+    case 'queue':
+      if (value.role !== undefined && value.role !== 'bot' && value.role !== 'worker')
+        throw new Fault('invalid_role', 400);
+      parsed = { ...key, kind, text: text(), role: value.role, taskId: taskId() };
+      break;
+    case 'message':
+      if (value.attachments !== undefined && (value.taskId !== undefined || value.taskVersion !== undefined))
+        throw new Fault('invalid_attachment_target', 400);
+      parsed = {
+        ...key,
+        kind,
+        text: text(),
+        references: refs(value.references),
+        attachments: attachmentIds(value.attachments),
+        taskId: taskId(),
+        taskVersion: value.taskVersion === undefined ? undefined : version(value.taskVersion),
+      };
+      break;
+    case 'edit':
+    case 'withdraw': {
+      const existing = { ...key, messageId: safeId(value.messageId), version: version(value.version) };
+      parsed =
+        kind === 'withdraw'
+          ? { ...existing, kind }
+          : { ...existing, kind, text: text(), references: refs(value.references) };
+      break;
+    }
+    case 'stop':
+      parsed = { ...key, kind, turnId: turn() };
+      break;
+    case 'pause':
+      parsed = { ...key, kind, turnId: value.turnId === undefined ? undefined : turn() };
+      break;
+    case 'steer':
+      parsed = { ...key, kind, text: text(), turnId: turn() };
+      break;
+    case 'answer': {
+      const v = value.answer;
+      const requestId = safeId(value.requestId);
+      const revision = value.revision === undefined ? undefined : safeId(value.revision);
+      if (!record(v) || Object.keys(v).length !== 1) throw new Fault('invalid_answer', 400);
+      if (v.decision === 'accept' || v.decision === 'decline' || v.decision === 'cancel') {
+        parsed = { ...key, kind, requestId, revision, answer: { decision: v.decision } };
+      } else if (record(v.answers)) {
+        const answers: Record<string, string[]> = Object.create(null);
+        const ids = Object.keys(v.answers).sort();
+        if (!ids.length || ids.length > 20) throw new Fault('invalid_answer', 400);
+        for (const id of ids) {
+          const a = v.answers[id];
+          if (!Array.isArray(a) || !a.length || a.length > 20) throw new Fault('invalid_answer', 400);
+          answers[inputText(id, 128)] = a.map((i) => inputText(i, 8192));
+        }
+        parsed = { ...key, kind, requestId, revision, answer: { answers } };
+      } else throw new Fault('invalid_answer', 400);
+      break;
+    }
+    case 'confirm':
+      parsed = { ...key, kind, reviewId: safeId(value.reviewId) };
+      break;
+    case 'cancel':
+      parsed = { ...key, kind, targetId: safeId(value.targetId) };
+      break;
+    case 'release':
+    case 'resume':
+    case 'archive':
+    case 'wake':
+      parsed = { ...key, kind };
+      break;
+    default:
+      throw new Fault('invalid_command', 400);
+  }
+  if (Object.keys(value).some((k) => !Object.hasOwn(parsed, k))) throw new Fault('unknown_field', 400);
+  return parsed;
+}

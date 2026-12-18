@@ -1,0 +1,165 @@
+# BotMeld Server
+
+这是 BotMeld 的单用户本机服务。用户可以连续给常驻 Bot 发消息。Worker 共用引擎适配和消息存储，各有独立执行会话。Server 管理通用派工、项目共享板、原委托对话中的提问与审批、设备配对及重连。先读[协作协议与联调边界](../docs/server-work.md)和[开发计划](../docs/v0.1-plan.md#第一阶段开发与验收)。目前真实引擎为 Codex。
+
+## 本地验收
+
+Server 采用 [SUL 1.0](../LICENSE)。企业可免费自托管供内部使用，面向客户提供收费托管服务或商业再分发需取得[独立商业授权](../COMMERCIAL.md)。
+
+Linux、Node.js 24.15 及以上的 24.x、npm。SQLite 来自 Node，TypeScript 源码直接运行。Linux 进程核对使用 `/proc`，有残留子进程时调用 `/usr/bin/python3` 的标准库 pidfd 接口。没有安装额外的 Python 包。
+
+在仓库根目录执行以下命令。安装后常规测试不联网、不读个人登录、不调用模型，只启动临时本机服务、模拟引擎和短时测试进程。
+
+```bash
+cd server
+npm ci --ignore-scripts
+npm run verify
+```
+
+真实检查需要服务运行账户已在主机登录 Codex CLI。当前受管会话核对 ChatGPT 账户的邮箱和工作区名摘要。仅有 API Key 或无法识别身份时不启动受管会话。诊断只返回登录状态、模型能力与额度信息。
+
+| 命令 | 核对内容 | 成本与清理 |
+|---|---|---|
+| `npm run smoke:codex` | 握手、登录、模型分页和额度窗口 | 连接本机 CLI，可能查询服务商，不启动模型轮次 |
+| `npm run smoke:live` | 动态提问工具、流式正文、释放后恢复、核对两次随机答案 | 真实调用。新建一个原生线程，结束时归档 |
+| `npm run smoke:controls` | 原生提问、拒绝或取消审批、运行中插话 | 真实调用。临时线程，测试命令限于 `node --version` 和 `sleep 4`。模型可能选择其他提问形式，脚本会报告未覆盖的行为 |
+| `npm run smoke:dual` | 本机 HTTP 和 WebSocket、双会话并发、排队、断线重连、定向中断、数据库重开、记忆核对 | 真实调用。仅对测试自己的 `sleep 43` 核对实际退出。新建两个原生线程，结束时归档 |
+| `npm run smoke:conversation` | Alice 委派 Bob，等待期间连续接收并回答三条私聊。释放 Alice 的进程并断开客户端，提交报告后自动回原对话 | 真实调用。两个新建线程、固定委派工具、合成样本和临时报告。核对随机题答案、报告码、引用及重复回报。结束时归档线程并移除临时文件 |
+| `npm run smoke:conversation -- --intervene` | 在上一场景中直接要求 Bob 把一个新评审码写进报告，返回 Alice 后继续私聊 | 额外检查 Worker 插话的原生凭据、任务关联及最终报告中是否采纳该要求 |
+| `npm run smoke:independent` | 真实 Codex 生成随机八位代号，再由另一位助手从已归档问题的直接答复中读回代号，再恢复原生会话并交接到另一位助手。会消耗额度 | 仅使用本次创建的临时工作区，结束后归档测试线程 |
+| `npm run smoke:work` | 通用工具同时委派两个 Worker，暂停其一，插话另一位，Alice 连续答题。恢复、离线回报、核验、验收和归档 | 真实模型用受控的数据工具等候两份合成样本。校验答案码只出现在报告正文 |
+| `npm run smoke:requests` | Alice 委托 Bob，Bob 派给 Worker。释放 Bob 后先给 Alice 发一道无关算术题，再从 Alice 的输入框回答原问题。检查一次投递及报告回读 | 真实 Codex 动态提问，随机题和样本码，三个受管会话 |
+| `npm run smoke:requests -- --native` | 同一委派链上让 Worker 在计划模式提出原生问题，从 Alice 选择实际返回的选项。核对问题编号、投递次数及报告中的选择 | 真实模型，可能返回阻塞调用或异步消息。单独验证原生问答可运行 `npm run smoke:controls -- question` |
+| `npm run smoke:requests -- --decline` | 从 Alice 拒绝或取消 Worker 的原生命令申请，检查重复提交和命令事件 | 真实模型，测试限定为 `node --version`，使用 `untrusted`，脚本从不批准 |
+
+真实测试在新建的临时目录中运行。归档会保留 Codex 自己的记录。脚本不打印账户标识、原生线程号、模型原文或访问令牌。`smoke:dual` 在核对命令已停后以测试用户身份解除待核对状态。运行结果见[引擎验证记录](../docs/engine-process-study.md#botmeld-server-第一阶段验证)和[多级委派联调记录](../docs/server-work.md#联调记录)。
+
+## 连接桌面客户端
+
+在本机交互式终端中进入 `server/` 后执行 `npm run desktop`。也可以用 [Windows 包里的 Connect.cmd](../clients/scripts/Connect.cmd) 通过已有 SSH 登录自己的 Linux 服务器，指定仓库中 server 目录的绝对路径并转发端口。两种方式都以前台运行，**只启动一份**。详见[桌面操作说明](../clients/README.md)。
+
+- 桌面模式默认仅监听 `127.0.0.1:47380`。未设置工作目录时创建 `~/.local/share/botmeld/workspace`，状态目录仍为 `~/.local/state/botmeld`。已配置的环境变量优先。切换目录前核实状态库对应的工作区。
+- 未提供 `BOTMELD_TOKEN` 时在进程内生成本次管理令牌。仅在交互式终端显示短期一次性**管理设备**配对码。不要截屏、转发或重定向。回车可另发一份，每份各自三分钟内一次有效。其他设备可经已配对的管理设备取得普通邀请。设备令牌保存在客户端安全存储，服务端仅存摘要。
+- 关闭客户端不取消工作。关闭启动服务的终端会停止服务，可能中断工作，恢复时查看待核对状态。重开后仍用原状态目录，已有设备能重连。前台模式不修改启动项、SSH、系统服务或网络配置。
+
+## 手动启动
+
+使用单独、可信的空目录做联调。默认使用只读沙箱，审批策略为 `never`，关闭外部 MCP、插件、应用、原生记忆功能、原生多代理和网页搜索的启动选项。沿用主机登录，保留 Codex 原生会话。工作目录和只读策略不能保证文件读取或个人配置完全隔离。请勿用含敏感资料的项目试运行。
+
+```bash
+export BOTMELD_WORKDIR="$(mktemp -d)"
+export BOTMELD_STATE_DIR="$(mktemp -d)"
+export BOTMELD_TOKEN="$(openssl rand -hex 32)"
+npm start
+```
+
+仅监听 `127.0.0.1`，启动时打印实际端口。使用 Ctrl+C 结束。重新启动时沿用原工作目录和状态目录。上例的临时目录由系统管理，长期保存时应改为由运行账户独占的目录。
+
+| 环境变量 | 行为 |
+|---|---|
+| `BOTMELD_WORKDIR` | `npm start` 必填，现有目录的绝对路径，启动时解析真实路径。客户端不能切换目录或指定可执行文件 |
+| `BOTMELD_TOKEN` | `npm start` 必填，32–128 个字母、数字、下划线或连字符。每次启动可以更换，使用随机值。不要写进仓库、链接或日志 |
+| `BOTMELD_STATE_DIR` | 默认 `~/.local/state/botmeld`，应在工作目录之外，目录权限 0700，数据库 `server.sqlite` 权限 0600。每个目录只允许一个 Server 写入 |
+| `BOTMELD_PORT` | `npm start` 默认 0，由系统选择空闲端口。桌面模式默认 47380。可选 1024–65535，保留 8443 |
+| `BOTMELD_MAX_HOSTS` | 默认 4。上限至少为 2 时给 Bot 留 1 个名额，默认最多 3 个 Worker 同时占用进程。设为 1 时只能串行。机器可用内存不足 256 MiB 时暂停启动新进程 |
+| `BOTMELD_APPROVAL_POLICY` | 默认 `never`，在只读策略内运行。试验原生询问可选 `untrusted` 或 `on-request`。只转达引擎实际发起的请求 |
+| `BOTMELD_NATIVE_SUBAGENTS` | 默认关闭。设为 `1` 允许 Codex 管理原生子代理。Server 记录父任务的可见活动，不为原生子代理创建受管 Worker |
+
+SQLite 中包含对话正文、命令和工具输出、提问、回答、未处理消息与原生线程绑定，按私人数据保护。当前没有加密、自动保留期限或远端备份。路径、启动参数或受管配置变化导致工作区标记不同时，服务拒绝复用旧库。请恢复原配置或另用独立状态目录，保留旧库供核对。
+
+## 本地接口
+
+实例识别和一次性配对之外，请求与 WebSocket 握手统一使用 `Authorization: Bearer <token>`。管理端使用本机启动令牌，各设备使用独立令牌。不支持浏览器 Origin、URL 令牌或公网接入。测试驱动见 [client.ts](scripts/client.ts) 和 [dual.ts](scripts/dual.ts)。
+
+| 方法与路径 | 说明 |
+|---|---|
+| `POST /v1/messages` | Bot 私聊的日常发送、更正与撤回。接收成功立即返回稳定回执 |
+| `GET /v1/messages?sessionId=alice&after=0&limit=50` | 当前可见消息，每页最多 100 条，按原消息首次出现的顺序翻页。返回的 `after` 用于下一页，`cursor` 用于后续事件同步。编辑与撤回更新原位置 |
+| `GET /v1/engine` | 显式查询引擎，短暂启动一个探测进程，不创建原生对话。额度缺失为 `null`，有值时每个窗口返回 `remainingPercent`。`resetsAt` 沿用引擎的 Unix 秒 |
+| `GET /v1/snapshot` | 返回全局事件游标与各对话的成员类型、绑定状态、当前轮次、排队 ID、提问、待核对和等待原因。读取快照不唤醒引擎 |
+| `GET /v1/workspace` | 已配对用户的工作台，含尚未启动的项目、成员、配置、最近消息、待办计数、提醒及上述快照。模型工具仍使用成员作用域 |
+| `GET /v1/timeline?sessionId=alice&before=0&limit=50` | 从最新一页向前读，下一页的 `before` 用返回的 `after`。携带折叠工具记录和派工节点。工具历史有上限，`limited` 标记截断 |
+| `POST /v1/search` | 按 `text` 搜索当前可见的对话正文，最多 60 条。排除已撤回、旧版本和内部调度输入 |
+| `GET /v1/attachments`、`POST /v1/attachments` | 按 `sessionId` 或 `id` 查上传缓存，分段上传、取回、保留、删除。协议见下文 |
+| `GET /v1/events?after=0&limit=100` | 从指定序号之后补齐。用返回的 `cursor` 读取下一页，直到追上 `latest`。每页最多 256 条，大条目可能提前分页 |
+| `WebSocket /v1/events?after=0&watch=alice` | 先补齐再实时推送，每帧一条事件。`watch` 可省略，只影响该对话的空闲时限。客户端断开不停止生成 |
+| `POST /v1/commands` | `application/json`，最大 512 KiB。收到回执说明命令已受理。等待 `turn.completed` 和停止核对结果判断执行状态 |
+| `GET /v1/requests` 和 `/v1/requests/counts` | 同一请求在原委托入口、执行者和任务详情共享状态。按[提问协议](../docs/server-work.md#读取回复和同步)定向回复或显式授权 |
+| `GET /v1/work` 及 `/task`、`/report`、`/changes`，`POST /v1/work` | 按成员读取面板、详情、报告和增量，管理项目、授权、成员、派工与干预 |
+| `GET /v1/board`、`/v1/board/inbox`，`POST /v1/board` | 项目消息、决定、订阅和定时跟进 |
+| `GET /v1/identity`、`POST /v1/pair`，`GET/POST /v1/devices`、`/v1/inbox` | 识别实例、一次性配对、撤权、游标、通知确认和共享已读 |
+| `GET/POST /v1/device-actions` | 注册能力和授权、选择设备、领取操作及上报结果。当前用[模拟设备](../docs/server-work.md#设备操作模拟)验收 |
+
+首次读历史从 0 开始。已有本地副本时按最后已处理的 `seq` 接续。事件包为 `{seq, at, sessionId, source, event}`，`at` 为 Server 收到事件的 Unix 毫秒。正文按 `turnId + itemId` 追加 `message.delta`，收到 `message.completed` 用最终文本校正。工具日志同理，快照截断会有 `truncated` 标记。迟到输出只更新原轮次。未来游标会被拒绝，客户端应重新核对快照。
+
+### 桌面写入
+
+`POST /v1/work` 的 `chat` 创建独立简短对话。`project` 可同时提交 `coordinator` 和 `team`，按同一事务保存成员，失败不留半个团队。成员资料、角色指令和形象由 `profile` 管理。选模型前先读 `GET /v1/engine`，`model` 命令只接受该服务本次取得的型号与思考强度，传 `null` 恢复引擎默认值。变更从下一轮起生效。
+
+### 独立对话和工作面板
+
+`POST /v1/work` 以 `kind=chat`、全新的 `id` 和 `sessionId` 创建。默认名用「独立对话」时从首条真人消息自动命名。创建空记录不会生成最近联系人。读取和续聊沿用时间线、消息和事件接口。工作台返回 `quickArchiveDays`、`sourceLinks` 和会话的 `quickVersion`、`archivePending`、`hidden`、`deviceDraft`、`draftBlocked`。工作台属于已配对的人类客户端，模型没有这一读取入口。
+
+| 接口 | 约定 |
+| --- | --- |
+| `POST /v1/quick` | `commandId`、`kind`、`targets: [{sessionId,version}]`。使用当前 quickVersion。一次 1–100 条，批量先整体校验。支持 pin、unpin、hide、show、archive、restore、delete。删除必须显式 `confirmed=true`。rename 只接受一条并传 name |
+| 同上，settings 或 draft | settings 传整数 days，默认 7，0 关闭，上限 3650。draft 传 sessionId 和 present，设备身份来自连接，只同步未发送内容是否存在。离线期间尚未上送的草稿无法阻止另一台设备先行操作 |
+| `POST /v1/handoff` | 人工交接发送 commandId、sessionId、version、botId、goal 和 summary。目标最多 600 字符，摘要最多 2400 字符。回执的 sessionId 和 messageId 指向接手方。超时重试保持原 commandId 及参数 |
+| `GET /v1/memory`、`POST /v1/memory` | botId 和 projectId 二选一。保存用 id 和 text，更新另带 memoryId 和 version，删除用 remove。旧版本写入会被拒绝。只维护人工笔记 |
+| `GET /v1/project-files` | projectId 必填，path 为相对于受管项目工作区的路径。只在 Linux 上按已打开的目录逐级解析。跳过隐藏名、依赖、内部报告、链接及不满足所有权或写权限限制的条目。单层最多扫描 1024 项，展示 200 项，文本预览上限 256 KiB |
+| `GET /v1/work` | 继续使用 botId。任务投影的 related 表示该成员在原始委托、负责人、委派链或回报路径上。客户端按 Bot 和项目分别展示同一任务和同一请求 |
+
+归档只回收进程并保留绑定。删除要求空闲，删除应用内的消息、成员、请求和绑定，相关历史事件替换为占位以保持连续游标。保留已删除 ID 和命令摘要防止离线重建。原生引擎日志、备份和上传缓存各自独立管理，不承诺物理擦除。自动检索及交接的限权规则见[对话协议](../docs/server-conversations.md#正式服务的权限与一致性)。
+
+### 上传缓存
+
+1. 上传只面向 Bot 普通私聊和独立简短对话。`begin` 接受客户端新建的 32 位十六进制 `id`、`name`、`bytes`、`sessionId` 与 SHA-256 `hash`。响应含 `offset` 和 `chunk`，按字节偏移提交 `append` 和 Base64 `content`。每段最多 256 KiB。重发 `begin` 只允许原设备用同样的元数据续传。校验通过才返回 `ready`。
+2. 普通 `message` 在 `attachments` 中提交 ID 数组。文件认领、消息投影和回执同一事务提交，同一消息 ID 可安全重试。编辑保留引用，撤回移除引用并遵循原有更正逻辑。带附件的消息在下一次可开始的轮次投递，不打断当前轮次。Codex 收到受管路径和名称，符合条件的 PNG、JPEG、WebP 在合计 16 MiB 以内另送原生 `localImage`。模型或工具可能无法读取某些格式。操作系统账户和引擎仍属于本人的信任范围，读权限没有做多租户隔离。
+3. 已发送原件可由同一用户的已配对设备分段 `read`，使用独立 `reader` 和 `offset`。传到末段后更新 `accessedAt`，不推测 Agent 实际打开时间。下载完成后客户端复核 SHA-256。`pin` 和 `remove` 都校验 `version`。清理保留消息中的文件名，拒绝保留项、活跃下载、相关对话待投递或未决状态、原委托或回报会话仍有未结任务的文件。聊天撤回不会抹掉本机副本、模型已经读到的内容或已发生的操作。
+4. 缓存只写入工作根目录内独立的 `.botmeld-uploads/`，服务生成随机文件名，拒绝软链接和异常权限。最多 8 个附件一条，每个 32 MiB，暂存和已发送共用 512 MiB 或 1024 项上限。预留磁盘空间不足时暂停新增。新上传开始时才回收超过 24 小时未继续、且尚未关联消息的暂存。用户提交过的原件只按明确请求删除。任务成果、已有目录与 Git 不纳入缓存。
+
+### 普通私聊
+
+下列四条 JSON 分别提交到 `POST /v1/messages`。第一条可直接创建 Bot 对话。命令 ID 全局唯一，普通消息用首次命令 ID 作为稳定消息 ID。修改必须使用新的命令 ID，并指定当前版本。正文上限 128000 个 UTF-16 代码单元，单次最多引用同一对话内 12 条可见消息。文件上传和语音转写未在这里接入。
+
+```jsonl
+{"id":"m1","sessionId":"alice","text":"请看论文 A 的实验设计。"}
+{"id":"m2","sessionId":"alice","text":"特别关注样本数。","references":[{"messageId":"m1","version":1}]}
+{"id":"c1","sessionId":"alice","kind":"edit","messageId":"m2","version":1,"text":"特别关注缺失样本。"}
+{"id":"c2","sessionId":"alice","kind":"withdraw","messageId":"m2","version":2}
+```
+
+- 首次接收把 `messageId`、`version`、`seq`、`at` 和 `received` 与输入一同提交。使用同一命令 ID 重试，内容一致就返回原回执，内容不同会拒绝。断网期间未取得回执的草稿由客户端保留。恢复连接时用原命令 ID 核对。
+- `received` 表示 Server 已持久保存，`sending` 表示正在投递，`submitted` 表示引擎已受理，`delivered` 表示收到原生用户消息项。原生项可能先于 RPC 回包到达。以上均不声称用户要求已被理解或采纳。`uncertain` 要核对，不能当成失败自动重发。
+- Bot 能接收最多 128 条暂存消息。队列满时明确拒绝。暂停、待核对、容量不足或引擎不能安全插话时保留顺序。普通输入不会隐式停止当前轮次，也不会停止其他会话。协议不支持插话或引擎明确拒绝时，保留同一输入至下一轮。
+- 未送出的旧版由新版替换，撤回的输入从待投递队列移除。已送出的旧内容无法从模型上下文中抹掉，传递更正或撤回说明。最新历史只显示有效版本和撤回标记。原始版本与历史事件仍在私人数据库内。
+- 正文按 `messageId` 合并增量。多条消息可以同属一轮，一条回复可以关联多条输入。`message.completed`、`turn.completed`、`task.completed`、`task.accepted` 分别表示消息完成、轮次结束、提交报告和通过验收。没有正文的后台轮次无需创建空消息。
+
+### 显式控制
+
+`POST /v1/commands` 用于明确要求开新轮次、排队、插话及其他控制。不同内容占用同一 ID 会返回 `command_id_conflict`。标识符使用 1–100 个字母、数字、下划线或连字符。只有真正开新轮次的输入才提供公开轮次 ID，原生线程 ID 与原始 item ID 留在本机。
+
+```json
+{"id":"first","sessionId":"alice","kind":"send","text":"我需要比较两种实验设计。"}
+```
+
+| `kind` | 附加字段和效果 |
+|---|---|
+| `send` / `queue` | `text`。首条可指定 `role` 为 `bot` 或 `worker`。忙时 `send` 返回冲突，`queue` 明确排到下一轮，每个对话最多排队 16 条 |
+| `cancel` | `targetId`，只撤掉仍在排队的输入 |
+| `steer` | `turnId` 和 `text`，插入指定的当前轮次。过期目标返回 `stale_turn` |
+| `answer` | 用原卡的 `requestId`、`revision` 和 `answer`。仅接受引擎实际提供的单次决定。问题按 ID 提交 `{"answers":{"0":["我的选择"]}}`，审批例如 `{"decision":"cancel"}` |
+| `pause` | 不带 `turnId` 时仅阻止后续开工，带目标时同时停止该轮。保留排队内容 |
+| `stop` | 必须带 `turnId`，只停止当前轮次。回执分别列出 `model`、`localProcesses`、`effects` 和可选的原生子代理状态 `native`。不撤销已经发生的操作 |
+| `confirm` / `resume` | 先人工核实不确定的结果并用快照里的 `reviewId`（`review.id`）确认，再 `resume` 放行尚未开始的队列。不会重跑已中断的工作 |
+| `release` | 手动释放空闲宿主，保留绑定、历史和成员身份 |
+| `archive` / `wake` | 归档或唤醒空闲 Worker。成员唤醒后等新工作到达再启动进程 |
+
+`native`、`botmeld_ask`、`botmeld_consult` 和异步 `message` 共用 `request.opened`。只有最后一种可以在正常结束后通过 `followups` 保留到下一轮。阻塞请求与真实调用绑定。详见[请求状态与生效证据](../docs/server-work.md#回执和失效条件)。
+
+### 一致性与边界
+
+- 先保留命令 ID，落盘最终状态、事件和回执。进程意外退出时，无法确认的回执标为 `receipt_uncertain`，中断的会话和普通用户队列需要核对或继续。仅含尚未向引擎发送的受管派工时，复查版本和授权后自动恢复。
+- 默认空闲时限为查看中 10 分钟、普通 Bot 2 分钟、Worker 1 分钟。生成中、待审批、排队中和存在未核实后台终端的进程受保护。断线只撤销查看状态。Bot 收到消息却缺少进程时，优先释放无人查看且空闲最久的宿主，必要时释放正在查看的空闲宿主，保留对话和绑定。
+- [handoff.ts](src/handoff.ts) 通过模拟接收方验证方案 C。只接收显式登记的短事实和版本引用，按目标原生线程独立确认。尚未将项目事实自动接入该模块，也没有调用 Claude Code 或 Antigravity。
+- 当前处理受管的本机 Codex 会话。[原生子代理](src/codex/native.ts)由引擎管理，Server 只向父轮次发中断，并按需向引擎核对仍有活动的子线程。不能保证发现已脱离进程树的后代、远程任务或外部副作用。无法确认时只标记相应执行待核对。`resourceId` 可排斥同一作用域内显式声明的冲突任务，无法自动识别任意文件或外部资源冲突。真实远端执行、平台权限与客户端展示仍需联调。

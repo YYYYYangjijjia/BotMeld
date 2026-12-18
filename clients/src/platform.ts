@@ -1,0 +1,122 @@
+// Implement this interface once in Electron and later with a Capacitor plugin.
+// No URL/token-bearing requests or Node primitives in the React component tree.
+export const routes = {
+  workspace: 'workspace',
+  timeline: 'timeline',
+  engine: 'engine',
+  devices: 'devices',
+  inbox: 'inbox',
+  desk: 'work',
+  task: 'work/task',
+  report: 'work/report',
+  board: 'board',
+  notices: 'board/inbox',
+  requests: 'requests',
+  operations: 'device-actions',
+  postMessage: 'messages',
+  projectFiles: 'project-files',
+  memory: 'memory',
+  saveMemory: 'memory',
+  quick: 'quick',
+  handoff: 'handoff',
+  command: 'commands',
+  work: 'work',
+  postBoard: 'board',
+  mark: 'inbox',
+  device: 'devices',
+  operation: 'device-actions',
+  search: 'search',
+  attachments: 'attachments',
+  upload: 'attachments',
+} as const;
+export const reads = new Set([
+  'workspace',
+  'memory',
+  'projectFiles',
+  'timeline',
+  'engine',
+  'devices',
+  'inbox',
+  'desk',
+  'task',
+  'report',
+  'board',
+  'notices',
+  'requests',
+  'operations',
+  'attachments',
+]);
+export type Route = keyof typeof routes;
+export type Params = Record<string, unknown>;
+export type Connection = {
+  origin: string;
+  instanceId: string;
+  deviceId: string;
+  name: string;
+  manage: boolean;
+  persistent: boolean;
+};
+export type Pairing = { origin: string; invitation: string; name: string };
+export type Frame =
+  | { kind: 'ready'; key: string }
+  | { kind: 'batch'; key: string; entries: unknown[] }
+  | { kind: 'closed'; key: string; error: string }
+  | { kind: 'openInbox'; item: string };
+export type Reply<T> = { ok: true; data: T } | { ok: false; error: string };
+export type UpdatePreferences = {
+  channel: 'stable' | 'beta';
+  autoCheck: boolean;
+  autoDownload: boolean;
+};
+export type UpdateStatus = UpdatePreferences & {
+  version: string;
+  repository?: string;
+  mode: 'installed' | 'local' | 'portable' | 'development';
+  phase: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing' | 'error';
+  next?: string;
+  percent?: number;
+  checked?: number;
+  problem?: string;
+  revision: number;
+};
+export type UpdateCommand = 'status' | 'check' | 'download' | 'install' | UpdatePreferences;
+export interface Platform {
+  update?(command: UpdateCommand): Promise<Reply<UpdateStatus>>;
+  onUpdate?(listen: (state: UpdateStatus) => void): () => void;
+  restore(): Promise<Reply<Connection | null>>;
+  pair(input: Pairing): Promise<Reply<Connection>>;
+  forget(): Promise<Reply<null>>;
+  call(route: Route, params?: Params): Promise<Reply<unknown>>;
+  watch(key: string, cursor: number, session?: string): Promise<Reply<null>>;
+  unwatch(): void;
+  subscribe(listen: (event: Frame) => void): () => void;
+  readDrafts(): Promise<Reply<string>>;
+  saveDrafts(deviceId: string, value: string): Promise<Reply<null>>;
+  copyText?(text: string): Promise<Reply<null>>;
+  saveFile?(name: string, bytes: Uint8Array): Promise<Reply<boolean>>;
+  notify(item: string, title: string, body: string): Promise<boolean>;
+  testNotification?(): Promise<Reply<boolean>>;
+  external(url: string): Promise<Reply<null>>;
+  onBack?(handler: () => boolean): () => void;
+}
+declare global {
+  interface Window {
+    botmeld?: Platform;
+  }
+}
+export async function copyText(text: string) {
+  if (!window.botmeld?.copyText) return navigator.clipboard.writeText(text);
+  const r = await window.botmeld.copyText(text);
+  if (!r.ok) throw new Error(r.error);
+}
+export const defaultOrigin = 'http://127.0.0.1:47380';
+export const serverProtocol = 1;
+export type Invite = { protocol: number; instanceId: string; inviteId: string; code: string };
+export function inviteText(i: Invite) {
+  return ['BM' + i.protocol, i.instanceId, i.inviteId, i.code].join('.');
+}
+export function parseInvite(text: string): Invite {
+  const m = /^BM1\.([\w-]{22})\.([\w-]{16})\.([\w-]{16})$/.exec(text.trim());
+  if (!m) throw new Error('bad_invitation');
+  return { protocol: serverProtocol, instanceId: m[1], inviteId: m[2], code: m[3] };
+}

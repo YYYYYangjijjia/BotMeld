@@ -1,0 +1,32 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { Platform, Frame, UpdateStatus } from '../src/platform.ts';
+
+const platform: Platform = {
+  update: (command) => ipcRenderer.invoke('bm:update', command),
+  onUpdate: (fn) => {
+    const listener = (_: unknown, state: UpdateStatus) => fn(state);
+    ipcRenderer.on('bm:update-status', listener);
+    return () => ipcRenderer.removeListener('bm:update-status', listener);
+  },
+  restore: () => ipcRenderer.invoke('bm:restore'),
+  pair: (data) => ipcRenderer.invoke('bm:pair', data),
+  forget: () => ipcRenderer.invoke('bm:forget'),
+  call: (route, params) => ipcRenderer.invoke('bm:call', route, params),
+  watch: (key, cursor, session) => ipcRenderer.invoke('bm:watch', key, cursor, session),
+  unwatch: () => {
+    void ipcRenderer.invoke('bm:unwatch');
+  },
+  subscribe: (fn) => {
+    const listener = (_: unknown, f: Frame) => fn(f);
+    ipcRenderer.on('bm:frame', listener);
+    return () => ipcRenderer.removeListener('bm:frame', listener);
+  },
+  readDrafts: () => ipcRenderer.invoke('bm:readDrafts'),
+  saveDrafts: (deviceId, value) => ipcRenderer.invoke('bm:saveDrafts', deviceId, value),
+  copyText: (text) => ipcRenderer.invoke('bm:copyText', text),
+  saveFile: (name, bytes) => ipcRenderer.invoke('bm:saveFile', name, bytes),
+  notify: (item, title, body) => ipcRenderer.invoke('bm:notify', item, title, body),
+  testNotification: () => ipcRenderer.invoke('bm:testNotification'),
+  external: (url) => ipcRenderer.invoke('bm:external', url),
+};
+contextBridge.exposeInMainWorld('botmeld', platform);

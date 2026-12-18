@@ -1,0 +1,555 @@
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { connected } from '../../server/test/connected.ts';
+import { until } from '../../server/test/util.ts';
+import { desktop, pair } from './desktop.ts';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+async function open(t: TestContext) {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const sid = s.cmd('home', 'project', {
+    projectId: 'sample',
+    name: '课题组',
+    coordinatorName: 'Alice',
+    team: [{ name: 'Bob', title: '数据分析' }],
+  }).sessionId;
+  s.w.register('papers', '论文助手');
+  const d = await desktop();
+  const p = d.page;
+  t.after(d.close);
+  const sheet = p.locator('dialog .sheet-body:not([hidden])');
+  const button = (name: string) => p.getByRole('button', { name, exact: true });
+  const composer = p.getByRole('textbox', { name: '消息', exact: true });
+  const send = async (text: string) => {
+    await composer.fill(text);
+    await composer.press('Enter');
+  };
+  const tab = (name: string) => p.locator('.tabs').getByRole('button', { name, exact: true });
+  const see = async (text: string) => p.locator('main .theirs').filter({ hasText: text }).last().waitFor();
+  const contact = (name: string) => p.locator('nav .identity').filter({ hasText: name }).first();
+  const close = () => button('关闭窗口').click();
+  const closed = () => p.locator('dialog').waitFor({ state: 'hidden' });
+  const mark = async (name: string) => {
+    await p.locator('.who').filter({ hasText: name }).waitFor();
+  };
+  const read = (what: string) => p.locator('main .mine').filter({ hasText: what }).last();
+  await d.size(1440, 900);
+  await pair(p, s.server.port, await s.invite(s.admin, true));
+  await mark('Alice');
+  return { ...s, ...d, sid, p, sheet, button, composer, send, tab, see, contact, close, closed, mark, read };
+}
+
+test('about and update controls are independent of server pairing', async (t) => {
+  const { page, close } = await desktop();
+  t.after(close);
+  await page.locator('summary').filter({ hasText: '关于与更新' }).click();
+  await page.getByText('开发环境已关闭自动更新。').waitFor();
+  assert.equal(await page.getByRole('button', { name: '检查更新' }).count(), 0);
+});
+test(
+  'desktop notification settings require a display receipt and allow an explicit retest',
+  { timeout: 26000, skip: process.platform !== 'linux' },
+  async (t) => {
+    const { p, instance, button } = await open(t);
+    await instance.evaluate(({ Notification }) => {
+      Object.defineProperty(Notification, 'isSupported', { value: () => true });
+      Object.defineProperty(Notification.prototype, 'show', {
+        value: function (this: Electron.Notification) {
+          this.emit('failed', {}, 'simulated refusal');
+        },
+        configurable: true,
+      });
+    });
+    await button('设置').click();
+    await p.getByRole('button', { name: /关于与更新/ }).click();
+    await p.getByText('开发环境已关闭自动更新。').waitFor();
+    await button('关闭窗口').click();
+    await button('设置').click();
+    const toggle = p.getByRole('switch', { name: '桌面通知' });
+    await toggle.click();
+    await p.getByText(/没有收到系统显示通知/).waitFor();
+    assert.equal(await toggle.isChecked(), false);
+    await instance.evaluate(({ Notification }) => {
+      Object.defineProperty(Notification.prototype, 'show', {
+        value: function (this: Electron.Notification) {
+          this.emit('show', {});
+        },
+      });
+    });
+    await toggle.click();
+    await button('测试通知').waitFor();
+    await button('测试通知').click();
+    await p.getByText('系统已接受测试通知').last().waitFor();
+    assert.equal(await toggle.isChecked(), true);
+    await toggle.click();
+    await button('测试通知').waitFor({ state: 'hidden' });
+  },
+);
+
+test(
+  'private uploads stay with the selected Bot, recover screenshots, save verified bytes and protect pinned files',
+  { timeout: 52000 },
+  async (t) => {
+    const {
+      p,
+      instance,
+      button,
+      composer,
+      contact,
+      sheet,
+      send,
+      see,
+      mark,
+      close,
+      closed,
+      shot,
+      root,
+      app,
+      size,
+      tab,
+    } = await open(t);
+    const note = Buffer.from('# 内容核对\n\n样本数 42\n' + '列名\n'.repeat(48000));
+    await p
+      .getByLabel('选择文件')
+      .setInputFiles({ name: '样本.md', mimeType: 'text/markdown', buffer: note });
+    await button('移除 样本.md').waitFor();
+    await p.locator('.scope').click();
+    assert.equal(await p.locator('.staged').count(), 0);
+    assert.equal(await button('添加附件').count(), 0);
+    await contact('Bob').click();
+    await mark('Bob');
+    assert.equal(await p.locator('.staged').count(), 0);
+    await contact('Alice').click();
+    await mark('Alice');
+    await button('移除 样本.md').waitFor();
+    assert.equal(app.uploads.list('server').used, 0);
+    await instance.evaluate(async ({ clipboard, nativeImage, ClipboardItem }) => {
+      const png = nativeImage.createFromBitmap(Buffer.alloc(256, 180), { width: 8, height: 8 }).toPNG();
+      await clipboard.write([
+        new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) }),
+      ]);
+    });
+    await composer.press('Control+v');
+    await p.locator('.pick img').waitFor();
+    await p.waitForFunction(() => !!document.querySelector<HTMLImageElement>('.pick img')?.naturalWidth);
+    await shot('attachments');
+    await send('check-upload');
+    await see(note.length + ' file, ');
+    await see(' image');
+    await tab('文件').click();
+    await p.locator('aside .file-heading').waitFor({ state: 'hidden' });
+    await p.locator('aside .item:visible').filter({ hasText: '样本.md' }).click();
+    await p.locator('aside').getByText('预览附件').click();
+    await p.locator('aside pre.file-view').filter({ hasText: '样本数 42' }).waitFor();
+    await tab('总览').click();
+    await p.locator('.file-link').filter({ hasText: '样本.md' }).click();
+    await button('预览附件').click();
+    await sheet
+      .getByText(/样本数 42/)
+      .first()
+      .waitFor();
+    const saved = join(root, 'received.md');
+    await instance.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    }, saved);
+    await button('保存副本').click();
+    await p.getByText('已保存副本').last().waitFor();
+    assert.deepEqual(readFileSync(saved), note);
+    await button('本对话的附件').click();
+    const entry = sheet.locator('.cache-entry').filter({ hasText: '样本.md' });
+    await entry.getByLabel('保留附件').click();
+    await entry.getByLabel('取消保留').waitFor();
+    assert.equal(await entry.getByLabel('清理 样本.md').isDisabled(), true);
+    await entry.getByLabel('取消保留').click();
+    await entry.getByLabel('保留附件').waitFor();
+    await size(390, 844);
+    await shot('attachment-cache');
+    await entry.getByLabel('清理 样本.md').click();
+    await button('确认清理').click();
+    await entry.waitFor({ state: 'hidden' });
+    await close();
+    await closed();
+    await p.locator('main .file-link').filter({ hasText: '已清理' }).waitFor();
+    await p.locator('.file-link').filter({ hasText: '样本.md' }).click();
+    await sheet.getByText(/原件已清理/).waitFor();
+    await close();
+    assert.deepEqual(readFileSync(saved), note);
+  },
+);
+
+test(
+  'draft privacy, paste and copy, quote, revision, withdrawal, quick chat and global search',
+  { timeout: 70000 },
+  async (t) => {
+    const { p, instance, button, composer, contact, sheet, send, see, sid, app, mark, read, closed } =
+      await open(t);
+    await send('日程里的第一条消息');
+    await see('日程里的第一条消息');
+    await p.locator('main .theirs').last().hover();
+    await p.locator('main .theirs').last().getByLabel('复制消息').click();
+    await p.locator('main .theirs').last().getByLabel('已复制').waitFor();
+    assert.equal(await instance.evaluate(({ clipboard }) => clipboard.readText()), '日程里的第一条消息');
+    const clip = '仅私聊的片段'.repeat(250);
+    await instance.evaluate(({ clipboard }, text) => clipboard.writeText(text), clip);
+    await composer.press('Control+v');
+    await button('移除粘贴文字').waitFor();
+    await composer.fill('私下核对');
+    await p.locator('.scope').click();
+    assert.equal(await composer.inputValue(), '');
+    assert.equal(await button('移除粘贴文字').count(), 0);
+    await send('全队只看到这段');
+    await p.locator('.board-post').filter({ hasText: '全队只看到这段' }).waitFor();
+    const board = app.work.board.page(app.work.ledger.actor(sid)!.id, 'sample');
+    assert.ok(board.items.some((v) => v.text === '全队只看到这段'));
+    assert.ok(!board.items.some((v) => v.text.includes('私聊') || v.text.includes('私下')));
+    await contact('Bob').click();
+    await mark('Bob');
+    assert.equal(await composer.inputValue(), '');
+    assert.equal(await button('移除粘贴文字').count(), 0);
+    await contact('Alice').click();
+    await mark('Alice');
+    assert.equal(await composer.inputValue(), '私下核对');
+    await button('移除粘贴文字').click();
+    await p.locator('.scope').click();
+    await p.locator('main .theirs .reply').first().click();
+    await button('取消引用').waitFor();
+    assert.equal(await composer.inputValue(), '私下核对');
+    await composer.press('Enter');
+    await see('私下核对');
+    await read('私下核对').locator('.citation').waitFor();
+    await read('日程里的第一条消息').first().hover();
+    const message = p.locator('main .mine').first();
+    await message.hover();
+    await message.getByLabel('修改消息').click();
+    await sheet.getByLabel('修改内容').fill('更正后的日程');
+    await button('提交更正').click();
+    await closed();
+    const revised = read('更正后的日程');
+    await revised.getByText('已编辑').waitFor();
+    await revised.hover();
+    await revised.getByLabel('撤回消息').click();
+    await button('确认撤回').click();
+    await closed();
+    await p.locator('main .mine.removed').waitFor();
+    await p.keyboard.press('Control+n');
+    await sheet.getByLabel('模型', { exact: true }).selectOption('large');
+    await sheet.getByLabel('推理强度').selectOption('low');
+    await sheet.getByLabel('快速对话').fill('check-config');
+    await button('发送并开始').click();
+    await closed();
+    await see('large/low/large');
+    assert.equal(await button('派工').count(), 0);
+    await p.keyboard.press('Control+k');
+    await sheet.getByLabel('关键词').fill('私下核对');
+    await sheet.locator('.item').filter({ hasText: '私下核对' }).first().click();
+    await mark('Alice');
+    await read('私下核对').waitFor();
+    await composer.fill('1');
+    const h = (await composer.boundingBox())!.height;
+    await composer.fill('1\n2\n3');
+    assert.ok((await composer.boundingBox())!.height > h * 2);
+    await composer.fill('草稿\n'.repeat(40));
+    assert.ok((await composer.boundingBox())!.height < 250);
+  },
+);
+
+test(
+  'Worker control remains targeted, submission, acceptance, archive and wake',
+  { timeout: 70000 },
+  async (t) => {
+    const { p, sid, task, l, worker, button, contact, mark, send, see, tab, closed, sheet, close, shot } =
+      await open(t);
+    const id = task(sid, '核查统计');
+    await until(() => l.task(id).progress === 'examined 1');
+    const w = worker(id);
+    await tab('工作').click();
+    await p.locator('.right .job:visible').filter({ hasText: '核查统计' }).click();
+    await sheet.getByRole('button', { name: /打开执行会话/ }).click();
+    await mark(w.name);
+    await p.locator('.taskbar').getByLabel('暂停任务').click();
+    await until(() => l.task(id).status === 'paused');
+    await button('继续任务').waitFor();
+    await contact('Alice').click();
+    await send('继续和协调者聊天');
+    await see('继续和协调者聊天');
+    assert.equal(l.task(id).status, 'paused');
+    await tab('成员').click();
+    await p.locator('.seat').filter({ hasText: w.name }).locator('button').first().click();
+    await mark(w.name);
+    await send('deliver');
+    await until(() => l.task(id).version >= 3);
+    await button('继续任务').click();
+    await until(() => l.task(id).status === 'submitted', 6000);
+    await p.locator('.taskbar').getByText('待验收', { exact: true }).waitFor();
+    await p.locator('main .milestone').filter({ hasText: '阅读报告' }).waitFor();
+    await shot('worker');
+    await p.locator('.taskbar button').first().click();
+    await button('验收通过').click();
+    await sheet.getByRole('button', { name: '验收通过' }).click();
+    await until(() => l.task(id).status === 'accepted');
+    await close();
+    // Accepted, unpinned Workers retire once the native turn has ended.
+    await until(() => l.member(w.id).archived);
+    await button('唤醒 Worker').click();
+    await button('唤醒 Worker').waitFor({ state: 'hidden' });
+    await p.locator('.who').click();
+    await sheet.getByRole('checkbox', { name: /置顶在侧栏/ }).check();
+    await button('保存').click();
+    await closed();
+    await until(() => l.member(w.id).pinned);
+    await p.locator('.who').click();
+    await button('归档').click();
+    await closed();
+    await button('唤醒 Worker').click();
+    await button('唤醒 Worker').waitFor({ state: 'hidden' });
+    assert.ok(!l.state(w.sessionId)?.archived);
+  },
+);
+
+test(
+  'a second device revokes project access while the global assistant has the report open',
+  { timeout: 40000 },
+  async (t) => {
+    const { p, contact, cmd, l, task, tab, mark, instance, root, shot } = await open(t);
+    const grant = (mode: string) => cmd('papers', 'access', { projectId: 'sample', mode });
+    grant('delegate');
+    const title = '跨项目核查·睡眠实验的所有样本一致性与完整度';
+    const id = task('papers', title, 'deliver', { projectId: 'sample' });
+    await until(() => l.task(id).status === 'submitted');
+    await contact('论文助手').click();
+    await mark('论文助手');
+    await tab('文件').click();
+    await p
+      .locator('aside .item:visible')
+      .filter({ hasText: title + '.md' })
+      .click();
+    await p.locator('aside .report').filter({ hasText: 'Report only' }).waitFor();
+    const save = p.locator('aside .report').getByRole('button', { name: '另存为' });
+    assert.equal(
+      await save.evaluate((el) => el.clientHeight <= 32 && el.scrollWidth <= el.clientWidth),
+      true,
+    );
+    const filename = title + '-v1.md';
+    const saved = join(root, filename);
+    await instance.evaluate(
+      ({ dialog }, { filePath, filename }) => {
+        dialog.showSaveDialog = async (_w: unknown, options?: Electron.SaveDialogOptions) => {
+          if (!options?.defaultPath?.endsWith(filename)) throw Error('unexpected_file_name');
+          return { canceled: false, filePath };
+        };
+      },
+      { filePath: saved, filename },
+    );
+    await shot('report');
+    await save.click();
+    await p.getByText('已保存报告').last().waitFor();
+    assert.match(readFileSync(saved, 'utf8'), /Report only/);
+    await save.click();
+    await p
+      .getByText(/此处已有同名文件/)
+      .last()
+      .waitFor();
+    grant('none');
+    await p.locator('aside .report').waitFor({ state: 'detached' });
+    await p.locator('aside .empty:visible').filter({ hasText: 'Worker 提交的报告' }).waitFor();
+    assert.equal(
+      await p
+        .locator('aside')
+        .getByText(title + '.md')
+        .count(),
+      0,
+    );
+    assert.equal(await p.locator('main .milestone').count(), 0);
+    assert.equal(l.task(id).status, 'submitted');
+    await contact('Alice').click();
+    await mark('Alice');
+    await p
+      .locator('aside .item:visible')
+      .filter({ hasText: title + '.md' })
+      .waitFor();
+  },
+);
+
+test(
+  'subscriptions, reminders, cross-project grants, draggable rails, mobile navigation',
+  { timeout: 70000 },
+  async (t) => {
+    const { p, app, sid, button, sheet, contact, tab, closed, mark, close, size, shot } = await open(t);
+    await button('定时提醒').click();
+    await sheet.getByLabel('内容').fill('明天核对指标');
+    await button('添加提醒').click();
+    await closed();
+    await until(() => app.work.board.scheduled().length === 1);
+    await button('定时提醒').click();
+    await sheet.getByText('明天核对指标').waitFor();
+    await sheet.getByLabel('取消提醒').click();
+    await sheet.getByRole('button', { name: '取消提醒' }).click();
+    await until(() => !app.work.board.scheduled().length);
+    await close();
+    await tab('共享板').click();
+    await p.locator('.board-scope button').click();
+    await sheet.getByRole('combobox').first().selectOption('once');
+    await sheet.getByLabel(/有匹配消息时/).uncheck();
+    await button('保存').click();
+    await closed();
+    const sub = app.work.board.page(app.work.ledger.actor(sid)!.id, 'sample').subscription;
+    assert.equal(sub?.mode, 'once');
+    assert.equal(sub?.wake, false);
+    await contact('论文助手').click();
+    await mark('论文助手');
+    await p.locator('.who').click();
+    await button('跨项目协作').click();
+    const select = sheet.getByLabel('课题组 的访问范围');
+    for (const m of ['view', 'join', 'none']) {
+      await select.selectOption(m);
+      await button('确认更改').click();
+      await until(() => app.work.ledger.grant('papers', 'sample').mode === m);
+      await select.waitFor();
+      await p.waitForFunction(
+        (m) => document.querySelector<HTMLSelectElement>('.sheet-body:not([hidden]) select')?.value === m,
+        m,
+      );
+    }
+    await close();
+    await contact('Alice').click();
+    await mark('Alice');
+    const drag = async (bar: string, x: number) => {
+      await p.waitForFunction(
+        () =>
+          document.querySelectorAll('.split').length &&
+          Array.from(document.querySelectorAll('.workspace,.split')).every(
+            (el) => !el.getAnimations().length,
+          ),
+      );
+      const b = (await p.locator('.' + bar + '-split').boundingBox())!;
+      await p.mouse.move(b.x + b.width / 2, 230);
+      await p.mouse.down();
+      await p.mouse.move(x, 230, { steps: 8 });
+      await p.mouse.up();
+      await p.waitForFunction(() => !document.querySelector('.workspace')?.getAnimations().length);
+    };
+    await drag('left', 325);
+    const left = await p.locator('nav').boundingBox();
+    assert.ok(Math.abs(left!.width - 325) < 2);
+    await drag('right', 365);
+    await button('还原右栏').waitFor();
+    assert.equal((await p.locator('nav').boundingBox())?.width, left!.width);
+    assert.ok((await p.locator('aside').boundingBox())!.x >= left!.width - 1);
+    await button('还原右栏').click();
+    await p.waitForFunction(() => document.querySelector('main')!.getBoundingClientRect().width > 350);
+    await drag('right', 1400);
+    await p.waitForFunction(() => document.querySelector('aside')!.getBoundingClientRect().width === 0);
+    await button('切换工作栏').click();
+    await drag('left', 80);
+    await p.waitForFunction(() => document.querySelector('nav')!.getBoundingClientRect().width === 0);
+    await button('切换导航').click();
+    for (const width of [1440, 1080, 1024, 810, 768, 430, 390, 360, 320]) {
+      await size(width, width < 500 ? 735 : 805);
+      // A previous breakpoint can still be animating the sidebar columns at the next width.
+      await p.waitForFunction(() => !document.querySelector('.workspace')!.getAnimations().length);
+      assert.ok(
+        await p.evaluate(
+          () =>
+            document.documentElement.scrollWidth <= innerWidth &&
+            document.querySelector('.chat-head')!.scrollWidth <=
+              document.querySelector('.chat-head')!.clientWidth + 1,
+        ),
+        'header at ' + width,
+      );
+      if (width === 1024 || width === 768) await shot('width-' + width);
+    }
+    await button('打开导航').click();
+    await contact('Bob').click();
+    await mark('Bob');
+    await button('切换工作栏').click();
+    await tab('成员').click();
+    await p.locator('.right .seat').first().waitFor();
+    await p.keyboard.press('Escape');
+    await p.locator('.right').waitFor({ state: 'hidden' });
+    await button('成员设置').click();
+    await sheet.waitFor();
+    assert.ok(await p.evaluate(() => !document.activeElement?.matches('textarea,input,select')));
+    const handle = await p.locator('.sheet>header').boundingBox();
+    await p.mouse.move(125, handle!.y + 14);
+    await p.mouse.down();
+    await p.mouse.move(125, handle!.y + 115, { steps: 6 });
+    await p.mouse.up();
+    await closed();
+  },
+);
+
+test(
+  'desk scope, coordinator shortcut, isolated notes, quick lookup, handoff and source invalidation',
+  { timeout: 72000 },
+  async (t) => {
+    const { p, app, button, sheet, tab, contact, mark, composer, see, send, shot, closed } = await open(t);
+    const route = p.locator('.project-route');
+    await composer.fill('Alice 的草稿');
+    await route.click({ button: 'right' });
+    const entries = p.locator('dialog.quick-members .item');
+    assert.match(await entries.first().innerText(), /Alice/);
+    await entries.filter({ hasText: 'Bob' }).click();
+    await mark('Bob');
+    await route.click({ button: 'right' });
+    await entries.first().click();
+    await mark('Alice');
+    assert.equal(await composer.inputValue(), 'Alice 的草稿');
+    const dir = app.work.files.workspace({ kind: 'project', id: 'sample' });
+    writeFileSync(join(dir, 'notes.md'), '# 实验记录\n\n项目原始资料', { mode: 0o600 });
+    await route.click();
+    await tab('文件').click();
+    await p.locator('.right').getByText('notes.md', { exact: true }).click();
+    await p.locator('.right .rich').getByText('项目原始资料').waitFor();
+    await tab('记忆').click();
+    await button('添加笔记').click();
+    await p.getByLabel('新笔记').fill('只用于课题组的记忆');
+    await button('保存笔记').click();
+    await p.locator('.notes').getByText('只用于课题组的记忆').waitFor();
+    await p.locator('.who').click();
+    await tab('记忆').click();
+    await button('添加笔记').waitFor();
+    assert.equal(await p.locator('.notes:visible').getByText('只用于课题组的记忆').count(), 0);
+    await route.click();
+    await tab('记忆').click();
+    await p.locator('.notes').getByText('只用于课题组的记忆').waitFor();
+    assert.equal(await composer.inputValue(), 'Alice 的草稿');
+    await button('新建独立对话').click();
+    await sheet.getByLabel('快速对话').fill('睡眠分期 REM 数据');
+    await button('发送并开始').click();
+    await closed();
+    await see('睡眠分期 REM 数据');
+    await p.locator('.chat-head').getByRole('button', { name: '管理独立对话' }).click();
+    await sheet.getByRole('button', { name: '归档', exact: true }).click();
+    await closed();
+    await button('恢复对话').waitFor();
+    await contact('Alice').click();
+    await mark('Alice');
+    await send('找独立对话中睡眠分期的讨论');
+    const source = p.locator('.message .provenance').filter({ hasText: '查阅' });
+    await source.waitFor();
+    await shot('lookup');
+    await source.click();
+    await button('恢复对话').waitFor();
+    await p.locator('.chat-head').getByRole('button', { name: '管理独立对话' }).click();
+    await sheet.getByRole('button', { name: '交给 Bot 跟进' }).click();
+    await sheet.getByLabel('接手 Bot').selectOption('papers');
+    await sheet.getByLabel('交接摘要').fill('仅移交睡眠分期摘要');
+    await button('转交并打开对话').click();
+    await mark('论文助手');
+    const delivered = p.locator('.message .provenance').filter({ hasText: '来源' });
+    await delivered.waitFor();
+    await shot('handoff');
+    assert.equal(app.messages.page('papers').messages.filter((m) => m.direction === 'in').length, 1);
+    await delivered.click();
+    await p.locator('.chat-head').getByRole('button', { name: '管理独立对话' }).click();
+    await sheet.getByRole('button', { name: '删除独立对话' }).click();
+    await button('确认删除').click();
+    await closed();
+    await contact('论文助手').click();
+    await mark('论文助手');
+    await p.locator('.message .provenance:disabled').filter({ hasText: '来源已删除' }).waitFor();
+    assert.match(await p.locator('.mine').last().innerText(), /仅移交睡眠分期摘要/);
+  },
+);

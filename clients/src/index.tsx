@@ -1,0 +1,325 @@
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { createRoot } from 'react-dom/client';
+import { ChevronRight, PanelLeft, RefreshCw, X } from 'lucide-react';
+import { botFor, Client, type Data } from './client.ts';
+import { Context, type Sheet, type Theme, useUI } from './context.ts';
+import { explain } from './errors.ts';
+import { Connect } from './Connect.tsx';
+import { Companions, Icon, Logo } from './shared.tsx';
+import { MobileHome, Navigation } from './Navigation.tsx';
+import { Conversation } from './Conversation.tsx';
+import { PanelScope } from './PanelScope.tsx';
+import { useNavigation } from './useNavigation.ts';
+import { Sheets } from './Sheets.tsx';
+import { useLayout } from './layout.tsx';
+import './palette.css';
+import './app.css';
+import './navigation.css';
+import './forms.css';
+import './chat.css';
+import './attachments.css';
+import './panels.css';
+import './responsive.css';
+import './workbench.css';
+
+function App({ client }: { client: Client }) {
+  const data = useSyncExternalStore(client.subscribe, client.snapshot);
+  useEffect(() => client.start(), [client]);
+  const [theme, setTheme] = useState<Theme>(() => {
+    const key = localStorage.getItem('palette');
+    return key === 'warm' || key === 'astral' ? key : 'mist';
+  });
+  const [dark, setDark] = useState(() =>
+    localStorage.getItem('dark') === null
+      ? matchMedia('(prefers-color-scheme:dark)').matches
+      : localStorage.getItem('dark') === 'true',
+  );
+  useLayoutEffect(() => {
+    document.body.className = `pal-${theme} ${dark ? 'dark' : 'light'}`;
+    localStorage.setItem('palette', theme);
+    localStorage.setItem('dark', String(dark));
+  }, [theme, dark]);
+  if (!data.home) return <Connect data={data} client={client} />;
+  return (
+    <Workspace
+      key={data.account?.deviceId}
+      {...{ data, client, home: data.home, theme, setTheme, dark, setDark }}
+    />
+  );
+}
+type Props = Pick<ReturnType<typeof useUI>, 'client' | 'home' | 'theme' | 'dark' | 'setTheme' | 'setDark'> & {
+  data: Data;
+};
+function Workspace(props: Props) {
+  const { client, data, home } = props;
+  const members = home.members;
+  const current = members.find((m) => m.sessionId === data.selected);
+  const project =
+    current?.scope.kind === 'project' ? home.projects.find((p) => p.id === current.scope.id) : undefined;
+  const bot = current && botFor(current, home);
+  const session = home.sessions.find((s) => s.id === data.selected);
+  const [panelDialog, fromPanel] = useState(false);
+  const [stack, stackTo] = useState<Sheet[]>([]);
+  const [toast, say] = useState('');
+  const online = data.status === 'ready';
+  const panes = useLayout(!!current);
+  const { narrow, phone, toggleLeft } = panes;
+  const [notified, ack] = useState(false);
+  const pending = data.issues.filter((i) => i.available && !i.automatic);
+  const api = client.api;
+  const open = (s: Sheet, scoped = false) => {
+    if (!stack.length) fromPanel(scoped);
+    say('');
+    stackTo((prior) => [...prior, s]);
+  };
+  const close = () => stackTo([]);
+  // Another device can delete the source while an editor, confirmation
+  // or transfer sheet is open. Discard the entire dependent stack.
+  useEffect(() => {
+    stackTo((pages) => {
+      const gone = pages.findIndex(
+        (p) =>
+          (p.kind === 'quick' || p.kind === 'quickRename' || p.kind === 'handoff') &&
+          !members.some((m) => m.quick && m.sessionId === p.sessionId),
+      );
+      return gone < 0 ? pages : pages.slice(0, gone);
+    });
+  }, [members]);
+  // A response to an action in an already-dismissed dialog must not pop
+  // whichever unrelated page the user has opened in the meantime.
+  const back = () => stackTo((s) => (s.at(-1) === stack.at(-1) ? s.slice(0, -1) : s));
+  const { route, setRoute, bindings, toggleRight, page, lastPage, selectPage } = useNavigation(
+    client,
+    home,
+    current,
+    panes,
+    close,
+    say,
+  );
+  const onHome = phone && !!page;
+  const tasks = [...(data.desk?.current ?? []), ...(data.desk?.history ?? [])];
+  const ui = {
+    ...props,
+    api,
+    members,
+    current,
+    project,
+    bot,
+    session,
+    ...bindings,
+    open,
+    close,
+    back,
+    online,
+    pending,
+    tasks,
+    say,
+    notifyError: (e: unknown) => say(explain(e)),
+  };
+  const warning = data.warning || toast;
+  useEffect(() => {
+    if (warning) {
+      const id = setTimeout(
+        () => {
+          client.warn();
+          say('');
+        },
+        data.warning ? 4500 : 2400,
+      );
+      return () => clearTimeout(id);
+    }
+  }, [warning, client]);
+  useEffect(() => {
+    if (!data.openItem || !data.refresh) return;
+    // The native notification only carries an opaque inbox ID. Resolve it
+    // against fresh authorizations and revisions, never a cached action.
+    const item = data.inbox.find((i) => i.id === data.openItem && !i.closed);
+    const member = members.find((m) => m.sessionId === item?.sessionId);
+    const request = pending.find((i) => i.requestId === item?.requestId);
+    client.handled();
+    if (!item || !member || (item.requestId && !request)) {
+      open({ kind: 'inbox' });
+      return;
+    }
+    if (!item.readAt) {
+      void api
+        .call('mark', { kind: 'read', itemId: item.id, revision: item.revision })
+        .then(() => client.schedule(0))
+        .catch(client.warn);
+    }
+    if (request) open({ kind: 'issue', issue: request });
+    else if (item.kind === 'quota') open({ kind: 'engine' });
+    else if (item.taskId && member.role === 'bot')
+      open({ kind: 'task', taskId: item.taskId, botId: member.id });
+    else if (item.messageId) bindings.jump(item.sessionId, item.messageId);
+    else bindings.go(item.sessionId);
+  }, [client, data.openItem, data.refresh]);
+  useEffect(() => {
+    if (online && !notified) {
+      ack(true);
+      void client.inspect().catch(() => {
+        /* The engine sheet shows the exact error and retry action. */
+      });
+    }
+  }, [online, notified, client]);
+  const handleBack = () => {
+    if (stack.length) {
+      back();
+      return true;
+    }
+    if (panes.drawer === 'right' && phone) {
+      bindings.navigateBack();
+      return true;
+    }
+    if (panes.drawer || panes.expanded) {
+      panes.read();
+      return true;
+    }
+    if (bindings.answer && !onHome) {
+      bindings.reply();
+      return true;
+    }
+    if (phone && !onHome) {
+      bindings.navigateBack();
+      return true;
+    }
+    return false;
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || stack.length) return;
+      const k = e.key.toLowerCase();
+      if (e.key === 'Escape' && handleBack()) e.preventDefault();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (k === 'k') {
+          e.preventDefault();
+          open({ kind: 'search' });
+        }
+        if (k === 'n') {
+          e.preventDefault();
+          open({ kind: 'create' });
+        }
+        if (k === 'b') {
+          e.preventDefault();
+          toggleLeft();
+        }
+        if (k === 'i') {
+          e.preventDefault();
+          open({ kind: 'inbox' });
+        }
+      }
+    };
+    document.addEventListener('keydown', key);
+    const off = api.platform.onBack?.(handleBack);
+    return () => {
+      off?.();
+      document.removeEventListener('keydown', key);
+    };
+  });
+  const snack = warning ? (
+    <button
+      type="button"
+      className="toast"
+      role="status"
+      onClick={() => {
+        client.warn();
+        say('');
+      }}
+    >
+      {warning}
+      <X size={14} />
+    </button>
+  ) : null;
+  const dialog = stack.length ? <Sheets stack={stack} snack={snack} /> : null;
+  const localDialog = panelDialog && !!route && panes.right;
+  const half = phone && route?.kind === 'bot' && !route.full;
+  const hide = phone ? bindings.navigateBack : panes.toggleRight;
+  return (
+    <Context value={ui}>
+      <div className="shell">
+        {!online && (
+          <div role="status" className="network">
+            {data.problem ?? '正在重新连接…'}
+            <span>普通私聊可暂存，恢复后自动发送</span>
+            <button className="link" onClick={() => void client.connect()}>
+              <RefreshCw size={13} /> 重连
+            </button>
+          </div>
+        )}
+        <div className={panes.classes + (half ? ' half-work' : '')} style={panes.style}>
+          {phone && (
+            <div className="home-layer" hidden={!onHome} inert={!!panes.drawer}>
+              <MobileHome page={lastPage} selectPage={selectPage} />
+            </div>
+          )}
+          {panes.drawer && (
+            <button
+              type="button"
+              aria-label="收起菜单"
+              className="scrim"
+              onClick={panes.drawer === 'right' && phone ? hide : panes.read}
+            />
+          )}
+          <nav aria-label="会话" className="left" inert={!panes.left}>
+            <Navigation close={panes.read} />
+          </nav>
+          {panes.separator('left')}
+          <main className="stage" inert={onHome || !!panes.drawer || panes.expanded}>
+            {current ? <Conversation {...{ toggleLeft, toggleRight }} /> : <Fresh start={toggleLeft} />}
+          </main>
+          {panes.separator('right')}
+          <aside className="right" aria-label="工作台侧栏" inert={!panes.right}>
+            {route && (
+              <PanelScope
+                {...{ route, setRoute, narrow, phone, hide }}
+                visible={panes.right}
+                open={(s) => open(s, true)}
+                expanded={panes.expanded}
+                expand={panes.maximize}
+              >
+                {localDialog && dialog}
+              </PanelScope>
+            )}
+          </aside>
+        </div>
+      </div>
+      {stack.length ? !localDialog && dialog : snack}
+    </Context>
+  );
+}
+function Fresh({ start }: { start: () => void }) {
+  const { open, data } = useUI();
+  return (
+    <div className="fresh">
+      <Icon label="切换导航" icon={PanelLeft} onClick={start} />
+      <Companions />
+      <h1>{data.selected ? '正在打开对话…' : '从哪儿开始？'}</h1>
+      {!data.selected && (
+        <>
+          <p>和一个常驻助手聊聊，或让一支团队持续跟进项目。</p>
+          <div className="row">
+            <button className="primary" onClick={() => open({ kind: 'newBot' })}>
+              创建全局助手
+              <ChevronRight size={15} />
+            </button>
+            <button className="secondary" onClick={() => open({ kind: 'newProject' })}>
+              新建项目
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+const root = createRoot(document.getElementById('root')!);
+if (window.botmeld) root.render(<App client={new Client(window.botmeld)} />);
+else
+  root.render(
+    <main className="welcome">
+      <div className="connect">
+        <Logo />
+        <h1>请从 BotMeld 客户端打开</h1>
+        <p>此页面需要使用设备端的安全连接。</p>
+      </div>
+    </main>,
+  );
