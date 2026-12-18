@@ -1,19 +1,18 @@
 // Live vertical slice. Only synthetic sample data crosses the model boundary.
 // Assignment, dispatch, intervention, evidence and wakeups use production paths.
 import { randomBytes, randomInt } from 'node:crypto';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { probeRoot } from './probe.ts';
 import { codeOf, delay, Fault } from '../src/common.ts';
 import { localCodex } from '../src/codex/host.ts';
-import { CodexSession } from '../src/codex/session.ts';
 import type { LocalTool } from '../src/codex/requests.ts';
 import { Runtime, workspaceKey } from '../src/runtime.ts';
 import { Store } from '../src/store.ts';
 import { listen } from '../src/http.ts';
 import { Client } from './client.ts';
 
-const dir = mkdtempSync(join(tmpdir(), 'botmeld-work-'));
+const { root: dir, cleanup } = probeRoot('work');
 const cwd = join(dir, 'work');
 mkdirSync(cwd, { mode: 0o700 });
 const gate = Promise.withResolvers<void>();
@@ -205,17 +204,7 @@ async function main() {
     );
   } finally {
     await server.close();
-    for (const s of store.sessions()) {
-      const member = l.actor(s.id);
-      if (!s.binding || !member) continue;
-      const launch = { ...options.launch, cwd: app.work.files.workspace(member.scope) };
-      const host = await CodexSession.open(launch, { ...options.session, ...s.binding }, () => {});
-      try {
-        await host.archive();
-      } finally {
-        await host.close();
-      }
-    }
+    await cleanup(store.sessions().map((s) => s.binding?.nativeId));
   }
 }
 try {

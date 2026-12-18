@@ -1,11 +1,10 @@
 // Live Alice → Bob → Worker. Only synthetic values, never real permissions.
 import { randomBytes, randomInt } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { probeRoot } from './probe.ts';
 import { codeOf, delay, Fault } from '../src/common.ts';
 import { localCodex } from '../src/codex/host.ts';
-import { CodexSession } from '../src/codex/session.ts';
 import { Runtime, workspaceKey } from '../src/runtime.ts';
 import { Store } from '../src/store.ts';
 import { listen } from '../src/http.ts';
@@ -15,7 +14,7 @@ const decline = process.argv.includes('--decline');
 const native = process.argv.includes('--native');
 if (decline && native) throw new Fault('choose_one_scenario');
 const palette = ['GREEN', 'BLUE'].map((s) => s + randomBytes(3).toString('hex'));
-const dir = mkdtempSync(join(tmpdir(), 'botmeld-requests-'));
+const { root: dir, cleanup } = probeRoot('requests');
 const options = {
   launch: localCodex(dir),
   autoRegister: true,
@@ -214,22 +213,7 @@ async function main() {
     );
   } finally {
     await server.close();
-    for (const s of store.sessions()) {
-      const member = l.actor(s.id);
-      if (!s.binding || !member) continue;
-      const launch = { ...options.launch, cwd: app.work.files.workspace(member.scope) };
-      try {
-        const host = await CodexSession.open(launch, { ...options.session, ...s.binding }, () => {});
-        try {
-          await host.archive();
-        } finally {
-          await host.close();
-        }
-      } catch (e) {
-        console.error('FAIL  test thread archive', member.role, codeOf(e));
-        process.exitCode = 1;
-      }
-    }
+    await cleanup(store.sessions().map((s) => s.binding?.nativeId));
   }
 }
 try {

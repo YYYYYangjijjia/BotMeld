@@ -1,8 +1,8 @@
 // Opt-in real CLI test. No socket, account, project or session is accepted as
 // input. The only process this script stops is the dedicated host it starts.
 import { spawn } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { lstatSync, mkdirSync, rmSync, unlinkSync } from 'node:fs';
+import { probeRoot } from './probe.ts';
 import { join } from 'node:path';
 import { codeOf, delay, Fault, object, record, string, type Dict } from '../src/common.ts';
 import { codexEnvironment } from '../src/codex/host.ts';
@@ -13,7 +13,7 @@ import type { NativeExecution, NativeThread, NativeTurn } from '../src/native/pr
 if (process.platform !== 'linux' || process.argv.length !== 3 || process.argv[2] !== '--live')
   throw new Fault('explicit_live_opt_in_required');
 process.umask(0o077);
-const dir = mkdtempSync(join(realpathSync(tmpdir()), 'bm-native-socket-'));
+const { root: dir, cleanup } = probeRoot('native-socket');
 const cwd = join(dir, 'empty');
 mkdirSync(cwd, { mode: 0o700 });
 const path = join(dir, 'control');
@@ -23,6 +23,7 @@ const host = spawn('codex', ['app-server', '--listen', 'unix://' + path], {
   cwd,
   stdio: 'ignore',
 });
+let owned: string | undefined;
 let startupFailed = false;
 host.on('error', () => {
   startupFailed = true;
@@ -61,6 +62,7 @@ async function run() {
     const t = object(response.thread);
     check(t.cwd === cwd && object(response.sandbox).type === 'readOnly', 'private_project');
     const threadId = string(t.id);
+    owned = threadId;
     const ends = new Map<string, unknown>();
     const running = new Set<string>();
     listen(
@@ -185,5 +187,9 @@ try {
     if (current?.isSocket() && current.dev === endpoint.dev && current.ino === endpoint.ino)
       unlinkSync(endpoint.path);
   }
-  rmSync(dir, { recursive: true, force: true });
+  try {
+    await cleanup([owned]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }

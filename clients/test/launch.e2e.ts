@@ -5,18 +5,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomInt } from 'node:crypto';
-import { existsSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { probeRoot } from '../../server/scripts/probe.ts';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { desktop, pair } from './desktop.ts';
 import { parseInvite } from '../src/platform.ts';
 import { until } from '../../server/test/util.ts';
-import { localCodex } from '../../server/src/codex/host.ts';
-import { CodexSession } from '../../server/src/codex/session.ts';
 import type { State } from '../../server/src/store.ts';
-import { WorkFiles } from '../../server/src/work/files.ts';
-import type { Member } from '../../server/src/work/model.ts';
 import type { Page } from 'playwright';
 import type { Issue } from '../src/api.ts';
 
@@ -75,26 +71,18 @@ async function terminal(dir: string, port = 0) {
   }
 }
 
-async function archiveTestConversation(dir: string) {
+function testThreads(dir: string) {
   const path = join(dir, 'state', 'server.sqlite');
-  if (!existsSync(path)) return;
+  if (!existsSync(path)) return [];
   const db = new DatabaseSync(path, { readOnly: true });
   try {
-    const files = new WorkFiles(join(dir, 'work'));
-    for (const row of db
-      .prepare('SELECT s.state, m.data FROM sessions s JOIN members m ON s.id=m.session')
-      .all()) {
-      const s: State = JSON.parse(String(row.state));
-      if (!s.binding) continue;
-      const member: Member = JSON.parse(String(row.data));
-      const launch = localCodex(files.workspace(member.scope));
-      const host = await CodexSession.open(launch, { ...s.binding }, () => {});
-      try {
-        await host.archive();
-      } finally {
-        await host.close();
-      }
-    }
+    return db
+      .prepare('SELECT state FROM sessions')
+      .all()
+      .map((row) => {
+        const state: State = JSON.parse(String(row.state));
+        return state.binding?.nativeId;
+      });
   } finally {
     db.close();
   }
@@ -169,7 +157,7 @@ test(
     : 'actual desktop CLI, Codex file read, disconnect and restart with retained device and offline chat',
   { timeout: 250000 },
   async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bm-tty-'));
+    const { root: dir, cleanup } = probeRoot('tty');
     mkdirSync(join(dir, 'work'), { mode: 0o700 });
     const { page: p, close, shot } = await desktop();
     let host: Awaited<ReturnType<typeof terminal>> | undefined;
@@ -237,7 +225,7 @@ test(
       } finally {
         try {
           await host?.stop();
-          await archiveTestConversation(dir);
+          await cleanup(testThreads(dir));
         } finally {
           rmSync(dir, { recursive: true, force: true });
         }

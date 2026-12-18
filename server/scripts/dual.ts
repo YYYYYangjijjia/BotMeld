@@ -1,13 +1,12 @@
 // Opt in explicitly. Drives the same HTTP/WS surface as a future client.
-// Only the two native threads created by this fresh private database are archived.
+// Only the two native threads created by this fresh private database are removed.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
+import { probeRoot } from './probe.ts';
 import { basename, join } from 'node:path';
 import { codeOf, delay, Fault } from '../src/common.ts';
 import { localCodex } from '../src/codex/host.ts';
-import { CodexSession } from '../src/codex/session.ts';
 import { Runtime, workspaceKey } from '../src/runtime.ts';
 import { Store, type Entry } from '../src/store.ts';
 import { listen } from '../src/http.ts';
@@ -16,7 +15,7 @@ import { Client } from './client.ts';
 const instructions =
   'Isolated BotMeld integration test. Only call botmeld_ask or run exactly /usr/bin/sleep 43 if explicitly requested. No other command, tool, file operation or network access. Answer in plain text.';
 const marker = () => randomBytes(8).toString('hex');
-const root = mkdtempSync(join(tmpdir(), 'botmeld-dual-'));
+const { root, cleanup } = probeRoot('dual');
 const cwd = join(root, 'work');
 mkdirSync(cwd, { mode: 0o700 });
 const path = join(root, 'probe.sqlite');
@@ -236,24 +235,11 @@ try {
   console.error('FAIL', e instanceof assert.AssertionError ? e.message.split('\n')[0] : codeOf(e));
   process.exitCode = 1;
 } finally {
-  for (const binding of bindings.values()) {
-    try {
-      const session = await CodexSession.open(
-        options.launch,
-        { ...options.session, nativeId: binding.nativeId, accountKey: binding.accountKey },
-        () => {},
-      );
-      try {
-        await session.archive();
-      } finally {
-        await session.close();
-      }
-    } catch (e) {
-      console.error('Archive failed', codeOf(e));
-      process.exitCode = 1;
-    }
+  try {
+    await cleanup(Array.from(bindings.values(), (b) => b.nativeId));
+  } finally {
+    unlinkSync(path);
+    rmdirSync(cwd);
+    rmdirSync(root);
   }
-  unlinkSync(path);
-  rmdirSync(cwd);
-  rmdirSync(root);
 }

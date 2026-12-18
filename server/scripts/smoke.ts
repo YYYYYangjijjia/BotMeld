@@ -1,15 +1,14 @@
-// No model turn by default. --live uses a fresh persistent thread, then archives it.
+// No model turn by default. --live uses a fresh persistent thread, then removes it.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rmdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmdir } from 'node:fs/promises';
+import { probeRoot } from './probe.ts';
 import { codeOf, delay, Fault } from '../src/common.ts';
 import type { EngineEvent } from '../src/codex/events.ts';
 import { localCodex, type Launch } from '../src/codex/host.ts';
 import { CodexSession, inspectCodex } from '../src/codex/session.ts';
 
-async function continuity(launch: Launch) {
+async function continuity(launch: Launch, cleanup: ReturnType<typeof probeRoot>['cleanup']) {
   const first = 'BM' + randomBytes(6).toString('hex');
   const second = 'BM' + randomBytes(6).toString('hex');
   const events: EngineEvent[] = [];
@@ -21,7 +20,6 @@ async function continuity(launch: Launch) {
   const session = await CodexSession.open(launch, { instructions }, onEvent);
   const nativeId = session.threadId;
   let current = session;
-  let released = false;
   async function run(text: string, marker: string, expected: string) {
     events.length = 0;
     const turnId = await current.send(text, { effort: 'low' });
@@ -66,9 +64,7 @@ async function continuity(launch: Launch) {
     );
     console.log('PASS  tool input, response and streaming');
     assert.ok(await session.close(), 'unable to verify host exit');
-    released = true;
     current = await CodexSession.open(launch, { nativeId, instructions }, onEvent);
-    released = false;
     await run(
       'Call botmeld_ask once more with question "Next?" and options []. Reply with the previous marker, one space, then the new marker. No formatting or commentary.',
       second,
@@ -76,21 +72,13 @@ async function continuity(launch: Launch) {
     );
     console.log('PASS  fresh host recalled the old marker and still had access to the dynamic tool');
   } finally {
-    try {
-      if (released || current.stopped || current.busy) {
-        await current.close();
-        current = await CodexSession.open(launch, { nativeId, instructions }, onEvent);
-      }
-      await current.archive();
-      console.log('PASS  archived this probe thread');
-    } finally {
-      await current.close();
-    }
+    await current.close();
+    await cleanup([nativeId]);
   }
 }
 
 async function main() {
-  const cwd = await mkdtemp(join(tmpdir(), 'botmeld-smoke-'));
+  const { root: cwd, cleanup } = probeRoot('smoke');
   try {
     const launch = localCodex(cwd);
     const result = await inspectCodex(launch);
@@ -100,7 +88,7 @@ async function main() {
       limits: result.quota ? 'available' : result.quotaError,
     });
     if (!result.signedIn || !result.models.length) throw new Fault('engine_not_ready');
-    if (process.argv.includes('--live')) await continuity(launch);
+    if (process.argv.includes('--live')) await continuity(launch, cleanup);
   } finally {
     await rmdir(cwd);
   }

@@ -1,18 +1,17 @@
 // Optional live check. The model sees synthetic data only. No prompt, account,
 // token, original response or native thread id is printed by this driver.
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync } from 'node:fs';
+import { probeRoot } from './probe.ts';
 import { join } from 'node:path';
 import { Fault, delay, codeOf } from '../src/common.ts';
 import { localCodex } from '../src/codex/host.ts';
-import { CodexSession } from '../src/codex/session.ts';
 import { listen } from '../src/http.ts';
 import { Runtime, workspaceKey } from '../src/runtime.ts';
 import { Store } from '../src/store.ts';
 import { Client } from './client.ts';
 
-const root = mkdtempSync(join(tmpdir(), 'botmeld-independent-'));
+const { root, cleanup } = probeRoot('independent');
 const cwd = join(root, 'work');
 mkdirSync(cwd, { mode: 0o700 });
 const options = { launch: localCodex(cwd), turn: { effort: 'low' } };
@@ -83,20 +82,7 @@ try {
 } finally {
   await server.close();
   try {
-    for (const state of store.sessions()) {
-      const actor = l.actor(state.id);
-      if (!state.binding || !actor) continue;
-      const host = await CodexSession.open(
-        { ...options.launch, cwd: app.work.files.workspace(actor.scope) },
-        state.binding,
-        () => {},
-      );
-      try {
-        await host.archive();
-      } finally {
-        await host.close();
-      }
-    }
+    await cleanup(store.sessions().map((s) => s.binding?.nativeId));
   } finally {
     store.close();
     rmSync(root, { recursive: true, force: true });

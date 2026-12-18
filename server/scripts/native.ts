@@ -1,8 +1,8 @@
 // Opt-in live integration probe. It accepts no target path, account or thread
 // argument. Only its own two freshly created private threads may be modified.
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync } from 'node:fs';
+import { probeRoot } from './probe.ts';
 import { join } from 'node:path';
 import { codeOf, digest, delay, Fault, object, string, record, type Dict } from '../src/common.ts';
 import { Host, codexEnvironment, localCodex } from '../src/codex/host.ts';
@@ -17,7 +17,7 @@ import { Store } from '../src/store.ts';
 if (process.argv.length !== 3 || process.argv[2] !== '--live')
   throw new Fault('explicit_live_opt_in_required');
 process.umask(0o077);
-const root = mkdtempSync(join(tmpdir(), 'botmeld-native-'));
+const { root, cleanup } = probeRoot('native');
 const work = join(root, 'work');
 mkdirSync(work, { mode: 0o700 });
 const options = { launch: localCodex(work), nativeProviders: [createCodexProvider()], harness: {} };
@@ -344,17 +344,11 @@ try {
   console.error('FAIL', codeOf(e));
   process.exitCode = 1;
 } finally {
-  try {
-    await personal(async (w) => {
-      for (const threadId of ids) {
-        const thread = object(object(await w.request('thread/read', { threadId })).thread);
-        if (thread.id === threadId && thread.cwd === cwd()) await w.request('thread/archive', { threadId });
-      }
-    });
-  } catch {
-    console.warn('Could not archive one or more isolated test threads');
-  }
-  await service.close();
   Wire.prototype.request = original;
-  rmSync(root, { recursive: true, force: true });
+  try {
+    await service.close();
+    await cleanup(ids);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }

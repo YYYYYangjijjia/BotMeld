@@ -1,12 +1,12 @@
 // Opt in with BOTMELD_NATIVE_DESKTOP_LIVE=1 after building the desktop client.
 // Uses two short real turns on the signed-in Codex account. The one new test
-// thread may appear in the account's sidebar until cleanup archives it. Never
+// thread may appear in the account's sidebar until cleanup removes it. Never
 // accepts a project, thread or pairing code.
 import { test } from 'node:test';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, mkdirSync, realpathSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, realpathSync, readdirSync, rmSync } from 'node:fs';
 import { join, sep } from 'node:path';
-import { tmpdir } from 'node:os';
+import { probeRoot } from '../../server/scripts/probe.ts';
 import { Host, codexEnvironment, localCodex } from '../../server/src/codex/host.ts';
 import { Wire } from '../../server/src/codex/wire.ts';
 import { delay, Fault, object, record, string, type Dict } from '../../server/src/common.ts';
@@ -30,7 +30,7 @@ test(
   },
   async () => {
     const mask = process.umask(0o077);
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'botmeld-desktop-native-')));
+    const { root, cleanup } = probeRoot('desktop-native');
     const projectId = 'isolated';
     const marker = randomBytes(8).toString('hex');
     const seed =
@@ -190,14 +190,9 @@ test(
         failure ||= 'store shutdown';
       }
       try {
-        if (owned)
-          await personal(async (rpc) => {
-            const thread = object(object(await rpc.request('thread/read', { threadId: owned })).thread);
-            check(thread.id === owned && thread.cwd === cwd);
-            await rpc.request('thread/archive', { threadId: owned });
-          });
+        await cleanup([owned]);
       } catch {
-        failure += ' (could not archive the new test thread)';
+        failure += ' (could not verify cleanup of the new test thread)';
       } finally {
         Wire.prototype.request = original;
         process.umask(mask);

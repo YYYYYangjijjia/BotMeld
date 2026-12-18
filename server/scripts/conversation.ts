@@ -1,11 +1,10 @@
 // A controlled delegation experiment, not a general-purpose task dispatcher.
 // No external account, conversation, task or file is selected by the model.
 import { randomBytes, randomInt } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmdirSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { probeRoot } from './probe.ts';
 import { join } from 'node:path';
 import { codeOf, delay, Fault, inputText } from '../src/common.ts';
-import { CodexSession } from '../src/codex/session.ts';
 import { localCodex } from '../src/codex/host.ts';
 import type { LocalTool } from '../src/codex/requests.ts';
 import { Store } from '../src/store.ts';
@@ -13,7 +12,7 @@ import { Runtime, workspaceKey } from '../src/runtime.ts';
 import { listen } from '../src/http.ts';
 import { Client } from './client.ts';
 
-const dir = mkdtempSync(join(tmpdir(), 'botmeld-chat-'));
+const { root: dir, cleanup } = probeRoot('chat');
 const cwd = join(dir, 'paper');
 mkdirSync(cwd, { mode: 0o700 });
 const db = join(dir, 'probe.sqlite'),
@@ -264,15 +263,7 @@ async function main() {
     );
   } finally {
     await server.close();
-    for (const s of store.sessions()) {
-      if (!s.binding) continue;
-      const host = await CodexSession.open(options.launch, { ...options.session, ...s.binding }, () => {});
-      try {
-        await host.archive();
-      } finally {
-        await host.close();
-      }
-    }
+    await cleanup(store.sessions().map((s) => s.binding?.nativeId));
   }
 }
 

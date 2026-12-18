@@ -548,11 +548,6 @@ export class CodexSession {
     };
   }
 
-  // Only the live-test harness invokes archive, on a thread it just created.
-  async archive() {
-    if (this.busy) throw new Fault('turn_in_progress', 409);
-    await this.wire.request('thread/archive', { threadId: this.current });
-  }
   close(): Promise<boolean> {
     if (!this.closing) {
       this.closed = true;

@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomInt } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync } from 'node:fs';
+import { probeRoot } from '../../server/scripts/probe.ts';
 import { join } from 'node:path';
 import { Runtime, workspaceKey } from '../../server/src/runtime.ts';
 import { Store } from '../../server/src/store.ts';
@@ -12,7 +12,6 @@ import { listen } from '../../server/src/http.ts';
 import { administrator } from '../../server/src/devices.ts';
 import { codeOf } from '../../server/src/common.ts';
 import { localCodex } from '../../server/src/codex/host.ts';
-import { CodexSession } from '../../server/src/codex/session.ts';
 import type { LocalTool } from '../../server/src/codex/requests.ts';
 import { until } from '../../server/test/util.ts';
 import { desktop, pair } from './desktop.ts';
@@ -22,7 +21,7 @@ test(
   'live Codex: two answers during a Worker run and one report back to Alice',
   { timeout: 230000 },
   async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bm-live-'));
+    const { root: dir, cleanup } = probeRoot('live');
     const root = join(dir, 'work');
     mkdirSync(root, { mode: 0o700 });
     const gate = Promise.withResolvers<void>();
@@ -214,17 +213,7 @@ test(
       } finally {
         await server.close();
         try {
-          for (const state of store.sessions()) {
-            const member = ledger.actor(state.id);
-            if (!member || !state.binding) continue;
-            const launch = { ...options.launch, cwd: app.work.files.workspace(member.scope) };
-            const host = await CodexSession.open(launch, { ...options.session, ...state.binding }, () => {});
-            try {
-              await host.archive();
-            } finally {
-              await host.close();
-            }
-          }
+          await cleanup(store.sessions().map((s) => s.binding?.nativeId));
         } finally {
           store.close();
           rmSync(dir, { recursive: true, force: true });
