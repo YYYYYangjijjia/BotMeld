@@ -929,3 +929,74 @@ test(
     assert.equal(page().settings?.interval, 300);
   },
 );
+
+test(
+  'scoped memory controls, Dreaming proposals, source validity and reversible adoption',
+  { timeout: 40000 },
+  async (t) => {
+    const { p, app, button, sid, tab, composer, shot, cmd, contact, mark } = await open(t);
+    await composer.fill('保留草稿');
+    await p.locator('.project-route').click();
+    await tab('记忆').click();
+    const notes = p.locator('.notes:visible');
+    await notes.locator('.dreams > summary').click();
+    assert.equal(await notes.getByLabel('自动整理').inputValue(), 'off');
+    await button('添加笔记').click();
+    await p.getByLabel('新笔记').fill('本周核对抽样方案');
+    assert.equal(await notes.getByLabel('检索范围').inputValue(), 'human');
+    await notes.getByLabel('检索范围').selectOption('grant');
+    await button('保存笔记').click();
+    await notes.getByText('项目成员和获授权的全局助手可检索').waitFor();
+    const record = app.work.board.command({
+      kind: 'decision',
+      id: 'policy1',
+      sessionId: sid,
+      confirmed: true,
+      text: '表格中的日期统一用年月日。',
+    }).post;
+    await button('立即整理').click();
+    const candidate = notes.getByLabel('整理建议');
+    await candidate.waitFor();
+    assert.equal(await candidate.inputValue(), '表格中的日期统一用年月日。');
+    await candidate.fill('图表统一用年月日。');
+    await shot('memory-review');
+    await button('采纳').click();
+    await notes.getByText('图表统一用年月日。').waitFor();
+    app.work.board.command({
+      kind: 'decision',
+      id: 'policy2',
+      sessionId: sid,
+      confirmed: true,
+      text: '采用英文日期。',
+      replaces: record,
+    });
+    await notes.getByText('来源已变更，已停止检索').waitFor();
+    await button('撤销采纳').click();
+    await notes.getByText('图表统一用年月日。').waitFor({ state: 'hidden' });
+    assert.equal(await composer.inputValue(), '保留草稿');
+    await p.locator('.who').click();
+    await tab('记忆').click();
+    await notes.locator('.dreams > summary').click();
+    assert.equal(await notes.getByLabel('自动整理').locator('option').count(), 2);
+    assert.equal(await notes.getByText('本周核对抽样方案').count(), 0);
+    cmd('papers', 'access', { projectId: 'sample', mode: 'view' });
+    await contact('论文助手').click();
+    await mark('论文助手');
+    await composer.fill('另一份草稿');
+    await p.locator('.who').click();
+    await tab('记忆').click();
+    const shared = notes.locator('summary').filter({ hasText: '引用项目记忆' });
+    await shared.click();
+    await notes.getByLabel('选择授权项目').selectOption('sample');
+    await button('引用到草稿').click();
+    await p.waitForFunction(() =>
+      document
+        .querySelector<HTMLTextAreaElement>('textarea[aria-label=消息]')
+        ?.value?.includes('本周核对抽样方案'),
+    );
+    assert.match(await composer.inputValue(), /另一份草稿[\s\S]*课题组[\s\S]*本周核对抽样方案/);
+    cmd('papers', 'access', { projectId: 'sample', mode: 'none' });
+    await shared.waitFor({ state: 'hidden' });
+    assert.match(await composer.inputValue(), /本周核对抽样方案/);
+  },
+);

@@ -46,6 +46,7 @@ export type Member = {
 };
 export type Home = Snapshot & {
   nativeHarness?: boolean;
+  memoryTools?: boolean;
   petAccessories?: boolean;
   serverPresets?: boolean;
   presetsVersion?: number;
@@ -91,7 +92,7 @@ export type Results = {
   postMessage: Receipt;
   projectFiles: Awaited<ReturnType<Work['files']['browse']>>;
   repositories: Awaited<ReturnType<Work['files']['repositories']['command']>>;
-  memory: { items: { id: string; text: string; updatedAt: number; version: number }[] };
+  memory: ReturnType<Runtime['notes']['list']>;
   saveMemory: unknown;
   monitors: ReturnType<Runtime['monitors']['page']>;
   monitor: ReturnType<Runtime['monitors']['command']>;

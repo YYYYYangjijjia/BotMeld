@@ -64,6 +64,7 @@ export function workspace(app: Runtime, device = 'server') {
     members: [...members, ...direct],
     counts,
     speech: true,
+    memoryTools: true,
     reminders: app.work.board.scheduled(),
   };
 }
