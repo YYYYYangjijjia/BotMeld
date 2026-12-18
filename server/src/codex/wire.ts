@@ -1,11 +1,12 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import type WebSocket from 'ws';
 import { Fault, record, type Dict } from '../common.ts';
+import { identify, RpcFault, type RpcCall } from './rpc-fault.ts';
 
 export type RpcId = number | string;
-type Pending = {
+type Pending = RpcCall & {
   resolve: (result: unknown) => void;
-  reject: (error: Fault) => void;
+  reject: (error: RpcFault) => void;
   timer: NodeJS.Timeout;
 };
 
@@ -92,51 +93,64 @@ export class Wire {
     }
     if (typeof id !== 'number') throw new Fault('invalid_response');
     const call = this.pending.get(id);
-    if (!call) return; // Late response after timeout.
+    if (!call || !call.sent) return; // Late response or an ID not yet written.
     this.pending.delete(id);
     clearTimeout(call.timer);
-    if (record(frame.error)) {
-      const code = frame.error.code;
-      call.reject(
-        new Fault(
-          code === -32601 ? 'unsupported_method' : code === -32602 ? 'invalid_params' : 'engine_rpc_error',
-        ),
-      );
-    } else if ('result' in frame) call.resolve(frame.result);
-    else call.reject(new Fault('invalid_response'));
+    if (
+      ('jsonrpc' in frame && frame.jsonrpc !== '2.0') ||
+      'method' in frame ||
+      'params' in frame ||
+      ('error' in frame && 'result' in frame)
+    ) {
+      call.reject(RpcFault.local(call, new Fault('invalid_response')));
+    } else if (record(frame.error)) call.reject(RpcFault.response(call, frame.error));
+    else if ('result' in frame) call.resolve(frame.result);
+    else call.reject(RpcFault.local(call, new Fault('invalid_response')));
   }
 
-  private send(frame: Dict) {
+  private send(frame: Dict, call?: Pending) {
     if (this.failed) throw this.failed;
     const channel = this.transport;
-    const data = JSON.stringify(frame);
+    let data: string;
+    try {
+      if (call && record(frame.params)) identify(call, frame.params);
+      data = JSON.stringify(frame);
+    } catch {
+      throw new Fault('invalid_params', 400);
+    }
     if (!('stdin' in channel)) {
       if (channel.readyState !== channel.OPEN) throw new Fault('engine_disconnected');
       if (Buffer.byteLength(data) + channel.bufferedAmount > this.limit) throw new Fault('request_too_large');
+      if (call) call.sent = true;
       channel.send(data);
       return;
     }
     const line = data + '\n';
     if (Buffer.byteLength(line) + channel.stdin.writableLength > this.limit)
       throw new Fault('request_too_large');
+    if (call) call.sent = true;
     channel.stdin.write(line);
   }
 
   request(method: string, params: Dict, timeoutMs = 30_000): Promise<unknown> {
-    if (this.pending.size >= 128) return Promise.reject(new Fault('engine_overloaded', 503));
+    if (this.pending.size >= 128)
+      return Promise.reject(RpcFault.local({ method, sent: false }, new Fault('engine_overloaded', 503)));
     const id = ++this.serial;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Fault('engine_timeout', 504));
+        reject(RpcFault.local(call, new Fault('engine_timeout', 504)));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      const call: Pending = { method, sent: false, resolve, reject, timer };
+      this.pending.set(id, call);
       try {
-        this.send({ method, params, id });
+        this.send({ method, params, id }, call);
       } catch (error) {
         this.pending.delete(id);
         clearTimeout(timer);
-        reject(error);
+        // A synchronous transport throw cannot prove that no bytes left.
+        const fault = !call.sent && error instanceof Fault ? error : new Fault('engine_pipe_error');
+        reject(RpcFault.local(call, fault));
       }
     });
   }
@@ -158,9 +172,9 @@ export class Wire {
     if (this.failed) return;
     this.failed = error;
     this.parts = [];
-    for (const { reject, timer } of this.pending.values()) {
-      clearTimeout(timer);
-      reject(error);
+    for (const call of this.pending.values()) {
+      clearTimeout(call.timer);
+      call.reject(RpcFault.local(call, error));
     }
     this.pending.clear();
     this.onFailure(error);
