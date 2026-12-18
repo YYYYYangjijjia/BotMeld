@@ -1,13 +1,14 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import type { Target } from '../../server/src/monitors/probes.ts';
 import { connected } from '../../server/test/connected.ts';
 import { until } from '../../server/test/util.ts';
 import { desktop, pair } from './desktop.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-async function open(t: TestContext) {
-  const s = await connected(t);
+async function open(t: TestContext, monitors: Target[] = []) {
+  const s = await connected(t, Date.now, monitors);
   t.after(() => s.server.close());
   const sid = s.cmd('home', 'project', {
     projectId: 'sample',
@@ -588,5 +589,101 @@ test(
     await mark('论文助手');
     await p.locator('.message .provenance:disabled').filter({ hasText: '来源已删除' }).waitFor();
     assert.match(await p.locator('.mine').last().innerText(), /仅移交睡眠分期摘要/);
+  },
+);
+
+test(
+  'monitor dock shares real readings with settings, retains pins and handles unavailable collectors',
+  { timeout: 35000 },
+  async (t) => {
+    const { p, button, sheet, close, contact, composer, shot, size, app } = await open(t, [
+      { id: 'lab', kind: 'gpu', name: '计算节点', snapshot: '/missing-fixture/path' },
+    ]);
+    const dock = p.locator('nav .mon-dock');
+    await dock.locator('.mon-host').waitFor();
+    assert.equal(await dock.locator('.mon-host b').count(), 3);
+    await shot('monitor-dock');
+    await button('收起监控').click();
+    await button('展开监控').waitFor();
+    await contact('论文助手').click();
+    await composer.fill('保留我的编辑');
+    await button('展开监控').click();
+    await button('查看监控详情 · 服务器').click();
+    await sheet.getByText('磁盘', { exact: true }).waitFor();
+    await shot('monitor-detail');
+    await button('取消置顶 · 服务器').click();
+    await close();
+    assert.equal(await dock.locator('.mon-card').count(), 0);
+    await button('设置').click();
+    await sheet.getByRole('button', { name: /服务与状态/ }).click();
+    await button('服务连接').click();
+    await sheet.getByText('服务器连接', { exact: true }).waitFor();
+    await button('状态概览').click();
+    await button('置顶到左栏 · 服务器').click();
+    await button('添加监控').click();
+    await sheet.locator('summary').click();
+    const json = sheet.locator('textarea');
+    await json.fill('{"version":1,"kind":"script"}');
+    await button('预览配置').click();
+    await sheet.getByText(/需要兼容的服务器采集适配器/).waitFor();
+    await json.fill('{"version":1,"kind":"gpu","target":"lab","interval":60,"notify":true}');
+    await button('预览配置').click();
+    assert.equal(await sheet.locator('select').last().inputValue(), '60');
+    await button('确认添加').click();
+    await sheet.getByText('未采集到数据').waitFor();
+    await button('置顶到左栏 · 计算节点').click();
+    await shot('monitor-grid');
+    await close();
+    assert.equal(await composer.inputValue(), '保留我的编辑');
+    await dock.getByText('1 项异常').waitFor();
+    await dock.getByRole('button', { name: '查看监控详情 · 计算节点' }).click();
+    await button('暂停监控').click();
+    await button('恢复监控').waitFor();
+    await close();
+    await p.reload();
+    await dock.getByText('已暂停').waitFor();
+    await button('打开状态概览').click();
+    await size(380, 700);
+    await shot('monitor-narrow');
+    assert.ok(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    assert.equal(app.monitors.page({ id: 'server', manage: true }).items[1]?.settings?.paused, true);
+  },
+);
+
+test(
+  'monitor dock exposes editable chat drafts and removes them on withdrawal',
+  { timeout: 28000 },
+  async (t) => {
+    const { p, contact, mark, chat, app, shot } = await open(t, [
+      { id: 'lab', kind: 'gpu', name: '计算节点', snapshot: '/missing-fixture/chat' },
+    ]);
+    await contact('论文助手').click();
+    await mark('论文助手');
+    const propose = async (messageId: string) => {
+      const args = { target: 'lab', interval: 60, notify: true, messageId };
+      await chat('papers', 'Test tool:' + JSON.stringify({ tool: 'monitor_propose', args }), messageId);
+      await p.locator('.mon-proposal').waitFor();
+    };
+    const page = () => app.monitors.page({ id: 'server', manage: true }).items[1]!;
+    await propose('first');
+    assert.equal(page().settings, undefined);
+    await app.command({
+      id: 'withdraw',
+      kind: 'withdraw',
+      sessionId: 'papers',
+      messageId: 'first',
+      version: 1,
+    });
+    await p.locator('.mon-proposal').waitFor({ state: 'hidden' });
+    await until(() => {
+      const s = app.work.ledger.state('papers');
+      return s && !s.active && !s.queue.length;
+    });
+    await propose('second');
+    await p.locator('.mon-proposal select').selectOption('300');
+    await shot('monitor-proposal');
+    await p.locator('.mon-proposal').getByRole('button', { name: '确认添加' }).click();
+    await p.locator('.mon-proposal').waitFor({ state: 'hidden' });
+    assert.equal(page().settings?.interval, 300);
   },
 );

@@ -15,6 +15,7 @@ type Attention = {
     | 'exception'
     | 'goal'
     | 'device'
+    | 'monitor'
     | 'reminder'
     | 'handoff';
   messageId?: string;
@@ -30,6 +31,7 @@ type Attention = {
   turnId?: string;
   operationId?: string;
   reminderId?: string;
+  monitorId?: string;
   reason?: string;
   readAt?: number;
 };
@@ -75,6 +77,12 @@ export class Inbox {
       if (old && !old.closed) this.save({ ...old, closed: true, seq });
     };
     switch (e.type) {
+      case 'inbox.monitor': {
+        const key = 'monitor:' + e.target;
+        close(key);
+        if (e.reason !== 'closed') open(key, 'monitor', { monitorId: String(e.target), reason: String(e.reason) });
+        return;
+      }
       case 'session.handoff':
         open('handoff:' + e.messageId, 'handoff', { messageId: String(e.messageId) });
         return;

@@ -16,6 +16,8 @@ export const routes = {
   postMessage: 'messages',
   projectFiles: 'project-files',
   memory: 'memory',
+  monitors: 'monitors',
+  monitor: 'monitors',
   saveMemory: 'memory',
   quick: 'quick',
   handoff: 'handoff',
@@ -32,6 +34,7 @@ export const routes = {
 export const reads = new Set([
   'workspace',
   'memory',
+  'monitors',
   'projectFiles',
   'timeline',
   'engine',

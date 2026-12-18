@@ -54,6 +54,7 @@ export type Data = {
   warning?: string;
   refresh: number;
   scopeVersion: number;
+  monitorRevision?: number;
   notify: boolean;
   showQuick: boolean;
   undoArchive?: { ids: string[]; until: number };
@@ -90,6 +91,7 @@ const labels: Record<string, string> = {
   exception: '有任务需要关注',
   result: '有新的工作成果',
   reminder: '提醒时间到了',
+  monitor: '监控状态发生变化',
   handoff: '助手已收到独立对话的交接',
   device: '有设备操作待处理',
   goal: '工作已达停止条件',
@@ -327,6 +329,8 @@ export class Client {
       }
       this.cursor = entry.seq;
       const e = entry.event;
+      if (e.type === 'session.monitor' || e.type === 'inbox.monitor')
+        this.patch({ monitorRevision: entry.seq });
       // Discard scoped views and invalidate any in-flight refresh, even on
       // a revoke followed immediately by another grant.
       if (e.type === 'session.deleted' && entry.sessionId && this.data.home) {
@@ -492,7 +496,9 @@ export class Client {
       this.seen.add(i.notificationId);
       const account = this.data.account;
       void this.bridge
-        .notify(i.id, 'BotMeld', labels[i.kind] ?? '有新的待办')
+        .notify(i.id, 'BotMeld', i.kind === 'monitor'
+          ? (i.reason === 'recovered' ? '监控已恢复' : '有监控项异常')
+          : (labels[i.kind] ?? '有新的待办'))
         .then((ok) => {
           if (account === this.data.account && !ok) this.warn('notice_failed');
           if (ok && account === this.data.account)

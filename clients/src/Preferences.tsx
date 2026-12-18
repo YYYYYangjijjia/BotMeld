@@ -2,6 +2,7 @@ import { copyText, connectionLabel } from './platform.ts';
 import { UpdateEntry } from './Updates.tsx';
 import { useEffect, useState } from 'react';
 import {
+  Activity,
   Bell,
   CalendarClock,
   ChevronRight,
@@ -90,6 +91,12 @@ export function Settings() {
           titleText="服务器与设备"
           detail={data.account && connectionLabel(data.account)}
           onClick={() => open({ kind: 'devices' })}
+        />
+        <Row
+          icon={Activity}
+          titleText="服务与状态"
+          detail="状态概览、监控提醒与服务连接"
+          onClick={() => open({ kind: 'monitors' })}
         />
         <Row
           icon={Cloud}
@@ -190,6 +197,7 @@ export function Devices() {
       {!self.persistent && (
         <small className="caution">系统安全存储不可用。配对、草稿和离线消息仅在本次运行期间保留。</small>
       )}
+      <Row icon={Activity} titleText="服务连接" onClick={() => open({ kind: 'monitors', connections: true })} />
       <h3>已连接设备</h3>
       {info ? (
         info.devices.map((d) => (

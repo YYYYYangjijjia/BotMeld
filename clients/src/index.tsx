@@ -10,6 +10,7 @@ import { MobileHome, Navigation } from './Navigation.tsx';
 import { Conversation } from './Conversation.tsx';
 import { PanelScope } from './PanelScope.tsx';
 import { useNavigation } from './useNavigation.ts';
+import { MonitorProvider } from './monitorState.tsx';
 import { Sheets } from './Sheets.tsx';
 import { useLayout } from './layout.tsx';
 import './palette.css';
@@ -142,7 +143,7 @@ function Workspace(props: Props) {
     const member = members.find((m) => m.sessionId === item?.sessionId);
     const request = pending.find((i) => i.requestId === item?.requestId);
     client.handled();
-    if (!item || !member || (item.requestId && !request)) {
+    if (!item || (!member && !item.monitorId) || (item.requestId && !request)) {
       open({ kind: 'inbox' });
       return;
     }
@@ -152,9 +153,10 @@ function Workspace(props: Props) {
         .then(() => client.schedule(0))
         .catch(client.warn);
     }
-    if (request) open({ kind: 'issue', issue: request });
+    if (item.monitorId) open({ kind: 'monitorDetail', id: item.monitorId });
+    else if (request) open({ kind: 'issue', issue: request });
     else if (item.kind === 'quota') open({ kind: 'engine' });
-    else if (item.taskId && member.role === 'bot')
+    else if (item.taskId && member?.role === 'bot')
       open({ kind: 'task', taskId: item.taskId, botId: member.id });
     else if (item.messageId) bindings.jump(item.sessionId, item.messageId);
     else bindings.go(item.sessionId);
@@ -240,7 +242,7 @@ function Workspace(props: Props) {
   const half = phone && route?.kind === 'bot' && !route.full;
   const hide = phone ? bindings.navigateBack : panes.toggleRight;
   return (
-    <Context value={ui}>
+    <Context value={ui}><MonitorProvider>
       <div className="shell">
         {!online && (
           <div role="status" className="network">
@@ -289,7 +291,7 @@ function Workspace(props: Props) {
         </div>
       </div>
       {stack.length ? !localDialog && dialog : snack}
-    </Context>
+    </MonitorProvider></Context>
   );
 }
 function Fresh({ start }: { start: () => void }) {

@@ -1,0 +1,338 @@
+import { randomBytes } from 'node:crypto';
+import { digest, Fault, safeId, type Dict } from '../common.ts';
+import type { Peer } from '../devices.ts';
+import type { Ref } from '../commands.ts';
+import type { State } from '../store.ts';
+import type { WorkService } from '../work/service.ts';
+import { fields, localId, oneOf } from '../work/model.ts';
+import { localTool } from '../work/tools.ts';
+import type { Probe, Reading, Target } from './probes.ts';
+
+type Preferences = { interval: number; notify: boolean; paused: boolean };
+type Config = { revision: string; settings?: Preferences; updatedAt: number; incident: boolean };
+type Proposal = {
+  id: string;
+  target: string;
+  revision: string;
+  sessionId: string;
+  ref: Ref;
+  at: number;
+  interval: number;
+  notify: boolean;
+};
+type Check = {
+  due: number;
+  failures: number;
+  pending?: AbortController;
+  at?: number;
+  expiresAt?: number;
+  reading?: Reading;
+  issue?: 'http' | 'timeout' | 'unavailable' | 'stale';
+};
+const revision = () => randomBytes(12).toString('hex');
+const day = 24 * 3600_000;
+const intervals = (t: Target) => (t.kind === 'host' ? [15, 30, 60, 300] : [30, 60, 300, 900, 3600]);
+function preferences(target: Target, data: Dict): Preferences {
+  const { interval, notify, paused } = data;
+  if (
+    typeof interval !== 'number' ||
+    !intervals(target).includes(interval) ||
+    typeof notify !== 'boolean' ||
+    typeof paused !== 'boolean'
+  )
+    throw new Fault('invalid_monitor_settings', 400);
+  return { interval, notify, paused };
+}
+function descriptor(t: Target) {
+  return {
+    id: t.id,
+    name: t.name,
+    kind: t.kind,
+    intervals: intervals(t),
+    hostname: t.kind === 'https' ? new URL(t.url).hostname : undefined,
+    snapshot: t.kind === 'gpu' && !!t.snapshot,
+  };
+}
+
+// The authoring surface holds only preferences against server-owned targets.
+// Readings are short-lived and shared across devices. Only config changes and
+// incident edges enter the journal, never the periodic samples themselves.
+export class Monitors {
+  private readonly work: WorkService;
+  private readonly clock: () => number;
+  private readonly probe: Probe;
+  private readonly targets = new Map<string, Target>();
+  private readonly checks = new Map<string, Check>();
+  private active = true;
+  private watchingUntil = 0;
+  private get store() {
+    return this.work.ledger.store;
+  }
+  constructor(work: WorkService, targets: Target[], probe: Probe, clock: () => number) {
+    this.work = work;
+    this.probe = probe;
+    this.clock = clock;
+    this.targets.set('host', { id: 'host', kind: 'host', name: '服务器' });
+    for (const t of targets) this.targets.set(t.id, t);
+    const { db } = this.store;
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS monitor_config(id TEXT PRIMARY KEY, signature TEXT NOT NULL, data TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS monitor_proposals(id TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL) STRICT;
+    `);
+    this.store.transaction(() => {
+      for (const row of db.prepare('SELECT * FROM monitor_config').all()) {
+        const id = String(row.id),
+          t = this.targets.get(id);
+        // A changed destination requires fresh consent, even if its ID was reused.
+        if (t && row.signature === digest(t)) continue;
+        this.alert(id, 'closed');
+        db.prepare('DELETE FROM monitor_config WHERE id=?').run(id);
+      }
+      for (const t of this.targets.values()) {
+        const original: Config = {
+          revision: revision(),
+          updatedAt: clock(),
+          incident: false,
+          settings: t.kind === 'host' ? { interval: 15, notify: false, paused: false } : undefined,
+        };
+        db.prepare('INSERT OR IGNORE INTO monitor_config VALUES(?,?,?)').run(
+          t.id,
+          digest(t),
+          JSON.stringify(original),
+        );
+      }
+    });
+  }
+  private config(id: string): Config {
+    const row = this.store.db.prepare('SELECT data FROM monitor_config WHERE id=?').get(id);
+    if (!row) throw new Fault('unknown_monitor', 404);
+    return JSON.parse(String(row.data));
+  }
+  private save(id: string, config: Config) {
+    this.store.db.prepare('UPDATE monitor_config SET data=? WHERE id=?').run(JSON.stringify(config), id);
+  }
+  private alert(id: string, reason: 'unavailable' | 'recovered' | 'closed') {
+    this.store.append('', { type: 'inbox.monitor', target: id, reason });
+  }
+  private drafts() {
+    return this.store.db
+      .prepare('SELECT data FROM monitor_proposals WHERE at>? ORDER BY at DESC LIMIT 128')
+      .all(this.clock() - day)
+      .map((row): Proposal => JSON.parse(String(row.data)))
+      .filter(
+        (p) =>
+          this.targets.has(p.target) &&
+          this.config(p.target).revision === p.revision &&
+          this.work.messages.sourceCurrent(p.sessionId, p.ref),
+      );
+  }
+  private describe(t: Target) {
+    const { settings, revision, updatedAt } = this.config(t.id);
+    const check = this.checks.get(t.id);
+    const expired = check?.expiresAt !== undefined && check.expiresAt <= this.clock();
+    return {
+      ...descriptor(t),
+      settings,
+      revision,
+      updatedAt,
+      at: check?.at,
+      nextAt: check?.due,
+      checking: !!check?.pending,
+      expiresAt: check?.expiresAt,
+      issue: expired ? ('stale' as const) : check?.issue,
+      reading: expired ? undefined : check?.reading,
+    };
+  }
+  page(peer: Peer) {
+    this.watchingUntil = this.clock() + 60_000;
+    this.tick();
+    return {
+      version: 1 as const,
+      now: this.clock(),
+      manage: peer.manage,
+      items: Array.from(this.targets.values(), (t) => this.describe(t)),
+      proposals: peer.manage ? this.drafts() : [],
+    };
+  }
+
+  command(peer: Peer, data: unknown) {
+    if (!peer.manage) throw new Fault('device_admin_required', 403);
+    fields(data, ['id', 'kind', 'target', 'revision', 'interval', 'notify', 'paused', 'proposalId']);
+    const kind = oneOf(data.kind, ['save', 'remove', 'dismiss'] as const);
+    const id = safeId(data.id),
+      target = safeId(data.target);
+    if (/^(dispatch|tool|halt|retire|notice|rule)_/.test(id)) throw new Fault('reserved_command_id', 400);
+    const t = this.targets.get(target);
+    if (!t) throw new Fault('unknown_monitor', 404);
+    const changed = this.store.transaction(() => {
+      if (this.store.reserve(id, '', digest(['monitor', peer.id, data]))) return false;
+      const before = this.config(target);
+      if (data.revision !== before.revision) throw new Fault('stale_monitor', 409);
+      const proposal =
+        data.proposalId === undefined
+          ? undefined
+          : this.drafts().find((p) => p.id === data.proposalId && p.target === target);
+      if ((data.proposalId !== undefined || kind === 'dismiss') && !proposal)
+        throw new Fault('expired_monitor_proposal', 409);
+      if (kind === 'remove' && (!before.settings || t.kind === 'host' || proposal))
+        throw new Fault('invalid_monitor_settings', 400);
+      if (proposal) this.store.db.prepare('DELETE FROM monitor_proposals WHERE id=?').run(proposal.id);
+      if (kind !== 'dismiss') {
+        const settings = kind === 'save' ? preferences(t, data) : undefined;
+        const reset = !settings?.notify || settings.paused;
+        if (reset && before.settings?.notify) this.alert(target, 'closed');
+        this.save(target, {
+          settings,
+          revision: revision(),
+          updatedAt: this.clock(),
+          incident: !reset && before.incident,
+        });
+      }
+      this.store.append(proposal?.sessionId ?? '', { type: 'session.monitor', kind, target }, 'user');
+      this.store.finish(id, { value: { id, sessionId: '' } });
+      return true;
+    });
+    if (changed && kind !== 'dismiss') {
+      this.checks.get(target)?.pending?.abort();
+      this.checks.delete(target);
+      this.tick();
+    }
+    return { ok: true };
+  }
+
+  // Available to resident assistants only for turns with current, delivered
+  // human input. The tool cannot test or install a destination by itself.
+  tools(state: State) {
+    const inputs = () => {
+      const turn = state.active;
+      if (!turn || turn.phase !== 'running') throw new Fault('stale_turn', 409);
+      const refs = this.work.messages.deliveredInputs(state.id, turn.turnId);
+      if (!refs.length) throw new Fault('human_input_required', 403);
+      return refs;
+    };
+    const list = localTool(
+      'monitor_list',
+      'On a human monitoring request, list approved targets, current status and available intervals in seconds. No credentials.',
+      {},
+      [],
+      () => {
+        const refs = inputs();
+        this.watchingUntil = this.clock() + 60_000;
+        this.tick();
+        return { refs, items: Array.from(this.targets.values(), (t) => this.describe(t)) };
+      },
+    );
+    if (this.targets.size === 1) return [list];
+    return [
+      list,
+      localTool(
+        'monitor_propose',
+        'Draft a new monitor for a target from monitor_list. Use the exact user message ID from refs. A human manager must confirm before any probe starts. Do not claim activation.',
+        {
+          target: { type: 'string' },
+          interval: { type: 'integer' },
+          notify: { type: 'boolean' },
+          messageId: { type: 'string' },
+        },
+        ['target', 'interval', 'notify', 'messageId'],
+        (args) => {
+          const ref = inputs().find((r) => r.messageId === args.messageId);
+          if (!ref) throw new Fault('invalid_source', 409);
+          const target = safeId(args.target),
+            t = this.targets.get(target);
+          if (!t) throw new Fault('unknown_monitor', 404);
+          const { interval, notify } = preferences(t, { ...args, paused: false });
+          const cfg = this.config(target);
+          if (cfg.settings) throw new Fault('monitor_registered', 409);
+          const id = localId('monitor', state.id, ref, target, cfg.revision);
+          const p: Proposal = {
+            id,
+            target,
+            revision: cfg.revision,
+            ref,
+            sessionId: state.id,
+            at: this.clock(),
+            interval,
+            notify,
+          };
+          this.store.transaction(() => {
+            const { db } = this.store;
+            db.prepare('DELETE FROM monitor_proposals WHERE at<=?').run(this.clock() - day);
+            if (
+              !db
+                .prepare('INSERT OR IGNORE INTO monitor_proposals VALUES(?,?,?)')
+                .run(id, p.at, JSON.stringify(p)).changes
+            ) {
+              const old = this.drafts().find((d) => d.id === id);
+              if (old?.interval !== interval || old.notify !== notify)
+                throw new Fault('monitor_proposal_conflict', 409);
+              return;
+            }
+            if (Number(db.prepare('SELECT count(*) AS n FROM monitor_proposals').get()!.n) > 128)
+              throw new Fault('monitor_proposals_full', 409);
+            this.store.append(state.id, { type: 'session.monitor', kind: 'proposal', target });
+          });
+          return { id, awaitingHumanConfirmation: true };
+        },
+      ),
+    ];
+  }
+
+  tick() {
+    if (!this.active) return;
+    const now = this.clock();
+    let free = 4 - [...this.checks.values()].filter((c) => c.pending).length;
+    for (const [id, t] of this.targets) {
+      if (!free) break;
+      let check = this.checks.get(id);
+      if (check && (check.pending || check.due > now)) continue;
+      const { settings } = this.config(id);
+      if (
+        !settings ||
+        settings.paused ||
+        (t.kind === 'host' && this.watchingUntil <= now && !settings.notify)
+      )
+        continue;
+      check = { ...check, due: now, failures: check?.failures ?? 0, pending: new AbortController() };
+      this.checks.set(id, check);
+      free--;
+      void this.sample(t, check, settings);
+    }
+  }
+  private async sample(t: Target, check: Check, settings: Preferences) {
+    const signal = AbortSignal.any([check.pending!.signal, AbortSignal.timeout(5000)]);
+    let reading: Reading | undefined, issue: Check['issue'];
+    try {
+      reading = await this.probe(t, signal);
+      signal.throwIfAborted();
+    } catch {
+      issue = signal.aborted ? 'timeout' : 'unavailable';
+      reading = undefined;
+    }
+    // A pause, edit, removal or shutdown invalidates in-flight checks.
+    if (!this.active || this.checks.get(t.id) !== check) return;
+    const at = this.clock();
+    const sampled = reading?.kind === 'gpu' ? reading.sampledAt : at;
+    const expiresAt = sampled + settings.interval * 2000 + 5000;
+    if (reading?.kind === 'https' && reading.status >= 400) issue = 'http';
+    if (sampled > at + 5000 || expiresAt <= at) {
+      reading = undefined;
+      issue = 'stale';
+    }
+    const failures = issue ? check.failures + 1 : 0;
+    const due = at + settings.interval * 1000 * 2 ** Math.min(2, Math.max(0, failures - 1));
+    this.checks.set(t.id, { at, failures, due, expiresAt: reading ? expiresAt : undefined, reading, issue });
+    if (!settings.notify) return;
+    const config = this.config(t.id);
+    if (config.incident === !!issue) return;
+    this.store.transaction(() => {
+      this.save(t.id, { ...config, incident: !!issue });
+      this.alert(t.id, issue ? 'unavailable' : 'recovered');
+    });
+  }
+  close() {
+    this.active = false;
+    for (const check of this.checks.values()) check.pending?.abort();
+    this.checks.clear();
+  }
+}

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Chips } from './Attachments.tsx';
+import { MonitorProposals } from './Monitors.tsx';
 import {
   ArrowDown,
   ChevronDown,
@@ -209,6 +210,7 @@ function Bubble({ m }: { m: Message }) {
         {!m.withdrawn && <Chips files={m.attachments} />}
         {m.status === 'streaming' && <span className="pulse" aria-label="正在输入" />}
       </div>
+      {mine && !m.withdrawn && <MonitorProposals message={m} />}
       {source && !m.withdrawn && (
         <button
           className="chip provenance"
