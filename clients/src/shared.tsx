@@ -46,15 +46,25 @@ export function Logo() {
   );
 }
 type AvatarProps = { member?: Member; pet?: Member['pet']; size?: number; mood?: Mood; prop?: Prop };
+function memberMood(member?: Member): Mood {
+  if (member?.needsHuman) return 'asking';
+  if (member?.archived || member?.taskStatus === 'paused' || member?.taskStatus === 'pausing')
+    return 'paused';
+  if (member?.taskStatus === 'submitted' || member?.taskStatus === 'accepted') return 'done';
+  return member?.busy ? 'working' : 'idle';
+}
 export const Avatar = memo(function Avatar({
   member,
   pet = member?.pet ?? pets[0],
   size = 32,
-  mood = member?.archived ? 'paused' : member?.needsHuman ? 'asking' : member?.busy ? 'working' : 'idle',
+  mood = memberMood(member),
   prop = member?.role === 'worker' ? (member.displayTool ?? member.tool ?? 'none') : undefined,
 }: AvatarProps) {
-  const { kind, color } = pet;
-  const src = useMemo(() => imageFor({ kind, color }, size, mood, prop), [kind, color, size, mood, prop]);
+  const { kind, color, item } = pet;
+  const src = useMemo(
+    () => imageFor({ kind, color, item }, size, mood, prop),
+    [kind, color, item, size, mood, prop],
+  );
   return (
     <span className={'avatar ' + mood} style={{ width: size, height: size }} aria-hidden="true">
       <img alt="" draggable={false} width={size} height={size} src={src} />

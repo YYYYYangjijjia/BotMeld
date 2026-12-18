@@ -57,6 +57,7 @@ export function workspace(app: Runtime, device = 'server') {
     nativeHarness: !!app.harness,
     sourceLinks: app.independent.links(),
     quickArchiveDays: app.quick.days(),
+    petAccessories: true,
     projects,
     members: [...members, ...direct],
     counts,
