@@ -206,12 +206,40 @@ export class NativeSessions {
       else if (updated && (l.following || l.followers.length)) this.changed(l.key, 'updated');
     });
   }
+  private async history(l: Link, before?: string) {
+    try {
+      const h = await this.provider(l).read(l.thread, before);
+      if (!sameBinding(l.thread, h.thread)) throw changed();
+      return h;
+    } catch (e) {
+      // A missing page cursor is not evidence of an account or thread change.
+      const code = codeOf(e);
+      if (
+        !before &&
+        l.generation &&
+        !this.closing &&
+        !this.runs.busy(l.key) &&
+        ['native_changed', 'native_not_found'].includes(code)
+      ) {
+        const current = this.journal.get(l.key);
+        if (current && version(current) === version(l) && !current.invalid) {
+          this.app.store.transaction(() => {
+            current.invalid = code;
+            this.journal.put(current);
+            this.journal.touch(l.key);
+            this.changed(l.key, code);
+          });
+        }
+      }
+      throw e;
+    }
+  }
   private async read(l: Link, before?: string, check?: () => void): Promise<NativeHistory> {
     if (l.invalid || this.bound(l.thread) || this.access.directory(l.projectId) !== l.thread.cwd)
       throw changed();
     if (!l.thread.features.read) throw unsupported();
     const active = this.runs.latest(l.key)?.id;
-    const h = await this.provider(l).read(l.thread, before);
+    const h = await this.history(l, before);
     check?.();
     if (
       this.closing ||
@@ -423,6 +451,7 @@ export class NativeSessions {
             throw unsupported();
           const convertedSession = this.app.adoptNative(projectId, commandId, label(data.name), {
             nativeId: thread.id,
+            toolNames: [],
             accountKey: thread.account,
             model: thread.model,
           });
@@ -528,7 +557,7 @@ export class NativeSessions {
     if (['link', 'convert', 'review', 'claim'].includes(input.kind)) {
       if (input.kind === 'convert' && input.confirm !== true) throw denied();
       if (this.runs.busy(key)) throw busy();
-      const { thread } = await this.provider(link).read(link.thread);
+      const { thread } = await this.history(link);
       this.access.device(peer);
       if (
         this.closing ||
@@ -585,7 +614,14 @@ export class NativeSessions {
     if (!link) return;
     const { projectId } = link;
     const run = this.runs.latest(key);
-    const required = ['approval', 'uncertain', 'native_changed', 'failed', 'rejected'].includes(status);
+    const required = [
+      'approval',
+      'uncertain',
+      'native_changed',
+      'native_not_found',
+      'failed',
+      'rejected',
+    ].includes(status);
     if (status === 'closed' || required || link.following) {
       const ledger = this.app.work.ledger;
       const target = ledger.bot(ledger.project(projectId).coordinatorId);

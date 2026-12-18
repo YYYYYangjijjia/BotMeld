@@ -190,6 +190,17 @@ export class Host {
     }
   }
 
+  // A resume-only stdio relay must be a live child of this exact Codex host.
+  ownsChild(pid: number) {
+    this.capture();
+    if (!this.inspectable || this.closing || !this.descendants.has(pid)) return false;
+    try {
+      return birth(pid) === this.descendants.get(pid);
+    } catch {
+      return false;
+    }
+  }
+
   close(): Promise<boolean> {
     return (this.closing ??= this.stop());
   }

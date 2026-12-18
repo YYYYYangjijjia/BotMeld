@@ -1,0 +1,120 @@
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { CodexSession, type SessionOptions } from '../src/codex/session.ts';
+import type { EngineEvent } from '../src/codex/events.ts';
+import type { LocalTool } from '../src/codex/requests.ts';
+import { Fault } from '../src/common.ts';
+import { fixture, until } from './util.ts';
+
+const launch = { ...fixture, args: [join(import.meta.dirname, 'fixtures', 'resume.mjs')] };
+async function open(t: TestContext, options: SessionOptions) {
+  const events: EngineEvent[] = [];
+  const calls: string[] = [];
+  let aborted = false;
+  const tools = ['old', 'work_current', 'memory_index'].map(
+    (name): LocalTool => ({
+      name,
+      description: name,
+      tracked: true,
+      inputSchema: { type: 'object', properties: { mode: { type: 'string' } } },
+      async run({ mode }, signal) {
+        calls.push(String(mode));
+        if (mode === 'denied') throw new Fault('memory_unavailable', 403);
+        if (mode === 'slow')
+          await new Promise<void>((r) =>
+            signal.addEventListener('abort', () => {
+              aborted = true;
+              r();
+            }),
+          );
+        return name + ' ok';
+      },
+    }),
+  );
+  const session = await CodexSession.open(launch, { ...options, tools }, (e) => events.push(e));
+  t.after(async () => {
+    await session.close();
+  });
+  const ask = async (mode: string) => {
+    const id = await session.send(mode);
+    await until(() => !session.busy);
+    const event = events.find((e) => e.type === 'message.completed' && e.turnId === id);
+    assert.ok(event?.type === 'message.completed');
+    return event.text;
+  };
+  return { session, ask, calls, events, aborted: () => aborted };
+}
+
+test('fresh, ordinary managed and unmarked resumes never start a compatibility server', async (t) => {
+  const first = await open(t, {});
+  assert.deepEqual(first.session.dynamicToolNames, [
+    'botmeld_ask',
+    'botmeld_consult',
+    'old',
+    'work_current',
+    'memory_index',
+  ]);
+  assert.equal(await first.ask('list'), '');
+  const same = await open(t, { nativeId: 'normal', resumeTools: first.session.dynamicToolNames });
+  assert.deepEqual(same.session.dynamicToolNames, first.session.dynamicToolNames);
+  assert.equal(await same.ask('list'), '');
+  const native = await open(t, { nativeId: 'untouched' });
+  assert.equal(await native.ask('list'), '');
+});
+
+test('a private relay exposes only missing tools and requires both native events and exact MCP metadata', async (t) => {
+  const s = await open(t, { nativeId: 'managed', resumeTools: ['botmeld_ask', 'old', 'work_current'] });
+  assert.equal(await s.ask('list'), 'botmeld_consult,memory_index');
+  assert.deepEqual(s.session.dynamicToolNames, ['botmeld_ask', 'old', 'work_current']);
+  for (const mode of ['duplicate', 'helper', 'stale']) assert.equal(await s.ask(mode), 'tool_unavailable');
+  assert.equal(await s.ask('mismatch'), 'cancelled');
+  assert.equal(await s.ask('socket-first'), 'memory_index ok');
+  assert.equal(await s.ask('replay'), 'memory_index ok|tool_unavailable');
+  assert.equal(await s.ask('denied'), 'memory_unavailable');
+  assert.deepEqual(s.calls, ['socket-first', 'replay', 'denied']);
+  assert.doesNotMatch(JSON.stringify(s.events), /BOTMELD_|botmeld-resume-/);
+});
+
+test('explicit conversion keeps the original routed questions, consult semantics and request lifecycle', async (t) => {
+  const s = await open(t, { nativeId: 'converted', resumeTools: [] });
+  assert.equal(await s.ask('list'), 'botmeld_ask,botmeld_consult,memory_index,old,work_current');
+  assert.deepEqual(s.session.dynamicToolNames, []);
+  for (const mode of ['ask', 'consult']) {
+    const result = s.ask(mode);
+    const request = () =>
+      s.events.filter((e) => e.type === 'request.opened').find((e) => e.via === 'botmeld_' + mode);
+    await until(request);
+    const opened = request()!;
+    assert.ok(opened.request.kind === 'question');
+    assert.equal(!!opened.request.routine, mode === 'consult');
+    s.session.answer(opened.requestId, { answers: { answer: ['B'] } });
+    assert.throws(
+      () => s.session.answer(opened.requestId, { answers: { answer: ['A'] } }),
+      /request_expired/,
+    );
+    assert.equal(await result, 'B');
+  }
+  assert.equal(s.events.filter((e) => e.type === 'request.closed').length, 2);
+});
+
+test('interrupt aborts the exact mediated tool without affecting another thread', async (t) => {
+  const a = await open(t, { nativeId: 'a', resumeTools: [] });
+  const b = await open(t, { nativeId: 'b', resumeTools: [] });
+  const turn = await a.session.send('slow');
+  await until(() => a.calls.length === 1);
+  const result = await a.session.interrupt(turn);
+  assert.equal(result.model, 'interrupted');
+  assert.equal(result.effects, 'none');
+  assert.equal(a.aborted(), true);
+  assert.equal(await b.ask('ok'), 'memory_index ok');
+});
+
+test('an invalid handshake or lost relay fails closed', async (t) => {
+  await assert.rejects(open(t, { nativeId: 'forged', resumeTools: [] }), /resume_tools_unavailable/);
+  const s = await open(t, { nativeId: 'drop', resumeTools: [] });
+  await s.session.send('disconnect');
+  await until(() => s.session.stopped);
+  assert.ok(s.events.some((e) => e.type === 'engine.failed' && e.code === 'resume_tools_unavailable'));
+  assert.deepEqual(s.calls, []);
+});
