@@ -553,7 +553,7 @@ export class Client {
   }
   setPresets(presets: Presets) {
     this.patch({ presets });
-    void this.persist();
+    return this.persist();
   }
   selectFiles(sid: string, incoming: File[]) {
     if (Object.hasOwn(this.data.transfers, sid)) return;

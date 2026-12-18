@@ -167,3 +167,47 @@ test('history loads newest visible versions first, and search never reveals supe
   assert.ok(!JSON.stringify(await read()).includes('Current draft'));
   await assert.rejects(read(9999), /invalid_cursor/);
 });
+
+test('a paired pet edit crosses project and Worker inheritance without changing authority or task tools', async (t) => {
+  const { cmd, l, pair, server } = await connected(t);
+  t.after(() => server.close());
+  const desktop = await pair('windows');
+  const phone = await pair('android');
+  const directory = () => request<ReturnType<typeof workspace>>(phone.c, '/workspace');
+  const original = { kind: 'rabbit', color: '#a4D3d8' };
+  cmd('assistant', 'bot', { name: 'Alice', pet: original });
+  cmd('home', 'project', { projectId: 'study', name: 'Study' });
+  const joined = cmd('assistant', 'access', { projectId: 'study', mode: 'join' });
+  const delegate = l.member(joined.memberId!);
+  const child = cmd(delegate.sessionId, 'worker', { name: 'Review', tool: 'book' });
+  const profile = () => l.profile(l.member(child.workerId!));
+  const before = await directory();
+  assert.equal(before.petAccessories, true);
+  assert.deepEqual(profile().pet, original);
+  const flower = { kind: 'bear', color: '#6EC8C5', item: 'bloom' };
+  const update = (id: string, pet: unknown, sessionId = 'assistant') =>
+    request(desktop.c, '/work', { id, sessionId, kind: 'profile', pet });
+  await update('apply', flower);
+  const changed = await directory();
+  for (const id of [delegate.id, child.workerId]) {
+    assert.deepEqual(changed.members.find((m) => m.id === id)?.pet, flower);
+  }
+  const override = { ...flower, item: 'none' };
+  await update('override', override, child.sessionId);
+  await update('edit', { ...flower, item: 'star' });
+  assert.deepEqual(profile().pet, override);
+  assert.equal(profile().inherits, false);
+  await update('restore', null, child.sessionId);
+  assert.deepEqual(profile().pet, { ...flower, item: 'star' });
+  assert.equal(profile().inherits, true);
+  assert.equal(profile().displayTool, 'book');
+  assert.equal(profile().creatorId, delegate.id);
+  await assert.rejects(update('unknown', { ...flower, item: 'wrench' }), /invalid_option/);
+  await assert.rejects(update('badColor', { ...flower, color: 'red' }), /invalid_appearance/);
+  await assert.rejects(update('badName', { ...flower, name: 'private' }), /unknown_field/);
+  assert.deepEqual((await directory()).members.find((m) => m.id === child.workerId)?.pet, {
+    ...flower,
+    item: 'star',
+  });
+  assert.deepEqual((await directory()).sessions, before.sessions);
+});

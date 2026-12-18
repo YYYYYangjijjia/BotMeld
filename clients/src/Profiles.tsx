@@ -8,20 +8,17 @@ import {
   Play,
   Square,
   MessageSquare,
-  Palette,
   Pin,
   Plus,
   RotateCcw,
   UserPlus,
   X,
 } from 'lucide-react';
-import { operationId, type Member, type Project, type Prop } from './api.ts';
+import { operationId, type Project, type Prop } from './api.ts';
 import { caption, type Sheet, useAction, useUI } from './context.ts';
 import { Avatar, Field, Footer, Icon, projectIcons, Row } from './shared.tsx';
-import { pets, workerTools } from './portraits.ts';
-
-type Pet = Member['pet'];
-const shape = (p: Pet): Pet => ({ kind: p.kind, color: p.color });
+import { pets, shape, workerTools } from './portraits.ts';
+import { Appearance } from './PetStudio.tsx';
 import { ModelPicker } from './Preferences.tsx';
 import type { Choice, Spec } from './presets.ts';
 const person = (name: string, title: string, n: number, instructions = ''): Spec => ({
@@ -56,33 +53,6 @@ const options = [
   },
   { title: '自由组合', icon: 'folder', team: [] },
 ];
-function Appearance({ pet, set, prop }: { pet: Pet; set: (pet: Pet) => void; prop?: Prop }) {
-  return (
-    <div className="appearance">
-      {pets.map((p) => (
-        <button
-          key={p.kind}
-          type="button"
-          aria-label={p.name}
-          aria-pressed={pet.kind === p.kind}
-          onClick={() => set(shape(p))}
-        >
-          <Avatar pet={p} prop={prop} size={36} />
-        </button>
-      ))}
-      <label className="tint" title="自定义颜色">
-        <Palette size={16} />
-        <span style={{ background: pet.color }} />
-        <input
-          type="color"
-          aria-label="头像颜色"
-          value={pet.color}
-          onChange={(e) => set({ ...pet, color: e.target.value })}
-        />
-      </label>
-    </div>
-  );
-}
 function Preset({
   label,
   items,
@@ -505,7 +475,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
   const project = page.kind === 'newBot' ? page.project : undefined;
   const parent =
     page.kind === 'newWorker'
-      ? page.bot
+      ? (home.members.find((v) => v.id === page.bot.id) ?? page.bot)
       : home.members.find((v) => v.id === (m?.creatorId ?? m?.globalId ?? project?.coordinatorId));
   const session = home.sessions.find((s) => s.id === m?.sessionId);
   const [spec, update] = useState<Spec>({
@@ -516,6 +486,12 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
   });
   const [inherit, link] = useState(m?.inherits ?? worker);
   const [tool, pick] = useState<Prop>(m?.tool ?? 'auto');
+  const portrait = inherit && parent ? parent.pet : spec.pet;
+  const prop = worker
+    ? tool === 'auto' && m?.tool === 'auto'
+      ? (m.displayTool ?? 'none')
+      : tool
+    : undefined;
   const [pinned, pin] = useState(m?.pinned ?? worker);
   const global = m?.role === 'bot' && m.scope.kind === 'private';
   const same = m?.sessionId === current?.sessionId;
@@ -551,7 +527,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
       }}
     >
       <div className="profile-hero">
-        <Avatar pet={inherit && parent ? parent.pet : spec.pet} size={63} prop={worker ? tool : undefined} />
+        <Avatar pet={portrait} size={63} prop={prop} />
         <div>
           <h2>{spec.name || (worker ? '新 Worker' : project ? '项目成员' : '全局助手')}</h2>
           <small>
@@ -572,12 +548,17 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
       {parent && (worker || m?.globalId) && (
         <label className="check">
           <input type="checkbox" checked={inherit} onChange={(e) => link(e.target.checked)} />
-          跟随 {parent.name} 的头像
+          {inherit ? '跟随' : '恢复跟随'} {parent.name} 的头像
         </label>
       )}
-      {!inherit && (
-        <Appearance pet={spec.pet} set={(pet) => update({ ...spec, pet })} prop={worker ? tool : undefined} />
-      )}
+      <Appearance
+        pet={portrait}
+        prop={prop}
+        set={(pet) => {
+          link(false);
+          update({ ...spec, pet });
+        }}
+      />
       <Identity spec={spec} update={update} />
       {!m && data.engine && (
         <ModelPicker

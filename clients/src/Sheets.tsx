@@ -26,6 +26,7 @@ import {
 } from './shared.tsx';
 import { Handoff, HistoryList, QuickMenu, RenameQuick } from './QuickChats.tsx';
 import { ProfileEditor, ProjectEditor, StartChat } from './Profiles.tsx';
+import { PetStudio } from './PetStudio.tsx';
 import { IssueRow, Question } from './Questions.tsx';
 import { Delegate, ReportView, TaskView } from './Work.tsx';
 import { Access, Devices, Models, Reminders, Settings } from './Preferences.tsx';
@@ -52,6 +53,7 @@ const titles: Record<Sheet['kind'], string> = {
   newBot: '新建 Bot',
   newWorker: '新建 Worker',
   profile: '成员设置',
+  petStudio: '形象工坊',
   project: '项目设置',
   issue: '待处理',
   task: '任务详情',
@@ -434,6 +436,8 @@ function View({ page }: { page: Sheet }) {
     case 'newWorker':
     case 'profile':
       return <ProfileEditor page={page} />;
+    case 'petStudio':
+      return <PetStudio {...page} />;
     case 'project':
       return <ProjectEditor project={page.project} />;
     case 'newProject':
@@ -486,7 +490,11 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
   useLayoutEffect(() => {
     const pane = dialog.current?.querySelector<HTMLElement>('.sheet-body:not([hidden])');
     const input = pane?.querySelector<HTMLElement>('input:not([type=checkbox],[type=color]),textarea');
-    if ((page.kind === 'search' || !matchMedia('(pointer: coarse), (max-width:759px)').matches) && input)
+    if (
+      page.kind !== 'petStudio' &&
+      (page.kind === 'search' || !matchMedia('(pointer: coarse), (max-width:759px)').matches) &&
+      input
+    )
       input.focus({ preventScroll: true });
     else pane?.focus({ preventScroll: true });
   }, [stack.length]);

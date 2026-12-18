@@ -4,7 +4,9 @@ import type { Receipt } from '../store.ts';
 
 export type Scope = { kind: 'private' | 'project'; id: string };
 export type Access = 'none' | 'view' | 'delegate' | 'join';
-export type Pet = { kind: string; color: string };
+const accessories = ['none', 'leaf', 'bloom', 'specs', 'band', 'star'] as const;
+// Missing item uses the shape's original accessory. 'none' explicitly removes it.
+export type Pet = { kind: string; color: string; item?: (typeof accessories)[number] };
 export const tools = ['auto', 'lens', 'wrench', 'brush', 'pencil', 'graph', 'book', 'none'] as const;
 export type Prop = (typeof tools)[number];
 export type Member = {
@@ -143,11 +145,13 @@ export function fields(v: unknown, keys: string[]): asserts v is Dict {
   if (!record(v) || Object.keys(v).some((k) => !keys.includes(k))) throw new Fault('unknown_field', 400);
 }
 export function pet(value: unknown): Pet {
-  fields(value, ['kind', 'color']);
+  fields(value, ['kind', 'color', 'item']);
   const kind = safeId(value.kind);
   if (kind.length > 32 || typeof value.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(value.color))
     throw new Fault('invalid_appearance', 400);
-  return { kind, color: value.color };
+  const result: Pet = { kind, color: value.color };
+  if (value.item !== undefined) result.item = oneOf(value.item, accessories);
+  return result;
 }
 export function label(v: unknown) {
   return inputText(v, 120).trim();

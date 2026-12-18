@@ -1,7 +1,7 @@
 // Compile-time contracts only. No Server, SQLite or Node code is shipped to the renderer.
 import type { Runtime } from '../../server/src/runtime.ts';
 import type { Entry, Receipt } from '../../server/src/store.ts';
-import type { Project, Scope, WorkReceipt, Prop } from '../../server/src/work/model.ts';
+import type { Project, Scope, WorkReceipt, Prop, Pet } from '../../server/src/work/model.ts';
 import type { Ref } from '../../server/src/commands.ts';
 import type { Device } from '../../server/src/devices.ts';
 import type { timeline, workspace } from '../../server/src/workspace.ts';
@@ -24,7 +24,7 @@ export type Member = {
   taskId?: string;
   model?: string;
   effort?: string;
-  pet: { color: string; kind: string };
+  pet: Pet;
   inherits?: boolean;
   tool?: Prop;
   displayTool?: Prop;
@@ -45,6 +45,8 @@ export type Member = {
   recent?: { text: string; at: number; seq: number; direction: 'in' | 'out' };
 };
 export type Home = Snapshot & {
+  petAccessories?: boolean;
+  serverPresets?: boolean;
   sourceLinks?: ReturnType<typeof workspace>['sourceLinks'];
   members: Member[];
   quickArchiveDays: number;

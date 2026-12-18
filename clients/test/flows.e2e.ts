@@ -590,3 +590,132 @@ test(
     assert.match(await p.locator('.mine').last().innerText(), /仅移交睡眠分期摘要/);
   },
 );
+
+test(
+  'pet studio previews, saves a copy, applies only on submit and restores Worker inheritance',
+  { timeout: 40000 },
+  async (t) => {
+    const { p, sheet, button, mark, closed, sid, l, shot, size } = await open(t);
+    const openStudio = () => button('形象工坊').click();
+    const draft = () => sheet.locator('.pet-stage img').getAttribute('src');
+    const original = l.appearance(l.actor(sid)!);
+    await button('成员设置').click();
+    await sheet.getByLabel('职责').fill('负责质量审查');
+    await openStudio();
+    await button('小波').click();
+    await p.keyboard.press('Escape');
+    assert.equal(await sheet.getByLabel('职责').inputValue(), '负责质量审查');
+    await openStudio();
+    await button('松果').click();
+    await sheet.getByLabel('配饰').selectOption('bloom');
+    await sheet.getByLabel('外形').selectOption('cat');
+    assert.equal(await sheet.getByLabel('配饰').inputValue(), 'bloom');
+    await sheet.getByLabel('外形').selectOption('bear');
+    await button('毛色 #6EC8C5').click();
+    const sources = new Set<string>();
+    for (const state of ['休息', '工作', '待回复', '暂停', '完成']) {
+      await sheet.locator('.pet-poses').getByRole('button', { name: state }).click();
+      const image = await draft();
+      assert.ok(image);
+      sources.add(image);
+    }
+    assert.equal(sources.size, 5);
+    await button('存为新形象').click();
+    await sheet.getByRole('status').filter({ hasText: '名称已使用' }).waitFor();
+    await sheet.getByLabel('形象名称').fill('苔藓熊');
+    await button('存为新形象').click();
+    await button('苔藓熊').waitFor();
+    await shot('pet-studio');
+    for (const width of [390, 320]) {
+      await size(width, 830);
+      assert.ok(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+      if (width === 390) await shot('pet-studio-small');
+    }
+    await size(1440, 900);
+    await button('使用此形象').click();
+    assert.deepEqual(l.appearance(l.actor(sid)!), original);
+    await button('保存').click();
+    await closed();
+    const moss = { kind: 'bear', color: '#6EC8C5', item: 'bloom' };
+    assert.deepEqual(l.appearance(l.actor(sid)!), moss);
+    assert.equal(l.actor(sid)!.title, '负责质量审查');
+    await button('切换明暗').click();
+    await button('成员设置').click();
+    await button('新建 Worker').click();
+    await sheet.getByLabel('名字').fill('检查员');
+    await sheet.getByLabel('随身工具').selectOption('lens');
+    await openStudio();
+    await sheet.locator('.pet-poses').getByRole('button', { name: '工作' }).click();
+    await shot('pet-studio-worker');
+    await button('取消').click();
+    assert.equal(await sheet.getByRole('checkbox', { name: /跟随 Alice/ }).isChecked(), true);
+    await button('创建 Worker').click();
+    await mark('检查员');
+    const worker = () => l.roster(l.actor(sid)!).find((m) => m.name === '检查员')!;
+    assert.deepEqual(worker().pet, moss);
+    await button('管理 检查员').click();
+    await openStudio();
+    await button('阿栗').click();
+    await sheet.getByLabel('配饰').selectOption('none');
+    await button('使用此形象').click();
+    await button('保存').click();
+    await closed();
+    assert.deepEqual(worker().pet, { kind: 'fox', color: '#DE7751', item: 'none' });
+    assert.equal(worker().inherits, false);
+    await button('管理 检查员').click();
+    await sheet.getByRole('checkbox', { name: /恢复跟随 Alice/ }).check();
+    await button('保存').click();
+    await closed();
+    assert.deepEqual(worker().pet, moss);
+    assert.equal(worker().inherits, true);
+    assert.equal(worker().displayTool, 'lens');
+  },
+);
+
+test(
+  'pet studio copies a named look into global and team drafts independently of the library',
+  { timeout: 30000 },
+  async (t) => {
+    const { p, sheet, button, closed, l, shot } = await open(t);
+    const team = sheet.getByRole('combobox', { name: '团队模板' });
+    await button('新建全局助手').click();
+    await sheet.getByLabel('名字').fill('林林');
+    await shot('pet-new-bot');
+    await button('形象工坊').click();
+    await sheet.getByLabel('外形').selectOption('pup');
+    await sheet.getByLabel('配饰').selectOption('star');
+    await sheet.getByLabel('自选颜色').fill('#99ccb0');
+    await sheet.getByLabel('形象名称').fill('薄荷星');
+    await button('存为新形象').click();
+    await button('薄荷星').waitFor();
+    await button('使用此形象').click();
+    await button('创建助手').click();
+    await closed();
+    await p.locator('main .who').filter({ hasText: '林林' }).waitFor();
+    await button('新建项目').click();
+    await sheet.getByLabel('项目名称').fill('山谷');
+    await team.selectOption({ label: '科研探索' });
+    await sheet.locator('.branch-row button').first().click();
+    await button('形象工坊').click();
+    await button('薄荷星').click();
+    await button('使用此形象').click();
+    await sheet.locator('summary').filter({ hasText: '团队模板' }).click();
+    await sheet.getByLabel('团队模板名称').fill('星星组');
+    await button('保存团队模板').click();
+    await team.selectOption({ label: '轻量启动' });
+    await team.selectOption({ label: '星星组' });
+    await sheet.locator('.branch-row button').first().click();
+    const name = await sheet.getByLabel('名字').inputValue();
+    await button('形象工坊').click();
+    await button('删除形象 薄荷星').click();
+    await button('删除').click();
+    await button('薄荷星').waitFor({ state: 'hidden' });
+    await button('取消').click();
+    await button('创建项目').click();
+    await closed();
+    for (const who of ['林林', name]) {
+      const m = l.db.prepare("SELECT data FROM members WHERE json_extract(data,'$.name')=?").get(who);
+      assert.deepEqual(JSON.parse(String(m?.data)).pet, { kind: 'pup', color: '#99ccb0', item: 'star' });
+    }
+  },
+);

@@ -1,6 +1,19 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { Client, Data } from './client.ts';
-import type { Api, Home, Project, Member, Session, Task, Ref, Issue, Message, Post, Params } from './api.ts';
+import type {
+  Api,
+  Home,
+  Project,
+  Member,
+  Session,
+  Task,
+  Ref,
+  Issue,
+  Message,
+  Post,
+  Params,
+  Prop,
+} from './api.ts';
 import { explain } from './errors.ts';
 
 export type Panel = 'overview' | 'work' | 'members' | 'board' | 'files' | 'memory';
@@ -35,6 +48,7 @@ export type Sheet =
   | { kind: 'newBot'; project?: Project }
   | { kind: 'newWorker'; bot: Member }
   | { kind: 'profile'; member: Member }
+  | { kind: 'petStudio'; pet: Member['pet']; prop?: Prop; apply: (pet: Member['pet']) => void }
   | { kind: 'issue'; issue: Issue }
   | { kind: 'task'; taskId: string; botId: string }
   | { kind: 'report'; taskId: string; botId: string; version: number }

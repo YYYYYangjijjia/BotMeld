@@ -56,6 +56,7 @@ export function workspace(app: Runtime, device = 'server') {
     ...snapshot,
     sourceLinks: app.independent.links(),
     quickArchiveDays: app.quick.days(),
+    petAccessories: true,
     projects,
     members: [...members, ...direct],
     counts,
