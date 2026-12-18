@@ -3,7 +3,7 @@ import { Bell, BellOff, LockKeyhole, Pause, Play, Settings2, Square } from 'luci
 import type { Member, NativeRow } from './api.ts';
 import { useUI } from './context.ts';
 import { tr } from './locale.ts';
-import { controlFor, inProgress, type NativeEdit } from './native-state.ts';
+import { canBorrow, controlFor, inProgress, lostBinding, type NativeEdit } from './native-state.ts';
 import { Avatar, CopyButton, Field, Icon } from './shared.tsx';
 
 export type NativeActions = {
@@ -88,6 +88,38 @@ export function ManagedHandoff(props: NativeActions) {
   );
 }
 
+function Unlink({ props }: { props: NativeActions }) {
+  const { row, disabled } = props;
+  const confirm = useConfirm(props);
+  const abandon = lostBinding(row);
+  return (
+    <button
+      className="link danger"
+      disabled={
+        disabled ||
+        row.controller !== 'none' ||
+        inProgress(row.run) ||
+        (row.run?.phase === 'uncertain' && !abandon)
+      }
+      onClick={() =>
+        confirm(
+          abandon ? { kind: 'unlink', abandon: true } : { kind: 'unlink' },
+          abandon ? tr('放弃核对并解除关联') : tr('解除关联'),
+          abandon
+            ? tr(
+                '无法再核实本轮结果。解除关联会保留未核对回执，移除本机草稿和后续访问。原生端的工作仍可能继续。',
+              )
+            : tr('将撤销跟进、读取和后续代发，并移除此会话的本机草稿。保留原生历史。'),
+          abandon ? tr('确认放弃核对并解除关联') : tr('确认解除关联'),
+          true,
+        )
+      }
+    >
+      {tr('解除关联')}
+    </button>
+  );
+}
+
 export function Access({ props, bots, done }: { props: NativeActions; bots: Member[]; done: () => void }) {
   const { row, change, disabled } = props;
   const confirm = useConfirm(props);
@@ -101,7 +133,8 @@ export function Access({ props, bots, done }: { props: NativeActions; bots: Memb
     allowed.some((id) => !row.allowedBots.includes(id));
   const idle = row.state === 'idle' && !inProgress(row.run) && row.run?.phase !== 'uncertain';
   const other = row.controller === 'other';
-  const canEnable = row.features.send && idle && !other;
+  const external = canBorrow(row);
+  const canEnable = (row.features.send && idle && !other) || external;
   return (
     <div className="native-access scroll">
       <div className="section-title">
@@ -110,7 +143,7 @@ export function Access({ props, bots, done }: { props: NativeActions; bots: Memb
           {tr('返回会话')}
         </button>
       </div>
-      {(row.features.send || row.writable) && (
+      {(row.features.send || row.writable || external) && (
         <label className="row">
           <input
             type="checkbox"
@@ -123,9 +156,11 @@ export function Access({ props, bots, done }: { props: NativeActions; bots: Memb
         </label>
       )}
       <small>
-        {row.features.send
-          ? tr('沿用原生账户、工具和权限。关闭发送后，已授权的 Bot 仍可跟进。')
-          : tr('此引擎当前未开放原生发送。')}
+        {external
+          ? tr('允许在原生权限内接管当前轮次，空闲后可发送。')
+          : row.features.send
+            ? tr('沿用原生账户、工具和权限。关闭发送后，已授权的 Bot 仍可跟进。')
+            : tr('此引擎当前未开放原生发送。')}
       </small>
       {!!bots.length && <h3>{tr('授权项目 Bot')}</h3>}
       {bots.map((b) => {
@@ -138,7 +173,7 @@ export function Access({ props, bots, done }: { props: NativeActions; bots: Memb
                 type="checkbox"
                 aria-label={tr('授权 {0}', b.name)}
                 checked={allowed.includes(b.id)}
-                disabled={disabled || (other && !granted)}
+                disabled={disabled || ((other || lostBinding(row)) && !granted)}
                 onChange={(e) =>
                   allow(e.target.checked ? [...allowed, b.id] : allowed.filter((id) => id !== b.id))
                 }
@@ -205,23 +240,7 @@ export function Access({ props, bots, done }: { props: NativeActions; bots: Memb
           </button>
         </details>
       )}
-      <button
-        className="link danger"
-        disabled={
-          disabled || row.controller !== 'none' || inProgress(row.run) || row.run?.phase === 'uncertain'
-        }
-        onClick={() =>
-          confirm(
-            { kind: 'unlink' },
-            tr('解除关联'),
-            tr('将撤销跟进、读取和后续代发，并移除此会话的本机草稿。保留原生历史。'),
-            tr('确认解除关联'),
-            true,
-          )
-        }
-      >
-        {tr('解除关联')}
-      </button>
+      <Unlink props={props} />
     </div>
   );
 }
@@ -235,8 +254,7 @@ export function NativeToolbar({ props, show }: { props: NativeActions; show: () 
     !active &&
     row.run?.phase !== 'uncertain' &&
     row.writable &&
-    row.state === 'idle' &&
-    row.features.send;
+    ((row.state === 'idle' && row.features.send) || canBorrow(row));
   return (
     <div className="native-bar">
       <button className="link" onClick={show}>
@@ -258,7 +276,7 @@ export function NativeToolbar({ props, show }: { props: NativeActions; show: () 
       {row.controller === 'mine' && (
         <button
           className="link"
-          disabled={disabled || active}
+          disabled={disabled || (active && (!row.run?.external || row.run.phase === 'interrupting'))}
           onClick={() => void change({ kind: 'release' })}
         >
           {tr('交还控制')}
@@ -272,7 +290,9 @@ export function NativeToolbar({ props, show }: { props: NativeActions; show: () 
             confirm(
               { kind: 'claim' },
               tr('临时接管'),
-              tr('由这台设备暂时控制原生会话。处理完后请交还控制。'),
+              canBorrow(row)
+                ? tr('按当前原生轮次接入观察及中断。原生端也能继续操作。交还只退出控制，不会停止工作。')
+                : tr('由这台设备暂时控制原生会话。处理完后请交还控制。'),
               tr('接管会话'),
             )
           }
@@ -289,6 +309,13 @@ export function NativeControl(props: NativeActions) {
   const confirm = useConfirm(props);
   const run = row.run;
   if (!run) return null;
+  if (lostBinding(row))
+    return (
+      <div className="native-alert">
+        <span>{tr('会话无法核实，本轮可能仍在运行。')}</span>
+        {row.controller === 'none' && <Unlink props={props} />}
+      </div>
+    );
   if (run.phase === 'uncertain')
     return (
       <div className="native-alert">

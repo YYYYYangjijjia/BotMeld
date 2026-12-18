@@ -49,9 +49,30 @@ export function inProgress(run?: NativeRun) {
   return !!run && ['opening', 'submitted', 'running', 'paused', 'interrupting'].includes(run.phase);
 }
 
+export function canBorrow(row: NativeRow) {
+  return (
+    row.linked &&
+    !row.managed &&
+    row.controller === 'none' &&
+    row.state === 'busy' &&
+    row.features.takeover &&
+    !inProgress(row.run) &&
+    row.run?.phase !== 'uncertain'
+  );
+}
+
+export function lostBinding(row: NativeRow) {
+  return (
+    !row.features.read &&
+    row.run?.phase === 'uncertain' &&
+    (row.reason === 'native_not_found' || row.reason === 'native_changed')
+  );
+}
+
 export function controlFor(row: NativeRow) {
   const run = row.run;
   if (!run?.turnId || row.controller === 'other' || !['running', 'paused'].includes(run.phase)) return;
+  if (run.external && row.controller !== 'mine') return;
   return { runId: run.id, turnId: run.turnId, control: run.control };
 }
 

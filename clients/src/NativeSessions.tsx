@@ -7,6 +7,7 @@ import { Icon, Loading, Row, Empty, Time } from './shared.tsx';
 import { explain } from './errors.ts';
 import {
   canWrite,
+  canBorrow,
   draftKey,
   draftPrefix,
   inProgress,
@@ -33,6 +34,7 @@ const phases: Record<NativeRun['phase'], string> = translated({
   interrupting: '正在中断',
   completed: '已完成',
   interrupted: '已中断',
+  released: '已交还',
   failed: '执行失败',
   uncertain: '结果待核对',
   rejected: '请求已拒绝',
@@ -143,16 +145,25 @@ function Directory({
   );
 }
 
-function receipt(run: NativeRun, bots: Member[]) {
+function Receipt({ run, bots }: { run: NativeRun; bots: Member[] }) {
+  const { jump } = useUI();
+  const source = run.source;
+  const actor = bots.find((b) => b.id === run.botId);
   return (
-    <div className="native-receipt" key={run.id}>
+    <div className="native-receipt">
       <strong>
-        {run.botId ? tr('{0} · 代发', bots.find((b) => b.id === run.botId)?.name ?? 'Bot') : tr('我直接发')}
+        {run.external
+          ? tr('原生端发起')
+          : run.botId
+            ? tr('{0} · 代发', actor?.name ?? 'Bot')
+            : tr('我直接发')}
       </strong>
-      <small>
-        {phases[run.phase]}
-        {run.source ? ' · ' + tr('来源 v{0}', run.source.version) : ''}
-      </small>
+      <small>{phases[run.phase]}</small>
+      {source && actor?.sessionId === source.sessionId && (
+        <button className="link" onClick={() => jump(source.sessionId, source.messageId)}>
+          {tr('来源 v{0}', source.version)}
+        </button>
+      )}
       <Time at={run.endedAt ?? run.at} />
       {run.reason && <small>{explain(run.reason)}</small>}
     </div>
@@ -161,6 +172,7 @@ function receipt(run: NativeRun, bots: Member[]) {
 
 function History({
   page,
+  submitted,
   row,
   bots,
   preview,
@@ -168,6 +180,7 @@ function History({
   loading,
 }: {
   page: NativePage;
+  submitted?: string;
   row: NativeRow;
   bots: Member[];
   preview: boolean;
@@ -180,6 +193,9 @@ function History({
   const run = row.run;
   const live = !preview && run && (inProgress(run) || run.phase === 'uncertain');
   const history = page.messages ?? [];
+  const lastInput = history.findLast((m) => m.role === 'user');
+  const awaiting =
+    live && submitted && !(lastInput?.text === submitted && lastInput.at && lastInput.at >= run.at - 1000);
   useLayoutEffect(() => {
     const el = log.current;
     if (!el) return;
@@ -219,7 +235,9 @@ function History({
           <summary>
             {tr('历史回执')} · {records.length}
           </summary>
-          {records.map((r) => receipt(r, bots))}
+          {records.map((r) => (
+            <Receipt key={r.id} run={r} bots={bots} />
+          ))}
         </details>
       )}
       {history.map((m) => (
@@ -241,7 +259,12 @@ function History({
       {!history.length && !live && (loading ? <Loading /> : <Empty>{tr('暂无可显示的原生消息。')}</Empty>)}
       {run && !preview && (
         <>
-          {receipt(run, bots)}
+          {awaiting && (
+            <article className="native-message user">
+              <div className="native-body">{submitted}</div>
+            </article>
+          )}
+          <Receipt run={run} bots={bots} />
           {run.phase === 'interrupted' && <small>{tr('已有输出和文件改动仍保留。')}</small>}
           {live && run.text && (
             <article className="native-message assistant">
@@ -466,6 +489,7 @@ function Detail({
   const {
     row,
     page: record,
+    submitted,
     busy,
     loading,
     error,
@@ -559,6 +583,7 @@ function Detail({
               {row.features.read ? (
                 <History
                   page={record}
+                  submitted={submitted}
                   row={row}
                   bots={bots}
                   preview={preview}
@@ -571,7 +596,14 @@ function Detail({
               {!preview && (
                 <>
                   <NativeControl {...props} />
-                  {row.features.send || row.writable ? (
+                  {canBorrow(row) && !row.writable ? (
+                    <div className="native-alert">
+                      <span>{tr('授权后可临时接管原生端正在执行的轮次。')}</span>
+                      <button className="link" onClick={() => show(true)}>
+                        {tr('设置权限')}
+                      </button>
+                    </div>
+                  ) : row.features.send || row.writable ? (
                     <Editor
                       projectId={projectId}
                       props={props}

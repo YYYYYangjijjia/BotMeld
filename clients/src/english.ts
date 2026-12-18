@@ -1822,6 +1822,18 @@ export const english = {
     'This session is in the native app. Take it back to continue chatting.',
   查看交接: 'View handoff',
   原生会话有新进展: 'New activity in a native session',
+  已交还: 'Control released',
+  原生端发起: 'Started in native app',
+  放弃核对并解除关联: 'Leave unverified and unlink',
+  确认放弃核对并解除关联: 'Unlink without verifying',
+  '无法再核实本轮结果。解除关联会保留未核对回执，移除本机草稿和后续访问。原生端的工作仍可能继续。':
+    'This turn can no longer be verified. Unlinking keeps the unverified receipt and removes local drafts and future access. Work may still be running in the native app.',
+  '会话无法核实，本轮可能仍在运行。': 'We could not verify the session. This turn may still be running.',
+  '按当前原生轮次接入观察及中断。原生端也能继续操作。交还只退出控制，不会停止工作。':
+    'Observe or interrupt the current turn. The native app can still control it. Releasing control leaves the work running.',
+  '允许在原生权限内接管当前轮次，空闲后可发送。':
+    'Allow control of this turn with native permissions and sending once the session is idle.',
+  '授权后可临时接管原生端正在执行的轮次。': 'Grant access to take temporary control of the current native turn.',
   '{0} 代发': 'Send via {0}',
   '{0} · 代发': 'Sent via {0}',
 } as const;

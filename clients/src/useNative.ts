@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { operationId, type NativeCommand, type NativePage, type NativeRow } from './api.ts';
 import { useUI } from './context.ts';
 import { code, explain, networkProblem } from './errors.ts';
-import { draftPrefix, inProgress, reconcile, type NativeEdit } from './native-state.ts';
+import { draftPrefix, inProgress, lostBinding, reconcile, type NativeEdit } from './native-state.ts';
 
 const unavailable = new Set([
   'native_not_found',
@@ -27,6 +27,9 @@ export function useNative(projectId: string, key: string, unlinked: () => void, 
   const gate = useRef<number | undefined>(undefined);
   const serial = useRef(0);
   const current = useRef<NativePage>(page);
+  // A live user submission may precede the corresponding native history item.
+  // Keep only the local turn's text while it is running.
+  const liveInput = useRef<{ commandId: string; text: string } | undefined>(undefined);
   const prefix = draftPrefix(projectId, key);
   const row = page?.items[0];
   function usable() {
@@ -51,15 +54,19 @@ export function useNative(projectId: string, key: string, unlinked: () => void, 
     if (!entry || entry.key !== key) throw Error('native_not_found');
     const previous = current.current;
     const updated =
-      entry.linked && entry.features.read && !entry.managed
+      entry.linked && entry.features.read && !entry.managed && !lostBinding(entry)
         ? { ...previous, ...next }
         : { items: next.items };
     current.current = updated;
     set(updated);
+    if (!inProgress(entry.run)) liveInput.current = undefined;
     if (!entry.linked || entry.managed) clearDrafts();
     else
       for (const [id, draft] of Object.entries(client.snapshot().nativeDrafts)) {
         if (!id.startsWith(prefix) || !draft.pending) continue;
+        if (entry.run?.commandId === draft.pending && inProgress(entry.run)) {
+          liveInput.current = { commandId: draft.pending, text: draft.text };
+        }
         const checked = reconcile(draft, updated);
         if (checked !== draft) client.nativeDraft(id, checked);
       }
@@ -90,8 +97,19 @@ export function useNative(projectId: string, key: string, unlinked: () => void, 
         if (!valid()) return;
         observed = store(status);
       }
-      const ended = mode === 'poll' && !inProgress(observed?.run) && observed?.state !== 'busy';
-      if (observed?.linked && !observed.managed && observed.features.read && (mode !== 'poll' || ended)) {
+      // A borrowed turn can finish with the old scan still marked busy.
+      // Fetch its tail once even if the other app is still connected.
+      const ended =
+        mode === 'poll' &&
+        !inProgress(observed?.run) &&
+        (inProgress(previous?.items[0]?.run) || observed?.state !== 'busy');
+      if (
+        observed?.linked &&
+        !observed.managed &&
+        observed.features.read &&
+        !lostBinding(observed) &&
+        (mode !== 'poll' || ended)
+      ) {
         const next = await call({ kind: 'read', projectId, key, before });
         if (!valid()) return;
         if (before && next.messages && previous?.messages && next.items[0]?.linked) {
@@ -200,5 +218,9 @@ export function useNative(projectId: string, key: string, unlinked: () => void, 
       }
     }
   }
-  return { row, page, busy, loading, error, load, change };
+  const submitted =
+    row?.run?.received && row.run.commandId === liveInput.current?.commandId
+      ? liveInput.current.text
+      : undefined;
+  return { row, page, submitted, busy, loading, error, load, change };
 }

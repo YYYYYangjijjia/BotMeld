@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canBorrow,
   canWrite,
   controlFor,
   draftKey,
+  lostBinding,
   nativeTarget,
   reconcile,
   relayFrom,
@@ -110,6 +112,26 @@ test('native sender drafts and exact source permissions are separate from model 
     nativeTarget({ native: { projectId: 'p', key: 'k', kind: 'settings' } } as unknown as Attention),
     { projectId: 'p', key: 'k' },
   );
+});
+
+test('only a confirmed live binding can be borrowed, and only an invalid binding may bypass review', () => {
+  const busy: NativeRow = {
+    ...idle,
+    state: 'busy',
+    features: { ...idle.features, takeover: true, send: false },
+  };
+  assert.ok(canBorrow(busy));
+  assert.ok(!canBorrow({ ...busy, controller: 'other' }));
+  assert.ok(!canBorrow({ ...busy, features: { ...busy.features, takeover: false } }));
+  const borrowed: NativeRow = { ...busy, run: { ...run, external: true } };
+  assert.ok(!canBorrow(borrowed));
+  assert.equal(controlFor(borrowed), undefined);
+  assert.ok(controlFor({ ...borrowed, controller: 'mine' }));
+  const uncertain: NativeRow = { ...busy, run: { ...run, phase: 'uncertain', reason: 'native_changed' } };
+  assert.ok(!lostBinding(uncertain));
+  const invalid = { ...uncertain, reason: 'native_not_found', features: { ...busy.features, read: false } };
+  assert.ok(lostBinding(invalid));
+  assert.ok(!lostBinding({ ...invalid, reason: 'native_unavailable' }));
 });
 
 test('acknowledgments never consume a different draft or retry an uncertain native submission', () => {

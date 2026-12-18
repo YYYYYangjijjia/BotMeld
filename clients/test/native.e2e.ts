@@ -17,6 +17,8 @@ function personal() {
   const actions: string[] = [];
   const reads: (string | undefined)[] = [];
   let busy = false;
+  let externalTurn: string | undefined;
+  let profile = 'b'.repeat(64);
   let revision = 1;
   const thread = (cwd: string): NativeThread => ({
     cwd,
@@ -25,7 +27,8 @@ function personal() {
     title: '传感器校准',
     model: 'Lab model',
     account: 'a'.repeat(64),
-    profile: 'b'.repeat(64),
+    profile,
+    externalTurn,
     updatedAt: now - 300000 + revision,
     version: 'turn-' + revision,
     state: busy ? 'busy' : 'idle',
@@ -33,10 +36,10 @@ function personal() {
       read: true,
       observe: true,
       send: !busy,
-      pause: true,
+      pause: !externalTurn,
       interrupt: true,
       images: true,
-      takeover: false,
+      takeover: !!externalTurn,
       convert: true,
     },
   });
@@ -51,6 +54,34 @@ function personal() {
       reads.push(before);
       const end = before ? transcript.findIndex((m) => m.id === before) : transcript.length;
       return { thread: thread(key.cwd), messages: transcript.slice(before ? 0 : 1, end), more: !before };
+    },
+    async takeover(input) {
+      assert.equal(input.thread.externalTurn, externalTurn);
+      assert.equal(input.text, '');
+      assert.ok(input.detach);
+      const finish = Promise.withResolvers<void>();
+      input.commit();
+      input.detach.addEventListener(
+        'abort',
+        () => {
+          actions.push('detached');
+          finish.resolve();
+        },
+        { once: true },
+      );
+      input.started({
+        id: input.thread.externalTurn!,
+        interrupt: async () => {
+          actions.push('stop-borrowed');
+          externalTurn = undefined;
+          busy = false;
+          revision++;
+          finish.resolve();
+        },
+      });
+      input.output({ kind: 'delta', text: '外部正在核查数据…' });
+      await finish.promise;
+      return { status: input.detach.aborted ? 'completed' : 'interrupted' };
     },
     async run(input) {
       const { text } = input;
@@ -97,6 +128,15 @@ function personal() {
     sent,
     actions,
     reads,
+    external: () => {
+      busy = true;
+      externalTurn = 'active-measurement';
+      revision++;
+    },
+    rebind: () => {
+      profile = 'c'.repeat(64);
+      revision++;
+    },
     busy: (value: boolean) => {
       busy = value;
       revision++;
@@ -225,6 +265,7 @@ test(
     await sheet.getByText('读取样本表').waitFor();
     assert.deepEqual(fixture.sent, [{ text: '  first\n  raw text  ', images: 0 }]);
     await editor.fill('下轮草稿');
+    await sheet.getByText('first raw text').waitFor();
     assert.ok(await send.isDisabled());
     await shot('native-live');
     for (const width of [390, 320]) {
@@ -398,5 +439,67 @@ test(
     assert.equal(app.native?.away(converted.sessionId), false);
     assert.equal(l.state(converted.sessionId)?.binding?.nativeId, 'isolated-sensor');
     assert.equal(fixture.sent.length, 0);
+  },
+);
+
+test(
+  'borrowing an external turn distinguishes detaching from interrupting',
+  { timeout: 45000 },
+  async (t) => {
+    const { button, sheet, fixture, link, authorize, shot } = await launch(t);
+    fixture.external();
+    await link();
+    assert.equal(await button('临时接管').count(), 0);
+    await authorize();
+    const borrow = async () => {
+      await button('临时接管').click();
+      await sheet.getByText(/交还只退出控制/).waitFor();
+      await button('接管会话').click();
+      await sheet.getByText('外部正在核查数据…').waitFor();
+      await button('中断本轮').waitFor();
+      assert.equal(await button('暂停执行').count(), 0);
+    };
+    await borrow();
+    await shot('native-borrow');
+    await button('交还控制').click();
+    await sheet.getByText('已交还', { exact: true }).waitFor();
+    assert.equal(await button('中断本轮').count(), 0);
+    assert.deepEqual(fixture.actions, ['detached']);
+    await borrow();
+    await button('中断本轮').click();
+    await sheet.getByText('已有输出和文件改动仍保留。').waitFor();
+    await sheet.locator('.native-heading').filter({ hasText: '空闲' }).waitFor();
+    assert.deepEqual(fixture.actions, ['detached', 'stop-borrowed']);
+    assert.equal(fixture.sent.length, 0);
+  },
+);
+
+test(
+  'an expired native identity permits an explicit unlink while keeping the uncertain receipt',
+  { timeout: 42000 },
+  async (t) => {
+    const { button, sheet, fixture, link, authorize, entry, editor, send, store } = await launch(t);
+    await link();
+    await authorize();
+    await editor.fill('unverified');
+    await send.click();
+    await button('我已核对').waitFor();
+    await button('访问权限').click();
+    assert.ok(await button('解除关联').isDisabled());
+    fixture.rebind();
+    await button('返回外部会话').click();
+    await entry().click();
+    await button('解除关联').click();
+    await sheet.getByText(/原生端的工作仍可能继续/).waitFor();
+    await button('确认放弃核对并解除关联').click();
+    await entry().waitFor();
+    assert.equal(store.db.prepare('SELECT count(*) n FROM native_links').get()?.n, 0);
+    assert.equal(
+      store.db
+        .prepare("SELECT count(*) n FROM native_receipts WHERE json_extract(data,'$.phase')='uncertain'")
+        .get()?.n,
+      1,
+    );
+    assert.equal(fixture.sent.length, 1);
   },
 );
