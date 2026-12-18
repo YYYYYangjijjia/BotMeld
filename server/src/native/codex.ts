@@ -6,6 +6,7 @@ import { accountKey } from '../codex/session.ts';
 import { codexEnvironment, Host } from '../codex/host.ts';
 import { Wire } from '../codex/wire.ts';
 import { execute } from './codex-turn.ts';
+import { withControlHost, type ControlHost } from './codex-socket.ts';
 import type { NativeIdentity, NativeMessage, NativeProvider, NativeThread } from './provider.ts';
 
 const usable = new Set(['cli', 'vscode', 'exec', 'appServer']);
@@ -122,7 +123,7 @@ function threadInfo(
       read: true,
       send: false,
       observe: true,
-      interrupt: true,
+      interrupt: false,
       pause: false,
       takeover: false,
       convert: false,
@@ -141,8 +142,8 @@ function applyOwnership(items: Entry[], pid?: number) {
     } else if (known && thread.model) {
       thread.state = 'idle';
       thread.features.send = true;
+      thread.features.interrupt = true;
       thread.features.convert = true;
-      thread.features.takeover = true;
     } else thread.reason = 'native_unverified';
   }
 }
@@ -220,7 +221,18 @@ async function history(wire: Wire, id: string, before?: string) {
 
 // No call to localCodex, thread/start or the managed tool registry. The
 // provider never overrides model, search, sandbox, approvals or instructions.
-export function createCodexProvider(): NativeProvider {
+export function createCodexProvider(controlSocket?: string): NativeProvider {
+  function nativeHome() {
+    return realpathSync(codexEnvironment().CODEX_HOME || join(homedir(), '.codex'));
+  }
+  async function context(wire: Wire, cwd: string) {
+    const home = nativeHome();
+    const account = await accountKey(wire);
+    const config = digest(
+      scope(object(await wire.request('config/read', { cwd, includeLayers: false })).config),
+    );
+    return (t: Dict, managed = false) => threadInfo(t, cwd, home, account, config, managed);
+  }
   async function use<T>(
     cwd: string,
     fn: (ctx: {
@@ -233,7 +245,6 @@ export function createCodexProvider(): NativeProvider {
   ) {
     if (realpathSync(cwd) !== cwd) throw changed();
     const env = codexEnvironment();
-    const home = realpathSync(env.CODEX_HOME || join(homedir(), '.codex'));
     const host = new Host({ bin: 'codex', args: ['app-server', '--stdio'], env, cwd });
     let receive: Handler | undefined, failed: (() => void) | undefined;
     const wire: Wire = new Wire(
@@ -250,14 +261,10 @@ export function createCodexProvider(): NativeProvider {
         capabilities: { experimentalApi: true },
       });
       wire.notify('initialized');
-      const account = await accountKey(wire);
-      const config = digest(
-        scope(object(await wire.request('config/read', { cwd, includeLayers: false })).config),
-      );
-      const parse = (t: Dict) => threadInfo(t, cwd, home, account, config);
+      const parse = await context(wire, cwd);
       async function lookup(id: string, managed = false) {
         const info = object(await wire.request('thread/read', { threadId: id }));
-        const entry = threadInfo(object(info.thread), cwd, home, account, config, managed);
+        const entry = parse(object(info.thread), managed);
         if (!entry || entry.thread.id !== id) throw new Fault('native_not_found', 404);
         applyOwnership([entry], host.child.pid);
         return entry;
@@ -288,6 +295,89 @@ export function createCodexProvider(): NativeProvider {
     )
       throw changed();
   }
+  function sandboxOf(resumed: Dict, cwd: string) {
+    const sandbox = object(resumed.sandbox);
+    if (
+      !['readOnly', 'workspaceWrite'].includes(String(sandbox.type)) ||
+      (Array.isArray(sandbox.writableRoots) && sandbox.writableRoots.some((p) => p !== cwd))
+    )
+      throw new Fault('native_denied', 403);
+  }
+  function verifyLive(owner: ControlHost, entry: Entry | undefined, key: NativeThread) {
+    if (
+      !entry ||
+      !entry.loaded ||
+      entry.thread.state !== 'busy' ||
+      !key.model ||
+      entry.thread.model !== key.model
+    )
+      throw changed();
+    verified(entry.thread, key);
+    const { path } = entry;
+    const { known, own, foreign } = writerState(new Set([path]), owner.pid);
+    if (!known || !own.has(path) || foreign.has(path)) throw unknown();
+    owner.check();
+    return entry;
+  }
+  // A private stdio process cannot identify a foreign live turn. Ask only
+  // the configured host and only about a known, same-project rollout it owns.
+  async function live(owner: ControlHost, key: NativeThread) {
+    if (realpathSync(key.cwd) !== key.cwd) throw changed();
+    const parse = await context(owner.wire, key.cwd);
+    const threadId = key.id;
+    const data = object(await owner.wire.request('thread/read', { threadId }, 3000));
+    const { thread } = verifyLive(owner, parse(object(data.thread)), key);
+    const page = object(
+      await owner.wire.request(
+        'thread/turns/list',
+        {
+          threadId,
+          limit: 1,
+          sortDirection: 'desc',
+          itemsView: 'notLoaded',
+        },
+        3000,
+      ),
+    );
+    const turn = Array.isArray(page.data) && page.data[0];
+    if (!record(turn) || turn.status !== 'inProgress') throw changed();
+    const id = string(turn.id);
+    owner.check();
+    thread.externalTurn = id;
+    thread.features.takeover = true;
+    thread.features.interrupt = true;
+    // Content grows while a user is deciding. Bind the action to the live
+    // host incarnation, model and native turn rather than a transient length.
+    thread.version = digest([owner.identity, threadId, id, thread.model, thread.profile, thread.account]);
+    return thread;
+  }
+  async function observe(entries: Entry[]) {
+    if (!controlSocket) return;
+    const busy = entries.filter(({ thread }) => thread.state === 'busy' && thread.model);
+    if (!busy.length) return;
+    try {
+      const deadline = AbortSignal.timeout(6000);
+      await withControlHost(
+        controlSocket,
+        async (owner) => {
+          const { known, own, foreign } = writerState(new Set(busy.map((e) => e.path)), owner.pid);
+          if (!known) return;
+          for (const item of busy) {
+            if (deadline.aborted) return;
+            if (!own.has(item.path) || foreign.has(item.path)) continue;
+            try {
+              item.thread = await live(owner, item.thread);
+            } catch {
+              // Stale/unprovable turns stay busy and read-only.
+            }
+          }
+        },
+        deadline,
+      );
+    } catch {
+      // An absent or untrusted optional socket never disables native history.
+    }
+  }
   return {
     engine: 'codex',
     inspectManaged: (cwd, id) => use(cwd, async ({ lookup }) => (await lookup(id, true)).thread),
@@ -314,13 +404,15 @@ export function createCodexProvider(): NativeProvider {
           cursor = string(list.nextCursor);
         }
         applyOwnership(items);
+        await observe(items);
         return items.map((r) => r.thread);
       }),
     read: (key, before) =>
       use(key.cwd, async ({ wire, lookup }) => {
-        const { thread } = await lookup(key.id);
-        verified(thread, key);
-        return { thread, ...(await history(wire, key.id, before)) };
+        const entry = await lookup(key.id);
+        verified(entry.thread, key);
+        await observe([entry]);
+        return { thread: entry.thread, ...(await history(wire, key.id, before)) };
       }),
     run: (input) =>
       use(input.thread.cwd, async ({ wire, host, lookup, handle }) => {
@@ -341,12 +433,7 @@ export function createCodexProvider(): NativeProvider {
           throw changed();
         if (resumed.model !== thread.model) throw new Fault('native_model_changed', 409);
         if (object(target.status).type !== 'idle') throw new Fault('native_busy', 409);
-        const sandbox = object(resumed.sandbox);
-        if (
-          !['readOnly', 'workspaceWrite'].includes(String(sandbox.type)) ||
-          (Array.isArray(sandbox.writableRoots) && sandbox.writableRoots.some((p) => p !== key.cwd))
-        )
-          throw new Fault('native_denied', 403);
+        sandboxOf(resumed, key.cwd);
         const owner = () => writerState(new Set([path]), host.child.pid);
         const { known, own, foreign } = owner();
         if (!known || !own.has(path) || foreign.has(path)) throw new Fault('native_busy', 409);
@@ -354,5 +441,55 @@ export function createCodexProvider(): NativeProvider {
         if (owner().foreign.size) return { status: 'uncertain', reason: 'native_conflict' } as const;
         return result;
       }),
+    takeover: controlSocket
+      ? async (input) => {
+          const key = input.thread;
+          const id = key.externalTurn;
+          if (!key.features.takeover || !id || key.state !== 'busy' || input.text || input.images?.length)
+            throw changed();
+          const detached = { status: 'uncertain', reason: 'native_detached' } as const;
+          try {
+            const result = await withControlHost(
+              controlSocket,
+              async (owner) => {
+                const verify = async () => {
+                  const current = await live(owner, key);
+                  if (current.externalTurn !== id || current.version !== key.version) throw changed();
+                };
+                await verify();
+                return execute(owner.wire, input, owner.listen, {
+                  id,
+                  verify,
+                  attach: async () => {
+                    // On a loaded thread resume subscribes this client. Do not
+                    // supply a model, sandbox, permission, tool or prompt override.
+                    const r = object(await owner.wire.request('thread/resume', { threadId: key.id }, 5000));
+                    const t = object(r.thread);
+                    if (r.model !== key.model || r.cwd !== key.cwd) throw changed();
+                    sandboxOf(r, key.cwd);
+                    const parse = await context(owner.wire, key.cwd);
+                    verifyLive(owner, parse(t), key);
+                    const tail = Array.isArray(t.turns) && t.turns.at(-1);
+                    if (
+                      !record(tail) ||
+                      tail.id !== id ||
+                      tail.status !== 'inProgress' ||
+                      !Array.isArray(tail.items)
+                    )
+                      throw changed();
+                    await verify();
+                    return tail.items;
+                  },
+                });
+              },
+              input.detach,
+            );
+            return input.detach?.aborted ? detached : result;
+          } catch (e) {
+            if (input.detach?.aborted) return detached;
+            throw e;
+          }
+        }
+      : undefined,
   };
 }

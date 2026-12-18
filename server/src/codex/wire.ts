@@ -1,4 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import type WebSocket from 'ws';
 import { Fault, record, type Dict } from '../common.ts';
 
 export type RpcId = number | string;
@@ -10,7 +11,7 @@ type Pending = {
 
 // No implicit resends. A timed out request may already have started a real operation.
 export class Wire {
-  private readonly child: ChildProcessWithoutNullStreams;
+  private readonly transport: ChildProcessWithoutNullStreams | WebSocket;
   private readonly onMessage: (method: string, params: unknown, id?: RpcId) => void;
   private readonly onFailure: (error: Fault) => void;
   private readonly pending = new Map<number, Pending>();
@@ -21,15 +22,30 @@ export class Wire {
   private readonly limit: number;
 
   constructor(
-    child: ChildProcessWithoutNullStreams,
+    child: ChildProcessWithoutNullStreams | WebSocket,
     onMessage: (method: string, params: unknown, id?: RpcId) => void,
     onFailure: (error: Fault) => void,
     frameLimit = 16 * 1024 * 1024,
   ) {
-    this.child = child;
+    this.transport = child;
     this.onMessage = onMessage;
     this.onFailure = onFailure;
     this.limit = frameLimit;
+    if (!('stdout' in child)) {
+      child.on('message', (frame, binary) => {
+        if (this.failed) return;
+        if (binary || !Buffer.isBuffer(frame) || frame.length > this.limit)
+          return this.fail(new Fault('invalid_frame'));
+        try {
+          this.route(JSON.parse(frame.toString('utf8')));
+        } catch (error) {
+          this.fail(error instanceof Fault ? error : new Fault('invalid_frame'));
+        }
+      });
+      child.on('error', () => this.fail(new Fault('engine_pipe_error')));
+      child.once('close', () => this.fail(new Fault('engine_disconnected')));
+      return;
+    }
     child.stdout.on('data', (chunk: Buffer) => this.read(chunk));
     child.stderr.resume(); // Always drain, never persist unfiltered diagnostics.
     child.on('error', () => this.fail(new Fault('engine_launch_failed')));
@@ -92,10 +108,18 @@ export class Wire {
 
   private send(frame: Dict) {
     if (this.failed) throw this.failed;
-    const line = JSON.stringify(frame) + '\n';
-    if (Buffer.byteLength(line) + this.child.stdin.writableLength > this.limit)
+    const channel = this.transport;
+    const data = JSON.stringify(frame);
+    if (!('stdin' in channel)) {
+      if (channel.readyState !== channel.OPEN) throw new Fault('engine_disconnected');
+      if (Buffer.byteLength(data) + channel.bufferedAmount > this.limit) throw new Fault('request_too_large');
+      channel.send(data);
+      return;
+    }
+    const line = data + '\n';
+    if (Buffer.byteLength(line) + channel.stdin.writableLength > this.limit)
       throw new Fault('request_too_large');
-    this.child.stdin.write(line);
+    channel.stdin.write(line);
   }
 
   request(method: string, params: Dict, timeoutMs = 30_000): Promise<unknown> {
@@ -144,6 +168,7 @@ export class Wire {
 
   end() {
     this.fail(new Fault('engine_closed'));
-    this.child.stdin.end();
+    if ('stdin' in this.transport) this.transport.stdin.end();
+    else this.transport.terminate();
   }
 }
