@@ -532,9 +532,10 @@ export function Access({ member }: { member?: Member }) {
 }
 const localTime = (at: number) =>
   new Date(at - new Date(at).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-export function Reminders() {
-  const { home, api, bot, back, open } = useUI(),
+export function Reminders({ member }: { member?: Member }) {
+  const { home, api, bot: active, back, open } = useUI(),
     { busy, run } = useAction();
+  const bot = member ?? active;
   const [when, schedule] = useState(() => localTime(Date.now() + 60 * 60 * 1000)),
     [text, edit] = useState(''),
     [follow, activate] = useState(false);
@@ -561,6 +562,14 @@ export function Reminders() {
         {bot?.name} <span className="fill" />
         <CalendarClock size={17} />
       </div>
+      {!member && bot?.scope.kind === 'private' && (
+        <Row
+          icon={CalendarClock}
+          titleText="周期任务"
+          detail="每日、每周或跨项目简报"
+          onClick={() => open({ kind: 'routines', member: bot })}
+        />
+      )}
       <Field label="时间" hint="使用本机时区。到时由服务器触发，客户端关闭期间的提醒可以在收件箱查看。">
         <input type="datetime-local" required value={when} onChange={(e) => schedule(e.target.value)} />
       </Field>

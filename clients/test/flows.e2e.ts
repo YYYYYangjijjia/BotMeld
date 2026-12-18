@@ -929,3 +929,55 @@ test(
     assert.equal(page().settings?.interval, 300);
   },
 );
+
+test(
+  'Global Bot desk schedules, tests and edits a recurring check across authorized projects',
+  { timeout: 40000 },
+  async (t) => {
+    const { p, sheet, button, contact, cmd, app, mark, size, shot, see } = await open(t);
+    cmd('home', 'project', { projectId: 'review', name: '审阅组' });
+    cmd('home', 'project', { projectId: 'hidden', name: '未授权组' });
+    for (const projectId of ['sample', 'review']) cmd('papers', 'access', { projectId, mode: 'view' });
+    await contact('论文助手').click();
+    await mark('论文助手');
+    await p.locator('.who').click();
+    await p.locator('.right').getByText('定时任务', { exact: true }).click();
+    await button('新建周期任务').click();
+    await sheet.getByLabel('内容').fill('整理近期成果');
+    await sheet.getByLabel('重复').selectOption('weekly');
+    await button('周五').click();
+    await sheet.getByLabel('执行时间').fill('08:37');
+    await sheet.getByLabel('执行时区').selectOption('Asia/Shanghai');
+    await sheet.getByRole('checkbox', { name: '课题组' }).check();
+    await sheet.getByRole('checkbox', { name: '审阅组' }).check();
+    assert.equal(await sheet.getByText('未授权组').count(), 0);
+    await shot('routine-new');
+    await button('保存周期任务').click();
+    const card = sheet.locator('.routine-card');
+    await card.getByText('整理近期成果').waitFor();
+    const plan = () => app.work.desk('papers').routines[0]!;
+    const next = plan().nextAt;
+    assert.ok(next);
+    assert.deepEqual(plan().weekdays, [1, 5]);
+    assert.deepEqual(plan().projectIds.sort(), ['review', 'sample']);
+    await card.getByText('试运行', { exact: true }).click();
+    await see('Scheduled check for this Bot.');
+    assert.equal(plan().nextAt, next);
+    await button('暂停计划').click();
+    await button('恢复计划').waitFor();
+    await card.getByText('编辑').click();
+    await sheet.getByLabel('内容').fill('先核实会议日期');
+    await button('保存周期任务').click();
+    await card.getByText('先核实会议日期').waitFor();
+    assert.equal(plan().status, 'paused');
+    await button('恢复计划').click();
+    await button('暂停计划').waitFor();
+    await size(390, 844);
+    await shot('routine-card');
+    assert.equal(await sheet.evaluate((n) => n.scrollWidth <= n.clientWidth + 1), true);
+    await button('取消周期任务').click();
+    await button('确认取消').click();
+    await card.waitFor({ state: 'hidden' });
+    assert.equal(app.work.desk('papers').routines.length, 0);
+  },
+);

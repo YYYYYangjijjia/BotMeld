@@ -386,7 +386,9 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
             ? bot.scope.id === p.id
             : desk?.directory.projects.some((d) => d.id === p.id && d.mode !== 'none'),
         );
-  const count = home.reminders.filter((r) => r.sessionId === bot?.sessionId).length;
+  const count =
+    home.reminders.filter((r) => r.sessionId === bot?.sessionId).length +
+    (desk?.routines?.filter((r) => r.status === 'active' || r.status === 'paused').length ?? 0);
   const matches = (t: Task) =>
     scope === 'all' || (scope === 'private' && t.scope.kind === 'private') || scope === t.scope.id;
   const current = desk?.current.filter(matches) ?? [],
@@ -482,7 +484,7 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
                 icon={BellPlus}
                 titleText="定时任务"
                 detail={count + ' 项计划'}
-                onClick={() => open({ kind: 'remind' })}
+                onClick={() => open({ kind: 'routines', member: bot })}
               />
             </Group>
           )}
