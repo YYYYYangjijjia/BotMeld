@@ -285,6 +285,61 @@ try {
   });
   check((await read(a.key)).messages?.at(-1)?.text.includes('handback'), 'native_to_managed_reader');
   console.log('PASS stale interrupt rejected and native-side continuation visible');
+  const row = (await read(b.key)).items[0]!;
+  const conversion = await service.request({
+    kind: 'convert',
+    commandId: cmd(),
+    key: b.key,
+    version: row.version,
+    name: 'Probe',
+    confirm: true,
+  });
+  const sessionId = conversion.convertedSession;
+  check(sessionId, 'converted');
+  async function managedTurn(text: string, word: string) {
+    const n = service.app.messages.page(sessionId!).messages.length;
+    await service.app.command({ kind: 'message', id: cmd(), sessionId: sessionId!, text });
+    await spin('managed', async () => {
+      const state = service.app.work.ledger.state(sessionId!);
+      if (state?.review) throw new Fault(state.review.reason);
+      if (state?.active || state?.queue.length) return;
+      check(state?.binding?.nativeId === b.id, 'managed_same');
+      const answers = service.app.messages
+        .page(sessionId!)
+        .messages.slice(n)
+        .filter((m) => m.direction === 'out');
+      if (!answers.length) return;
+      check(
+        answers.some((m) => m.text.includes(word)),
+        'continued_history',
+      );
+      return true;
+    });
+  }
+  await managedTurn('Reply with only the exact marker in your previous answer. Do not use tools.', b.marker);
+  const managed = await status(b.key);
+  const returned = await edit(managed, 'release');
+  const marker = cmd().slice(0, 9);
+  check(returned.managed?.command?.includes(b.id), 'command');
+  await personal(async (w, events) => {
+    const opened = object(await w.request('thread/resume', { threadId: b.id, excludeTurns: true }));
+    check(object(opened.thread).id === b.id, 'managed_native');
+    await nativeTurn(w, events, b.id, 'Reply only with ' + marker + '. No tools.');
+    let refused = false;
+    try {
+      await edit(returned, 'claim');
+    } catch (e) {
+      refused = codeOf(e) === 'native_busy';
+    }
+    check(refused, 'concurrent_owner');
+  });
+  await edit(returned, 'claim');
+  await managedTurn('Reply only with the exact marker in your most recent answer. Do not use tools.', marker);
+  const last = await status(b.key);
+  await edit(last, 'release');
+  console.log(
+    'PASS managed conversion, external handover, owner collision, reclaim and exact native context',
+  );
 } catch (e) {
   console.error('FAIL', codeOf(e));
   process.exitCode = 1;

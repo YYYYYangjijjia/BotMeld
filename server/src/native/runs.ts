@@ -3,7 +3,7 @@ import type { Peer } from '../devices.ts';
 import type { Store } from '../store.ts';
 import { localId } from '../work/model.ts';
 import type { NativeRun, NativeSource } from './contracts.ts';
-import type { Link, NativeJournal } from './journal.ts';
+import { sameBinding, type Link, type NativeJournal } from './journal.ts';
 import type { NativeProvider, NativeResult, NativeTurn, NativeOutput } from './provider.ts';
 
 type Active = {
@@ -17,6 +17,7 @@ type Active = {
   revoked?: boolean;
   aborted?: boolean;
   controlling?: boolean;
+  settled?: boolean;
   detach?: AbortController;
 };
 export type Start = {
@@ -172,6 +173,29 @@ export class NativeRuns {
       result = { status: submitted ? 'uncertain' : 'failed', reason: reason(e) };
     }
     slot.reply?.(false);
+    slot.settled = true;
+    // Record the resulting native revision before notifying subscribers.
+    // A later details refresh or poll of that same revision is not new work.
+    const current = this.journal.get(key);
+    if (
+      submitted &&
+      !slot.revoked &&
+      !this.stopping &&
+      current &&
+      (current.following || current.followers.length)
+    ) {
+      try {
+        const { thread } = await provider.read(link.thread);
+        const saved = this.journal.get(key);
+        if (saved && saved.generation === link.generation && sameBinding(saved.thread, thread)) {
+          saved.thread = thread;
+          this.journal.put(saved);
+        }
+      } catch {
+        // A history refresh cannot undo a verified terminal receipt. An
+        // unavailable provider can be read again using the explicit read API.
+      }
+    }
     this.active.delete(key);
     run.phase =
       slot.detach?.signal.aborted && !slot.aborted ? 'released' : submitted ? result.status : 'rejected';
@@ -185,7 +209,7 @@ export class NativeRuns {
   }
   control(key: string, params: Record<string, unknown>) {
     const slot = this.active.get(key);
-    if (!slot?.turn || slot.revoked) throw new Fault('native_control_changed', 409);
+    if (!slot?.turn || slot.revoked || slot.settled) throw new Fault('native_control_changed', 409);
     const { run, turn } = slot;
     if (
       run.id !== safeId(params.runId) ||
@@ -256,7 +280,7 @@ export class NativeRuns {
   }
   revoke(key: string, removedBot?: string) {
     const slot = this.active.get(key);
-    if (!slot || (removedBot && slot.grant !== removedBot)) return;
+    if (!slot || slot.settled || (removedBot && slot.grant !== removedBot)) return;
     slot.revoked = true;
     slot.reply?.(false);
     if (slot.detach) slot.detach.abort();

@@ -59,6 +59,23 @@ async function suite(t: TestContext) {
       };
     },
     inspectManaged: async (_cwd, id) => structuredClone(snapshots.get(id)!),
+    takeover: async (input) => {
+      input.commit();
+      const task = Promise.withResolvers<NativeResult>();
+      input.started({
+        id: input.thread.externalTurn!,
+        interrupt: async () => {
+          stops.push('explicit');
+          task.resolve({ status: 'interrupted' });
+        },
+      });
+      input.detach!.addEventListener(
+        'abort',
+        () => task.resolve({ status: 'uncertain', reason: 'native_detached' }),
+        { once: true },
+      );
+      return task.promise;
+    },
     run: async (input) => {
       await begin;
       input.commit();
@@ -409,4 +426,111 @@ test('server restart distinguishes pre-submission rejection from unknown accepta
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('permissions apply to direct API and read/list through a managed Bot, even before the first tool call', async (t) => {
+  const { link, grant, alice, guest, replies, store, a } = await suite(t);
+  const r = await grant(await link());
+  for (const [i, operation] of ['list', 'read'].entries()) {
+    const args = operation === 'list' ? { operation } : { operation, key: r.key };
+    const ask = (id: string) => ({
+      sessionId: alice.sessionId,
+      id,
+      text: 'Test tool:' + JSON.stringify({ tool: 'native_session', args }),
+    });
+    await request(guest, '/messages', ask('guest' + i));
+    await until(() => replies(alice.sessionId).length > 2 * i);
+    assert.doesNotMatch(replies(alice.sessionId).at(-1)!.text, /personal original content|canRelay/);
+    await request(a, '/messages', ask('owner' + i));
+    await until(() => replies(alice.sessionId).length > 2 * i + 1);
+    assert.match(replies(alice.sessionId).at(-1)!.text, i ? /personal original content/ : /canRelay/);
+  }
+  const links = store.db.prepare('SELECT data FROM native_links').all();
+  assert.doesNotMatch(JSON.stringify(links), /personal original content|"title"/);
+});
+
+test('invalid binding after an unknown result can be detached without claiming success, and new account has fresh receipts', async (t) => {
+  const { link, grant, edit, read, list, status, end, snapshots, store } = await suite(t);
+  const r = await grant(await link());
+  await edit(r, 'send', { text: 'test' });
+  await end('one', { status: 'uncertain' });
+  const waiting = await status(r);
+  await assert.rejects(edit(waiting, 'unlink', { abandon: true }), /native_review_required/);
+  snapshots.get('one')!.account = 'newaccount';
+  await assert.rejects(read(r), /native_changed/);
+  const changed = await status(r);
+  assert.equal(changed.features.read, false);
+  assert.equal(changed.reason, 'native_changed');
+  await assert.rejects(edit(changed, 'unlink'), /native_review_required/);
+  await edit(changed, 'unlink', { abandon: true });
+  const fresh = await edit((await list()).items.find((x) => x.key === r.key)!, 'link');
+  assert.equal(fresh.writable, false);
+  assert.equal(fresh.run, undefined);
+  assert.equal((await read(fresh)).receipts?.length, 0);
+  assert.equal(
+    store.db
+      .prepare("SELECT count(*) n FROM native_receipts WHERE json_extract(data,'$.phase')='uncertain'")
+      .get()?.n,
+    1,
+  );
+});
+
+test('a followed terminal event and refresh of that same engine revision trigger only one wake', async (t) => {
+  const { link, grant, edit, alice, end, read, snapshots, app, store } = await suite(t);
+  const viewer = await edit(await grant(await link()), 'follow', { enabled: true });
+  const subscribed = await edit(viewer, 'follow', { enabled: true, botId: alice.memberId });
+  await edit(subscribed, 'send', { text: 'hello' });
+  snapshots.get('one')!.version = 'after-reply';
+  await end('one');
+  const revision = app.inbox.page('server').items.find((i) => i.native?.key === subscribed.key)!.revision;
+  await read(subscribed);
+  assert.equal(
+    app.inbox.page('server').items.find((i) => i.native?.key === subscribed.key)!.revision,
+    revision,
+  );
+  assert.equal(
+    store.db.prepare("SELECT count(*) n FROM notices WHERE json_extract(data,'$.source')='native'").get()?.n,
+    1,
+  );
+  snapshots.get('one')!.version = 'new-external';
+  await read(subscribed);
+  assert.equal(
+    store.db.prepare("SELECT count(*) n FROM notices WHERE json_extract(data,'$.source')='native'").get()?.n,
+    2,
+  );
+});
+
+test('external turn authority is tied to its turn, release and revocation detach without interrupt', async (t) => {
+  const { link, grant, edit, api, snapshots, app, status, read, b, stops, calls } = await suite(t);
+  const r = await link();
+  const thread = snapshots.get('one')!;
+  thread.state = 'busy';
+  thread.features.send = false;
+  thread.externalTurn = 's1';
+  const authorized = await grant((await read(r)).items[0]!);
+  thread.externalTurn = 's2';
+  await assert.rejects(edit(authorized, 'claim'), /native_changed/);
+  const now = (await read(r)).items[0]!;
+  await edit(now, 'claim');
+  const live = await status(r);
+  assert.equal(live.run?.external, true);
+  assert.equal(live.run?.received, true);
+  await assert.rejects(edit(live, 'interrupt', target(live), b.c), /native_denied/);
+  await edit(live, 'release');
+  await until(() => !app.native!.runs.busy(r.key));
+  const returned = await status(r);
+  assert.equal(returned.run?.phase, 'released');
+  assert.equal(returned.controller, 'none');
+  await edit(returned, 'claim', {}, b.c);
+  await request(b.c, '/devices', { kind: 'revoke', deviceId: b.id });
+  await until(() => !app.native!.runs.busy(r.key));
+  assert.deepEqual(stops, []);
+  assert.equal(calls.length, 0);
+  await edit(await status(r), 'claim');
+  const controlled = await status(r);
+  await assert.rejects(edit(controlled, 'interrupt', target(live)), /native_control_changed/);
+  await edit(controlled, 'interrupt', target(controlled));
+  await until(() => !app.native!.runs.busy(r.key));
+  assert.deepEqual(stops, ['explicit']);
+  assert.equal((await api({ kind: 'status', key: r.key })).items[0]?.run?.phase, 'interrupted');
 });

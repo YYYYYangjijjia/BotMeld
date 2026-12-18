@@ -49,6 +49,14 @@ export const version = (link: Link) =>
 // grants, operation fingerprints and delivery / control receipts.
 export class NativeJournal {
   private readonly store: Store;
+  // A native provider may derive a title from the first user message. Keep
+  // display strings out of the persistent link and handover records.
+  private readonly titles = new Map<string, string>();
+  private decode(data: string): Link {
+    const link = JSON.parse(data) as Link;
+    link.thread.title = this.titles.get(link.key) ?? link.thread.engine;
+    return link;
+  }
   constructor(store: Store) {
     this.store = store;
     this.db.exec(`
@@ -83,20 +91,22 @@ export class NativeJournal {
   }
   get(key: string): Link | undefined {
     const row = this.db.prepare('SELECT data FROM native_links WHERE key=?').get(key);
-    if (row) return JSON.parse(String(row.data));
+    if (row) return this.decode(String(row.data));
   }
   list(projectId?: string): Link[] {
     return this.db
       .prepare('SELECT data FROM native_links WHERE ? IS NULL OR project=?')
       .all(projectId ?? null, projectId ?? null)
-      .map((r) => JSON.parse(String(r.data)));
+      .map((r) => this.decode(String(r.data)));
   }
   put(l: Link) {
+    this.titles.set(l.key, l.thread.title);
     this.db
       .prepare('INSERT OR REPLACE INTO native_links VALUES(?,?,?)')
-      .run(l.key, l.projectId, JSON.stringify(l));
+      .run(l.key, l.projectId, JSON.stringify({ ...l, thread: { ...l.thread, title: undefined } }));
   }
   drop(key: string) {
+    this.titles.delete(key);
     this.db.prepare('DELETE FROM native_links WHERE key=?').run(key);
   }
   away(session: string) {
@@ -111,7 +121,7 @@ export class NativeJournal {
     if (identity)
       this.db
         .prepare('INSERT INTO native_handover VALUES(?,?,?,?)')
-        .run(session, key, project, JSON.stringify(identity));
+        .run(session, key, project, JSON.stringify({ ...identity, title: undefined }));
     else this.db.prepare('DELETE FROM native_handover WHERE session=? AND key=?').run(session, key);
     this.store.append(session, { type: 'session.nativeControl', key, external: !!identity }, 'user');
   }
