@@ -33,6 +33,7 @@ export type Member = {
   busy?: boolean;
   archived?: boolean;
   direct?: boolean;
+  nativeAway?: { projectId: string; key: string };
   visible?: boolean;
   pending?: number;
   quick?: boolean;

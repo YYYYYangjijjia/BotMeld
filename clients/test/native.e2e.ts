@@ -1,0 +1,515 @@
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { connected } from '../../server/test/connected.ts';
+import { Fault } from '../../server/src/common.ts';
+import type { NativeMessage, NativeProvider, NativeThread } from '../../server/src/native/provider.ts';
+import { desktop, pair } from './desktop.ts';
+
+// All history is generated for the temporary project. This test uses the real
+// Server, device grants, inbox and SQLite ledger without any user CLI profile.
+function personal() {
+  const now = Date.now();
+  const transcript: NativeMessage[] = [
+    { id: 'earliest', role: 'user', text: '上一次的校验记录', at: now - 360000 },
+    { id: 'first', role: 'user', text: '请检查传感器读数', at: now - 320000 },
+    { id: 'second', role: 'assistant', text: '4 份记录均已校准。', at: now - 300000 },
+  ];
+  const sent: { text: string; images: number }[] = [];
+  const actions: string[] = [];
+  const reads: (string | undefined)[] = [];
+  let busy = false;
+  let externalTurn: string | undefined;
+  let profile = 'b'.repeat(64);
+  let missing = false;
+  let revision = 1;
+  const thread = (cwd: string): NativeThread => ({
+    cwd,
+    engine: 'codex',
+    id: 'isolated-sensor',
+    title: '传感器校准',
+    model: 'Lab model',
+    account: 'a'.repeat(64),
+    profile,
+    externalTurn,
+    updatedAt: now - 300000 + revision,
+    version: 'turn-' + revision,
+    state: busy ? 'busy' : 'idle',
+    features: {
+      read: true,
+      observe: true,
+      send: !busy,
+      pause: !externalTurn,
+      interrupt: true,
+      images: true,
+      takeover: !!externalTurn,
+      convert: true,
+    },
+  });
+  const provider: NativeProvider = {
+    engine: 'codex',
+    scan: async (cwd) => [thread(cwd)],
+    inspectManaged: async (cwd, id) => {
+      assert.equal(id, 'isolated-sensor');
+      return thread(cwd);
+    },
+    read: async (key, before) => {
+      reads.push(before);
+      if (missing && !before) throw new Fault('native_not_found', 409);
+      const end = before ? transcript.findIndex((m) => m.id === before) : transcript.length;
+      return { thread: thread(key.cwd), messages: transcript.slice(before ? 0 : 1, end), more: !before };
+    },
+    async takeover(input) {
+      assert.equal(input.thread.externalTurn, externalTurn);
+      assert.equal(input.text, '');
+      assert.ok(input.detach);
+      const finish = Promise.withResolvers<void>();
+      input.commit();
+      input.detach.addEventListener(
+        'abort',
+        () => {
+          actions.push('detached');
+          finish.resolve();
+        },
+        { once: true },
+      );
+      input.started({
+        id: input.thread.externalTurn!,
+        interrupt: async () => {
+          actions.push('stop-borrowed');
+          externalTurn = undefined;
+          busy = false;
+          revision++;
+          finish.resolve();
+        },
+      });
+      input.output({ kind: 'delta', text: '外部正在核查数据…' });
+      await finish.promise;
+      return { status: input.detach.aborted ? 'completed' : 'interrupted' };
+    },
+    async run(input) {
+      const { text } = input;
+      input.commit();
+      sent.push({ text, images: input.images?.length ?? 0 });
+      const id = 'turn' + sent.length;
+      const stop = Promise.withResolvers<void>();
+      input.started({
+        id,
+        pause: async () => {
+          actions.push('pause');
+        },
+        resume: async () => {
+          actions.push('resume');
+        },
+        interrupt: async () => {
+          actions.push('interrupt');
+          stop.resolve();
+        },
+      });
+      input.output({ kind: 'delta', text: '正在验证测量范围…' });
+      input.output({ kind: 'tool', id: 'verify', name: '读取样本表', state: 'running' });
+      if (text.startsWith('  first')) await stop.promise;
+      if (text === 'needs approval') {
+        const yes = await input.approval!('sample-authorization', '允许读取测试样本？');
+        actions.push(yes ? 'approved' : 'refused');
+      }
+      input.output({ kind: 'tool', id: 'verify', name: '读取样本表', state: 'completed' });
+      transcript.push({ id: id + '-u', role: 'user', text, at: Date.now() });
+      revision++;
+      if (text.startsWith('  first')) return { status: 'interrupted' };
+      if (text === 'unverified') return { status: 'uncertain', reason: 'native_interrupted_unknown' };
+      transcript.push({
+        id: id + '-a',
+        role: 'assistant',
+        text: '已核对本轮样本 ' + sent.length,
+        at: Date.now(),
+      });
+      return { status: 'completed' };
+    },
+  };
+  return {
+    provider,
+    sent,
+    actions,
+    reads,
+    external: () => {
+      busy = true;
+      externalTurn = 'active-measurement';
+      revision++;
+    },
+    disappear: () => {
+      missing = true;
+    },
+    rebind: () => {
+      profile = 'c'.repeat(64);
+      revision++;
+    },
+    busy: (value: boolean) => {
+      busy = value;
+      revision++;
+    },
+  };
+}
+
+async function launch(t: TestContext) {
+  const fixture = personal();
+  const s = await connected(t, Date.now, [], [fixture.provider]);
+  t.after(() => s.server.close());
+  const sid = s.cmd('home', 'project', {
+    projectId: 'sample',
+    name: '课题组',
+    coordinatorName: 'Alice',
+    team: [{ name: 'Bob', title: '数据分析' }],
+  }).sessionId;
+  const d = await desktop();
+  const p = d.page;
+  t.after(d.close);
+  await d.size(1440, 900);
+  await pair(p, s.server.port, await s.invite(s.admin, true));
+  await p.locator('.who').filter({ hasText: 'Alice' }).waitFor();
+  const sheet = p.locator('dialog .sheet-body:not([hidden])');
+  const button = (name: string) => sheet.getByRole('button', { name, exact: true });
+  const entry = (name = '传感器校准') => sheet.locator('.native-entry').filter({ hasText: name });
+  const panel = async () => {
+    await p.locator('.project-route').click();
+    await p.locator('.right').getByText('外部会话', { exact: true }).click();
+  };
+  const close = async () => {
+    await p.getByRole('button', { name: '关闭窗口', exact: true }).click();
+    await p.locator('dialog').waitFor({ state: 'hidden' });
+  };
+  const link = async () => {
+    await panel();
+    await entry().waitFor();
+    assert.deepEqual(fixture.reads, []);
+    await d.shot('native-directory');
+    await entry().click();
+    await button('关联只读').waitFor();
+    assert.deepEqual(fixture.reads, []);
+    await button('关联只读').click();
+    await sheet.getByText('4 份记录均已校准。').waitFor();
+  };
+  const editor = sheet.getByLabel('发往原生会话的正文');
+  const send = button('发送至原生会话');
+  const grant = sheet.getByRole('switch', { name: '允许按原生权限发送' });
+  const alice = sheet.getByLabel('授权 Alice');
+  const save = async () => {
+    await button('保存权限').click();
+    await button('确认授权').click();
+    await button('返回会话').waitFor();
+  };
+  const authorize = async () => {
+    await button('访问权限').click();
+    await grant.check();
+    await alice.check();
+    await save();
+    await button('返回会话').click();
+  };
+  return {
+    ...s,
+    ...d,
+    p,
+    sid,
+    sheet,
+    entry,
+    panel,
+    link,
+    close,
+    button,
+    editor,
+    send,
+    grant,
+    alice,
+    save,
+    authorize,
+    fixture,
+  };
+}
+
+test(
+  'native sessions keep the original history, draft and turn through controls, refresh and permission reduction',
+  { timeout: 62000 },
+  async (t) => {
+    const {
+      p,
+      button,
+      sheet,
+      link,
+      editor,
+      send,
+      fixture,
+      authorize,
+      shot,
+      size,
+      entry,
+      grant,
+      alice,
+      save,
+      close,
+    } = await launch(t);
+    const composer = p.getByRole('textbox', { name: '消息', exact: true });
+    await composer.fill('留在 Alice 的草稿');
+    await link();
+    await button('更早的消息').click();
+    await sheet.getByText('上一次的校验记录').waitFor();
+    assert.equal(fixture.reads.at(-1), 'first');
+    await editor.fill('  first\n  raw text  ');
+    assert.ok(await send.isDisabled());
+    await authorize();
+    assert.equal(fixture.sent.length, 0);
+    await button('跟进').click();
+    await button('取消跟进').waitFor();
+    await button('临时接管').click();
+    await button('接管会话').click();
+    await button('交还控制').click();
+    await button('临时接管').waitFor();
+    await send.evaluate((el) => {
+      (el as HTMLButtonElement).click();
+      (el as HTMLButtonElement).click();
+    });
+    await sheet.getByText('正在验证测量范围…').waitFor();
+    assert.equal(await sheet.getByRole('alert').count(), 0);
+    await sheet.getByText('读取样本表').waitFor();
+    assert.deepEqual(fixture.sent, [{ text: '  first\n  raw text  ', images: 0 }]);
+    await editor.fill('下轮草稿');
+    await sheet.getByText('first raw text').waitFor();
+    assert.ok(await send.isDisabled());
+    await shot('native-live');
+    for (const width of [390, 320]) {
+      await size(width, 830);
+      assert.ok(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+      if (width === 390) await shot('native-live-small');
+    }
+    await size(1440, 900);
+    await button('暂停执行').click();
+    await button('继续执行').click();
+    await button('暂停执行').waitFor();
+    await button('中断本轮').click();
+    await sheet.getByText('已有输出和文件改动仍保留。').waitFor();
+    assert.deepEqual(fixture.actions, ['pause', 'resume', 'interrupt']);
+    assert.equal(await editor.inputValue(), '下轮草稿');
+    await button('原生端预览').click();
+    assert.equal(await sheet.locator('.native-receipt').count(), 0);
+    assert.equal(await editor.count(), 0);
+    await button('返回 BotMeld').click();
+    await editor.fill('needs approval');
+    await send.click();
+    await sheet.getByText('允许读取测试样本？').waitFor();
+    await close();
+    await p
+      .locator('nav')
+      .getByRole('button', { name: /收件箱/ })
+      .click();
+    await sheet.getByText('原生会话等待审批', { exact: true }).click();
+    await button('批准本次').click();
+    await sheet.getByText('已核对本轮样本 2').waitFor();
+    assert.equal(fixture.actions.at(-1), 'approved');
+    await editor.fill('unverified');
+    await send.click();
+    await button('我已核对').click();
+    await button('已核对结果').click();
+    await button('我已核对').waitFor({ state: 'hidden' });
+    assert.equal(await editor.inputValue(), 'unverified');
+    await editor.fill('保留，先关闭写入');
+    fixture.busy(true);
+    await button('刷新原生会话').click();
+    await sheet.locator('.native-heading').filter({ hasText: '原生端忙碌' }).waitFor();
+    await button('访问权限').click();
+    await grant.uncheck();
+    await alice.uncheck();
+    await save();
+    assert.equal(await alice.isChecked(), false);
+    await button('返回会话').click();
+    fixture.busy(false);
+    await button('刷新原生会话').click();
+    await sheet.locator('.native-heading').filter({ hasText: '空闲' }).waitFor();
+    assert.equal(await editor.inputValue(), '保留，先关闭写入');
+    assert.ok(await send.isDisabled());
+    await button('访问权限').click();
+    await button('解除关联').click();
+    await button('确认解除关联').click();
+    await entry().waitFor();
+    assert.equal(await sheet.getByText('草稿', { exact: true }).count(), 0);
+    await close();
+    assert.equal(await composer.inputValue(), '留在 Alice 的草稿');
+    assert.equal(fixture.sent.length, 3);
+  },
+);
+
+test(
+  'native relay requires a single current message, includes only selected images and keeps direct drafts separate',
+  { timeout: 45000 },
+  async (t) => {
+    const {
+      p,
+      button,
+      sheet,
+      link,
+      editor,
+      send,
+      fixture,
+      authorize,
+      entry,
+      close,
+      l,
+      sid,
+      app,
+      shot,
+      instance,
+    } = await launch(t);
+    await link();
+    await authorize();
+    await editor.fill('独立的原生草稿');
+    await close();
+    const composer = p.getByRole('textbox', { name: '消息', exact: true });
+    const bytes = await instance.evaluate(({ nativeImage }) =>
+      Array.from(nativeImage.createFromBitmap(Buffer.alloc(256, 180), { width: 8, height: 8 }).toPNG()),
+    );
+    await p.getByLabel('选择文件').setInputFiles([
+      { name: 'sample.png', mimeType: 'image/png', buffer: Buffer.from(bytes) },
+      { name: 'private.txt', mimeType: 'text/plain', buffer: Buffer.from('local file') },
+    ]);
+    await p.locator('.pick img').waitFor();
+    await composer.fill('check-upload');
+    await composer.press('Enter');
+    await p.locator('main .theirs').filter({ hasText: ' image' }).waitFor();
+    const user = p.locator('article.mine').filter({ hasText: 'check-upload' }).last();
+    await user.hover();
+    await user.getByRole('button', { name: '转达' }).click();
+    await entry().click();
+    const selector = sheet.getByLabel('发送方式');
+    assert.equal(await selector.inputValue(), l.actor(sid)!.id);
+    assert.equal(await editor.inputValue(), 'check-upload');
+    assert.equal(await sheet.getByText('private.txt').count(), 0);
+    const img = sheet.getByLabel('sample.png');
+    assert.equal(await img.isChecked(), false);
+    await img.check();
+    const edited = '  请复核这份记录。\n保留空白 ';
+    await editor.fill(edited);
+    await selector.selectOption('');
+    assert.equal(await editor.inputValue(), '独立的原生草稿');
+    await selector.selectOption(l.actor(sid)!.id);
+    assert.equal(await editor.inputValue(), edited);
+    assert.equal(await img.isChecked(), true);
+    await shot('native-relay');
+    await send.click();
+    await sheet.getByText('已核对本轮样本 1').waitFor();
+    assert.deepEqual(fixture.sent, [{ text: edited, images: 1 }]);
+    await sheet.getByText('Alice · 代发').waitFor();
+    await button('原生端预览').click();
+    assert.equal(await sheet.getByText('Alice · 代发').count(), 0);
+    await button('返回 BotMeld').click();
+    await button('我直接发').click();
+    assert.equal(await editor.inputValue(), '独立的原生草稿');
+    await close();
+
+    await user.hover();
+    await user.getByRole('button', { name: '转达' }).click();
+    await entry().click();
+    await editor.fill('准备撤回的委托');
+    const messageId = (await user.getAttribute('data-message'))!;
+    await app.command({ id: 'discard', kind: 'withdraw', sessionId: sid, messageId, version: 1 });
+    await sheet.getByText('来源已撤回或修改，请重新选择。').waitFor();
+    assert.ok(await send.isDisabled());
+    assert.equal(fixture.sent.length, 1);
+  },
+);
+
+test(
+  'native conversion locks managed chat while an external app owns the session and claims the same binding back',
+  { timeout: 39000 },
+  async (t) => {
+    const { p, button, sheet, link, panel, entry, close, app, l, fixture, shot } = await launch(t);
+    await link();
+    await button('访问权限').click();
+    await sheet.getByText('转为受管会话', { exact: true }).click();
+    await sheet.getByLabel('项目成员名称').fill('校验员');
+    await button('转为受管').click();
+    await button('确认转为受管').click();
+    await p.locator('.who').filter({ hasText: '校验员' }).waitFor();
+    const converted = l.roster(l.bot(l.project('sample').coordinatorId)).find((m) => m.name === '校验员')!;
+    assert.equal(l.state(converted.sessionId)?.binding?.nativeId, 'isolated-sensor');
+    await panel();
+    await entry('校验员').click();
+    assert.equal(await entry().count(), 0);
+    await button('交给原生端').click();
+    await button('确认交出').click();
+    await sheet.getByText('codex resume isolated-sensor').waitFor();
+    await shot('native-return');
+    await close();
+    await p.getByRole('button', { name: '查看交接' }).waitFor();
+    assert.equal(await p.getByRole('textbox', { name: '消息', exact: true }).count(), 0);
+    await p.getByRole('button', { name: '查看交接' }).click();
+    await button('取回会话').click();
+    await button('已退出，取回会话').click();
+    await p.getByRole('textbox', { name: '消息', exact: true }).waitFor();
+    assert.equal(app.native?.away(converted.sessionId), false);
+    assert.equal(l.state(converted.sessionId)?.binding?.nativeId, 'isolated-sensor');
+    assert.equal(fixture.sent.length, 0);
+  },
+);
+
+test(
+  'borrowing an external turn distinguishes detaching from interrupting',
+  { timeout: 45000 },
+  async (t) => {
+    const { button, sheet, fixture, link, authorize, shot } = await launch(t);
+    fixture.external();
+    await link();
+    assert.equal(await button('临时接管').count(), 0);
+    await authorize();
+    const borrow = async () => {
+      await button('临时接管').click();
+      await sheet.getByText(/交还只退出控制/).waitFor();
+      await button('接管会话').click();
+      await sheet.getByText('外部正在核查数据…').waitFor();
+      await button('中断本轮').waitFor();
+      assert.equal(await button('暂停执行').count(), 0);
+    };
+    await borrow();
+    await shot('native-borrow');
+    await button('交还控制').click();
+    await sheet.getByText('已交还', { exact: true }).waitFor();
+    assert.equal(await button('中断本轮').count(), 0);
+    assert.deepEqual(fixture.actions, ['detached']);
+    await borrow();
+    await button('中断本轮').click();
+    await sheet.getByText('已有输出和文件改动仍保留。').waitFor();
+    await sheet.locator('.native-heading').filter({ hasText: '空闲' }).waitFor();
+    assert.deepEqual(fixture.actions, ['detached', 'stop-borrowed']);
+    assert.equal(fixture.sent.length, 0);
+  },
+);
+
+for (const change of ['rebind', 'disappear'] as const)
+  test(
+    'an expired native identity permits an explicit unlink while keeping the uncertain receipt after ' +
+      change,
+    { timeout: 42000 },
+    async (t) => {
+      const { button, sheet, fixture, link, authorize, entry, editor, send, store } = await launch(t);
+      await link();
+      await authorize();
+      await editor.fill('unverified');
+      await send.click();
+      await button('我已核对').waitFor();
+      await button('访问权限').click();
+      assert.ok(await button('解除关联').isDisabled());
+      fixture[change]();
+      await button('返回会话').click();
+      await button('刷新原生会话').click();
+      await sheet.getByText('会话无法核实，本轮可能仍在运行。').waitFor();
+      assert.equal(await sheet.locator('.native-message').count(), 0);
+      await button('解除关联').click();
+      await sheet.getByText(/原生端的工作仍可能继续/).waitFor();
+      await button('确认放弃核对并解除关联').click();
+      await entry().waitFor();
+      assert.equal(store.db.prepare('SELECT count(*) n FROM native_links').get()?.n, 0);
+      assert.equal(
+        store.db
+          .prepare("SELECT count(*) n FROM native_receipts WHERE json_extract(data,'$.phase')='uncertain'")
+          .get()?.n,
+        1,
+      );
+      assert.equal(fixture.sent.length, 1);
+    },
+  );

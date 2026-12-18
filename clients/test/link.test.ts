@@ -461,3 +461,30 @@ test('SSH auto pairing rejects wrong origins, wrong instances and mixed transpor
   assert.equal(requests, 1);
   assert.equal(vault.read(), null);
 });
+
+test('native drafts survive a desktop restart on the paired device and never join automatic chat replay', async (t) => {
+  const { bridge, grant, w, vault, app } = await setup(t);
+  w.register('alice', 'Alice');
+  const client = new Client(bridge);
+  const stop = client.start();
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  const draft = { text: '  native test\n ', pending: 'review-after-reconnect' };
+  client.nativeDraft('native-slot', draft);
+  assert.ok(await client.persist());
+  stop();
+  const restored = host(vault);
+  const calls: unknown[] = [];
+  const call = restored.bridge.call;
+  restored.bridge.call = (route, params) => {
+    if (route === 'native' || route === 'postMessage') calls.push(route);
+    return call(route, params);
+  };
+  const next = new Client(restored.bridge);
+  t.after(next.start());
+  await until(() => next.snapshot().status === 'ready');
+  assert.deepEqual(next.snapshot().nativeDrafts['native-slot'], draft);
+  assert.deepEqual(next.snapshot().outbox, []);
+  assert.deepEqual(calls, []);
+  assert.equal(app.messages.page('alice').messages.length, 0);
+});
