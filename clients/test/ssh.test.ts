@@ -56,6 +56,11 @@ test('SSH launcher uses only an explicit host or the local profile, never a bund
   save(profile);
   launch('\n', [profile.host, 'cd /srv/demo/server && env PATH=/opt/node/bin:/usr/bin npm run desktop']);
   launch('another\n/opt/demo/server\n', ['another', 'cd /opt/demo/server && npm run desktop']);
+  const attach = 'tmux -L botmeld attach-session -t =server';
+  launch('another\n@running\n', ['another', attach]);
+  save({ ...profile, serverDir: '@running' });
+  launch('\n', [profile.host, attach]);
+  launch('another\n@running; exit\n');
   for (const change of [{ host: '-option' }, { serverDir: '/srv/demo; exit' }, { path: '/bin:.' }]) {
     save({ ...profile, ...change });
     launch('\n');

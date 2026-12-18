@@ -11,7 +11,7 @@ BotMeld 是一个个人自托管的多 Agent 协作工作台。把任务交给�
 
 **[下载 Windows x64 客户端](https://github.com/YYYYYangjijjia/BotMeld/releases/latest)**　建议安装 Setup 版，在「设置 → 关于与更新」检查或自动下载新版。安装前会请求确认。便携版通过 ZIP 手动升级。
 
-**桌面预览 0.2.2**　点助手头像看它的工作，点项目名看全队进展。用独立对话讨论临时问题。之后可以让常驻助手找回一个明确话题，或把摘要交给指定助手。[交互、隔离和删除边界](docs/conversation-navigation.md#正式端验收) · [安装及更新](docs/windows-release.md)
+**桌面预览 0.2.3**　点助手头像看它的工作，点项目名看全队进展。用独立对话讨论临时问题。之后可以让常驻助手找回一个明确话题，或把摘要交给指定助手。[交互、隔离和删除边界](docs/conversation-navigation.md#正式端验收) · [安装及更新](docs/windows-release.md)
 
 ## 开始使用
 

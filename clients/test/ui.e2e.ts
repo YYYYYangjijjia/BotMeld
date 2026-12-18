@@ -204,8 +204,9 @@ test(
       await p.locator('.connection').filter({ hasText: '已连接' }).waitFor();
       await see('phone');
       await size(390, 844);
-      await shot('mobile');
+      await p.waitForFunction(() => document.querySelector('main.stage')?.clientWidth === innerWidth);
       assert.ok((await composer.boundingBox())!.height < 50);
+      await shot('mobile');
       await button('切换工作栏').click();
       await p.locator('.right .panel-head').waitFor();
       await shot('mobile-panel');

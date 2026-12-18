@@ -18,7 +18,7 @@
 
 ## 生成安装包
 
-**0.2.2 配套服务**　独立对话整理与交接、工作面板来源、笔记和项目文件需要本次源码里的 [Server](../server/README.md#连接桌面客户端)。客户端安装程序只更新桌面应用。已运行旧版服务时，先等活动任务结束，保留原数据目录和启动参数，用更新后的源码重新启动服务。首次连接见[Windows 使用说明](../clients/README.md#第一次在-windows-上使用)。
+**0.2.3 配套服务**　独立对话整理与交接、工作面板来源、笔记和项目文件需要本次源码里的 [Server](../server/README.md#连接桌面客户端)。客户端安装程序只更新桌面应用。已运行旧版服务时，先等活动任务结束，保留原数据目录和启动参数，用更新后的源码重新启动服务。首次连接见[Windows 使用说明](../clients/README.md#第一次在-windows-上使用)。
 
 在 Node.js 24.15 或更新的 24.x 下，从仓库根目录执行以下命令。首选 Windows x64 构建机。Linux 交叉构建需带 32 位支持的 Wine 和图形会话，可在隔离环境用 `xvfb-run -a` 启动打包命令。
 
@@ -49,7 +49,7 @@ npm run dist:win --prefix clients
 npm run verify --prefix server
 npm run verify --prefix clients
 xvfb-run -a --server-args="-screen 0 1640x1100x24" npm run test:desktop --prefix clients
-zip_path="$(pwd)/clients/out/BotMeld-0.2.2-windows-x64.zip"
+zip_path="$(pwd)/clients/out/BotMeld-0.2.3-windows-x64.zip"
 check_dir="$(mktemp -d)"
 unzip -p "$zip_path" BotMeld/resources/app.asar > "$check_dir/app.asar" &&
   BM_TEST_ASAR="$check_dir/app.asar" xvfb-run -a --server-args="-screen 0 1640x1100x24" npm run test:desktop --prefix clients

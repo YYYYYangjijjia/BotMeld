@@ -7,7 +7,7 @@ if not exist "BotMeld.exe" (
   exit /b 1
 )
 echo Use an existing SSH host alias or user@host for your BotMeld Linux server.
-echo Keep this window open while using the server. Press Ctrl+C to close it.
+echo Keep this window open. To leave a running tmux server, press Ctrl+B then D.
 cd /d "%USERPROFILE%"
 start "" "%~dp0BotMeld.exe"
 powershell.exe -NoLogo -NoProfile -Command ^
@@ -21,13 +21,14 @@ powershell.exe -NoLogo -NoProfile -Command ^
   "$target=Read-Host $prompt; $bin=$null;" ^
   "if ($config -and !$target) { $target=$config.host; $dir=$config.serverDir; $bin=$config.path } else {" ^
   "  if ($target -cnotmatch $validHost) { throw 'Enter an SSH alias or user@host.' };" ^
-  "  $dir=Read-Host 'Absolute server directory (e.g. /srv/botmeld/server)';" ^
+  "  $dir=Read-Host 'Absolute server directory (e.g. /srv/botmeld/server) or @running for an existing BotMeld tmux session';" ^
   "};" ^
-  "if ($dir -isnot [string] -or $dir -cnotmatch '\A/[A-Za-z0-9_./+-]+\z') { throw 'Invalid server directory' };" ^
+  "if ($dir -isnot [string] -or $dir -cnotmatch '\A(?:/[A-Za-z0-9_./+-]+|@running)\z') { throw 'Invalid server directory' };" ^
   "$launch='npm run desktop';" ^
   "if ($null -ne $bin) {" ^
   "  if ($bin -isnot [string] -or $bin -cnotmatch '\A/[A-Za-z0-9_./+-]+(?::/[A-Za-z0-9_./+-]+)*\z') { throw 'Invalid server PATH' };" ^
   "  $launch='env PATH='+$bin+' '+$launch;" ^
   "};" ^
-  "ssh.exe -t -o ExitOnForwardFailure=yes -L 127.0.0.1:47380:127.0.0.1:47380 $target ('cd '+$dir+' && '+$launch); exit $LASTEXITCODE"
+  "$command=if ($dir -ceq '@running') { 'tmux -L botmeld attach-session -t =server' } else { 'cd '+$dir+' && '+$launch };" ^
+  "ssh.exe -t -o ExitOnForwardFailure=yes -L 127.0.0.1:47380:127.0.0.1:47380 $target $command; exit $LASTEXITCODE"
 if errorlevel 1 pause

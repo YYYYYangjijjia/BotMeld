@@ -15,7 +15,7 @@
 如需在 PowerShell 校验下载，将安装包与对应的摘要文件放在同一个目录，将下方文件名改为实际版本。摘要只能核对文件内容，请另行确认来源。
 
 ```powershell
-$package = "BotMeld-Setup-0.2.2-x64.exe"
+$package = "BotMeld-Setup-0.2.3-x64.exe"
 $expected = ((Get-Content -LiteralPath "$package.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath $package -ErrorAction Stop).Hash -ne $expected) {
     throw "SHA-256 校验不符，请重新获取两个文件。"
@@ -42,7 +42,7 @@ Start-Process -FilePath ".\$package"
 
 配对页和「设置 → 关于与更新」都可以查看版本。绑定正式发布源的安装版默认自动检查、下载，左下角提示进度。确认「重启并安装」才会应用更新，退出窗口不会自动安装。可关闭自动下载或选择 Beta。保持 SSH 窗口打开，服务器中的任务会继续运行。
 
-使用 0.2.1 等未绑定更新源的本地包时，请先手动安装一次 [GitHub Release 的 Setup 版](https://github.com/YYYYYangjijjia/BotMeld/releases/latest)。从 0.2.2 起，正式安装版默认在启动约 12 秒后和每 6 小时检查更新。也可手动点「检查更新」。便携版一直采用手动升级。卸载默认保留本机数据，转交电脑前请在「服务器与设备」清除连接。
+使用 0.2.1 等未绑定更新源的本地包时，请先手动安装一次 [GitHub Release 的 Setup 版](https://github.com/YYYYYangjijjia/BotMeld/releases/latest)。从 0.2.3 起，正式安装版默认在启动约 12 秒后和每 6 小时检查更新。也可手动点「检查更新」。便携版一直采用手动升级。卸载默认保留本机数据，转交电脑前请在「服务器与设备」清除连接。
 
 ### 建议先试一次真实派工
 
@@ -51,6 +51,12 @@ Start-Process -FilePath ".\$package"
 在右侧「工作」里查看具体任务，进入 Worker 干预或回到 Alice 处理问题。授权需要点独立的批准按钮。Worker 交回的版本可从「文件」打开、复制和另存为 Markdown。默认文件名含任务名和版本，同名文件不会被覆盖。收到报告、入口 Bot 核对、任务验收是各自独立的状态。
 
 也可以请 Alice「委派新 Worker 复核 240 份样本中 30 份缺失的比例。让它先用问题卡向我索取本次编号，再把编号和结果写入报告，交给你核对后告诉我」。问题卡出现在 Alice 的输入框上方时，可以继续聊别的话题。点「回答」或卡片上的回复图标，填入自己的测试编号，提交后在报告和原会话里核对它。
+
+### 连接已在 tmux 里运行的服务
+
+如果 Linux 上已有 BotMeld 专用的 tmux 会话，打开「BotMeld SSH」，输入 SSH 主机，在目录提示处输入 `@running`。也可在本机配置中将 `serverDir` 设为 `@running`。助手会转发原端口并进入现有终端。按回车取得新的短期配对码。已配对的设备通常直接重连。保持终端打开，结束时按 Ctrl+B 再按 D 分离。Ctrl+C 会停止该服务。
+
+这个选项只连接名为 `botmeld` 的 tmux 服务中的 `server` 会话。要在 Linux 端创建这样的会话，可在已经安装依赖的 `server/` 目录中运行 `tmux -L botmeld new-session -d -s server npm run desktop`。此命令不会设置开机自启。未启动过服务时也可以直接按前面的常规目录方式连接。
 
 ### 后续连接
 

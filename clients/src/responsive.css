@@ -46,6 +46,13 @@
   }
 }
 @media (max-width: 809px) {
+  /* Both sidebars are overlays here. Animating the former desktop tracks
+     through a narrow viewport briefly squeezes the composer to zero width. */
+  .workspace,
+  .workspace.ease {
+    grid-template-columns: 0 minmax(0, 1fr) 0;
+    transition: none;
+  }
   body {
     --title-height: 52px;
   }
