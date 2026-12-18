@@ -3858,6 +3858,46 @@
       #roleLibrary .fields { grid-template-columns: minmax(0,1fr); }
       #roleLibrary .role-tools button { padding-inline:9px; }
     }
+    /* Native transcript, with local-only sender and follow controls. */
+    .native-thread { display:grid; min-width:0; gap:12px; }
+    .native-row { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; min-width:0; }
+    .native-row > :first-child { margin-right:auto; min-width:0; overflow-wrap:anywhere; }
+    .native-row button { min-height:32px; font-size:13px; padding:5px 8px; }
+    .native-log {
+      display:flex; flex-direction:column; gap:14px; overflow:auto; overscroll-behavior:contain;
+      max-height:clamp(160px,33dvh,360px); padding:10px 5px 10px 0;
+    }
+    .native-turn { max-width:91%; align-self:flex-start; min-width:0; }
+    .native-turn.mine { align-self:flex-end; }
+    .native-turn small { display:flex; flex-wrap:wrap; gap:7px; align-items:baseline; }
+    .native-turn.mine small { justify-content:flex-end; }
+    .native-turn p { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.55; padding:9px 13px;
+      background:var(--quiet); border-radius:14px 14px 14px 4px; margin:3px 0 0; }
+    .native-turn.mine p { color:var(--bm-user-ink); background:var(--bm-user-bg); border-radius:14px 14px 4px; }
+    .native-input { padding:9px 11px; background:var(--quiet); border-radius:16px; }
+    .native-input:focus-within { outline:2px solid var(--bm-accent); }
+    #box .native-input textarea:focus { outline:none; box-shadow:none; }
+    .bridge .native-input textarea {
+      display:block; background:none; box-shadow:none; border:0; outline:0; padding:4px;
+      resize:none; min-height:48px; max-height:132px; font:inherit; line-height:1.5; color:inherit;
+    }
+    .native-input .native-row { flex-wrap:nowrap; margin-top:5px; }
+    .native-input .native-row select { width:auto; max-width:calc(100% - 52px); text-overflow:ellipsis;
+      font-size:13px; height:34px; color:var(--ink); padding:6px 8px; border:0; background-color:var(--bm-paper); }
+    .native-input .native-send { border-radius:50%; width:36px; height:36px; flex:none; display:grid;
+      place-items:center; background:var(--ink); color:var(--bm-paper); }
+    .native-input .native-send:disabled { opacity:.34; cursor:default; }
+    .native-input .native-send svg { width:18px; height:18px; }
+    .native-more { padding-block:8px; }
+    .native-more summary { font-size:13px; color:var(--muted); cursor:pointer; }
+    .native-more[open] summary { margin-bottom:10px; }
+    .native-more .bridge-link { width:100%; }
+    @media (max-width:760px) {
+      #box .bridge:has(.native-thread) { padding-inline:2px; }
+      .native-input .native-row select, .bridge .native-input textarea { font-size:16px; }
+      .native-input .native-send { height:42px; width:42px; }
+      .native-row button { min-height:38px; }
+    }
     .bridge form label.flex:has(input[type=checkbox]) { display:flex; justify-content:flex-start; gap:10px; }
     #delegateWork [hidden] { display:none; }
     .bridge input[type=checkbox] { width:auto; flex:none; }
@@ -11686,7 +11726,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
       const REPLAYABLE_MODAL_CMDS = new Set([
         'serviceOverview', 'settings', 'memberSettings', 'projectInfo', 'projectHub',
         'roles', 'engineInfo', 'catalog', 'bridgeConfig', 'native', 'goals',
-        'external', 'speechWords', 'accessDesk', 'inbox', 'storage', 'demo', 'notes',
+        'external', 'externalOne', 'speechWords', 'accessDesk', 'inbox', 'storage', 'demo', 'notes',
       ]);
       function shortModalTitle(t) {
         const s = String(t || '').replace(/\s*·\s*项目设置$/, '');
@@ -12159,7 +12199,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
             ${pLink('catalog Skills 项目', '项目工具与 Skills', '设置本项目的工具范围和项目专属 Skill')}
             ${pLink('roles', '成员职责与权限', '管理团队成员与分工')}
             ${pLink('speechWords project', '项目热词', '此项目的术语与文件名')}
-            ${pLink('external', '外部会话', '关联同目录的原生 Agent')}
+            ${pLink('external', '外部会话', '直接对话、代发与跟进')}
             ${pLink('openBoard ' + pid, '打开项目共享板', '查看任务依赖、全队决定与成员交接')}
           </div>` +
             workspaceView(p) +
@@ -12249,6 +12289,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         const canChange = mine && (!m.decision || decisions().at(-1) === m);
         return `<div class="message-tools">${direct && mine ? timestamp(m)+directReceipt(current(), m, i) : direct && botChat(current()) ? timestamp(m) : ''}
           ${btn((direct ? 'quote ' : 'replyPost ') + i, icon('reply') + '引用', '', '引用回复')}
+          ${direct && m.externalRef!=null && project()?.external?.[m.externalRef]?.linked ? btn('externalOne '+m.externalRef,'查看原生会话') : ''}
+          ${direct && !m.stopped && botChat(current()) && project()?.external?.some(s=>s.linked) ? btn('nativeRelay '+i,'转达','', '转达至原生会话') : ''}
           ${direct && !mine && hasFormatting(m)?btn('showRaw '+i,m.raw?'查看排版':'查看原文'):''}
           ${!direct && (canChange || m.external) ? btn('fromPost ' + i, '据此派工', 'link') : ''}
           ${canChange ? btn('revise ' + where + ' ' + i, '修改') + btn('recall ' + where + ' ' + i, '撤回') : ''}
@@ -14860,7 +14902,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
             p.bridge?.source?.upstream ? ['上游兼容性检查','复核组件设计','检查配色'] :
             ['核对校准误差','审阅分析计划','检查光谱图'];
           p.external = p === projects.sleep || p.bridge?.source ? names.map((engine,i) =>
-            ({ id:'external'+i, engine, name:engine, title:topics[i], running:i === 0, canControl:i !== 2 })) : [];
+            ({ id:'external'+i, engine, name:engine, title:topics[i], running:i === 0, canControl:i !== 2, canManage:i === 0,
+              canInterrupt:true, canPause:i === 0, turn:0 })) : [];
         }
         return p.external;
       }
@@ -14869,44 +14912,256 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         bridgeModal('原生 Agent', `${bridgeLink('bridgeStatus',p.name,bridgeMode(p) + ' · ' + p.path)}
           <h3>同目录会话 · ${sessions.length}</h3>
           ${sessions.map((s,i) => bridgeLink('externalOne '+i, s.title,
-            s.engine + ' · ' + (s.controlled ? '已接管' : s.linked ? '已关联' : '仅发现') +
+            s.engine + ' · ' + (s.managed ? '受管 · 打开项目 Bot' : s.controlled ? '临时接管' : s.linked ? '已关联' : '仅发现') + (s.follow ? ' · 跟进中' : '') +
             (s.paused ? ' · 已暂停' : s.running ? ' · 进行中' : ' · 空闲'))).join('') || empty('还没有外部记录。可模拟在原生客户端打开当前项目。')}
           ${btn('externalAdd','模拟打开原生会话','outline') + btn('catalog MCP 项目','检查项目协作 MCP','link')}
-          <small>发现仅匹配目录与会话元数据。关联后可按需查询、回报进度，只有接管后才可控制执行。</small>`,
+          <small>关联后可直接发送、让 Bot 代发或跟进。临时接管仅改变控制权。</small>`,
           '本地演示 · 未扫描私人对话');
       }
+      // Native history is owned by the original engine. All data here is a local fixture.
+      function nativeTranscript(p,s) {
+        if (!s.history) {
+          const summary = p === projects.sleep
+            ? ['48 份记录里，S07、S19、S32 还缺睡眠时长。','已复核 45 份有效记录。另有 3 份待核实，尚未计入分析。','预览已生成。缺失记录用橙色标出。'][names.indexOf(s.engine)]
+            : '已检查现有资料，保留了工作目录里的改动。';
+          s.history = [
+            {role:'user',text:'请继续「'+s.title+'」，先告诉我进度。',time:'09:08'},
+            {role:'assistant',text:summary,time:'09:10'},
+          ];
+          s.receipts = {};
+          s.drafts = {};
+        }
+        return s.history;
+      }
+      function nativeHistory(s) {
+        return s.history.map((m,n)=>{
+          const mine=m.role==='user', receipt=s.receipts[n];
+          const sender=mine ? (!s.preview && receipt?.via ? receipt.via+' · 代发' : '我') : s.engine;
+          return `<div class="native-turn${mine?' mine':''}"><small>${esc(sender)} ${timestamp(m)}${!s.preview && receipt?.stoppedAt?' · 已中断':''}</small><p>${esc(m.text)}</p></div>`;
+        }).join('');
+      }
+      function nativeBlock(s) {
+        if (!online) return '连接已断开，草稿保留在这里';
+        if (accountExamples[s.engine]?.expired) return '原生登录已过期，请恢复登录';
+        if (s.interrupting) return '正在中断，等待原生端确认';
+        if (s.paused) return '已暂停 · 继续本轮或中断后重新提问';
+        if (s.running) return s.responding ? '正在回复' : s.controlled ? '执行中' : '原生端正在执行，本轮结束后可发送';
+        return '';
+      }
+      // This fixture illustrates separate adapter capabilities, not verified engine support.
+      const nativeOnline=s=>online && !accountExamples[s.engine]?.expired;
+      const pausedStreams=new WeakMap();
+      const canDrive=s=>s?.linked && s.running && (s.responding || s.controlled) &&
+        !s.preview && !s.interrupting && nativeOnline(s);
+      function interruptNative(p,i,turn) {
+        const s=nativeCurrent(p,i);
+        if (!canDrive(s) || !s.canInterrupt || turn!==s.turn) return;
+        s.interrupting=true;
+        nativeUpdate(p,i,s);
+        setTimeout(()=>{
+          if (s.turn!==turn || !s.interrupting) return;
+          s.interrupting=s.paused=false;
+          s.stoppedAt=stamp();
+          if (s.responding) s.receipts[s.history.length-1]={stoppedAt:s.stoppedAt};
+          pausedStreams.delete(s);
+          nativeCompleted(p,i,s);
+        },320);
+      }
+      function nativePanel(p,i,s) {
+        nativeTranscript(p,s);
+        const bots=projectBots(p), watcher=bots.find(b=>b===current())||lead(p);
+        const blocked=nativeBlock(s), draft=s.drafts[s.via||'me']?.text ?? '';
+        const label=s.follow?'取消跟进':'让 '+watcher.name+' 跟进';
+        return `<div class="native-thread" data-index="${i}" data-project="${esc(current().p)}">
+          <div class="native-row"><small>${esc(s.engine)} · ${esc(p.name)}</small>
+            ${btn('nativePreview '+i,s.preview?'返回 BotMeld':'原生端预览','link')}</div>
+          <div class="native-log" tabindex="0" role="log" aria-label="原生会话历史">${nativeHistory(s)}</div>
+          ${s.preview ? empty('原生端预览 · 仅展示原会话中的用户输入与引擎回复。')+
+            (!s.controlled && !blocked ? btn('nativeOutside '+i,'模拟在原生端继续对话','outline') : '') : `
+            ${blocked ? `<div class="native-row"><small role="status">${esc(blocked)}</small>
+              ${canDrive(s) && s.canPause ? btn('externalPause '+i+(s.turn?' '+s.turn:''),s.paused?'继续执行':'暂停执行','outline'):''}
+              ${canDrive(s) && s.canInterrupt ? btn('nativeInterrupt '+i+' '+s.turn,'中断本轮','outline'):''}
+              ${s.running && !s.responding && !s.controlled && !s.paused && !s.interrupting && nativeOnline(s) ? btn('nativeDone '+i,'模拟本轮结束','link'):''}
+            </div>` : s.stoppedAt ? `<small role="status">${timestamp(s.stoppedAt)} 已中断 · 已有输出和文件改动保留</small>` : ''}
+            <div class="native-input">
+              <textarea id="nativeText" rows="2" aria-label="发往原生会话的正文" placeholder="${s.via?'编辑代发内容，只有正文会送达…':'直接发给 '+esc(s.engine)+'…'}"></textarea>
+              <div class="native-row"><select id="nativeVia" aria-label="发送方式">
+                <option value="">我直接发</option>${bots.map(b=>`<option value="${esc(b.id)}" ${s.via===b.id?'selected':''}>${esc(b.name)} 代发</option>`).join('')}
+              </select><button type="button" class="native-send" data-do="nativeSend ${i}" aria-label="发送至原生会话" ${blocked||!draft.trim()?'disabled':''}>${icon('send')}</button></div>
+            </div>
+            <div class="native-row"><small>${s.via?'仅发送上方正文，代发来源留在 BotMeld':'沿用原生设置 · 不附加团队上下文'}</small>
+              ${btn('nativeFollow '+i,esc(label),'link')}</div>
+            ${s.follow ? empty((people[s.follow]?.name||'成员')+' 正在跟进 · 仅接收进展提醒') : ''}
+          `}
+        </div>`;
+      }
+      function nativeCurrent(p,i) {
+        const panel=box.querySelector('.native-thread');
+        if (!box.open || !panel || projects[panel.dataset.project]!==p || panel.dataset.index!==String(i)) return;
+        return p.external?.[i]?.linked ? p.external[i] : null;
+      }
+      box.addEventListener('input',e=>{ if (e.target.id==='nativeText') nativeDraft(e.target); });
+      function nativeDraft(input) {
+        const i=+input.closest('.native-thread').dataset.index;
+        const s=nativeCurrent(project(),i);
+        if (!s || s.preview) return;
+        const draft=(s.drafts[s.via||'me']??={});
+        draft.text=input.value;
+        if (!input.value) delete s.drafts[s.via||'me'];
+        fitMessage(input);
+        box.querySelector('.native-send').disabled=!!nativeBlock(s)||!input.value.trim();
+      }
+      function nativeUpdate(p,i,s) {
+        if (nativeCurrent(p,i)!==s) return;
+        const input=box.querySelector('#nativeText');
+        const selection=input && document.activeElement===input && [input.selectionStart,input.selectionEnd];
+        externalDetail(p,i);
+        if (selection) {
+          const next=box.querySelector('#nativeText');
+          next.focus({preventScroll:true});
+          next.setSelectionRange(...selection);
+        }
+      }
+      function nativeCompleted(p,i,s) {
+        s.running=false;
+        s.responding=false;
+        const watcher=projectBots(p).find(o=>o.id===s.follow);
+        if (s.linked && watcher) {
+          watcher.messages.push({text:s.engine+'「'+s.title+'」'+(s.stoppedAt?'本轮已中断。':'有新进展。'),externalRef:i,...stamp()});
+          if(current()===watcher) render();
+        }
+        nativeUpdate(p,i,s);
+      }
+      function nativeSend(p,i) {
+        const s=nativeCurrent(p,i);
+        if (!s || s.preview) return;
+        if (nativeBlock(s)) return nativeUpdate(p,i,s);
+        const key=s.via||'me', draft=s.drafts[key], text=box.querySelector('#nativeText').value;
+        if (!text.trim() || !draft || draft.text!==text) return;
+        const actor=s.via && projectBots(p).find(b=>b.id===s.via);
+        if (s.via && !actor) return notifyInBox('代发成员已离开，请重新选择。');
+        if (draft.source) {
+          const m=actor?.messages[draft.source.index];
+          if (!m || m.withdrawn || m.text!==draft.source.text)
+            return notifyInBox('来源消息已撤回或修改，请重新选择消息。');
+        }
+        // The model sees only this user input. Local attribution never becomes a prompt prefix.
+        const input={role:'user',text};
+        const n=s.history.push({...input,...stamp()})-1;
+        s.receipts[n]={via:actor?.name,actorId:actor?.id,sourceIndex:draft.source?.index};
+        delete s.drafts[key];
+        s.via='';
+        s.running=s.responding=true;
+        delete s.stoppedAt;
+        const turn=++s.turn;
+        const reply={role:'assistant',text:'',...stamp()};
+        s.history.push(reply);
+        nativeUpdate(p,i,s);
+        const answer='已在「'+s.title+'」的原会话中收到请求。我会沿用之前的核查方案，逐项列出进展。';
+        const tick=()=>{
+          if (!s.responding || turn!==s.turn || s.interrupting) return;
+          if (s.paused) return pausedStreams.set(s,tick);
+          reply.text=answer.slice(0,reply.text.length+2);
+          const log=nativeCurrent(p,i)===s && box.querySelector('.native-log');
+          if (log) {
+            log.lastElementChild.querySelector('p').textContent=reply.text;
+            log.scrollTop=log.scrollHeight;
+          }
+          if (reply.text===answer) {
+            nativeCompleted(p,i,s);
+          } else setTimeout(tick,90);
+        };
+        setTimeout(tick,90);
+      }
+      function relayNative(p,o,n,target) {
+        const m=o.messages[n];
+        if (!p || !projectBots(p).includes(o) || !m?.text || m.withdrawn || m.stopped) return;
+        if (target===undefined) {
+          const choices=externalSessions(p).map((s,i)=>s.linked?bridgeLink('nativeRelay '+n+' '+i,s.title,s.engine):'').join('');
+          return bridgeModal('转达至原生会话',choices||empty('请先关联一条原生会话。'),'仅带入选中的消息，仍可编辑。');
+        }
+        const s=p.external?.[target];
+        if (!s?.linked) return notifyInBox('请重新选择已关联的原生会话。');
+        nativeTranscript(p,s);
+        if (s.drafts[o.id]?.text) return notifyInBox('该成员已有代发草稿，请先处理草稿。');
+        s.drafts[o.id]={text:m.text,source:{index:n,text:m.text}};
+        s.preview=false;
+        s.via=o.id;
+        externalDetail(p,target);
+      }
+      // Long-term management is a separate, opt-in capability, independent of temporary control.
+      const canManageNative=s=>s?.linked && s.canManage && !s.controlled && !s.preview && !nativeBlock(s);
+      function nativeManage(p,i,confirm) {
+        const s=p.external?.[i];
+        if (!canManageNative(s)) return notifyInBox('会话状态已变化，请重新打开。');
+        if (Object.keys(s.drafts).length) return notifyInBox('请先发送或清空草稿，再转为受管。');
+        if (!confirm) {
+          if (nativeCurrent(p,i)!==s) return;
+          return bridgeModal('转为受管会话',`<div class="bridge-lead">${span(s.title,s.engine+' · '+p.name)}</div>
+            ${empty('将新增同名项目 Bot，结束跟进和原生直发。从下一轮起，原会话会收到成员身份和项目协作指令。交还控制无法撤销已写入的内容。')}
+            <div class="native-row">${btn('externalOne '+i,'保持原生','outline')}
+            <button type="button" class="primary" data-do="nativeConfirm ${i}" data-project="${esc(current().p)}">确认转为受管</button></div>`,
+            '仅演示 · 历史保留在原引擎，不发布到共享板');
+        }
+        const button=box.querySelector('[data-do="nativeConfirm '+i+'"]');
+        if (!box.open || projects[button?.dataset.project]!==p) return;
+        if (directory(p).some(b=>b.name===s.title)) return notifyInBox('已有同名成员，请先调整名称。');
+        const id=fresh();
+        person(id,s.title,'项目成员',current().p,s.engine,'',{
+          session:s.id, parent:lead(p).id, nativeBinding:s.id,
+          messages:s.history.map(({role,text,time,at})=>({me:role==='user',text,time,at})),
+        });
+        loadInstructions(people[id]);
+        s.linked=false;
+        s.follow=s.via='';
+        s.managed=id;
+        go(id);
+      }
       function externalDetail(p,i) {
-        const s = externalSessions(p)[i], agent = lead(p);
-        const last = s.cursor ?? 0, updates = p.board.slice(last).filter(m=>sharedPost(p,m));
-        const removed = s.seen?.filter(i=>!sharedPost(p,p.board[i])) || [];
-        bridgeModal(s.engine + ' · 外部会话', `${btn('external','‹ 全部原生会话','link')}
-          <div class="bridge-lead">${icon('bubble') + span(s.title, p.name + ' · ' + (s.running ? (s.paused ? '已暂停':'运行中'):'空闲'))}</div>
-          <div class="wrap">${s.controlled ? empty('交还控制后方可解除关联。') : btn('externalLink '+i, s.linked ? '解除关联':'关联此会话', s.linked ? 'outline':'primary')}
-          ${s.linked && s.canControl && !s.paused ? btn('externalControl '+i, s.controlled ? '交还控制':'接管会话','outline') : ''}
-          ${s.controlled && s.running ? btn('externalPause '+i, s.paused ? '继续执行':'暂停执行','outline') : ''}</div>
-          ${!s.linked ? empty('保留在原生客户端。关联后可通过 MCP 查阅本项目进展，不导入完整私聊。') +
-            (p.bridge?.standard ? bridgeLink('bridgeStatus','独立查阅项目进度','.botmeld/STATUS.md · 无需接管') : '') : !projectChannel(p) ? bridgeLink('catalog MCP 项目','项目协作 MCP 不可用','检查项目和全局连接') +
-            (p.bridge?.standard ? bridgeLink('bridgeStatus','仍可查阅共享文件','.botmeld/STATUS.md') : '') : `
-            ${!s.canControl ? empty('此示例会话未声明接管能力，仅支持共享进度。') : ''}
-            <details class="scan-details"><summary>关联历史 · 仅供参考</summary>${empty('上次讨论「' + s.title + '」，结论尚待复核。旧消息不作为当前指令。')}</details>
-            ${bridgeLink('externalRead '+i, '在原生端查询项目进度', 'MCP · 自上次读取后有 ' + updates.length + ' 条有效更新')}
-            ${removed.length ? empty('有 ' + removed.length + ' 条已读内容失效，请重新查询。') : ''}
-            ${s.readAt && s.cursor === p.board.length && !removed.length && s.snapshot === projectProgress(p) ? `<details class="scan-details" open><summary>最近读取 · ${s.readAt}</summary><pre>${esc(s.snapshot)}</pre></details>` : ''}
-            <form id="externalReport" data-index="${i}">
-              <label>向 ${esc(agent.name)} 汇报<textarea name="text" maxlength="800" rows="2" required>${esc(s.title)}已完成，请复核结果。</textarea></label>
-              <label>附上项目文件<select name="artifact"><option value="">仅文字</option>${p.files.map((f,n)=>f.local ? '' : `<option value="${n}">${esc(f[0])}</option>`).join('')}</select></label>
-              ${s.paused ? empty('请先继续执行。') : submit('发布到共享板')}
-            </form>`}`, '模拟原生客户端 · 只共享主动发布的内容');
+        const s=externalSessions(p)[i], agent=lead(p);
+        if (!s) return;
+        const updates=p.board.slice(s.cursor??0).filter(m=>sharedPost(p,m));
+        const removed=s.seen?.filter(i=>!sharedPost(p,p.board[i]))||[];
+        const fromList=modalCurrent?.context==='原生 Agent'||modalStack.at(-1)?.context==='原生 Agent';
+        const summary=`<div class="native-row"><small>${s.controlled?'BotMeld 控制中':s.responding?'本端发起':'原生端控制'} · ${s.paused?'已暂停':s.running?'执行中':'空闲'}</small>
+          ${s.canControl && !s.paused && !s.responding && !s.interrupting && nativeOnline(s) ? btn('externalControl '+i,s.controlled?'交还控制':'临时接管','outline'):''}
+          ${!s.controlled && !s.responding ? btn('externalLink '+i,'解除关联','link'):''}</div>`;
+        const progress=!projectChannel(p) ? bridgeLink('catalog MCP 项目','项目协作 MCP 不可用','检查项目和全局连接')+
+          (p.bridge?.standard ? bridgeLink('bridgeStatus','仍可查阅共享文件','.botmeld/STATUS.md') : '') : `
+          ${btn('externalRead '+i,'从原生端查询项目进度 · '+updates.length+' 条更新','link')}
+          ${removed.length ? empty('有 '+removed.length+' 条已读内容失效，请重新查询。') : ''}
+          ${s.readAt && s.cursor===p.board.length && !removed.length && s.snapshot===projectProgress(p) ? `<details class="scan-details" open><summary>最近读取 · ${s.readAt}</summary><pre>${esc(s.snapshot)}</pre></details>` : ''}
+          <details class="native-more" ${s.readAt?'open':''}><summary>向共享板回报</summary>
+          <form id="externalReport" data-index="${i}">
+            <label>向 ${esc(agent.name)} 汇报<textarea name="text" maxlength="800" rows="2" required>${esc(s.title)}已完成，请复核结果。</textarea></label>
+            <label>附上项目文件<select name="artifact"><option value="">仅文字</option>${p.files.map((f,n)=>f.local?'':`<option value="${n}">${esc(f[0])}</option>`).join('')}</select></label>
+            ${s.paused||s.responding||s.interrupting ? empty('等待当前轮次结束。') : submit('发布到共享板')}
+          </form></details>`;
+        pendingModalAction='externalOne '+i;
+        const body=!s.linked ? `<div class="bridge-lead">${icon('bubble')+span(s.engine,p.name+' · '+(s.running?'运行中':'空闲'))}</div>
+          ${empty('会话保留在原生客户端。关联后可查阅历史、发送消息和跟进。')}
+          ${btn('externalLink '+i,'关联并打开','primary')}
+          ${p.bridge?.standard?bridgeLink('bridgeStatus','独立查阅项目进度','.botmeld/STATUS.md · 无需接管'):''}` :
+          nativePanel(p,i,s)+(s.preview?'':summary+progress+
+            (canManageNative(s)?btn('nativeManage '+i,'转为受管会话…','link'):''));
+        modal(s.title,`<div class="bridge">${body}<small>本地模拟 · 未连接真实引擎</small></div>`,'external:'+current().p+':'+i,fromList?{backAction:'external',backLabel:'原生会话'}:{});
+        const log=box.querySelector('.native-log');
+        if (log) log.scrollTop=log.scrollHeight;
+        const input=box.querySelector('#nativeText');
+        if (input) {
+          input.value=s.drafts[s.via||'me']?.text??'';
+          fitMessage(input);
+        }
       }
       function reportExternal(p,i,f) {
         const s = externalSessions(p)[i];
-        if (!projectChannel(p) || !s?.linked || s.paused) return notifyInBox('会话已暂停或解除关联。');
+        if (!online || !projectChannel(p) || !s?.linked || s.paused || s.responding || s.interrupting || accountExamples[s.engine]?.expired)
+          return notifyInBox('暂时无法回报，请检查会话状态和连接。');
         const agent = lead(p), n = p.board.length;
         const m = { by:s.engine + ' · 外部', senderId:s.id, external:true, ...stamp(),text:f.text,
           file:f.artifact === '' ? undefined : +f.artifact };
         p.board.push(m);
         m.delivery = [routePost(agent,m,false)];
-        s.running = false;
         box.close();
         render();
         handle('openSource '+n);
@@ -15067,25 +15322,80 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
           case 'external': externalView(p); break;
           case 'externalAdd': {
             const sessions = externalSessions(p), i = sessions.length;
-            sessions.push({id:'external'+i,engine:'Codex',name:'Codex · '+(i+1),title:'原生工作 '+(i+1),running:true,canControl:true});
+            sessions.push({id:'external'+i,engine:'Codex',name:'Codex · '+(i+1),title:'原生工作 '+(i+1),running:true,canControl:true,canInterrupt:true,turn:0});
             externalDetail(p,i); break;
+          }
+          case 'nativeManage':
+          case 'nativeConfirm': nativeManage(p,+k,cmd==='nativeConfirm'); break;
+          case 'nativeRelay': relayNative(p,o,+k,j===undefined?undefined:+j); break;
+          case 'nativeSend': nativeSend(p,+k); break;
+          case 'nativeInterrupt': interruptNative(p,+k,+j); break;
+          case 'externalPause': {
+            const s=nativeCurrent(p,+k);
+            if (!canDrive(s) || !s.canPause || s.turn!==Number(j??0)) break;
+            s.paused=!s.paused;
+            const resume=pausedStreams.get(s);
+            if (!s.paused && resume) {
+              pausedStreams.delete(s);
+              setTimeout(resume,90);
+            }
+            nativeUpdate(p,+k,s);
+            break;
+          }
+          case 'nativeOutside': {
+            const s=nativeCurrent(p,+k);
+            if (!s?.preview || s.controlled || nativeBlock(s)) break;
+            delete s.stoppedAt;
+            s.turn++;
+            s.history.push({role:'user',text:'请在原生端继续核查。',...stamp()},
+              {role:'assistant',text:'复核完成，已整理需要进一步确认的条目。',...stamp()});
+            nativeCompleted(p,+k,s);
+            break;
+          }
+          case 'nativeDone':
+          case 'nativePreview':
+          case 'nativeFollow': {
+            const s=nativeCurrent(p,+k);
+            if (!s) break;
+            if (cmd==='nativePreview') s.preview=!s.preview;
+            else if (s.preview || !online) break;
+            else if (cmd==='nativeFollow') {
+              const watcher=projectBots(p).find(b=>b===o)||lead(p);
+              s.follow=s.follow?'':watcher.id;
+            } else {
+              if (!s.running || s.responding || s.controlled || s.paused || s.interrupting || !nativeOnline(s)) break;
+              s.history.push({role:'assistant',text:'本轮核查已结束，可以继续提问。',...stamp()});
+              nativeCompleted(p,+k,s);
+              break;
+            }
+            externalDetail(p,+k);
+            break;
           }
           case 'externalOne':
           case 'externalLink':
           case 'externalControl':
-          case 'externalPause':
           case 'externalRead': {
             const s = externalSessions(p)[+k];
-            if (cmd === 'externalLink' && !s.controlled) {
+            if (!s) break;
+            if (s.managed) {
+              if (cmd==='externalOne') go(s.managed);
+              break;
+            }
+            if (cmd === 'externalOne') {s.preview=false;s.via='';}
+            if (cmd === 'externalLink' && !s.controlled && !s.responding) {
+              if (s.linked && Object.keys(s.drafts).length) return notifyInBox('请先发送或清空草稿，再解除关联。');
+              s.follow=s.via='';
+              s.preview=false;
+              s.drafts={};
               s.linked = !s.linked;
               delete s.seen;
               delete s.snapshot;
               delete s.cursor;
               delete s.readAt;
+              render();
             }
-            if (cmd === 'externalControl' && s.linked && s.canControl && !s.paused) s.controlled = !s.controlled;
-            if (cmd === 'externalPause' && s.controlled && s.running) s.paused = !s.paused;
-            if (cmd === 'externalRead' && s.linked && projectChannel(p)) {
+            if (cmd === 'externalControl' && s.linked && s.canControl && !s.paused && !s.responding && !s.interrupting && nativeOnline(s)) s.controlled = !s.controlled;
+            if (cmd === 'externalRead' && s.linked && nativeOnline(s) && projectChannel(p)) {
               s.seen = p.board.flatMap((m,i)=>sharedPost(p,m) ? [i] : []);
               s.snapshot = projectProgress(p);
               s.readAt = now();
@@ -16526,6 +16836,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
       document.addEventListener('change', (e) => {
         const el = e.target;
 
+        if (el.id==='nativeVia') {
+          const i=+el.closest('.native-thread').dataset.index;
+          const s=nativeCurrent(project(),i);
+          if (!s || s.preview) return;
+          s.via=el.value;
+          externalDetail(project(),i);
+          return;
+        }
         if (el.name === 'engine') {
           el.form.elements.model.innerHTML = opts(engines[el.value]);
           el.form.elements.effort.innerHTML = opts(strength(el.value));
@@ -16535,6 +16853,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
       });
       document.addEventListener('keydown', (e) => {
         if(studio.open||roleDialog.open||e.isComposing)return;
+        if (e.target.id==='nativeText' && e.key==='Enter' && !e.shiftKey && !matchMedia('(pointer:coarse)').matches) {
+          e.preventDefault();
+          if (!e.repeat) nativeSend(project(),+e.target.closest('.native-thread').dataset.index);
+          return;
+        }
         if (!box.open && e.key==='Escape' && (dragging||(fullColumn()&&!$('#board')&&!dictation))) {
           e.preventDefault();
           if(dragging) cancelColumnDrag();
@@ -20520,7 +20843,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
           '<section class="group ov-section"><div class="heading"><h3 class="fill">项目与外部协作</h3>' +
           btn('projectInfo',icon('settings')+'设置','dim ov-head-link','项目设置与 Git')+'</div><div class="ov-card project-tools">' +
           btn('goals',`<span class="ov-tool-ico tone-accent">${icon('check')}</span>`+span(p.goal?.text || '设置项目目标', p.goal?.state || '推进轮数与停止条件')+icon('right'),'wide') +
-          btn('external',`<span class="ov-tool-ico tone-slate">${icon('code')}</span>`+span('外部会话','关联同目录的原生 Agent')+icon('right'),'wide') +
+          btn('external',`<span class="ov-tool-ico tone-slate">${icon('code')}</span>`+span('外部会话','直接对话、代发与跟进')+icon('right'),'wide') +
           '</div></section>'
         );
       }
@@ -21552,7 +21875,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         {
           id:'H3', group:'项目接入与原生协作', member:'a', action:'external',
           title:'原生 Agent 协作', path:'总览 → 外部会话',
-          tip:'关联同目录会话，查询进度、附文件回报。在共享板查看投递并据此派工。',
+          tip:'关联原生会话，直接发或让 Bot 代发，对照原生端预览。单独跟进、接管、中断本轮，支持时暂停和继续。',
         },
         {
           id:'H4', group:'项目接入与原生协作', member:'a', action:'discover',

@@ -135,9 +135,11 @@
 ## 接入已有项目与原生协作
 
 - **H1、H2** 从左栏「项目 → 接入」选择星图样例。先看扫描结果，再检查原规则和追加的区块。接入后展开当前会话指令，切换到「仅运行时」检查移除范围。再用 Atlas 样例核对上游覆盖文件的保护行为。
-- **H3、B7** 从总览打开「外部会话」。关联 Codex，查询进度，附路线图回报。共享板可查看回执和派工来源。切换 Alice 的引擎再切回，展开会话记录核对编号、增量和进度。
+- **H3 原生会话** 在「睡眠与记忆」中打开「总览 → 外部会话」，关联一条会话。直接发送或选 Alice 代发，切到「原生端预览」核对正文。也可从 Alice 对话的单条消息点「转达」，选择已关联会话，编辑后发送。点「让 Alice 跟进」，在预览中模拟原生端继续对话，再回 Alice 查看进展提醒。
+- **H3 执行控制** Codex 示例已有一轮运行中，可临时接管、暂停、继续、中断并交还。自己发起的请求可在输出时直接中断。Claude Code 示例只展示中断，Antigravity 示例不提供外部接管。能力为界面样例。空闲时从 Codex 示例底部试用「转为受管会话」，只有确认后才会新增项目 Bot。
+- **H3、B7** 通过项目协作 MCP 查询进度，附路线图回报。共享板可查看回执和派工来源。切换 Alice 的引擎再切回，展开会话记录核对编号、增量和进度。
 - **H4、H5** 在设置中检测原生登录、模拟过期。点「成员设置」，打开「原生记忆」模拟记住一条经验，比较个人与当前成员的变化。改为「共享读写」再试。
-- **H6、H7** 点项目名进入「项目工具与 Skills」，添加、编辑项目 Skill，再试加载。查看引擎插件、模拟连接网盘、停用项目协作 MCP。关联的原生会话应失去在线查询和回报入口，已有目录读取权仍然有效。
+- **H6、H7** 点项目名进入「项目工具与 Skills」，添加、编辑项目 Skill，再试加载。查看引擎插件、模拟连接网盘、停用项目协作 MCP。关联的原生会话应失去项目 MCP 的查询和回报入口，原生直发和已有目录读取权仍然有效。
 
 [接入约定和验证边界](../docs/project-integration.md)涵盖服务端文件保护、权限和记忆管理。上述操作只改变本页示例，刷新复原。请勿输入实际凭据。
 
@@ -237,6 +239,7 @@ node prototype/verify-messages.cjs
 node prototype/verify-conversations.cjs
 node prototype/verify-workers.cjs
 node prototype/verify-integration.cjs
+node prototype/verify-native.cjs
 node prototype/verify-roles.cjs
 node prototype/verify-access.cjs
 node prototype/verify-browser.cjs
