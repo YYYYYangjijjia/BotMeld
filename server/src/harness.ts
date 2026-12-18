@@ -1,0 +1,156 @@
+import { digest, Fault, safeId, type Dict } from './common.ts';
+import { registrations, type NativePolicy } from './codex/host.ts';
+import { fields, type Member, type Scope } from './work/model.ts';
+import type { WorkService } from './work/service.ts';
+
+const defaults = { write: true, web: true, memory: true, subagents: true, apps: false };
+export type NativeLimits = Partial<Record<keyof typeof defaults | 'extensions', boolean>>;
+type Flags = Record<string, boolean>;
+type Target = { path: string[]; session: string; scope?: Scope; quick?: true };
+
+export function nativeLimits(env: NodeJS.ProcessEnv): NativeLimits {
+  const enabled = (key: string) => {
+    if (!['0', '1', undefined].includes(env[key])) throw new Fault('invalid_harness_limit');
+    return env[key] !== '0';
+  };
+  return {
+    write: enabled('BOTMELD_WORKSPACE_WRITE'),
+    web: enabled('BOTMELD_WEB_SEARCH'),
+    memory: enabled('BOTMELD_NATIVE_MEMORY'),
+    subagents: enabled('BOTMELD_NATIVE_SUBAGENTS'),
+    apps: enabled('BOTMELD_NATIVE_APPS'),
+    extensions: enabled('BOTMELD_NATIVE_EXTENSIONS'),
+  };
+}
+
+function target(m: Member): Target {
+  const path = ['global'];
+  if (m.scope.kind === 'project') path.push('project:' + m.scope.id);
+  else if (m.scope.id !== m.id) path.push('member:' + m.scope.id);
+  path.push('member:' + m.id);
+  return { path, session: m.sessionId, scope: m.scope, quick: m.quick };
+}
+
+// Server policy can only be narrowed further down the tree. The private
+// worker's owner is its workspace, independent of the creator or appearance.
+export class Harness {
+  private readonly work: WorkService;
+  private readonly limits: NativeLimits;
+  private readonly writable: (scope: Scope) => boolean;
+  constructor(work: WorkService, limits: NativeLimits, writable: (scope: Scope) => boolean) {
+    this.work = work;
+    this.limits = limits;
+    this.writable = writable;
+    work.ledger.db.exec(
+      'CREATE TABLE IF NOT EXISTS native_settings(scope TEXT PRIMARY KEY, flags TEXT NOT NULL, revision INTEGER NOT NULL) STRICT',
+    );
+  }
+
+  resolve(input: Dict): Target {
+    const { ledger } = this.work;
+    if (input.memberId !== undefined) {
+      if (input.projectId !== undefined) throw new Fault('invalid_scope', 400);
+      return target(ledger.member(safeId(input.memberId)));
+    }
+    if (input.projectId !== undefined) {
+      const p = ledger.project(safeId(input.projectId));
+      return {
+        path: ['global', 'project:' + p.id],
+        session: ledger.bot(p.coordinatorId).sessionId,
+        scope: { kind: 'project', id: p.id },
+      };
+    }
+    return { path: ['global'], session: 'server' };
+  }
+
+  private view(t: Target) {
+    const { db } = this.work.ledger;
+    const rows = t.path.map((scope) => {
+      const row = db.prepare('SELECT * FROM native_settings WHERE scope=?').get(scope);
+      return {
+        scope,
+        revision: Number(row?.revision ?? 0),
+        flags: (row ? JSON.parse(String(row.flags)) : {}) as Flags,
+      };
+    });
+    const current = rows.at(-1)!;
+    const allowWrite = !t.scope || this.writable(t.scope);
+    const setting = (key: string, initial: boolean, ceiling: boolean) => {
+      let allowed = ceiling;
+      for (const row of rows.slice(0, -1))
+        allowed = allowed && (row.flags[key] ?? (row.scope === 'global' ? initial : true));
+      const inherited = current.scope === 'global' ? initial : true;
+      return {
+        key,
+        allowed,
+        inherited,
+        enabled: allowed && (current.flags[key] ?? inherited),
+        custom: current.flags[key] !== undefined,
+      };
+    };
+    const flag = (key: keyof typeof defaults, ceiling = true) =>
+      setting(key, defaults[key], ceiling && this.limits[key] !== false);
+    const write = flag('write', allowWrite);
+    const external = write.enabled && !t.quick;
+    const items = [write, flag('web'), flag('memory', !t.quick), flag('subagents'), flag('apps', external)];
+    const extensions = registrations().map((ext) => ({
+      ...setting(ext.id, false, external && this.limits.extensions !== false && ext.enabled),
+      name: ext.name,
+      group: ext.group,
+    }));
+    return {
+      version: digest([rows, items, extensions]),
+      items,
+      extensions,
+      custom: Object.keys(current.flags).length > 0,
+    };
+  }
+
+  effective(m: Member): NativePolicy {
+    const { items, extensions } = this.view(target(m));
+    return {
+      ...defaults,
+      ...Object.fromEntries(items.map((i) => [i.key, i.enabled])),
+      extensions: extensions.filter((x) => x.enabled).map((x) => x.key),
+    };
+  }
+
+  read(input: unknown) {
+    fields(input, ['memberId', 'projectId']);
+    return this.view(this.resolve(input));
+  }
+
+  save(input: unknown) {
+    fields(input, ['memberId', 'projectId', 'version', 'flags']);
+    const t = this.resolve(input);
+    const view = this.view(t);
+    if (input.version !== view.version) throw new Fault('stale_settings', 409);
+    const all = [...view.items, ...view.extensions];
+    fields(
+      input.flags,
+      all.map((i) => i.key),
+    );
+    const flags: Flags = {};
+    for (const [key, value] of Object.entries(input.flags)) {
+      const item = all.find((i) => i.key === key)!;
+      if (typeof value !== 'boolean' || (value && !item.allowed))
+        throw new Fault('native_capability_denied', 403);
+      if (value !== item.inherited) flags[key] = value;
+    }
+    const { store, db } = this.work.ledger;
+    const scope = t.path.at(-1)!;
+    for (const row of db.prepare('SELECT data FROM members').iterate()) {
+      const m = JSON.parse(String(row.data)) as Member;
+      if (!target(m).path.includes(scope)) continue;
+      const state = this.work.ledger.state(m.sessionId);
+      if (state?.active || state?.background) throw new Fault('native_settings_pending', 409);
+    }
+    return store.transaction(() => {
+      db.prepare(
+        'INSERT INTO native_settings VALUES(?,?,1) ON CONFLICT(scope) DO UPDATE SET flags=excluded.flags, revision=revision+1',
+      ).run(scope, JSON.stringify(flags));
+      store.append(t.session, { type: 'session.harness', scope }, 'user');
+      return this.view(t);
+    });
+  }
+}

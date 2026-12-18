@@ -4,7 +4,8 @@ import type { Target } from '../../server/src/monitors/probes.ts';
 import { connected } from '../../server/test/connected.ts';
 import { until } from '../../server/test/util.ts';
 import { desktop, pair } from './desktop.ts';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 async function open(t: TestContext, monitors: Target[] = []) {
@@ -589,6 +590,247 @@ test(
     await mark('论文助手');
     await p.locator('.message .provenance:disabled').filter({ hasText: '来源已删除' }).waitFor();
     assert.match(await p.locator('.mine').last().innerText(), /仅移交睡眠分期摘要/);
+  },
+);
+
+test(
+  'repository selection, explicit write scope, file access and reversible project integration',
+  { timeout: 35000 },
+  async (t) => {
+    const base = mkdtempSync(join(tmpdir(), 'bm-desktop-project-'));
+    const path = join(base, 'FieldNotes');
+    mkdirSync(path);
+    writeFileSync(join(path, 'README.md'), '# 观测记录\n\n已有项目资料');
+    const prior = { roots: process.env.BOTMELD_PROJECT_ROOTS, write: process.env.BOTMELD_PROJECT_WRITE };
+    process.env.BOTMELD_PROJECT_ROOTS = base;
+    process.env.BOTMELD_PROJECT_WRITE = '1';
+    t.after(() => {
+      rmSync(base, { recursive: true, force: true });
+      if (prior.roots === undefined) delete process.env.BOTMELD_PROJECT_ROOTS;
+      else process.env.BOTMELD_PROJECT_ROOTS = prior.roots;
+      if (prior.write === undefined) delete process.env.BOTMELD_PROJECT_WRITE;
+      else process.env.BOTMELD_PROJECT_WRITE = prior.write;
+    });
+    const { p, sheet, button, tab, shot, closed, app, size } = await open(t);
+    await button('接入已有项目').click();
+    await sheet.getByText('FieldNotes', { exact: true }).click();
+    await sheet.getByText('README.md', { exact: true }).waitFor();
+    await shot('project-preview');
+    await button('选择团队与权限').click();
+    assert.equal(await sheet.getByLabel('项目名称').inputValue(), 'FieldNotes');
+    await button('确认只读接入').waitFor();
+    const grant = sheet.getByRole('checkbox', { name: /允许本项目的 Bot/ });
+    assert.equal(await grant.isChecked(), false);
+    await grant.check();
+    await button('确认读写接入').click();
+    await closed();
+    await p.locator('.project-route').filter({ hasText: 'FieldNotes' }).click();
+    await tab('文件').click();
+    await p.locator('.right').getByText('README.md', { exact: true }).click();
+    await p.locator('.right .rich').getByText('已有项目资料').waitFor();
+    assert.equal(existsSync(join(path, 'AGENTS.md')), false);
+    await button('项目设置').click();
+    await sheet.getByText('项目集成与 Git').click();
+    await sheet.getByText('添加文件入口', { exact: true }).click();
+    await button('添加文件入口').click();
+    await sheet.getByText('已启用标准集成').waitFor();
+    assert.match(readFileSync(join(path, 'AGENTS.md'), 'utf8'), /BotMeld:begin/);
+    await size(390, 844);
+    await shot('project-integration');
+    assert.equal(await sheet.evaluate((n) => n.scrollWidth <= n.clientWidth + 1), true);
+    await sheet.getByText('移除文件入口', { exact: true }).click();
+    await button('移除文件入口').click();
+    await sheet.getByText('使用运行时指令').waitFor();
+    assert.equal(existsSync(join(path, 'AGENTS.md')), false);
+    assert.equal(app.work.ledger.db.prepare('SELECT count(*) AS n FROM project_repositories').get()?.n, 1);
+  },
+);
+
+test(
+  'pet studio previews, saves a copy, applies only on submit and restores Worker inheritance',
+  { timeout: 40000 },
+  async (t) => {
+    const { p, sheet, button, mark, closed, sid, l, shot, size } = await open(t);
+    const openStudio = () => button('形象工坊').click();
+    const draft = () => sheet.locator('.pet-stage img').getAttribute('src');
+    const original = l.appearance(l.actor(sid)!);
+    await button('成员设置').click();
+    await sheet.getByLabel('职责').fill('负责质量审查');
+    await openStudio();
+    await button('小波').click();
+    await p.keyboard.press('Escape');
+    assert.equal(await sheet.getByLabel('职责').inputValue(), '负责质量审查');
+    await openStudio();
+    await button('松果').click();
+    await sheet.getByLabel('配饰').selectOption('bloom');
+    await sheet.getByLabel('外形').selectOption('cat');
+    assert.equal(await sheet.getByLabel('配饰').inputValue(), 'bloom');
+    await sheet.getByLabel('外形').selectOption('bear');
+    await button('毛色 #6EC8C5').click();
+    const sources = new Set<string>();
+    for (const state of ['休息', '工作', '待回复', '暂停', '完成']) {
+      await sheet.locator('.pet-poses').getByRole('button', { name: state }).click();
+      const image = await draft();
+      assert.ok(image);
+      sources.add(image);
+    }
+    assert.equal(sources.size, 5);
+    await button('存为新形象').click();
+    await sheet.getByRole('status').filter({ hasText: '名称已使用' }).waitFor();
+    await sheet.getByLabel('形象名称').fill('苔藓熊');
+    await button('存为新形象').click();
+    await button('苔藓熊').waitFor();
+    await shot('pet-studio');
+    for (const width of [390, 320]) {
+      await size(width, 830);
+      assert.ok(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+      if (width === 390) await shot('pet-studio-small');
+    }
+    await size(1440, 900);
+    await button('使用此形象').click();
+    assert.deepEqual(l.appearance(l.actor(sid)!), original);
+    await button('保存').click();
+    await closed();
+    const moss = { kind: 'bear', color: '#6EC8C5', item: 'bloom' };
+    assert.deepEqual(l.appearance(l.actor(sid)!), moss);
+    assert.equal(l.actor(sid)!.title, '负责质量审查');
+    await button('切换明暗').click();
+    await button('成员设置').click();
+    await button('新建 Worker').click();
+    await sheet.getByLabel('名字').fill('检查员');
+    await sheet.getByLabel('随身工具').selectOption('lens');
+    await openStudio();
+    await sheet.locator('.pet-poses').getByRole('button', { name: '工作' }).click();
+    await shot('pet-studio-worker');
+    await button('取消').click();
+    assert.equal(await sheet.getByRole('checkbox', { name: /跟随 Alice/ }).isChecked(), true);
+    await button('创建 Worker').click();
+    await mark('检查员');
+    const worker = () => l.roster(l.actor(sid)!).find((m) => m.name === '检查员')!;
+    assert.deepEqual(worker().pet, moss);
+    await button('管理 检查员').click();
+    await openStudio();
+    await button('阿栗').click();
+    await sheet.getByLabel('配饰').selectOption('none');
+    await button('使用此形象').click();
+    await button('保存').click();
+    await closed();
+    assert.deepEqual(worker().pet, { kind: 'fox', color: '#DE7751', item: 'none' });
+    assert.equal(worker().inherits, false);
+    await button('管理 检查员').click();
+    await sheet.getByRole('checkbox', { name: /恢复跟随 Alice/ }).check();
+    await button('保存').click();
+    await closed();
+    assert.deepEqual(worker().pet, moss);
+    assert.equal(worker().inherits, true);
+    assert.equal(worker().displayTool, 'lens');
+  },
+);
+
+test(
+  'pet studio copies a named look into global and team drafts independently of the library',
+  { timeout: 30000 },
+  async (t) => {
+    const { p, sheet, button, closed, l, shot } = await open(t);
+    const team = sheet.getByRole('combobox', { name: '团队模板' });
+    await button('新建全局助手').click();
+    await sheet.getByLabel('名字').fill('林林');
+    await shot('pet-new-bot');
+    await button('形象工坊').click();
+    await sheet.getByLabel('外形').selectOption('pup');
+    await sheet.getByLabel('配饰').selectOption('star');
+    await sheet.getByLabel('自选颜色').fill('#99ccb0');
+    await sheet.getByLabel('形象名称').fill('薄荷星');
+    await button('存为新形象').click();
+    await button('薄荷星').waitFor();
+    await button('使用此形象').click();
+    await button('创建助手').click();
+    await closed();
+    await p.locator('main .who').filter({ hasText: '林林' }).waitFor();
+    await button('新建项目').click();
+    await sheet.getByLabel('项目名称').fill('山谷');
+    await team.selectOption({ label: '科研探索' });
+    await sheet.locator('.branch-row button').first().click();
+    await button('形象工坊').click();
+    await button('薄荷星').click();
+    await button('使用此形象').click();
+    await sheet.locator('summary').filter({ hasText: '团队模板' }).click();
+    await sheet.getByLabel('团队模板名称').fill('星星组');
+    await button('保存团队模板').click();
+    await team.selectOption({ label: '轻量启动' });
+    await team.selectOption({ label: '星星组' });
+    await sheet.locator('.branch-row button').first().click();
+    const name = await sheet.getByLabel('名字').inputValue();
+    await button('形象工坊').click();
+    await button('删除形象 薄荷星').click();
+    await button('删除').click();
+    await button('薄荷星').waitFor({ state: 'hidden' });
+    await button('取消').click();
+    await button('创建项目').click();
+    await closed();
+    for (const who of ['林林', name]) {
+      const m = l.db.prepare("SELECT data FROM members WHERE json_extract(data,'$.name')=?").get(who);
+      assert.deepEqual(JSON.parse(String(m?.data)).pet, { kind: 'pup', color: '#99ccb0', item: 'star' });
+    }
+  },
+);
+
+test(
+  'bilingual starter roles are editable without changing personal presets, names or project drafts',
+  { timeout: 35000 },
+  async (t) => {
+    const { button, sheet, p, size, shot } = await open(t);
+    await button('新建全局助手').click();
+    const title = sheet.getByLabel('职责', { exact: true });
+    const prompt = sheet.getByRole('textbox', { name: '工作指令' });
+    const name = sheet.getByLabel('名字', { exact: true });
+    await name.fill('小苗');
+    await title.fill('自由配置');
+    await prompt.fill('追踪未解决的问题');
+    await button('研究助理').click();
+    assert.equal(await name.inputValue(), '小苗');
+    assert.match(await prompt.inputValue(), /原始资料/);
+    await button('还原职责与指令').click();
+    assert.equal(await title.inputValue(), '自由配置');
+    assert.equal(await prompt.inputValue(), '追踪未解决的问题');
+    await button('独立审阅').click();
+    await prompt.fill('侧重验证图与结论的一致性');
+    await sheet.locator('summary').filter({ hasText: '角色预设' }).click();
+    await sheet.getByLabel('角色预设名称').fill('论文复核');
+    await button('保存角色预设').click();
+    await button('论文复核').waitFor();
+    await button('取消').click();
+    await button('新建全局助手').click();
+    assert.equal(await title.inputValue(), '');
+    assert.equal(await prompt.inputValue(), '');
+    await button('独立审阅').click();
+    assert.match(await prompt.inputValue(), /独立核对目标/);
+    await shot('starter-role');
+    await sheet.locator('summary').filter({ hasText: '角色预设' }).click();
+    await button('论文复核').click();
+    assert.equal(await prompt.inputValue(), '侧重验证图与结论的一致性');
+    await button('取消').click();
+    await p.evaluate(() => {
+      document.documentElement.lang = 'en';
+    });
+    await button('新建项目').click();
+    const template = sheet.getByRole('combobox', { name: '团队模板' });
+    await template.selectOption({ label: 'Software development' });
+    await sheet.locator('.branch-row button').first().click();
+    assert.equal(await title.inputValue(), 'Implementation');
+    assert.match(await prompt.inputValue(), /repository conventions/);
+    await button('Reviewer').click();
+    assert.equal(await name.inputValue(), 'Kai');
+    assert.match(await prompt.inputValue(), /original unchanged/);
+    await template.selectOption({ label: 'Research' });
+    await sheet.locator('.branch-row button').first().click();
+    assert.match(await prompt.inputValue(), /primary sources/);
+    await template.selectOption({ label: 'Build your own' });
+    await sheet.getByRole('button', { name: '添加成员' }).click();
+    assert.equal(await title.inputValue(), '');
+    assert.equal(await prompt.inputValue(), '');
+    await size(320, 735);
+    assert.ok(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
   },
 );
 

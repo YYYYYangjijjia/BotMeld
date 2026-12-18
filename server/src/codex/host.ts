@@ -3,13 +3,44 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
-import { delay, Fault, record } from '../common.ts';
+import { delay, digest, Fault, record } from '../common.ts';
 
 export type Launch = { bin: string; args: string[]; cwd: string; env?: NodeJS.ProcessEnv };
 
-// Read server names only to disable inherited MCPs for the Phase 1 workspace.
-// Never copy or edit the host's login, secret values or profile.
-export function localCodex(cwd: string, nativeSubagents = false): Launch {
+export type NativePolicy = {
+  write: boolean;
+  web: boolean;
+  memory: boolean;
+  subagents: boolean;
+  apps: boolean;
+  extensions: string[];
+};
+
+// Only configured names cross the management API. The id includes a digest of
+// the registration so changing an endpoint cannot inherit a previous grant.
+export function registrations(home = process.env.CODEX_HOME || join(homedir(), '.codex')) {
+  let config: Record<string, unknown> = {};
+  try {
+    config = parse(readFileSync(join(home, 'config.toml'), 'utf8'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw new Fault('invalid_codex_config');
+  }
+  const items = [];
+  for (const group of ['mcp_servers', 'plugins'] as const) {
+    const entries = config[group];
+    if (!record(entries)) continue;
+    for (const [name, spec] of Object.entries(entries)) {
+      if (!/^[a-zA-Z0-9_@-]+$/.test(name)) throw new Fault('unsupported_config_key');
+      const enabled = record(spec) && spec.enabled !== false;
+      items.push({ group, name, enabled, id: digest([group, name, spec]) });
+    }
+  }
+  return items;
+}
+
+// Preserve the host's login. Never place a token or the Server's environment
+// in an engine process. Unmanaged sessions and discovery keep the old limits.
+export function localCodex(cwd: string, nativeSubagents = false, policy?: NativePolicy): Launch {
   const env: NodeJS.ProcessEnv = {};
   for (const key of [
     'HOME',
@@ -31,27 +62,25 @@ export function localCodex(cwd: string, nativeSubagents = false): Launch {
   ]) {
     if (process.env[key]) env[key] = process.env[key];
   }
-  const home = env.CODEX_HOME || join(homedir(), '.codex');
-  let config: Record<string, unknown> = {};
-  try {
-    config = parse(readFileSync(join(home, 'config.toml'), 'utf8'));
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw new Fault('invalid_codex_config');
-  }
   const settings = [
-    'features.apps=false',
-    'features.memories=false',
-    'features.multi_agent=' + String(nativeSubagents),
+    'features.apps=' + String(policy?.apps === true),
+    'features.memories=' + String(policy?.memory === true),
+    'features.multi_agent=' + String(policy?.subagents ?? nativeSubagents),
     'analytics.enabled=false',
-    'web_search="disabled"',
+    policy?.web ? 'web_search="live"' : 'web_search="disabled"',
   ];
-  for (const group of ['mcp_servers', 'plugins']) {
-    const entries = config[group];
-    if (!record(entries)) continue;
-    for (const key of Object.keys(entries)) {
-      if (!/^[a-zA-Z0-9_@-]+$/.test(key)) throw new Fault('unsupported_config_key');
-      settings.push(`${group}.${key}.enabled=false`);
-    }
+  if (policy)
+    settings.push(
+      'memories.use_memories=' + String(policy.memory),
+      'memories.generate_memories=false',
+      'sandbox_workspace_write.network_access=false',
+      'sandbox_workspace_write.exclude_slash_tmp=true',
+      'sandbox_workspace_write.exclude_tmpdir_env_var=true',
+      'sandbox_workspace_write.writable_roots=[]',
+    );
+  for (const ext of registrations()) {
+    if (!ext.enabled || !policy?.extensions.includes(ext.id))
+      settings.push(`${ext.group}.${ext.name}.enabled=false`);
   }
   return {
     bin: 'codex',

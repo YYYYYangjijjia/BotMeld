@@ -2,7 +2,7 @@
 // isolated SVG images. Only allow preset artwork, known states and a CSS hex color.
 import motion from './pet-motion.css?inline';
 import type { Prop, Member } from './api.ts';
-const feelings = { idle: '休息', working: '工作', asking: '待回复', paused: '暂停', done: '完成' };
+export const feelings = { idle: '休息', working: '工作', asking: '待回复', paused: '暂停', done: '完成' };
 export const pets = [
   { name: '琥珀', kind: 'cat', color: '#EF915E', item: 'leaf' },
   { name: '小波', kind: 'pup', color: '#729DF1', item: 'band' },
@@ -23,18 +23,50 @@ export const workerTools = {
   none: '空手',
 };
 
-type Pet = Omit<(typeof pets)[number], 'color'> & { color: string };
+type Accessory = NonNullable<Member['pet']['item']>;
+type Pet = Omit<(typeof pets)[number], 'color' | 'item'> & { color: string; item: Accessory };
 type Tool = Exclude<Prop, 'auto'>;
 export type Mood = keyof typeof feelings;
+export const presetFor = (kind: string) => pets.find((p) => p.kind === kind) ?? pets[0];
+// Keep names local. Omit a shape's default accessory for compatibility with older servers.
+export function shape({ kind, color, item }: Member['pet']): Member['pet'] {
+  return item && item !== presetFor(kind).item ? { kind, color, item } : { kind, color };
+}
+export function samePet(a: Member['pet'], b: Member['pet']) {
+  return (
+    a.kind === b.kind && a.color.toUpperCase() === b.color.toUpperCase() && shape(a).item === shape(b).item
+  );
+}
 export function imageFor(pet: Member['pet'], size: number, mood: Mood, prop?: Prop) {
-  const preset = pets.find((p) => p.kind === pet.kind) ?? pets[0];
+  const preset = presetFor(pet.kind);
   const color = /^#[0-9a-f]{6}$/i.test(pet.color) ? pet.color : preset.color;
   const tool = prop && (Object.hasOwn(workerTools, prop) && prop !== 'auto' ? prop : 'none');
-  const svg = portrait({ ...preset, color }, size, mood, tool)
+  const item = pet.item && Object.hasOwn(accessory, pet.item) ? pet.item : preset.item;
+  const svg = portrait({ ...preset, color, item }, size, mood, tool)
     .replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ')
     .replace('<defs>', '<style>' + motion + '</style><defs>');
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 }
+const mirror = (part: string) => part + '<g transform="translate(100 0) scale(-1 1)">' + part + '</g>';
+const accessory: Record<Accessory, string> = {
+  none: '',
+  specs: mirror(
+    `<circle cx="35" cy="55" r="12.8" fill="white" fill-opacity=".16" stroke="#23203d" stroke-width="2.5"/><path d="M47 55H51" stroke="#23203d" stroke-width="2.5"/>`,
+  ),
+  leaf: '<path d="M50 26Q46 5 67 5Q70 20 50 23Q30 20 33 10Q49 9 50 26" fill="#5CA45E"/><path d="M52 19L63 10" stroke="#c3ee93" stroke-width="2"/>',
+  bloom:
+    '<g transform="translate(75 29)">' +
+    Array.from(
+      { length: 5 },
+      (_, i) => `<ellipse transform="rotate(${i * 72})" cy="-6" rx="4.5" ry="6" fill="#fff9ee"/>`,
+    ).join('') +
+    '<circle r="5" fill="#faba4c"/></g>',
+  band: mirror(
+    `<path d="M12 58Q7 16 50 16" fill="none" stroke="#35355a" stroke-width="5"/><rect x="5" y="42" width="14" height="27" rx="7" fill="#36395d"/><rect x="6" y="46" width="7" height="17" rx="3" fill="#747ca1"/>`,
+  ),
+  star: '<path d="M75 12L79 22L90 23L82 31L84 42L75 36L65 42L68 31L60 23L71 22Z" fill="#ffdf77" stroke="#fff8dd" stroke-width="2"/>',
+};
+
 function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string) {
   const tilt = tool === 'lens',
     small = sz < 28,
@@ -67,14 +99,19 @@ function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string)
   const ear = mirror(parts[p.kind] || parts.cat);
   // Plump, bouncy World-of-Goo style living sphere (slightly squashed base, generous dome, no body)
   const body = 'M9 57C8 33 25 18 50 18C75 18 92 33 91 57C90 82 72 91 50 91C28 91 10 82 9 57Z';
+  // Leave the eyes clear at sidebar size and reserve the bottom right for the task tool.
   const ornament =
-    p.kind === 'cat'
-      ? '<path d="M49 22Q47 6 69 6Q66 21 49 22Q32 21 34 11Q45 10 49 22" fill="#6ab062" stroke="#355e34" stroke-opacity=".24" stroke-width="1.4"/>'
-      : p.kind === 'bot'
+    p.item === 'specs'
+      ? ''
+      : p.item === 'band' && p.kind === 'bot'
         ? '<path d="M50 19 55 7" stroke="#5f5588" stroke-width="3.6" stroke-linecap="round"/><circle cx="56" cy="6.5" r="5.2" fill="#8b7ef0" stroke="#ffffff" stroke-opacity=".65" stroke-width="1.3"/>'
-        : p.kind === 'pup'
+        : p.item === 'band'
           ? '<path d="M14 42Q19 15 50 15Q81 15 86 42" stroke="#3e4b7a" stroke-opacity=".7" fill="none" stroke-width="4.2" stroke-linecap="round"/>'
-          : '';
+          : `<g transform="translate(0 -4)">${accessory[p.item]}</g>`;
+  const spectacles =
+    !small && p.item === 'specs'
+      ? `<g fill="none" stroke="#383253" stroke-width="2.6">${mirror('<circle cx="33" cy="48" r="17"/>')}</g>`
+      : '';
   // Lively eye gaze offsets per pose & species
   const xo =
     pose === 'working'
@@ -152,21 +189,23 @@ function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string)
   const cheeks = small
     ? ''
     : mirror('<ellipse cx="22" cy="66" rx="6.2" ry="3.0" fill="#ff9f92" opacity=".78"/>');
-  const extraMood =
-    pose === 'done' && !small
+  const showChevrons = pose === 'asking' && sz >= 72;
+  const extraMood = showChevrons
+    ? `<g class="pet-crown-fan" style="--fan-delay:${petDelay}" transform="translate(50 6)">${crownFanPaths()}</g>`
+    : pose === 'done' && !small
       ? '<path d="M86 24l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#fbbf24" opacity=".9"/>'
       : pose === 'paused' && !small
         ? '<text x="79" y="29" fill="#64748b" font-size="13" font-weight="700" font-family="system-ui" opacity=".72">z</text>'
         : '';
   return `<svg class="companion worker-orb pet-${pose}" data-tool="${tool}" style="--pet-delay:${petDelay};--pet-hue:${hue}"
           role="img" aria-label="Worker · ${workerTools[tool]} · ${feelings[pose]}" width="${sz}" height="${sz}"
-          viewBox="${small ? '0 0 100 100' : '-4 -4 108 108'}">
+          viewBox="${small ? '0 0 100 100' : showChevrons ? '-4 -24 108 126' : '-4 -4 108 108'}">
           ${orbDefs}<ellipse cx="50" cy="94" rx="31" ry="4" fill="#232c48" opacity=".13"/>
           <g class="pet-body" fill="${hue}"><g transform="${orient}">
             ${ear}<path d="${body}"/><path d="${body}" fill="url(#${gid}g)" stroke="${ink}" stroke-opacity="${small ? '.16' : '.10'}" stroke-width="${small ? '2.2' : '1.6'}"/>
             <path d="${body}" fill="url(#${gid}r)" opacity=".62"/>
             <ellipse cx="36" cy="26" rx="11" ry="3.4" transform="rotate(-17 36 26)" fill="#ffffff" fill-opacity=".50"/>
-            ${ornament}${cheeks}<g class="pet-eyes">${look}</g></g>
+            ${ornament}${cheeks}<g class="pet-eyes">${look}</g>${spectacles}</g>
             ${extraMood}
             <g class="orb-tool">${toolArt}</g>
           </g></svg>`;
@@ -195,30 +234,11 @@ function portrait(p: Pet, size: number, mood: Mood, worker?: Tool) {
     pup: 'M27 26 C9 16 0 57 7 68 Q16 78 29 48 Z',
     bot: 'M20 41 Q5 38 5 53 L5 64 Q6 74 20 71Z',
   };
-  const mirror = (part: string) => part + '<g transform="translate(100 0) scale(-1 1)">' + part + '</g>';
   const ear =
     `<path d="${ears[p.kind]}" fill="url(#${id})" stroke="${ink}" stroke-opacity=".14" stroke-width="1.3"/>` +
     (p.kind === 'pup' || p.kind === 'bot'
       ? ''
       : `<path transform="translate(11 11) scale(.58)" d="${ears[p.kind]}" fill="#ffcdc1"/>`);
-  const accessory = {
-    none: '',
-    specs: mirror(
-      `<circle cx="35" cy="55" r="12.8" fill="white" fill-opacity=".16" stroke="${ink}" stroke-width="2.5"/><path d="M47 55H51" stroke="${ink}" stroke-width="2.5"/>`,
-    ),
-    leaf: '<path d="M50 26Q46 5 67 5Q70 20 50 23Q30 20 33 10Q49 9 50 26" fill="#5CA45E"/><path d="M52 19L63 10" stroke="#c3ee93" stroke-width="2"/>',
-    bloom:
-      '<g transform="translate(75 29)">' +
-      Array.from(
-        { length: 5 },
-        (_, i) => `<ellipse transform="rotate(${i * 72})" cy="-6" rx="4.5" ry="6" fill="#fff9ee"/>`,
-      ).join('') +
-      '<circle r="5" fill="#faba4c"/></g>',
-    band: mirror(
-      `<path d="M12 58Q7 16 50 16" fill="none" stroke="#35355a" stroke-width="5"/><rect x="5" y="42" width="14" height="27" rx="7" fill="#36395d"/><rect x="6" y="46" width="7" height="17" rx="3" fill="#747ca1"/>`,
-    ),
-    star: '<path d="M75 12L79 22L90 23L82 31L84 42L75 36L65 42L68 31L60 23L71 22Z" fill="#ffdf77" stroke="#fff8dd" stroke-width="2"/>',
-  };
   const eyes = rest ? 'M28 55 Q35 61 42 55' : happy ? 'M28 56 Q35 46 42 56' : '';
   const eye = eyes
     ? `<path d="${eyes}" stroke="${ink}" stroke-width="4" fill="none" stroke-linecap="round"/>`

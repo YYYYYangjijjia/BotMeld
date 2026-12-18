@@ -1,0 +1,183 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { team } from './team.ts';
+import { fixture, until } from './util.ts';
+import { request } from './connected.ts';
+import { listen } from '../src/http.ts';
+import { Client } from '../scripts/client.ts';
+import { CodexSession } from '../src/codex/session.ts';
+import { localCodex, registrations } from '../src/codex/host.ts';
+import { Store } from '../src/store.ts';
+import { workspaceKey } from '../src/runtime.ts';
+import { nativeLimits } from '../src/harness.ts';
+
+test('native policy follows the private owner, reloads a bound thread and preserves other sessions', async (t) => {
+  const { app, cmd, chat, replies, l } = team(t, { harness: {}, session: { approvalPolicy: 'on-request' } });
+  const h = app.harness!;
+  cmd('alice', 'bot', { name: 'Alice' });
+  cmd('bob', 'bot', { name: 'Bob' });
+  const worker = cmd('alice', 'worker', { name: 'Review' });
+  const alice = l.actor('alice')!;
+  const memberId = alice.id;
+  const probe = async (sid: string) => {
+    const n = replies(sid).length;
+    await chat(sid, 'probe-policy');
+    await until(() => replies(sid).length > n && !l.state(sid)?.active);
+    return JSON.parse(replies(sid).at(-1)!.text);
+  };
+  const [first, approval, sameCwd] = await probe('alice');
+  assert.deepEqual(first, {
+    type: 'workspaceWrite',
+    writableRoots: [],
+    networkAccess: false,
+    excludeTmpdirEnvVar: true,
+    excludeSlashTmp: true,
+  });
+  assert.equal(approval, 'on-request');
+  assert.equal(sameCwd, true);
+  const binding = l.state('alice')!.binding;
+  const version = h.read({ memberId }).version;
+  h.save({ memberId, version, flags: { write: false, memory: false } });
+  assert.throws(() => h.save({ memberId, version, flags: {} }), /stale_settings/);
+  assert.deepEqual(await probe('alice'), [{ type: 'readOnly', networkAccess: false }, 'never', true]);
+  assert.deepEqual(l.state('alice')!.binding, binding);
+  assert.equal(h.effective(l.member(worker.workerId!)).write, false);
+  assert.equal(h.effective(l.member(worker.workerId!)).memory, false);
+  assert.equal(h.effective(l.actor('bob')!).write, true);
+  assert.throws(
+    () =>
+      h.save({
+        memberId: worker.workerId,
+        version: h.read({ memberId: worker.workerId }).version,
+        flags: { write: true },
+      }),
+    /native_capability_denied/,
+  );
+  h.save({ memberId, version: h.read({ memberId }).version, flags: {} });
+  assert.equal((await probe('alice'))[0].type, 'workspaceWrite');
+  await chat('alice', 'hold');
+  await until(() => l.state('alice')?.active?.phase === 'running');
+  assert.throws(
+    () => h.save({ version: h.read({}).version, flags: { write: false } }),
+    /native_settings_pending/,
+  );
+});
+
+test('harness settings obey project and operator ceilings and isolate independent chats', (t) => {
+  const { app, cmd, l } = team(t, { harness: { subagents: false } });
+  const h = app.harness!;
+  cmd('entry', 'bot', { name: 'Entry' });
+  const projectId = 'test';
+  const { memberId } = cmd('entry', 'project', { projectId, name: 'Test' });
+  const version = h.read({ projectId }).version;
+  h.save({ projectId, version, flags: { write: false, web: false } });
+  const m = l.member(memberId!);
+  assert.deepEqual(h.effective(m), {
+    write: false,
+    web: false,
+    subagents: false,
+    memory: true,
+    extensions: [],
+    apps: false,
+  });
+  assert.throws(
+    () => h.save({ version: h.read({}).version, flags: { subagents: true } }),
+    /native_capability_denied/,
+  );
+  cmd('short', 'chat', { name: 'Task' });
+  assert.equal(h.effective(l.actor('short')!).memory, false);
+  assert.throws(() => nativeLimits({ BOTMELD_WORKSPACE_WRITE: 'all' }), /invalid_harness_limit/);
+});
+
+test('only administrators see native registrations and scoped skill summaries', async (t) => {
+  const { app } = team(t, { harness: {} });
+  const token = randomBytes(32).toString('hex');
+  const server = await listen(app, { token });
+  t.after(() => server.close());
+  const c = new Client(server.port, token);
+  const view = await request<{ version: string }>(c, '/harness');
+  const info = await request(c, '/skills');
+  assert.deepEqual(info, {
+    skills: [{ scope: 'user', name: 'example', enabled: true }],
+    warnings: 0,
+    more: 0,
+  });
+  const invite = await request<Record<string, string>>(c, '/devices', { kind: 'invite', manage: false });
+  const { token: user } = await request<{ token: string }>(
+    c,
+    '/pair',
+    {
+      instanceId: invite.instanceId,
+      inviteId: invite.inviteId,
+      protocol: invite.protocol,
+      code: invite.code,
+      name: 'phone',
+      platform: 'ios',
+    },
+    true,
+  );
+  const phone = new Client(server.port, user);
+  for (const path of ['/harness', '/skills'])
+    await assert.rejects(request(phone, path), /device_admin_required/);
+  await assert.rejects(
+    request(phone, '/harness', { version: view.version, flags: {} }),
+    /device_admin_required/,
+  );
+  await assert.rejects(
+    request(c, '/harness', { version: view.version, flags: { danger: true } }),
+    /unknown_field/,
+  );
+  await request(c, '/harness', { version: view.version, flags: { web: false } });
+});
+
+test('unverified engine sandbox fails before dispatch', async () => {
+  await assert.rejects(
+    CodexSession.open(
+      { ...fixture, env: { WRONG_BOUNDARY: 'true' } },
+      { sandbox: 'workspace-write' },
+      () => {},
+    ),
+    /native_policy_mismatch/,
+  );
+});
+
+test('registration changes invalidate grants without exposing credentials, legacy binding upgrades only on exact match', (t) => {
+  const { root } = team(t);
+  const previous = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = root;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previous;
+  });
+  const write = (cmd: string) =>
+    writeFileSync(join(root, 'config.toml'), '[mcp_servers.example]\ncommand="' + cmd + '"\n');
+  write('PRIVATE');
+  const ext = registrations()[0]!;
+  assert.ok(!JSON.stringify(ext).includes('PRIVATE'));
+  const launch = localCodex(root);
+  assert.ok(launch.args.includes('mcp_servers.example.enabled=false'));
+  const enabled = {
+    web: true,
+    write: true,
+    subagents: true,
+    memory: true,
+    apps: false,
+    extensions: [ext.id],
+  };
+  const allowed = localCodex(root, false, enabled);
+  assert.ok(!allowed.args.includes('mcp_servers.example.enabled=false'));
+  assert.ok(allowed.args.includes('memories.generate_memories=false'));
+  write('REPLACED');
+  assert.ok(localCodex(root, false, enabled).args.includes('mcp_servers.example.enabled=false'));
+  const legacy = workspaceKey({ launch }),
+    next = workspaceKey({ launch, harness: {} });
+  const path = join(root, 'old.db');
+  new Store(path, legacy).close();
+  assert.throws(() => new Store(path, next, Date.now, 'other'), /different_workspace/);
+  new Store(path, next, Date.now, legacy).close();
+  new Store(path, workspaceKey({ launch: allowed, harness: { web: false } })).close();
+  assert.notEqual(next, workspaceKey({ launch: { ...launch, cwd: join(root, 'other') }, harness: {} }));
+});

@@ -55,7 +55,7 @@ npm run verify
 
 ### 通过 SSH 自动配对
 
-**本地开发版，可选，默认关闭。** 仅适合受信任的单用户主机。先完成 HTTPS 接入，再在启动 Server 时指定客户端可访问的完整 HTTPS 基地址。使用当前服务的原工作目录和状态目录，避免同时启动第二个进程。
+**可选，默认关闭。** 仅适合受信任的单用户主机。先完成 HTTPS 接入，再在启动 Server 时指定客户端可访问的完整 HTTPS 基地址。使用当前服务的原工作目录和状态目录，避免同时启动第二个进程。
 
 ```bash
 BOTMELD_SSH_PAIRING_URL=https://server.example.com/botmeld npm run desktop
@@ -67,7 +67,7 @@ BOTMELD_SSH_PAIRING_URL=https://server.example.com/botmeld npm run desktop
 
 ## 手动启动
 
-使用单独、可信的空目录做联调。默认使用只读沙箱，审批策略为 `never`，关闭外部 MCP、插件、应用、原生记忆功能、原生多代理和网页搜索的启动选项。沿用主机登录，保留 Codex 原生会话。工作目录和只读策略不能保证文件读取或个人配置完全隔离。请勿用含敏感资料的项目试运行。
+使用单独、可信的空目录做联调。受管理成员沿用主机的 Codex 登录。默认可在各自的托管工作目录写文件，允许原生搜索和子代理。已有仓库须由管理员逐个确认，默认只读。管理设备可在全局设置、项目设置或成员设置里打开「工作能力与 Skills」。原生沙箱不保证读取隔离，具有读权限的工具可能看到其他目录或个人配置。请使用专门的系统账户并只接入可信项目及设备。详见[原生执行与边界](../docs/native-harness.md)。
 
 ```bash
 export BOTMELD_WORKDIR="$(mktemp -d)"
@@ -85,10 +85,12 @@ npm start
 | `BOTMELD_STATE_DIR` | 默认 `~/.local/state/botmeld`，应在工作目录之外，目录权限 0700，数据库 `server.sqlite` 权限 0600。每个目录只允许一个 Server 写入 |
 | `BOTMELD_PORT` | `npm start` 默认 0，由系统选择空闲端口。桌面模式默认 47380。可选 1024–65535，保留 8443 |
 | `BOTMELD_MAX_HOSTS` | 默认 4。上限至少为 2 时给 Bot 留 1 个名额，默认最多 3 个 Worker 同时占用进程。设为 1 时只能串行。机器可用内存不足 256 MiB 时暂停启动新进程 |
-| `BOTMELD_APPROVAL_POLICY` | 默认 `never`，在只读策略内运行。试验原生询问可选 `untrusted` 或 `on-request`。只转达引擎实际发起的请求 |
-| `BOTMELD_NATIVE_SUBAGENTS` | 默认关闭。设为 `1` 允许 Codex 管理原生子代理。Server 记录父任务的可见活动，不为原生子代理创建受管 Worker |
+| `BOTMELD_APPROVAL_POLICY` | 默认 `never`，在现有沙箱内自主执行，拒绝提权。可写工作区可用 `untrusted` 或 `on-request` 接受原生请求。只读受管会话强制 `never` |
+| `BOTMELD_WORKSPACE_WRITE`、`BOTMELD_WEB_SEARCH`、`BOTMELD_NATIVE_MEMORY`、`BOTMELD_NATIVE_SUBAGENTS` | 默认允许，设为 `0` 全局禁用相应能力 |
+| `BOTMELD_NATIVE_APPS`、`BOTMELD_NATIVE_EXTENSIONS` | 应用、MCP、插件默认未授权，管理设备在全局设置逐项启用。设为 `0` 禁止启用 |
 
-SQLite 中包含对话正文、命令和工具输出、提问、回答、未处理消息与原生线程绑定，按私人数据保护。当前没有加密、自动保留期限或远端备份。路径、启动参数或受管配置变化导致工作区标记不同时，服务拒绝复用旧库。请恢复原配置或另用独立状态目录，保留旧库供核对。
+SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按私人数据保护。请自行备份并限制访问。首次启动新版须沿用旧工作目录、账户目录及启动配置，通过原有绑定校验后，能力开关调整不会再使整个库失效。切换引擎账号时仍核对原生会话身份。回退旧版前还原升级前的数据库备份。
+
 
 ## 本地接口
 

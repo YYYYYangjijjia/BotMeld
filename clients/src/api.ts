@@ -1,7 +1,7 @@
 // Compile-time contracts only. No Server, SQLite or Node code is shipped to the renderer.
 import type { Runtime } from '../../server/src/runtime.ts';
 import type { Entry, Receipt } from '../../server/src/store.ts';
-import type { Project, Scope, WorkReceipt, Prop } from '../../server/src/work/model.ts';
+import type { Project, Scope, WorkReceipt, Prop, Pet } from '../../server/src/work/model.ts';
 import type { Ref } from '../../server/src/commands.ts';
 import type { Device } from '../../server/src/devices.ts';
 import type { timeline, workspace } from '../../server/src/workspace.ts';
@@ -24,7 +24,7 @@ export type Member = {
   taskId?: string;
   model?: string;
   effort?: string;
-  pet: { color: string; kind: string };
+  pet: Pet;
   inherits?: boolean;
   tool?: Prop;
   displayTool?: Prop;
@@ -45,6 +45,10 @@ export type Member = {
   recent?: { text: string; at: number; seq: number; direction: 'in' | 'out' };
 };
 export type Home = Snapshot & {
+  nativeHarness?: boolean;
+  petAccessories?: boolean;
+  serverPresets?: boolean;
+  presetsVersion?: number;
   sourceLinks?: ReturnType<typeof workspace>['sourceLinks'];
   members: Member[];
   quickArchiveDays: number;
@@ -65,7 +69,13 @@ export type Tool = Timeline['tools'][number];
 export type Issue = ReturnType<Runtime['decisions']['list']>['items'][number];
 export type Attention = ReturnType<Runtime['inbox']['page']>['items'][number];
 export type Engine = Awaited<ReturnType<Runtime['inspect']>>;
+export type HarnessView = ReturnType<NonNullable<Runtime['harness']>['read']>;
 export type Results = {
+  presets: ReturnType<Runtime['presets']['read']>;
+  savePresets: ReturnType<Runtime['presets']['read']>;
+  harness: HarnessView;
+  saveHarness: HarnessView;
+  skills: Awaited<ReturnType<Runtime['skills']>>;
   workspace: Home;
   timeline: Timeline;
   engine: Engine;
@@ -80,6 +90,7 @@ export type Results = {
   operations: ReturnType<Runtime['deviceActions']['page']>;
   postMessage: Receipt;
   projectFiles: Awaited<ReturnType<Work['files']['browse']>>;
+  repositories: Awaited<ReturnType<Work['files']['repositories']['command']>>;
   memory: { items: { id: string; text: string; updatedAt: number; version: number }[] };
   saveMemory: unknown;
   monitors: ReturnType<Runtime['monitors']['page']>;

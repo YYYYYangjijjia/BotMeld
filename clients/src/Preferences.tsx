@@ -19,6 +19,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { operationId, type Engine, type Member } from './api.ts';
+import { HarnessLink } from './Harness.tsx';
 import { inviteText } from './platform.ts';
 import { useAction, useRead, useUI } from './context.ts';
 import { Avatar, Empty, Field, Footer, Icon, Loading, ProjectIcon, Row, Swatches, Time } from './shared.tsx';
@@ -104,6 +105,7 @@ export function Settings() {
           detail={data.engine ? (data.engine.signedIn ? '服务器已登录' : '未登录') : '查看登录状态与模型'}
           onClick={() => open({ kind: 'engine' })}
         />
+        <HarnessLink />
       </section>
       <ArchivePolicy key={home.quickArchiveDays} />
       <section>

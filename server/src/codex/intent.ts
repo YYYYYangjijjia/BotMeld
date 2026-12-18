@@ -58,6 +58,10 @@ export class IntentCheck {
           config: {
             project_doc_max_bytes: 0,
             'features.shell_tool': false,
+            'features.apps': false,
+            'features.memories': false,
+            'memories.generate_memories': false,
+            'memories.use_memories': false,
             'features.multi_agent': false,
             web_search: 'disabled',
           },

@@ -213,9 +213,12 @@
   .appearance {
     padding: 5px;
     gap: 1px;
+    grid-template-columns: repeat(6, minmax(0, 1fr)) auto;
   }
-  .appearance > button {
-    width: 40px;
+  .appearance .studio-trigger {
+    grid-column: 1 / -1;
+    min-height: 36px;
+    background: var(--paper);
   }
   .composer textarea,
   .field input:not([type='checkbox']),
