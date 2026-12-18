@@ -98,7 +98,7 @@ export async function discoverSkills(launch: Launch) {
   }
 }
 
-async function accountKey(wire: Wire) {
+export async function accountKey(wire: Wire) {
   const { account } = object(await wire.request('account/read', { refreshToken: false }));
   if (!record(account)) throw new Fault('login_required', 409);
   // Only use a verifiable, locally logged-in profile for persistent conversations.

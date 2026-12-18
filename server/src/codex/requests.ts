@@ -56,7 +56,7 @@ export function messageAnswer(request: Decision, answer: Answer) {
   );
 }
 
-function parseRequest(method: string, p: Dict, files?: FileAction[]): Decision | undefined {
+export function parseRequest(method: string, p: Dict, files?: FileAction[]): Decision | undefined {
   if (method === 'item/tool/call' && (p.tool === askTool.name || p.tool === consultTool.name)) {
     const args = object(p.arguments);
     const options = Array.isArray(args.options) ? args.options.map((v) => inputText(v, 1024)) : [];

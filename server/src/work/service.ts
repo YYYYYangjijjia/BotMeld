@@ -233,7 +233,7 @@ export class WorkService {
           : this.register(sid, label(c.name));
         if (c.kind === 'chat') {
           bot.quick = true;
-          bot.autoTitle = bot.name === '独立对话';
+          bot.autoTitle = bot.name === '独立对话' || bot.name === 'Independent chat';
         }
         if (
           bot.quick ||
