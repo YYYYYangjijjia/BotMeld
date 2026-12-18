@@ -1,0 +1,156 @@
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { useUI } from './context.ts';
+import type { Message, Results } from './api.ts';
+
+export type Monitor = Results['monitors']['items'][number];
+export type Proposal = Results['monitors']['proposals'][number];
+type Page = Results['monitors'];
+type Preferences = { pins: string[]; collapsed: boolean };
+const MonitorContext = createContext<{
+  items: Monitor[];
+  error?: string;
+  ready: boolean;
+  manage: boolean;
+  refresh: () => void;
+  prefs: Preferences;
+  setPrefs: (p: Preferences) => void;
+} | null>(null);
+const Proposals = createContext<Proposal[]>([]);
+
+function readPrefs(key: string): Preferences {
+  try {
+    const p = JSON.parse(localStorage.getItem(key) ?? 'null');
+    if (Array.isArray(p?.pins) && p.pins.every((id: unknown) => typeof id === 'string'))
+      return { pins: p.pins, collapsed: p.collapsed === true };
+  } catch {
+    // Discard damaged device display preferences, never server settings.
+  }
+  return { pins: ['host'], collapsed: false };
+}
+
+// One status read per connected, visible window. It never changes the
+// transport's chat readiness or sends a probe request directly to a service.
+export function MonitorProvider({ children }: { children: ReactNode }) {
+  const { api, online, data, say } = useUI();
+  const key = 'monitors:' + data.account?.instanceId + ':' + data.account?.deviceId;
+  const [prefs, change] = useState(() => readPrefs(key));
+  function setPrefs(p: Preferences) {
+    change(p);
+    try {
+      localStorage.setItem(key, JSON.stringify(p));
+    } catch {
+      say('本次已生效，无法保存此设备的显示偏好');
+    }
+  }
+  const [page, update] = useState<Page & { checked: number }>();
+  const [error, fail] = useState<string>();
+  const [epoch, reload] = useState(0);
+  const refresh = () => reload((n) => n + 1);
+  const [visible, show] = useState(() => !document.hidden);
+  useEffect(() => {
+    const onChange = () => show(!document.hidden);
+    document.addEventListener('visibilitychange', onChange);
+    return () => document.removeEventListener('visibilitychange', onChange);
+  }, []);
+  useEffect(() => {
+    if (!online || !visible) {
+      fail('正在同步');
+      return;
+    }
+    let cancelled = false,
+      timer = 0;
+    async function fetchStatus() {
+      const start = performance.now();
+      try {
+        const next = await api.call('monitors');
+        if (cancelled) return;
+        if (next?.version !== 1 || !Array.isArray(next.items) || !Array.isArray(next.proposals))
+          throw Error('monitor_version');
+        const elapsed = performance.now() - start;
+        let poll = 15_000;
+        let expiry = 15_000;
+        for (const m of next.items) {
+          if (!m.settings || m.settings.paused) continue;
+          if (m.checking || m.nextAt === undefined) poll = Math.min(poll, 1000);
+          else poll = Math.min(poll, m.nextAt - next.now + 1000);
+          if (m.reading && m.expiresAt !== undefined)
+            expiry = Math.min(expiry, m.expiresAt - next.now - elapsed);
+        }
+        update((previous) => {
+          // A routine measurement need not rerender every private message.
+          const proposals =
+            previous && JSON.stringify(previous.proposals) === JSON.stringify(next.proposals)
+              ? previous.proposals
+              : next.proposals;
+          return { ...next, proposals, checked: start };
+        });
+        fail(undefined);
+        timer = window.setTimeout(fetchStatus, Math.max(900, Math.min(poll, expiry)));
+      } catch (e) {
+        if (cancelled) return;
+        const old = e instanceof Error && ['not_found', 'monitor_version'].includes(e.message);
+        fail(old ? '服务器暂不支持监控，请更新 Server' : '暂时无法读取监控');
+        timer = window.setTimeout(fetchStatus, old ? 60_000 : 15_000);
+      }
+    }
+    void fetchStatus();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [api, online, visible, data.monitorRevision, epoch]);
+  // Expire each target independently even while the next read is in flight.
+  // Anchor to server time so a skewed device clock cannot revive stale data.
+  useEffect(() => {
+    if (!page || !online || !visible) return;
+    const deadlines = page.items.flatMap((m) =>
+      m.reading && m.expiresAt !== undefined ? [m.expiresAt] : [],
+    );
+    if (!deadlines.length) return;
+    const now = () => page.now + performance.now() - page.checked;
+    const timer = window.setTimeout(
+      () =>
+        update((old) =>
+          old !== page
+            ? old
+            : {
+                ...page,
+                items: page.items.map((m) =>
+                  m.reading && m.expiresAt !== undefined && m.expiresAt <= now()
+                    ? { ...m, reading: undefined, issue: 'stale' as const }
+                    : m,
+                ),
+              },
+        ),
+      Math.max(1, Math.min(...deadlines) - now() + 1),
+    );
+    return () => window.clearTimeout(timer);
+  }, [page, online, visible]);
+  const problem = !online ? '连接中断' : !visible ? '等待重新连接' : error;
+  const items = !problem ? page?.items : page?.items.map((item) => ({ ...item, reading: undefined }));
+  return (
+    <MonitorContext
+      value={{
+        items: items ?? [],
+        ready: !!page,
+        error: problem,
+        manage: page?.manage === true,
+        prefs,
+        setPrefs,
+        refresh,
+      }}
+    >
+      <Proposals value={problem ? [] : (page?.proposals ?? [])}>{children}</Proposals>
+    </MonitorContext>
+  );
+}
+export function useMonitors() {
+  const state = useContext(MonitorContext);
+  if (!state) throw Error('no_monitor_provider');
+  return state;
+}
+export function useProposals(m: Message) {
+  return useContext(Proposals).filter(
+    (p) => p.sessionId === m.sessionId && p.ref.messageId === m.id && p.ref.version === m.version,
+  );
+}

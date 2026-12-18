@@ -114,6 +114,7 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
         authenticate(request);
         return json(response, 200, result);
       }
+      if (pathname === '/v1/monitors') return json(response, 200, app.monitors.page(peer));
       if (pathname === '/v1/memory')
         return json(response, 200, app.notes.list(Object.fromEntries(searchParams)));
       if (pathname === '/v1/devices')
@@ -227,6 +228,7 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
         if (pathname === '/v1/presets') return app.presets.save(data,peer.id);
         if (pathname === '/v1/harness' && app.harness) return app.harness.save(data);
         if (pathname === '/v1/handoff') return app.independent.handoff(data, peer.id);
+        if (pathname === '/v1/monitors') return app.monitors.command(peer, data);
         if (pathname === '/v1/memory') return app.notes.save(data);
         if (pathname === '/v1/devices') return app.devices.command(peer, data);
         if (pathname === '/v1/device-actions') return app.deviceActions.command(peer, data);

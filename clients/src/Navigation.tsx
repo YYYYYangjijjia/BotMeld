@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import type { Member, Project } from './api.ts';
 import { caption, useUI, type HomePage } from './context.ts';
+import { MonitorDock } from './Monitors.tsx';
 import { UpdateEntry } from './Updates.tsx';
 import { Avatar, Badge, Icon, Logo, ProjectIcon, Swatches, Time } from './shared.tsx';
 
@@ -257,6 +258,7 @@ export function Navigation({ close }: { close: () => void }) {
           )}
         </Section>
       </div>
+      <MonitorDock />
       <div className="nav-bottom">
         <UpdateEntry compact />
         {!data.account?.persistent && (

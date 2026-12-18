@@ -93,6 +93,8 @@ export type Results = {
   repositories: Awaited<ReturnType<Work['files']['repositories']['command']>>;
   memory: { items: { id: string; text: string; updatedAt: number; version: number }[] };
   saveMemory: unknown;
+  monitors: ReturnType<Runtime['monitors']['page']>;
+  monitor: ReturnType<Runtime['monitors']['command']>;
   quick: { ok: true };
   handoff: { sessionId: string; messageId: string };
   command: Receipt;
@@ -121,7 +123,7 @@ export class Api {
   async call<K extends Route>(key: K, params?: Params): Promise<Results[K]> {
     return value(await this.platform.call(key, params)) as Results[K];
   }
-  post<K extends 'work' | 'postBoard' | 'command' | 'postMessage' | 'saveMemory'>(key: K, params: Params) {
+  post<K extends 'work' | 'postBoard' | 'command' | 'postMessage' | 'saveMemory' | 'monitor'>(key: K, params: Params) {
     return this.call(key, { id: operationId(), ...params });
   }
 }

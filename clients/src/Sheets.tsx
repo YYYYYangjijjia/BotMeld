@@ -34,12 +34,17 @@ import { Delegate, ReportView, TaskView } from './Work.tsx';
 import { Access, Devices, Models, Reminders, Settings } from './Preferences.tsx';
 import { Subscription } from './Board.tsx';
 import { AttachmentView, Cache } from './Attachments.tsx';
+import { MonitorAdd, MonitorCenter, MonitorDetail } from './Monitors.tsx';
+import { useMonitors } from './monitorState.tsx';
 import { UpdatesPanel } from './Updates.tsx';
 
 const titles: Record<Sheet['kind'], string> = {
   settings: '设置',
   updates: '关于与更新',
   devices: '服务器与设备',
+  monitors: '服务与状态',
+  monitorAdd: '添加监控',
+  monitorDetail: '监控详情',
   inbox: '收件箱',
   search: '搜索',
   engine: '引擎与模型',
@@ -198,6 +203,7 @@ const labels: Record<Attention['kind'], string> = {
   exception: '工作需要跟进',
   quota: '请检查引擎额度',
   reminder: '提醒',
+  monitor: '监控提醒',
   handoff: '独立对话已转交',
   device: '设备操作',
   goal: '已达复核限制',
@@ -205,6 +211,7 @@ const labels: Record<Attention['kind'], string> = {
 function Mail({ item: i }: { item: Attention }) {
   const { go, jump, members, api, open, client } = useUI();
   const m = members.find((m) => m.sessionId === i.sessionId);
+  const monitor = useMonitors().items.find((t) => t.id === i.monitorId);
   const { busy, run } = useAction();
   const mark = async () => {
     if (i.readAt) return;
@@ -215,17 +222,19 @@ function Mail({ item: i }: { item: Attention }) {
     <div className="row mail">
       <Row
         icon={i.kind === 'reminder' ? Clock : i.kind === 'result' ? FileCheck : Bell}
-        titleText={typeof i.reminder === 'string' ? i.reminder : labels[i.kind]}
+        titleText={i.monitorId ? (i.reason === 'recovered' ? '监控已恢复' : '监控异常')
+          : typeof i.reminder === 'string' ? i.reminder : labels[i.kind]}
         className={i.readAt ? '' : 'unread'}
         detail={
           <>
-            {m?.name} · <Time at={i.at} />
-            {i.reason ? ' · ' + i.reason : ''}
+            {i.monitorId ? monitor?.name ?? '监控目标' : m?.name} · <Time at={i.at} />
+            {i.reason && !i.monitorId ? ' · ' + i.reason : ''}
           </>
         }
         onClick={() => {
           void run(mark);
-          if (i.kind === 'quota') open({ kind: 'engine' });
+          if (i.monitorId) open({ kind: 'monitorDetail', id: i.monitorId });
+          else if (i.kind === 'quota') open({ kind: 'engine' });
           else if (m && i.taskId && m.role === 'bot') open({ kind: 'task', botId: m.id, taskId: i.taskId });
           else if (m && i.messageId && !i.closed) jump(i.sessionId,i.messageId);
           else if (m) go(i.sessionId);
@@ -413,6 +422,12 @@ function View({ page }: { page: Sheet }) {
       if (page.kind === 'quickRename') return <RenameQuick member={member} />;
       return <Handoff member={member} />;
     }
+    case 'monitors':
+      return <MonitorCenter connections={page.connections} />;
+    case 'monitorDetail':
+      return <MonitorDetail id={page.id} />;
+    case 'monitorAdd':
+      return <MonitorAdd />;
     case 'updates':
       return <UpdatesPanel client={client} />;
     case 'search':

@@ -5,6 +5,7 @@ import { listenForPairing, managementInvite } from './ssh-pairing.ts';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { codeOf, Fault } from './common.ts';
+import { monitorTargets } from './monitors/probes.ts';
 import { localCodex } from './codex/host.ts';
 import { nativeLimits } from './harness.ts';
 import { Runtime, workspaceKey } from './runtime.ts';
@@ -57,6 +58,7 @@ async function main() {
     launch: localCodex(cwd, process.env.BOTMELD_NATIVE_SUBAGENTS === '1'),
     harness: nativeLimits(process.env),
     autoRegister: true,
+    monitorTargets: monitorTargets(process.env.BOTMELD_MONITORS_FILE, cwd),
     approvalTtlMs: 24 * 60 * 60 * 1000,
     pressure: memoryPressure,
     maxHosts: Number(process.env.BOTMELD_MAX_HOSTS ?? 4),

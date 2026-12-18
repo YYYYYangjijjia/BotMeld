@@ -15,6 +15,8 @@ import {
 } from './codex/session.ts';
 import { Store, type State, type Receipt } from './store.ts';
 import { Independent, lookupRules, transferRules } from './independent.ts';
+import { Monitors } from './monitors/service.ts';
+import { probes, type Target } from './monitors/probes.ts';
 import { Notes } from './notes.ts';
 import { PresetLibrary } from './presets.ts';
 import { QuickChats } from './quick.ts';
@@ -31,6 +33,7 @@ import { workTools, botRules, workerRules } from './work/tools.ts';
 type Options = {
   launch: Launch;
   harness?: NativeLimits;
+  monitorTargets?: Target[];
   autoRegister?: boolean;
   approvalTtlMs?: number;
   session?: Pick<SessionOptions, 'instructions' | 'model' | 'approvalPolicy'>;
@@ -84,6 +87,7 @@ export class Runtime {
   readonly independent: Independent;
   readonly notes: Notes;
   readonly presets: PresetLibrary;
+  readonly monitors: Monitors;
   readonly quick: QuickChats;
   readonly devices: Devices;
   readonly deviceActions: DeviceActions;
@@ -140,6 +144,7 @@ export class Runtime {
     this.inbox = new Inbox(store, this.decisions);
     this.notes = new Notes(this.work.ledger);
     this.presets = new PresetLibrary(store);
+    this.monitors = new Monitors(this.work, options.monitorTargets ?? [], probes(options.launch.cwd), this.clock);
     this.independent = new Independent(this, (member, id, text) => {
       if (this.closing) throw new Fault('shutting_down', 503);
       const { sessionId, role } = member;
@@ -934,6 +939,8 @@ export class Runtime {
             ? 'You are the human-facing assistant. Answer briefly in the user’s language. When a delegation tool is available, delegate long work and return to chat without waiting. Never claim work you have not assigned.'
             : 'You are an execution worker. Focus on the assigned task, supporting evidence, risks, and deliverables. Respond to direct user intervention.';
         const managedTools = member && !member.quick ? workTools(this.work, member, state) : [];
+        if (member?.role === 'bot' && !member.quick && member.scope.kind === 'private')
+          managedTools.push(...this.monitors.tools(state));
         if (member)
           managedTools.push(
             ...this.independent.tools(member, state, (text, signal) => {
@@ -1305,6 +1312,7 @@ export class Runtime {
     if (this.closing) return;
     this.work.board.due();
     this.deviceActions.sweep();
+    this.monitors.tick();
     const pressure = this.options.pressure?.() ?? false;
     const all = [...this.slots.values()];
     const waiting = all.filter((s) => s.waiting === 'capacity');
@@ -1344,6 +1352,7 @@ export class Runtime {
 
   async shutdown() {
     this.closing = true;
+    this.monitors.close();
     await Promise.allSettled([
       this.inspection,
       this.discovery,

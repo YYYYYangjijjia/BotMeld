@@ -40,6 +40,9 @@ export type Sheet =
         | 'history'
         | 'subscribe';
     }
+  | { kind: 'monitors'; connections?: boolean }
+  | { kind: 'monitorDetail'; id: string }
+  | { kind: 'monitorAdd' }
   | { kind: 'access'; member?: Member }
   | { kind: 'quick'; sessionId: string }
   | { kind: 'quickRename'; sessionId: string }
