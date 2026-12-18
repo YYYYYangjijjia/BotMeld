@@ -1380,6 +1380,7 @@ test('session recovery keeps chat available and separates retry, recheck and con
   // simulating the precise engine snapshots a device receives over HTTP.
   await chat(sid, 'ready');
   await until(() => replies(sid).length && !state(sid)?.active);
+  await read('ready').getByText('已送达引擎').waitFor();
   await app.command({ id: 'pause-local', kind: 'pause', sessionId: sid });
   const snapshot = app.snapshot.bind(app);
   type Frame = ReturnType<typeof snapshot>['sessions'][number];

@@ -23,6 +23,7 @@ npm run verify
 | `npm run smoke:codex` | 握手、登录、模型分页和额度窗口 | 连接本机 CLI，可能查询服务商，不启动模型轮次 |
 | `npm run smoke:live` | 动态提问工具、流式正文、释放后恢复、核对两次随机答案 | 真实调用。新建一个原生线程，结束时清理 |
 | `npm run smoke:native` | 专用 Codex 双会话、授权、流式正文与工具、独立中断、迟到中断、重连去重、原生配置核对和双向交还 | 真实调用。通过临时 HTTP 服务验证，仅使用本次新建的线程 |
+| `npm run smoke:recovery` | [受管会话恢复](../docs/engine-recovery.md)、空闲回收、重启、两个客户端先后打开、断开后按原生轮次核对 | Linux 真实调用。创建独立测试宿主和会话，结束后核验归属并清理 |
 | `npm run smoke:socket` | [专用 Codex 宿主](../docs/native-codex-control.md)上的进行中轮次接管、交还、按轮中断和工具退出 | 真实调用。脚本独立创建和回收宿主，不使用现有客户端进程 |
 | `npm run smoke:controls` | 原生提问、拒绝或取消审批、运行中插话 | 真实调用。临时线程，测试命令限于 `node --version` 和 `sleep 4`。模型可能选择其他提问形式，脚本会报告未覆盖的行为 |
 | `npm run smoke:dual` | 本机 HTTP 和 WebSocket、双会话并发、排队、断线重连、定向中断、数据库重开、记忆核对 | 真实调用。仅对测试自己的 `sleep 43` 核对实际退出。新建两个原生线程，结束时清理 |
@@ -94,6 +95,8 @@ npm start
 | `BOTMELD_STATE_DIR` | 默认 `~/.local/state/botmeld`，应在工作目录之外，目录权限 0700，数据库 `server.sqlite` 权限 0600。每个目录只允许一个 Server 写入 |
 | `BOTMELD_PORT` | `npm start` 默认 0，由系统选择空闲端口。桌面模式默认 47380。可选 1024–65535，保留 8443 |
 | `BOTMELD_PROJECT_ROOTS`、`BOTMELD_PROJECT_WRITE` | [已有项目](../docs/project-integration.md#当前可用的项目接入)的候选父目录，以冒号分隔。未配置时不列出外部项目。开放写入须设 `1` 且用户逐个确认 |
+| `BOTMELD_MANAGED_CODEX_SOCKET`、`BOTMELD_MANAGED_CODEX_MEMBER` | 默认关闭。私有 Unix socket 绝对路径和一个受管 Bot 的成员 ID 同时设置，才可尝试[共用空闲会话](../docs/engine-recovery.md)。仅 Linux，同账户、同目录、原绑定 |
+| `BOTMELD_MANAGED_CODEX_WRITE` | 默认关闭。经确认设为 `1`，允许以上全局 Bot 把共享只读会话改为仅其私有目录可写。后续原生窗口也会沿用，项目目录仍须单独接入 |
 | `BOTMELD_CODEX_CONTROL_SOCKET` | 默认关闭。指定[专用私有宿主](../docs/native-codex-control.md)才可尝试接管已在原生客户端运行的轮次 |
 | `BOTMELD_MONITORS_FILE` | 可选的[外部监控目标文件](../docs/monitoring.md)，默认只显示本机 |
 | `BOTMELD_DOUBAO_API_KEY` | 可选的[听写凭据](../docs/speech-server.md)，优先于管理设备保存的设置。仅放在受保护的环境 |
@@ -195,6 +198,8 @@ SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按�
 | `answer` | 用原卡的 `requestId`、`revision` 和 `answer`。仅接受引擎实际提供的单次决定。问题按 ID 提交 `{"answers":{"0":["我的选择"]}}`，审批例如 `{"decision":"cancel"}` |
 | `pause` | 不带 `turnId` 时仅阻止后续开工，带目标时同时停止该轮。保留排队内容 |
 | `stop` | 必须带 `turnId`，只停止当前轮次。回执分别列出 `model`、`localProcesses`、`effects` 和可选的原生子代理状态 `native`。不撤销已经发生的操作 |
+| `retry` | 带快照中的 `recoveryId`（`recovery.id`）。仅对尚未投递的原队列重新尝试。暂停时请先恢复 |
+| `recheck` | 带 `reviewId`。仅在 `review.canRecheck` 时只读核对原生历史，不发起新轮次 |
 | `confirm` / `resume` | 先人工核实不确定的结果并用快照里的 `reviewId`（`review.id`）确认，再 `resume` 放行尚未开始的队列。不会重跑已中断的工作 |
 | `release` | 手动释放空闲宿主，保留绑定、历史和成员身份 |
 | `archive` / `wake` | 归档或唤醒空闲 Worker。成员唤醒后等新工作到达再启动进程 |
@@ -203,7 +208,7 @@ SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按�
 
 ### 一致性与边界
 
-- 先保留命令 ID，落盘最终状态、事件和回执。进程意外退出时，无法确认的回执标为 `receipt_uncertain`，中断的会话和普通用户队列需要核对或继续。仅含尚未向引擎发送的受管派工时，复查版本和授权后自动恢复。
+- 先保留命令 ID，落盘最终状态、事件和回执。进程意外退出时，无法确认的回执标为 `receipt_uncertain`，新投递按[原生证据和投递阶段](../docs/engine-recovery.md)恢复。确认尚未发出的队列可继续，已尝试的输入先核对，不能确认时才请求人工处理。缺少投递证据的旧版队列保留暂停。
 - 默认空闲时限为查看中 10 分钟、普通 Bot 2 分钟、Worker 1 分钟。生成中、待审批、排队中和存在未核实后台终端的进程受保护。断线只撤销查看状态。Bot 收到消息却缺少进程时，优先释放无人查看且空闲最久的宿主，必要时释放正在查看的空闲宿主，保留对话和绑定。
 - [handoff.ts](src/handoff.ts) 通过模拟接收方验证方案 C。只接收显式登记的短事实和版本引用，按目标原生线程独立确认。受管成员的跨引擎自动交接尚未开放。此模块与个人原生会话直连相互独立。
 - 当前处理受管的本机 Codex 会话。[原生子代理](src/codex/native.ts)由引擎管理，Server 只向父轮次发中断，并按需向引擎核对仍有活动的子线程。不能保证发现已脱离进程树的后代、远程任务或外部副作用。无法确认时只标记相应执行待核对。`resourceId` 可排斥同一作用域内显式声明的冲突任务，无法自动识别任意文件或外部资源冲突。真实远端执行、平台权限与客户端展示仍需联调。

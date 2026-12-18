@@ -37,7 +37,7 @@ function receipt(m: Message) {
   if (m.withdrawn) return tr('已撤回');
   if (m.status === 'partial') return tr('已中止');
   if (m.status === 'streaming') return tr('正在回复');
-  if (m.observedAt) return tr('引擎已响应');
+  if (m.observedAt) return states.delivered;
   return m.delivery ? states[m.delivery] : null;
 }
 const tools: Record<string, string> = translated({
