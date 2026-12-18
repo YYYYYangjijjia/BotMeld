@@ -1,0 +1,97 @@
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+  type Stats,
+} from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, delimiter, dirname, isAbsolute, normalize, resolve, sep } from 'node:path';
+import { Fault } from '../common.ts';
+
+export const unsafe = () => new Fault('repository_unavailable', 409);
+export const changed = () => new Fault('repository_changed', 409);
+export const identity = (s: Stats) => s.dev + ':' + s.ino;
+export const trusted = (s: Stats) =>
+  s.uid === process.getuid!() && !(s.mode & 0o002) && (!(s.mode & 0o020) || s.gid === process.getgid!());
+
+// Reject symlinks even when they happen to point back inside an approved root.
+// Operator settings never make the server's private storage a project.
+export function directory(path: string) {
+  const item = lstatSync(path, { throwIfNoEntry: false });
+  if (!item?.isDirectory() || !trusted(item) || realpathSync(path) !== path) throw unsafe();
+  return identity(item);
+}
+const within = (file: string, base: string) => file === base || file.startsWith(base + sep);
+const internal = resolve(import.meta.dirname, '../..');
+export function roots() {
+  const values = new Set((process.env.BOTMELD_PROJECT_ROOTS || '').split(delimiter).filter(Boolean));
+  return [...values].map((value) => {
+    const root = resolve(value);
+    if (
+      !isAbsolute(value) ||
+      normalize(value).replace(/\/$/, '') !== root ||
+      value.split(sep).includes('..') ||
+      root === '/' ||
+      within(homedir(), root) ||
+      root.split(sep).some((name) => name.startsWith('.')) ||
+      /^\/(proc|sys|dev|etc|boot|run|root)(\/|$)/.test(root)
+    )
+      throw new Fault('repository_configuration', 409);
+    return root;
+  });
+}
+
+export function validate(path: string, state: string[]) {
+  if (
+    !roots().includes(dirname(path)) ||
+    !displayable(basename(path)) ||
+    [internal, ...state].some((reserved) => within(path, reserved) || within(reserved, path))
+  )
+    throw unsafe();
+  directory(dirname(path));
+  return directory(path);
+}
+export function displayable(name: string) {
+  return (
+    !!name &&
+    !name.startsWith('.') &&
+    !/[\\/\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(name) &&
+    !/^(?:node_modules|auth|tokens?|credentials?|secrets?|private[-_]keys?|id_(?:rsa|ed25519|ecdsa|dsa))(?:[.-]|$)/i.test(
+      name,
+    ) &&
+    !/\.(?:key|pem|p12|pfx|kdbx|jks|ppk|env|sqlite3?|db|bak)$/i.test(name)
+  );
+}
+
+export function withDirectory<T>(path: string, expected: string, action: (path: string) => T): T {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY);
+  try {
+    const stat = fstatSync(fd);
+    if (identity(stat) !== expected || !trusted(stat)) throw changed();
+    return action('/proc/self/fd/' + fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// Metadata/rules are read only at fixed names. Never follow a symlink, wait
+// on a FIFO, copy a hard-linked secret, or trust an unbounded file size.
+export function readSmall(path: string, limit = 256 * 1024): Buffer | undefined {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (!info) return;
+  if (!info.isFile() || !trusted(info) || info.nlink !== 1 || info.size > limit) throw unsafe();
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  try {
+    const stat = fstatSync(fd);
+    if (identity(stat) !== identity(info) || stat.size !== info.size || stat.nlink !== 1) throw changed();
+    const bytes = Buffer.alloc(stat.size);
+    if (readSync(fd, bytes, 0, bytes.length, 0) !== bytes.length) throw changed();
+    return bytes;
+  } finally {
+    closeSync(fd);
+  }
+}

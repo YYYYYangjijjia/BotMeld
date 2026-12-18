@@ -206,6 +206,11 @@ export async function listen(app: Runtime, config: { token: string; port?: numbe
       const data = await body(request);
       // A revoke may race a slow upload. Do not trust the check before await.
       authenticate(request);
+      if (pathname === '/v1/repositories') {
+        const result = await app.work.files.repositories.command(data, () => authenticate(request));
+        authenticate(request);
+        return json(response, 200, result);
+      }
       const result = await app.store.fromDevice(peer.id, () => {
         if (pathname === '/v1/handoff') return app.independent.handoff(data, peer.id);
         if (pathname === '/v1/memory') return app.notes.save(data);
