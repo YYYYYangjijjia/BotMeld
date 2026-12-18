@@ -85,6 +85,7 @@ export type Results = {
   operations: ReturnType<Runtime['deviceActions']['page']>;
   postMessage: Receipt;
   projectFiles: Awaited<ReturnType<Work['files']['browse']>>;
+  repositories: Awaited<ReturnType<Work['files']['repositories']['command']>>;
   memory: { items: { id: string; text: string; updatedAt: number; version: number }[] };
   saveMemory: unknown;
   quick: { ok: true };

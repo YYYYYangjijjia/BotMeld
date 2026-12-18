@@ -18,6 +18,7 @@ export const routes = {
   operations: 'device-actions',
   postMessage: 'messages',
   projectFiles: 'project-files',
+  repositories: 'repositories',
   memory: 'memory',
   saveMemory: 'memory',
   quick: 'quick',
