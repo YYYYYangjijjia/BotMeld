@@ -33,6 +33,7 @@ class Dictation {
   private phase: 'waiting' | 'opening' | 'recording' | 'finishing' | 'closed' = 'waiting';
   private timer?: NodeJS.Timeout;
   private duration?: NodeJS.Timeout;
+  private paused = false;
   private started = 0;
   private bytes = 0;
   private frames = 0;
@@ -76,6 +77,14 @@ class Dictation {
   private control(input: unknown) {
     if (!record(input)) return this.stop('speech_protocol');
     if (input.kind === 'cancel') return this.stop();
+    if (input.kind === 'pause' || input.kind === 'resume') {
+      fields(input, ['kind']);
+      if (this.phase !== 'recording') return this.stop('speech_protocol');
+      // Pausing stops audio capture. The absolute five-minute limit still applies.
+      this.paused = input.kind === 'pause';
+      this.timeout(this.paused ? 302000 : 15000);
+      return;
+    }
     if (input.kind === 'finish') {
       fields(input, ['kind']);
       if (this.phase !== 'recording') return this.stop('speech_protocol');
@@ -88,6 +97,7 @@ class Dictation {
     }
     if (this.phase !== 'waiting' || input.kind !== 'start') return this.stop('speech_protocol');
     const { apiKey, hints } = this.settings.session(input);
+    this.started = performance.now();
     this.phase = 'opening';
     this.timeout(10000);
     let remote: WebSocket;
@@ -127,7 +137,6 @@ class Dictation {
         if (this.phase === 'opening') {
           if (event.type !== 'session.created') return this.stop('speech_provider');
           this.phase = 'recording';
-          this.started = performance.now();
           this.timeout(15000);
           this.duration = setTimeout(() => this.stop('speech_duration'), 302_000);
           this.client.send(JSON.stringify({ kind: 'ready' }));
@@ -158,7 +167,7 @@ class Dictation {
       return this.stop('speech_rate_limited');
     if (this.upstream?.readyState !== WebSocket.OPEN || this.upstream.bufferedAmount > 256 * 1024)
       return this.stop('speech_incomplete');
-    this.timeout(15000);
+    if (!this.paused) this.timeout(15000);
     for (let offset = 0; offset < chunk.length; offset += 3200)
       this.upstream.send(
         frame('input_audio_buffer.append', { audio: chunk.toString('base64', offset, offset + 3200) }),

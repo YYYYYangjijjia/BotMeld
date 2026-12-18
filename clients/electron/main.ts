@@ -20,6 +20,7 @@ import { LocalVault } from './vault.ts';
 import { sshProfile } from './ssh.ts';
 import { desktopUpdates } from './desktop-updates.ts';
 import type { Frame, UpdateCommand } from '../src/platform.ts';
+import type { VoiceInput } from '../src/speech.ts';
 
 const home = 'botmeld://workspace/';
 const overlay = process.platform === 'win32' || process.platform === 'linux';
@@ -53,8 +54,6 @@ function allowed(e: IpcMainInvokeEvent | IpcMainEvent) {
 }
 async function launch() {
   Menu.setApplicationMenu(null);
-  session.defaultSession.setPermissionCheckHandler(() => false);
-  session.defaultSession.setPermissionRequestHandler((_wc, _perm, done) => done(false));
   protocol.handle('botmeld', async (req) => {
     const url = new URL(req.url);
     const local = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
@@ -80,6 +79,14 @@ async function launch() {
       win.webContents.send('bm:frame', frame);
   };
   const link = new Link(new LocalVault(app.getPath('userData')), send);
+  const recording=(wc:Electron.WebContents|null)=>!!win && !win.isDestroyed() && win.isFocused() &&
+    wc===win.webContents && wc.getURL()===home && link.speech.active;
+  session.defaultSession.setPermissionCheckHandler((wc,perm,origin,info)=>
+    perm==='media' && info.mediaType==='audio' && recording(wc) &&
+      (origin===home || origin===home.slice(0,-1)));
+  session.defaultSession.setPermissionRequestHandler((wc,perm,done,info)=>
+    done(perm==='media' && recording(wc) && info.requestingUrl===home && info.isMainFrame &&
+      'mediaTypes' in info && info.mediaTypes?.length===1 && info.mediaTypes[0]==='audio'));
   app.on('will-quit', () => link.disconnect());
   const bind = <T extends unknown[]>(name: string, fn: (...args: T) => unknown) => {
     ipcMain.handle('bm:' + name, (e, ...args) =>
@@ -96,6 +103,10 @@ async function launch() {
   bind('pair', link.pair.bind(link));
   bind('forget', () => link.forget());
   bind('call', link.call.bind(link));
+  bind('voice',(frame:VoiceInput)=>{
+    if(frame?.action==='open' && !win?.isFocused()) throw Error('speech_cancelled');
+    return link.voice(frame);
+  });
   bind('watch', link.watch.bind(link));
   bind('unwatch', () => link.unwatch());
   bind('readDrafts', () => link.drafts());
@@ -207,6 +218,7 @@ async function launch() {
     w.webContents.on('will-navigate', (e) => e.preventDefault());
     w.webContents.on('will-attach-webview', (e) => e.preventDefault());
     w.webContents.on('did-start-navigation', () => link.unwatch());
+    w.on('blur',()=>link.speech.stop('speech_cancelled'));
     w.once('ready-to-show', () => w.show());
     w.on('closed', () => {
       link.unwatch();

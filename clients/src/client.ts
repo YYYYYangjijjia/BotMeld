@@ -330,6 +330,7 @@ export class Client {
     }
   }
   private receive = (frame: Frame) => {
+    if(frame.kind==='voice')return;
     if (frame.kind === 'openInbox') {
       this.patch({ openItem: frame.item });
       return;

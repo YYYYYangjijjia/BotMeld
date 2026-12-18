@@ -20,6 +20,7 @@ import { Empty, Field, Icon, Loading, Row, Time } from './shared.tsx';
 import { useMonitors, useProposals, type Monitor, type Proposal } from './monitorState.tsx';
 import type { Message } from './api.ts';
 import './monitors.css';
+import { VoiceLink } from './VoiceSettings.tsx';
 
 const icons = { host: Server, https: Globe, gpu: Cpu };
 const issues = { unavailable: '未采集到数据', http: '响应异常', timeout: '检查超时', stale: '读数已过期' };
@@ -204,7 +205,7 @@ function Connections() {
         detail={data.engine ? (data.engine.signedIn ? '已登录 · 模型与用量' : '未登录') : '检查登录与用量'}
         onClick={() => open({ kind: 'engine' })}
       />
-      {/* Additional server-authorized service adapters share this view. */}
+      <VoiceLink service/>
     </section>
   );
 }

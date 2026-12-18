@@ -26,6 +26,7 @@ import {
 } from './shared.tsx';
 import { Handoff, HistoryList, QuickMenu, RenameQuick } from './QuickChats.tsx';
 import { HarnessPanel } from './Harness.tsx';
+import { VoiceSettings } from './VoiceSettings.tsx';
 import { ProfileEditor, ProjectEditor, StartChat } from './Profiles.tsx';
 import { Repositories } from './Repositories.tsx';
 import { PetStudio } from './PetStudio.tsx';
@@ -40,6 +41,7 @@ import { UpdatesPanel } from './Updates.tsx';
 
 const titles: Record<Sheet['kind'], string> = {
   settings: '设置',
+  voice:'语音输入',
   updates: '关于与更新',
   devices: '服务器与设备',
   monitors: '服务与状态',
@@ -440,6 +442,8 @@ function View({ page }: { page: Sheet }) {
       return <Inbox />;
     case 'settings':
       return <Settings />;
+    case 'voice':
+      return <VoiceSettings projectId={page.projectId} service={page.service}/>;
     case 'devices':
       return <Devices />;
     case 'access':

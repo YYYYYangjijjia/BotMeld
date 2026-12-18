@@ -16,6 +16,7 @@ import type { Post, Ref } from './api.ts';
 import { memberName, postRef, useAction, useUI } from './context.ts';
 import { Avatar, Empty, Field, Footer, Icon, Loading, Time } from './shared.tsx';
 import { Rich } from './Rich.tsx';
+import { useVoice } from './Voice.tsx';
 
 const states: Record<string, string> = {
   pending: '待投递',
@@ -133,6 +134,7 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
   const quote = (r?: Ref) => client.draft(key, text, r);
   const area = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const voice=useVoice({input:field,draftKey:key,member:current,project,onlyFocused:true,disabled:busy||!b||panel!=='board'});
   const position = 'board:' + project!.id;
   const follow = useRef(!offsets.has(position));
   const last = b?.items.at(-1)?.seq;
@@ -239,13 +241,15 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
               {choose && <Icon label="完成提及" icon={Check} onClick={() => pick(false)} />}
             </div>
           )}
+          {voice.strip}
           <textarea
             ref={field}
             aria-label="共享板消息"
             maxLength={4000}
             rows={2}
             placeholder={decision ? '写下新的全队决定…' : '发到共享板…'}
-            value={text}
+            value={voice.text}
+            readOnly={voice.active}
             onChange={(e) => client.draft(key, e.target.value, reply)}
             onKeyDown={(e) => {
               if (
@@ -266,10 +270,11 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
               {decision ? '作为全队决定' : '全队决定'}
             </button>
             <span className="fill" />
+            {voice.button}
             <button
               className="send"
               aria-label={decision ? '发布决定' : '发布消息'}
-              disabled={!online || busy || !text.trim() || (!!reply && !source)}
+              disabled={voice.active || !online || busy || !text.trim() || (!!reply && !source)}
               onClick={publish}
             >
               <ArrowUp size={18} />

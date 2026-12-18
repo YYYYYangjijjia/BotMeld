@@ -1,0 +1,41 @@
+.voice-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  font-size: 13px;
+  padding: 3px 3px 5px;
+}
+.voice-signal {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  width: min(60px, 13vw);
+  height: 20px;
+  overflow: hidden;
+}
+.voice-signal i {
+  width: 3px;
+  flex: none;
+  border-radius: 2px;
+  background: currentColor;
+}
+.voice-choice {
+  cursor: pointer;
+  font-weight: 500;
+  margin-top: 12px;
+}
+.voice-choice > select {
+  max-width: 65%;
+}
+.voice-key {
+  margin-bottom: 8px;
+}
+.voice-key .secondary {
+  min-width: 155px;
+}
+.voice-key [aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}

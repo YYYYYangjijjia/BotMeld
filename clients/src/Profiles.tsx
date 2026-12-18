@@ -21,6 +21,7 @@ import { pets, shape, workerTools } from './portraits.ts';
 import { Appearance } from './PetStudio.tsx';
 import { ModelPicker } from './Preferences.tsx';
 import { HarnessLink } from './Harness.tsx';
+import { VoiceLink } from './VoiceSettings.tsx';
 import { RepositoryAccess, type Preview } from './Repositories.tsx';
 import { presetLocation, type Choice, type Spec, type Role } from './presets.ts';
 import { person, starters } from './starterPresets.ts';
@@ -490,6 +491,7 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
       )}
       {projectStyle(icon, symbol, color, tint)}
       {project && <HarnessLink projectId={project.id}/>}
+      {project && <VoiceLink projectId={project.id}/>}
       <Footer
         label={project ? '保存' : repository ? (writable ? '确认读写接入' : '确认只读接入') : '创建项目'}
         busy={busy}

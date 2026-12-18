@@ -6,12 +6,13 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { inviteText, type Invite } from '../src/platform.ts';
 
-export async function desktop() {
+export async function desktop(fakeAudio = false) {
   const dir = await mkdtemp(join(tmpdir(), 'bm-electron-'));
   const args = [
     '--user-data-dir=' + dir,
     process.env.BM_TEST_ASAR ?? resolve(import.meta.dirname, '../build'),
   ];
+  if (fakeAudio) args.unshift('--use-fake-device-for-media-stream');
   // Opt in only on restricted Linux CI hosts, against an isolated loopback fixture.
   if (process.platform === 'linux' && process.env.BM_ISOLATED_XVFB === '1')
     args.unshift('--no-sandbox', '--disable-gpu', '--password-store=basic');

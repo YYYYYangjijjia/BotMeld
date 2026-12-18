@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { operationId, type Engine, type Member } from './api.ts';
 import { HarnessLink } from './Harness.tsx';
+import { VoiceLink } from './VoiceSettings.tsx';
 import { inviteText } from './platform.ts';
 import { useAction, useRead, useUI } from './context.ts';
 import { Avatar, Empty, Field, Footer, Icon, Loading, ProjectIcon, Row, Swatches, Time } from './shared.tsx';
@@ -110,6 +111,7 @@ export function Settings() {
       <ArchivePolicy key={home.quickArchiveDays} />
       <section>
         <h3>此设备</h3>
+        <VoiceLink/>
         <UpdateEntry />
         <div className="setting">
           <label className="check">

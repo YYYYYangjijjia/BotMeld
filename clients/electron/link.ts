@@ -1,4 +1,6 @@
 import WebSocket from 'ws';
+import { SpeechStream } from './speech.ts';
+import type { VoiceInput } from '../src/speech.ts';
 import { issueOverSsh, SshTunnel } from './ssh.ts';
 import {
   parseInvite,
@@ -88,6 +90,11 @@ export class Link {
   private issue: typeof issueOverSsh;
   private pairing?: AbortController;
   private emit: (frame: Frame) => void;
+  readonly speech = new SpeechStream(event=>this.emit({kind:'voice',event}));
+  voice(frame:VoiceInput) {
+    const c=this.current();
+    return this.speech.command(frame,this.endpoint(c),c.token);
+  }
   constructor(vault: Vault, emit: (frame: Frame) => void, tunnel = new SshTunnel(), issue = issueOverSsh) {
     this.issue = issue;
     this.tunnel = tunnel;
@@ -248,6 +255,7 @@ export class Link {
     return this.vault.drafts();
   }
   unwatch() {
+    this.speech.stop('speech_cancelled');
     this.close?.();
     this.close = undefined;
   }

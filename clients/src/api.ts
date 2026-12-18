@@ -45,6 +45,7 @@ export type Member = {
   recent?: { text: string; at: number; seq: number; direction: 'in' | 'out' };
 };
 export type Home = Snapshot & {
+  speech?: boolean;
   nativeHarness?: boolean;
   petAccessories?: boolean;
   serverPresets?: boolean;
@@ -71,6 +72,7 @@ export type Attention = ReturnType<Runtime['inbox']['page']>['items'][number];
 export type Engine = Awaited<ReturnType<Runtime['inspect']>>;
 export type HarnessView = ReturnType<NonNullable<Runtime['harness']>['read']>;
 export type Results = {
+  speech:import('./speech.ts').SpeechStatus;
   presets: ReturnType<Runtime['presets']['read']>;
   savePresets: ReturnType<Runtime['presets']['read']>;
   harness: HarnessView;

@@ -41,6 +41,7 @@ import { Avatar, Badge, Icon, ProjectIcon, Time } from './shared.tsx';
 import { Messages } from './Messages.tsx';
 import { Picker, Picks } from './Attachments.tsx';
 import { QuestionCards } from './Questions.tsx';
+import { useVoice } from './Voice.tsx';
 
 function EngineButton() {
   const { current, open, data, session, online } = useUI();
@@ -421,7 +422,11 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
   const invalidAnswer =
     answer && !ui.pending.some((i) => i.requestId === answer.requestId && i.revision === answer.revision);
   const invalidTask = !!m.taskId && !team && !answer && !task?.actions.includes('add');
+  const voice=useVoice({input, draftKey:key,member:m,project,
+    direct:!team&&!answer&&!m.taskId,
+    disabled:busy||progress!==undefined||invalidTask||!!invalidAnswer||!!(m.archived&&!m.quick&&!answer&&!team)});
   const allowed =
+    !voice.active &&
     !busy &&
     progress === undefined &&
     (!files?.length || online) &&
@@ -616,18 +621,20 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
           {choosing && <Icon label="完成选择" icon={Check} onClick={() => setChoosing(false)} />}
         </div>
       )}
+      {voice.strip}
       <textarea
         id="message"
         ref={input}
         rows={1}
         maxLength={limit}
-        value={text}
+        value={voice.text}
         placeholder={hint}
         aria-label="消息"
-        readOnly={busy || progress !== undefined}
+        readOnly={busy || progress !== undefined || voice.active}
         disabled={m.archived && !m.quick && !answer && !team}
         onKeyDown={handleKey}
         onPaste={(e) => {
+          if (voice.active){e.preventDefault();return;}
           if (e.clipboardData.files.length) {
             e.preventDefault();
             add(Array.from(e.clipboardData.files));
@@ -642,7 +649,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
         onChange={(e) => typing(e.target.value)}
       />
       <div className="composer-buttons row">
-        {supports && <Picker sid={sid} disabled={busy || progress !== undefined} />}
+        {supports && <Picker sid={sid} disabled={voice.active || busy || progress !== undefined} />}
         {!answer && !team && !m.direct && !m.quick && bot && (
           <button
             type="button"
@@ -688,6 +695,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
         )}
         <span className="fill" />
         {!m.quick && !team && !answer && <EngineButton />}
+        {voice.button}
         {invalidTask && (
           <button className="link" onClick={() => show('work')}>
             查看任务

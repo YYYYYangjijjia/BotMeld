@@ -1,6 +1,7 @@
 // Implement this interface once in Electron and later with a Capacitor plugin.
 // No URL/token-bearing requests or Node primitives in the React component tree.
 export const routes = {
+  speech: 'speech',
   workspace: 'workspace',
   presets: 'presets',
   savePresets: 'presets',
@@ -77,6 +78,7 @@ export function connectionLabel(connection: Connection) {
   return connection.sshHost ? 'SSH · ' + connection.sshHost : connection.origin;
 }
 export type Frame =
+  | { kind:'voice'; event:import('./speech.ts').VoiceOutput }
   | { kind: 'ready'; key: string }
   | { kind: 'batch'; key: string; entries: unknown[] }
   | { kind: 'closed'; key: string; error: string }
@@ -100,6 +102,7 @@ export type UpdateStatus = UpdatePreferences & {
 };
 export type UpdateCommand = 'status' | 'check' | 'download' | 'install' | UpdatePreferences;
 export interface Platform {
+  voice?(frame:import('./speech.ts').VoiceInput):Promise<Reply<null>>;
   sshProfile?(): Promise<Reply<string>>;
   update?(command: UpdateCommand): Promise<Reply<UpdateStatus>>;
   onUpdate?(listen: (state: UpdateStatus) => void): () => void;

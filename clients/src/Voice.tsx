@@ -1,0 +1,258 @@
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Mic, Pause, Play, Square, X } from 'lucide-react';
+import { type Member, type Project } from './api.ts';
+import { useUI } from './context.ts';
+import { Icon } from './shared.tsx';
+import { chord, insertVoice, voiceSettings } from './speech.ts';
+import { recordVoice, type Phase } from './recording.ts';
+import './voice.css';
+
+type Props = {
+  input: RefObject<HTMLTextAreaElement | null>;
+  draftKey: string;
+  project?: Project;
+  member?: Member;
+  onlyFocused?: boolean;
+  direct?: boolean;
+  disabled?: boolean;
+};
+const hints: Record<Phase, string> = {
+  starting: '正在连接',
+  recording: '听写中',
+  paused: '已暂停',
+  finishing: '等待定稿',
+};
+type Active = ReturnType<typeof recordVoice> & { held?: string; auto: boolean; stopping?: boolean };
+
+export function useVoice({ input, draftKey, member, project, onlyFocused, direct, disabled }: Props) {
+  const { api, data, client, home, open, online, notifyError, say } = useUI();
+  const device = data.account?.deviceId ?? '';
+  const target = member?.sessionId ?? data.selected;
+  const draft = data.drafts[draftKey];
+  const files = target ? data.staged[target] : undefined;
+  const [preview, set] = useState<{ phase: Phase; text: string; levels: number[] }>();
+  const current = useRef<Active | undefined>(undefined);
+  const supported = !!home.speech && !!api.platform.voice;
+  const preferences = voiceSettings(device);
+  const stop = (auto: boolean) => {
+    const capture = current.current;
+    if (capture && !capture.stopping) {
+      capture.stopping = true;
+      capture.held = undefined;
+      capture.auto = auto;
+      capture.finish();
+    }
+  };
+  const start = (code?: string) => {
+    const field = input.current;
+    if (!supported || !online || disabled || !field || field.disabled || field.readOnly || current.current)
+      return;
+    const pref = voiceSettings(device);
+    if (!pref.consent) {
+      open({ kind: 'voice' });
+      return;
+    }
+    const before = draft?.text ?? '';
+    const from = field.selectionStart,
+      to = field.selectionEnd;
+    const insert = (text: string) => insertVoice(before, from, to, text);
+    const original = data.account?.deviceId;
+    const names = project
+      ? [
+          project.name,
+          ...home.members
+            .filter((m) => m.scope.kind === 'project' && m.scope.id === project.id && !m.archived)
+            .map((m) => m.name),
+        ]
+      : member && !member.quick
+        ? [member.name]
+        : [];
+    const fileNames = files?.map((f) => f.file.name.replace(/\.[^.]+$/, '')) ?? [];
+    field.focus({ preventScroll: true });
+    try {
+      const capture: Active = {
+        held: code && pref.mode === 'hold' ? code : undefined,
+        auto: false,
+        ...recordVoice(api, {
+          projectId: project?.id,
+          names,
+          files: fileNames,
+          change: (phase, peak, text) => {
+            set((p) => ({
+              phase,
+              text: insert(text),
+              levels: [...(p?.levels.slice(-11) ?? []), Math.min(1, peak * 3)],
+            }));
+          },
+          done: (text, reason) => {
+            const live = client.snapshot();
+            if (!current.current) return;
+            const auto = current.current.auto;
+            current.current = undefined;
+            set(undefined);
+            if (
+              live.account?.deviceId !== original ||
+              live.drafts[draftKey] !== draft ||
+              live.selected !== target
+            )
+              return;
+            if (reason === 'discard') {
+              requestAnimationFrame(() => field.setSelectionRange(from, to));
+              return;
+            }
+            const full = insert(text);
+            if (text.trim()) {
+              const within = full.length <= field.maxLength;
+              if (
+                within &&
+                !reason &&
+                pref.autoSend &&
+                auto &&
+                direct &&
+                target &&
+                !draft &&
+                !files?.length &&
+                !live.staged[target]?.length &&
+                live.status === 'ready' &&
+                document.hasFocus() &&
+                !document.querySelector('dialog[open]') &&
+                live.home?.members.some(
+                  (m) => m.sessionId === target && !m.taskId && (!m.archived || m.quick),
+                )
+              ) {
+                client.enqueue(target, full.trim());
+              } else {
+                client.draft(draftKey, full, draft?.quote, draft?.paste);
+                requestAnimationFrame(() => {
+                  if (!field.isConnected) return;
+                  field.setSelectionRange(from + text.length, from + text.length);
+                  field.scrollTop = field.scrollHeight;
+                });
+                if (!within) say('草稿超出长度限制，请删减后发送');
+                if (reason) say('听写中断，已保留未确认的文字');
+              }
+            } else if (reason && reason !== 'speech_cancelled') {
+              if (reason === 'speech_not_configured' || reason === 'speech_disabled') open({ kind: 'voice' });
+              else notifyError(reason);
+            }
+          },
+        }),
+      };
+      current.current = capture;
+      set({ phase: 'starting', text: before, levels: [] });
+    } catch (e) {
+      notifyError(e);
+    }
+  };
+  useLayoutEffect(() => {
+    return () => {
+      const capture = current.current;
+      if (capture) {
+        capture.abort('discard');
+        current.current = undefined;
+      }
+    };
+  }, [target, draftKey, draft, device]);
+  useLayoutEffect(() => {
+    if (!online || disabled) current.current?.abort('speech_cancelled');
+  }, [online, disabled]);
+  useLayoutEffect(() => {
+    if (preview && input.current) input.current.scrollTop = input.current.scrollHeight;
+  }, [preview?.text]);
+  useLayoutEffect(() => {
+    if (!supported) return;
+    function key(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      if (current.current && ['Escape', 'Enter'].includes(e.key)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === 'Escape') current.current.abort('discard');
+        else stop(false);
+        return;
+      }
+      if (document.querySelector('dialog[open]') || (e.repeat && !current.current)) return;
+      const field = input.current;
+      if (!field || !field.getClientRects().length) return;
+      if (
+        !current.current &&
+        document.activeElement !== field &&
+        (onlyFocused || document.activeElement?.matches('textarea,input,select,[contenteditable="true"]'))
+      )
+        return;
+      const shortcut = voiceSettings(device).shortcut;
+      if (!shortcut || chord(e) !== shortcut) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      if (current.current) stop(true);
+      else start(e.code);
+    }
+    function up(e: KeyboardEvent) {
+      const held = current.current?.held;
+      if (held && (e.code === held || /^(Control|Shift|Alt)/.test(e.code))) {
+        e.preventDefault();
+        current.current!.held = undefined;
+        stop(true);
+      }
+    }
+    const interrupt = () => current.current?.abort('speech_cancelled');
+    const focus = (e: FocusEvent) => {
+      if (
+        current.current &&
+        e.target instanceof Element &&
+        !input.current?.closest('.composer')?.contains(e.target)
+      )
+        interrupt();
+    };
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('keyup', up, true);
+    window.addEventListener('blur', interrupt);
+    window.addEventListener('focusin', focus);
+    return () => {
+      window.removeEventListener('keydown', key, true);
+      window.removeEventListener('keyup', up, true);
+      window.removeEventListener('blur', interrupt);
+      window.removeEventListener('focusin', focus);
+    };
+  });
+  const ending = preview?.phase === 'finishing';
+  return {
+    text: preview?.text ?? draft?.text ?? '',
+    active: !!preview,
+    button:
+      supported && !preview ? (
+        <Icon
+          icon={Mic}
+          label="语音输入"
+          title={['语音输入', preferences.shortcut].filter(Boolean).join(' · ')}
+          disabled={!online || disabled}
+          onClick={() => start()}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            open({ kind: 'voice' });
+          }}
+        />
+      ) : null,
+    strip: preview && (
+      <div className="voice-controls">
+        <Mic size={15} />
+        <span role="status">{hints[preview.phase]}</span>
+        <span className="voice-signal" aria-hidden="true">
+          {preview.levels.map((x, i) => (
+            <i key={i} style={{ height: 3 + 16 * x + 'px' }} />
+          ))}
+        </span>
+        <span className="fill" />
+        {!ending && preview.phase !== 'starting' && (
+          <Icon
+            icon={preview.phase === 'paused' ? Play : Pause}
+            label={preview.phase === 'paused' ? '继续听写' : '暂停听写'}
+            onClick={() => current.current?.pause()}
+          />
+        )}
+        <Icon icon={X} label="取消听写" onClick={() => current.current?.abort('discard')} />
+        <Icon icon={Square} label="结束听写" disabled={ending} onClick={() => stop(true)} />
+      </div>
+    ),
+  };
+}

@@ -53,6 +53,7 @@ export type Sheet =
   | { kind: 'newBot'; project?: Project }
   | { kind: 'newWorker'; bot: Member }
   | { kind: 'profile'; member: Member }
+  | { kind: 'voice'; projectId?: string; service?: boolean }
   | { kind: 'harness'; memberId?: string; projectId?: string }
   | { kind: 'petStudio'; pet: Member['pet']; prop?: Prop; apply: (pet: Member['pet']) => void }
   | { kind: 'issue'; issue: Issue }
