@@ -1,0 +1,613 @@
+import { codeOf, digest, Fault, inputText, record, safeId, type Dict } from '../common.ts';
+import type { Peer } from '../devices.ts';
+import type { Runtime } from '../runtime.ts';
+import { fields, identifiers, label } from '../work/model.ts';
+import type { NativeEngine, NativeHistory, NativeProvider, NativeThread } from './provider.ts';
+import type { NativePage, NativeRow } from './contracts.ts';
+import { Access, changed, denied, missing, sourceOf, unavailable } from './access.ts';
+import { bindingKey, NativeJournal, sameBinding, version, type Link } from './journal.ts';
+import { NativeRuns } from './runs.ts';
+import { ManagedHandover } from './managed.ts';
+
+const busy = () => new Fault('native_busy', 409);
+const unsupported = () => new Fault('native_unsupported', 409);
+const flag = (v: unknown) => {
+  if (typeof v !== 'boolean') throw new Fault('invalid_permission', 400);
+  return v;
+};
+const empty = (projectId: string, thread: NativeThread): Link => ({
+  key: bindingKey(projectId, thread),
+  projectId,
+  thread,
+  epoch: 0,
+  writable: false,
+  allowedBots: [],
+  following: false,
+  followers: [],
+});
+const controls = ['interrupt', 'pause', 'resume', 'approval'];
+
+export class NativeSessions {
+  readonly journal: NativeJournal;
+  readonly access: Access;
+  readonly runs: NativeRuns;
+  private readonly managed: ManagedHandover;
+  private readonly app: Runtime;
+  private readonly clock: () => number;
+  private readonly wake: () => void;
+  private readonly providers = new Map<NativeEngine, NativeProvider>();
+  private readonly candidates = new Map<string, Link>();
+  private readonly scans = new Map<
+    string,
+    Promise<{ threads: NativeThread[]; issues: NonNullable<NativePage['issues']> }>
+  >();
+  private readonly pending = new Set<Promise<unknown>>();
+  private due = 0;
+  private watching?: Promise<void>;
+  private closing = false;
+  constructor(app: Runtime, providers: NativeProvider[], clock: () => number, wake: () => void) {
+    this.app = app;
+    this.clock = clock;
+    this.wake = wake;
+    for (const p of providers) this.providers.set(p.engine, p);
+    this.access = new Access(app);
+    this.journal = new NativeJournal(app.store);
+    this.runs = new NativeRuns(app.store, this.journal, clock, (key, status) => this.changed(key, status));
+    this.managed = new ManagedHandover(app, this.journal, this.providers.get('codex'));
+    app.work.board.nativeValid = (n) => {
+      if (!n.native) return false;
+      const link = this.journal.get(n.native.key);
+      return (
+        !!link &&
+        link.projectId === n.projectId &&
+        link.followers.includes(n.memberId) &&
+        link.watches?.[n.memberId] === n.native.generation &&
+        this.access.authorized(link, n.memberId)
+      );
+    };
+    app.devices.onRevoke((id) => {
+      this.runs.revokeDevice(id);
+      for (const link of this.journal.list())
+        if (link.controller === id) {
+          delete link.controller;
+          this.app.store.transaction(() => {
+            link.epoch++;
+            this.journal.put(link);
+            this.journal.touch(link.key);
+          });
+        }
+    });
+  }
+  away(sid: string) {
+    return this.managed.away(sid);
+  }
+  private provider(link: Link) {
+    const p = this.providers.get(link.thread.engine);
+    if (!p) throw unavailable();
+    return p;
+  }
+  private linked(projectId: string, key: string) {
+    const link = this.journal.get(key);
+    if (!link || link.projectId !== projectId) throw missing();
+    return link;
+  }
+  private current(l: Link) {
+    const saved = this.linked(l.projectId, l.key);
+    if (version(saved) !== version(l)) throw changed();
+    return saved;
+  }
+  private row(link: Link, peer: Peer, linked = true): NativeRow {
+    const { thread, key } = link;
+    const run = linked ? this.runs.latest(key) : undefined;
+    const active = this.runs.busy(key);
+    const reason = link.invalid ?? (active ? undefined : thread.reason);
+    const allowedBots = link.allowedBots.filter((id) => this.access.authorized(link, id));
+    let writable = true;
+    try {
+      this.access.write(link.projectId);
+    } catch {
+      writable = false;
+    }
+    return {
+      key,
+      engine: thread.engine,
+      title: thread.title,
+      model: thread.model,
+      updatedAt: thread.updatedAt,
+      state: active ? 'busy' : link.invalid ? 'unknown' : thread.state,
+      version: version(link),
+      reason,
+      linked,
+      controller: !link.controller ? 'none' : link.controller === peer.id ? 'mine' : 'other',
+      writable: link.writable && writable && !link.invalid,
+      allowedBots,
+      following: link.following,
+      followers: link.followers.filter((id) => allowedBots.includes(id)),
+      features: {
+        ...thread.features,
+        read: thread.features.read && !link.invalid,
+        send: thread.features.send && writable && !link.invalid,
+        convert: thread.features.convert && thread.engine === 'codex' && writable && !link.invalid,
+        takeover: thread.features.takeover && writable && !link.invalid,
+      },
+      run: run?.id === link.reviewed ? undefined : run,
+    };
+  }
+  private bound(thread: NativeThread) {
+    return (
+      thread.engine === 'codex' &&
+      !!this.app.store.db
+        .prepare("SELECT 1 FROM sessions WHERE json_extract(state,'$.binding.nativeId')=?")
+        .get(thread.id)
+    );
+  }
+  private async scan(cwd: string) {
+    const running = this.scans.get(cwd);
+    if (running) return running;
+    if (this.scans.size >= 2) throw busy();
+    const threads: NativeThread[] = [],
+      issues: NonNullable<NativePage['issues']> = [];
+    const job = Promise.all(
+      [...this.providers.values()].map(async (p) => {
+        try {
+          const results = await p.scan(cwd);
+          for (const t of results)
+            if (t.cwd === cwd && t.engine === p.engine && t.id && t.features.read) threads.push(t);
+        } catch (e) {
+          const code = codeOf(e);
+          issues.push({ engine: p.engine, reason: code.startsWith('native_') ? code : 'native_unavailable' });
+        }
+      }),
+    )
+      .then(() => ({ threads, issues }))
+      .finally(() => this.scans.delete(cwd));
+    this.scans.set(cwd, job);
+    return job;
+  }
+  private async list(peer: Peer, projectId: string): Promise<NativePage> {
+    const cwd = this.access.directory(projectId);
+    const prior = new Map(this.journal.list(projectId).map((l) => [l.key, version(l)]));
+    const { threads, issues } = await this.scan(cwd);
+    this.access.device(peer);
+    if (this.closing || this.access.directory(projectId) !== cwd) throw changed();
+    const seen = new Map<string, NativeRow>();
+    for (const [key, l] of this.candidates) if (l.projectId === projectId) this.candidates.delete(key);
+    for (const thread of threads) {
+      if (this.bound(thread)) continue;
+      const candidate = empty(projectId, thread);
+      const { key } = candidate;
+      const saved = this.journal.get(key);
+      if (!saved) {
+        this.candidates.set(key, candidate);
+        seen.set(key, this.row(candidate, peer, false));
+      } else if (prior.get(key) === version(saved) && !this.runs.busy(key)) {
+        this.observe(saved, thread);
+      }
+    }
+    while (this.candidates.size > 1000) this.candidates.delete(this.candidates.keys().next().value!);
+    for (const l of this.journal.list(projectId)) {
+      if (l.thread.cwd !== cwd || this.bound(l.thread)) continue;
+      seen.set(l.key, this.row(l, peer));
+    }
+    const items = [...seen.values()].sort(
+      (a, b) => Number(b.linked) - Number(a.linked) || b.updatedAt - a.updatedAt,
+    );
+    return { items: [...items, ...this.managed.rows(projectId)], issues };
+  }
+  private observe(l: Link, t: NativeThread) {
+    if (l.invalid || this.runs.busy(l.key)) return;
+    const updated = l.thread.version !== t.version;
+    if (!sameBinding(l.thread, t)) l.invalid = 'native_changed';
+    else if (!updated && digest(t) === digest(l.thread)) return;
+    else l.thread = t;
+    this.app.store.transaction(() => {
+      this.journal.put(l);
+      if (l.invalid) this.changed(l.key, 'native_changed');
+      else if (updated && (l.following || l.followers.length)) this.changed(l.key, 'updated');
+    });
+  }
+  private async read(l: Link, before?: string, check?: () => void): Promise<NativeHistory> {
+    if (l.invalid || this.bound(l.thread) || this.access.directory(l.projectId) !== l.thread.cwd)
+      throw changed();
+    if (!l.thread.features.read) throw unsupported();
+    const active = this.runs.latest(l.key)?.id;
+    const h = await this.provider(l).read(l.thread, before);
+    check?.();
+    if (
+      this.closing ||
+      this.access.directory(l.projectId) !== l.thread.cwd ||
+      !sameBinding(l.thread, h.thread)
+    )
+      throw changed();
+    const current = this.current(l);
+    if (active === this.runs.latest(l.key)?.id) this.observe(current, h.thread);
+    return h;
+  }
+  private send(peer: Peer, link: Link, input: Dict, commandId: string) {
+    const { thread, key, projectId } = link;
+    const text = inputText(input.text);
+    const botId = input.botId === undefined ? undefined : safeId(input.botId);
+    const source = sourceOf(input);
+    const ids = identifiers(input.attachments, 8);
+    const verify = (current: Link) => {
+      this.access.device(peer);
+      if (
+        this.access.directory(projectId) !== thread.cwd ||
+        this.bound(thread) ||
+        !sameBinding(thread, current.thread)
+      )
+        throw changed();
+      this.access.write(projectId, botId);
+      if (
+        !current.writable ||
+        current.invalid ||
+        current.controller !== link.controller ||
+        (current.controller && current.controller !== peer.id)
+      )
+        throw denied();
+      return this.access.relay(current, botId, source, ids);
+    };
+    if (thread.state !== 'idle') throw busy();
+    if (!thread.features.send) throw unsupported();
+    const images = verify(link);
+    this.runs.start({
+      peer,
+      link,
+      commandId,
+      botId,
+      provider: this.provider(link),
+      text,
+      images,
+      source,
+      validate: () => {
+        const current = this.linked(projectId, key);
+        if (current.authority !== link.authority || digest(verify(current)) !== digest(images))
+          throw changed();
+      },
+    });
+  }
+  private edit(peer: Peer, link: Link, data: Dict, commandId: string, hash: string): NativePage {
+    const { key, projectId, thread } = link;
+    const control = controls.includes(String(data.kind));
+    const active = this.runs.busy(key);
+    const last = this.runs.latest(key);
+    const uncertain = last?.phase === 'uncertain' && link.reviewed !== last.id;
+    const owner = !link.controller || link.controller === peer.id;
+    const requireIdle = () => {
+      if (active) throw busy();
+      if (uncertain) throw new Fault('native_review_required', 409);
+    };
+    const fixed = ['projectId', 'commandId', 'kind', 'key', 'version'];
+    const check = (...keys: string[]) => fields(data, [...fixed, ...keys]);
+    if (control) {
+      check('runId', 'turnId', 'control', ...(data.kind === 'approval' ? ['id', 'approve'] : []));
+      if (!owner) throw denied();
+      this.runs.control(key, data);
+    } else {
+      if (link.invalid && !['release', 'unlink', 'grant', 'review', 'follow'].includes(String(data.kind)))
+        throw changed();
+      link.epoch++;
+      link.revision = hash;
+      switch (data.kind) {
+        case 'link':
+          check();
+          if (link.epoch !== 1 || this.journal.get(key)) throw changed();
+          link.authority = hash;
+          break;
+        case 'unlink':
+          check();
+          requireIdle();
+          if (link.controller) throw busy();
+          this.changed(key, 'closed');
+          this.journal.drop(key);
+          this.candidates.delete(key);
+          this.journal.commit(commandId, hash, key);
+          return { items: [] };
+        case 'grant': {
+          check('writable', 'allowedBots');
+          const writable = flag(data.writable);
+          const ids = identifiers(data.allowedBots, 48);
+          if (writable) {
+            this.access.write(projectId);
+            if ((!thread.features.send && !link.writable) || link.invalid) throw unsupported();
+          }
+          if (!owner && (writable || ids.some((id) => !link.allowedBots.includes(id)))) throw denied();
+          const grants = Object.fromEntries(ids.map((id) => [id, this.access.epoch(projectId, id)]));
+          for (const id of link.allowedBots)
+            if (!ids.includes(id) || grants[id] !== link.grants?.[id]) {
+              this.runs.revoke(key, id);
+              link.followers = link.followers.filter((x) => x !== id);
+              if (link.watches) delete link.watches[id];
+            }
+          if (link.writable && !writable) {
+            this.runs.revoke(key);
+            link.authority = hash;
+            delete link.controller;
+          }
+          link.writable = writable;
+          link.allowedBots = ids;
+          link.grants = grants;
+          break;
+        }
+        case 'follow': {
+          check('enabled', 'botId');
+          const enabled = flag(data.enabled);
+          if (enabled && (link.invalid || !thread.features.observe)) throw unsupported();
+          if (data.botId === undefined) {
+            link.following = enabled;
+            if (!enabled && !last?.approval) this.changed(key, 'closed');
+          } else {
+            const id = safeId(data.botId);
+            if (!this.access.authorized(link, id)) throw denied();
+            link.followers = link.followers.filter((x) => x !== id);
+            link.watches ??= {};
+            if (enabled) {
+              link.followers.push(id);
+              link.watches[id] = hash;
+            } else delete link.watches[id];
+          }
+          break;
+        }
+        case 'send':
+          check('botId', 'source', 'text', 'attachments');
+          requireIdle();
+          this.send(peer, link, data, commandId);
+          break;
+        case 'claim':
+          check();
+          requireIdle();
+          this.access.write(projectId);
+          if (!link.writable || link.controller) throw denied();
+          if (thread.state !== 'idle' || !thread.features.send) throw busy();
+          link.controller = peer.id;
+          break;
+        case 'release':
+          check();
+          if (!owner || !link.controller) throw denied();
+          if (active) throw busy();
+          delete link.controller;
+          break;
+        case 'review':
+          check();
+          if (!uncertain || !owner || active) throw changed();
+          link.reviewed = last.id;
+          this.changed(key, 'closed');
+          break;
+        case 'convert': {
+          check('name', 'confirm');
+          requireIdle();
+          if (data.confirm !== true || !owner) throw denied();
+          this.access.write(projectId);
+          if (
+            !thread.features.convert ||
+            thread.engine !== 'codex' ||
+            thread.state !== 'idle' ||
+            !thread.model
+          )
+            throw unsupported();
+          const convertedSession = this.app.adoptNative(projectId, commandId, label(data.name), {
+            nativeId: thread.id,
+            accountKey: thread.account,
+            model: thread.model,
+          });
+          this.changed(key, 'closed');
+          this.journal.drop(key);
+          this.candidates.delete(key);
+          this.journal.commit(commandId, hash, key, convertedSession);
+          return { items: [], convertedSession };
+        }
+        default:
+          throw unsupported();
+      }
+      this.journal.put(link);
+    }
+    this.journal.commit(commandId, hash, key);
+    return { items: [this.row(link, peer)] };
+  }
+  private track<T>(promise: Promise<T>) {
+    this.pending.add(promise);
+    const done = () => this.pending.delete(promise);
+    promise.then(done, done);
+    return promise;
+  }
+  command(peer: Peer, input: unknown, actor?: string) {
+    return this.track(this.dispatch(peer, input, actor));
+  }
+  private async dispatch(peer: Peer, input: unknown, actor?: string): Promise<NativePage> {
+    if (this.closing) throw unavailable();
+    this.access.device(peer);
+    if (!record(input) || typeof input.kind !== 'string') throw unsupported();
+    const projectId = safeId(input.projectId);
+    const cwd = this.access.directory(projectId);
+    if (actor && (input.botId !== actor || !['send', 'follow'].includes(input.kind))) throw denied();
+    if (input.kind === 'list') {
+      fields(input, ['kind', 'projectId']);
+      return this.list(peer, projectId);
+    }
+    const key = safeId(input.key);
+    if (input.kind === 'read' || input.kind === 'status') {
+      fields(input, ['projectId', 'key', 'kind', 'before']);
+      const l = this.journal.get(key);
+      if (!l) {
+        const managed = this.managed.rows(projectId).find((m) => m.key === key);
+        if (managed && input.kind === 'status') return { items: [managed] };
+        throw missing();
+      }
+      if (l.projectId !== projectId || l.thread.cwd !== cwd) throw missing();
+      if (input.kind === 'status') return { items: [this.row(l, peer)] };
+      const { messages, more } = await this.read(
+        l,
+        input.before === undefined ? undefined : safeId(input.before),
+        () => this.access.device(peer),
+      );
+      return {
+        items: [this.row(this.linked(projectId, key), peer)],
+        messages,
+        more,
+        receipts: this.journal.receipts(key),
+      };
+    }
+    const commandId = safeId(input.commandId);
+    const hash = digest([peer.id, actor, input]);
+    const replay = (): NativePage | undefined => {
+      const done = this.journal.replay(commandId, hash);
+      if (!done) return;
+      const l = this.journal.get(key);
+      if (
+        l &&
+        l.projectId === projectId &&
+        l.thread.cwd === cwd &&
+        (!actor || this.access.authorized(l, actor))
+      )
+        return { items: [this.row(l, peer)] };
+      return { items: actor ? [] : this.managed.rows(projectId).filter((r) => r.key === key), ...done };
+    };
+    const done = replay();
+    if (done) return done;
+    const link = input.kind === 'link' ? this.candidates.get(key) : this.journal.get(key);
+    if (!link) {
+      if (input.kind !== 'release' && input.kind !== 'claim') throw missing();
+      fields(input, ['projectId', 'kind', 'commandId', 'key', 'version']);
+      const row = this.managed.rows(projectId).find((r) => r.key === key);
+      if (!row) throw missing();
+      if (row.version !== input.version) throw changed();
+      const updated = await this.managed.transfer(
+        projectId,
+        row,
+        input.kind === 'release',
+        () => {
+          this.access.device(peer);
+          if (this.closing) throw unavailable();
+          if (input.kind === 'release') this.access.write(projectId);
+          return this.access.directory(projectId);
+        },
+        () => this.journal.commit(commandId, hash, key),
+      );
+      this.wake();
+      return { items: [updated] };
+    }
+    if (link.projectId !== projectId || link.thread.cwd !== cwd || this.bound(link.thread)) throw missing();
+    if (actor && !this.access.authorized(link, actor)) throw denied();
+    if (version(link) !== input.version) throw changed();
+    if (['link', 'convert', 'review', 'claim'].includes(input.kind)) {
+      if (input.kind === 'convert' && input.confirm !== true) throw denied();
+      if (this.runs.busy(key)) throw busy();
+      const { thread } = await this.provider(link).read(link.thread);
+      this.access.device(peer);
+      if (
+        this.closing ||
+        this.access.directory(projectId) !== cwd ||
+        this.bound(link.thread) ||
+        !sameBinding(link.thread, thread)
+      )
+        throw changed();
+      const duplicate = replay();
+      if (duplicate) return duplicate;
+      if (input.kind !== 'link') this.current(link);
+      if (input.kind !== 'review' && thread.version !== link.thread.version) throw changed();
+      if (input.kind !== 'link' && thread.state !== 'idle') throw busy();
+      link.thread = thread;
+    }
+    const result = this.app.store.transaction(() => this.edit(peer, link, input, commandId, hash));
+    if (input.kind === 'link') this.candidates.delete(key);
+    return result;
+  }
+  forBot(projectId: string, id: string) {
+    this.access.bot(projectId, id);
+    const cwd = this.access.directory(projectId);
+    return this.journal
+      .list(projectId)
+      .filter((l) => l.thread.cwd === cwd && this.access.authorized(l, id))
+      .map((l) => {
+        const run = this.runs.latest(l.key);
+        return {
+          key: l.key,
+          title: l.thread.title,
+          version: version(l),
+          engine: l.thread.engine,
+          following: l.followers.includes(id),
+          canRelay: l.writable && l.thread.features.send && !l.controller && !this.runs.busy(l.key),
+          state: this.runs.busy(l.key) ? 'busy' : l.thread.state,
+          last: run?.phase,
+        };
+      });
+  }
+  readForBot(projectId: string, key: string, id: string, before?: string) {
+    const verify = () => {
+      if (!this.access.authorized(this.linked(projectId, key), id)) throw denied();
+    };
+    verify();
+    return this.track(this.read(this.linked(projectId, key), before, verify));
+  }
+  private changed(key: string, status: string) {
+    const link = this.journal.get(key);
+    if (!link) return;
+    const { projectId } = link;
+    const run = this.runs.latest(key);
+    const required = ['approval', 'uncertain', 'native_changed', 'failed', 'rejected'].includes(status);
+    if (status === 'closed' || required || link.following) {
+      const ledger = this.app.work.ledger;
+      const target = ledger.bot(ledger.project(projectId).coordinatorId);
+      this.app.store.append(target.sessionId, { type: 'inbox.native', key, projectId, reason: status });
+    }
+    if (status === 'closed' || status === 'approval' || link.invalid) return;
+    for (const botId of link.followers) {
+      if (!this.access.authorized(link, botId)) continue;
+      const generation = link.watches?.[botId];
+      if (!generation) continue;
+      const bot = this.access.bot(projectId, botId);
+      const notice = digest([
+        'native',
+        key,
+        generation,
+        status === 'updated' ? link.thread.version : run?.id,
+      ]);
+      this.app.work.board.notices.deliver(bot, notice, {
+        source: 'native',
+        projectId,
+        native: { key, generation, status },
+      });
+    }
+    if (link.followers.length) this.wake();
+  }
+  sweep() {
+    if (this.closing || this.watching || this.due > this.clock()) return;
+    this.due = this.clock() + 30000;
+    this.watching = this.watch().finally(() => {
+      this.watching = undefined;
+    });
+  }
+  private async watch() {
+    const links = this.journal.list().filter((l) => !l.invalid && (l.following || l.followers.length));
+    const watched = new Map<string, Link[]>();
+    for (const l of links) {
+      if (this.runs.busy(l.key)) continue;
+      const k = digest([l.projectId, l.thread.engine]);
+      if (!watched.has(k)) watched.set(k, []);
+      watched.get(k)!.push(l);
+    }
+    for (const group of watched.values()) {
+      if (this.closing) return;
+      const first = group[0]!;
+      try {
+        const cwd = this.access.directory(first.projectId);
+        if (cwd !== first.thread.cwd) continue;
+        const found = await this.provider(first).scan(cwd);
+        if (this.closing || this.access.directory(first.projectId) !== cwd) continue;
+        for (const l of group) {
+          const t = found.find((t) => t.id === l.thread.id && t.engine === l.thread.engine && t.cwd === cwd);
+          const current = this.journal.get(l.key);
+          if (t && current && version(current) === version(l) && !this.bound(t)) this.observe(current, t);
+        }
+      } catch {
+        // A temporary provider outage never grants write access, changes
+        // cursors or generates notifications for every missed poll.
+        this.due = Math.max(this.due, this.clock() + 60000);
+      }
+    }
+  }
+  async close() {
+    this.closing = true;
+    await Promise.allSettled([this.runs.close(), this.watching, ...this.pending]);
+  }
+}

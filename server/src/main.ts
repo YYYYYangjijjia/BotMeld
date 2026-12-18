@@ -5,6 +5,9 @@ import { listenForPairing, managementInvite } from './ssh-pairing.ts';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { codeOf, Fault } from './common.ts';
+import { createCodexProvider } from './native/codex.ts';
+import { createClaudeProvider } from './native/claude.ts';
+import { createAntigravityProvider } from './native/agy.ts';
 import { monitorTargets } from './monitors/probes.ts';
 import { localCodex } from './codex/host.ts';
 import { nativeLimits } from './harness.ts';
@@ -59,6 +62,7 @@ async function main() {
   const options = {
     launch: localCodex(cwd, process.env.BOTMELD_NATIVE_SUBAGENTS === '1'),
     harness: nativeLimits(process.env),
+    nativeProviders: [createCodexProvider(), createClaudeProvider(), createAntigravityProvider()],
     autoRegister: true,
     monitorTargets: monitorTargets(process.env.BOTMELD_MONITORS_FILE, cwd),
     approvalTtlMs: 24 * 60 * 60 * 1000,

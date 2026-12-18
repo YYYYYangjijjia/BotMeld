@@ -62,6 +62,7 @@ function reference(v: unknown) {
 }
 export class Board {
   readonly work: WorkService;
+  nativeValid?: (notice: Notice) => boolean;
   readonly notices: Notices;
   readonly routines: Routines;
   private readonly clock: () => number;
@@ -591,6 +592,7 @@ export class Board {
     const project = n.projectId!;
     if (!this.canRead(m, project) || (n.epoch !== undefined && this.l.grant(m.id, project).epoch !== n.epoch))
       return false;
+    if (n.native) return !!this.nativeValid?.(n);
     if (n.subscription) {
       const sub = this.subscription(m.id, project);
       if (!sub || n.subscription !== sub.id || !this.subscriptionValid(sub)) return false;
@@ -652,6 +654,12 @@ export class Board {
   prompt(id: string) {
     const n = this.notices.item(id);
     if (!n || !this.valid(n)) return;
+    if (n.native) {
+      return (
+        'Followed external session changed. Only read when necessary via native_session. Never auto-reply, copy history, share, save to memory or delegate. For routine changes call work_silent before any visible reply. ' +
+        JSON.stringify({ key: n.native.key, status: n.native.status })
+      );
+    }
     if (n.timerId) {
       const timer = this.notices.timer(n.timerId)!;
       if (timer.routineId) return this.routines.prompt(timer);
@@ -681,10 +689,16 @@ export class Board {
         continue;
       }
       const m = this.l.member(n.memberId);
-      if (n.timerId && this.notices.timer(n.timerId)?.routineId) {
+      if (n.native || (n.timerId && this.notices.timer(n.timerId)?.routineId)) {
         // A background check waits behind ordinary chat, questions and approvals.
         const state = this.l.state(m.sessionId);
-        if (state?.active || state?.queue.length || state?.paused || state?.review || state?.followups?.length)
+        if (
+          state?.active ||
+          state?.queue.length ||
+          state?.paused ||
+          state?.review ||
+          state?.followups?.length
+        )
           continue;
       }
       if (m.role === 'worker') {
@@ -693,7 +707,7 @@ export class Board {
       }
       const senderId = n.post
         ? this.post(n.post.messageId)!.senderId
-        : n.source === 'reminder'
+        : n.native || n.source === 'reminder'
           ? n.memberId
           : this.l.task(n.taskId!).ownerId;
       signals.push({

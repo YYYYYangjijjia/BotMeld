@@ -226,7 +226,7 @@ export function createCodexProvider(): NativeProvider {
     fn: (ctx: {
       wire: Wire;
       host: Host;
-      lookup: (id: string) => Promise<Entry>;
+      lookup: (id: string, managed?: boolean) => Promise<Entry>;
       parse: (raw: Dict) => Entry | undefined;
       handle: (cb: Handler, failed: () => void) => void;
     }) => Promise<T>,
@@ -255,9 +255,9 @@ export function createCodexProvider(): NativeProvider {
         scope(object(await wire.request('config/read', { cwd, includeLayers: false })).config),
       );
       const parse = (t: Dict) => threadInfo(t, cwd, home, account, config);
-      async function lookup(id: string) {
+      async function lookup(id: string, managed = false) {
         const info = object(await wire.request('thread/read', { threadId: id }));
-        const entry = parse(object(info.thread));
+        const entry = threadInfo(object(info.thread), cwd, home, account, config, managed);
         if (!entry || entry.thread.id !== id) throw new Fault('native_not_found', 404);
         applyOwnership([entry], host.child.pid);
         return entry;
@@ -290,6 +290,7 @@ export function createCodexProvider(): NativeProvider {
   }
   return {
     engine: 'codex',
+    inspectManaged: (cwd, id) => use(cwd, async ({ lookup }) => (await lookup(id, true)).thread),
     scan: (cwd) =>
       use(cwd, async ({ wire, parse }) => {
         const items: Entry[] = [];

@@ -8,7 +8,8 @@ export type Notice = {
   id: string;
   memberId: string;
   sessionId: string;
-  source: 'mention' | 'decision' | 'change' | 'subscription' | 'reminder' | 'result' | 'exception';
+  native?: { key: string; generation: string; status: string };
+  source: 'native' | 'mention' | 'decision' | 'change' | 'subscription' | 'reminder' | 'result' | 'exception';
   projectId?: string;
   post?: Ref;
   taskId?: string;
@@ -69,7 +70,10 @@ export class Notices {
   deliver(
     m: Member,
     sourceKey: string,
-    item: Pick<Notice, 'source' | 'projectId' | 'post' | 'taskId' | 'version' | 'subscription' | 'timerId'>,
+    item: Pick<
+      Notice,
+      'source' | 'native' | 'projectId' | 'post' | 'taskId' | 'version' | 'subscription' | 'timerId'
+    >,
     state = 'pending',
   ) {
     const id = localId('notice', sourceKey, m.id);

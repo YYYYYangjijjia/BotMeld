@@ -31,7 +31,12 @@ import { Decisions } from './work/decisions.ts';
 import { localId, type Member } from './work/model.ts';
 import { workTools, botRules, workerRules } from './work/tools.ts';
 
+import type { NativeProvider } from './native/provider.ts';
+import { NativeSessions } from './native/service.ts';
+import { nativeTools } from './native/tools.ts';
+
 type Options = {
+  nativeProviders?: NativeProvider[];
   launch: Launch;
   harness?: NativeLimits;
   monitorTargets?: Target[];
@@ -85,6 +90,7 @@ export class Runtime {
   readonly uploads: Uploads;
   readonly work: WorkService;
   readonly harness?: Harness;
+  readonly native?: NativeSessions;
   readonly independent: Independent;
   readonly notes: Notes;
   readonly presets: PresetLibrary;
@@ -160,10 +166,16 @@ export class Runtime {
       release: () => this.schedule(),
     });
     this.presets = new PresetLibrary(store);
-    this.monitors = new Monitors(this.work, options.monitorTargets ?? [], probes(options.launch.cwd), this.clock);
+    this.monitors = new Monitors(
+      this.work,
+      options.monitorTargets ?? [],
+      probes(options.launch.cwd),
+      this.clock,
+    );
     this.independent = new Independent(this, (member, id, text) => {
       if (this.closing) throw new Fault('shutting_down', 503);
       const { sessionId, role } = member;
+      if (this.native?.away(sessionId)) throw new Fault('native_away', 409);
       let slot = this.slots.get(sessionId);
       if (!slot) {
         slot = this.add({ id: sessionId, role, paused: false, archived: false, queue: [] });
@@ -216,6 +228,8 @@ export class Runtime {
         store.record(state, { type: 'session.paused', reason: 'server_restarted' });
       }
     }
+    if (options.nativeProviders?.length)
+      this.native = new NativeSessions(this, options.nativeProviders, this.clock, () => this.schedule());
     store.finishInterrupted();
     this.schedule();
   }
@@ -398,6 +412,7 @@ export class Runtime {
 
   private async dispatch(c: Command, signal?: Signal) {
     const destination = c.kind === 'answer' ? this.decisions.target(c).executorSession : c.sessionId;
+    if (this.native?.away(destination)) throw new Fault('native_away', 409);
     let slot = this.slots.get(destination);
     if (!slot) {
       if (this.work.ledger.deleted(c.sessionId)) throw new Fault('quick_not_found', 404);
@@ -955,6 +970,8 @@ export class Runtime {
             : 'You are an execution worker. Focus on the assigned task, supporting evidence, risks, and deliverables. Respond to direct user intervention.';
         const managedTools =
           member && !member.quick ? [...workTools(this.work, member, state), ...this.notes.tools(state)] : [];
+        if (this.native && member?.role === 'bot' && !member.quick && member.scope.kind === 'project')
+          managedTools.push(...nativeTools(this.native, member, state));
         if (member?.role === 'bot' && !member.quick && member.scope.kind === 'private')
           managedTools.push(...this.monitors.tools(state));
         if (member)
@@ -1111,7 +1128,14 @@ export class Runtime {
 
   private ready(s: Slot) {
     const { state } = s;
-    return !state.active && !state.review && !state.paused && !state.archived && state.queue.length > 0;
+    return (
+      !state.active &&
+      !state.review &&
+      !state.paused &&
+      !state.archived &&
+      state.queue.length > 0 &&
+      !this.native?.away(state.id)
+    );
   }
   private idleCandidate(s: Slot) {
     return !!s.host && !s.state.active && !s.state.review && !s.host.busy && !s.state.queue.length;
@@ -1127,6 +1151,7 @@ export class Runtime {
   // no private brief or report body until the final authorization check.
   private enqueue(member: Member, signal: Signal) {
     const { sessionId, role } = member;
+    if (this.native?.away(sessionId)) return;
     let slot = this.slots.get(sessionId);
     if (!slot) {
       slot = this.add({ id: sessionId, role, paused: false, archived: false, queue: [] });
@@ -1319,6 +1344,38 @@ export class Runtime {
     }
     return true;
   }
+  async releaseForNative(sessionId: string) {
+    const slot = this.slots.get(sessionId);
+    if (!slot || slot.opening || slot.jobs || this.closing) throw new Fault('native_busy', 409);
+    await this.run(slot, async () => {
+      if (slot.host && !(await this.release(slot, 'handover'))) throw new Fault('native_busy', 409);
+    });
+  }
+
+  adoptNative(projectId: string, commandId: string, name: string, binding: NonNullable<State['binding']>) {
+    const l = this.work.ledger;
+    const sessionId = l.member(l.project(projectId).coordinatorId).sessionId;
+    const created = this.work.command({
+      kind: 'bot',
+      sessionId,
+      projectId,
+      id: localId('adopt', commandId),
+      name,
+    });
+    if (this.slots.has(created.sessionId)) throw new Fault('native_conflict', 409);
+    const state: State = {
+      id: created.sessionId,
+      role: 'bot',
+      binding,
+      queue: [],
+      paused: false,
+      archived: false,
+    };
+    this.store.record(state, { type: 'session.created', role: 'bot', converted: true }, 'user');
+    this.add(state);
+    return state.id;
+  }
+
   private async release(s: Slot, reason: string, receipt?: Receipt) {
     if (!this.idleCandidate(s)) return false;
     const pending = s.state.background;
@@ -1333,6 +1390,7 @@ export class Runtime {
     this.work.board.due();
     this.deviceActions.sweep();
     this.monitors.tick();
+    this.native?.sweep();
     const pressure = this.options.pressure?.() ?? false;
     const all = [...this.slots.values()];
     const waiting = all.filter((s) => s.waiting === 'capacity');
@@ -1378,6 +1436,7 @@ export class Runtime {
     this.closing = true;
     this.monitors.close();
     await Promise.allSettled([
+      this.native?.close(),
       this.inspection,
       this.discovery,
       this.notes.dreams.cancel(),

@@ -28,6 +28,7 @@ export function workspace(app: Runtime, device = 'server') {
       const m = JSON.parse(String(r.data)) as Member;
       return {
         ...l.profile(m, undefined, counts.sessions),
+        nativeAway: app.native?.journal.away(m.sessionId),
         instructions: m.instructions,
         quick: m.quick,
         model: m.model,
@@ -55,6 +56,7 @@ export function workspace(app: Runtime, device = 'server') {
   return {
     ...snapshot,
     nativeHarness: !!app.harness,
+    nativeSessions: !!app.native,
     serverPresets: true,
     presetsVersion: app.presets.version,
     sourceLinks: app.independent.links(),
