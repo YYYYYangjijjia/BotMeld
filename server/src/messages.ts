@@ -558,15 +558,16 @@ export class Messages {
 
   unresolved(state: State, turnId: string) {
     // A receipt for the initial send does not resolve an unrelated steer.
-    return !!this.store.db
+    return this.store.db
       .prepare(
         `
-      SELECT 1 FROM messages WHERE session=? AND turn=? AND client_id IS NOT NULL
+      SELECT client_id FROM messages WHERE session=? AND turn=? AND client_id IS NOT NULL
         AND json_extract(detail,'$.route')='steer'
-        AND json_extract(detail,'$.delivery') IN ('sending','submitted','uncertain') LIMIT 1
+        AND json_extract(detail,'$.delivery') IN ('sending','submitted','uncertain')
     `,
       )
-      .get(state.id, turnId);
+      .all(state.id, turnId)
+      .map((row) => String(row.client_id));
   }
 
   delivered(state: State, work: Work) {

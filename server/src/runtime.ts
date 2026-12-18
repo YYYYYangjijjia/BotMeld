@@ -514,8 +514,9 @@ export class Runtime {
           throw new Fault('delivery_uncertain', 409);
         this.messages.transition(state, work, 'submitted');
       } catch (e) {
-        if (this.messages.delivered(state, work)) return;
         const reason = codeOf(e);
+        if (!refused(reason) && !this.messages.delivered(state, work)) await host.checkSteer(native, work.id);
+        if (this.messages.delivered(state, work)) return;
         if (
           reply &&
           refused(reason) &&
@@ -955,6 +956,7 @@ export class Runtime {
           accountKey: binding.accountKey,
           clientId: flight.turnId,
           nativeTurnId: flight.nativeTurnId,
+          steerIds: this.messages.unresolved(state, flight.turnId),
         },
         socket,
       );
@@ -981,6 +983,7 @@ export class Runtime {
     const { stage, reason, method, rpcCode, category, retries } = recovery;
     const problem = { stage, reason, method, rpcCode, category, retries };
     const outcome = result.status;
+    let canRecheck = outcome === 'unknown';
     this.store.record(
       state,
       {
@@ -1023,10 +1026,12 @@ export class Runtime {
         return;
       }
       const outstanding = this.messages.unresolved(state, turnId);
+      // Some journals flush the terminal turn before all its input items.
+      canRecheck = outcome === 'completed' && !result.unsafe && outstanding.length > 0;
       if (
         result.status === 'completed' &&
         !result.unsafe &&
-        !outstanding &&
+        !outstanding.length &&
         !state.active?.questions.length
       ) {
         if (state.review && state.review.id === flight.reviewId) {
@@ -1058,18 +1063,10 @@ export class Runtime {
       state.recovery = undefined;
       state.review.reason = why;
       state.review.outcome = terminal;
-      state.review.canRecheck = outcome === 'unknown';
+      state.review.canRecheck = canRecheck;
       this.store.record(state, { type: 'session.review', review: state.review });
     } else {
-      this.review(
-        s,
-        why,
-        undefined,
-        undefined,
-        problem,
-        outcome === 'unknown',
-        terminal,
-      );
+      this.review(s, why, undefined, undefined, problem, canRecheck, terminal);
     }
   }
 
@@ -1139,7 +1136,23 @@ export class Runtime {
         if (s.generation !== generation || !s.host) return;
         const background = state.background;
         const exited = await this.closeHost(s, 'failed');
-        if (!exited || state.review) return;
+        if (!exited) return;
+        if (state.review) {
+          // A steer may have timed out before the disconnect. Never leave a
+          // live turn with no host, or clear an earlier human pause.
+          if (state.active && state.review.reason === 'delivery_uncertain') {
+            const checkable = !!state.flight && !background && !state.active.questions.length;
+            this.review(
+              s,
+              'delivery_uncertain',
+              undefined,
+              undefined,
+              diagnose(new Fault(e.code), 'running'),
+              checkable,
+            );
+          }
+          return;
+        }
         if (state.active || background) {
           const problem = diagnose(new Fault(e.code), state.flight?.nativeTurnId ? 'running' : 'dispatch');
           if (
@@ -1550,12 +1563,15 @@ export class Runtime {
       return;
     }
     this.messages.transition(state, work, 'sending', turnId, 'steer');
+    const host = s.host!;
+    const native = host.activeTurn!;
     try {
-      await s.host!.steer(s.host!.activeTurn!, text, work.id, this.options.steerTimeoutMs);
+      await host.steer(native, text, work.id, this.options.steerTimeoutMs);
       this.messages.transition(state, work, 'submitted');
     } catch (e) {
-      if (this.messages.delivered(state, work)) return;
       const reason = codeOf(e);
+      if (!refused(reason) && !this.messages.delivered(state, work)) await host.checkSteer(native, work.id);
+      if (this.messages.delivered(state, work)) return;
       if (refused(reason)) {
         if (reason === 'unsupported_method') s.noSteer = true;
         if (this.messages.current(state, work)) {
@@ -1568,6 +1584,9 @@ export class Runtime {
       }
       // No receipt is ambiguous. Do not stop the active turn or replay its input.
       this.messages.transition(state, work, 'uncertain', turnId, 'steer', reason);
+      // The disconnect handler is queued on this same lane. Let it reconcile
+      // the original send and the extra input together before pausing.
+      if (host.stopped && state.flight?.turnId === turnId && state.active?.turnId === turnId) return;
       await this.deliveryReview(s, turnId, work.ref?.messageId);
     }
   }

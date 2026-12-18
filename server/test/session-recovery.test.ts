@@ -18,7 +18,7 @@ function lab(t: TestContext, mode = '') {
     args: [join(import.meta.dirname, 'fixtures', 'delivery.mjs')],
     env: { MODE: mode },
   };
-  const options = { launch, clock, autoSteer: false, idleMs: { bot: 12 } };
+  const options = { launch, clock, autoSteer: mode.startsWith('lost-steer'), idleMs: { bot: 12 } };
   const file = join(root, 'state.sqlite');
   const open = (path: string) => new Runtime(new Store(path, 'test', clock), options);
   let app = open(file);
@@ -215,6 +215,39 @@ for (const mode of ['lost-ack', 'lost-terminal-ack', 'partial', 'running']) {
       assert.deepEqual(f.sent(), ['send:original']);
     },
   );
+}
+
+for (const mode of ['lost-steer', 'lost-steer-unverified']) {
+  test(mode + ' checks both inputs after a disconnected turn without replay', async (t) => {
+    const f = lab(t, mode);
+    await f.send('original');
+    await until(() => f.slot()?.active?.phase === 'running');
+    await f.send('extra');
+    await until(() => !f.slot()?.loaded && !f.slot()?.active && !f.slot()?.recovery);
+    const page = f.app.messages.page('test').messages;
+    assert.equal(page.find((m) => m.id === 'original')?.delivery, 'delivered');
+    const observed = mode === 'lost-steer';
+    assert.equal(page.find((m) => m.id === 'extra')?.delivery, observed ? 'delivered' : 'uncertain');
+    assert.equal(f.slot()?.review?.reason, observed ? undefined : 'delivery_uncertain');
+    assert.equal(f.done('original'), observed);
+    assert.deepEqual(f.sent(), ['send:original']);
+    assert.deepEqual(
+      f.log().filter((line) => line.startsWith('steer:')),
+      ['steer:extra'],
+    );
+    assert.equal(page.filter((m) => m.direction === 'out' && m.status === 'complete').length, 1);
+    if (!observed) {
+      const review = f.slot()!.review!;
+      assert.equal(review.canRecheck, true);
+      f.mode('late-steer');
+      await f.app.command({ id: 'late', kind: 'recheck', sessionId: 'test', reviewId: review.id });
+      await f.wait('original');
+      assert.equal(f.slot()?.review, undefined);
+      assert.equal(f.app.messages.page('test').messages.find((m) => m.id === 'extra')?.delivery, 'delivered');
+      assert.equal(f.log().filter((line) => line.startsWith('steer:')).length, 1);
+      assert.deepEqual(f.sent(), ['send:original']);
+    }
+  });
 }
 
 test('unproven delivery stops at review. A later read recovers without issuing a second start', async (t) => {

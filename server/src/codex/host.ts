@@ -3,9 +3,16 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
-import { delay, digest, Fault, record } from '../common.ts';
+import { delay, digest, Fault, record, type Dict } from '../common.ts';
 
-export type Launch = { bin: string; args: string[]; cwd: string; env?: NodeJS.ProcessEnv };
+export type Launch = {
+  bin: string;
+  args: string[];
+  cwd: string;
+  env?: NodeJS.ProcessEnv;
+  // Same non-secret per-thread settings as the managed CLI arguments.
+  threadConfig?: Dict;
+};
 
 export type NativePolicy = {
   write: boolean;
@@ -67,31 +74,37 @@ export function codexEnvironment() {
 
 export function localCodex(cwd: string, nativeSubagents = false, policy?: NativePolicy): Launch {
   const env = codexEnvironment();
-  const settings = [
-    'features.apps=' + String(policy?.apps === true),
-    'features.memories=' + String(policy?.memory === true),
-    'features.multi_agent=' + String(policy?.subagents ?? nativeSubagents),
-    'analytics.enabled=false',
-    policy?.web ? 'web_search="live"' : 'web_search="disabled"',
-  ];
+  const settings: Dict = {
+    'features.apps': policy?.apps === true,
+    'features.memories': policy?.memory === true,
+    'features.multi_agent': policy?.subagents ?? nativeSubagents,
+    'analytics.enabled': false,
+    web_search: policy?.web ? 'live' : 'disabled',
+  };
   if (policy)
-    settings.push(
-      'memories.use_memories=' + String(policy.memory),
-      'memories.generate_memories=false',
-      'sandbox_workspace_write.network_access=false',
-      'sandbox_workspace_write.exclude_slash_tmp=true',
-      'sandbox_workspace_write.exclude_tmpdir_env_var=true',
-      'sandbox_workspace_write.writable_roots=[]',
-    );
+    Object.assign(settings, {
+      'memories.use_memories': policy.memory,
+      'memories.generate_memories': false,
+      'sandbox_workspace_write.network_access': false,
+      'sandbox_workspace_write.exclude_slash_tmp': true,
+      'sandbox_workspace_write.exclude_tmpdir_env_var': true,
+      'sandbox_workspace_write.writable_roots': [],
+    });
   for (const ext of registrations()) {
     if (!ext.enabled || !policy?.extensions.includes(ext.id))
-      settings.push(`${ext.group}.${ext.name}.enabled=false`);
+      settings[ext.group + '.' + ext.name + '.enabled'] = false;
   }
   return {
     bin: 'codex',
     cwd,
     env,
-    args: ['app-server', '--listen', 'stdio://', ...settings.flatMap((x) => ['-c', x])],
+    ...(policy ? { threadConfig: settings } : {}),
+    args: [
+      'app-server',
+      '--listen',
+      'stdio://',
+      ...Object.entries(settings).flatMap(([key, value]) => ['-c', key + '=' + JSON.stringify(value)]),
+    ],
   };
 }
 

@@ -170,6 +170,19 @@ test('registration changes invalidate grants without exposing credentials, legac
   const allowed = localCodex(root, false, enabled);
   assert.ok(!allowed.args.includes('mcp_servers.example.enabled=false'));
   assert.ok(allowed.args.includes('memories.generate_memories=false'));
+  assert.equal(launch.threadConfig, undefined);
+  assert.ok(allowed.threadConfig);
+  const config = allowed.threadConfig!;
+  assert.equal(config['memories.generate_memories'], false);
+  assert.equal(config['features.multi_agent'], true);
+  assert.equal(config.web_search, 'live');
+  assert.equal(config['sandbox_workspace_write.network_access'], false);
+  assert.deepEqual(config['sandbox_workspace_write.writable_roots'], []);
+  assert.ok(!JSON.stringify(config).includes('PRIVATE'));
+  assert.deepEqual(
+    allowed.args.slice(3),
+    Object.entries(config).flatMap(([key, value]) => ['-c', key + '=' + JSON.stringify(value)]),
+  );
   write('REPLACED');
   assert.ok(localCodex(root, false, enabled).args.includes('mcp_servers.example.enabled=false'));
   const legacy = workspaceKey({ launch }),

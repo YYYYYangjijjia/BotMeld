@@ -180,6 +180,33 @@ test('a correlated native item resolves a missing RPC receipt without submitting
   await execute('stop', 'stop', { turnId: 'a' });
 });
 
+test('a steer lost on both live channels is verified by its exact native history item', async (t) => {
+  const { submit, execute, state, message, rows } = scenario(t);
+  await submit('a', 'hold');
+  await until(() => state()?.active?.phase === 'running');
+  await submit('b', 'history-only');
+  await until(() => message('b')?.delivery === 'delivered');
+  assert.ok(message('b')?.observedAt);
+  assert.equal(message('b')?.route, 'steer');
+  assert.equal(state()?.active?.turnId, 'a');
+  assert.ok(!state()?.review);
+  assert.equal(rows().filter((r) => r.event.type === 'turn.started').length, 1);
+  await execute('stop', 'stop', { turnId: 'a' });
+});
+
+for (const text of ['history-only-other-turn', 'history-only-duplicate']) {
+  test(text + ' cannot establish delivery or cause replay', async (t) => {
+    const { submit, state, message, rows } = scenario(t);
+    await submit('a', 'hold');
+    await until(() => state()?.active?.phase === 'running');
+    await submit('b', text);
+    await until(() => state()?.review?.reason === 'delivery_uncertain');
+    assert.equal(message('b')?.delivery, 'uncertain');
+    assert.equal(state()?.active?.turnId, 'a');
+    assert.equal(rows().filter((r) => r.event.type === 'turn.started').length, 1);
+  });
+}
+
 test('an internal RPC failure cannot authorize an automatic replay of an unconfirmed steer', async (t) => {
   const { submit, state, message, rows } = scenario(t);
   await submit('a', 'hold');

@@ -13,7 +13,7 @@ import { ResumeTools } from './resume-tools.ts';
 
 export type SessionOptions = {
   nativeId?: string;
-  /** Explicit per-member opt-in. Only used after a confirmed writer conflict. */
+  /** Explicit per-member opt-in. Never used to discover or adopt an unbound thread. */
   sharedSocket?: string;
   /** A sandbox override is sticky across native clients. Requires separate consent. */
   sharedWorkspaceWrite?: boolean;
@@ -226,51 +226,36 @@ export class CodexSession {
   }
 
   static async open(launch: Launch, options: SessionOptions, emit: (event: EngineEvent) => void) {
-    try {
-      return await this.connect(launch, options, emit);
-    } catch (error) {
-      // Never guess from free text or probe another daemon. An existing
-      // binding, an administrator grant and a real writer refusal are required.
-      if (
-        !options.sharedSocket ||
-        !options.nativeId ||
-        !options.accountKey ||
-        !options.sandbox ||
-        !(error instanceof RpcFault) ||
-        error.method !== 'thread/resume' ||
-        error.reason !== 'thread_busy'
-      )
-        throw error;
-      return this.connect(launch, options, emit, options.sharedSocket);
-    }
-  }
-
-  private static async connect(
-    launch: Launch,
-    options: SessionOptions,
-    emit: (event: EngineEvent) => void,
-    socket?: string,
-  ) {
-    let session: CodexSession;
-    if (socket) {
+    let session: CodexSession | undefined;
+    if (
+      options.sharedSocket &&
+      options.nativeId &&
+      options.accountKey &&
+      options.sandbox &&
+      launch.threadConfig
+    ) {
       const connection = await connectCodexSocket(
-        socket,
+        options.sharedSocket,
         (method, params, id) => session?.receive(method, params, id),
         (error) => session?.failed(error),
-      ).catch(() => {
-        throw new Fault('thread_busy', 409);
-      });
-      session = new CodexSession(connection, emit, options.tools);
-      session.shared = new SharedWriter(connection, launch, options.nativeId!);
-    } else session = new CodexSession(new Host(launch), emit, options.tools);
+      ).catch(() => undefined);
+      // If Desktop is unavailable we can still use the dedicated managed
+      // host. Once connected never change hosts after a failed verification.
+      if (connection) {
+        session = new CodexSession(connection, emit, options.tools);
+        session.shared = new SharedWriter(connection, launch, options.nativeId);
+      }
+    }
+    session ??= new CodexSession(new Host(launch), emit, options.tools);
     try {
       await initialize(session.wire);
       session.owner = await accountKey(session.wire);
       if (options.accountKey && options.accountKey !== session.owner) throw new Fault('profile_changed', 409);
+      const cold = await session.shared?.cold();
       const base = {
         cwd: launch.cwd,
         model: options.model,
-        sandbox: options.sandbox ?? 'read-only',
+        sandbox: cold && !options.sharedWorkspaceWrite ? 'read-only' : (options.sandbox ?? 'read-only'),
         approvalPolicy: options.approvalPolicy ?? 'never',
         ...(options.sandbox ? { approvalsReviewer: 'user', runtimeWorkspaceRoots: [launch.cwd] } : {}),
         developerInstructions: options.instructions,
@@ -299,10 +284,10 @@ export class CodexSession {
         const missing = names
           .filter((name) => !session.registered.includes(name))
           .map((name) => dynamicTools.find((t) => t.name === name)!);
-        if (session.shared) session.limited = missing.length > 0;
+        if (session.shared && !cold) session.limited = missing.length > 0;
         else if (missing.length) {
           session.bridge = new ResumeTools(
-            session.host!,
+            session.shared ?? session.host!,
             options.nativeId,
             missing,
             session.requests,
@@ -313,7 +298,9 @@ export class CodexSession {
         }
       }
       const reply = session.shared
-        ? await session.shared.join()
+        ? await session.shared.join(
+            cold ? { ...base, config: { ...launch.threadConfig, ...config } } : undefined,
+          )
         : object(
             options.nativeId
               ? await session.wire.request('thread/resume', {
@@ -606,6 +593,36 @@ export class CodexSession {
     );
     if (response.turnId !== turnId) throw new Fault('wrong_turn');
   }
+  // A dropped steer acknowledgment and its live item notification can be
+  // recovered on the same authenticated connection. Read only the expected
+  // turn, never infer non-delivery from absent or incomplete history.
+  async checkSteer(turnId: string, clientId: string) {
+    if (this.closed) return;
+    let itemId: string;
+    try {
+      const page = object(
+        await this.wire.request(
+          'thread/turns/list',
+          { threadId: this.current, limit: 4, sortDirection: 'desc', itemsView: 'full' },
+          2000,
+        ),
+      );
+      if (!Array.isArray(page.data)) return;
+      const turns = page.data.filter((turn) => record(turn) && turn.id === turnId);
+      const turn = turns[0];
+      if (turns.length !== 1 || turn.itemsView !== 'full' || !Array.isArray(turn.items)) return;
+      const inputs = turn.items.filter(
+        (item: unknown) => record(item) && item.type === 'userMessage' && item.clientId === clientId,
+      );
+      if (inputs.length !== 1 || typeof inputs[0].id !== 'string' || !inputs[0].id) return;
+      itemId = inputs[0].id;
+    } catch (error) {
+      if (!(error instanceof Fault)) throw error;
+      return;
+    }
+    if (!this.closed) this.emit({ type: 'input.observed', turnId, itemId, clientId });
+  }
+
   answer(requestId: string, value: Answer) {
     this.requests.answer(requestId, value);
   }

@@ -30,7 +30,7 @@ export class ResumeTools {
   private readonly sockets = new Set<Socket>();
   private readonly tickets = new Map<string, Ticket>();
   private readonly used = new Set<string>();
-  private readonly host: Host;
+  private readonly host: Pick<Host, 'ownsChild'>;
   private readonly threadId: string;
   private readonly tools: Tool[];
   private readonly requests: Requests;
@@ -44,7 +44,7 @@ export class ResumeTools {
   private closed = false;
 
   constructor(
-    host: Host,
+    host: Pick<Host, 'ownsChild'>,
     threadId: string,
     tools: Tool[],
     requests: Requests,

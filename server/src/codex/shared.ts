@@ -1,7 +1,8 @@
+import { readFileSync, readlinkSync } from 'node:fs';
 import { digest, Fault, object, record, type Dict } from '../common.ts';
 import { connectCodexSocket } from '../native/codex-socket.ts';
 import type { Launch } from './host.ts';
-import { ownerOf } from './writers.ts';
+import { managedFile, ownerOf, writerState } from './writers.ts';
 
 type Connection = Awaited<ReturnType<typeof connectCodexSocket>>;
 
@@ -19,7 +20,23 @@ export class SharedWriter {
     this.threadId = threadId;
   }
 
-  private verify(thread: Dict) {
+  // Only authenticate a relay launched directly by this connection's
+  // verified daemon. Never enumerate, manage or signal its children.
+  ownsChild(pid: number) {
+    try {
+      this.connection.check();
+      const dir = '/proc/' + pid;
+      const status = readFileSync(dir + '/status', 'utf8');
+      return (
+        Number(status.match(/^PPid:\s*(\d+)/m)?.[1]) === this.connection.pid &&
+        readlinkSync(dir + '/exe') === process.execPath
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private verify(thread: Dict, cold = false) {
     if (
       thread.id !== this.threadId ||
       thread.cwd !== this.launch.cwd ||
@@ -32,10 +49,33 @@ export class SharedWriter {
       thread.agentNickname
     )
       throw new Fault('native_changed', 409);
-    if (object(thread.status).type !== 'idle') throw new Fault('thread_busy', 409);
-    const identity = digest([thread.path, ownerOf(thread, this.launch, this.connection)]);
+    if (object(thread.status).type !== (cold ? 'notLoaded' : 'idle')) throw new Fault('thread_busy', 409);
+    const file = cold ? managedFile(thread, this.launch).file : ownerOf(thread, this.launch, this.connection);
+    if (cold) {
+      const writers = writerState(new Set([String(thread.path)]));
+      if (!writers.known || writers.foreign.size) throw new Fault('thread_busy', 409);
+    }
+    const identity = digest([thread.path, file]);
     if (this.identity && this.identity !== identity) throw new Fault('native_changed', 409);
     this.identity = identity;
+  }
+
+  async cold() {
+    this.connection.check();
+    const result = object(
+      await this.connection.wire.request(
+        'thread/read',
+        {
+          threadId: this.threadId,
+          includeTurns: false,
+        },
+        3000,
+      ),
+    );
+    const thread = object(result.thread);
+    const unloaded = object(thread.status).type === 'notLoaded';
+    this.verify(thread, unloaded);
+    return unloaded;
   }
 
   async idle() {
@@ -61,10 +101,16 @@ export class SharedWriter {
     await read();
   }
 
-  async join() {
-    await this.idle();
+  async join(load?: Dict) {
+    if (load) {
+      if (!(await this.cold())) throw new Fault('thread_busy', 409);
+    } else await this.idle();
     const reply = object(
-      await this.connection.wire.request('thread/resume', { threadId: this.threadId, excludeTurns: true }),
+      await this.connection.wire.request('thread/resume', {
+        ...load,
+        threadId: this.threadId,
+        excludeTurns: true,
+      }),
     );
     this.verify(object(reply.thread));
     return reply;

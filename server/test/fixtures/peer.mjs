@@ -9,6 +9,7 @@ const reject = (id, code = -32601) => send({ id, error: { code, message: 'PRIVAT
 let threadId = 'local-' + randomBytes(5).toString('hex'),
   turnId = '',
   finishedTurn = '',
+  missingSteer,
   serial = 0,
   child,
   background = false;
@@ -672,6 +673,13 @@ for await (const line of input) {
       result(id);
       complete('interrupted');
       break;
+    case 'thread/turns/list':
+      if (p.threadId !== threadId || p.itemsView !== 'full' || !missingSteer) {
+        reject(id);
+        break;
+      }
+      result(id, { data: [missingSteer], nextCursor: null });
+      break;
     case 'turn/steer':
       // The final answer can be in the pipe before the controller sees it.
       // A closed turn must not accept another input or reuse its final item.
@@ -705,6 +713,17 @@ for await (const line of input) {
       }
       if (p.input[0].text === 'ambiguous') {
         reject(id, -32603);
+        break;
+      }
+      if (p.input[0].text.startsWith('history-only')) {
+        const input = { type: 'userMessage', id: 'steer-1', clientId: p.clientUserMessageId };
+        missingSteer = {
+          id: p.input[0].text === 'history-only-other-turn' ? 'other' : turnId,
+          itemsView: 'full',
+          status: 'inProgress',
+          items:
+            p.input[0].text === 'history-only-duplicate' ? [input, { ...input, id: 'steer-2' }] : [input],
+        };
         break;
       }
       if (p.input[0].text === 'timeout') break;

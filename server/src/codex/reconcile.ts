@@ -7,7 +7,13 @@ import { Host, type Launch } from './host.ts';
 import { accountKey, initialize } from './session.ts';
 import { Wire } from './wire.ts';
 
-type Expected = { threadId: string; accountKey: string; clientId: string; nativeTurnId?: string };
+type Expected = {
+  threadId: string;
+  accountKey: string;
+  clientId: string;
+  nativeTurnId?: string;
+  steerIds?: readonly string[];
+};
 export type NativeReceipt =
   | { status: 'unknown'; reason: string }
   | {
@@ -140,6 +146,8 @@ function project(
   let unsafe = status !== 'completed' || state.type === 'active';
   const events: EngineEvent[] = [];
   const ids = new Set<string>();
+  const expectedInputs = new Set([key.clientId, ...(key.steerIds ?? [])]);
+  const seenInputs = new Set<string>();
   for (const value of turn.items as unknown[]) {
     const item = object(value);
     const id = string(item.id);
@@ -148,8 +156,11 @@ function project(
     const kind = string(item.type);
     const params = { threadId: key.threadId, turnId: nativeTurnId, item };
     if (kind === 'userMessage') {
-      if (item.clientId === key.clientId)
-        events.push({ type: 'input.observed', turnId: nativeTurnId, itemId: id, clientId: key.clientId });
+      if (typeof item.clientId === 'string' && expectedInputs.has(item.clientId)) {
+        if (seenInputs.has(item.clientId)) throw conflict();
+        seenInputs.add(item.clientId);
+        events.push({ type: 'input.observed', turnId: nativeTurnId, itemId: id, clientId: item.clientId });
+      }
       continue;
     }
     if (kind === 'agentMessage') {

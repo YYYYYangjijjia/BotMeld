@@ -25,7 +25,7 @@ const options = {
   launch: localCodex(cwd),
   harness: nativeLimits({}),
   idleMs: { bot: 1 },
-  sharedCodex: { socket, memberId },
+  sharedCodex: { socket, memberId, workspaceWrite: true },
 };
 const restart = () => new Runtime(new Store(join(root, 'test.sqlite'), workspaceKey(options)), options);
 let service = restart();
@@ -84,10 +84,30 @@ async function run() {
   });
   await until(() => failure || existsSync(socket), 'socket', 6000);
   check(!failure, 'peer_launch');
+  // BotMeld first. A second client must be able to open the exact same
+  // session without waiting for idle reclamation.
+  await send('before_peer', prompt);
+  await until(idle, 'bot_first');
+  check(snapshot().shared && !snapshot().sharedReadOnly && answer(), 'bot_first_context');
   await withControlHost(socket, async ({ pid, wire, listen }) => {
     check(peer?.pid === pid, 'peer_identity');
     const attached = object(await wire.request('thread/resume', { threadId: id, excludeTurns: true }));
     check(object(attached.thread).id === id && object(attached.thread).cwd === dir, 'peer_thread');
+    const policy = object(attached.sandbox);
+    check(
+      policy.type === 'workspaceWrite' &&
+        policy.networkAccess === false &&
+        policy.excludeSlashTmp === true &&
+        policy.excludeTmpdirEnvVar === true &&
+        Array.isArray(policy.writableRoots) &&
+        policy.writableRoots.every((root) => root === dir) &&
+        Array.isArray(attached.runtimeWorkspaceRoots) &&
+        attached.runtimeWorkspaceRoots.length === 1 &&
+        attached.runtimeWorkspaceRoots[0] === dir,
+      'isolated_policy',
+    );
+    await reopen();
+    console.log('PASS  the second client can join a BotMeld-first thread within its original workspace');
     const received: string[] = [];
     const ends = new Map<string, string>();
     const tag = 'other_' + randomBytes(4).toString('hex');

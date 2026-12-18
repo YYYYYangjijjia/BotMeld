@@ -67,7 +67,7 @@ const other = {
 function fixture(t: TestContext) {
   const cwd = mkdtempSync(join(realpathSync(tmpdir()), 'bm-reconcile-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const check = async (f: Dict = {}, nativeTurnId?: string, withSocket = false) => {
+  const check = async (f: Dict = {}, nativeTurnId?: string, withSocket = false, steerIds?: string[]) => {
     const config = { pages: [[turn]], ...f };
     const launch = {
       cwd,
@@ -77,7 +77,7 @@ function fixture(t: TestContext) {
     };
     const result = await reconcileCodex(
       launch,
-      { ...key, nativeTurnId },
+      { ...key, nativeTurnId, steerIds },
       withSocket ? join(cwd, 'missing') : undefined,
     );
     const calls = readFileSync(join(cwd, 'calls'), 'utf8').trim().split('\n');
@@ -128,6 +128,22 @@ test('a known native turn can recover a reply with no client ID, never a synthet
     ['input.observed'],
   );
 });
+test('restart checks each outstanding steer on the selected turn and ignores unrelated native inputs', async (t) => {
+  const { check } = fixture(t);
+  const extra = { ...user, id: 'other', clientId: 'follow' };
+  const items = [user, { ...user, id: 'peer-item', clientId: 'peer' }, extra, assistant];
+  const r = verified(await check({ pages: [[{ ...turn, items }]] }, turn.id, false, ['follow', 'absent']));
+  assert.deepEqual(
+    r.events.flatMap((e) => (e.type === 'input.observed' ? [e.clientId] : [])),
+    ['input', 'follow'],
+  );
+  items.push({ ...extra, id: 'duplicate' });
+  assert.equal(
+    (await check({ pages: [[{ ...turn, items }]] }, turn.id, false, ['follow'])).status,
+    'unknown',
+  );
+});
+
 test('duplicates, conflicting native IDs and unavailable history are never treated as a refusal', async (t) => {
   const { check } = fixture(t);
   for (const pages of [

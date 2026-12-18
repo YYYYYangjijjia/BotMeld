@@ -35,7 +35,24 @@ for await (const line of createInterface({ input: process.stdin })) {
     response({ thread: { id: params.threadId, status: { type: 'notLoaded' }, cwd: process.cwd() } });
   } else if (method === 'thread/turns/list') {
     const data = mode === 'no-record' || !existsSync('turns') ? [] : journal();
+    if (mode === 'late-steer' && data[0]) {
+      data[0].items.splice(1, 0, { type: 'userMessage', id: 'extra', clientId: 'extra', content: [] });
+    }
     response({ data });
+  } else if (method === 'turn/steer' && mode.startsWith('lost-steer')) {
+    const data = journal();
+    if (data[0].id !== params.expectedTurnId || threadId !== params.threadId) process.exit(9);
+    log('steer:' + params.clientUserMessageId);
+    if (mode === 'lost-steer') {
+      data[0].items.splice(1, 0, {
+        type: 'userMessage',
+        id: 'extra',
+        clientId: params.clientUserMessageId,
+        content: [],
+      });
+      writeFileSync('turns', JSON.stringify(data));
+    }
+    process.exit(4);
   } else if (method === 'turn/start') {
     const clientId = params.clientUserMessageId;
     log('send:' + clientId);
@@ -55,7 +72,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     note('item/started', { turnId, item: user });
     note('item/agentMessage/delta', { turnId, itemId: 'out', delta: 'rep' });
     if (mode === 'partial') setTimeout(() => process.exit(5), 24);
-    else if (mode !== 'running') {
+    else if (mode !== 'running' && !mode?.startsWith('lost-steer')) {
       note('item/completed', { turnId, item: output });
       note('turn/completed', { turn });
       if (mode === 'lost-terminal-ack') setTimeout(() => process.exit(6), 25);

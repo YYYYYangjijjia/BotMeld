@@ -47,8 +47,7 @@ function gone(e: unknown) {
 const unverified = () => new Fault('native_unverified', 409);
 // A configured socket may belong to a different Codex instance. Reading the
 // same JSONL is insufficient: only a verified writer knows a live turn's state.
-export function ownerOf(thread: Dict, launch: Launch, host: Pick<ControlHost, 'pid' | 'check'>) {
-  host.check();
+export function managedFile(thread: Dict, launch: Launch) {
   const env = launch.env ?? process.env;
   const home = env.CODEX_HOME || (env.HOME && join(env.HOME, '.codex'));
   const path = thread.path;
@@ -59,7 +58,13 @@ export function ownerOf(thread: Dict, launch: Launch, host: Pick<ControlHost, 'p
   const file = lstatSync(path);
   if (!file.isFile() || file.nlink !== 1 || file.uid !== process.getuid?.() || realpathSync(path) !== path)
     throw unverified();
+  return { path, file: [file.dev, file.ino] };
+}
+
+export function ownerOf(thread: Dict, launch: Launch, host: Pick<ControlHost, 'pid' | 'check'>) {
+  host.check();
+  const { path, file } = managedFile(thread, launch);
   const writers = writerState(new Set([path]), host.pid);
   if (!writers.known || !writers.own.has(path) || writers.foreign.has(path)) throw unverified();
-  return [file.dev, file.ino];
+  return file;
 }
