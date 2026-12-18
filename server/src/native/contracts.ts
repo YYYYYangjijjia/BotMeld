@@ -9,6 +9,7 @@ export type NativeRun = {
   control: number;
   at: number;
   endedAt?: number;
+  external?: boolean;
   botId?: string;
   source?: NativeSource;
   phase:
