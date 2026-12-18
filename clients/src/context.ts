@@ -32,6 +32,8 @@ export type Sheet =
   | { kind: 'quickRename'; sessionId: string }
   | { kind: 'handoff'; sessionId: string }
   | { kind: 'project'; project: Project }
+  | { kind: 'repositories'; project?: Project; folderKey?: string }
+  | { kind: 'connectProject'; repository: import('./Repositories.tsx').Preview }
   | { kind: 'newBot'; project?: Project }
   | { kind: 'newWorker'; bot: Member }
   | { kind: 'profile'; member: Member }

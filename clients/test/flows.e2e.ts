@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { connected } from '../../server/test/connected.ts';
 import { until } from '../../server/test/util.ts';
 import { desktop, pair } from './desktop.ts';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 async function open(t: TestContext) {
@@ -588,5 +589,58 @@ test(
     await mark('论文助手');
     await p.locator('.message .provenance:disabled').filter({ hasText: '来源已删除' }).waitFor();
     assert.match(await p.locator('.mine').last().innerText(), /仅移交睡眠分期摘要/);
+  },
+);
+
+test(
+  'repository selection, explicit write scope, file access and reversible project integration',
+  { timeout: 35000 },
+  async (t) => {
+    const base = mkdtempSync(join(tmpdir(), 'bm-desktop-project-'));
+    const path = join(base, 'FieldNotes');
+    mkdirSync(path);
+    writeFileSync(join(path, 'README.md'), '# 观测记录\n\n已有项目资料');
+    const prior = { roots: process.env.BOTMELD_PROJECT_ROOTS, write: process.env.BOTMELD_PROJECT_WRITE };
+    process.env.BOTMELD_PROJECT_ROOTS = base;
+    process.env.BOTMELD_PROJECT_WRITE = '1';
+    t.after(() => {
+      rmSync(base, { recursive: true, force: true });
+      if (prior.roots === undefined) delete process.env.BOTMELD_PROJECT_ROOTS;
+      else process.env.BOTMELD_PROJECT_ROOTS = prior.roots;
+      if (prior.write === undefined) delete process.env.BOTMELD_PROJECT_WRITE;
+      else process.env.BOTMELD_PROJECT_WRITE = prior.write;
+    });
+    const { p, sheet, button, tab, shot, closed, app, size } = await open(t);
+    await button('接入已有项目').click();
+    await sheet.getByText('FieldNotes', { exact: true }).click();
+    await sheet.getByText('README.md', { exact: true }).waitFor();
+    await shot('project-preview');
+    await button('选择团队与权限').click();
+    assert.equal(await sheet.getByLabel('项目名称').inputValue(), 'FieldNotes');
+    await button('确认只读接入').waitFor();
+    const grant = sheet.getByRole('checkbox', { name: /允许本项目的 Bot/ });
+    assert.equal(await grant.isChecked(), false);
+    await grant.check();
+    await button('确认读写接入').click();
+    await closed();
+    await p.locator('.project-route').filter({ hasText: 'FieldNotes' }).click();
+    await tab('文件').click();
+    await p.locator('.right').getByText('README.md', { exact: true }).click();
+    await p.locator('.right .rich').getByText('已有项目资料').waitFor();
+    assert.equal(existsSync(join(path, 'AGENTS.md')), false);
+    await button('项目设置').click();
+    await sheet.getByText('项目集成与 Git').click();
+    await sheet.getByText('添加文件入口', { exact: true }).click();
+    await button('添加文件入口').click();
+    await sheet.getByText('已启用标准集成').waitFor();
+    assert.match(readFileSync(join(path, 'AGENTS.md'), 'utf8'), /BotMeld:begin/);
+    await size(390, 844);
+    await shot('project-integration');
+    assert.equal(await sheet.evaluate((n) => n.scrollWidth <= n.clientWidth + 1), true);
+    await sheet.getByText('移除文件入口', { exact: true }).click();
+    await button('移除文件入口').click();
+    await sheet.getByText('使用运行时指令').waitFor();
+    assert.equal(existsSync(join(path, 'AGENTS.md')), false);
+    assert.equal(app.work.ledger.db.prepare('SELECT count(*) AS n FROM project_repositories').get()?.n, 1);
   },
 );
