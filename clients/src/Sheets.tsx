@@ -27,6 +27,7 @@ import {
 import { Handoff, HistoryList, QuickMenu, RenameQuick } from './QuickChats.tsx';
 import { ProfileEditor, ProjectEditor, StartChat } from './Profiles.tsx';
 import { Repositories } from './Repositories.tsx';
+import { RoutineEditor, Routines } from './Routines.tsx';
 import { IssueRow, Question } from './Questions.tsx';
 import { Delegate, ReportView, TaskView } from './Work.tsx';
 import { Access, Devices, Models, Reminders, Settings } from './Preferences.tsx';
@@ -46,6 +47,8 @@ const titles: Record<Sheet['kind'], string> = {
   repositories: '接入已有项目',
   connectProject: '确认接入项目',
   remind: '定时提醒',
+  routines: '定时任务',
+  routineEdit: '新建周期任务',
   history: '独立对话与归档',
   quick: '管理独立对话',
   quickRename: '重命名',
@@ -68,6 +71,7 @@ const titles: Record<Sheet['kind'], string> = {
   attachment: '附件详情',
 };
 function title(page: Sheet) {
+  if (page.kind === 'routineEdit' && page.routine) return '编辑周期任务';
   if (page.kind === 'repositories' && page.project) return '项目集成与 Git';
   if (page.kind === 'repositories' && page.folderKey) return '核对服务器目录';
   if (page.kind === 'confirm') return page.title;
@@ -211,17 +215,22 @@ function Mail({ item: i }: { item: Attention }) {
     <div className="row mail">
       <Row
         icon={i.kind === 'reminder' ? Clock : i.kind === 'result' ? FileCheck : Bell}
-        titleText={typeof i.reminder === 'string' ? i.reminder : labels[i.kind]}
+        titleText={
+          i.reason === 'routine_invalid'
+            ? '周期任务已停止'
+            : typeof i.reminder === 'string' ? i.reminder : labels[i.kind]
+        }
         className={i.readAt ? '' : 'unread'}
         detail={
           <>
             {m?.name} · <Time at={i.at} />
-            {i.reason ? ' · ' + i.reason : ''}
+            {i.reason === 'routine_invalid' ? ' · 来源或项目授权已变更' : i.reason ? ' · ' + i.reason : ''}
           </>
         }
         onClick={() => {
           void run(mark);
           if (i.kind === 'quota') open({ kind: 'engine' });
+          else if (m && i.reason === 'routine_invalid') open({ kind: 'routines', member: m });
           else if (m && i.taskId && m.role === 'bot') open({ kind: 'task', botId: m.id, taskId: i.taskId });
           else if (m && i.messageId && !i.closed) jump(i.sessionId,i.messageId);
           else if (m) go(i.sessionId);
@@ -426,7 +435,11 @@ function View({ page }: { page: Sheet }) {
     case 'access':
       return <Access member={page.member} />;
     case 'remind':
-      return <Reminders />;
+      return <Reminders member={page.member} />;
+    case 'routines':
+      return <Routines member={page.member} />;
+    case 'routineEdit':
+      return <RoutineEditor member={page.member} routine={page.routine} />;
     case 'engine':
       return <Models />;
     case 'subscribe':

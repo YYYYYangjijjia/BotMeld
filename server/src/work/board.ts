@@ -15,6 +15,7 @@ import {
 } from './model.ts';
 import type { WorkService } from './service.ts';
 import { Notices, value, type Notice, type Timer } from './notices.ts';
+import { Routines } from './routines.ts';
 
 type Post = Ref & {
   projectId: string;
@@ -50,6 +51,7 @@ type BoardReceipt = {
   at: number;
   post?: Ref;
   reminderId?: string;
+  routine?: ReturnType<Routines['command']>;
   subscriptionId?: string;
 };
 const ref = (p: Ref): Ref => ({ messageId: p.messageId, version: p.version });
@@ -61,6 +63,7 @@ function reference(v: unknown) {
 export class Board {
   readonly work: WorkService;
   readonly notices: Notices;
+  readonly routines: Routines;
   private readonly clock: () => number;
   private readonly schedule: () => void;
   constructor(work: WorkService, clock: () => number, schedule: () => void) {
@@ -68,6 +71,7 @@ export class Board {
     this.clock = clock;
     this.schedule = schedule;
     this.notices = new Notices(work.ledger);
+    this.routines = new Routines(work, this.notices, clock);
     this.l.db.exec(`
       CREATE TABLE IF NOT EXISTS board_posts(
         id TEXT NOT NULL,project TEXT NOT NULL,version INTEGER NOT NULL,seq INTEGER NOT NULL,
@@ -166,7 +170,7 @@ export class Board {
     const check = (...keys: string[]) => fields(c, ['id', 'sessionId', 'kind', 'projectId', ...keys]);
     const receipt: BoardReceipt = { id, sessionId, received: true, seq: 0, at: this.clock() };
     const result = this.l.store.transaction(() => {
-      const timer = c.kind === 'remind' || c.kind === 'cancelReminder';
+      const timer = c.kind === 'remind' || c.kind === 'cancelReminder' || c.kind === 'routine';
       const project = timer
         ? undefined
         : safeId(c.projectId ?? (m.scope.kind === 'project' ? m.scope.id : undefined));
@@ -197,6 +201,9 @@ export class Board {
           receipt.post = ref(p);
           break;
         }
+        case 'routine':
+          receipt.routine = this.routines.command(c, m, caller);
+          break;
         case 'remind': {
           check('at', 'text', 'expiresAt', 'taskId', 'version', 'basedOn', 'mode');
           if (m.role !== 'bot' || c.projectId !== undefined) throw new Fault('bot_required', 409);
@@ -541,6 +548,7 @@ export class Board {
   private timerValid(timer: Timer) {
     if (
       this.l.lookup(timer.memberId)?.quick ||
+      (timer.routineId && !this.routines.validTimer(timer)) ||
       timer.expiresAt <= this.clock() ||
       timer.basedOn.some((r) => !this.work.messages.sourceCurrent(timer.sessionId, r))
     )
@@ -565,17 +573,11 @@ export class Board {
       .map(({ id, at, sessionId, text, mode }) => ({ id, at, sessionId, text, mode }));
   }
   due() {
+    this.routines.due();
     for (const timer of this.notices.due(this.clock())) {
       this.l.store.transaction(() => {
         if (!this.timerValid(timer)) return this.notices.setState(timer, 'expired');
-        this.notices.setState(timer, 'fired');
-        const m = this.l.bot(timer.memberId);
-        this.notices.deliver(
-          m,
-          timer.id,
-          { source: 'reminder', timerId: timer.id, taskId: timer.taskId, version: timer.version },
-          timer.mode === 'alert' ? 'recorded' : 'pending',
-        );
+        this.notices.fire(timer, this.l.bot(timer.memberId));
       });
     }
   }
@@ -652,6 +654,7 @@ export class Board {
     if (!n || !this.valid(n)) return;
     if (n.timerId) {
       const timer = this.notices.timer(n.timerId)!;
+      if (timer.routineId) return this.routines.prompt(timer);
       return (
         'Scheduled follow-up. Check current state and report only if useful. ' +
         JSON.stringify({ taskId: n.taskId, text: timer.text })
@@ -678,6 +681,12 @@ export class Board {
         continue;
       }
       const m = this.l.member(n.memberId);
+      if (n.timerId && this.notices.timer(n.timerId)?.routineId) {
+        // A background check waits behind ordinary chat, questions and approvals.
+        const state = this.l.state(m.sessionId);
+        if (state?.active || state?.queue.length || state?.paused || state?.review || state?.followups?.length)
+          continue;
+      }
       if (m.role === 'worker') {
         const task = this.l.current(m.id);
         if (task && ['paused', 'pausing', 'waiting', 'needs_check'].includes(task.status)) continue;

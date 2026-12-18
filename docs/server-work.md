@@ -96,6 +96,18 @@ Worker 先按已有指令和项目决定工作。仅 `botmeld_consult` 的单题
 - `remind` 和 `cancelReminder` 管理一次性提醒。`mode=alert` 到时仅进入收件箱，`followup` 到时调用 Bot 处理。后台常规检查可用 `work_silent` 明确静默。不会按正文里碰巧出现的 `NO_REPLY` 删除消息。审批、额度不足和异常独立提醒。
 - 采用 [Agentix 的订阅和自动唤醒限制](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/swarmd/src/board.ts#L54-L56)，参考 [OpenMausBot 的目标停止条件](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/server/group-goal-run.ts#L321-L373)与 [T3 Code 的工作流持久化](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/server/src/workflows/WorkflowStore.ts#L1114-L1136)。本机使用一套有序事件和版本检查，未引入另外的任务运行时或系统定时器服务。
 
+### 全局助手的周期任务
+
+全局助手工作面板的「定时任务」支持新建、试运行、编辑、暂停、恢复和取消。也可以在原对话直接说“每周一和周五北京时间 8 点半，汇总我授权的甲、乙两个项目里待决定的事项”。已授权项目可多选，未选择时跟进本助手的私下工作。工作日按周一至周五计算，不推断当地节假日。
+
+- `alert` 只进收件箱，不启动模型。跨项目简报使用 `followup`，到时向原助手投递一次后台检查。普通对话、审批和等待中的用户问题优先。检查可以调用 `work_silent` 略过例行进度，重要结果由助手回到原对话。面板区分排队、已交给助手和失效，不把投递回执当作任务完成。
+- `GET /v1/work?botId=…` 返回该助手的 `routines`。写入复用 `POST /v1/board` 的命令 ID、会话和重试机制，`kind` 为 `routine`，`action` 支持 `create`、`edit`、`run`、`pause`、`resume`、`cancel`。创建和编辑提供完整 `text`、`mode`、`time`、`timeZone`、`weekdays`、`projectIds`，可选 `until` 表示不含端点的截止时间戳（毫秒）。`time` 使用 24 小时制 HH:mm，`timeZone` 使用 IANA 标识，周一至周日对应 1 至 7。已有计划的操作必须给出精确的 `routineId` 和 `revision`。同一助手最多保留 64 项未取消计划，每项最多选择 12 个项目。
+- `work_routine` 仅向全局助手提供，另支持 `list`。变更绑定当前轮真实收到的人类消息版本。多条输入时从 `work_list` 明确选择来源，禁止定时唤醒自行新增计划。跟进轮次的工作查询和共享板读取限制到所选项目，不允许借该轮次执行派工、订阅或任务控制。此限制在 BotMeld 的工作工具生效，原生引擎的文件和命令权限仍由启动策略决定。
+- 计划、下一次时间和每次投递在 SQLite 中持久化。到期推进与投递共用事务。重启只补最近 24 小时内最后一次错过的时段，不积压多份简报。夏令时跳过不存在的本地分钟，重复的分钟只取第一次。试运行不移动计划时间。已有检查仍在处理时跳过重叠时段。
+- 更正或撤回来源、变更关联项目授权会停止计划、隐藏其内容、作废未投递通知并提示核对。恢复授权不会重新启动旧计划。单独撤回一次试运行的来源不会取消原计划。暂停或取消不会逆转已交给模型的内容和已产生的外部效果。
+
+时区与到期检查主参考 [T3 Code 的固定时间调度](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/server/src/scheduledTasks/Schedule.ts)。[OpenMausBot 的周期配置](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/server/routine-schedules.ts)支持更复杂的 cron 与间隔，本版保留日常使用的星期与时间选择。借鉴 [Agentix 的定时唤醒与静默](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/swarmd/src/board.ts#L655)，沿用 BotMeld 已有的通知和显式静默工具。跨项目授权、来源版本和撤回处理由 BotMeld 自行实现。
+
 ## 设备接续与恢复
 
 [配对接口](../server/src/devices.ts)服务于同一用户的多个设备。独立凭据用于识别设备、撤销连接和限制管理操作。单用户完整事件流仍含私人对话，仅供本人信任的设备使用。部署目标与本机实现差异见[连接设计](connection.md)。

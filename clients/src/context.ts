@@ -23,11 +23,13 @@ export type Sheet =
         | 'engine'
         | 'create'
         | 'newProject'
-        | 'remind'
         | 'history'
         | 'subscribe';
     }
   | { kind: 'access'; member?: Member }
+  | { kind: 'remind'; member?: Member }
+  | { kind: 'routines'; member: Member }
+  | { kind: 'routineEdit'; member: Member; routine?: import('./api.ts').Desk['routines'][number] }
   | { kind: 'quick'; sessionId: string }
   | { kind: 'quickRename'; sessionId: string }
   | { kind: 'handoff'; sessionId: string }

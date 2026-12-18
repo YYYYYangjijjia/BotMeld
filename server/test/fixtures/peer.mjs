@@ -356,7 +356,10 @@ for await (const line of input) {
         break;
       }
       if (assigned(text)) break;
-      if (text.startsWith('Project board update.') && text.includes('routine-silent')) {
+      if (
+        (text.startsWith('Project board update.') || text.startsWith('Scheduled check for this Bot.')) &&
+        text.includes('routine-silent')
+      ) {
         call('quiet', 'work_silent', {});
         break;
       }
