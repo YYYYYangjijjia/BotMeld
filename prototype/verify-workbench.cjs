@@ -22,6 +22,26 @@ const path = require('node:path');
       if(release) await page.mouse.up();
     };
     assert.deepEqual(await sizes(),[264,696,320]);
+    const seam = side=>page.locator('#split-'+side).evaluate(el=>{
+      const mark=getComputedStyle(el,'::after');
+      return {outline:getComputedStyle(el).outlineStyle,width:parseFloat(mark.width),
+        opacity:Number(mark.opacity),top:parseFloat(mark.top),target:el.offsetWidth};
+    });
+    for (const side of ['left','right']) {
+      const slider=page.locator('#split-'+side);
+      await slider.hover();
+      const hover=await seam(side);
+      assert.ok(hover.target>=9 && hover.top>0 && hover.width===1 && hover.opacity>0);
+      await page.mouse.down();
+      const active=await seam(side);
+      assert.ok(active.outline==='none' && active.width===2 && active.opacity>hover.opacity);
+      await page.mouse.up();
+      assert.equal((await seam(side)).opacity,0);
+      await slider.press(side==='left'?'ArrowRight':'ArrowLeft');
+      const focus=await seam(side);
+      assert.ok(focus.outline==='none' && focus.width===2 && focus.opacity>0);
+      await slider.press(side==='left'?'ArrowLeft':'ArrowRight');
+    }
     await drag('left',76);
     await drag('right',-68);
     await page.reload();

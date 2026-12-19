@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <title>BotMeld · 跨端交互原型</title>
   <style>
     :root {
@@ -4016,7 +4016,6 @@
       border-radius:50%; color:var(--bm-ink); flex:none;
     }
     #send .mic:hover, #post .mic:hover { background:var(--bm-card-soft); }
-    .upload-label { display:block; font-size:11px; padding-left:3px; color:var(--muted); }
     .upload-tray:empty { display:none; }
     .file-over { outline:2px dashed var(--bm-accent); outline-offset:-2px; }
     .local-items { display:flex; white-space:normal; min-width:0; max-width:100%; gap:7px; overflow-x:auto; padding:5px 0; scrollbar-width:thin; }
@@ -4286,10 +4285,16 @@
       #split-right[data-dock=closed] { right:-6px; }
       .column-split[data-dock]:not([data-dock=""])::before { content:''; position:absolute; top:calc(50% - 32px); left:6px; width:5px; height:64px; border-radius:8px; background:var(--bm-accent); opacity:.6; }
       .column-split[data-dock]:not([data-dock=""]):is(:hover,:focus-visible)::before { opacity:1; }
-      body.column-drag .column-split:active::after { background:var(--bm-accent); }
       body[data-full-column="right"] .inspector [data-do=maximize] { color:var(--bm-accent); }
-      .column-split::after { content:''; position:absolute; inset:0 3px; border-radius:4px; }
-      .column-split:is(:focus-visible,:hover,:active)::after { background:var(--bm-accent); }
+      .column-split:focus-visible { outline:none; }
+      .column-split[data-dock=""]::after {
+        content:''; position:absolute; inset:14px 4px; border-radius:2px; background:var(--bm-accent);
+        opacity:0; transition:opacity 150ms ease-out;
+      }
+      .column-split:hover:not(.released)::after { opacity:.45; }
+      .column-split:focus-visible:not(.released)::after,
+      .column-split.drag-active[data-dock=""]::after { inset-inline:3.5px; opacity:.85; }
+      @media(prefers-reduced-motion: reduce) { .column-split::after { transition:none; } }
       .column-drag { cursor:col-resize; user-select:none; }
       .column-drag iframe { pointer-events:none; }
       body:has(#board) #split-right { display:none; }
@@ -10187,7 +10192,7 @@
       #chat .conversation-head .project-route { max-width: 100%; }
       #send .compose-tools { flex-wrap: nowrap; gap: 3px; }
       #send .compose-tools > [data-do="newTask"] { display: none; }
-      #send .compose-tools > button:not(.primary):not(.engine):not(#scope) { min-width: 28px; width: 28px; min-height: 30px; padding: 0; }
+      #send .compose-tools > button:not(.primary):not(.engine):not(#scope,.press-voice,[data-do=phoneTools]) { min-width: 28px; width: 28px; min-height: 30px; padding: 0; }
       #send .compose-tools > .primary { width: 32px; height: 32px; min-height: 32px; }
       #send .engine { padding: 3px 7px; flex: 0 1 auto; }
       #send .compose-tools #scope { max-width: 96px; flex: 0 1 auto; padding: 2px 7px 2px 3px; gap: 4px; }
@@ -10202,7 +10207,7 @@
     }
     @container (max-width: 390px) {
       #send .compose-tools { gap: 2px; }
-      #send .compose-tools > button:not(.primary):not(.engine):not(#scope) { min-width: 26px; width: 26px; }
+      #send .compose-tools > button:not(.primary):not(.engine):not(#scope,.press-voice,[data-do=phoneTools]) { min-width: 26px; width: 26px; }
       #send .compose-tools #scope { max-width: 88px; font-size: 11.5px; }
       #send .engine { padding: 2px 6px; font-size: 11.5px; gap: 3px; }
       .relay { padding: 6px 10px; gap: 6px; font-size: 12px; }
@@ -10762,107 +10767,89 @@
         from { transform: scale(0.84) translateY(8px); opacity: 0; }
       }
 
-      /* Mobile Chat Header (Expanded ↔ Compact Smooth Morph) */
+      /* Phone: preserve an equal gutter on either side of the avatar. */
       #chat > header.conversation-head {
-        padding: calc(env(safe-area-inset-top) + 6px) 8px 5px;
+        padding: calc(env(safe-area-inset-top) + 4px) 8px 4px;
+        grid-template-columns: 44px minmax(0,1fr) auto;
         min-height: 54px;
-        grid-template-columns: 44px minmax(0, 1fr) auto;
       }
-      #chat > header.pet-head {
-        min-height: 82px;
-        padding-bottom: 6px;
+      #chat > header.conversation-head.pet-head {
+        grid-template-columns: 86px minmax(0,1fr) 86px;
+        min-height: var(--pet-inset);
+        transition: min-height .2s ease;
       }
-      #chat > header .identity { max-width: 100%; }
+      #chat > header .identity { gap: 0; max-width: 100%; min-width: 0; }
       #chat > header .head-side > button {
-        min-width: 38px;
-        min-height: 40px;
-        height: 40px;
-        border-radius: 12px;
+        min-width: 38px; height: 42px; padding: 0 6px; border-radius: 12px;
       }
       #chat > header .head-side > button svg { width: 20px; height: 20px; }
       #chat > header .bot-face {
-        padding: 3px 10px 2px;
+        padding: 0 4px; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
       }
-      #chat > header .bot-face .pet-stage {
-        width: 46px;
-        height: 46px;
+      #chat > header .bot-face :is(.pet-stage,.companion) {
+        width: 40px; height: 40px; transition: width .2s ease,height .2s ease;
       }
-      #chat > header .bot-face .companion {
-        width: 43px;
-        height: 43px;
-      }
-      #chat > header .bot-face .pet-work-hint { display: none; }
-      #chat > header .project-route {
-        min-height: 26px;
-        padding: 2px 9px 2px 7px;
-      }
-
-      /* Mobile Compact Header (on input focus or scroll-up) */
-      #chat > header.pet-head.compact {
-        min-height: 50px;
-        padding: calc(env(safe-area-inset-top) + 4px) 8px 4px;
-        background: color-mix(in srgb, var(--bm-paper) 92%, transparent);
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
-        border-bottom: 0.5px solid var(--bm-line);
-      }
-      #chat > header.pet-head.compact::after { display: none; }
-      #chat > header.compact .identity {
-        flex-direction: row;
-        align-items: center;
-        gap: 6px;
-        max-width: 100%;
-      }
-      #chat > header.compact .bot-face {
-        flex-direction: row;
-        gap: 6px;
-        padding: 3px 8px 3px 4px;
-        border-radius: 999px;
-      }
-      #chat > header.compact .bot-face .pet-stage {
-        width: 30px;
-        height: 30px;
-      }
-      #chat > header.compact .bot-face .companion {
-        width: 28px;
-        height: 28px;
-      }
-      #chat > header.compact .bot-face b { font-size: 14.5px; }
+      #chat > header .bot-face b { font-size: 15px; line-height: 20px; }
+      #chat > header .bot-face .pet-work-hint, #chat > header .project-route .proj-ico { display: none; }
+      #chat > header .project-route { min-height: 22px; padding: 0 5px; }
+      #chat > header.pet-head.compact .identity,
+      #chat > header.pet-head.compact .bot-face { flex-direction: row; min-width: 0; gap: 4px; }
+      #chat > header.compact .bot-face :is(.pet-stage,.companion) { width: 30px; height: 30px; }
+      #chat > header.compact .bot-face b { font-size: 14px; }
       #chat > header.compact .identity-sub { min-width: 0; }
-      #chat > header.compact .project-route {
-        min-height: 28px;
-        padding: 2px 8px;
-        max-width: 145px;
+      #chat > header.compact .project-route { min-height: 28px; padding: 0 1px; }
+      #chat > header.pet-head .head-left { flex-direction:column; align-items:flex-start; gap:0; }
+      #chat > header.pet-head .head-left #botSignal {
+        min-height: 24px; height: auto; min-width:0; font-size: 11px; padding: 2px 6px;
       }
-      #chat > header.compact #botSignal,
-      #chat > header.compact .project-route .proj-ico { display: none; }
-
-      /* Mobile Message Tools & Composer */
-      .bot-flow .message-tools {
-        margin-top: 3px;
-        gap: 10px;
+      #chat > header.pet-head .head-left #botSignal:empty,
+      #chat > header.pet-head.compact .head-left #botSignal { display: none; }
+      #chat > header.pet-head.compact .head-side { margin-top: 0; }
+      #chat > header .head-right > .engine {
+        flex-direction: column; display: inline-flex; gap: 1px; max-width: none; width: 44px;
+        min-width: 44px; height: 46px; padding: 0; border: none; background: transparent;
+        color: var(--bm-accent); box-shadow: none;
       }
-      #chat > footer {
-        padding-bottom: max(10px, env(safe-area-inset-bottom));
+      #chat > header .head-right > .engine[data-tone=low] { color: var(--bm-warn); }
+      #chat > header .head-right > .engine[data-tone=critical] { color: #e06339; }
+      #chat > header .head-right > .engine[data-tone=empty] { color: #dc403c; }
+      #chat > header .head-right > .engine[data-tone=unknown] { color: var(--muted); }
+      #chat > header .head-right > .engine .quota-value {
+        font-size: 11px; line-height: 13px; color: inherit; font-variant-numeric: tabular-nums;
       }
-      #send {
-        border-radius: 20px;
+      #chat > header .engine .engine-ring { position:relative; width:28px; height:28px; display:grid; place-items:center; }
+      #chat > header .engine .engine-ring > svg:first-child { width:28px; height:28px; position:absolute; inset:0; }
+      #chat > header .engine .engine-ring > svg:last-child { width:15px; height:15px; color:var(--bm-ink); }
+      #chat > header.compact .head-right > .engine { flex-direction:row; gap:3px; width:auto; height:42px; }
+      #chat > header.compact .head-right { gap:0; }
+      #chat > header.compact .head-right > button:not(.engine) { min-width:30px; padding-inline:2px; }
+      #chat > header .worker-head-pill { display:none; }
+      #box[open]:has(#profile) { height: min(70dvh,540px); }
+      .engine-periods small { display:block; font-size:12px; }
+      .bot-flow .message-tools { margin-top: 3px; gap: 10px; }
+      #chat > footer { padding: 6px 10px max(10px,env(safe-area-inset-bottom)); }
+      #send { border-radius: 20px; padding: 8px; }
+      #send textarea { font-size: max(16px,var(--reading)); max-height: min(calc(5lh + 10px),25dvh); }
+      #send .compose-tools { gap: 8px; flex-wrap: nowrap; }
+      #send .compose-tools > button[data-do=phoneTools], #send .compose-tools > .primary {
+        width: 42px; min-width:42px; min-height:42px; height:42px; padding:0; border-radius:50%;
       }
-      #send .engine {
-        font-size: 12px;
-        max-width: 144px;
-        min-height: 30px;
-        padding: 3px 7px;
-        gap: 4px;
+      #send .compose-tools > button.press-voice {
+        flex:1; min-height:42px; height:42px; gap:7px; border-radius:21px; font-size:15px; font-weight:600; color:var(--bm-ink);
+        background:color-mix(in srgb,var(--bm-accent-soft) 58%,var(--bm-card-soft));
+        touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none;
       }
-      #send .model-name, #send .quota-ring { display: none; }
-      #send .engine-qdot { display: inline-block; }
-      #send .compose-tools { gap: 2px; flex-wrap: nowrap; }
-      #send .compose-tools > button:not(.primary):not(.engine):not(#scope) {
-        min-width: 28px;
-        width: 28px;
-        min-height: 30px;
-        padding: 0;
+      #send .compose-tools > button.press-voice svg { width:18px; height:18px; color:var(--bm-accent); }
+      #send .compose-tools > button[data-do=phoneTools] { border:1px solid var(--bm-line-strong); color:var(--bm-ink); }
+      #send .compose-tools > button[data-do=phoneTools] svg { width:23px; height:23px; }
+      #send > #scope { max-width:100%; min-height:26px; justify-self:start; }
+      #send > #scope b > svg { fill:none; width:13px; margin-left:3px; vertical-align:middle; }
+      #send.dictating > #scope { pointer-events:none; }
+      #box .phone-tools { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(30%,108px),1fr)); gap:16px 6px; }
+      #box .phone-tools button { flex-direction:column; font-size:13px; padding:0; gap:7px; white-space:normal; }
+      #box .phone-tools svg {
+        width:48px; height:48px; padding:12px; border-radius:16px;
+        background:var(--bm-card-soft); border:1px solid var(--bm-line); color:var(--bm-accent);
       }
 
       /* Mobile Full-Screen Project Work Panel */
@@ -11152,7 +11139,7 @@
         animation: none !important;
       }
     }
-    /* Desktop Bot chat: keep the companion above the scrolling paper. */
+    /* Keep the companion above the scrolling paper. */
     @property --companion-tint {
       syntax: "<color>";
       inherits: true;
@@ -11173,7 +11160,10 @@
       body:not(.focus):has(#tree:not([inert])) .head-left [data-do="menu"],
       main:has(aside:not([inert])) .head-right [data-do="panel"] { display: none; }
 
-      /* Both light fields live on the persistent chat container, outside the scroll mask. */
+    }
+
+    /* Both light fields live on the persistent chat container, outside the scroll mask. */
+    @media screen {
       #chat { position: relative; overflow: clip; transition: --companion-tint 450ms ease; }
       #chat:has(> .pet-head) { --pet-inset: 128px; }
       #chat:has(> .pet-head .identity-sub > #botSignal:only-child:empty) { --pet-inset: 102px; }
@@ -11244,6 +11234,17 @@
         background: transparent;
         border-color: transparent;
       }
+    }
+    @media (min-width: 760px) {
+      /* Match the original light positions without extending the scrollable canvas. */
+      body:not([data-ambient="motion"]) #chat:has(> .pet-head)::before,
+      body:not([data-ambient="motion"]) #chat:has(> .pet-head)::after {
+        inset:0; width:100%; height:100%; background-repeat:no-repeat;
+      }
+      #chat:has(> .pet-head)::before { background-size:160% 148%; background-position:141.67% 93.75%; }
+      #chat:has(> .pet-head)::after { background-size:172% 155%; background-position:-22.22% -7.27%; }
+      body[data-ambient="motion"] #chat:has(> .pet-head)::before,
+      body[data-ambient="motion"] #chat:has(> .pet-head)::after { background-size:100% 100%; }
       #chat > header.pet-head .pet-work-hint { opacity: .72; }
       #chat > header.pet-head .pet-name-line { padding-left: 12px; }
       #chat > header.pet-head .bot-face .pet-stage { background: none; }
@@ -11279,6 +11280,8 @@
       #flow.bot-flow .task-line .relay { margin: 0; padding-inline: 0; }
       #flow.bot-flow .summary:not([open]) summary { padding-block: 4px; }
       #flow.bot-flow .request-via { background: none; border: none; padding-inline: 0; }
+    }
+    @media screen {
       #chat > .pet-head + #flow.bot-flow {
         margin-top: calc(var(--pet-inset) - 32px);
         padding-top: 60px;
@@ -11291,6 +11294,8 @@
         mask-composite: intersect;
       }
       #chat:has(> .pet-head) > footer { background: transparent; }
+    }
+    @media (min-width: 760px) {
       .ambient-picker { position: relative; display: block; }
       #chat header .ambient-picker > button {
         width: 32px; height: 32px; padding: 7px; color: var(--bm-ink2);
@@ -11329,6 +11334,101 @@
         #chat > header.pet-head .head-right { flex-flow: row wrap; justify-self: end; width: 64px; }
         #chat > header.pet-head .identity { max-width: calc(100cqw - 105px); }
       }
+    }
+    @media (max-width:759px) {
+      #chat:has(> .pet-head) { --pet-inset:calc(76px + env(safe-area-inset-top)); }
+      #chat:has(> .pet-head .project-route) { --pet-inset:calc(92px + env(safe-area-inset-top)); }
+      #chat:has(> .pet-head.compact) { --pet-inset:calc(50px + env(safe-area-inset-top)); }
+      #chat:has(> .pet-head)::before, #chat:has(> .pet-head)::after {
+        inset:0; width:100%; height:100%; background-repeat:no-repeat; background-size:160% 150%;
+      }
+      #chat:has(> .pet-head)::before { background-position:135% 90%; }
+      #chat:has(> .pet-head)::after { background-position:-35% 10%; }
+      @media (prefers-reduced-motion:no-preference) {
+        body[data-ambient="motion"] #chat:has(> .pet-head)::before,
+        body[data-ambient="motion"] #chat:has(> .pet-head)::after { animation-name:mobile-ambient; }
+      }
+      @keyframes mobile-ambient { 50% { background-position:50% 44%; } }
+      .ambient-choices { display:grid; gap:8px; }
+      .ambient-choices button[aria-pressed=true] { color:var(--bm-accent); border-color:currentColor; }
+      #chat > header.pet-head .identity-sub:empty { display:none; }
+      #chat > header.pet-head .project-route { background:transparent; border-color:transparent; }
+      #chat > .pet-head + #flow.bot-flow {
+        margin-top: env(safe-area-inset-top); padding-top: 105px; scroll-padding-top: 105px;
+        --fade: calc(var(--pet-inset) - env(safe-area-inset-top));
+        mask-image: linear-gradient(transparent calc(var(--fade) - 10px),black calc(var(--fade) + 24px),black calc(100% - 14px),transparent);
+      }
+    }
+    /* The voice overlay lives outside the chat so a held pointer stays on its original button. */
+    body:has(#voiceRoom) #chat > footer { opacity:0; }
+    #voiceRoom {
+      --arc-height:clamp(148px,48vw,220px);
+      --edge:env(safe-area-inset-bottom);
+      --record-accent:var(--bm-accent);
+      position:fixed; inset:0; z-index:90; color:white; background:linear-gradient(#0a0e19a8,#121725bd 65%,#111623eb);
+      display:flex; flex-direction:column; justify-content:flex-end; align-items:center;
+      backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px);
+      overscroll-behavior:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
+    }
+    #voiceRoom[data-zone=cancel] { --record-accent:#ce3848; --bm-accent-ink:white; }
+    #voiceRoom[data-zone=send] .voice-right { color:var(--bm-accent-ink); }
+    .voice-bubble {
+      position:relative; margin-bottom:min(9dvh,90px); padding:14px 20px;
+      min-width:min(180px,84vw); max-width:min(84vw,460px); min-height:74px;
+      background:var(--record-accent); border-radius:20px; color:var(--bm-accent-ink);
+      display:grid; align-items:center; gap:10px; transition:background .14s;
+    }
+    .voice-bubble::after {
+      position:absolute; left:calc(50% - 7px); bottom:-6px; content:""; width:14px; height:14px;
+      background:inherit; transform:rotate(45deg); border-radius:3px;
+    }
+    .voice-transcript {
+      overflow-y:auto; max-height:33dvh; white-space:pre-wrap; font-size:16px;
+      line-height:1.55; overflow-wrap:anywhere; touch-action:pan-y;
+    }
+    .voice-bubble .voice-wave { width:122px; justify-self:center; flex:none; gap:2px; color:inherit; }
+    .voice-bubble .voice-wave i { background:currentColor; }
+    #voiceRoom:not([data-phase=live]) .voice-wave i { animation:none; transform:scaleY(.4); }
+    #voiceRoom small { color:white; margin-bottom:12px; font-size:12px; opacity:.84; }
+    .voice-arcs {
+      position:relative; flex:none; touch-action:none; width:100%; height:var(--arc-height); margin-bottom:var(--edge);
+      font-weight:550; font-size:16px;
+    }
+    .voice-arcs::after {
+      content:""; position:absolute; inset:calc(100% - 1px) 0 auto; height:calc(var(--edge) + 1px);
+      background:var(--bm-paper);
+    }
+    .voice-arcs svg { width:100%; height:100%; display:block; }
+    .voice-arcs :is(.cancel-arc,.send-arc) { stroke:rgb(255 255 255 / .17); transition:stroke .15s,stroke-width .15s; }
+    .voice-arcs :is(span,strong) { position:absolute; translate:-50% -50%; transition:scale .15s; }
+    .voice-arcs .voice-left { left:21.3%; top:24.4%; rotate:-7deg; }
+    .voice-arcs .voice-right { left:78.7%; top:24.4%; rotate:7deg; }
+    .voice-arcs strong { left:50%; top:71%; color:var(--bm-ink); }
+    #voiceRoom[data-zone=cancel] .cancel-arc, #voiceRoom[data-zone=send] .send-arc {
+      stroke:var(--record-accent); stroke-width:72;
+    }
+    #voiceRoom[data-zone=cancel] .voice-left, #voiceRoom[data-zone=send] .voice-right { scale:1.09; }
+    .dictation-actions {
+      width:100%; padding:0 8px calc(22px + var(--edge)); display:grid;
+      grid-template-columns:repeat(3,1fr); text-align:center; gap:8px;
+    }
+    .dictation-actions strong { grid-column:1/-1; }
+    .dictation-actions button {
+      flex-direction:column; color:inherit; font-size:14px; min-height:54px; padding-inline:2px;
+    }
+    .dictation-actions button svg {
+      padding:13px; width:48px; height:48px; background:rgb(255 255 255 / .16); border-radius:50%;
+    }
+    .dictation-actions button:last-child svg { background:var(--bm-accent); color:var(--bm-accent-ink); }
+    @media(max-height:500px) {
+      #voiceRoom { --arc-height:41dvh; }
+      .voice-bubble { margin-bottom:6dvh; padding-block:9px; }
+      .voice-transcript { max-height:21dvh; }
+      .dictation-actions { padding-bottom:calc(7px + var(--edge)); gap:4px; }
+    }
+    #voiceRoom .speech-details { color:white; font-size:12px; margin-bottom:6px; }
+    @media (prefers-reduced-motion:reduce) {
+      #voiceRoom *, #chat > header.pet-head, #chat > header .bot-face :is(.pet-stage,.companion) { transition:none; }
     }
   </style>
   <body class="pal-mist light">
@@ -11410,6 +11510,11 @@
         more:'M5 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2M19 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2',
         edit:'M4 16L16 4l4 4L8 20H4zM14 6l4 4',
         trash:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7',
+        waveform:'M3 10v4m4-8v12M12 3v18m5-14v10m4-7v4',
+        tick:'M5 12l5 5L20 7',
+        camera:'M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+        gallery:'M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M17 9a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
+        paste:'M8 5H4v16h16V5h-4M8 3h8v5H8zM8 12h8m-8 4h5',
         microphone:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2M12 19v3',
         playVoice:'M7 4v16l12-8z',
         globe:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18',
@@ -11852,7 +11957,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
           return `<svg width="13" height="13" viewBox="0 0 14 14" style="flex-shrink:0;" title="${title}"><circle cx="7" cy="7" r="${r}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.2 2.2" opacity="0.42"/></svg>`;
         }
         const dash = (c * pct) / 100;
-        const strokeColor = tone === 'warn' ? 'var(--bm-warn)' : 'var(--bm-ok)';
+        const strokeColor = tone === 'theme' ? 'currentColor' : tone === 'warn' ? 'var(--bm-warn)' : 'var(--bm-ok)';
         return `<svg width="13" height="13" viewBox="0 0 14 14" style="flex-shrink:0;" title="${title}"><circle cx="7" cy="7" r="${r}" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.16"/><circle cx="7" cy="7" r="${r}" fill="none" stroke="${strokeColor}" stroke-width="1.6" stroke-linecap="${pct ? 'round' : 'butt'}" stroke-dasharray="${dash.toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 7 7)"/></svg>`;
       }
 
@@ -13415,6 +13520,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         };
       }
       function speechInterrupt() {
+        if (dictation?.phone) return interruptPhoneVoice();
         if (dictation && ['live','paused'].includes(dictation.phase)) {
           clearInterval(dictation.timer);
           dictation.phase='error';
@@ -13483,6 +13589,153 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         words.push(value);
         speechWords(group,'已添加，下一次开启热词的听写生效。');
       }
+      // Same path and hit testing as the phone client, in the SVG's own coordinates.
+      const voiceArc='M -25 68 Q 60 40 145 35';
+      let voicePress, consumeVoiceClick=false;
+      // A touch click may be retargeted to an overlay control after pointerup.
+      document.addEventListener('pointerdown',()=>{consumeVoiceClick=false;},true);
+      document.addEventListener('click',e=>{
+        if(consumeVoiceClick && e.detail) {
+          consumeVoiceClick=false;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+      },true);
+      function voiceZone(e,p) {
+        const bounds=$('.voice-arcs svg')?.getBoundingClientRect();
+        if (!bounds || p.y-e.clientY<24) return 'keep';
+        const x=(e.clientX-bounds.left)*375/bounds.width;
+        const y=(e.clientY-bounds.top)*180/bounds.height;
+        if(x<0 || x>375 || y<0 || y>180) return 'keep';
+        const side=x<187.5?'cancel':'send', local=Math.min(x,375-x);
+        const t=(local+25)/170;
+        const distance=local>145?Math.hypot(local-145,y-35):Math.abs(y-(68-56*t+23*t*t));
+        return distance<=(side===p.zone?37:30)?side:'keep';
+      }
+      function showPhoneVoice(v) {
+        let room=$('#voiceRoom');
+        if(!room) {
+          room=document.createElement('div');
+          room.id='voiceRoom';
+          room.setAttribute('role','dialog');
+          room.setAttribute('aria-modal','true');
+          room.setAttribute('aria-label','语音输入（模拟）');
+          const wave=Array.from({length:25},(_,i)=>`<i style="--bar:${5+(i*17+i*i*7)%19}px;--delay:-${(i*13)%21/10}s"></i>`).join('');
+          room.innerHTML=`<div class="voice-bubble"><div class="voice-transcript"></div>
+            <div class="voice-wave" aria-hidden="true">${wave}</div></div>
+            ${v.quick?`<small>模拟听写 · ${esc(v.audience==='全队决定'?'共享板 · 全队决定':v.target.name)}</small>
+              <div class="voice-arcs"><svg viewBox="0 0 375 180" preserveAspectRatio="none" aria-hidden="true">
+                <g fill="none" stroke-width="62" stroke-linecap="round">
+                  <path class="cancel-arc" d="${voiceArc}"/>
+                  <path class="send-arc" transform="translate(375 0) scale(-1 1)" d="${voiceArc}"/>
+                </g><path fill="var(--bm-paper)" d="M0 126 Q187.5 46 375 126 V180 H0 Z"/>
+              </svg><span class="voice-left">取消</span><span class="voice-right">发送全部</span><strong role="status"></strong></div>`:
+              btn('speechDetails','模拟听写 · '+esc(v.snapshot.provider)+' · '+v.snapshot.keywords.length+' 个热词','speech-details')+
+              '<div class="dictation-actions"></div>'}`;
+          document.body.append(room);
+        }
+        room.dataset.zone=v.zone;
+        if(v.quick) {
+          room.querySelector('[role=status]').textContent=v.phase==='finishing'?'正在完成转写':
+            v.zone==='cancel'?'松开取消本段':v.zone==='send'?'松开发送全部':
+            v.base||v.quote!=null||v.files.length?'松开追加':'松开保留';
+        } else if(room.dataset.phase!==v.phase) {
+          const hint={live:'持续听写',paused:'已暂停',ready:'模拟转写完成',error:'听写中断，已保留片段',finishing:'正在完成转写'}[v.phase];
+          room.querySelector('.dictation-actions').innerHTML=`<strong role="status">${hint}</strong>`+
+            btn('voiceCancel',icon('close')+'取消本段')+
+            (v.phase==='error'?btn('voiceRetry',icon('reload')+'重试'):
+             v.phase==='live'?btn('voicePause',icon('pause')+'暂停听写'):
+             v.phase==='paused'?btn('voicePause',icon('playVoice')+'继续听写'):'<span></span>')+
+            (v.phase==='finishing'?'':btn('voiceFinish',icon('tick')+'完成并追加'));
+        }
+        room.dataset.phase=v.phase;
+        const transcript=room.querySelector('.voice-transcript');
+        if(transcript.textContent!==v.text) {
+          transcript.textContent=v.text;
+          transcript.scrollTop=transcript.scrollHeight;
+        }
+      }
+      function clearVoicePress() {
+        clearTimeout(voicePress?.timer);
+        voicePress=null;
+      }
+      function interruptPhoneVoice() {
+        clearVoicePress();
+        if(!dictation?.phone) return;
+        finishDictation(true,false);
+        notify('听写中断，已保留识别片段，请确认后发送');
+      }
+      function settlePhoneVoice(v,send) {
+        if(v.phase==='finishing') return;
+        clearInterval(v.timer);
+        v.phase='finishing';
+        showPhoneVoice(v);
+        // Emulate a final recognition event. Only the original, unchanged composer may auto-submit.
+        v.finalTimer=setTimeout(()=>{
+          if(dictation!==v) return;
+          const o=v.target;
+          const allowed=current()===o && scope===v.audience && v.base===(o.draft||'') &&
+            o.quoted===v.quote && o.answerTo===v.answerTo && (o.uploads||[]).join()===v.files.join() &&
+            !speechIssue() && !document.hidden && document.hasFocus() && !box.open &&
+            !mobile.root && !mobile.sheet && !tab && handset.matches;
+          v.text=v.samples.at(-1);
+          finishDictation(true,false);
+          if(!send) return;
+          const submit=$('#send .primary');
+          if(allowed && !submit.disabled && submit.type==='submit') submit.click();
+          else notify('发送条件已变化，请检查草稿后发送');
+        },260);
+      }
+      document.addEventListener('pointerdown',e=>{
+        const bar=e.target.closest('.press-voice');
+        if(!bar || e.button!==0 || !e.isPrimary || dictation || voicePress) return;
+        e.preventDefault();
+        consumeVoiceClick=true;
+        bar.setPointerCapture(e.pointerId);
+        $('#send textarea').blur();
+        const p=voicePress={id:e.pointerId,x:e.clientX,y:e.clientY,zone:'keep',bar};
+        p.timer=setTimeout(()=>{
+          if(voicePress!==p || !bar.isConnected) return clearVoicePress();
+          p.held=true;
+          voiceAction('voiceStart','send',false,true);
+          if(dictation?.quick) navigator.vibrate?.(8);
+        },280);
+      });
+      document.addEventListener('pointermove',e=>{
+        const p=voicePress;
+        if(!p || p.id!==e.pointerId) return;
+        if(!p.held) {
+          if(Math.hypot(e.clientX-p.x,e.clientY-p.y)>12) clearVoicePress();
+          return;
+        }
+        if(!dictation?.quick) return;
+        const zone=voiceZone(e,p);
+        if(zone===p.zone) return;
+        p.zone=dictation.zone=zone;
+        navigator.vibrate?.(8);
+        showPhoneVoice(dictation);
+      });
+      document.addEventListener('pointerup',e=>{
+        const p=voicePress;
+        if(!p || p.id!==e.pointerId) return;
+        clearVoicePress();
+        if(!p.held) {
+          if(p.bar.isConnected && Math.hypot(e.clientX-p.x,e.clientY-p.y)<=12) voiceAction('voiceStart','send');
+          return;
+        }
+        if(!dictation?.quick) return;
+        const zone=voiceZone(e,p);
+        if(zone==='cancel') finishDictation(false,false);
+        else settlePhoneVoice(dictation,zone==='send' && p.zone==='send');
+      });
+      for(const name of ['pointercancel','lostpointercapture']) document.addEventListener(name,e=>{
+        if(voicePress?.id===e.pointerId) interruptPhoneVoice();
+      });
+      for(const name of ['pagehide','blur','offline']) window.addEventListener(name,interruptPhoneVoice);
+      document.addEventListener('visibilitychange',()=>{if(document.hidden) interruptPhoneVoice();});
+      document.addEventListener('contextmenu',e=>{
+        if(e.target.closest('.press-voice,#voiceRoom')) e.preventDefault();
+      });
       const speechSamples = {
         direct:['请帮我核对','请帮我核对这次实验的结果，','请帮我核对这次实验的结果，重点检查','请帮我核对这次实验的结果，重点检查缺失记录。','请帮我核对这次实验的结果，重点检查缺失记录。\n完成后把报告发给我。'],
         board:['请大家','请大家先核对数据来源，','请大家先核对数据来源，再更新','请大家先核对数据来源，再更新实验报告。'],
@@ -13501,6 +13754,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         const form = $('#'+v.id);
         if (!form || voiceTarget(v.id)!==v.target) return;
         const input = form.elements.text, slot = form.querySelector('.voice-slot');
+        if(v.phone) {
+          input.readOnly=true;
+          return showPhoneVoice(v);
+        }
         const live = v.phase==='live', done = v.phase==='ready', error = v.phase==='error';
         if (slot.dataset.phase!==v.phase) {
           form.classList.add('dictating');
@@ -13556,7 +13813,17 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         if (!v) return;
         clearInterval(v.timer);
         dictation = null;
-        // Ignore late results if another action has changed the source draft.
+        if(v.phone) {
+          clearVoicePress();
+          clearTimeout(v.finalTimer);
+          $('#voiceRoom')?.remove();
+          focus=false;
+          // Preserve edits made during recognition. A changed draft cannot auto-send.
+          v.base=v.target.draft||'';
+          v.start=v.end=v.base.length;
+          if(v.text&&v.base&&!/\s$/.test(v.base)) v.text='\n'+v.text;
+        }
+        // On desktop discard stale selection-based insertions.
         const same = (v.target.draft || '')===v.base;
         if (keep && same) v.target.draft=voiceText(v);
         const form = $('#'+v.id);
@@ -13578,7 +13845,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         }
         if (v.id==='send') syncSend();
       }
-      function voiceAction(cmd,id,example=false) {
+      function voiceAction(cmd,id,example=false,quick=false) {
         if (!cmd.startsWith('voice')) return false;
         if (cmd==='voiceStart' || cmd==='voiceError') {
           if (speechIssue()) {voiceProblem(speechIssue()+'，草稿已保留。');return true;}
@@ -13587,7 +13854,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
           const input = $('#'+id+' textarea');
           if (!input) return true;
           const sample = id==='post'||scope==='全队决定'?'board':current().temp?'chat':globalAssistant(current())?'global':'direct';
+          const phone=handset.matches&&id==='send';
+          if(phone) input.blur();
           dictation={id,target:voiceTarget(id),base:input.value,start:input.selectionStart,end:input.selectionEnd,
+            phone,quick,zone:'keep',audience:scope,files:[...(current().uploads||[])],quote:current().quoted,answerTo:current().answerTo,
             placeholder:input.placeholder,elapsed:0,text:'',snapshot:speechSnapshot(),
             samples:example?['嗯，那个那个','嗯，那个那个，BotMeld 的 Worker','嗯，那个那个，BotMeld 的 Worker 是不是可以先别归档，',voiceExample.raw,voiceExample.final]:speechSamples[sample],fail:cmd==='voiceError',follow:true};
           resumeDictation(dictation);
@@ -13595,6 +13865,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         }
         const v=dictation;
         if (!v) return true;
+        if (v.phone && cmd==='voiceFinish' && !['ready','error'].includes(v.phase)) {
+          settlePhoneVoice(v,false);
+          return true;
+        }
         if (cmd==='voiceCancel' || cmd==='voiceFinish') finishDictation(cmd==='voiceFinish');
         if (cmd==='voicePause') {
           if (v.phase==='live') {
@@ -13622,6 +13896,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         button.title = label;
         button.setAttribute('aria-label', label);
         button.innerHTML = stop ? '' : icon('send');
+        const voiceLabel=$('#send .press-voice span');
+        if (voiceLabel) voiceLabel.textContent=text||o.quoted!=null?'按住补充':'按住说话';
         const queue = $('#send [data-do=enqueue]');
         if (queue) queue.hidden = !direct || !text;
         const preview = $('#send .reply-preview');
@@ -14120,36 +14396,58 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
       window.addEventListener('focus', pauseAmbient);
       document.addEventListener('visibilitychange', pauseAmbient);
       pauseAmbient();
+      function phoneEngine(o) {
+        const pct=remaining(o.engine);
+        const tone=pct==null?'unknown':!pct?'empty':pct<10?'critical':pct<=30?'low':'normal';
+        const label=o.engine+' · '+o.model+' · '+quotaLabel(o.engine)+'（模拟）';
+        const mark=icon({'Claude Code':'sun',Codex:'code',Antigravity:'spark'}[o.engine]||'bolt');
+        return btn('profile',`<span class="engine-ring" aria-hidden="true">${quotaArc(pct,'theme',esc(label))}${mark}</span>
+          <span class="quota-value">${pct==null?'未知':pct+'%'}</span>`,'engine',label+' · 管理引擎与额度')
+          .replace('<button ',`<button data-tone="${tone}" `);
+      }
+      function phonePresence(o) {
+        if (!online) return ['paused','连接中断','server'];
+        if (blocked(o)) return ['paused',status(o),'profile'];
+        if (paused(o)) return ['paused','已暂停','run'];
+        const pending=pendingFor(o), approvals=pending.filter(r=>r.kind==='approval');
+        if (pending.length) return ['asking',approvals.length?'待审批 '+approvals.length:'待回复 '+pending.length,
+          'viewRequest '+(approvals[0]||pending[0]).key];
+        if (o.jobs?.length) return [o.jobs[0].m.text?'done':'working'];
+        return [workItems(o).some(x=>!workEnded(x.t))?'working':'idle'];
+      }
       function chatHeading(o,p) {
-        const back=ib('phoneBack','back','返回','phone-only')+ib('menu','panel','展开导航栏','desk');
+        let back=ib('phoneBack','back','返回','phone-only')+ib('menu','panel','展开导航栏','desk');
         const panel=btn('panel',icon('side')+(!tab&&p&&team().some(w=>w.ask||needs(w))?badge():''),'desk','切换详情栏');
         let identity='', actions='', headKind='';
         if(botChat(o)) {
           headKind='pet-head';
           const sig=botIndicator(o), sigTone=botSignalTone(o);
+          const [pose,alert='',action='botWork']=handset.matches?phonePresence(o):[];
+          if(handset.matches) back+=`<button id="botSignal" type="button" data-tone="${sigTone}" data-do="${action}">${esc(alert)}</button>`;
           const workOpen = (!handset.matches && tab==='委派') || (handset.matches && !!mobile.sheet);
           const faceCls = 'bot-face' + (workOpen?' is-open':'') + (o.jobs?.length?' is-busy':'') + (!online?' is-offline':'') + (pendingFor(o).length?' has-pending':'');
           const hue = petOf(o).color || 'var(--bm-accent)';
-          const faceBtn = btn('botWork',`<span class="pet-stage" aria-hidden="true">${ava(o,44)}</span><span class="pet-name-line"><b class="cut">${esc(o.name)}</b><span class="pet-work-hint" aria-hidden="true">${icon('right')}</span></span>`,faceCls,'查看 '+o.name+' 的工作').replace('<button ',`<button style="--pet-hue:${esc(hue)}" `);
+          const faceBtn = btn('botWork',`<span class="pet-stage" aria-hidden="true" data-pose="${pose||''}">${memberAvatar(o,52,pose)}</span><span class="pet-name-line"><b class="cut">${esc(o.name)}</b><span class="pet-work-hint" aria-hidden="true">${icon('right')}</span></span>`,faceCls,'查看 '+o.name+' 的工作').replace('<button ',`<button style="--pet-hue:${esc(hue)}" `);
           const projBtn = p ? btn('phoneProject '+o.p,projectIcon(p)+`<span class="cut">${esc(p.name)}</span>`+icon('right'),'project-route','点击进入项目 '+p.name+' · 右键或长按切换成员') : '';
-          identity = faceBtn + `<div class="identity-sub">${projBtn}<small id="botSignal" role="status" data-tone="${sigTone}">${esc(sig)}</small></div>`;
-          actions=(['暂停中','已停止'].includes(o.status)?ib('run','playVoice','恢复 Bot'):'')+
+          identity = faceBtn + `<div class="identity-sub">${projBtn}${handset.matches?'':`<small id="botSignal" role="status" data-tone="${sigTone}">${esc(sig)}</small>`}</div>`;
+          actions=(!handset.matches&&['暂停中','已停止'].includes(o.status)?ib('run','playVoice','恢复 Bot'):'')+
             ambientPicker()+ib('memberSettings','settings','成员设置','desk')+ib('chatMore','more','更多操作','phone-only');
         } else if(o.temp) {
           headKind='quick-head';
-          identity=`<div class="quick-title-line">${o.favorite?`<span class="quick-pin-ico" aria-hidden="true">${icon('pin')}</span>`:''}<b class="cut">${esc(o.name)}</b></div>`+
-            btn('profile','<span class="quick-model-dot" aria-hidden="true"></span><span class="cut">'+esc(o.engine+' · '+o.model)+'</span>'+icon('down'),'quick-model','切换引擎与模型');
+          identity=`<div class="quick-title-line">${o.favorite?`<span class="quick-pin-ico" aria-hidden="true">${icon('pin')}</span>`:''}<b class="cut">${esc(o.name)}</b></div>`+(handset.matches?'':
+            btn('profile','<span class="quick-model-dot" aria-hidden="true"></span><span class="cut">'+esc(o.engine+' · '+o.model)+'</span>'+icon('down'),'quick-model','切换引擎与模型'));
+
           actions=(o.touched?ib('quickFile '+o.id,o.filed?'restore':'archive',o.filed?'恢复对话':o.later?'取消归档':'归档并返回'):'')+
             ib('quickMenu '+o.id,'more','管理独立对话');
         } else {
           headKind='worker-head';
           identity=btn('memberSettings',ava(o,28)+'<b class="cut">'+esc(o.name)+'</b><span class="worker-head-pill">Worker</span>','worker-title','Worker 设置');
-          actions=(!o.archived?pinButton(o):'')+
+          actions=(!o.archived&&!handset.matches?pinButton(o):'')+
             (o.archived?btn('archive '+o.id,'唤醒','link'):paused(o)?ib('run','playVoice','恢复'):ib('run','pause','暂停当前成员'))+
             ib('chatMore','more','更多操作','phone-only');
         }
         return `<header class="conversation-head ${headKind}"><div class="head-side head-left">${back}</div>
-          <div class="identity">${identity}</div><div class="head-side head-right">${actions}${panel}</div></header>`;
+          <div class="identity">${identity}</div><div class="head-side head-right">${handset.matches?phoneEngine(o):''}${actions}${panel}</div></header>`;
       }
       function modelButton(o) {
         const shortName={'Claude Code':'Claude',Antigravity:'AG',Codex:'Codex'}[o.engine]||o.engine;
@@ -14277,6 +14575,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
       function extraAction(cmd,k,j,o,p) {
         const q=people[k];
         switch(cmd){
+          case 'phoneTools': phoneTools(o,p); break;
+          case 'pasteClipboard': pasteClipboard(o); break;
           case 'phoneHome': phoneRoot(k); break;
           case 'phoneBack': phoneBack(); break;
           case 'phoneNew': newQuick(); break;
@@ -14301,6 +14601,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
           case 'sheetClose': mobile.sheet=''; drawSheet(); break;
           case 'chatMore':
             modal(o.name,btn('memberSettings',icon('settings')+'成员设置','wide')+
+              btn('search',icon('search')+'搜索成员和消息','wide')+
+              (o.owner&&!o.archived?btn('pin',icon('pin')+(o.pin?'取消置顶':'置顶 Worker'),'wide'):'')+
               (p?btn('phoneProject '+o.p,projectIcon(p)+esc(p.name),'wide')+btn('pickMember',icon('people')+'切换成员','wide'):'')+
               btn('panel',icon('side')+'工作栏','wide')+btn('inbox',icon('inbox')+'收件箱','wide')+
               btn('theme',icon('palette')+'外观与字号','wide')+btn('demo',icon('flask')+'审阅场景','wide')+btn('menu',icon('menu')+'全部导航','wide'));
@@ -14358,7 +14660,16 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         const o = current();
         const signal=$('#botSignal');
         if(signal) {
-          signal.textContent=botIndicator(o);
+          if(handset.matches) {
+            const [pose,label='',action='botWork']=phonePresence(o);
+            signal.textContent=label;
+            signal.dataset.do=action;
+            const stage=$('.pet-head .pet-stage');
+            if (stage.dataset.pose!==pose) {
+              stage.innerHTML=memberAvatar(o,52,pose);
+              stage.dataset.pose=pose;
+            }
+          } else signal.textContent=botIndicator(o);
           signal.dataset.tone=botSignalTone(o);
         }
         const face = $('#chat header .bot-face');
@@ -14372,8 +14683,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         const flow=$('#flow'), head=$('.pet-head');
         if(!head||!flow||mobile.pressing) return;
         const bottom=flow.scrollHeight-flow.scrollTop-flow.clientHeight;
-        const compact=handset.matches&&(document.activeElement?.matches('#send textarea')||
-          (bottom>(head.classList.contains('compact')?20:90) && !mobile.root));
+        const compact=handset.matches && document.activeElement===$('#send textarea');
         if(head.classList.contains('compact')===compact) return;
         head.classList.toggle('compact',compact);
         if(bottom<10) flow.scrollTop=flow.scrollHeight;
@@ -14398,6 +14708,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
       document.addEventListener('focusout',()=>requestAnimationFrame(fitHeading));
       window.addEventListener('popstate',()=>{
         if(!handset.matches)return;
+        if(dictation?.phone) return interruptPhoneVoice();
         if($('#board')||tab||mobile.sheet||box.open||mobile.root!=='messages') phoneBack();
         if(mobile.root!=='messages')armBack();
       });
@@ -14410,6 +14721,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
       });
       window.addEventListener('pagehide',storeQuick);
       handset.addEventListener('change',()=>{
+        interruptPhoneVoice();
         mobile.stack=[];
         clearViews();
         if(handset.matches) tab='';
@@ -14424,17 +14736,18 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
       let gesture=null;
       document.addEventListener('pointerdown',e=>{
         if(!e.isPrimary||e.button!==0) return;
-        const el=e.target.closest('.swipe-row,.project-route,.grip,.sheet-title,.quick-nav');
+        const el=e.target.closest('.swipe-row,.project-route,.grip,.sheet-title,.quick-nav,.bot-face');
         const old=$('.swipe-row.revealed');
         if(old&&old!==el) old.classList.remove('revealed');
         if(!el||e.target.closest('.swipe-actions')||(el.matches('.sheet-title')&&e.target.closest('button'))) return;
         const button=e.target.closest('button');
         gesture={el,button,x:e.clientX,y:e.clientY,dx:0,dy:0};
-        if(el.matches('.project-route,.swipe-row,.quick-nav')) gesture.timer=setTimeout(()=>{
+        if(el.matches('.project-route,.swipe-row,.quick-nav,.bot-face')) gesture.timer=setTimeout(()=>{
           if(!gesture) return;
           gesture.long=true;
           if(button) button.dataset.suppressClick='1';
-          if(el.matches('.project-route')) memberPicker(current().p);
+          if(el.matches('.bot-face')) memberSettings();
+          else if(el.matches('.project-route')) memberPicker(current().p);
           else quickMenu(people[el.dataset.quick]);
         },470);
       });
@@ -14477,15 +14790,44 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
       document.addEventListener('pointerup',()=>endGesture());
       document.addEventListener('pointercancel',()=>endGesture(true));
       document.addEventListener('contextmenu',e=>{
-        const el=e.target.closest('.swipe-row,.quick-nav,.project-route');
+        const el=e.target.closest('.swipe-row,.quick-nav,.project-route,.bot-face');
         if(!el)return;
         e.preventDefault();
         if(box.open) return;
         endGesture(true);
-        if(el.matches('.project-route'))memberPicker(current().p);
+        if(el.matches('.bot-face')) memberSettings();
+        else if(el.matches('.project-route'))memberPicker(current().p);
         else quickMenu(people[el.dataset.quick]);
       });
 
+      function composerExtras(o,p,phone=false) {
+        const action=(cmd,mark,label,short=label)=>phone?btn(cmd,icon(mark)+label):btn(cmd,short,'dim');
+        return (o.temp?action('draftMove','reply','移入项目','草稿移入项目'):'')+
+          (globalAssistant(o)?action('accessDesk','folder','项目'):'')+
+          (canDelegate(o)?action('delegate','people','派工','委派'):
+            p && !o.owner && !o.advisory && !unassigned(o)?action('newTask','people','派工'):'');
+      }
+      function phoneTools(o,p) {
+        const item=(action,mark,label)=>btn(action,icon(mark)+label);
+        const queue=!botChat(o) && (o.jobs?.length || o.status==='暂停中') && scope==='当前成员' && (o.draft?.trim()||o.uploads?.length);
+        modal('添加到消息',`<div class="phone-tools">
+          ${item('attach send camera','camera','拍照')+item('attach send gallery','gallery','相册')+
+            item('attach send','file','文件')+item('pasteClipboard','paste','粘贴')+composerExtras(o,p,true)}
+          ${botChat(o)?item('routine','clock','定时提醒'):''}
+          ${item('files','folder','文件与网页')+(queue?item('enqueue','stack','排到下一轮'):'')}
+        </div>`);
+      }
+      async function pasteClipboard(o) {
+        const field=$('#send textarea'), before=field.value, start=field.selectionStart, end=field.selectionEnd;
+        try {
+          const text=await navigator.clipboard.readText();
+          if(!text) return notify('剪贴板没有文字，可在输入框中直接粘贴图片');
+          if(current()!==o||!field.isConnected||field.readOnly||field.value!==before) return notify('草稿已变化，请重新粘贴');
+          if(text.length>=900||text.split(/\r\n|\r|\n/,12).length>=12) return addPaste(field.form,text);
+          field.setRangeText(text,start,end,'end');
+          field.dispatchEvent(new Event('input',{bubbles:true}));
+        } catch { notify('无法读取剪贴板，请长按文字输入框粘贴'); }
+      }
       function chat() {
         if (messageSizes && $('#send textarea')) messageSizes.unobserve($('#send textarea'));
         const o = current(),
@@ -14500,12 +14842,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
        </section></div>
        <footer>${questionBanner(o)}${disabled ? `<div class="notice">${online ? status(o) : '连接已断开，草稿保留在本页'} ${btn(online ? 'quota' : 'server', online ? '查看处理方式' : '重新连接', 'link')}</div>` : ''}
        ${o.archived ? `<div class="worker-history">${icon('clock')}${esc(o.archiveNote)} · 发送消息会唤醒原会话</div>` : ''}
-       ${o.nextEngine ? empty('等待安全点切换到 ' + o.nextEngine.engine + ' · ' + o.nextEngine.model) : ''}<div class="queue scroll">${queueView(o)}</div><form class="compose ${scope === '全队决定' ? 'mandate' : ''}${answerTarget(o) ? ' answering' : ''}" id="send">${answerHint(o)}${reference('chat', o.quoted, true)}<div class="upload-tray">${attachmentCards(o.uploads,'send')}</div><textarea rows="1" name="text" aria-label="消息" placeholder="${esc(answerTarget(o) ? '写下给 ' + answerTarget(o).worker.name + ' 的回答，按 Enter 发送…' : scope === '全队决定' ? '对整个项目生效的决定' : o.temp ? '继续讨论这个话题…' : '发消息给 ' + o.name + '…')}" ${o.uploads?.length?'':'required'}>${esc(o.draft)}</textarea>
+       ${o.nextEngine ? empty('等待安全点切换到 ' + o.nextEngine.engine + ' · ' + o.nextEngine.model) : ''}<div class="queue scroll">${queueView(o)}</div><form class="compose ${scope === '全队决定' ? 'mandate' : ''}${answerTarget(o) ? ' answering' : ''}" id="send">${handset.matches&&p?scopeButton():''}${answerHint(o)}${reference('chat', o.quoted, true)}<div class="upload-tray">${attachmentCards(o.uploads,'send')}</div><textarea rows="1" name="text" aria-label="消息" placeholder="${esc(answerTarget(o) ? '写下给 ' + answerTarget(o).worker.name + ' 的回答，按 Enter 发送…' : scope === '全队决定' ? '对整个项目生效的决定' : o.temp ? '继续讨论这个话题…' : '发消息给 ' + o.name + '…')}" ${o.uploads?.length?'':'required'}>${esc(o.draft)}</textarea>
        <div class="voice-slot"></div>
-       <div class="wrap compose-tools">${ib('attach send', 'paperclip', '添加附件') + ib('files', 'folder', '文件与网页预览')}${o.temp ? btn('draftMove', '草稿移入项目', 'dim') : ''}
-       ${globalAssistant(o)?btn('accessDesk','项目','dim'):''}${canDelegate(o) ? btn('delegate','委派','dim') : p && !o.owner && !o.advisory && !unassigned(o) ? btn('newTask','派工','dim'):''}${p?scopeButton():''}
-       <span class="end"></span>${o.temp?'':modelButton(o)}${!botChat(o) && (o.jobs?.length || o.status === '暂停中') && scope === '当前成员' ? btn('enqueue', '排到下一轮', 'dim') : ''}
-       ${micButton('send')}<button class="primary" aria-label="发送" ${disabled ? 'disabled' : ''}>${icon('send')}</button></div></form></footer>`;
+       <div class="wrap compose-tools">${handset.matches?
+         ib('phoneTools','add','添加附件与更多操作')+btn('voiceStart send',icon('waveform')+'<span></span>','press-voice','轻触听写，按住说话（模拟）'):
+         ib('attach send','paperclip','添加附件')+ib('files','folder','文件与网页预览')+composerExtras(o,p)+(p?scopeButton():'')+
+         '<span class="end"></span>'+(o.temp?'':modelButton(o))+
+         (!botChat(o)&&(o.jobs?.length||o.status==='暂停中')&&scope==='当前成员'?btn('enqueue','排到下一轮','dim'):'')+
+         micButton('send')}<button class="primary" aria-label="发送" ${disabled ? 'disabled' : ''}>${icon('send')}</button></div></form></footer>`;
         if (botChat(o)) setAmbient(document.body.dataset.ambient);
         $('#flow').addEventListener('scroll',fitHeading,{passive:true});
         observeMessage('#send textarea');
@@ -14737,6 +15081,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         if(!dragging) return;
         const {side,prior}=dragging,previous=docks[side];
         dragging=null;
+        $('#split-'+side).classList.remove('drag-active');
         document.body.classList.remove('column-drag');
         docks[side]=prior;
         updateSplit(side,previous);
@@ -14761,15 +15106,20 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         control.onpointerdown=e=>{
           if (e.button!==0||!e.isPrimary||dragging) return;
           dragging={side,other,x:e.clientX,start:rendered[side],id:e.pointerId,prior:docks[side],fixed:rendered[other]};
+          control.classList.remove('released');
+          control.classList.add('drag-active');
           control.setPointerCapture(e.pointerId);
           document.body.classList.add('column-drag');
         };
+        control.onpointerleave=control.onblur=()=>control.classList.remove('released');
         control.onpointermove=move;
         control.onpointerup=e=>{
           if (dragging?.id!==e.pointerId || dragging.side!==side) return;
           move(e);
           const d=dragging;
           dragging=null;
+          control.classList.remove('drag-active');
+          control.classList.add('released');
           document.body.classList.remove('column-drag');
           if (d.width==null && d.prior) return restoreDock(side);
           if (d.width!=null) holdNeighbour(other);
@@ -14782,6 +15132,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         control.onlostpointercapture=cancelColumnDrag;
         control.ondblclick=reset;
         control.onkeydown=e=>{
+          control.classList.remove('released');
           const previous=docks[side],max=maxWidth(rendered[other]);
           if(e.key==='Enter') previous?restoreDock(side):reset();
           else if(['Home','End','ArrowLeft','ArrowRight'].includes(e.key)) {
@@ -15793,7 +16144,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         modal(
           r ? '编辑定时任务' : '新建定时任务',
           `<form id="routine" data-index="${i ?? ''}">${field('内容', 'text', r?.text, '例如，汇总本周论文') + select('重复', 'freq', ['每天', '工作日', '每周一', '每周五'], r?.freq)}
-       <label>时间 · 北京时间<input type="time" name="time" required value="${r?.time || '08:30'}"></label><fieldset><legend>关联项目 · 仅查询授权范围内的任务</legend>${empty('可多选。在全局助手输入框下方的「项目」中管理访问。')}${Object.entries(
+       <label>时间 · 北京时间<input type="time" name="time" required value="${r?.time || '08:30'}"></label><fieldset><legend>关联项目 · 仅查询授权范围内的任务</legend>${empty('可多选。请在全局助手的「项目」中管理访问。')}${Object.entries(
          projects,
        )
          .filter(([id])=>accessFor(current(),id))
@@ -16676,6 +17027,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
               '切换引擎和模型',
               `<form id="profile"><div class="form-scroll">
                 <div class="bridge-lead">${ava(o,34)}${span(o.name, roleLabel(o) + (o.hold ? ' · 等待你决定' : ''))}</div>
+                ${handset.matches?`<div class="engine-periods">${names.map(name=>`<small>${esc(name)} · ${quotaLabel(name)} · 周期及恢复时间未知</small>`).join('')}</div>`:''}
                 ${engineSelect(o) + select('额度耗尽策略', 'policy', ['跟随默认设置', '等待原引擎恢复', '等我决定', '自动切换 · Beta'], o.policy)}
                 <div class="session-hint">${busy(o) || o.pendingCheck ? '本轮结束或核对结果后生效。' : '下一轮生效。'}首次切换会新建会话，切回时尝试恢复并补充进展。
                 <br>会话 ${esc(o.session || o.id)} · ${o.engine === 'Antigravity' ? '仅支持中断或排队' : '支持插话、暂停和恢复'}</div>
@@ -17033,13 +17385,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
       document.addEventListener('click', (e) => {
         if(e.target===$('#botSheet')) return handle('sheetClose');
         const b = e.target.closest('[data-do]');
+        if (b?.matches('.press-voice') && (dictation || voicePress)) return;
         if (b?.dataset.suppressClick) {
           delete b.dataset.suppressClick;
           return;
         }
         if (b) {
           const action=b.dataset.do;
-          if(b.closest('#box') && ['panel','menu'].includes(action)) box.close();
+          if(b.closest('.phone-tools') || (b.closest('#box') && ['panel','menu','pin'].includes(action))) box.close();
           if(mobile.sheet && b.closest('#botSheet') && (/^(tab |files$)/.test(action) || (project() && action.startsWith('task ')))) {
             mobile.returnSheet={size:mobile.sheet,top:$('.work-body').scrollTop};
             mobile.sheet='';
@@ -17237,8 +17590,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
             if (!online || (blocked(o) && scope !== '全队决定')) return;
             if (scope === '全队决定') confirmDecision(f.text, 'chat');
             else {
+              const keepFocus=!handset.matches || document.activeElement===form.elements.text;
               if(!tryAnswer(o,f.text)) reply(o, f.text);
-              if (botChat(o) && !box.open) $('#send textarea').focus({preventScroll:true});
+              if (keepFocus && botChat(o) && !box.open) $('#send textarea').focus({preventScroll:true});
             }
             return;
           case 'post':
@@ -19512,7 +19866,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
       }
       function attachmentCards(ids,form='',summary=false) {
         if (!ids?.length) return '';
-        return `${form?'<small class="upload-label">'+ids.length+' 个附件 · 仅本页模拟，不上传</small>':''}<div class="local-items">${ids.map(id=>{
+        return `<div class="local-items">${ids.map(id=>{
           const a = originals.get(id);
           if(clearedUploads.has(id)) return `<span class="expired">${esc(clearedUploads.get(id))} · 已清理，需重新上传</span>`;
           if (!fileAllowed(a)) return '';
@@ -19576,11 +19930,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
           viewOriginal(keys[0]);
         }
       }
-      function localFile(id) {
+      function localFile(id,source) {
         const owner=id?voiceTarget(id):current();
         const picker=document.createElement('input');
         picker.type='file';
-        picker.multiple=true;
+        picker.multiple=source!=='camera';
+        if(source==='camera'||source==='gallery') picker.accept='image/*';
+        if(source==='camera') picker.setAttribute('capture','environment');
         picker.onchange=()=>addFiles(picker.files,id,owner);
         picker.click();
       }
@@ -19732,7 +20088,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
           case 'pasteExample':
             addPaste($('#send'),Array.from({length:12},(_,i)=>'样本 '+(i+1)+' · '+(i%4?'已核对':'待补录')).join('\n'));
             break;
-          case 'attach':localFile(k);break;
+          case 'attach':localFile(k,j);break;
           case 'unfoldPaste': {
             const a=originals.get(j),input=$('#'+k+' textarea');
             if(!a?.paste || !voiceTarget(k).uploads?.includes(j)) break;
@@ -21708,7 +22064,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
           id: 'B7',
           group: '项目与团队',
           title: '引擎交接',
-          path: '输入区 → 引擎',
+          path: '手机顶部额度环或桌面输入区 → 引擎',
           tip: '修改模型或跨引擎切换，查看会话编号、旧消息、成果索引。执行中等待安全点。',
           action: 'profile',
           member: 'b',
@@ -22200,8 +22556,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         },
         {
           id:'K1', group:'听写与附件', member:'a', action:'voiceStart send',
-          title:'语音草稿', path:'对话 → 麦克风',
-          tip:'模拟听写时暂停、继续，按 Enter 保留草稿，手动修改后发送。Esc 恢复原文。',
+          title:'语音草稿', path:'对话 → 语音长条或麦克风',
+          tip:'轻触模拟听写，暂停、继续、完成。手机长按松开追加，左上取消本段，右上松开后等待定稿并发送全部。',
         },
         {
           id:'K2', group:'听写与附件', member:'a', action:'voiceError send',
@@ -22210,7 +22566,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         },
         {
           id:'K3', group:'听写与附件', member:'a', action:'files',
-          title:'多文件附件', path:'对话 → 回形针',
+          title:'多文件附件', path:'手机 ＋ → 文件或桌面回形针',
           tip:'多选、拖放或粘贴文件，可移除、单独发送和保存原件。对比 Office 摘录和特殊格式提示。',
         },
         {
@@ -24282,7 +24638,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
 
       function scopeButton() {
         const broad = scope === '全队决定';
-        return `<button type="button" id="scope" data-do="audience" aria-pressed="${broad}" title="${broad ? '切换为仅对当前成员说' : '切换为全队决定'}"><span>${broad ? icon('star') : ava(current(), 20)}</span><b class="cut">${broad ? '全队决定' : '仅 ' + esc(current().name)}</b></button>`;
+        return `<button type="button" id="scope" data-do="audience" aria-pressed="${broad}" title="${broad ? '切换为仅对当前成员说' : '切换为全队决定'}"><span>${broad ? icon('star') : ava(current(), 20)}</span><b class="cut">${handset.matches?(broad?'共享板 · 全队决定':'私聊 · '+esc(current().name))+icon('down'):broad?'全队决定':'仅 '+esc(current().name)}</b></button>`;
       }
       function switchAudience() {
         const broad = scope !== '全队决定';
@@ -24294,7 +24650,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         $('#scope').outerHTML = scopeButton();
         field.placeholder = broad ? '发布给整个项目，下一步确认范围' : '发消息给 ' + current().name + '…';
         syncSend();
-        field.focus({ preventScroll: true });
+        if(!handset.matches) field.focus({ preventScroll: true });
       }
       function staff(p, key, owner) {
         const id = fresh(),
