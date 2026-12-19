@@ -195,6 +195,7 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'))
     kind: 'ios',
     voice,
     iosCatalog: () => call('iosCatalog'),
+    haptic: () => { void call('haptic'); },
     restore: () => call('restore'),
     async pair(input) {
       if (!input.invitation || input.sshHost) return { ok: false, error: 'bad_invitation' };

@@ -49,14 +49,14 @@ async function run() {
       if (s.review || s.recovery?.status === 'failed' || s.active?.questions.length)
       {
         console.log({provider, reads:app.uploads.list(device, sessionId).items.filter(f=>f.accessedAt).map(f=>f.name),
-          tools:app.store.after(cursor,256).map(e=>e.event).filter(e=>e.type==='tool.completed').map(e=>[e.tool,e.status])});
+          tools:app.store.after(cursor,256).map(e=>e.event).flatMap(e=>e.type==='tool.completed'?[e.tool]:[])});
         throw new Fault(s.review?.reason ?? s.recovery?.reason ?? 'blocked');
       }
       if (s.active || s.queue.length) continue;
       const answer = app.messages.page(sessionId,0,100).messages.filter(m => m.direction === 'out' && m.status === 'complete').at(-1)?.text ?? '';
       const ok = image ? /blue/i.test(answer) && /circle|disk|disc/i.test(answer) : answer.includes(marker);
       const reads = app.uploads.list(device, sessionId).items.filter(f=>f.accessedAt).map(f=>f.name);
-      const tools = app.store.after(cursor,256).map(e => e.event).filter(e=>e.type==='tool.completed').map(e=>e.tool);
+      const tools = app.store.after(cursor,256).map(e => e.event).flatMap(e=>e.type==='tool.completed'?[e.tool]:[]);
       console.log({ provider, bytes:data.length, ok, reads, tools });
       if (!ok || reads.length !== 1 || !reads[0]?.startsWith('second.')) throw new Fault('wrong_attachment');
       return;

@@ -46,6 +46,7 @@ import { sharedInfo } from './recovery.ts';
 import { providerName } from './api.ts';
 import { Picker, Picks } from './Attachments.tsx';
 import { QuestionCards } from './Questions.tsx';
+import { PhoneActions } from './PhoneActions.tsx';
 import { useVoice } from './Voice.tsx';
 
 function EngineButton() {
@@ -429,9 +430,29 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
   const invalidAnswer =
     answer && !ui.pending.some((i) => i.requestId === answer.requestId && i.revision === answer.revision);
   const invalidTask = !!m.taskId && !team && !answer && !task?.actions.includes('add');
-  const voice=useVoice({input, draftKey:key,member:m,project,
-    direct:!team&&!answer&&!m.taskId,
-    disabled:busy||progress!==undefined||invalidTask||!!invalidAnswer||!!(m.archived&&!m.quick&&!answer&&!team)});
+  const { phone } = ui;
+  const [release, setRelease] = useState<{
+    draft: typeof draft;
+    files: typeof files;
+    audience: typeof ui.audience;
+    key: string;
+  }>();
+  const voice = useVoice({
+    input,
+    draftKey: key,
+    member: m,
+    project,
+    mobileSend: phone
+      ? () => setRelease({ draft: client.snapshot().drafts[key], files, audience: ui.audience, key })
+      : undefined,
+    direct: !team && !answer && !m.taskId,
+    disabled:
+      busy ||
+      progress !== undefined ||
+      invalidTask ||
+      !!invalidAnswer ||
+      !!(m.archived && !m.quick && !answer && !team),
+  });
   const allowed =
     !voice.active &&
     !busy &&
@@ -460,6 +481,27 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     observer.observe(el);
     return () => observer.disconnect();
   }, [key, voice.text]);
+  // The final transcript has now rendered into the real draft. Reuse the
+  // button handler, once, with the same audience, files and latest limits.
+  useLayoutEffect(() => {
+    if (!release) return;
+    setRelease(undefined);
+    if (
+      phone &&
+      online &&
+      allowed &&
+      !canStop &&
+      release.key === key &&
+      draft === release.draft &&
+      release.files === files &&
+      ui.audience === release.audience &&
+      document.hasFocus() &&
+      !document.hidden &&
+      !input.current?.closest('[inert]')
+    )
+      send();
+    else say(tr('草稿已更新，请确认后发送'));
+  }, [release]);
   function send() {
     if (!allowed) return;
     if (canStop) {
@@ -477,11 +519,11 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     if (!team && !answer && !m.taskId) {
       if (files?.length) {
         void run(() => client.sendFiles(sid, finalText, quote));
-        ui.focus();
+        if (!phone) ui.focus();
         return;
       }
       client.enqueue(sid, finalText, quote);
-      ui.focus();
+      if (!phone) ui.focus();
       return;
     }
     void run(
@@ -542,7 +584,9 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
         ? tr('发到「') + project.name + tr('」共享板…')
         : task
           ? tr('补充任务要求…')
-          : tr('发消息给 ') + m.name + '…';
+          : phone
+            ? tr('发消息…')
+            : tr('发消息给 ') + m.name + '…';
   const label = canStop
     ? task
       ? tr('暂停任务')
@@ -554,9 +598,73 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
         : task
           ? tr('补充要求')
           : tr('发送消息');
+  const delegate =
+    !answer && !team && !m.direct && !m.quick && bot
+      ? () => open({ kind: 'delegate', bot, workerId: m.role === 'worker' ? m.id : undefined, basis: quote })
+      : undefined;
+  const remind =
+    !answer && !team && m.role === 'bot' && !m.direct && !m.quick
+      ? () => open({ kind: 'remind' })
+      : undefined;
+  const mention = team ? () => setChoosing(!choosing) : undefined;
+  const scope = project && !answer && (
+    <button
+      type="button"
+      className="scope"
+      aria-pressed={team}
+      onClick={() => {
+        toTeam(!all);
+        if (!phone) ui.focus();
+      }}
+      title={team ? tr('切换到私聊') : tr('切换到共享板')}
+    >
+      {team ? (
+        <span key="all">
+          <UsersRound size={15} />
+          {tr('全队共享板')}
+        </span>
+      ) : (
+        <span key="one">
+          <Avatar member={m} size={22} />
+          <span className="clip">
+            {tr('仅')} {m.name}
+          </span>
+        </span>
+      )}
+    </button>
+  );
+  const offline = !online && !team && !answer && !m.taskId && (
+    <small>{files?.length ? tr('等待联网') : tr('离线暂存')}</small>
+  );
+  const viewTask = invalidTask && (
+    <button className="link" onClick={() => show('work')}>
+      {tr('查看任务')}
+    </button>
+  );
+  function paste(value: string) {
+    const field = input.current;
+    if (!value || !field || field.readOnly || field.disabled || client.snapshot().drafts[key] !== draft)
+      return;
+    const updated = text.slice(0, field.selectionStart) + value + text.slice(field.selectionEnd);
+    if (updated.length > limit)
+      return say(tr('此处最多发送 ') + limit.toLocaleString(locale()) + tr(' 个字符'));
+    if (value.length > 1200 && !text && !pasted) clip(value);
+    else {
+      const end = field.selectionStart + value.length;
+      typing(updated);
+      requestAnimationFrame(() => {
+        if (field.isConnected) field.setSelectionRange(end, end);
+      });
+    }
+  }
   return (
     <div
-      className={'composer' + (team ? ' public' : '')}
+      className={
+        'composer' +
+        (team ? ' public' : '') +
+        (phone ? ' phone-composer' : '') +
+        (phone && voice.active ? ' capturing' : '')
+      }
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
@@ -571,8 +679,13 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
       }}
     >
       {!!files?.length && <Picks {...{ sid, files, progress }} />}
-      {!!files?.length && m.provider && (
-        <small>{tr('可读取 UTF-8 文本。PDF 文本与图片取决于服务支持，图片合计最多 2 MiB。其他格式仅缓存。')}</small>
+      {phone && (scope || offline || viewTask) && (
+        <div className="row phone-target">
+          {scope}
+          {mention && <Icon label={tr('提及成员')} icon={AtSign} onClick={mention} />}
+          {offline}
+          {viewTask}
+        </div>
       )}
       {answer && (
         <div className="preface">
@@ -659,59 +772,35 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
         onChange={(e) => typing(e.target.value)}
       />
       <div className="composer-buttons row">
-        {supports && <Picker sid={sid} disabled={voice.active || busy || progress !== undefined} />}
-        {!answer && !team && !m.direct && !m.quick && bot && (
-          <button
-            type="button"
-            className="compact-action"
-            onClick={() =>
-              open({ kind: 'delegate', bot, workerId: m.role === 'worker' ? m.id : undefined, basis: quote })
-            }
-          >
-            <Workflow size={16} />
-            {tr("派工")}
-          </button>
-        )}
-        {!answer && !team && m.role === 'bot' && !m.direct && !m.quick && (
-          <Icon label={tr("定时提醒")} icon={BellPlus} onClick={() => open({ kind: 'remind' })} />
-        )}
-        {team && <Icon label={tr("提及成员")} icon={AtSign} onClick={() => setChoosing(!choosing)} />}
-        {project && !answer && (
-          <button
-            type="button"
-            className="scope"
-            aria-pressed={team}
-            onClick={() => {
-              toTeam(!all);
-              ui.focus();
-            }}
-            title={team ? tr('切换到私聊') : tr('切换到共享板')}
-          >
-            {team ? (
-              <span key="all">
-                <UsersRound size={15} />
-                {tr("全队共享板")}
-              </span>
-            ) : (
-              <span key="one">
-                <Avatar member={m} size={22} />
-                <span className="clip">{tr("仅")} {m.name}</span>
-              </span>
+        {phone ? (
+          <PhoneActions
+            key={key}
+            disabled={voice.active || busy || progress !== undefined}
+            files={supports ? add : undefined}
+            {...{ paste, delegate, remind, mention }}
+          />
+        ) : (
+          <>
+            {supports && <Picker sid={sid} disabled={voice.active || busy || progress !== undefined} />}
+            {delegate && (
+              <button type="button" className="compact-action" onClick={delegate}>
+                <Workflow size={16} />
+                {tr('派工')}
+              </button>
             )}
-          </button>
+            {remind && <Icon label={tr('定时提醒')} icon={BellPlus} onClick={remind} />}
+            {mention && <Icon label={tr('提及成员')} icon={AtSign} onClick={mention} />}
+            {scope}
+            {!project && !answer && bot && !m.quick && (
+              <Icon label={tr('工作面板')} icon={Clock3} onClick={() => show('work')} />
+            )}
+            <span className="fill" />
+            {!m.quick && !team && !answer && <EngineButton />}
+          </>
         )}
-        {!project && !answer && bot && !m.quick && (
-          <Icon label={tr("工作面板")} icon={Clock3} onClick={() => show('work')} />
-        )}
-        <span className="fill" />
-        {!m.quick && !team && !answer && <EngineButton />}
         {voice.button}
-        {invalidTask && (
-          <button className="link" onClick={() => show('work')}>
-            {tr("查看任务")}
-          </button>
-        )}
-        {!online && !team && !answer && !m.taskId && <small>{files?.length ? tr('等待联网') : tr('离线暂存')}</small>}
+        {!phone && viewTask}
+        {!phone && offline}
         <button
           type="button"
           disabled={!allowed}

@@ -4,7 +4,8 @@ import { Mic, Pause, Play, Square, X } from 'lucide-react';
 import { type Member, type Project } from './api.ts';
 import { useUI } from './context.ts';
 import { Icon } from './shared.tsx';
-import { chord, insertVoice, voiceSettings } from './speech.ts';
+import { PhoneVoice } from './PhoneVoice.tsx';
+import { appendVoice, chord, insertVoice, voiceSettings } from './speech.ts';
 import { recordVoice, type Phase } from './recording.ts';
 import './voice.css';
 
@@ -15,6 +16,7 @@ type Props = {
   member?: Member;
   onlyFocused?: boolean;
   direct?: boolean;
+  mobileSend?: () => void;
   disabled?: boolean;
 };
 const hints: Record<Phase, string> = translated({
@@ -25,8 +27,18 @@ const hints: Record<Phase, string> = translated({
 });
 type Active = ReturnType<typeof recordVoice> & { held?: string; auto: boolean; stopping?: boolean };
 
-export function useVoice({ input, draftKey, member, project, onlyFocused, direct, disabled }: Props) {
+export function useVoice({
+  input,
+  draftKey,
+  member,
+  project,
+  onlyFocused,
+  direct,
+  disabled,
+  mobileSend,
+}: Props) {
   const { api, data, client, home, open, online, notifyError, say } = useUI();
+  const mobile = !!mobileSend;
   const device = data.account?.deviceId ?? '';
   const target = member?.sessionId ?? data.selected;
   const draft = data.drafts[draftKey];
@@ -69,7 +81,8 @@ export function useVoice({ input, draftKey, member, project, onlyFocused, direct
         ? [member.name]
         : [];
     const fileNames = files?.map((f) => f.file.name.replace(/\.[^.]+$/, '')) ?? [];
-    field.focus({ preventScroll: true });
+    if (mobile) field.blur();
+    else field.focus({ preventScroll: true });
     try {
       const capture: Active = {
         held: code && pref.mode === 'hold' ? code : undefined,
@@ -81,16 +94,44 @@ export function useVoice({ input, draftKey, member, project, onlyFocused, direct
           change: (phase, peak, text) => {
             set((p) => ({
               phase,
-              text: insert(text),
-              levels: [...(p?.levels.slice(-11) ?? []), Math.min(1, peak * 3)],
+              text: mobile ? text : insert(text),
+              levels: [...(p?.levels.slice(mobile ? -24 : -11) ?? []), Math.min(1, peak * 3)],
             }));
           },
           done: (text, reason) => {
             const live = client.snapshot();
-            if (!current.current) return;
+            if (current.current !== capture) return;
             const auto = current.current.auto;
             current.current = undefined;
             set(undefined);
+            if (mobileSend) {
+              if (reason === 'discard' || live.account?.deviceId !== original) return;
+              if (text.trim()) {
+                // Keep partial text on interruptions in its original conversation.
+                // The live draft still owns the quote and any pasted material.
+                const latest = live.drafts[draftKey];
+                const full = appendVoice(latest?.text ?? '', text);
+                client.draft(draftKey, full, latest?.quote, latest?.paste);
+                if (reason) say(tr('听写中断，已保留未确认的文字'));
+                else if (full.length > field.maxLength) say(tr('草稿超出长度限制，请删减后发送'));
+                else if (auto) {
+                  if (
+                    latest === draft &&
+                    target &&
+                    live.selected === target &&
+                    live.status === 'ready' &&
+                    live.staged[target] === files &&
+                    document.hasFocus() &&
+                    !document.hidden &&
+                    !field.closest('[inert]') &&
+                    !document.querySelector('dialog[open]')
+                  ) {
+                    mobileSend();
+                  } else say(tr('草稿已更新，请确认后发送'));
+                }
+                return;
+              }
+            }
             if (
               live.account?.deviceId !== original ||
               live.drafts[draftKey] !== draft ||
@@ -140,7 +181,8 @@ export function useVoice({ input, draftKey, member, project, onlyFocused, direct
         }),
       };
       current.current = capture;
-      set({ phase: 'starting', text: before, levels: [] });
+      set({ phase: 'starting', text: mobile ? '' : before, levels: [] });
+      if (mobile) api.platform.haptic?.();
     } catch (e) {
       notifyError(e);
     }
@@ -149,14 +191,18 @@ export function useVoice({ input, draftKey, member, project, onlyFocused, direct
     return () => {
       const capture = current.current;
       if (capture) {
-        capture.abort('discard');
+        capture.abort(mobile ? 'speech_cancelled' : 'discard');
         current.current = undefined;
       }
     };
-  }, [target, draftKey, draft, device]);
+  }, [target, draftKey, mobile ? undefined : draft, device, mobile]);
   useLayoutEffect(() => {
-    if (!online || disabled) current.current?.abort('speech_cancelled');
-  }, [online, disabled]);
+    if (
+      current.current &&
+      (!online || disabled || !supported || (mobile && input.current?.closest('[inert]')))
+    )
+      current.current.abort('speech_cancelled');
+  });
   useLayoutEffect(() => {
     if (preview && input.current) input.current.scrollTop = input.current.scrollHeight;
   }, [preview?.text]);
@@ -171,7 +217,7 @@ export function useVoice({ input, draftKey, member, project, onlyFocused, direct
         else stop(false);
         return;
       }
-      if (document.querySelector('dialog[open]') || (e.repeat && !current.current)) return;
+      if (mobile || document.querySelector('dialog[open]') || (e.repeat && !current.current)) return;
       const field = input.current;
       if (!field || !field.getClientRects().length) return;
       if (
@@ -201,6 +247,7 @@ export function useVoice({ input, draftKey, member, project, onlyFocused, direct
       if (
         current.current &&
         e.target instanceof Element &&
+        !e.target.closest('.voice-room') &&
         !input.current?.closest('.composer')?.contains(e.target)
       )
         interrupt();
@@ -218,13 +265,25 @@ export function useVoice({ input, draftKey, member, project, onlyFocused, direct
   });
   const ending = preview?.phase === 'finishing';
   return {
-    text: preview?.text ?? draft?.text ?? '',
+    text: (!mobile && preview ? preview.text : draft?.text) ?? '',
     active: !!preview,
     button:
-      supported && !preview ? (
+      supported && mobile ? (
+        <PhoneVoice
+          key={draftKey}
+          disabled={!online || !!disabled}
+          hasDraft={!!(draft || (direct && files?.length))}
+          preview={preview}
+          start={() => start()}
+          stop={stop}
+          pause={() => current.current?.pause()}
+          abort={(reason) => current.current?.abort(reason)}
+          haptic={api.platform.haptic}
+        />
+      ) : supported && !preview ? (
         <Icon
           icon={Mic}
-          label={tr("语音输入")}
+          label={tr('语音输入')}
           title={[tr('语音输入'), preferences.shortcut].filter(Boolean).join(' · ')}
           disabled={!online || disabled}
           onClick={() => start()}
@@ -234,7 +293,7 @@ export function useVoice({ input, draftKey, member, project, onlyFocused, direct
           }}
         />
       ) : null,
-    strip: preview && (
+    strip: !mobile && preview && (
       <div className="voice-controls">
         <Mic size={15} />
         <span role="status">{hints[preview.phase]}</span>
@@ -251,8 +310,8 @@ export function useVoice({ input, draftKey, member, project, onlyFocused, direct
             onClick={() => current.current?.pause()}
           />
         )}
-        <Icon icon={X} label={tr("取消听写")} onClick={() => current.current?.abort('discard')} />
-        <Icon icon={Square} label={tr("结束听写")} disabled={ending} onClick={() => stop(true)} />
+        <Icon icon={X} label={tr('取消听写')} onClick={() => current.current?.abort('discard')} />
+        <Icon icon={Square} label={tr('结束听写')} disabled={ending} onClick={() => stop(true)} />
       </div>
     ),
   };

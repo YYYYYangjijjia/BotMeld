@@ -241,6 +241,9 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             }
             let catalog = try JSONSerialization.jsonObject(with: body)
             return ["installed": installed, "catalog": catalog] as ObjectMap
+        case "haptic":
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            return NSNull()
         case "restore", "pair":
             guard !pairing else { throw Failure("pairing_busy") }
             let create = action == "pair"

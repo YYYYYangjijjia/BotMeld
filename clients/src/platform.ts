@@ -118,6 +118,7 @@ export interface Platform {
   kind?: 'windows' | 'ios' | 'android';
   notificationPermission?(): Promise<Reply<SystemPermission>>;
   dismiss?(item: string): void;
+  haptic?(): void;
   voice?(frame: import('./speech.ts').VoiceInput): Promise<Reply<null>>;
   transports?(): Promise<Reply<Routes | null>>;
   switchTransport?(target: Transport): Promise<Reply<Connection>>;

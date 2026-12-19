@@ -77,3 +77,25 @@ export function keywords(items: string[]) {
 export function insertVoice(text: string, from: number, to: number, transcript: string) {
   return text.slice(0, from) + transcript + text.slice(to);
 }
+
+export function appendVoice(text: string, transcript: string) {
+  const segment = transcript.trim();
+  return !segment ? text : text + (text && !/\s$/.test(text) ? '\n' : '') + segment;
+}
+
+export type VoiceZone = 'keep' | 'cancel' | 'send';
+export const voiceArc = 'M -25 68 Q 60 40 145 35';
+
+// Coordinates match the mirrored stroked paths in the 375 × 180 SVG. x is
+// linear along the quadratic, with a semicircular cap toward the centre.
+export function voiceZone(x: number, y: number, previous: VoiceZone): VoiceZone {
+  if (x < 0 || x > 375 || y < 0 || y > 180) return 'keep';
+  const side = x < 187.5 ? 'cancel' : 'send';
+  const local = Math.min(x, 375 - x);
+  const t = (local + 25) / 170;
+  const distance = local > 145
+    ? Math.hypot(local - 145, y - 35)
+    : Math.abs(y - (68 - 56 * t + 23 * t * t));
+  // Leave the gap between the two caps neutral even after magnetism.
+  return distance <= (previous === side ? 37 : 30) ? side : 'keep';
+}
