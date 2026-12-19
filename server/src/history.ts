@@ -130,6 +130,7 @@ export class History {
           'native_session',
           'directory_files',
           'attachment_read',
+          'attachment_search',
           'quick_read',
           'quick_search',
           'memory_read',

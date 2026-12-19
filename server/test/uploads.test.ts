@@ -6,6 +6,7 @@ import { readdirSync, symlinkSync, renameSync, readFileSync, lstatSync } from 'n
 import { connected, request } from './connected.ts';
 import type { Uploads } from '../src/uploads.ts';
 import { until } from './util.ts';
+import { upload } from './material-fixture.ts';
 
 const path = '/attachments';
 const id1 = '1'.repeat(32),
@@ -155,7 +156,7 @@ test('bounded uploads reject malformed names, wrong checksum and symlink substit
   const config = begin(id1, data);
   await assert.rejects(post({ ...config, name: '../outside' }), /invalid_attachment/);
   await assert.rejects(post({ ...config, sessionId: 'unknown' }), /invalid_attachment_target/);
-  await assert.rejects(post({ ...config, bytes: 32 * 1024 * 1024 + 1 }), /attachment_size/);
+  await assert.rejects(post({ ...config, bytes: 128 * 1024 * 1024 + 1 }), /attachment_size/);
   await post(config);
   await assert.rejects(post(part(id1, Buffer.from('fail'))), /attachment_checksum/);
   assert.deepEqual(readdirSync(dir), []);
@@ -201,4 +202,33 @@ test('device administrators can change shared cache capacity without evicting fi
   assert.equal(end.revision, 2);
   assert.equal(end.used, 2097153);
   assert.equal(end.items[0]?.id, id1);
+});
+
+test('only management can save to the originating writable project, without overwriting paths or dropping originals', async t => {
+  let now = Date.now();
+  const { app, cmd, pair, admin, server, replies, state } = await connected(t, () => now);
+  t.after(() => server.close());
+  const sid = cmd('global', 'project', { name: 'Test', projectId: 'sample' }).sessionId;
+  const file = Buffer.from('project sample');
+  const id = upload(app, sid, 'original.csv', file);
+  const draft = upload(app, sid, 'unused.csv', Buffer.from('unused'));
+  const row = () => app.uploads.list('server', sid, id).items[0]!;
+  const save = () => ({ kind: 'save', id, version: row().version });
+  await assert.rejects(request(admin, path, save()), /attachment_not_ready/);
+  await request(admin, '/messages', { ...msg('projectMessage', [id], sid), text: 'hello' });
+  await until(() => replies(sid).length && !state(sid)?.active);
+  const other = await pair('windows');
+  await assert.rejects(request(other.c, path, save()), /device_admin_required/);
+  await assert.rejects(request(admin, path, { ...save(), path: '/other' }), /unknown_field/);
+  const saved = await request<{path:string}>(admin, path, save());
+  assert.equal(saved.path, 'attachment-' + id + '.csv');
+  const dest = join(app.work.files.workspace({ kind: 'project', id: 'sample' }), saved.path);
+  assert.deepEqual(readFileSync(dest), file);
+  await assert.rejects(request(admin, path, save()), /attachment_conflict/);
+  now += 100 * 86_400_000;
+  await app.sweep();
+  assert.equal(app.uploads.list('server', sid, draft).items.length, 0);
+  assert.equal(row().id, id);
+  await request(admin, path, { ...save(), kind: 'remove' });
+  assert.deepEqual(readFileSync(dest), file);
 });

@@ -74,6 +74,8 @@ async function main() {
   delete process.env.BOTMELD_FILE_WRITE_ROOTS;
   delete process.env.BOTMELD_FILE_ROOTS;
   const options = {
+    attachmentMiB: Number(process.env.BOTMELD_ATTACHMENT_MIB ?? 128),
+    attachmentCount: Number(process.env.BOTMELD_ATTACHMENT_COUNT ?? 16),
     extensions: {
       root:dirname(file),env:process.env,
       mcp:{stdio:process.env.BOTMELD_MCP_STDIO ? JSON.parse(process.env.BOTMELD_MCP_STDIO) : undefined},

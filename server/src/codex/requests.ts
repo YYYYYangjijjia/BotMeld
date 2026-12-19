@@ -25,7 +25,15 @@ export const consultTool = {
 };
 // Bridge callbacks are process-local identities. No JSON-RPC ID can answer
 // or cancel a pending request from the other transport.
-export type ToolReply = (success: boolean, text: string) => void;
+export type ToolReply = (success: boolean, text: string, image?: string) => void;
+
+// Only the trusted attachment tool can return a native image. Never interpret
+// arbitrary tool text, including a user-uploaded data URL, as media.
+export function toolContent(text: string, image?: string) {
+  if (!image) return [{ type: 'text', text }];
+  const separator = image.indexOf(';base64,');
+  return [{ type: 'image', mimeType: image.slice(5, separator), data: image.slice(separator + 8) }];
+}
 type Origin = RpcId | ToolReply;
 type Pending = { rpcId: Origin; turnId: string; request: Decision; dynamic: boolean };
 // Registered by trusted server code only. The model cannot supply a caller,
@@ -157,11 +165,15 @@ export class Requests {
     if (tool && !tool.approval && typeof p.turnId === 'string' && record(p.arguments) && this.size < 32) {
       const controller = new AbortController();
       this.calls.set(rpcId, { turn: p.turnId, controller });
+      const imageMode = tool.name === 'attachment_read' && p.arguments.mode === 'image';
       const finish = (success: boolean, text: string) => {
         if (this.calls.get(rpcId)?.controller !== controller) return;
         this.calls.delete(rpcId);
-        if (typeof rpcId === 'function') rpcId(success, text);
-        else this.wire.respond(rpcId, { success, contentItems: [{ type: 'inputText', text }] });
+        const image = imageMode && success && text.startsWith('data:image/') ? text : undefined;
+        if (typeof rpcId === 'function') rpcId(success, image ? '' : text, image);
+        else this.wire.respond(rpcId, { success, contentItems: [
+          image ? { type: 'inputImage', imageUrl: image } : { type: 'inputText', text },
+        ] });
       };
       void tool.run(p.arguments, controller.signal).then(
         (text) => finish(true, text),

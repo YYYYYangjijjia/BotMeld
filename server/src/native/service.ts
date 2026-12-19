@@ -256,7 +256,7 @@ export class NativeSessions {
     const text = inputText(input.text);
     const botId = input.botId === undefined ? undefined : safeId(input.botId);
     const source = sourceOf(input);
-    const ids = identifiers(input.attachments, 8);
+    const ids = identifiers(input.attachments, this.app.uploads.limits.countLimit);
     const verify = (current: Link) => {
       this.access.device(peer);
       if (

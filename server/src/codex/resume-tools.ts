@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Fault, record, type Dict } from '../common.ts';
 import type { Host } from './host.ts';
-import type { Requests, ToolReply } from './requests.ts';
+import { toolContent, type Requests, type ToolReply } from './requests.ts';
 import type { RpcId, Wire } from './wire.ts';
 
 type Tool = { name: string; inputSchema: Dict; description: string };
@@ -239,9 +239,9 @@ export class ResumeTools {
       )
         return this.respond(id, false, 'tool_unavailable');
       this.used.add(key);
-      const reply: ToolReply = (success, text) => {
+      const reply: ToolReply = (success, text, image) => {
         if (!this.tickets.delete(key)) return;
-        this.respond(id, success, text);
+        this.respond(id, success, text, image);
       };
       this.tickets.set(key, { reply, call: { id, name: p.name, args, turnId } });
       this.acpCall(p.name, args, reply);
@@ -291,8 +291,8 @@ export class ResumeTools {
     }
     return true;
   }
-  private respond(id: RpcId, ok: boolean, text: string) {
-    this.send(id, { isError: !ok, content: [{ type: 'text', text }] });
+  private respond(id: RpcId, ok: boolean, text: string, image?: string) {
+    this.send(id, { isError: !ok, content: toolContent(text, image) });
   }
   private dispatch(key: string, t: Ticket) {
     const { item, call } = t;
@@ -304,9 +304,9 @@ export class ResumeTools {
       !isDeepStrictEqual(item.arguments ?? {}, call.args)
     )
       return this.drop(key);
-    t.reply = (success, text) => {
+    t.reply = (success, text, image) => {
       this.tickets.delete(key);
-      this.respond(call.id, success, text);
+      this.respond(call.id, success, text, image);
     };
     this.requests.open(t.reply, 'item/tool/call', {
       turnId: call.turnId,

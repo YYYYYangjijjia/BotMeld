@@ -1,13 +1,13 @@
 // Each member owns a separate binding per provider. Only explicitly managed
 // sessions receive workspace tools. Discovery and quick chats remain isolated.
-import type { InlineImage, Media } from './materials.ts';
+import type { InlineImage } from './materials.ts';
 import { intentPolicy, parseIntent, type Intent } from './codex/intent.ts';
 import { Host } from './codex/host.ts';
 import { ResumeTools } from './codex/resume-tools.ts';
 import { ManagedTools, type Managed } from './managed-tools.ts';
 import type { Answer } from './codex/events.ts';
 import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -72,6 +72,28 @@ function workspace(root: string, provider: ChatProvider) {
       throw new Fault('native_unverified');
   }
   return cwd;
+}
+
+// AGY 1.6 reports MCP calls as execute. Distinguish them by structured
+// provider fields only, never a human-readable title containing a tool name.
+// ManagedTools then checks the live catalog; the relay authorizes the actual
+// arguments once more against the session and turn.
+export function acpToolName(call: Dict) {
+  const kind = String(call.kind);
+  if (kind !== 'execute' && kind !== 'other') return kind.startsWith('mcp') ? 'unknown' : kind;
+  const raw = call.rawInput;
+  if (call.name === 'call_mcp_tool' && record(raw) && isDeepStrictEqual(raw, call.args) &&
+      raw.ServerName === 'botmeld' && typeof raw.ToolName === 'string' &&
+      Object.keys(raw).every(k => ['Arguments', 'ServerName', 'ToolName'].includes(k)) &&
+      (record(raw.Arguments) || typeof raw.Arguments === 'string'))
+    return 'mcp_botmeld_' + raw.ToolName;
+  // Older AGY versions used kind=other without a tool name. Never map an
+  // execute request, conflicting metadata or a raw command via this path.
+  if (kind === 'other' && call.name === undefined && call.args === undefined &&
+      typeof call.title === 'string' && /^Run mcp_botmeld_[a-z0-9_]+$/.test(call.title) &&
+      (!raw || (record(raw) && !('CommandLine' in raw || 'ServerName' in raw || 'ToolName' in raw))))
+    return call.title.slice(4);
+  return kind;
 }
 
 function agyProfile(root: string, work: Managed) {
@@ -189,6 +211,7 @@ type Turn = {
   clientId: string;
   text: string;
   observed: boolean;
+  humanInput: boolean;
   observedModel?: string;
   stopping: boolean;
   done: ReturnType<typeof Promise.withResolvers<boolean>>;
@@ -213,11 +236,6 @@ export class ChatSession {
   private ready = false;
   private confirmedToolFree = false;
   private imageInput = false;
-  media(): Media {
-    if (!this.tools) throw new Fault('text_only_engine', 409);
-    const images = this.provider === 'claude' || this.imageInput;
-    return { textBytes: 0, imageBytes: 0, images: images ? [] : undefined };
-  }
   threadId: string = randomUUID();
   accountKey = '';
   model = '';
@@ -358,10 +376,7 @@ export class ChatSession {
           ) {
             const tc = value.toolCall;
             const once = value.options.find((o) => record(o) && o.kind === 'allow_once');
-            const name =
-              tc.kind === 'other' && typeof tc.title === 'string' && tc.title.startsWith('Run mcp_botmeld_')
-                ? tc.title.slice(4)
-                : String(tc.kind);
+            const name = acpToolName(tc);
             const turn = this.running;
             this.ack(turn);
             this.tools.permission(id, name, record(tc.rawInput) ? tc.rawInput : {}, (ok) => {
@@ -372,7 +387,7 @@ export class ChatSession {
                       ? { outcome: 'selected', optionId: once.optionId }
                       : { outcome: 'cancelled' },
                 });
-            });
+            }, tc.locations);
             return;
           }
           wire.decline(id);
@@ -395,12 +410,7 @@ export class ChatSession {
         }
         if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
           this.ack(this.running);
-          const name =
-            update.kind === 'other' &&
-            typeof update.title === 'string' &&
-            update.title.startsWith('Run mcp_botmeld_')
-              ? update.title.slice(16)
-              : update.kind;
+          const name = update.kind && acpToolName(update).replace(/^mcp_botmeld_/, '');
           this.tools?.activity(update.toolCallId, name, update.status, update.rawInput);
           this.host.capture();
         }
@@ -705,6 +715,10 @@ export class ChatSession {
   private complete(turn: Turn, status: 'completed' | 'interrupted' | 'failed') {
     if (this.running !== turn || this.closed) return;
     if (status === 'completed') this.ack(turn);
+    // ACP may end a denied file read with end_turn and no answer at all.
+    // Report the failed interaction instead of acknowledging a blank reply.
+    const empty = status === 'completed' && turn.humanInput && !turn.text.trim();
+    if (empty) status = 'failed';
     if (turn.text)
       this.emit({
         type: 'message.completed',
@@ -717,7 +731,7 @@ export class ChatSession {
     this.bridge?.reset();
     this.running = undefined;
     turn.done.resolve(status !== 'failed');
-    this.emit({ type: 'turn.completed', turnId: turn.id, status });
+    this.emit({ type: 'turn.completed', turnId: turn.id, status, ...(empty && { issue: 'empty_response' as const }) });
   }
   private lost() {
     if (this.closed) return;
@@ -738,10 +752,10 @@ export class ChatSession {
   async idleCheck() {
     return this.busy ? ('busy' as const) : ('clear' as const);
   }
-  async send(input: () => { text: string; clientUserMessageId: string; inlineImages?: InlineImage[] }) {
+  async send(input: () => { text: string; clientUserMessageId: string; inlineImages?: InlineImage[]; humanInput?: boolean }) {
     if (this.closed || !this.proc.stdin.writable) throw new Fault('engine_closed');
     if (this.running) throw new Fault('turn_in_progress');
-    const { text, clientUserMessageId, inlineImages = [] } = input();
+    const { text, clientUserMessageId, inlineImages = [], humanInput = true } = input();
     if (inlineImages.length && (!this.tools || (this.wire && !this.imageInput)))
       throw new Fault('text_only_engine', 409);
     const turn: Turn = {
@@ -749,6 +763,7 @@ export class ChatSession {
       clientId: clientUserMessageId,
       text: '',
       observed: false,
+      humanInput,
       stopping: false,
       done: Promise.withResolvers<boolean>(),
     };

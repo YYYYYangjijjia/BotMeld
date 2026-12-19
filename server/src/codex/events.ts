@@ -52,6 +52,7 @@ export type TurnStatus = 'completed' | 'interrupted' | 'failed';
 type Issue =
   | 'quota_exhausted'
   | 'rate_limited'
+  | 'empty_response'
   | 'context_full'
   | 'permission_denied'
   | 'login_required'

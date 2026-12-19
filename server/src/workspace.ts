@@ -60,6 +60,8 @@ export function workspace(app: Runtime, device = 'server') {
     managedEngines: app.chatEngines,
     workerSelection: app.chatEngines,
     managedAttachments: app.chatEngines,
+    attachmentLimits: app.uploads.limits,
+    attachmentSave: true,
     nativeSessions: !!app.native,
     serverPresets: true,
     presetsVersion: app.presets.version,
