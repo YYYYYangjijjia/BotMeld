@@ -73,7 +73,7 @@ async function exercise(browser,width) {
   await check("dictation.phase==='ready' && dictation.text===voiceExample.final");
   await fit();
   await tap('voiceFinish');
-  await check("current().draft==='原草稿'+voiceExample.final && !current().jobs?.length");
+  await check("current().draft==='原草稿'+(handset.matches?'\\n':'')+voiceExample.final && !current().jobs?.length");
   await act('speechWords');
   await tap('speechSwitch dynamic project');
   await tap('close');

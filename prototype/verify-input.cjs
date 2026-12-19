@@ -63,6 +63,7 @@ async function exercise(browser,width) {
   const input=page.locator('#send textarea');
   const fit=()=>check("[...document.querySelectorAll('#send,#post,#pane,.voice-controls,.compose-tools,.my-turn,.cache-page,#box[open]')].every(e=>e.scrollWidth<=e.clientWidth+3)");
   const add = async (scope,files)=>{
+    if(width<760 && scope==='send') await click('phoneTools');
     const chooser=page.waitForEvent('filechooser');
     await click('attach '+scope);
     const picker=await chooser;
@@ -73,12 +74,14 @@ async function exercise(browser,width) {
   await input.evaluate(el=>el.setSelectionRange(1,3));
   await click('voiceStart send');
   await tick(1600);
-  await check("$('#send textarea').readOnly && $('#send textarea').value.startsWith('前请') && $('#send textarea').value.endsWith('后')");
+  if (width<760) await check("$('#send textarea').readOnly && $('#send textarea').value==='前原文后' && $('.voice-transcript').innerText.startsWith('请')");
+  else await check("$('#send textarea').readOnly && $('#send textarea').value.startsWith('前请') && $('#send textarea').value.endsWith('后')");
   await fit();
   await click('voicePause');
-  const paused=await input.inputValue();
+  const transcript=()=>width<760?page.innerText('.voice-transcript'):input.inputValue();
+  const paused=await transcript();
   await tick(1600);
-  assert.equal(await input.inputValue(),paused);
+  assert.equal(await transcript(),paused);
   await click('voicePause');
   await page.keyboard.press('Escape');
   assert.equal(await input.inputValue(),'前原文后');
@@ -145,6 +148,7 @@ async function exercise(browser,width) {
   await click('run');
   await run("for(const name of ['drop','paste']) {const data=new DataTransfer();data.items.add(new File(['note'],'说明.txt'));$('#send textarea').dispatchEvent(name==='drop'?new DragEvent(name,{dataTransfer:data,bubbles:true}):new ClipboardEvent(name,{clipboardData:data,bubbles:true}));}");
   await check("current().uploads.length===2");
+  if(width<760) await click('phoneTools');
   await click('enqueue');
   await check('current().queue.at(-1).attachments.length===2');
   await act('editQueue 0');
@@ -153,6 +157,7 @@ async function exercise(browser,width) {
   await click('voiceStart send');
   await tick(1700);
   await click('voiceFinish');
+  await tick(300);
   await page.click('#send .primary');
   await check("$('#decision') && current().uploads.length===2");
   await page.click('#decision .primary');

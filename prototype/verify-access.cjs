@@ -15,7 +15,11 @@ async function exercise(browser,width) {
   const check = async expr => assert.ok(await page.evaluate(expr),expr);
   const scope = async () => (await page.locator('#roleLibrary[open]').count()) ? '#roleLibrary ' :
     (await page.locator('#box[open]').count()) ? '#box ' : '';
-  const tap = async action => page.locator((await scope())+'[data-do="'+action+'"]:visible').first().click();
+  const tap = async action => {
+    if (width<760 && ['accessDesk','delegate'].includes(action) && !await scope())
+      await page.click('#send [data-do=phoneTools]');
+    await page.locator((await scope())+'[data-do="'+action+'"]:visible').first().click();
+  };
   const fill = async (name,value) => page.fill((await scope())+'[name="'+name+'"]',value);
   const select = async (name,value) => page.selectOption((await scope())+'[name="'+name+'"]',value);
   const submit = async () => page.click((await scope())+'button[type=submit]');

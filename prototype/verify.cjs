@@ -158,6 +158,7 @@ const path = require('node:path');
         await page.selectOption('#profile [name=model]', 'GPT · 快速');
         await page.click('#profile button.primary');
         await verify('current().engine==="Codex"&&current().model==="GPT · 快速"');
+        if (width < 760) await click('phoneTools');
         await click('files');
         await click('file 2');
         await page.frameLocator('iframe').locator('meter').waitFor();
