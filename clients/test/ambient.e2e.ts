@@ -269,6 +269,8 @@ test(
     await button('切换工作栏').click();
     await button('关闭右栏').waitFor();
     await d.size(390, 760);
+    // The native window can resize before React commits the phone layout.
+    await p.locator('.workspace > .home-layer').waitFor({ state: 'attached' });
     assert.equal(await button('聊天背景').count(), 0);
   },
 );
