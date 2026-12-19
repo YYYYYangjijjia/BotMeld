@@ -1,5 +1,5 @@
 import { tr,locale } from './locale.ts';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Empty, Row } from './shared.tsx';
 import { ArchiveUndo, useQuickActions } from './QuickChats.tsx';
 import { assistant, hasDraft, recentConversations } from './quick.ts';
@@ -30,11 +30,20 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import type { Member, Project } from './api.ts';
+import type { Attention, Member, Project } from './api.ts';
 import { caption, useUI, type HomePage } from './context.ts';
 import { MonitorDock } from './Monitors.tsx';
 import { UpdateEntry } from './Updates.tsx';
 import { Avatar, Badge, Icon, Logo, ProjectIcon, Swatches, Time } from './shared.tsx';
+
+// Message notices can represent several unseen messages in the same session.
+// Requests have a separate, deduplicated count from the workspace snapshot.
+function unseen(items: Attention[], sid?: string) {
+  return items.reduce((count, item) => {
+    if (item.closed || item.readAt || item.requestId || (sid && sid !== item.sessionId)) return count;
+    return count + ('unreadCount' in item && typeof item.unreadCount === 'number' ? item.unreadCount : 1);
+  }, 0);
+}
 
 function Section({
   title,
@@ -70,7 +79,7 @@ function Contact({ member: m, large = false }: { member: Member; large?: boolean
   const workers = members.filter(
     (w) => w.role === 'worker' && (!(w.routineId || w.temporary) || w.pinned || w.sessionId === current?.sessionId) && (w.managerId ?? w.creatorId) === m.id && (!w.archived || w.sessionId === current?.sessionId),
   );
-  const unread = data.inbox.filter((i) => i.sessionId === m.sessionId && !i.readAt && !i.requestId).length;
+  const unread = unseen(data.inbox, m.sessionId);
   const pending = home.counts.sessions[m.sessionId] ?? 0;
   const own = m.role === 'worker',
     active = current?.sessionId === m.sessionId;
@@ -191,7 +200,7 @@ export function Navigation({ close }: { close: () => void }) {
     (m) => (m.role === 'bot' || m.direct) && m.scope.kind === 'private' && !m.archived && !m.quick,
   );
   const conversations = recentConversations(members, data.showQuick, true);
-  const unread = data.inbox.filter((a) => !a.readAt && !a.requestId).length;
+  const unread = unseen(data.inbox);
   return (
     <>
       <div className="nav-head">
@@ -282,13 +291,26 @@ export function Navigation({ close }: { close: () => void }) {
   );
 }
 
-function QuickEye() {
+function QuickEye({ mobile = false }: { mobile?: boolean }) {
   const { data, client } = useUI();
+  const Glyph = data.showQuick ? Eye : EyeOff;
+  if (mobile)
+    return (
+      <button
+        className="quick-visibility"
+        aria-pressed={data.showQuick}
+        aria-label={data.showQuick ? tr('隐藏独立对话') : tr('显示独立对话')}
+        onClick={() => client.setShowQuick(!data.showQuick)}
+      >
+        <Glyph size={16} />
+        <span className="clip">{data.showQuick ? tr('独立对话') : tr('已隐藏')}</span>
+      </button>
+    );
   return (
     <Icon
       label={data.showQuick ? tr('隐藏独立对话') : tr('显示独立对话')}
       title={data.showQuick ? tr('在本机隐藏最近的独立对话') : tr('在本机显示最近的独立对话')}
-      icon={data.showQuick ? Eye : EyeOff}
+      icon={Glyph}
       size={17}
       onClick={() => client.setShowQuick(!data.showQuick)}
     />
@@ -312,6 +334,7 @@ function QuickRow({ member: m }: { member: Member }) {
         {hasDraft(data, m.sessionId) && <small className="accent">{tr("草稿")}</small>}
         {m.archivePending && <small>{tr("待归档")}</small>}
         {m.busy && <span className="busy-dot" aria-label={tr("工作中")} />}
+        <Badge count={unseen(data.inbox, m.sessionId)} unread />
         <Badge count={home.counts.sessions[m.sessionId]} />
       </button>
       <Icon label={m.name + tr(' · 管理独立对话')} icon={MoreHorizontal} size={16} onClick={menu} />
@@ -323,7 +346,7 @@ function MobileContact({ member: m }: { member: Member }) {
   const { home, go, open, data } = useUI();
   const { update, busy } = useQuickActions();
   const sid = m.sessionId;
-  const unread = data.inbox.filter((i) => i.sessionId === sid && !i.readAt && !i.requestId).length;
+  const unread = unseen(data.inbox, sid);
   const draft = data.drafts[sid];
   const preview = hasDraft(data, sid)
     ? tr('[草稿] ') + (draft?.text || draft?.paste || tr('未发内容'))
@@ -437,7 +460,8 @@ function MobileContact({ member: m }: { member: Member }) {
           <span className="nav-title">
             <strong className="clip">{m.name}</strong>
             {m.pinned && <Pin size={13} className="accent" />}
-            {project && <small className="clip">{project.name}</small>}
+            {project && <small className="clip scope-tag">{project.name}</small>}
+            {m.quick && <small className="clip scope-tag">{tr('独立对话')}</small>}
             {m.archivePending && <small>{tr("待归档")}</small>}
             <Time at={m.recent?.at} short />
           </span>
@@ -459,33 +483,55 @@ const pages = {
 };
 
 export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (p: HomePage) => void }) {
-  const { members, home, data, open, go, showProject } = useUI();
+  const { members, home, data, open, go, showProject, dark, setDark, online } = useUI();
   const [directory, setDirectory] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  const positions = useRef(new Map<string, number>());
+  const view = page === 'messages' && directory ? 'directory' : page;
+  useLayoutEffect(() => {
+    const el = list.current!;
+    el.scrollTop = positions.current.get(view) ?? 0;
+  }, [view]);
   const recent = recentConversations(members, data.showQuick);
-  const unread = data.inbox.filter((i) => !i.readAt && !i.requestId).length;
+  const unread = unseen(data.inbox);
   return (
-    <div className="mobile-home">
+    <div className="mobile-home" data-page={view}>
       <header className="row">
-        <h1 className="fill">{pages[page].name}</h1>
-        {page === 'messages' && <QuickEye />}
-        {page !== 'me' && <Icon label={tr("搜索")} icon={Search} onClick={() => open({ kind: 'search' })} />}
+        <h1>{pages[page].name}</h1>
+        {view === 'messages' && <QuickEye mobile />}
+        <span className="fill" />
+        {page === 'projects' && data.account?.manage && (
+          <button
+            className="link"
+            aria-label={tr('接入已有项目')}
+            onClick={() => open({ kind: 'repositories' })}
+          >
+            {tr('接入')}
+          </button>
+        )}
+        {page !== 'me' && <Icon label={tr('搜索')} icon={Search} onClick={() => open({ kind: 'search' })} />}
         {page === 'messages' && (
           <Icon
-            label={tr("找人或新建全局助手")}
-            icon={Plus}
+            label={tr('找人或新建全局助手')}
+            icon={directory ? X : Plus}
             aria-expanded={directory}
             onClick={() => setDirectory(!directory)}
           />
         )}
         {page === 'projects' && (
-          <Icon label={tr("新建项目")} icon={Plus} onClick={() => open({ kind: 'newProject' })} />
+          <Icon label={tr('新建项目')} icon={Plus} onClick={() => open({ kind: 'newProject' })} />
         )}
       </header>
-      <div key={page} className="scroll">
+      <div
+        key={view}
+        ref={list}
+        className="scroll"
+        onScroll={(e) => positions.current.set(view, e.currentTarget.scrollTop)}
+      >
         {page === 'messages' &&
           (directory ? (
             <>
-              <Row icon={Plus} titleText={tr("新建全局助手")} onClick={() => open({ kind: 'newBot' })} />
+              <Row icon={Plus} titleText={tr('新建全局助手')} onClick={() => open({ kind: 'newBot' })} />
               {members.filter(assistant).map((m) => (
                 <Row
                   key={m.sessionId}
@@ -506,12 +552,25 @@ export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (
           ) : (
             <>
               <Row
-                icon={Inbox}
-                titleText={tr("收件箱")}
+                className={'mobile-inbox' + (home.counts.total ? ' pending' : '')}
+                lead={
+                  <span className="inbox-mark">
+                    <Inbox size={19} />
+                  </span>
+                }
+                titleText={tr('收件箱')}
+                detail={
+                  home.counts.total
+                    ? home.counts.total + tr(' 项待处理')
+                    : unread
+                      ? unread + tr(' 条未读')
+                      : tr('没有待处理的消息')
+                }
                 tail={
                   <>
                     <Badge count={unread} unread />
                     <Badge count={home.counts.total} />
+                    <ChevronRight size={15} />
                   </>
                 }
                 onClick={() => open({ kind: 'inbox' })}
@@ -519,7 +578,7 @@ export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (
               {recent.map((m) => (
                 <MobileContact key={m.sessionId} member={m} />
               ))}
-              {!recent.length && <Empty>{tr("点右上角的加号找助手，或从右下角开始独立对话。")}</Empty>}
+              {!recent.length && <Empty>{tr('点右上角的加号找助手，或从右下角开始独立对话。')}</Empty>}
             </>
           ))}
         {page === 'projects' && (
@@ -532,11 +591,24 @@ export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (
               return (
                 <Row
                   key={p.id}
-                  lead={<ProjectIcon p={p} size={22} />}
+                  className="project-card"
+                  lead={
+                    <span className="mobile-icon">
+                      <ProjectIcon p={p} size={22} />
+                    </span>
+                  }
                   titleText={p.name}
                   detail={bots.length + tr(' 位助手') + (manager ? tr(' · 协调者 ') + manager.name : '')}
                   tail={
                     <>
+                      <span className="team-stack">
+                        {bots
+                          .sort((a, b) => Number(b === manager) - Number(a === manager))
+                          .slice(0, 3)
+                          .map((m) => (
+                            <Avatar key={m.id} member={m} size={27} />
+                          ))}
+                      </span>
                       <Badge count={home.counts.projects[p.id]} />
                       <ChevronRight size={16} />
                     </>
@@ -546,35 +618,64 @@ export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (
               );
             })}
             {!home.projects.length && (
-              <Row icon={Plus} titleText={tr("创建第一个项目")} onClick={() => open({ kind: 'newProject' })} />
+              <Row
+                icon={Plus}
+                titleText={tr('创建第一个项目')}
+                onClick={() => open({ kind: 'newProject' })}
+              />
             )}
           </>
         )}
         {page === 'me' && (
           <>
-            <Row icon={History} titleText={tr("独立对话与归档")} onClick={() => open({ kind: 'history' })} />
-            <Row icon={Paperclip} titleText={tr("附件缓存")} onClick={() => open({ kind: 'cache' })} />
-            <Row
-              icon={Monitor}
-              titleText={tr("服务器与设备")}
-              detail={data.account?.name}
-              onClick={() => open({ kind: 'devices' })}
-            />
-            <Row icon={Settings2} titleText={tr("设置")} onClick={() => open({ kind: 'settings' })} />
+            <div className="mobile-account">
+              <Logo />
+              <button className="connection" onClick={() => open({ kind: 'devices' })}>
+                <i className={online ? 'ok' : ''} />
+                {online ? tr('已连接') : tr('连接中')}
+              </button>
+            </div>
+            <div className="mobile-options">
+              <Row
+                icon={History}
+                titleText={tr('独立对话与归档')}
+                onClick={() => open({ kind: 'history' })}
+              />
+              <Row icon={Paperclip} titleText={tr('附件缓存')} onClick={() => open({ kind: 'cache' })} />
+              <Row
+                icon={LayoutDashboard}
+                titleText={tr('状态概览')}
+                onClick={() => open({ kind: 'monitors' })}
+              />
+            </div>
+            <div className="mobile-options">
+              <Row
+                icon={Monitor}
+                titleText={tr('服务器与设备')}
+                detail={data.account?.name}
+                onClick={() => open({ kind: 'devices' })}
+              />
+              <Row icon={Settings2} titleText={tr('设置')} onClick={() => open({ kind: 'settings' })} />
+              <div className="mobile-appearance row">
+                <Icon label={tr('切换明暗')} icon={dark ? Sun : Moon} onClick={() => setDark(!dark)} />
+                <span className="fill" />
+                <Swatches />
+              </div>
+            </div>
           </>
         )}
       </div>
       {page === 'messages' && !directory && (
         <Icon
           className="mobile-new"
-          label={tr("新建独立对话")}
+          label={tr('新建独立对话')}
           icon={SquarePen}
           size={21}
           onClick={() => open({ kind: 'create' })}
         />
       )}
       {page === 'messages' && <ArchiveUndo />}
-      <div role="navigation" aria-label={tr("主页面")} className="mobile-tabs">
+      <div role="navigation" aria-label={tr('主页面')} className="mobile-tabs">
         {(Object.keys(pages) as HomePage[]).map((id) => {
           const { name, icon: Glyph } = pages[id];
           return (
@@ -586,7 +687,12 @@ export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (
                 selectPage(id);
               }}
             >
-              <Glyph size={21} />
+              <span className="tab-mark">
+                <Glyph size={21} />
+                {id === 'messages' && page !== 'messages' && (
+                  <Badge count={home.counts.total + unread} unread={!home.counts.total} />
+                )}
+              </span>
               {name}
             </button>
           );

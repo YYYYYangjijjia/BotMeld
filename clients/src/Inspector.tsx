@@ -513,25 +513,41 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
   );
 }
 function Grip({ full, change, hide }: { full: boolean; change: (full: boolean) => void; hide: () => void }) {
-  const from = useRef<number | undefined>(undefined);
+  const drag = useRef<{ panel: HTMLElement; y: number; top: number }>(undefined);
   const moved = useRef(false);
+  function end() {
+    const panel = drag.current?.panel;
+    panel?.style.removeProperty('transition');
+    panel?.style.removeProperty('top');
+    drag.current = undefined;
+  }
+  useLayoutEffect(() => end, []);
   return (
     <button
       className="grip"
       aria-label={full ? tr('缩小工作面板') : tr('展开工作面板')}
       onPointerDown={(e) => {
-        if (e.button !== 0) return;
+        const panel = e.currentTarget.closest('aside');
+        if (!panel || e.button !== 0 || !e.isPrimary) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         moved.current = false;
-        from.current = e.clientY;
+        drag.current = { panel, y: e.clientY, top: panel.offsetTop };
       }}
-      onPointerCancel={() => {
-        from.current = undefined;
+      onPointerMove={(e) => {
+        const start = drag.current;
+        if (!start || !e.isPrimary) return;
+        const distance = e.clientY - start.y;
+        if (Math.abs(distance) < 6 && !moved.current) return;
+        moved.current = true;
+        start.panel.style.transition = 'none';
+        start.panel.style.top = Math.max(0, start.top + distance) + 'px';
       }}
+      onPointerCancel={end}
+      onLostPointerCapture={end}
       onPointerUp={(e) => {
-        if (from.current === undefined) return;
-        const distance = e.clientY - from.current;
-        from.current = undefined;
+        if (!drag.current) return;
+        const distance = e.clientY - drag.current.y;
+        end();
         if (Math.abs(distance) < 32) return;
         moved.current = true;
         if (distance > 0 && !full) hide();

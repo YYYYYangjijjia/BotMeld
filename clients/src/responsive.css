@@ -45,7 +45,26 @@
     opacity: 0.3;
   }
 }
-@media (max-width: 809px) {
+@media (max-width: 809px), (pointer: coarse) and (max-width: 1079px) and (max-height: 539px) {
+  #root {
+    position: relative;
+    top: var(--viewport-offset, 0px);
+  }
+  body .sheet {
+    top: calc(var(--caption-height) + var(--viewport-offset, 0px));
+    bottom: var(--viewport-bottom, 0px);
+    max-height: calc(var(--content-height) - env(safe-area-inset-top) - 12px);
+  }
+  .composer textarea,
+  .composer textarea:focus {
+    max-height: min(160px, calc(var(--content-height) * .22));
+    font-size: 16px;
+  }
+  .field input:not([type='checkbox']),
+  .field textarea,
+  .field select {
+    font-size: 16px;
+  }
   /* Both sidebars are overlays here. Animating the former desktop tracks
      through a narrow viewport briefly squeezes the composer to zero width. */
   .workspace,
@@ -124,6 +143,24 @@
     border-color: var(--ring);
     background: var(--tint);
   }
+  .message .bubble {
+    -webkit-touch-callout: none;
+  }
+  .message .inline-actions {
+    display: none;
+  }
+  .message-meta .message-more {
+    min-width: 38px;
+    min-height: 32px;
+  }
+  .message-sheet .item {
+    font-size: 16px;
+    min-height: 48px;
+  }
+  .message-sheet .withdraw,
+  .message-sheet .withdraw > svg {
+    color: var(--red);
+  }
   .bubble {
     font-size: 16px;
     line-height: 1.68;
@@ -141,9 +178,6 @@
   .network span {
     display: none;
   }
-  .sheet {
-    max-height: calc(var(--content-height) - 45px);
-  }
 }
 @keyframes sheetSlideUp {
   from {
@@ -157,7 +191,6 @@
     width: 100%;
     max-width: 100%;
     border-radius: 24px 24px 0 0;
-    max-height: calc(var(--content-height) - env(safe-area-inset-top) - 16px);
     border-bottom: 0;
     padding-bottom: env(safe-area-inset-bottom);
     transition: translate 0.18s var(--ease-standard);
@@ -219,12 +252,6 @@
     grid-column: 1 / -1;
     min-height: 36px;
     background: var(--paper);
-  }
-  .composer textarea,
-  .field input:not([type='checkbox']),
-  .field textarea,
-  .field select {
-    font-size: 16px;
   }
   .brand {
     font-size: 18px;
@@ -289,7 +316,7 @@
   }
   .composer-area {
     max-height: 56%;
-    padding-bottom: 9px;
+    padding-bottom: max(env(safe-area-inset-bottom), 9px);
   }
   .team-strip {
     display: none;

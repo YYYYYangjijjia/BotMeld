@@ -5,9 +5,12 @@ import { MonitorProposals } from './Monitors.tsx';
 import { relayFrom } from './native-state.ts';
 import {
   ArrowDown,
+  Check,
   ChevronDown,
   ChevronRight,
   CornerUpLeft,
+  Copy,
+  MoreHorizontal,
   Forward,
   FileText,
   Pencil,
@@ -18,7 +21,8 @@ import {
 } from 'lucide-react';
 import type { Message, Tool, Timeline } from './api.ts';
 import { useAction, useUI, memberName, openTask, ref, taskLabels } from './context.ts';
-import { Avatar, CopyButton, Icon, Loading, Time, day } from './shared.tsx';
+import { Avatar, CopyButton, Icon, Loading, Row, Time, day } from './shared.tsx';
+import { copyText } from './platform.ts';
 import { Rich } from './Rich.tsx';
 import type { Outgoing } from './client.ts';
 
@@ -151,6 +155,26 @@ function Bubble({ m }: { m: Message }) {
     (mine || (m.source === 'bot' && m.direction === 'out' && m.status === 'complete'));
   const [full, setFull] = useState(false);
   const tall = mine && (m.text.length > 1200 || m.text.split('\n').length > 18);
+  const [menuVersion, showMenu] = useState<number>();
+  const menu = useRef<HTMLDialogElement>(null);
+  const press = useRef<{ timer: number; x: number; y: number }>(undefined);
+  const cancelPress = () => {
+    clearTimeout(press.current?.timer);
+    press.current = undefined;
+  };
+  useLayoutEffect(() => cancelPress, [m.id, m.version]);
+  const showing = menuVersion === m.version && !m.withdrawn;
+  useLayoutEffect(() => {
+    if (!showing) return;
+    const dialog = menu.current!;
+    dialog.showModal();
+    const dismiss = () => { if (document.hidden) dialog.close(); };
+    document.addEventListener('visibilitychange', dismiss);
+    return () => {
+      document.removeEventListener('visibilitychange', dismiss);
+      dialog.close();
+    };
+  }, [showing]);
   function quote() {
     ui.reply();
     const draft = data.drafts[m.sessionId];
@@ -179,7 +203,36 @@ function Bubble({ m }: { m: Message }) {
           T-{task.number} · {task.title}
         </button>
       )}
-      <div className="bubble">
+      <div
+        className="bubble"
+        onPointerDown={(e) => {
+          if (!e.isPrimary || e.button !== 0 || m.withdrawn ||
+            (e.pointerType === 'mouse' && innerWidth >= 810) ||
+            (e.target as Element).closest('a, button, input, video, audio')) return;
+          cancelPress();
+          press.current = {
+            x: e.clientX,
+            y: e.clientY,
+            timer: window.setTimeout(() => {
+              window.getSelection()?.removeAllRanges();
+              showMenu(m.version);
+            }, 480),
+          };
+        }}
+        onPointerMove={(e) => {
+          const start = press.current;
+          if (start && Math.hypot(start.x - e.clientX, start.y - e.clientY) > 9) cancelPress();
+        }}
+        onPointerCancel={cancelPress}
+        onPointerUp={cancelPress}
+        onPointerLeave={cancelPress}
+        onContextMenu={(e) => {
+          if (!press.current) return;
+          e.preventDefault();
+          cancelPress();
+          showMenu(m.version);
+        }}
+      >
         {/* Output references carry provenance for corrections and delegation.
         Only the human's explicit reply should repeat text above a bubble. */}
         {!m.withdrawn &&
@@ -269,6 +322,10 @@ function Bubble({ m }: { m: Message }) {
           </button>
         )}
         {!m.withdrawn && (
+          <Icon className="mobile-only message-more" label={tr('消息') + '…'} aria-haspopup="dialog"
+            icon={MoreHorizontal} onClick={() => showMenu(m.version)} />
+        )}
+        {!m.withdrawn && (
           <div className="inline-actions">
             <CopyButton text={m.text} label={tr("复制消息")} />
             {canEdit && (
@@ -290,6 +347,34 @@ function Bubble({ m }: { m: Message }) {
           </div>
         )}
       </div>
+      {showing && (
+        <dialog className="sheet message-sheet" ref={menu} aria-label={tr('消息')}
+          onClose={() => showMenu(undefined)}
+          onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation(); }}
+          onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close(); }}>
+          <div className="sheet-body">
+            {canQuote && <Row icon={CornerUpLeft} titleText={tr('引用')} tail={null} onClick={() => {
+              menu.current?.close();
+              quote();
+            }} />}
+            {m.text && <Row icon={Copy} titleText={tr('复制消息')} tail={null} onClick={() => {
+              menu.current?.close();
+              void copyText(m.text).then(() => ui.say(tr('已复制')), () => ui.say(tr('无法访问剪贴板，可选中文字后复制')));
+            }} />}
+            {canEdit && <>
+              <Row icon={Pencil} titleText={tr('修改消息')} tail={null} onClick={() => {
+                menu.current?.close();
+                open({ kind: 'revise', message: m });
+              }} />
+              <Row className="withdraw" icon={Undo2} titleText={tr('撤回消息')} tail={null} onClick={() => {
+                menu.current?.close();
+                open({ kind: 'revise', message: m, withdraw: true });
+              }} />
+            </>}
+            <Row icon={X} titleText={tr('取消')} tail={null} onClick={() => menu.current?.close()} />
+          </div>
+        </dialog>
+      )}
     </article>
   );
 }
@@ -599,7 +684,7 @@ function Agreement({ message }: { message: Message }) {
   const label=c.field==='delegation'?tr('已更新派工偏好'):tr('已更新工作指令');
   return <div className="agreement">
     <details>
-      <summary>{c.status==='undone'?tr('已撤销更改'):pending?tr('待确认更改'):'✓ '+label} · {tr('查看')}</summary>
+      <summary>{c.status==='undone'?tr('已撤销更改'):pending?tr('待确认更改'):<><Check size={14} aria-hidden /> {label}</>} · {tr('查看')}</summary>
       <small>{c.field==='delegation'?tr('派工偏好'):tr('工作指令')} · v{c.version} · <Time at={c.resolvedAt??c.at} full /></small>
       {c.previous && <del>− {c.previous}</del>}
       {c.replacement && <div>+ {c.replacement}</div>}

@@ -14,7 +14,7 @@ body,
 }
 body {
   --caption-height: env(titlebar-area-height, 0px);
-  --content-height: calc(100dvh - var(--caption-height));
+  --content-height: calc(var(--viewport-height, 100dvh) - var(--caption-height));
   --ground: var(--bm-ground);
   --side: var(--bm-sidebar);
   --paper: var(--bm-paper);

@@ -1,5 +1,5 @@
 import { tr } from './locale.ts';
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 
 type Side = 'left' | 'right';
 type Dock = 'closed' | 'open' | 'full';
@@ -59,8 +59,57 @@ export function resize(
     width: { ...start.width, [side]: dock === 'open' ? bounded(raw, min[side], high) : start.width[side] },
   };
 }
+// Some WebViews resize with the software keyboard. Others only pan and
+// shrink the visual viewport. Apply the overlap once, never while zooming.
+export function useVisualViewport() {
+  useLayoutEffect(() => {
+    const view = window.visualViewport;
+    if (!view) return;
+    const style = document.documentElement.style;
+    const clear = () => {
+      style.removeProperty('--viewport-height');
+      style.removeProperty('--viewport-offset');
+      style.removeProperty('--viewport-bottom');
+    };
+    let frame = 0;
+    const measureView = () => {
+      frame = 0;
+      if (innerWidth >= 1080 || Math.abs(view.scale - 1) > 0.01 || innerHeight - view.height < 2) {
+        clear();
+        return;
+      }
+      const height = Math.round(view.height);
+      const top = Math.min(innerHeight - height, Math.max(0, Math.round(view.offsetTop)));
+      style.setProperty('--viewport-height', height + 'px');
+      style.setProperty('--viewport-offset', top + 'px');
+      style.setProperty('--viewport-bottom', innerHeight - top - height + 'px');
+    };
+    const update = () => {
+      if (!frame) frame = requestAnimationFrame(measureView);
+    };
+    measureView();
+    view.addEventListener('resize', update);
+    view.addEventListener('scroll', update);
+    window.addEventListener('resize', update);
+    return () => {
+      cancelAnimationFrame(frame);
+      view.removeEventListener('resize', update);
+      view.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+      clear();
+    };
+  }, []);
+}
+
+// Preserve single-pane navigation and any open sheet on phone rotation.
+// Keep this in sync with the handset query in responsive.css and workbench.css.
+const layoutWidth = () =>
+  innerWidth < 1080 && matchMedia('(pointer: coarse) and (max-height: 539px)').matches
+    ? Math.min(innerWidth, 809)
+    : innerWidth;
+
 export function useLayout(active: boolean) {
-  const [size, setSize] = useState(innerWidth);
+  const [size, setSize] = useState(layoutWidth);
   const [config, update] = useState(initial);
   const [drawer, draw] = useState<Side>();
   const [motion, animate] = useState(true);
@@ -71,10 +120,11 @@ export function useLayout(active: boolean) {
     const observer = () => {
       // A mobile keyboard resizes the viewport vertically. Keep the current
       // board, message composer and panel visible while typing.
-      if (innerWidth === size) return;
+      const width = layoutWidth();
+      if (width === size) return;
       cancel.current?.();
-      if (size < 1080 !== innerWidth < 1080 || size < 810 !== innerWidth < 810) draw(undefined);
-      setSize(innerWidth);
+      if (size < 1080 !== width < 1080 || size < 810 !== width < 810) draw(undefined);
+      setSize(width);
     };
     window.addEventListener('resize', observer);
     return () => {

@@ -76,24 +76,45 @@
   width: 100%;
   height: 100%;
   min-height: 0;
-  padding-top: env(safe-area-inset-top);
   background: var(--paper);
 }
 .mobile-home > header {
-  padding: 13px 12px 8px 20px;
+  padding: 10px 12px 8px 20px;
   min-height: 65px;
-  border-bottom: 1px solid var(--line);
   gap: 4px;
+}
+.mobile-home > header h1 {
+  font-size: 26px;
+  letter-spacing: -0.04em;
+}
+.mobile-home .quick-visibility {
+  max-width: 35%;
+  margin-left: 6px;
+  white-space: nowrap;
+  background: var(--soft);
+  color: var(--dim);
+  font-size: 13px;
+  padding-inline: 10px;
+  min-height: 34px;
+  border-radius: 99px;
+}
+.mobile-home .quick-visibility[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--accent);
 }
 .mobile-home > header .icon {
   width: 42px;
   height: 42px;
+  border-radius: 50%;
 }
 .mobile-home > .scroll {
   flex: 1;
   overflow: auto;
   min-height: 0;
-  padding: 4px 12px 86px;
+  padding: 4px 14px 16px;
+}
+.mobile-home[data-page='messages'] > .scroll {
+  padding-bottom: 86px;
 }
 .mobile-home .item {
   padding: 12px 9px;
@@ -123,7 +144,7 @@
   z-index: 1;
   border-radius: 0;
   padding: 10px 7px;
-  min-height: 70px;
+  min-height: 76px;
   width: 100%;
   text-align: left;
   gap: 11px;
@@ -137,7 +158,7 @@
 .mobile-contact .mobile-record:is(:hover, :active):not(:disabled) {
   background: var(--soft);
 }
-.mobile-contact .mobile-icon {
+.mobile-home .mobile-icon {
   display: grid;
   place-items: center;
   background: var(--tint);
@@ -165,7 +186,9 @@
 }
 .mobile-contact .swipe-buttons {
   position: absolute;
-  inset: 1px;
+  inset: 2px 1px;
+  border-radius: 11px;
+  overflow: hidden;
   justify-content: flex-end;
   display: flex;
   z-index: 0;
@@ -200,7 +223,7 @@
   flex: 1;
   min-height: 48px;
   flex-direction: column;
-  font-size: 12px;
+  font-size: 13px;
   gap: 3px;
   color: var(--dim);
 }
@@ -218,4 +241,126 @@
   left: 12px;
   right: 84px;
   bottom: calc(84px + env(safe-area-inset-bottom));
+}
+
+.mobile-home .mobile-inbox {
+  padding: 9px 12px;
+  background: var(--soft);
+  border-radius: 15px;
+  margin-bottom: 6px;
+}
+.mobile-home .mobile-inbox small {
+  font-size: 13px;
+}
+.mobile-home .inbox-mark {
+  display: grid;
+  place-items: center;
+  background: var(--tint);
+  color: var(--accent);
+  width: 35px;
+  height: 35px;
+  border-radius: 12px;
+}
+.mobile-inbox.pending .inbox-mark {
+  background: var(--warning);
+  color: var(--bm-mandate);
+}
+.mobile-contact + .mobile-contact .mobile-record::before {
+  content: '';
+  position: absolute;
+  inset: 0 6px auto 61px;
+  border-top: 1px solid var(--line);
+}
+.mobile-record .scope-tag {
+  max-width: 37%;
+  font-size: 12px;
+  background: var(--soft);
+  border-radius: 5px;
+  padding-inline: 5px;
+}
+.mobile-home .project-card {
+  border-radius: 17px;
+  border: 1px solid var(--line);
+  gap: 10px;
+  padding: 16px 12px;
+  margin-bottom: 10px;
+}
+.mobile-home .project-card .item-copy > span {
+  font-size: 16px;
+  font-weight: 600;
+}
+.team-stack,
+.mobile-account {
+  display: flex;
+  align-items: center;
+}
+.team-stack .avatar + .avatar {
+  margin-left: -6px;
+}
+.mobile-account {
+  padding: 8px 6px 16px;
+  justify-content: space-between;
+}
+.mobile-home .mobile-options {
+  border-radius: 17px;
+  background: var(--soft);
+  padding: 2px 10px;
+  margin-bottom: 14px;
+}
+.mobile-home .mobile-options > * + * {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.mobile-options .item {
+  min-height: 53px;
+  font-size: 15px;
+}
+.mobile-appearance {
+  padding: 6px 8px 6px 0;
+}
+.mobile-appearance .icon {
+  width: 38px;
+  height: 38px;
+}
+.mobile-appearance .swatches button {
+  width: 32px;
+  height: 32px;
+}
+.mobile-appearance .swatches button::before {
+  width: 22px;
+  height: 22px;
+  border-bottom-width: 11px;
+}
+.mobile-tabs .tab-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 28px;
+  border-radius: 18px;
+  transition: background var(--t-standard);
+}
+.mobile-tabs [aria-current] .tab-mark {
+  background: var(--tint);
+}
+.mobile-tabs .badge {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+}
+@media (max-width: 355px) {
+  .mobile-home .quick-visibility span,
+  .mobile-home .team-stack {
+    display: none;
+  }
+}
+@media (max-height: 480px) {
+  .mobile-home > header {
+    padding-block: 0;
+    min-height: 48px;
+  }
+  .mobile-tabs button {
+    flex-direction: row;
+    min-height: 32px;
+  }
 }

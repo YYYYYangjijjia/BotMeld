@@ -440,13 +440,13 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
       if (width === el.clientWidth) return;
       width = el.clientWidth;
       el.style.height = 'auto';
-      if (text && width) el.style.height = el.scrollHeight + 'px';
+      if (voice.text && width) el.style.height = el.scrollHeight + 'px';
     };
     const observer = new ResizeObserver(resize);
     resize();
     observer.observe(el);
     return () => observer.disconnect();
-  }, [key, text]);
+  }, [key, voice.text]);
   function send() {
     if (!allowed) return;
     if (canStop) {
