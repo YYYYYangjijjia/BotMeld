@@ -111,6 +111,44 @@ test('member permissions lead to editable global grants and chat engines use sep
   assert.deepEqual(app.uploads.list('server').items.map(f => f.name).sort(), ['claude.txt', 'gem.txt']);
 });
 
+test('phone model meter follows the current engine, its default pool and live receipts', {timeout:40000}, async t => {
+  const {p, size, sheet, button, closed, send, see, shot} = await open(t, [], true);
+  await size(375,667);
+  const meter = p.locator('.phone-balance');
+  const pick = sheet.getByLabel('对话引擎');
+  const model = sheet.getByLabel('模型',{exact:true});
+  const save = async () => { await button('保存').click(); await closed(); };
+  // Codex fixture has 83% left in its short window but no weekly allowance.
+  await meter.filter({hasText:/^0%$/}).click();
+  await pick.selectOption('claude');
+  await model.selectOption('sonnet');
+  await sheet.getByText(/剩余 93%/).waitFor();
+  await save();
+  await meter.filter({hasText:'93%'}).waitFor();
+  assert.match(await meter.getAttribute('title') ?? '', /Claude Code · Sonnet/);
+  await send('test');
+  await see('Claude');
+  await meter.filter({hasText:'50%'}).click();
+  await sheet.getByText(/剩余 89%/).waitFor();
+  await pick.selectOption('antigravity');
+  await sheet.getByText(/跟随引擎 · Gemini/).waitFor();
+  await save();
+  await meter.filter({hasText:'40%'}).click();
+  await model.selectOption('claude-sonnet-5-5-high');
+  await sheet.locator('section h3').first().filter({hasText:'Claude and GPT models · 所选模型'}).waitFor();
+  await sheet.getByText(/剩余 81%/).scrollIntoViewIfNeeded();
+  await shot('phone-039-model');
+  await save();
+  await meter.filter({hasText:'81%'}).waitFor();
+  assert.match(await meter.getAttribute('title') ?? '', /Antigravity · Claude Sonnet/);
+  await p.getByText('已保存，下轮执行生效').waitFor({state:'hidden'});
+  await shot('phone-039-balance');
+  await meter.click();
+  await pick.selectOption('codex');
+  await save();
+  await meter.filter({hasText:/^0%$/}).waitFor();
+});
+
 test('about and update controls are independent of server pairing', async (t) => {
   const { page, close } = await desktop();
   t.after(close);

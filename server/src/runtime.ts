@@ -380,6 +380,16 @@ export class Runtime {
     return !this.options.pressure?.() && occupied + probes + reserved < this.capacity;
   }
 
+  private recentUsage(provider: ChatProvider, account: string) {
+    const cached = this.chatUsage.get(provider);
+    const now = this.clock();
+    if (!cached || cached.account !== account || now - cached.at >= 15 * 60_000 || !cached.quota) return;
+    const { primary, secondary } = cached.quota;
+    const alive = (q: typeof primary) => q?.resetsAt && q.resetsAt * 1000 <= now ? null : q;
+    const quota = { primary: alive(primary), secondary: alive(secondary) };
+    if (quota.primary || quota.secondary) return { quota, at: cached.at };
+  }
+
   // Only an explicit capability request launches the short-lived probe.
   async inspect(provider = 'codex'): Promise<EngineInfo> {
     if (this.closing) throw new Fault('shutting_down', 503);
@@ -392,15 +402,29 @@ export class Runtime {
       if (!this.probeAvailable()) throw new Fault('server_busy', 503);
       const options = this.options.chatEngines;
       const p = ChatSession.open(options, key, {}, () => {}, true).then(async host => {
-        await host.close();
+        const account = host.accountKey;
+        try {
+          if (key === 'claude' && host.info.signedIn) {
+            const cached = this.recentUsage(key, account);
+            if (!cached?.quota.primary || !cached.quota.secondary || this.clock() - cached.at >= 60_000) {
+              const before = this.chatUsage.get(key);
+              const quota = await host.readClaudeUsage();
+              // A live turn may have reported newer data while the CLI was reading usage.
+              if (quota && before === this.chatUsage.get(key))
+                this.chatUsage.set(key, { account, quota, at: this.clock() });
+            }
+          }
+        } finally {
+          await host.close();
+        }
         if (host.info.signedIn) this.work.chatModels.set(key, host.info.models);
         else this.work.chatModels.delete(key);
         if (key === 'antigravity') {
           const groups = await agyUsage(options, host.accountKey);
           return { ...host.info, groups, ...(groups.length ? { measuredAt: this.clock() } : {}) };
         }
-        const usage = this.chatUsage.get(key);
-        return usage?.account === host.accountKey ? { ...host.info, quota: usage.quota, measuredAt: usage.at } : host.info;
+        const usage = host.info.signedIn && this.recentUsage(key, account);
+        return usage ? { ...host.info, quota: usage.quota, measuredAt: usage.at } : host.info;
       }).catch((error) => {
         this.work.chatModels.delete(key);
         throw error;
@@ -1328,8 +1352,16 @@ export class Runtime {
       return this.store.transaction(() => this.receive(s, generation, e));
     }
     if (e.type === 'quota.updated') {
-      if (active?.provider && s.host) this.chatUsage.set(active.provider, { account: s.host.accountKey, quota: e.limits, at: this.clock() });
-      this.store.record(state, e, active?.provider ?? 'codex', false);
+      if (active?.provider && s.host && e.limits) {
+        const account = s.host.accountKey;
+        const previous = this.recentUsage(active.provider, account)?.quota;
+        const quota = {
+          primary: e.limits.primary ?? previous?.primary ?? null,
+          secondary: e.limits.secondary ?? previous?.secondary ?? null,
+        };
+        this.chatUsage.set(active.provider, { account, quota, at: this.clock() });
+        this.store.record(state, { ...e, limits: quota }, active.provider, false);
+      } else this.store.record(state, e, active?.provider ?? 'codex', false);
       return;
     }
     // Native identifiers are private to the binding. Late output remains on its original turn.

@@ -117,25 +117,32 @@ function agyProfile(root: string, work: Managed) {
   if (!stamp(path, true) || readFileSync(path, 'utf8') !== source) throw new Fault('native_unverified');
   return name;
 }
-export function claudeQuota(data: unknown) {
-  if (!record(data) || !record(data.unifiedWindows)) return null;
+// get_usage reports used percentages and ISO timestamps. Stream events
+// report fractions and epoch seconds, including when utilization equals 1.
+export function claudeQuota(data: unknown, source: 'event' | 'get_usage' = 'event') {
+  if (!record(data)) return null;
+  const probe = source === 'get_usage';
+  const windows = probe
+    ? data.rate_limits_available === true && data.rate_limits
+    : data.unifiedWindows;
+  const read = (key: string) => (record(windows) ? windows[key] : undefined) ??
+    (!probe && data.rateLimitType === key ? data : undefined);
   const window = (v: unknown, minutes: number): Window => {
-    if (!record(v) || typeof v.utilization !== 'number' || !(v.utilization >= 0 && v.utilization <= 1))
+    if (!record(v) || typeof v.utilization !== 'number' ||
+        !(v.utilization >= 0 && v.utilization <= (probe ? 100 : 1)))
       return null;
+    const at = probe
+      ? typeof v.resets_at === 'string' ? Math.floor(Date.parse(v.resets_at) / 1000) : undefined
+      : v.resetsAt;
     return {
       minutes,
-      remainingPercent: Math.round((1 - v.utilization) * 10000) / 100,
-      resetsAt:
-        typeof v.resetsAt === 'number' &&
-        Number.isSafeInteger(v.resetsAt) &&
-        v.resetsAt > 0 &&
-        v.resetsAt < 253402300800
-          ? v.resetsAt
-          : undefined,
+      remainingPercent: Math.round((100 - v.utilization * (probe ? 1 : 100)) * 100) / 100,
+      resetsAt: typeof at === 'number' && Number.isSafeInteger(at) && at > 0 && at < 253402300800
+        ? at : undefined,
     };
   };
-  const primary = window(data.unifiedWindows.five_hour, 300);
-  const secondary = window(data.unifiedWindows.seven_day, 10080);
+  const primary = window(read('five_hour'), 300);
+  const secondary = window(read('seven_day'), 10080);
   return primary || secondary ? { primary, secondary } : null;
 }
 
@@ -231,6 +238,8 @@ export class ChatSession {
   private readonly emit: Output;
   private wire?: Wire;
   private running?: Turn;
+  private usageRequest?: { id: string; finish: (quota: EngineInfo['quota']) => void };
+  private usageProbe = false;
   private closed = false;
   private closing?: Promise<boolean>;
   private ready = false;
@@ -344,7 +353,10 @@ export class ChatSession {
     }
     session.threadId = id;
     try {
-      if (claude) await session.initializeClaude(params);
+      if (claude) {
+        await session.initializeClaude(params);
+        session.usageProbe = probe && !params.intent && !work && session.info.signedIn;
+      }
       else await session.initializeAgy(cwd, env, params);
       if (params.saved && session.accountKey !== params.saved.accountKey) throw new Fault('profile_changed');
       if (params.model && !session.info.models.some((m) => m.id === params.model))
@@ -514,10 +526,29 @@ export class ChatSession {
     }
   }
 
+  // Only the short-lived, tool-free inspection host may request account
+  // usage. Old CLIs can ignore or reject this without losing their catalog.
+  async readClaudeUsage() {
+    if (!this.usageProbe || this.closed || this.running) return null;
+    this.usageProbe = false;
+    const id = randomUUID();
+    const result = Promise.withResolvers<EngineInfo['quota']>();
+    this.usageRequest = { id, finish: result.resolve };
+    const timer = setTimeout(() => result.resolve(null), 4500);
+    try {
+      this.write({ type: 'control_request', request_id: id, request: { subtype: 'get_usage' } });
+      return await result.promise;
+    } finally {
+      clearTimeout(timer);
+      this.usageRequest = undefined;
+    }
+  }
+
   private async initializeClaude(params: Params) {
     const init = Promise.withResolvers<Dict>();
     const request_id = randomUUID();
     const failure = () => {
+      this.usageRequest?.finish(null);
       init.reject(new Fault('engine_disconnected'));
       this.lost();
     };
@@ -538,9 +569,12 @@ export class ChatSession {
         for (const line of lines) {
           if (!line.trim()) continue;
           const d = object(JSON.parse(line));
-          if (d.type === 'control_response' && record(d.response) && d.response.request_id === request_id)
-            init.resolve(object(d.response.response));
-          else this.claudeFrame(d);
+          if (d.type === 'control_response' && record(d.response)) {
+            if (d.response.request_id === request_id) init.resolve(object(d.response.response));
+            else if (this.usageRequest && d.response.request_id === this.usageRequest.id)
+              this.usageRequest.finish(d.response.subtype === 'success'
+                ? claudeQuota(d.response.response, 'get_usage') : null);
+          } else this.claudeFrame(d);
         }
       } catch {
         failure();

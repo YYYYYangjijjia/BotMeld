@@ -103,7 +103,7 @@ private final class Transport: NSObject, URLSessionWebSocketDelegate, @unchecked
 
     func fetch(_ origin: String, _ path: String, _ token: String? = nil, _ body: String? = nil) async throws -> Any {
         guard let url = URL(string: origin + "/v1/" + path), url.scheme == "https" else { throw Failure("bad_address") }
-        var request = URLRequest(url: url, timeoutInterval: path == "engine" ? 45 : 30)
+        var request = URLRequest(url: url, timeoutInterval: url.lastPathComponent == "engine" ? 45 : 30)
         if let token = token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let body = body {
             request.httpMethod = "POST"

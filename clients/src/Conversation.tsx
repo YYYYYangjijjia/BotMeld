@@ -1,5 +1,6 @@
 import { tr, locale } from './locale.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { remaining } from './quota.ts';
 import { PhoneHeader } from './PhoneHeader.tsx';
 import { AmbientPicker } from './Ambient.tsx';
 import {
@@ -54,7 +55,7 @@ function EngineButton() {
   const m = current!;
   const label = providerName(m.provider);
   const engine = m.provider ? data.engines?.[m.provider] : data.engine;
-  const pct = engine?.quota?.primary?.remainingPercent;
+  const pct = remaining(engine, m.model ?? session?.model);
   const shared = m.provider ? undefined : sharedInfo(session);
   return (
     <button

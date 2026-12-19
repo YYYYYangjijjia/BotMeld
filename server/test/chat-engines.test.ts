@@ -25,6 +25,33 @@ test('credits are distinct from percentages, reset timestamps and context usage'
   assert.equal(usage?.secondary?.remainingPercent, 71);
 });
 
+test('Claude inspection uses percentage units and ISO times, live usage uses fractions', () => {
+  const rate_limits = {
+    five_hour: { utilization: 1, resets_at: '2030-01-01T00:00:00+00:00' },
+    seven_day: { utilization: 100, resets_at: 'unknown' },
+  };
+  const read = (data: unknown) => claudeQuota(data, 'get_usage');
+  assert.equal(read({rate_limits_available: false, rate_limits}), null);
+  assert.equal(read({rate_limits_available: true, rate_limits: {five_hour: {utilization: 101}}}), null);
+  const q = read({rate_limits_available: true, rate_limits});
+  assert.deepEqual(q?.primary, { remainingPercent: 99, minutes: 300, resetsAt: 1893456000 });
+  assert.equal(q?.secondary?.remainingPercent, 0);
+  assert.equal(q?.secondary?.resetsAt, undefined);
+  assert.equal(claudeQuota({rateLimitType:'five_hour', utilization:1})?.primary?.remainingPercent, 0);
+  assert.equal(claudeQuota({rateLimitType:'seven_day_opus', utilization:0.8}), null);
+});
+
+test('an unsupported usage request still returns the Claude catalog, then uses live receipts', async t => {
+  const { app, cmd, chat, state } = team(t, {chatEngines: engineFixture(t, undefined, false, false)});
+  const info = await app.inspect('claude');
+  assert.equal(info.models[0]?.id, 'sonnet');
+  assert.equal(info.quota, null);
+  cmd('a', 'bot', {name:'A', provider:'claude'});
+  await chat('a','hello');
+  await until(() => !state('a')?.active && !state('a')?.queue.length);
+  assert.equal((await app.inspect('claude')).quota?.primary?.remainingPercent, 50);
+});
+
 test('managed chats switch providers at idle, preserve distinct bindings, hide reasoning and interrupt only their own turn', async (t) => {
   const { app, l, cmd, chat, replies, state } = team(t, { chatEngines: engineFixture(t) });
   cmd('a', 'bot', { name: 'A' });
@@ -32,6 +59,8 @@ test('managed chats switch providers at idle, preserve distinct bindings, hide r
   assert.throws(() => select('claude', 'sonnet'), /native_unsupported/);
   const info = await app.inspect('claude');
   assert.equal(info.plan, 'Pro');
+  assert.equal(info.quota?.primary?.remainingPercent, 93);
+  assert.equal(info.quota?.secondary?.remainingPercent, 89);
   const google = await app.inspect('antigravity');
   assert.equal(google.plan, 'Test plan');
   assert.equal(google.groups?.[0]?.primary?.remainingPercent, 40);
@@ -45,7 +74,9 @@ test('managed chats switch providers at idle, preserve distinct bindings, hide r
   await chat('a', 'hello');
   await chat('a', 'again');
   await until(() => replies('a').length === 3 && !state('a')?.active);
-  assert.equal((await app.inspect('claude')).quota?.primary?.remainingPercent, 50);
+  const updated = await app.inspect('claude');
+  assert.equal(updated.quota?.primary?.remainingPercent, 50);
+  assert.equal(updated.quota?.secondary?.remainingPercent, 89);
   const claude = l.state('a')!.chatBindings!.claude!;
   select('antigravity', 'gem');
   await chat('a', 'hold');

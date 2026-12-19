@@ -305,7 +305,7 @@ export const english = {
   "未提供": "Unavailable",
   "剩余 credits": "Credits left",
   "不限量": "Unlimited",
-  "首次收到用量回执后显示剩余额度与重置时间。": "Remaining usage and reset times appear after the first usage report.",
+  "所选模型": "Selected model",
   "下轮切换引擎。切回来时恢复各自的会话，跨引擎请引用需要的原文。": "Switches on the next turn. Each engine keeps its own session. Quote any messages you want to share across engines.",
   "下轮生效，沿用当前引擎的会话。": "Applies to the next turn in the current engine session.",
   "网页": "Web",

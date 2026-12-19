@@ -23,6 +23,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { operationId, providerName, type Engine, type Member } from './api.ts';
+import { quotaGroup, selectedModel, validMeter } from './quota.ts';
 import { HarnessLink } from './Harness.tsx';
 import { LibraryLink } from './Connections.tsx';
 import { AmbientOptions } from './Ambient.tsx';
@@ -296,7 +297,7 @@ export function Devices() {
 }
 type Quota = NonNullable<Engine['quota']>['primary'];
 function Meter({ q, label }: { q: Quota; label: string }) {
-  if (!q) return null;
+  if (!q || !validMeter(q)) return null;
   const period = q.minutes
     ? q.minutes % 1440 === 0
       ? q.minutes / 1440 + tr(' 天')
@@ -420,11 +421,21 @@ export function Models({usageOnly = false}: {usageOnly?: boolean}) {
   const [model, setModel] = useState(m?.model ?? ''),
     [effort, setEffort] = useState(m?.effort ?? '');
   const { value, error, retry } = useRead('engine:' + provider, () => client.inspect(provider));
-  const engine = provider ? value && (data.engines?.[provider] ?? value) : data.engine ?? value;
+  const engine = (provider ? data.engines?.[provider] : data.engine) ?? value;
   const shared = !m || provider ? undefined : sharedInfo(session);
   const credit = engine?.quota?.credits;
   const plan = engine?.quota?.plan || engine?.plan;
   const current = engine?.models.find((v) => v.id === model);
+  const pool = m && quotaGroup(engine, model);
+  const groups = phone && pool
+    ? [pool, ...(engine?.groups ?? []).filter(g => g !== pool)]
+    : engine?.groups;
+  const picker = engine && m && !m.direct && (
+    <ModelPicker engine={engine} value={{ model, effort }} change={v => {
+      setModel(v.model ?? '');
+      setEffort(v.effort ?? '');
+    }} />
+  );
   const blocked = !!(
     session?.active || session?.review || m?.nativeAway || data.staged[m?.sessionId ?? '']?.length ||
     session?.queue.length ||
@@ -437,7 +448,7 @@ export function Models({usageOnly = false}: {usageOnly?: boolean}) {
       onSubmit={(e) => {
         e.preventDefault();
         void run(async () => {
-          if (!m || m.direct || blocked || !engine?.signedIn) return;
+          if (!m || m.direct || blocked || !engine?.signedIn || (provider && !value)) return;
           await api.post('work', {
             kind: 'model',
             provider: home.chatEngines ? provider ?? 'codex' : undefined,
@@ -465,24 +476,28 @@ export function Models({usageOnly = false}: {usageOnly?: boolean}) {
       {error && provider && <small>{tr('请检查 Server 上的 {0} 是否已安装并登录。', providerName(provider))}</small>}
       {engine && (
         <>
+          {phone && picker}
+          {phone && m && !model && selectedModel(engine)?.name &&
+            <small>{tr('跟随引擎')} · {selectedModel(engine)?.name}</small>}
           <div className="engine-balance">
             <div><small>{tr('套餐')}</small><strong>{plan?.replaceAll('_', ' ') || tr('未提供')}</strong></div>
             <div><small>{tr('剩余 credits')}</small><strong>{credit?.unlimited ? tr('不限量') : credit?.balance ?? tr('未提供')}</strong></div>
           </div>
           {engine.resetCredits !== undefined && <small>{tr('可用额度重置次数')} · {engine.resetCredits}</small>}
-          {engine.groups?.map((group,i) => <section key={i}>
-            <h3>{group.label}</h3>
+          {groups?.map((group,i) => <section key={i}>
+            <h3><span>{group.label}</span>{group === pool && <small className="accent"> · {tr('所选模型')}</small>}</h3>
             <div className="quota">
               <Meter q={group.primary} label={tr('主要额度')} />
               <Meter q={group.secondary} label={tr('次要额度')} />
+              {!validMeter(group.primary) && !validMeter(group.secondary) && <small>{tr('本次未获得用量信息')}</small>}
             </div>
           </section>)}
           {engine.measuredAt && <small>{tr('用量更新于')} <Time at={engine.measuredAt} full /></small>}
           {!engine.groups?.length && <div className="quota">
             <Meter q={engine.quota?.primary ?? null} label={tr("主要额度")} />
             <Meter q={engine.quota?.secondary ?? null} label={tr("次要额度")} />
-            {!engine.quota?.primary && !engine.quota?.secondary && <small>{provider === 'claude' ?
-              tr('首次收到用量回执后显示剩余额度与重置时间。') : tr('本次未获得用量信息')}</small>}
+            {!validMeter(engine.quota?.primary) && !validMeter(engine.quota?.secondary) &&
+              <small>{tr('本次未获得用量信息')}</small>}
           </div>}
           {phone && <small>{tr('额度耗尽时会通知你并保留消息。可等待恢复或手动切换引擎。')}</small>}
           {m && !m.direct ? (
@@ -492,18 +507,11 @@ export function Models({usageOnly = false}: {usageOnly?: boolean}) {
                 <b className="clip">{m.name}</b>
                 <small>{m.quick ? tr('独立对话') : tr('当前会话')}</small>
               </div>
-              <ModelPicker
-                engine={engine}
-                value={{ model, effort }}
-                change={(v) => {
-                  setModel(v.model ?? '');
-                  setEffort(v.effort ?? '');
-                }}
-              />
+              {!phone && picker}
               <small>
                 {blocked ? tr('请在当前任务和待处理请求结束后更改模型。') : provider !== m.provider && !m.quick && !m.direct ? tr('切换后恢复该引擎的会话，补充近期问答与工作变化。') : provider !== m.provider ? tr('下轮切换引擎。切回来时恢复各自的会话，跨引擎请引用需要的原文。') : tr('下轮生效，沿用当前引擎的会话。')}
               </small>
-              <Footer busy={busy} disabled={blocked || (!!model && !current) || !engine.signedIn} />
+              <Footer busy={busy} disabled={blocked || (!!model && !current) || !engine.signedIn || (!!provider && !value)} />
             </>
           ) : (
             <div className="wrap">

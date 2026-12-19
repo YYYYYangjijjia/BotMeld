@@ -137,6 +137,8 @@ export class Client {
   private bridge: Platform;
   private unbind?: () => void;
   private generation = 0;
+  private inspections = new Map<Member['provider'], Promise<Engine>>();
+  private inspectedAt = new Map<Member['provider'], number>();
   private cursor = 0;
   private watchKey = '';
   private retryDelay = 900;
@@ -182,6 +184,7 @@ export class Client {
   };
   private cancel() {
     this.generation++;
+    this.inspections.clear();
     this.watchKey = '';
     this.registering = '';
     this.reading.clear();
@@ -231,12 +234,15 @@ export class Client {
         return;
       }
       if (this.data.account?.deviceId !== account.deviceId) {
+        this.inspectedAt.clear();
         const raw = value(await this.bridge.readDrafts());
         if (g !== this.generation) return;
         const local = raw ? JSON.parse(raw) : {};
         const saved = local.device === account.deviceId ? local : {};
         this.patch({
           account,
+          engine: undefined,
+          engines: undefined,
           selected: saved.selected,
           notify: !!saved.notify,
           showQuick: saved.showQuick !== false,
@@ -624,12 +630,28 @@ export class Client {
       if (g === this.generation && this.data.selected === selected) this.patch({ moreBusy: false });
     }
   }
-  async inspect(provider?: Member['provider']) {
+  async inspect(provider?: Member['provider'], maxAge = 0) {
+    const pending = this.inspections.get(provider);
+    if (pending) return pending;
+    const cached = provider ? this.data.engines?.[provider] : this.data.engine;
+    if (cached && maxAge > 0 && Date.now() - (this.inspectedAt.get(provider) ?? 0) < maxAge)
+      return cached;
     const g = this.generation;
-    const engine = await this.api.call('engine', provider ? { provider } : undefined);
-    if (g === this.generation)
+    const read = this.api.call('engine', provider ? { provider } : undefined).then(engine => {
+      if (g !== this.generation) return engine;
+      const current = provider ? this.data.engines?.[provider] : this.data.engine;
+      // A delayed response must not roll back a newer live usage receipt.
+      if (current && current !== cached && engine.signedIn &&
+          (current.measuredAt ?? 0) >= (engine.measuredAt ?? 0))
+        engine = { ...engine, quota: current.quota, measuredAt: current.measuredAt };
+      this.inspectedAt.set(provider, Date.now());
       this.patch(provider ? { engines: { ...this.data.engines, [provider]: engine } } : { engine });
-    return engine;
+      return engine;
+    }).finally(() => {
+      if (g === this.generation) this.inspections.delete(provider);
+    });
+    this.inspections.set(provider, read);
+    return read;
   }
   setViewing(session?: string) {
     this.viewing = session;

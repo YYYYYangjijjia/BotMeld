@@ -602,6 +602,38 @@ test('native drafts survive a desktop restart on the paired device and never joi
   assert.equal(app.messages.page('alice').messages.length, 0);
 });
 
+test('phone inspection coalesces per engine and ignores a late result from before suspension', async t => {
+  const {bridge, emit, grant} = await setup(t);
+  bridge.kind = 'ios';
+  const call = bridge.call;
+  const late = Promise.withResolvers<void>();
+  let requests = 0;
+  bridge.call = async (route, params) => {
+    if (route !== 'engine') return call(route, params);
+    const request = ++requests;
+    if (request === 1) await late.promise;
+    return {ok:true, data:{ signedIn:true, models:[], quota:{primary:{remainingPercent:request},secondary:null} }};
+  };
+  const client = new Client(bridge);
+  t.after(client.start());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => client.snapshot().status === 'ready');
+  const initial = Promise.all([client.inspect('claude'), client.inspect('claude')]);
+  assert.equal(requests,1);
+  await client.inspect('antigravity');
+  emit({kind:'lifecycle',active:false});
+  emit({kind:'lifecycle',active:true});
+  await until(() => client.snapshot().status === 'ready');
+  await client.inspect('claude',60_000);
+  late.resolve();
+  await initial;
+  assert.equal((await client.inspect('claude',60_000)).quota?.primary?.remainingPercent,3);
+  assert.equal(client.snapshot().engines?.antigravity?.quota?.primary?.remainingPercent,2);
+  assert.equal(client.snapshot().engines?.claude?.quota?.primary?.remainingPercent,3);
+  assert.equal(requests,3);
+});
+
 test('foreground resume replays the missed range, retains drafts and handles authorized local actions once',async t=>{
   const {bridge,emit,grant,cmd,chat,replies,vault,app}=await setup(t);
   cmd('alice','bot',{name:'Alice'});

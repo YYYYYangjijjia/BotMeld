@@ -2,7 +2,7 @@ import type { TestContext } from 'node:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-export function engineFixture(t: TestContext, trace?: string, images = false) {
+export function engineFixture(t: TestContext, trace?: string, images = false, usage = true) {
   const home = mkdtempSync(join(tmpdir(), 'bm-provider-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(home, '.config/antigravity'), { recursive: true });
@@ -34,7 +34,10 @@ async function rpc(id,method,params={}) {
 if (acp || args.includes('/usage') ? !args.includes('--sandbox') || (!work && !args.includes('botmeld-chat')) :
   !args.includes('--restricted') || (work ? !args.includes('--mcp-config') : args[args.indexOf('--tools')+1]!=='') || !args.includes('--strict-mcp-config'))process.exit(1);
 if(args.includes('/usage')) {
-  console.log(JSON.stringify({command:{name:'usage',data:{groups:[{name:'Gemini Models',buckets:[{window:'5h',remaining_fraction:0.4}]}]}}}));
+  console.log(JSON.stringify({command:{name:'usage',data:{groups:[
+    {name:'Gemini Models',buckets:[{window:'5h',remaining_fraction:0.4}]},
+    {name:'Claude and GPT models',buckets:[{window:'5h',remaining_fraction:0.81}]}
+  ]}}}));
   process.exit(0);
 }
 let sid = acp ? crypto.randomUUID() : args[args.indexOf(args.includes('--resume')?'--resume':'--session-id')+1];
@@ -54,7 +57,8 @@ for await(const line of createInterface({input:process.stdin})){
         await rpc(1,'initialize',{protocolVersion:'2025-03-26'});
         if(!(await rpc(2,'tools/list')).tools.length)process.exit(1);
       }else if(params.mcpServers.length)process.exit(1);
-      reply({sessionId:sid,configOptions:[{id:'mode',currentValue:'default'}],models:{currentModelId:'gem',availableModels:[{modelId:'gem',name:'Gem'},{modelId:'gem-high',name:'Gem High'}]},
+      reply({sessionId:sid,configOptions:[{id:'mode',currentValue:'default'}],models:{currentModelId:'gem',availableModels:[{modelId:'gem',name:'Gemini'},{modelId:'gem-high',name:'Gemini High'},
+          {modelId:'claude-sonnet-5-5-high',name:'Claude Sonnet 5.5 (High)'}]},
         _meta:{antigravity:{tier:{name:'Test plan',upgradeUri:'PRIVATE'}}}});
     }
     if(method==='session/set_model'){
@@ -81,6 +85,12 @@ for await(const line of createInterface({input:process.stdin})){
   }else{
     if(type==='control_request'&&request.subtype==='initialize')print({type:'control_response',response:{request_id,response:{
       pid:process.pid,session_state:'idle',account:{email:'PRIVATE',subscriptionType:'Pro'},models:[{value:'sonnet',displayName:'Sonnet',supportedEffortLevels:['high']}]}}});
+    if(type==='control_request'&&request.subtype==='get_usage') {
+      if(work||classifier||!args.includes('--no-session-persistence')||args.includes('--session-id'))process.exit(1);
+      const result=${usage} ? {subtype:'success',response:{session:'PRIVATE',rate_limits_available:true,
+        rate_limits:{five_hour:{utilization:7},seven_day:{utilization:11}}}} : {subtype:'error',error:'PRIVATE'};
+      print({type:'control_response',response:{request_id,...result}});
+    }
     if(type==='control_response'&&response.request_id==='quick-'+last){
       const result=response.response.mcp_response.result.content[0].text;
       print({session_id:sid,type:'result',terminal_reason:'completed',user_message_uuid:last,result});

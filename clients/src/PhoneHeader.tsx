@@ -1,31 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, CodeXml, Ellipsis, Menu, Orbit, PanelRight, Search, Settings2, Sparkles, X } from 'lucide-react';
-import { providerName, type Engine, type Member } from './api.ts';
+import { providerName, type Member } from './api.ts';
 import { caption, status, useUI } from './context.ts';
 import { Avatar, Icon } from './shared.tsx';
 import { tr } from './locale.ts';
+import { remaining, selectedModel } from './quota.ts';
 
-// A provider may return multiple unrelated pools. Never use the first pool
-// for a different model or show a percentage from an expired measurement.
-export function remaining(engine: Engine | undefined, model?: string) {
-  const groups = engine?.groups;
-  const group = groups?.length === 1 ? groups[0] :
-    groups?.find(g => g.label.toLowerCase() === model?.toLowerCase());
-  const quota = groups?.length ? group : engine?.quota;
-  const values = [quota?.primary, quota?.secondary].flatMap(q =>
-    q && (q.resetsAt == null || q.resetsAt * 1000 > Date.now()) && q.remainingPercent >= 0 && q.remainingPercent <= 100
-      ? [q.remainingPercent] : []);
-  return values[0];
-}
-
-function Balance({ m, pct }: { m: Member; pct?: number }) {
+function Balance({ m, pct, model }: { m: Member; pct?: number; model?: string }) {
   const { open } = useUI();
   const Glyph = m.provider === 'claude' ? Sparkles : m.provider === 'antigravity' ? Orbit : CodeXml;
   const label = providerName(m.provider);
   const name = pct == null ? tr('额度未知') : !pct ? tr('额度已耗尽') : pct + '%';
   return (
     <button className="phone-balance" aria-label={tr('查看 {0} 模型与额度', label)}
-      aria-description={name} title={label + ' · ' + name}
+      aria-description={[model, name].filter(Boolean).join(' · ')}
+      title={[label, model, name].filter(Boolean).join(' · ')}
       data-level={pct == null ? 'unknown' : pct < 10 ? 'low' : pct <= 30 ? 'watch' : 'normal'}
       onClick={() => open({ kind: 'engine' })}>
       <span>
@@ -56,14 +45,24 @@ export function PhoneHeader({ m, route, toggleLeft, toggleRight, controls }: {
   const cancel = () => clearTimeout(timer.current);
   useEffect(() => cancel, []);
   const engine = m.provider ? data.engines?.[m.provider] : data.engine;
-  const exhausted = session?.recovery?.category === 'quota' || engine?.quota?.secondary?.remainingPercent === 0 &&
-    (!engine.quota.secondary.resetsAt || engine.quota.secondary.resetsAt * 1000 > Date.now());
-  const pct = online ? remaining(engine, m.model ?? session?.model) : undefined;
+  const model = m.model ?? session?.model;
+  const modelName = selectedModel(engine, model)?.name ?? model;
+  const exhausted = session?.recovery?.category === 'quota';
+  const active = !!session?.active;
+  const pct = online ? remaining(engine, model) : undefined;
   useEffect(() => {
-    if (online && m.provider && !engine) void client.inspect(m.provider).catch(() => {
-      // Keep the unknown indicator. The detail view offers a retry.
-    });
-  }, [online, client, m.provider, engine]);
+    if (!online || (active && engine)) return;
+    // Recheck on return to the foreground and after a turn. The client
+    // coalesces these with the initial load and with the model sheet.
+    const check = () => {
+      if (!document.hidden) void client.inspect(m.provider, 60_000).catch(() => {
+        // The model sheet also has a manual retry.
+      });
+    };
+    check();
+    const interval = setInterval(check, 5 * 60_000);
+    return () => clearInterval(interval);
+  }, [online, client, m.provider, active, !!engine]);
   const questions = pending.filter(i => i.path.includes(m.sessionId));
   const approvals = questions.filter(i => i.request.kind === 'approval');
   const issue = approvals[0] ?? questions[0];
@@ -111,7 +110,7 @@ export function PhoneHeader({ m, route, toggleLeft, toggleRight, controls }: {
         {m.role === 'worker' && <small className="clip">{status(m, session)}</small>}
       </div>
       <div className="head-tools">
-        <Balance m={m} pct={online && exhausted ? 0 : pct} />
+        <Balance m={m} model={modelName} pct={online && exhausted ? 0 : pct} />
         <Icon label={tr('更多会话操作')} icon={Ellipsis} size={22}
           onClick={() => show(true)} />
       </div>
