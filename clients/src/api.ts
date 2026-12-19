@@ -59,6 +59,8 @@ export type Home = Snapshot & {
   managedEngines?: boolean;
   workerSelection?: boolean;
   managedAttachments?: boolean;
+  attachmentLimits?: { fileLimit: number; countLimit: number };
+  attachmentSave?: boolean;
   connections?: boolean;
   library?:boolean;
   memberFiles?: boolean;

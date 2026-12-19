@@ -334,20 +334,6 @@
     justify-content: center;
     color: var(--accent);
   }
-  .chat:is(.reading, :has(#message:focus)) .pet-head .who .avatar,
-  .chat:is(.reading, :has(#message:focus)) .pet-head .who .avatar img {
-    width: 26px !important;
-    height: 26px !important;
-  }
-  .chat:is(.reading, :has(#message:focus)) .pet-head .who {
-    font-size: 14px;
-  }
-  .chat:is(.reading, :has(#message:focus)) .pet-head .state {
-    display: none;
-  }
-  .chat:is(.reading, :has(#message:focus)) .pet-head .identity {
-    gap: 0;
-  }
 }
 
 /* Only the panel width determines whether title and sections fit together. */

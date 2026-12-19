@@ -1,8 +1,8 @@
 import { tr, locale } from './locale.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { PhoneHeader } from './PhoneHeader.tsx';
 import { AmbientPicker } from './Ambient.tsx';
 import {
-  ArrowLeft,
   ArrowUp,
   AtSign,
   BellPlus,
@@ -13,7 +13,6 @@ import {
   FileText,
   Link2,
   Ellipsis,
-  Menu,
   MessagesSquare,
   Settings2,
   PanelLeft,
@@ -206,19 +205,48 @@ function ProjectRoute({ project }: { project: Project }) {
 const isCompanion = (m: Member) => m.role === 'bot' && !m.quick && !m.direct;
 
 function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRight: () => void }) {
-  const { current, project, open, session, online, showBot, navigateBack, api, ambient } = useUI();
+  const { current, project, open, session, online, showBot, phone, api, ambient } = useUI();
   const m = current!;
   const worker = m.role === 'worker';
   const assistant = isCompanion(m);
   const state = status(m, session);
   const { busy, run } = useAction();
   const profile = () => open({ kind: 'profile', member: m });
+  const controls = (
+    <>
+        {assistant && session?.active && session.loaded && !session.recovery && (
+          <Icon
+            icon={Square}
+            size={13}
+            label={tr("停止回复")}
+            disabled={!online || busy || session.active.phase === 'stopping'}
+            onClick={() =>
+              void run(() =>
+                api.post('command', { kind: 'stop', sessionId: m.sessionId, turnId: session.active!.turnId }),
+              )
+            }
+          />
+        )}
+        {worker && !m.taskId && !m.archived && (
+          <Icon
+            label={session?.paused ? tr('恢复 Worker') : tr('暂停 Worker')}
+            icon={session?.paused ? Play : Pause}
+            disabled={!online || busy || !!session?.review}
+            onClick={() =>
+              void run(() =>
+                api.post('command', { kind: session?.paused ? 'resume' : 'pause', sessionId: m.sessionId }),
+              )
+            }
+          />
+        )}
+    </>
+  );
+  if (phone) return <PhoneHeader key={m.sessionId} {...{ m, controls, toggleLeft, toggleRight }}
+    route={project && assistant && <ProjectRoute project={project} />} />;
   return (
     <header className={'chat-head conversation-head' + (assistant ? ' pet-head' : '')}>
       <div className="head-tools">
         <Icon label={tr("切换导航")} className="desktop-only open-nav" icon={PanelLeft} onClick={toggleLeft} />
-        <Icon label={tr("返回")} className="mobile-only" icon={ArrowLeft} onClick={navigateBack} />
-        <Icon label={tr("打开导航")} className="mobile-only" icon={Menu} onClick={toggleLeft} />
       </div>
       <div className="identity">
         <h1 className="chat-name">
@@ -262,31 +290,7 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
         </div>
       </div>
       <div className="head-tools">
-        {assistant && session?.active && session.loaded && !session.recovery && (
-          <Icon
-            icon={Square}
-            size={13}
-            label={tr("停止回复")}
-            disabled={!online || busy || session.active.phase === 'stopping'}
-            onClick={() =>
-              void run(() =>
-                api.post('command', { kind: 'stop', sessionId: m.sessionId, turnId: session.active!.turnId }),
-              )
-            }
-          />
-        )}
-        {worker && !m.taskId && !m.archived && (
-          <Icon
-            label={session?.paused ? tr('恢复 Worker') : tr('暂停 Worker')}
-            icon={session?.paused ? Play : Pause}
-            disabled={!online || busy || !!session?.review}
-            onClick={() =>
-              void run(() =>
-                api.post('command', { kind: session?.paused ? 'resume' : 'pause', sessionId: m.sessionId }),
-              )
-            }
-          />
-        )}
+        {controls}
         {assistant && ambient && <AmbientPicker key={m.sessionId} {...ambient} />}
         {m.quick ? (
           <Icon

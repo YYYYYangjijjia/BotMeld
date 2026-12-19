@@ -70,6 +70,7 @@ export function useVisualViewport() {
       style.removeProperty('--viewport-height');
       style.removeProperty('--viewport-offset');
       style.removeProperty('--viewport-bottom');
+      delete document.documentElement.dataset.softKeyboard;
     };
     let frame = 0;
     const measureView = () => {
@@ -79,6 +80,7 @@ export function useVisualViewport() {
         return;
       }
       const height = Math.round(view.height);
+      document.documentElement.toggleAttribute('data-soft-keyboard', innerHeight - height > 90);
       const top = Math.min(innerHeight - height, Math.max(0, Math.round(view.offsetTop)));
       style.setProperty('--viewport-height', height + 'px');
       style.setProperty('--viewport-offset', top + 'px');
@@ -158,7 +160,9 @@ export function useLayout(active: boolean) {
     const bar = e.currentTarget;
     const key = e.pointerId;
     bar.setPointerCapture(key);
-    bar.focus();
+    // Let pointer capture handle the drag without transferring keyboard focus.
+    e.preventDefault();
+    bar.dataset.dragging = 'true';
     const from = e.clientX,
       sign = side === 'left' ? 1 : -1,
       base = side === 'left' ? left : right;
@@ -178,6 +182,7 @@ export function useLayout(active: boolean) {
       window.removeEventListener('pointercancel', abort);
       window.removeEventListener('keydown', escape, true);
       window.removeEventListener('blur', abort);
+      delete bar.dataset.dragging;
       document.body.classList.remove('resizing');
       cancel.current = undefined;
       if (bar.hasPointerCapture(key)) bar.releasePointerCapture(key);

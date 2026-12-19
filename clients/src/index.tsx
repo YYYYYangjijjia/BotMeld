@@ -5,6 +5,7 @@ import { ChevronRight, PanelLeft, RefreshCw, X } from 'lucide-react';
 import { botFor, Client, type Data } from './client.ts';
 import { Context, type Sheet, type Theme, useUI } from './context.ts';
 import { explain } from './errors.ts';
+import { IOSUpdateNotice } from './IOSUpdate.tsx';
 import { Connect } from './Connect.tsx';
 import { Companions, Icon, Logo } from './shared.tsx';
 import { MobileHome, Navigation } from './Navigation.tsx';
@@ -27,6 +28,7 @@ import './panels.css';
 import './responsive.css';
 import './workbench.css';
 import './ambient.css';
+import './phoneHeader.css';
 
 setLocale(localStorage.getItem('language') === 'en' ? 'en' : 'zh-CN');
 function App({ client }: { client: Client }) {
@@ -91,7 +93,7 @@ function Workspace(props: Props) {
   const [notified, ack] = useState(false);
   const pending = data.issues.filter((i) => i.available && !i.automatic);
   const api = client.api;
-  const ambient = useAmbient(!phone && api.platform.kind === 'windows', say);
+  const ambient = useAmbient(phone || api.platform.kind === 'windows', say);
   const open = (s: Sheet, scoped = false) => {
     // Native sessions bind their own project and turn. Keep this modal
     // mounted when a window resize collapses or restores the inspector.
@@ -128,6 +130,7 @@ function Workspace(props: Props) {
   const tasks = [...(data.desk?.current ?? []), ...(data.desk?.history ?? [])];
   const ui = {
     ...props,
+    phone,
     ambient,
     api,
     members,
@@ -300,7 +303,7 @@ function Workspace(props: Props) {
             />
           )}
           <nav aria-label={tr("会话")} className="left" inert={!panes.left}>
-            <Navigation close={panes.read} collapse={ambient && panes.left ? toggleLeft : undefined} />
+            <Navigation close={panes.read} collapse={ambient && !phone && panes.left ? toggleLeft : undefined} />
           </nav>
           {panes.separator('left')}
           <main className="stage" inert={onHome || !!panes.drawer || panes.expanded}>
@@ -358,7 +361,7 @@ if (window.botmeld) root.render(<App client={new Client(window.botmeld)} />);
 else if(host==='ios'){
   void import('./mobile.ts').then(({mobilePlatform})=>{
     window.botmeld=mobilePlatform();
-    root.render(<App client={new Client(window.botmeld)} />);
+    root.render(<><App client={new Client(window.botmeld)} /><IOSUpdateNotice platform={window.botmeld} /></>);
   }).catch(()=>root.render(<main className="welcome">{tr('设备连接需要更新')}</main>));
 }
 else

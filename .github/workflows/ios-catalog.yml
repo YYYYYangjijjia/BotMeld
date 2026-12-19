@@ -1,0 +1,32 @@
+name: iOS catalog
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published iOS pre-release tag (ios-vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+concurrency:
+  group: botmeld-ios-catalog
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'YYYYYangjijjia/BotMeld' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event.release.prerelease && startsWith(github.event.release.tag_name, 'ios-v')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+      - name: Verify public device assets and advance ios-catalog
+        env:
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          python3 -B clients/scripts/ios-catalog.py "$TAG"

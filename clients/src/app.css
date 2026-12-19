@@ -520,7 +520,9 @@ button.primary.wide {
 .split::after {
   content: '';
   position: absolute;
-  inset: 5px 4px;
+  inset: 14px auto 14px 4px;
+  width: 1px;
+  pointer-events: none;
   background: var(--accent);
   border-radius: 8px;
   opacity: 0;
@@ -542,12 +544,15 @@ button.primary.wide {
 .expanded .right-split.tab::after {
   left: 7px;
 }
-.split:hover::after,
-.split:focus-visible::after,
-.split:active::after {
-  opacity: 0.8;
+.split:focus-visible { outline: none; }
+.split:hover::after { opacity: .48; background: var(--accent); }
+.split:is([data-dragging], :focus-visible)::after {
+  opacity: .8;
   background: var(--accent);
 }
+.split:not(.tab):is([data-dragging], :focus-visible)::after { width: 2px; }
+.split[data-dragging]::after { transition: none; }
+.split:focus-visible:not([data-dragging])::after { opacity: 1; }
 .resizing,
 .resizing * {
   cursor: col-resize !important;

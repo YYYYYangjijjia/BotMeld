@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: ['**']
+    branches-ignore: ['ios-catalog']
     tags: ['v*']
 
 permissions:

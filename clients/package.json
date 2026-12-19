@@ -1,7 +1,7 @@
 {
   "name": "@botmeld/clients",
   "private": true,
-  "version": "0.3.7",
+  "version": "0.3.8",
   "license": "SEE LICENSE IN ../LICENSE",
   "type": "module",
   "engines": {
@@ -17,7 +17,7 @@
     "manifest:win": "node scripts/manifest.mjs",
     "test": "node --test --test-concurrency=1 test/*.test.ts",
     "verify": "npm run build && npm test",
-    "test:desktop": "npm run build && node --test --test-concurrency=1 test/ui.e2e.ts test/flows.e2e.ts test/quick.e2e.ts test/navigation.e2e.ts test/voice.e2e.ts test/language.e2e.ts test/native.e2e.ts test/ambient.e2e.ts",
+    "test:desktop": "npm run build && node --test --test-concurrency=1 test/ui.e2e.ts test/flows.e2e.ts test/quick.e2e.ts test/navigation.e2e.ts test/voice.e2e.ts test/language.e2e.ts test/native.e2e.ts test/ambient.e2e.ts test/mobile-voice.e2e.ts test/iteration.e2e.ts",
     "smoke:codex": "npm run build && node --test test/live.e2e.ts",
     "smoke:desktop": "npm run build && node --test test/launch.e2e.ts"
   },
@@ -25,6 +25,7 @@
     "@capacitor/android": "8.7.1",
     "@capacitor/core": "8.7.1",
     "@capacitor/ios": "8.7.1",
+    "@noble/hashes": "1.8.2",
     "electron-updater": "6.8.12",
     "jsqr": "1.4.0",
     "lucide-react": "1.94.0",

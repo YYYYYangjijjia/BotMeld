@@ -309,7 +309,7 @@ function Meter({ q, label }: { q: Quota; label: string }) {
       <div className="row">
         <strong>{period}</strong>
         <span className="fill" />
-        <span>{tr("剩余")} {Math.floor(q.remainingPercent)}%</span>
+        <span>{tr("剩余")} {q.remainingPercent}%</span>
       </div>
       <progress max={100} value={q.remainingPercent} />
       {q.resetsAt != null ? (
@@ -413,7 +413,7 @@ export function ChatChoice({ value, change, ready }: {
 }
 
 export function Models({usageOnly = false}: {usageOnly?: boolean}) {
-  const { data, client, current: selectedMember, api, session, back, home } = useUI();
+  const { data, client, current: selectedMember, api, session, back, home, phone } = useUI();
   const m = usageOnly ? undefined : selectedMember;
   const [provider, pick] = useState(m?.provider);
   const { busy, run } = useAction();
@@ -484,6 +484,7 @@ export function Models({usageOnly = false}: {usageOnly?: boolean}) {
             {!engine.quota?.primary && !engine.quota?.secondary && <small>{provider === 'claude' ?
               tr('首次收到用量回执后显示剩余额度与重置时间。') : tr('本次未获得用量信息')}</small>}
           </div>}
+          {phone && <small>{tr('额度耗尽时会通知你并保留消息。可等待恢复或手动切换引擎。')}</small>}
           {m && !m.direct ? (
             <>
               <div className="row">

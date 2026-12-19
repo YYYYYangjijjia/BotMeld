@@ -1,12 +1,11 @@
-/* Desktop companion layout from prototype/BotMeld.html (868d5b2b).
-   The workspace only advertises an ambient mode in the desktop layout. */
+/* Shared companion layout from prototype/BotMeld.html (868d5b2b). */
 @property --companion-tint {
   syntax: '<color>';
   inherits: true;
   initial-value: transparent;
 }
 
-.workspace[data-ambient] {
+.workspace[data-ambient]:not(:has(.home-layer)) {
   background: var(--side);
   & > nav { box-shadow: none; }
   & > .stage { background: var(--paper); }

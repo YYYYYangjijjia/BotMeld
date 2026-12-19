@@ -581,14 +581,17 @@ test(
       );
       if (width === 1024 || width === 768) await shot('width-' + width);
     }
+    await button('更多会话操作').click();
     await button('打开导航').click();
     await contact('Bob').click();
     await mark('Bob');
+    await button('更多会话操作').click();
     await button('切换工作栏').click();
     await tab('成员').click();
     await p.locator('.right .seat').first().waitFor();
     await p.keyboard.press('Escape');
     await p.locator('.right').waitFor({ state: 'hidden' });
+    await button('更多会话操作').click();
     await button('成员设置').click();
     await sheet.waitFor();
     assert.ok(await p.evaluate(() => !document.activeElement?.matches('textarea,input,select')));

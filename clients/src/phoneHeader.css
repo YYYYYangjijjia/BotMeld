@@ -1,0 +1,108 @@
+/* Keep the header outside the masked scroller. Only the overlay's inset
+   changes when the keyboard moves; the list and composer stay mounted. */
+.workspace[data-ambient] .chat:has(> .phone-head.pet-head) {
+  --pet-inset: 76px;
+  &:has(.project-route) { --pet-inset: 94px; }
+  & > .pet-head + .thread { margin-top: calc(var(--pet-inset) - 24px); }
+  & .bubbles {
+    padding-block: 40px 20px;
+    scroll-padding: 40px 0 20px;
+    mask-image: linear-gradient(transparent, #0002 14px, black 38px, black calc(100% - 16px), transparent);
+    mask-composite: add;
+  }
+}
+.workspace[data-ambient] .phone-head.conversation-head {
+  grid-template-columns: 84px minmax(0, 1fr) 84px;
+  min-height: 54px;
+  padding: 3px 6px;
+  gap: 0;
+  background: transparent;
+  border: none;
+  & .head-tools { align-self: start; margin-top: 2px; gap: 0; flex-wrap: nowrap; }
+  & .head-tools > .icon { width: 40px; height: 44px; border-radius: 16px; }
+  & .head-tools:first-child { position: relative; }
+  & .who { -webkit-touch-callout: none; user-select: none; min-width: 0; max-width: 100%; }
+  & .who .avatar { flex: none; }
+  & .identity { gap: 0; }
+  &.pet-head .who { gap: 0; padding: 1px 4px 0; }
+  & .phone-name { font-size: 15px; line-height: 21px; letter-spacing: -.015em; }
+  & .project-route { font-size: 12px; min-height: 22px; padding: 0 4px; }
+  & .phone-balance {
+    gap: 1px;
+    display: flex;
+    flex-direction: column;
+    width: 44px;
+    min-height: 44px;
+    flex: none;
+    font-size: 10.5px;
+    line-height: 13px;
+    font-weight: 600;
+    color: var(--accent);
+    background: none;
+    padding: 0;
+    & span { display: grid; place-items: center; position: relative; width: 28px; height: 28px; }
+    & span > svg:first-child { position: absolute; inset: 0; fill: none; stroke-width: 2; stroke-linecap: round; }
+    &[data-level=watch] { color: var(--warn); }
+    &[data-level=low] { color: var(--red); }
+    &[data-level=unknown] { color: var(--dim); }
+  }
+  & .phone-attention {
+    position: absolute;
+    top: 43px;
+    left: 4px;
+    min-height: 26px;
+    white-space: nowrap;
+    border-radius: 18px;
+    font-size: 11px;
+    padding: 3px 9px;
+    color: var(--warn);
+    background: var(--warning);
+  }
+}
+.phone-options .sheet-body button {
+  width: 100%;
+  height: 46px;
+  gap: 14px;
+  font-size: 15px;
+  justify-content: flex-start;
+  padding-inline: 12px;
+  &.icon:after { content: attr(aria-label); }
+  & svg { width: 18px; height: 18px; color: var(--dim); }
+}
+@media (max-width: 809px), (pointer: coarse) and (max-height: 539px) {
+  body .sheet-engine { max-height: min(72dvh, calc(var(--content-height) - env(safe-area-inset-top) - 12px)); }
+}
+:is(html[data-soft-keyboard], html:has(#message:focus)) .workspace[data-ambient] .chat:has(> .phone-head.pet-head) {
+  --pet-inset: 52px;
+  & .phone-head {
+    min-height: 52px;
+    & .who { flex-direction: row; gap: 5px; }
+    & .avatar, & .avatar img { width: 30px !important; height: 30px !important; }
+    & .phone-name { font-size: 14px; }
+    &:has(.project-route) .who { padding: 0; }
+    &:has(.project-route) .avatar { position: absolute; left: 0; top: 6px; }
+    &:has(.project-route) .identity { padding-left: 31px; }
+    & .project-route { min-height: 20px; font-size: 11px; padding-block: 0; }
+    & .phone-attention { top: 8px; left: 36px; max-width: 54px; padding: 2px; font-size: 10px; }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .phone-head .avatar, .phone-head .avatar img { transition: width .16s ease, height .16s ease; }
+  .phone-head + .thread { transition: margin-top .16s ease; }
+}
+.ios-update {
+  position: fixed;
+  z-index: 10;
+  top: max(7px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  gap: 4px;
+  color: var(--accent);
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 22px;
+  padding: 7px 12px;
+  box-shadow: var(--shadow);
+}
+body:has(.phone-head):not(:has(.home-layer:not([hidden]))) .ios-update,
+body:has(dialog[open], .show-right, .show-left) .ios-update { display: none; }
+body:has(.ios-update) .home-layer:not([hidden]) { padding-top: 38px; }

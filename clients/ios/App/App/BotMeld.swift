@@ -226,6 +226,21 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
         let generation = epoch
         func text(_ key: String) -> String { call.getString(key) ?? "" }
         switch action {
+        case "iosCatalog":
+            // No account, credentials, redirect or client-selected destination.
+            guard let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                  let url = URL(string: "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-catalog/source.json")
+            else { throw Failure("invalid_catalog") }
+            let request = URLRequest(url: url, timeoutInterval: 12)
+            let (bytes, response) = try await network.session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw Failure("invalid_catalog") }
+            var body = Data()
+            for try await byte in bytes {
+                guard body.count < 4194304 else { throw Failure("invalid_catalog") }
+                body.append(byte)
+            }
+            let catalog = try JSONSerialization.jsonObject(with: body)
+            return ["installed": installed, "catalog": catalog] as ObjectMap
         case "restore", "pair":
             guard !pairing else { throw Failure("pairing_busy") }
             let create = action == "pair"

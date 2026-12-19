@@ -30,7 +30,7 @@ import { code, explain, networkProblem } from './errors.ts';
 import type { Pairing, Frame } from './platform.ts';
 import { hasDraft } from './quick.ts';
 import { mergePages, projectEvents } from './timeline.ts';
-import { maxFile, upload, type Picked, type Part } from './files.ts';
+import { attachmentLimits, sizeLabel, upload, type Picked, type Part } from './files.ts';
 
 type Draft = { text: string; quote?: Ref; paste?: string };
 export type Outgoing = {
@@ -849,8 +849,11 @@ export class Client {
   selectFiles(sid: string, incoming: File[]) {
     if (Object.hasOwn(this.data.transfers, sid)) return;
     const list = this.data.staged[sid] ?? [];
-    if (incoming.length + list.length > 8) return this.warn('invalid_attachment');
-    if (incoming.some((f) => !f.size || f.size > maxFile)) return this.warn('attachment_size');
+    const { countLimit, fileLimit } = attachmentLimits(this.data.home?.attachmentLimits);
+    if (incoming.length + list.length > countLimit)
+      return this.patch({ warning: tr('每条消息最多添加 {0} 份附件。', countLimit) });
+    if (incoming.some((f) => !f.size || f.size > fileLimit))
+      return this.patch({ warning: tr('附件不能为空，单份最大 {0}。', sizeLabel(fileLimit)) });
     if (incoming.some((f) => !f.name.trim() || f.name.length > 220)) return this.warn('invalid_attachment');
     const picked = incoming.map((file) => ({ id: operationId(), file }));
     this.patch({ staged: { ...this.data.staged, [sid]: [...list, ...picked] } });

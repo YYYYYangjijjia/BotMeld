@@ -1,3 +1,5 @@
+import { sha256 as digest } from '@noble/hashes/sha2';
+import { bytesToHex } from '@noble/hashes/utils';
 import { operationId, type Api, type Results, type Message } from './api.ts';
 
 export type Part = NonNullable<Message['attachments']>[number];
@@ -14,10 +16,23 @@ function encode(bytes: Uint8Array) {
   for (let n = 0; n < bytes.length; n += 8192) binary += String.fromCharCode(...bytes.subarray(n, n + 8192));
   return btoa(binary);
 }
-async function sha256(data: ArrayBuffer) {
-  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), (n) =>
-    n.toString(16).padStart(2, '0'),
-  ).join('');
+export function attachmentLimits(limits?: { fileLimit: number; countLimit: number }) {
+  const cap = (value: number | undefined, fallback: number, max: number) =>
+    value && Number.isSafeInteger(value) && value > 0 ? Math.min(max, value) : fallback;
+  return {
+    fileLimit: cap(limits?.fileLimit, maxFile, 512 * 1024 * 1024),
+    countLimit: cap(limits?.countLimit, 8, 64),
+  };
+}
+
+// The resume protocol needs a digest before the first chunk. Two bounded
+// passes over the original File avoid retaining a full-resolution copy in JS.
+async function slice(file: File, at: number, length: number) {
+  const part = await file.slice(at, at + length).arrayBuffer().catch(() => {
+    throw new Error('file_unavailable');
+  });
+  if (part.byteLength !== Math.min(length, file.size - at)) throw Error('file_unavailable');
+  return new Uint8Array(part);
 }
 
 export async function upload(
@@ -28,17 +43,20 @@ export async function upload(
   progress: (bytes: number) => void,
 ): Promise<Part> {
   const { id, file } = p;
-  const bytes = await file.arrayBuffer().catch(() => {
-    throw new Error('file_unavailable');
-  });
-  const hash = await sha256(bytes);
+  const checksum = digest.create();
+  const block = 512 * 1024;
+  for (let at = 0; at < file.size; at += block) {
+    if (!valid()) throw Error('connection_lost');
+    checksum.update(await slice(file, at, block));
+  }
+  const hash = bytesToHex(checksum.digest());
   if (!valid()) throw new Error('connection_lost');
   let res = await api.call('upload', {
     kind: 'begin',
     id,
     sessionId,
     name: file.name,
-    bytes: bytes.byteLength,
+    bytes: file.size,
     hash,
   });
   let previous = -1;
@@ -58,7 +76,8 @@ export async function upload(
     if (offset >= file.size || !Number.isSafeInteger(chunk) || chunk < 1 || chunk > 256 * 1024)
       throw new Error('attachment_offset');
     previous = offset;
-    const content = encode(new Uint8Array(bytes, offset, Math.min(chunk, file.size - offset)));
+    const content = encode(await slice(file, offset, chunk));
+    if (!valid()) throw Error('connection_lost');
     res = await api.call('upload', { kind: 'append', id, offset, content });
   }
   return { id, name: file.name, bytes: file.size };
@@ -74,6 +93,7 @@ export async function readFile(
     throw new Error('attachment_size');
   const reader = operationId();
   const result = new Uint8Array(item.bytes);
+  const checksum = digest.create();
   for (let offset = 0; offset < item.bytes; ) {
     if (!valid()) throw new Error('connection_lost');
     const res = await api.call('upload', { kind: 'read', id: item.id, offset, reader });
@@ -88,10 +108,11 @@ export async function readFile(
     const binary = atob(res.content);
     if (offset + binary.length > item.bytes) throw new Error('attachment_changed');
     for (let i = 0; i < binary.length; i++) result[offset + i] = binary.charCodeAt(i);
+    checksum.update(result.subarray(offset, offset + binary.length));
     offset += binary.length;
     progress(offset);
   }
-  if ((await sha256(result.buffer)) !== item.hash) throw new Error('attachment_checksum');
+  if (bytesToHex(checksum.digest()) !== item.hash) throw new Error('attachment_checksum');
   if (!valid()) throw new Error('connection_lost');
   return result;
 }

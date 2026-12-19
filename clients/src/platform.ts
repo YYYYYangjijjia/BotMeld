@@ -123,6 +123,7 @@ export interface Platform {
   switchTransport?(target: Transport): Promise<Reply<Connection>>;
   sshProfile?(): Promise<Reply<string>>;
   update?(command: UpdateCommand): Promise<Reply<UpdateStatus>>;
+  iosCatalog?(): Promise<Reply<import('./iosUpdates.ts').IOSVersion>>;
   onUpdate?(listen: (state: UpdateStatus) => void): () => void;
   restore(): Promise<Reply<Connection | null>>;
   pair(input: Pairing): Promise<Reply<Connection>>;

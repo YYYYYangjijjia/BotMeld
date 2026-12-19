@@ -84,6 +84,7 @@ export type Sheet =
   | { kind: 'attachment'; file: import('./files.ts').Part };
 export type Theme = 'mist' | 'warm' | 'astral';
 type Workspace = {
+  phone: boolean;
   ambient?: ReturnType<typeof import('./Ambient.tsx').useAmbient>;
   client: Client;
   api: Api;

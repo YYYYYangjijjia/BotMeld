@@ -3,13 +3,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, File, Image, Paperclip, Pin, PinOff, RefreshCw, Trash2, X } from 'lucide-react';
 import { value } from './api.ts';
 import { memberName, useAction, useRead, useUI } from './context.ts';
-import { readFile, sizeLabel, type Part, type Picked, type Stored } from './files.ts';
+import { attachmentLimits, maxFile, readFile, sizeLabel, type Part, type Picked, type Stored } from './files.ts';
 import { Empty, Icon, Loading, Row, Time } from './shared.tsx';
 import { FilePreview, useUrl } from './FilePreview.tsx';
 import { mime } from './file-types.ts';
 
 function Thumbnail({ file }: { file: File }) {
-  const isPicture = mime(file.name)?.startsWith('image/');
+  const isPicture = file.size <= maxFile && mime(file.name)?.startsWith('image/');
   const url = useUrl(isPicture ? file : undefined);
   return url ? <img src={url} alt={file.name} /> : <File size={21} />;
 }
@@ -32,7 +32,7 @@ export function Picker({ sid, disabled }: { sid: string; disabled: boolean }) {
       />
       <Icon
         label={tr("添加附件")}
-        title={tr("添加附件 · 可粘贴截图或拖入文件，单份最大 32 MiB")}
+        title={tr("添加附件 · 可粘贴截图或拖入文件")}
         icon={Paperclip}
         disabled={disabled}
         onClick={() => input.current?.click()}
@@ -147,7 +147,10 @@ export function AttachmentView({ file }: { file: Part }) {
   if (!query.value) return <Loading {...query} />;
   const item = query.value.items[0];
   if (!item || !item.messageId) return <Empty>{file.name} {tr("· 原件已清理或不可用")}</Empty>;
-  const saving = api.platform.saveFile;
+  const large = item.bytes > maxFile;
+  const saving = !large && api.platform.saveFile;
+  const projectAsset = data.account?.manage && data.home?.attachmentSave &&
+    data.home.members.some(m => m.sessionId === item.sessionId && m.scope.kind === 'project');
   const load = (save: boolean) =>
     void run(async () => {
       const valid = () => active.current && client.snapshot().account === data.account;
@@ -170,7 +173,7 @@ export function AttachmentView({ file }: { file: Part }) {
           </small>
         </div>
       </div>
-      {loaded ? (
+      {large ? <small>{tr('大文件不在客户端展开，仍可交给助手读取。')}</small> : loaded ? (
         <FilePreview name={file.name} bytes={loaded} />
       ) : busy ? (
         <progress aria-label={tr("正在读取附件")} value={progress} max={file.bytes} />
@@ -178,10 +181,19 @@ export function AttachmentView({ file }: { file: Part }) {
         !mime(file.name) && <small>{tr("此格式可保存到本机查看。Agent 能否读取取决于服务器上的工具和权限。")}</small>
       )}
       <div className="wrap">
-        {!loaded && mime(file.name) && (
+        {!large && !loaded && mime(file.name) && (
           <button type="button" className="primary" disabled={!online || busy} onClick={() => load(false)}>
             {tr("预览附件")}
           </button>
+        )}
+        {projectAsset && (
+          <button type="button" className="secondary" disabled={busy || !online}
+            onClick={() => void run(async () => {
+              const saved = await api.call('upload', { kind: 'save', id: item.id, version: item.version });
+              if (!('path' in saved) || typeof saved.path !== 'string') throw Error('attachment_changed');
+              say(tr('已保存到项目 · {0}', saved.path));
+              query.retry();
+            })}>{tr('转存项目')}</button>
         )}
         {saving && (
           <button
@@ -213,6 +225,7 @@ export function Cache({ sid }: { sid?: string }) {
   const { busy, run } = useAction();
   if (!query.value) return <Loading {...query} />;
   const { items, used, limit, revision } = query.value;
+  const { fileLimit, countLimit } = attachmentLimits(home.attachmentLimits);
   const amount = Number(capacity?.value);
   const minimum = Math.max(1, Math.ceil(used / 1048576));
   const visible = items.filter((i) => (filter === 'keep' ? i.pinned : filter === 'cold' ? old(i) : true));
@@ -277,7 +290,7 @@ export function Cache({ sid }: { sid?: string }) {
         ) : <button className="link" onClick={() => setCapacity({value: String(limit / 1048576), revision})}>
           {tr('修改缓存上限')}</button>)}
         {capacity && <small>{capacity.revision !== revision ? tr('上限已由其他设备更改，请取消后重试。') :
-          tr('所有设备共用，可设为 {0}–32768 MiB。单份最大 32 MiB。', minimum)}</small>}
+          tr('所有设备共用，可设为 {0}–32768 MiB。单份最大 {1}，每次最多 {2} 份。', minimum, sizeLabel(fileLimit), countLimit)}</small>}
         <small>{tr("仅含用户上传。未发送的残片保留 24 小时。已发送的原件只在手动清理时移除。")}</small>
       </div>
       <div className="wrap">

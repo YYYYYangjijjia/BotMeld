@@ -245,11 +245,13 @@ test(
       await p.waitForFunction(() => document.querySelector('main.stage')?.clientWidth === innerWidth);
       assert.ok((await composer.boundingBox())!.height < 50);
       await shot('mobile');
+      await button('更多会话操作').click();
       await button('切换工作栏').click();
       await p.locator('.right .panel-head').waitFor();
       await shot('mobile-panel');
       assert.ok((await p.locator('aside.right').boundingBox())!.width >= 380);
       await button('关闭右栏').click();
+      await button('更多会话操作').click();
       await button('打开导航').click();
       await button('星砚雅青').click();
       await p.locator('nav').getByRole('button', { name: '切换明暗' }).click();
