@@ -19,6 +19,19 @@ test('the iOS job requires an explicit opt-in, with no release credentials or up
   assert.match(file, /out-ios\/\*\.ipa/);
 });
 
+test('only a published iOS pre-release advances the catalog automatically and leaves Windows Latest alone', () => {
+  const job = (name: string) => load(readFileSync(new URL('../../.github/workflows/' + name + '.yml', import.meta.url), 'utf8'));
+  const catalog = job('ios-catalog');
+  assert.deepEqual(catalog.on.release.types, ['published']);
+  assert.equal(catalog.concurrency['cancel-in-progress'], false);
+  assert.match(catalog.jobs.publish.if, /release\.prerelease && startsWith\(github\.event\.release\.tag_name, 'ios-v'\)/);
+  assert.equal(catalog.jobs.publish.steps[0].with.ref, 'main');
+  assert.match(catalog.jobs.publish.steps[1].run, /clients\/scripts\/ios-catalog\.py "\$TAG"/);
+  const windows = job('windows-release');
+  assert.deepEqual(windows.on.push.tags, ['v*']);
+  assert.ok(windows.on.push['branches-ignore'].includes('ios-catalog'));
+});
+
 test(
   'iOS archive and source verification use device, simulator, version and digest fixtures',
   { skip: process.platform === 'win32' && 'The iPhoneOS build runs on macOS and checks also run on Linux' },

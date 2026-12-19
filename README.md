@@ -7,10 +7,12 @@ BotMeld 是一个个人自托管的多 Agent 协作工作台。把任务交给�
 | [Linux Server](server/README.md) | Codex、Claude Code 和 Antigravity 均可驱动受管 Bot 和 Worker。原生直连支持 Codex、Claude Code 和只读的 Antigravity。支持连续私聊、后台派工、共享板、文件回报、设备配对和沿委派关系处理提问与审批 |
 | [Windows x64 客户端](clients/README.md) | Electron 预览版，使用 React 和 TypeScript。支持安装版和便携版。[已接入功能](clients/README.md#已接入的功能) |
 | [交互原型](prototype/README.md) | 在浏览器里打开 [BotMeld.html](prototype/BotMeld.html) 可体验模拟场景。监控站点、主机和显卡数据均为虚构 |
-| [iPhone 试用版](docs/ios-distribution.md) | Capacitor 共享客户端，开发构建提供需自行签名的真机 IPA。[配对与多设备验收](docs/mobile-phase-1.md) |
+| [iPhone 试用版](docs/ios-distribution.md) | Capacitor 共享客户端，[订阅 iOS 应用源](https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-catalog/source.json)，在手机上签名安装。[配对与多设备验收](docs/mobile-phase-1.md) |
 | 其他平台 | Android 工程已初始化，平台功能待接入。[WinUI 工程](clients/windows/BotMeld.csproj) 仅用于早期验证 |
 
 **[下载 Windows x64 客户端](https://github.com/YYYYYangjijjia/BotMeld/releases/latest)**　建议安装 Setup 版，在「设置 → 关于与更新」检查或自动下载新版。安装前会请求确认。便携版通过 ZIP 手动升级。
+
+**[0.3.8 附件和手机交互](docs/mobile-phase-1.md)**　Codex、Claude Code、Antigravity 可按需读取指定附件，派工时只交接选中的材料。请先[备份并更新 Server](server/README.md#升级已有服务)。[iPhone 安装和升级](docs/ios-distribution.md)独立于 Windows 自动更新。
 
 **[桌面预览 0.3.6](docs/capability-discovery.md)**　支持指定引擎独立复核、通过对话调整工作偏好，以及[跨引擎 Skill、MCP 服务与能力发现](docs/capability-discovery.md)。请先[备份并升级 Server](server/README.md#受管能力与备份)。见[开发进度与实测范围](docs/work-continuity.md)。
 

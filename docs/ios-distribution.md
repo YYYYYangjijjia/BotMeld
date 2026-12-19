@@ -1,8 +1,14 @@
 # iPhone 真机构建、安装与更新
 
-Phase 1 在 GitHub Actions 生成 **需要在手机上重新签名的真机 IPA**。先在 iPhone SE 3 试装，续签和覆盖升级通过后再试 iPhone 18。当前工作流只上传短期构建产物。公开 Release、稳定应用源和真机验收各自独立，构建成功无法证明设备已接受签名。
+在 siboot 的 **Tools → Sources → Add a source** 或 SideInstaller 的应用源页面添加下列地址，刷新后选择 BotMeld。公开下载无需 GitHub 登录。
 
-## 用手机试装
+```text
+https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-catalog/source.json
+```
+
+已有 0.3.7 Build 1 的用户请在安装器中刷新一次，沿用原签名账号和原有应用身份覆盖安装，保留旧应用。0.3.8 起，客户端启动或回前台时按 6 小时间隔检查，网络失败后至少等 30 分钟。客户端从应用包读取已安装版本，通过独立的匿名 HTTPS 请求读取固定源。检查不会附上配对凭据，也不会下载 IPA。看到更新提示后可查看版本说明、复制应用源、打开对应预发布页或跳过这一版。安装和续签仍由安装器与快捷指令完成。
+
+## 手动试装 Actions 构建
 
 先在「设置 → 通用 → 关于本机」查看系统版本。BotMeld 最低部署目标为 iOS 15，安装工具另有要求。[siboot 2.4.0 的说明](https://github.com/FrizzleM/siboot/blob/8ca90ee/README.md#requirements)列出的无电脑配对路径要求 **iOS 27 或更高版本**。iOS 17 到 26 需先用电脑为本机[生成并导入配对文件](https://github.com/FrizzleM/siboot/blob/8ca90ee/ashell/README.md#below-ios-27-a-pairing-file-from-a-computer)。更早版本未验证这条路径。siboot 和可选的 [SideInstaller](https://github.com/FrizzleM/SideInstaller/tree/v2.5.0) 属于第三方工具，使用前请核对发布方、版本与权限。BotMeld 无需安装 SideInstaller。
 
@@ -16,7 +22,7 @@ Phase 1 在 GitHub Actions 生成 **需要在手机上重新签名的真机 IPA*
 ## 续签、更新与故障恢复
 
 - **续签现有版本**。先在 siboot 的 **My apps** 中手动刷新一次，核对新过期时间。[快捷指令说明](https://github.com/FrizzleM/siboot/blob/8ca90ee/ashell/README.md#refreshing-from-shortcuts)建议依次添加「设置 VPN → 连接 Loopback」「等待 3 秒」「a-Shell 执行命令」，命令为 `siboot refresh`，展开更多并选择在前台打开应用执行。该命令更新安装器管理的全部应用，单独续签时用 `siboot refresh <My apps 所列标识>`。可配置每日或接通充电器时立即运行。在解锁、有 Wi-Fi 的情况下试跑，核对返回结果。系统中止、重新登录或选择团队可能要求人工处理。
-- **升级 BotMeld**。开发验证时从新 Artifact 选取 IPA，保持同一签名账号、团队、有效 Bundle ID 及容器，直接覆盖安装。应用源正式上线后，在 siboot 的 **Tools → Sources → Add a source** 添加下文固定地址，点 **Add → Refresh sources**，检查更新并确认安装。`siboot update` 升级的是安装器本身。安装器会在手机上重新签名，不能保证静默升级。
+- **升级 BotMeld**。开发验证时从新 Artifact 选取 IPA，保持同一签名账号、团队、有效 Bundle ID 及容器，直接覆盖安装。在 siboot 的 **Tools → Sources → Add a source** 添加下文固定地址，点 **Add → Refresh sources**，检查更新并确认安装。`siboot update` 升级的是安装器本身。安装器会在手机上重新签名，不能保证静默升级。
 - **过期或失败**。先不要卸载。核对 Wi-Fi、本地网络权限、Loopback、配对及认证状态，保持 a-Shell 前台，在 My apps 手工续签。必要时以相同身份重新安装原包。若改签导致容器或 Keychain 访问变化，可能需要重新配对并撤销失效设备。覆盖前后应核对设备 ID、登录、偏好、草稿和服务端历史。已过期、手机离线和后台挂起期间都不能保证及时接收消息。
 - **多设备**。[Apple 对免费 Personal Team 的规则](https://developer.apple.com/help/account/basics/about-your-developer-account)列出最多 10 个 App ID、3 台注册设备及每台最多 3 个应用，App ID、设备注册和描述文件均有 7 天期限。第三方安装器能否成功取决于 Apple 与设备的实际响应。第二台手机可尝试同一副账号，但若提示需要撤销另一张证书，选择 **Don't revoke anything** 或取消，改用另一个独立副账号。撤销证书可能使前一台设备失效。见 [siboot 的证书冲突处理](https://github.com/FrizzleM/siboot/blob/8ca90ee/ashell/siboot/install.py#L92-L116)。
 - **通知**。签名工具可能重写 Bundle ID 和 entitlements。免费重签包不承诺远程推送。APNs 还需要签名里的 `aps-environment`、设备注册与服务端推送链路，见 [Apple 能力表](https://developer.apple.com/help/account/reference/supported-capabilities-ios/)和 [APNs 注册](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns)。[本地通知](https://developer.apple.com/documentation/usernotifications/asking-permission-to-use-notifications)需要用户许可，无法替代挂起期间的远程送达。回到前台后应检查事件补齐。
@@ -33,12 +39,13 @@ gh workflow run ios-device.yml --ref main -f ref=COMMIT_SHA -f version=0.3.7 -f 
 
 可在 Linux 或 macOS 运行 `cd clients && node --test test/ios-source.test.ts` 检查工作流边界、脚本和正反例。合成样例无法代替 macOS 编译或 iPhone 实测。验收顺序为构建、下载并核验 SHA-256、SE 3 安装和配对、断网重连、续签、上一个版本覆盖到新版本、第二台设备同时在线、单机撤权。记录实际机型和系统版本，不记录账号或凭据。
 
-## 正式应用源发布流程（需另行授权）
+## 正式应用源发布流程
 
 1. 使用公开仓库构建，保留 `history=true`。CI 从 `ios-catalog` 分支的确定提交读取 `source.json`，仅分支不存在时从零开始。旧版本必须属于同一应用、同一仓库的固定下载路径且严格递减。旧源异常或网络失败会停止构建。仅重验旧标签或私有开发包时可关闭历史合并，产物限独立试装，不能替换正式源。
 2. 检查生成的 `source.json`。每版包含版本、构建号、UTC 日期、更新说明、最低系统、下载地址、字节数及 IPA 的 SHA-256。新增版本排第一，保留旧条目。该文件在发布前只是候选，图标与 IPA 链接待标签和资产公开后生效。
 3. 获得发布授权后，为实际构建提交创建独立 `ios-vX.Y.Z` 标签并使用专属 GitHub 预发布，禁止设为 Latest，避免影响 Windows 的 `v*` 标签及更新通道。原名上传 IPA 和校验文件，保留旧资产且不覆盖。无登录下载验证图标、IPA、大小与 SHA-256。私有仓库可继续用登录后的 Artifact 本机安装，或另行授权使用只有分发资产的公共仓库并调整生成器对应地址。应用源不能携带 GitHub 长期令牌。
-4. 再次核对旧源未被并发更新，冲突时重新合并历史。只提交校验后的 `source.json` 到专用 `ios-catalog` 分支。计划订阅地址为 `https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-catalog/source.json`。在未登录环境读取并复核，再用手机刷新和覆盖安装。发现损坏时先恢复上一个可用源，已安装用户的修复包需使用更高版本号。
+4. 从 GitHub 界面或 GitHub CLI 发布预发布版，正文首段写给手机用户的版本说明。[iOS catalog](../.github/workflows/ios-catalog.yml) 收到发布事件后在 main 执行 [ios-catalog.py](../clients/scripts/ios-catalog.py)。脚本匿名下载并核对 GitHub 记录、文件大小、校验文件与实际包内容，再调用同一生成器合并旧源。专用分支只更新 `source.json`，并发冲突时停止。若发布事件未触发或网络异常，在 main 手动运行 iOS catalog，填写已发布标签。相同包可重试，已发布版本禁止换包。首次历史版本为 0.3.7。
+5. 核对固定源的首项、历史、匿名下载和 Windows Latest。GitHub 的固定地址可能短时缓存旧文件。发现损坏时先恢复上一个可用源，修复包需使用更高版本号。真机验收需核对配对、草稿、通知、签名和覆盖安装。
 
 [siboot 2.4.0](https://github.com/FrizzleM/siboot/blob/8ca90ee/ashell/siboot/sources.py#L125-L171)优先读取 `versions` 的首项，其[下载校验](https://github.com/FrizzleM/siboot/blob/8ca90ee/ashell/siboot/app.py#L942-L959)支持该条目的 `sha256`，旧式平铺字段会丢失这个校验值。[SideInstaller 2.5.0](https://github.com/FrizzleM/SideInstaller/blob/v2.5.0/ios-app/SourcesView.swift#L43-L158)也读取首项，未据此确认其自动校验 SHA-256。两者的更新检测侧重[原始标识与数字版本](https://github.com/FrizzleM/siboot/blob/8ca90ee/ashell/siboot/app.py#L214-L226)，[单独提高构建号或改变版本后缀](https://github.com/FrizzleM/SideInstaller/blob/v2.5.0/ios-app/UpdateChecker.swift#L60-L74)不能可靠触发更新。每次发布都提高三段数字版本和构建号。
 

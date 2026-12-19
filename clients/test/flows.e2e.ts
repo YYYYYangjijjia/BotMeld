@@ -90,7 +90,7 @@ test('member permissions lead to editable global grants and chat engines use sep
   const attach = async (name: string) => {
     await p.getByLabel('选择文件').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('sample') });
     await button('移除 ' + name).waitFor();
-    await p.getByText(/可读取 UTF-8 文本/).waitFor();
+    assert.equal(await p.getByText(/可读取 UTF-8 文本|图片合计最多 2 MiB/).count(), 0);
   };
   await attach('claude.txt');
   await send('say hello');

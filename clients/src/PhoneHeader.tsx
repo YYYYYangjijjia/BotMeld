@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, CodeXml, Ellipsis, Menu, Orbit, PanelRight, Search, Settings2, Sparkles, X } from 'lucide-react';
 import { providerName, type Engine, type Member } from './api.ts';
 import { caption, status, useUI } from './context.ts';
@@ -47,6 +47,10 @@ export function PhoneHeader({ m, route, toggleLeft, toggleRight, controls }: {
   const { open, showBot, session, pending, data, client, online, navigateBack } = useUI();
   const bot = m.role === 'bot' && !m.quick && !m.direct;
   const menu = useRef<HTMLDialogElement>(null);
+  const [visible, show] = useState(false);
+  useLayoutEffect(() => {
+    if (visible) menu.current?.showModal();
+  }, [visible]);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const held = useRef(false);
   const cancel = () => clearTimeout(timer.current);
@@ -109,9 +113,9 @@ export function PhoneHeader({ m, route, toggleLeft, toggleRight, controls }: {
       <div className="head-tools">
         <Balance m={m} pct={online && exhausted ? 0 : pct} />
         <Icon label={tr('更多会话操作')} icon={Ellipsis} size={22}
-          onClick={() => menu.current?.showModal()} />
+          onClick={() => show(true)} />
       </div>
-      <dialog className="sheet phone-options" ref={menu} aria-label={tr('更多会话操作')}
+      {visible && <dialog onClose={() => show(false)} className="sheet phone-options" ref={menu} aria-label={tr('更多会话操作')}
         onKeyDown={e => e.stopPropagation()}
         onClick={e => { if (e.target === e.currentTarget || (e.target as Element).closest('button')) menu.current?.close(); }}>
         <header><strong className="clip">{m.name}</strong><span className="fill" />
@@ -123,7 +127,7 @@ export function PhoneHeader({ m, route, toggleLeft, toggleRight, controls }: {
           <button onClick={toggleRight}><PanelRight />{tr('切换工作栏')}</button>
           <button onClick={toggleLeft}><Menu />{tr('打开导航')}</button>
         </div>
-      </dialog>
+      </dialog>}
     </header>
   );
 }

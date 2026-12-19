@@ -110,7 +110,7 @@ NODE
 
 稳定版已公开并设为最新后，可在官方仓库的 **Actions → Windows client → Run workflow** 勾选 `verify_published`。选择与最新版客户端版本号一致且含验收脚本的分支。这个手动选项只运行[公开更新验收](../clients/scripts/verify-published.ps1)，不打包、不读取签名私钥，也不会修改 Release。
 
-一次性 Windows 环境先核对并安装原版 0.3.6，启动客户端，由它自行发现并下载公开的新版。脚本核对缓存回执、SHA-512、GitHub 文件大小与 SHA-256，正常关闭应用并核实旧版本仍在。之后才调用已下载的安装包验证自选目录原位升级和卸载。用户点击重启确认、取消以及有草稿时的操作仍需另测。请勿在日常设备上运行安装验收脚本。
+一次性 Windows 环境先核对并安装原版 0.3.7，启动客户端，由它自行发现并下载公开的新版。脚本核对缓存回执、SHA-512、GitHub 文件大小与 SHA-256，正常关闭应用并核实旧版本仍在。之后才调用已下载的安装包验证自选目录原位升级和卸载。用户点击重启确认、取消以及有草稿时的操作仍需另测。请勿在日常设备上运行安装验收脚本。
 
 1. 使用隔离 Windows 测试账户，从旧版升级。测试未发送的文本、离线消息和待发附件，保持后台 Worker 运行。确认取消重启、普通退出均不会安装。检查再次启动后的配对、草稿、时间线、SSH 和通知快捷方式。
 2. 网络不可达时可继续聊天并重新检查。签名、渠道、安装包摘要或协议不符时不要绕过验证。核对公开 Release 的标签、渠道文件、签名密钥及文件名。
@@ -121,6 +121,10 @@ NODE
 以 T3 Code 的 `apps/desktop/src/updates/DesktopUpdates.ts` 为主参考，沿用主进程协调检查、下载、手动安装和 NSIS 产物的思路。OpenMausBot 的 `electron/update-when-quiet.mjs` 提醒我们在重启前处理本机未保存状态。Agentix 的 Apple 客户端没有可直接复用的 Windows 安装器。Matrix Rust SDK 的发送队列可作重连语义参考，本功能不引入 Rust 或移动端依赖。BotMeld 保留自己的草稿、待发消息和设备协议，更新逻辑仅接入 Electron 外壳。当前锁定 electron-builder 26 和 electron-updater 6，清单签名由 BotMeld 实现。
 
 0.2.5 继续采用 T3 Code 的 NSIS 打包与自定义脚本方式。T3 Code 未显式开启目录选择，OpenMausBot 在 `electron-builder.yml` 中使用一键安装，Agentix 没有 Windows 目标。BotMeld 启用 NSIS 自带的目录页，保留当前用户安装与应用内静默更新，额外检查新目录能否安全使用。
+
+## 0.3.8 跨端验证
+
+以 0.3.7 安装版验证公开升级。GitHub 最新正式版使用 `v*` 标签，iOS 单独使用 `ios-v*` 预发布，不更新 Windows 清单。发布前需运行 Server 和客户端验证，检查两侧分隔条鼠标拖动、双击还原、吸附及键盘焦点，复测六套配色、三种环境光与附件预览。旧数据原地升级，先备份 Server 并确认没有活动任务。见[附件协议和限制](../server/README.md#上传缓存及按需读取)及[手机验收清单](mobile-phase-1.md)。
 
 ## 0.3.7 桌面对话界面
 
