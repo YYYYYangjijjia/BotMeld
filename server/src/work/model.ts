@@ -97,6 +97,8 @@ export type Task = {
   createdBy: string;
   delegatedBy: string;
   attachmentIds?: string[];
+  attachmentSources?: Ref[];
+  attachmentEpoch?: string;
   skillIds?: string[];
   toolGrants?: { id: string; version: number }[];
   chain: string[];

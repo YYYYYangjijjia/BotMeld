@@ -2,7 +2,7 @@ import { engineFixture } from './chat-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { limits } from '../src/codex/events.ts';
-import { claudeQuota } from '../src/chat-engines.ts';
+import { acpToolName, claudeQuota } from '../src/chat-engines.ts';
 import { team } from './team.ts';
 import { until } from './util.ts';
 import { workspace } from '../src/workspace.ts';
@@ -142,4 +142,28 @@ test('managed tool permissions reject outside paths and stale approvals', async 
   tools.end();
   assert.equal(decisions.at(-1), false);
   assert.throws(() => tools.answer(request, { decision: 'accept' }), /request_expired/);
+});
+
+test('AGY 1.6 execute authorizes a matching structured MCP request only for a registered BotMeld tool', async () => {
+  const { ManagedTools } = await import('../src/managed-tools.ts');
+  const tools = new ManagedTools({
+    cwd: '/tmp', instructions: '', approvals: false, tools: [],
+    policy: { write: false, web: false, memory: false, apps: false, extensions: [], subagents: false },
+  }, () => 'active', () => {});
+  const raw = { Arguments: { question: 'check' }, ServerName: 'botmeld', ToolName: 'botmeld_ask' };
+  const call = { kind: 'execute', name: 'call_mcp_tool', args: raw, rawInput: structuredClone(raw) };
+  const check = (change = {}) => {
+    const tc = { ...call, ...change };
+    let result = false;
+    tools.permission(1, acpToolName(tc), tc.rawInput, ok => result = ok);
+    return result;
+  };
+  assert.equal(check(), true);
+  assert.equal(check({ name: 'run_command', title: 'Run mcp_botmeld_botmeld_ask' }), false);
+  assert.equal(check({ args: { ...raw, Arguments: {} } }), false);
+  assert.equal(check({ kind: 'mcp_botmeld_botmeld_ask' }), false);
+  for (const extra of [{ ServerName: 'foreign' }, { ToolName: 'not_registered' }, { CommandLine: 'echo test' }]) {
+    const bad = { ...raw, ...extra };
+    assert.equal(check({ args: bad, rawInput: bad }), false);
+  }
 });

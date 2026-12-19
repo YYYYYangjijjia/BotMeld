@@ -298,6 +298,15 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         if (pathname === '/v1/quick') return app.quick.command(peer.id, data);
         if (pathname === '/v1/search') return search(app, data);
         if (pathname === '/v1/attachments') {
+          if (record(data) && data.kind === 'save') {
+            if (!peer.manage) throw new Fault('device_admin_required', 403);
+            return app.uploads.save(data, (session) => {
+              const member = app.work.ledger.actor(session);
+              if (!member || member.departure || member.scope.kind !== 'project' ||
+                  !app.work.files.writable(member.scope)) throw new Fault('invalid_attachment_target', 403);
+              return app.work.files.workspace(member.scope);
+            });
+          }
           if (record(data) && data.kind === 'configure') {
             if (!peer.manage) throw new Fault('device_admin_required', 403);
             return app.uploads.configure(data);

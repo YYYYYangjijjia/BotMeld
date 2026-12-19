@@ -436,8 +436,8 @@ export function workTools(
           'Optional stable ID of a named exclusive work resource within this scope. Reuse the same ID for conflicts.',
         ),
         attachmentIds: {
-          type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 8,
-          description: 'When the user asks a Worker to review uploaded files, pass only those file IDs from the current input to your own Worker. Reuse the same IDs for independent reviews. Never copy paths or private messages.',
+          type: 'array', items: { type: 'string' }, minItems: 1, maxItems: work.messages.uploads.limits.countLimit,
+          description: 'Pass only needed IDs to your own Worker or a named same-project assignee. Use attachment_search for earlier uploads. Subtasks may receive only a subset of the parent files. Reuse IDs for independent reviews. Never copy paths or private messages.',
         },
         prop: { type: 'string', enum: tools, description: 'Visual prop only, not a permission.' },
         basedOn,

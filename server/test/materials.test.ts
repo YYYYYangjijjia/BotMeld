@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, renameSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { engineFixture } from './chat-fixture.ts';
 import { team } from './team.ts';
 import { until } from './util.ts';
-import { materialTool, pdfText } from '../src/materials.ts';
+import { materialSearch, materialTool, pdfText } from '../src/materials.ts';
 import { paper, upload } from './material-fixture.ts';
 import { dialog } from './dialog.ts';
+import { crc32, deflateSync } from 'node:zlib';
+import { ManagedTools } from '../src/managed-tools.ts';
+import { workspace } from '../src/workspace.ts';
 
-test('managed chats receive text and native images, only the explicitly delegated file reaches each independent Worker', async (t) => {
+test('managed chats receive only lightweight references, only the explicitly delegated file reaches each independent Worker', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'bm-material-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const trace = join(root, 'frames');
@@ -49,12 +52,15 @@ test('managed chats receive text and native images, only the explicitly delegate
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line));
-  assert.equal(frames.find((f) => f.blocks?.[1].source)?.blocks[1].source.media_type, 'image/png');
-  assert.equal(frames.find((f) => f.blocks?.[1].mimeType)?.blocks[1].mimeType, 'image/jpeg');
+  assert.ok(frames.every((frame) => !frame.blocks));
+  assert.ok(frames.some(({ text }) => text.includes(image)));
+  assert.ok(frames.some(({ text }) => text.includes(second)));
+  assert.doesNotMatch(JSON.stringify(frames), /review-资料|withheld-value|botmeld-uploads|iVBORw0/);
   const delegated = frames.filter(({ text }) => text.startsWith('Execute the following'));
   assert.equal(delegated.length, 2);
   for (const { text } of delegated) {
-    assert.match(text, /review-资料/);
+    assert.ok(text.includes(id));
+    assert.match(text, /paper.txt/);
     assert.doesNotMatch(text, /withheld-value|botmeld-uploads|draft.txt/);
   }
   assert.doesNotMatch(
@@ -78,10 +84,9 @@ test('attachment_read checks UTF-8 byte offsets, page extraction, stale messages
   app.messages.accept(state, input, submit);
   const work = state.queue.shift()!;
   state.active = { turnId: 'input', phase: 'running', questions: [], provider: 'antigravity' };
-  const prompt = app.messages.render(state, work, [], { textBytes: 0, imageBytes: 0 });
-  assert.match(prompt, /"nextOffset":4095/);
-  assert.match(prompt, /image_input_unsupported/);
-  assert.match(prompt, /unsupported_binary/);
+  const prompt = app.messages.render(state, work);
+  assert.match(prompt, /attachment_read/);
+  assert.doesNotMatch(prompt, /AAAAAA|PageMarker|base64|botmeld-uploads/);
   const tool = materialTool(app.work, l.actor('alice')!, state);
   const read = (id: string, extra = {}) => tool.run({ id, ...extra }, new AbortController().signal);
   await assert.rejects(read(txt), /attachment_not_ready/);
@@ -93,16 +98,205 @@ test('attachment_read checks UTF-8 byte offsets, page extraction, stale messages
     itemId: 'input',
   });
   assert.equal(JSON.parse(await read(txt, { offset: 4095 })).text, '汉字');
+  await assert.rejects(read(binary), /attachment_not_text/);
+  assert.equal(readFileSync(JSON.parse(await read(txt, { mode: 'image' })).path, 'utf8'), text);
+  assert.match(await read(pic, { mode: 'image' }), /^data:image\/jpeg;base64,/);
   await assert.rejects(read(txt, { path: '/other' }), /unknown_field/);
   await assert.rejects(read('a'.repeat(32)), /attachment_not_ready/);
   if (pdfText) {
     assert.equal(JSON.parse(await read(pdf, { page: 1 })).text, 'PageMarker');
     await assert.rejects(read(pdf, { page: 2 }), /pdf_page_unavailable/);
   }
+  const { path } = JSON.parse(await read(txt, { mode: 'native' }));
+  assert.equal(readFileSync(path, 'utf8'), text);
   const pending = read(txt);
   const edit = { id: 'remove', sessionId: 'alice' };
   store.reserve(edit.id, edit.sessionId, 'test2');
   app.messages.accept(state, { ...edit, kind: 'withdraw', messageId: 'input', version: 1 }, edit);
   await assert.rejects(pending, /attachment_not_ready/);
+  assert.throws(() => readFileSync(path), /ENOENT/);
   await assert.rejects(read(txt), /attachment_not_ready/);
+});
+
+// A valid truecolor PNG, losslessly stored in uncompressed DEFLATE blocks.
+function largePng() {
+  const uint = (n: number) => {
+    const b = Buffer.alloc(4);
+    b.writeUInt32BE(n);
+    return b;
+  };
+  const chunk = (name: string, data: Buffer) => {
+    const block = Buffer.concat([Buffer.from(name), data]);
+    return Buffer.concat([uint(data.length), block, uint(crc32(block))]);
+  };
+  return Buffer.concat([
+    Buffer.from('89504e470d0a1a0a', 'hex'),
+    chunk('IHDR', Buffer.concat([uint(1024), uint(1024), Buffer.from([8, 2, 0, 0, 0])])),
+    chunk('IDAT', deflateSync(Buffer.alloc((1024 * 3 + 1) * 1024), { level: 0 })),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+test('large images, Office and arbitrary files stay out of prompts and only selected originals are materialized', async t => {
+  const { app, l, store, root } = team(t);
+  const { state, exchange } = dialog(app, 'alice');
+  const png = largePng();
+  assert.ok(png.length > 2 * 1024 * 1024);
+  const names = ['a.png', 'b.png', 'c.csv', 'd.docx', 'e.xlsx', 'f.heic', 'g.zip', 'h.mp4', 'i.pptx'];
+  const ids = names.map((name, i) => upload(app, 'alice', name, i < 2 ? png : Buffer.from('data-' + i)));
+  const submit = { id: 'files', sessionId: 'alice' };
+  store.fromDevice('server', () => store.reserve(submit.id, submit.sessionId, 'test'));
+  app.messages.accept(state, { ...submit, kind: 'message', attachments: ids, text: 'second only' }, submit);
+  const input = state.queue.shift()!;
+  const prompt = app.messages.render(state, input);
+  assert.ok(prompt.length < 3000);
+  assert.doesNotMatch(prompt, /botmeld-uploads|iVBOR|data-/);
+  for (const id of ids) assert.ok(prompt.includes(id));
+  app.messages.transition(state, input, 'sending', 'files', 'start');
+  app.messages.observed(state, 'files', {
+    type: 'input.observed', turnId: 'files', clientId: 'files', itemId: 'files',
+  });
+  const member = l.actor('alice')!;
+  const tool = materialTool(app.work, member, state);
+  const search = materialSearch(app.work, member, state);
+  const signal = new AbortController().signal;
+  const open = async (id: string) => JSON.parse(await tool.run({ id, mode: 'native' }, signal)).path;
+  state.active = { turnId: 'files', phase: 'running', questions: [], provider: 'claude' };
+  const path = await open(ids[1]!);
+  assert.deepEqual(readFileSync(path), png);
+  assert.equal(await open(ids[1]!), path);
+  assert.equal(store.db.prepare('SELECT count(*) n FROM attachment_copies').get()?.n, 1);
+  const accessed = app.uploads.list('server').items.filter(f => f.accessedAt);
+  assert.deepEqual(accessed.map(f => f.id), [ids[1]]);
+  assert.equal(JSON.parse(await search.run({ query: 'a.png' }, signal)).items.length, 1);
+  assert.equal(await tool.run({ id: ids[1], mode: 'image' }, signal), 'data:image/png;base64,' + png.toString('base64'));
+  const cwd = app.work.files.workspace(member.scope);
+  const tools = new ManagedTools({
+    cwd, tools: [], instructions: '', approvals: false,
+    policy: { write: true, web: false, memory: false, apps: false, extensions: [], subagents: false },
+    attachmentPath: (p) => app.uploads.copies.permits('alice', state.active?.turnId, p),
+  }, () => 'files', () => {});
+  const allowed = (name: string, p: string) => {
+    let result = false;
+    tools.permission(1, name, { file_path: p }, ok => result = ok);
+    return result;
+  };
+  assert.equal(allowed('Read', path), true);
+  assert.equal(allowed('Write', path), false);
+  const acp = (args: Record<string, unknown>, locations?: unknown) => {
+    let result = false;
+    tools.permission(1, 'read', args, ok => result = ok, locations);
+    return result;
+  };
+  assert.ok(acp({ path }, [{ path }]));
+  assert.ok(acp({}, [{ path }]));
+  assert.equal(acp({ Path: path, file_path: '/other' }), false);
+  assert.equal(acp({ path }, [{ path: '/other' }]), false);
+  assert.equal(acp({ path: '/other' }), false);
+  assert.equal(acp({ path }, [{ path }, { path }]), false);
+  assert.equal(allowed('Read', path + '.txt'), false);
+  assert.equal(allowed('Read', join(root, '.botmeld-uploads')), false);
+  assert.equal(app.uploads.copies.permits('bob', 'files', path), false);
+  const stash = path + '.bak';
+  renameSync(path, stash);
+  symlinkSync(stash, path);
+  assert.equal(allowed('Read', path), false);
+  await assert.rejects(open(ids[1]!), /attachment_changed/);
+  unlinkSync(path);
+  renameSync(stash, path);
+  state.active = undefined;
+  exchange('follow', 'look again', 'sure');
+  assert.equal(existsSync(path), false);
+  state.active = { turnId: 'follow', phase: 'running', questions: [], provider: 'antigravity' };
+  assert.ok(JSON.parse(await search.run({ query: ids[1] }, signal)).items.some((r: {id:string}) => r.id === ids[1]));
+  const fresh = await open(ids[1]!);
+  assert.notEqual(fresh, path);
+  assert.deepEqual(readFileSync(fresh), png);
+  assert.deepEqual(readFileSync(await open(ids[4]!), 'utf8'), 'data-4');
+  assert.deepEqual(readFileSync(await open(ids[3]!), 'utf8'), 'data-3');
+  const foreign = dialog(app, 'bob');
+  foreign.exchange('other', 'question', 'answer');
+  foreign.state.active = { turnId: 'other', phase: 'running', questions: [] };
+  await assert.rejects(materialTool(app.work, l.actor('bob')!, foreign.state).run({ id: ids[1], mode: 'native' }, signal), /attachment_not_ready/);
+  assert.deepEqual(JSON.parse(await materialSearch(app.work, l.actor('bob')!, foreign.state).run({}, signal)).items, []);
+  state.active = undefined;
+  store.record(state, { type: 'session.stopped' });
+  assert.equal(existsSync(fresh), false);
+});
+
+test('active Workers get separate paths for an explicitly delegated subset and lose access after withdrawal', async t => {
+  const { app, l, store, task, worker, replies, state } = team(t);
+  app.work.register('owner');
+  const ids = ['allowed', 'private'].map(s => upload(app, 'owner', s + '.txt', Buffer.from(s)));
+  await store.fromDevice('server', () => app.command({
+    id: 'source', sessionId: 'owner', kind: 'message', text: 'inspect', attachments: ids,
+  }));
+  await until(() => replies('owner').length && !state('owner')?.active);
+  const subset = { attachmentIds: [ids[0]] };
+  const parent = task('owner', 'analysis', 'hold', { ...subset, basedOn: [{messageId: 'source', version: 1}] });
+  assert.throws(() => task('owner', 'unrelated', 'hold', {
+    parentTaskId: parent, attachmentIds: [ids[1]],
+  }), /invalid_attachment_target/);
+  const child = task('owner', 'verify', 'hold', { ...subset, parentTaskId: parent });
+  const group = [parent, child].map(worker);
+  await until(() => group.every(m => l.state(m.sessionId)?.active?.phase === 'running'));
+  const readers = group.map(m => materialTool(app.work, m, l.state(m.sessionId)!));
+  const get = (i: number, id: string) => readers[i]!.run({ id, mode: 'native' }, new AbortController().signal);
+  await assert.rejects(get(1, ids[1]!), /attachment_not_ready/);
+  const copies = await Promise.all([0, 1].map(async i => JSON.parse(await get(i, ids[0]!)).path));
+  assert.notEqual(copies[0], copies[1]);
+  assert.ok(copies.every(path => readFileSync(path, 'utf8') === 'allowed'));
+  await app.command({ kind: 'withdraw', sessionId: 'owner', id: 'withdraw', messageId: 'source', version: 1 });
+  assert.ok(copies.every(path => !existsSync(path)));
+  await assert.rejects(get(0, ids[0]!), /stale_execution|stale_turn|not_task_execution/);
+  assert.ok(l.task(parent).stale && l.task(child).stale);
+});
+
+test('attachment limits are advertised and enforced without changing the transfer chunk size', t => {
+  const { app } = team(t, { attachmentMiB: 2, attachmentCount: 1 });
+  app.work.register('alice');
+  const a = upload(app, 'alice', 'a', Buffer.from('a'));
+  const b = upload(app, 'alice', 'b', Buffer.from('b'));
+  assert.deepEqual(workspace(app).attachmentLimits, { fileLimit: 2 * 1024 * 1024, countLimit: 1 });
+  assert.equal(app.uploads.list('server').countLimit, 1);
+  assert.throws(() => app.uploads.prepare('server', 'alice', [a,b]), /invalid_attachment/);
+  assert.throws(() => upload(app, 'alice', 'large', Buffer.alloc(2 * 1024 * 1024 + 1)), /attachment_size/);
+});
+
+test('ACP end_turn without an answer does not report a successful human interaction', async t => {
+  const { app, cmd, chat, state } = team(t, { chatEngines: engineFixture(t) });
+  await app.inspect('antigravity');
+  cmd('bob', 'bot', { name: 'Bob', provider: 'antigravity', model: 'gem' });
+  await chat('bob', 'mock-empty-reply');
+  await until(() => state('bob')?.review);
+  assert.equal(state('bob')?.review?.reason, 'empty_response');
+});
+
+test('same-project peer assignment delegates only the chosen original and preserves its source across continuation', async t => {
+  const { app, cmd, l, store, task, worker, control, state, replies } = team(t);
+  const sid = cmd('human', 'project', { name: 'Study', projectId: 'study' }).sessionId;
+  const peer = cmd(sid, 'bot', { projectId: 'study', name: 'Reviewer' });
+  const ids = ['allowed', 'private'].map(s => upload(app, sid, s + '.txt', Buffer.from(s)));
+  await store.fromDevice('server', () => app.command({
+    id: 'original', sessionId: sid, kind: 'message', text: 'review', attachments: ids,
+  }));
+  await until(() => replies(sid).length && !state(sid)?.active);
+  const first = task(sid, 'Review', 'deliver', {
+    basedOn: [{messageId:'original',version:1}], attachmentIds:[ids[0]], ownerId: peer.memberId,
+  });
+  await until(() => l.task(first).status === 'submitted' && !state(worker(first).sessionId)?.active);
+  assert.equal(worker(first).creatorId, peer.memberId);
+  assert.deepEqual(app.work.taskMaterials(l.task(first)).map(r=>r.id), [ids[0]]);
+  assert.throws(() => app.work.taskMaterials(l.task(first), [ids[1]!]), /attachment_not_ready/);
+  control(peer.sessionId, first, 'accept');
+  await until(() => state(worker(first).sessionId)?.archived);
+  const next = task(sid, 'Check again', 'hold', {
+    mode: 'continue', previousTaskId: first, ownerId: peer.memberId,
+  });
+  await until(() => !!l.task(next).executorId && !!state(worker(next).sessionId)?.active);
+  assert.equal(worker(first).id, worker(next).id);
+  await until(() => l.state(worker(next).sessionId)?.active?.phase === 'running');
+  const m = worker(next);
+  const read = materialTool(app.work, m, l.state(m.sessionId)!);
+  assert.equal(JSON.parse(await read.run({ id: ids[0] }, new AbortController().signal)).text, 'allowed');
 });

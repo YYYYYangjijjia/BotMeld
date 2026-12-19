@@ -1,7 +1,7 @@
 import { identifiers } from './model.ts';
+import { membership } from '../recall.ts';
 import { digest, Fault, inputText, record, safeId, type Dict } from '../common.ts';
 import { attachmentIds } from '../uploads.ts';
-import type { Media } from '../materials.ts';
 import { refs, type Ref } from '../commands.ts';
 import type { Messages, Signal } from '../messages.ts';
 import type { Entry, Store, State } from '../store.ts';
@@ -887,14 +887,34 @@ export class WorkService {
       if(owner.id!==b.id)throw new Fault('invalid_worker',409);
       this.grantTools(t,b,c);
     }
-    const files = attachmentIds(c.attachmentIds);
-    if (files) {
-      if (b.id !== owner.id || !sameScope(b.scope, t.scope) || !basis.length)
-        throw new Fault('invalid_attachment_target', 403);
-      this.messages.materials(b.sessionId, basis, files);
-      t.attachmentIds = files;
-    }
     const ready = this.links.bind(t, b, c);
+    // bind() can replace the origin with the parent's. Authorize only after
+    // that transformation. Subtasks never gain the parent's other files.
+    const parent = t.parentTaskId ? l.task(t.parentTaskId) : undefined;
+    const continued = mode === 'continue' ? prior : undefined;
+    const files = attachmentIds(c.attachmentIds, this.messages.uploads.limits.countLimit) ??
+      (!parent && continued?.attachmentIds);
+    if (files) {
+      if (!sameScope(b.scope, t.scope) || (!parent && t.origin.sessionId !== b.sessionId))
+        throw new Fault('invalid_attachment_target', 403);
+      if (parent) {
+        if (!files.every((file) => parent.attachmentIds?.includes(file)))
+          throw new Fault('invalid_attachment_target', 403);
+        this.taskMaterials(parent, files);
+      } else if (!basis.length && !continued) throw new Fault('invalid_attachment_target', 403);
+      if (continued?.attachmentIds) this.taskMaterials(continued);
+      t.attachmentEpoch = this.materialEpoch(t);
+      const sources = new Map<string, Ref>();
+      for (const file of files) {
+        const ref = this.messages.sourceForMaterial(t.origin.sessionId, file);
+        if (!basis.length && !parent && !continued?.attachmentIds?.includes(file))
+          throw new Fault('invalid_attachment_target', 403);
+        sources.set(ref.messageId, ref);
+      }
+      t.attachmentSources = [...sources.values()];
+      t.attachmentIds = files;
+      l.bindSources(t, t.origin.sessionId, t.attachmentSources);
+    }
     this.board.bind(t, b, c.boardRefs, caller);
     l.claim(t);
     l.record(t, 'requested', {
@@ -1124,10 +1144,27 @@ export class WorkService {
     l.record(t, 'project_decision', { decision, id });
     if (['running', 'waiting'].includes(t.status)) l.post(t, 'supplement', t.executorId, 'user');
   }
+  private materialEpoch(t: Task) {
+    return digest((t.chain ?? [t.origin.botId, t.ownerId]).map((id) => {
+      const m = this.ledger.bot(id);
+      if (m.departure || !sameScope(m.scope, t.scope)) throw new Fault('invalid_attachment_target', 403);
+      return [m.id, membership(this.ledger, m)];
+    }));
+  }
+
+  taskMaterials(t: Task, ids = t.attachmentIds ?? []) {
+    const epoch = this.materialEpoch(t);
+    if (t.stale || t.status === 'cancelled' || (t.attachmentEpoch && t.attachmentEpoch !== epoch) ||
+        !ids.every(id => t.attachmentIds?.includes(id)))
+      throw new Fault('attachment_not_ready', 409);
+    return this.messages.materials(t.origin.sessionId, t.attachmentSources ?? t.origin.basedOn, ids);
+  }
+
   context(t: Task) {
     const decision = t.scope.kind === 'project' ? this.board.decision(t.scope.id) : undefined;
     return {
       ...promptFor(t),
+      materials: t.attachmentIds ? this.messages.uploads.taskPrompt(this.taskMaterials(t)) : undefined,
       routine: t.routine && this.board.routines.runs.instructions(t),
       boardRefs: t.boardRefs,
       decision: decision
@@ -1276,7 +1313,7 @@ export class WorkService {
       },
     };
   }
-  prompt(id: string, images?: string[], media?: Media) {
+  prompt(id: string) {
     if (id.startsWith('notice_')) return this.board.prompt(id);
     const l = this.ledger;
     const d = l.delivery(id);
@@ -1299,9 +1336,6 @@ export class WorkService {
           JSON.stringify({
             ...this.context(t),
             skillIds: t.skillIds, toolIds: t.toolGrants?.map(g=>g.id),
-            materials: images && t.attachmentIds ? this.messages.uploads.taskPrompt(
-              this.messages.materials(t.origin.sessionId, t.origin.basedOn, t.attachmentIds), images, media,
-            ) : undefined,
             previous: previous ? { taskId: previous.id, report: previous.reports.at(-1)?.name } : undefined,
           })
         );
@@ -1323,7 +1357,11 @@ export class WorkService {
       case 'request':
         return (
           'A colleague requests help. Call work_assign for this existing task. Do not duplicate it or wait. ' +
-          JSON.stringify({ ...promptFor(t), answer: d.requestId ? d.reason : undefined })
+          JSON.stringify({
+            ...promptFor(t),
+            attachmentIds: t.attachmentIds,
+            answer: d.requestId ? d.reason : undefined,
+          })
         );
       case 'result':
         return (

@@ -74,7 +74,7 @@ for await(const line of createInterface({input:process.stdin})){
         await rpc(4,'tools/call',{name:'work_submit',arguments:{key:'proof',taskId,version,summary:'checked',markdown:'AGY proof'}});
       }
       send('agent_thought_chunk','PRIVATE');
-      send('agent_message_chunk','Gem');
+      if(!text.includes('mock-empty-reply')) send('agent_message_chunk','Gem');
       if(!params.prompt[0].text.endsWith('hold')) reply({stopReason:'end_turn'});
     }
     if(method==='session/cancel')print({id:last,result:{stopReason:'cancelled'}});

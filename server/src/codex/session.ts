@@ -323,8 +323,10 @@ export class CodexSession {
         // MCP relay as the new capability tool. Leave native registrations
         // intact and do not mark these aliases persistent.
         const oldDelegation = names.includes('work_capabilities') && !registered.includes('work_capabilities');
+        const oldMaterials = names.includes('attachment_search') && !registered.includes('attachment_search');
         const missing = names
           .filter((name) => !session.registered.includes(name) ||
+            (oldMaterials && ['attachment_read', 'work_delegate'].includes(name)) ||
             (oldDelegation && ['work_delegate', 'work_assign', 'work_routine', 'history_read'].includes(name)))
           .map((name) => dynamicTools.find((t) => t.name === name)!);
         if (session.shared && !cold) session.limited = missing.length > 0;

@@ -3,7 +3,7 @@ import { join, relative, resolve } from 'node:path';
 import { record, type Dict } from './common.ts';
 import type { EngineEvent, Answer } from './codex/events.ts';
 import type { NativePolicy } from './codex/host.ts';
-import { askTool, consultTool, Requests, type LocalTool, type ToolReply } from './codex/requests.ts';
+import { toolContent, askTool, consultTool, Requests, type LocalTool, type ToolReply } from './codex/requests.ts';
 import type { RpcId } from './codex/wire.ts';
 
 export type Managed = {
@@ -12,6 +12,7 @@ export type Managed = {
   tools: LocalTool[];
   policy: NativePolicy;
   approvals: boolean;
+  attachmentPath?: (path: string) => boolean;
 };
 
 // A request to cross a workspace boundary cannot be granted by a broad
@@ -21,7 +22,7 @@ function localPath(cwd: string, value: unknown) {
   const file = relative(cwd, resolve(cwd, value));
   let dir = cwd;
   for (const part of file.split('/')) {
-    if (!part || ['..', '.git', '.agents', '.claude', '.gemini', '.botmeld', '.mcp.json'].includes(part))
+    if (!part || part.startsWith('.botmeld-') || ['..', '.git', '.agents', '.claude', '.gemini', '.botmeld', '.mcp.json'].includes(part))
       return;
     dir = join(dir, part);
     let st;
@@ -114,20 +115,34 @@ export class ManagedTools {
     )
       return respond({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'tool_unavailable' } });
     this.seen.add(id);
-    const reply: ToolReply = (ok, text) => {
+    const reply: ToolReply = (ok, text, image) => {
       this.pending.delete(id);
-      send({ isError: !ok, content: [{ type: 'text', text }] });
+      send({ isError: !ok, content: toolContent(text, image) });
     };
     this.pending.set(id, reply);
     this.call(msg.params.name, (msg.params.arguments ?? {}) as Dict, reply);
   }
-  permission(id: RpcId, name: string, input: Dict, resolve: (ok: boolean) => void) {
+  permission(id: RpcId, name: string, input: Dict, resolve: (ok: boolean) => void, locations?: unknown) {
     const turnId = this.active();
     if (!turnId || this.authorizations.has(id)) return resolve(false);
     if (this.catalog.some((t) => name === 'mcp__botmeld__' + t.name || name === 'mcp_botmeld_' + t.name))
       return resolve(true);
     const { cwd, policy, approvals } = this.config;
-    if (['Read', 'read'].includes(name)) return resolve(!!localPath(cwd, input.file_path ?? input.Path));
+    if (['Read', 'read', 'read_file'].includes(name)) {
+      // ACP versions differ in which path field is populated. Alternate
+      // encodings and locations alone can authorize only a live exact copy.
+      // Never trust a title, an ambiguous operation or a batch of paths.
+      const fields = ['file_path', 'Path', 'path', 'filePath', 'FilePath', 'AbsolutePath', 'absolutePath', 'absolute_path', 'TargetFile'];
+      const paths = fields.filter(k => Object.hasOwn(input, k)).map(k => input[k]);
+      if (locations !== undefined) {
+        if (!Array.isArray(locations) || locations.length > 1) return resolve(false);
+        for (const location of locations) paths.push(record(location) ? location.path : undefined);
+      }
+      const [file] = paths;
+      if (typeof file !== 'string' || paths.some(p => p !== file)) return resolve(false);
+      const standard = name !== 'read_file' && (input.file_path === file || input.Path === file);
+      return resolve((standard && !!localPath(cwd, file)) || this.config.attachmentPath?.(file) === true);
+    }
     if (name === 'WebSearch') return resolve(policy.web);
     if (name === 'Glob' || name === 'Grep')
       return resolve(!input.path || input.path === cwd || !!localPath(cwd, input.path));

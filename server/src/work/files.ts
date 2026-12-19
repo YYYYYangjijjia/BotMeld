@@ -71,6 +71,10 @@ export class WorkFiles {
     return dir;
   }
 
+  // Temporary reader copies never enter a linked user repository.
+  materialDirectory(scope: Scope) {
+    return this.directory(scope, true);
+  }
   workspace(scope: Scope): string {
     return this.linked?.resolve(scope)?.path ?? this.directory(scope, true);
   }

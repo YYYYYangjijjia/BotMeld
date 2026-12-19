@@ -44,6 +44,8 @@ function answer(text) {
 const call = (id, tool, args) =>
   send({ id, method: 'item/tool/call', params: { threadId, turnId, itemId: id, tool, arguments: args } });
 let assignment;
+let selected;
+const lengths = [];
 const callbacks = new Map();
 function assigned(text) {
   if (text.startsWith('[BotMeld handoff:')) text = text.split('[Current input]\n').at(-1);
@@ -176,6 +178,13 @@ input.on('close', () => {
 for await (const line of input) {
   const { id, method, params: p, result: value, error } = JSON.parse(line);
   if (!method) {
+    if (id === 'open-upload' && value?.success) {
+      const { path, type } = { ...selected.shift(), ...JSON.parse(value.contentItems[0].text) };
+      lengths.push(readFileSync(path).length + (type === 'png' ? ' image' : ' file'));
+      if (selected.length) call('open-upload', 'attachment_read', { id: selected[0].id, mode: 'native' });
+      else answer(lengths.join(', '));
+      continue;
+    }
     if (id === 'folder-before-delegation' && value?.success) {
       call('delegate-folder','work_delegate',{key:'read',title:'Folder',brief:'research'});
       continue;
@@ -444,17 +453,10 @@ for await (const line of input) {
         break;
       }
       if (text.startsWith('check-upload\n[用户上传的只读资料。')) {
-        const files = JSON.parse(text.split('\n').at(-1));
-        const images = p.input.filter((x) => x.type === 'localImage');
-        answer(
-          files
-            .map((f) =>
-              f.removed
-                ? 'removed'
-                : readFileSync(f.path).length + (images.some((x) => x.path === f.path) ? ' image' : ' file'),
-            )
-            .join(', '),
-        );
+        selected = JSON.parse(text.split('\n').at(-1)).files;
+        if (p.input.length !== 1 || selected.some(f => f.path || f.data || f.text)) process.exit(7);
+        lengths.length = 0;
+        call('open-upload', 'attachment_read', { id: selected[0].id, mode: 'native' });
         break;
       }
       if (text === 'check-config') {
