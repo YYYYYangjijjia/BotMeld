@@ -64,10 +64,15 @@ test('catalog rejects credential fields, arbitrary command fields, ambiguous des
   const write = (targets: unknown[]) =>
     writeFileSync(file, JSON.stringify({ version: 1, targets }), { mode: 0o600 });
   const site = { id: 'docs', name: '资料站', kind: 'https', url: 'https://example.com/health' };
-  write([site, lab]);
-  assert.deepEqual(monitorTargets(file, cwd), [site, lab]);
+  const service = { id: 'speech', name: 'Speech', kind: 'service', provider: 'doubao' };
+  write([site, lab, service]);
+  assert.deepEqual(monitorTargets(file, cwd), [site, lab, service]);
+  write([service, { ...service, id: 'duplicate' }]);
+  assert.throws(() => monitorTargets(file, cwd));
   assert.throws(() => monitorTargets(file, root));
   for (const invalid of [
+    { ...service, url: site.url },
+    { ...service, provider: 'unsupported' },
     { ...lab, command: 'unsupported' },
     { ...site, token: 'unsupported' },
     { ...site, kind: 'script' },

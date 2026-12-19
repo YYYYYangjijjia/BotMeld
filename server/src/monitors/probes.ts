@@ -1,3 +1,4 @@
+import type { Provider, ServiceReading } from './accounts.ts';
 import { execFile } from 'node:child_process';
 import { constants, fstatSync, openSync, closeSync, readFileSync, realpathSync } from 'node:fs';
 import { readFile, statfs } from 'node:fs/promises';
@@ -12,12 +13,14 @@ import { fields } from '../work/model.ts';
 
 export type Target = { id: string; name: string } & (
   | { kind: 'host' }
+  | { kind: 'service'; provider: Provider }
   | { kind: 'https'; url: string }
   | { kind: 'gpu'; snapshot?: string }
 );
 export type GPU = { name: string; usedMiB: number; totalMiB: number; utilization: number | null };
 type Usage = { total: number; available: number };
 export type Reading =
+  | ServiceReading
   | { kind: 'host'; cpu: number; memory: Usage; disk: Usage }
   | { kind: 'https'; status: number; latencyMs: number }
   | { kind: 'gpu'; cards: GPU[]; sampledAt: number };
@@ -62,12 +65,29 @@ export function monitorTargets(path: string | undefined, cwd: string): Target[] 
     if (catalog.version !== 1 || !Array.isArray(catalog.targets) || catalog.targets.length > 32)
       throw new Fault('invalid_monitor_catalog');
     const ids = new Set(['host']);
+    const services = new Set<Provider>();
     return catalog.targets.map((target: unknown): Target => {
-      fields(target, ['id', 'name', 'kind', 'url', 'snapshot']);
+      fields(target, ['id', 'name', 'kind', 'url', 'snapshot', 'provider']);
       const id = safeId(target.id);
       const name = inputText(target.name, 48).trim();
       if (ids.has(id) || /[\p{C}]/u.test(name)) throw new Fault('invalid_monitor_catalog');
       ids.add(id);
+      if (target.kind === 'service') {
+        const provider = target.provider;
+        if (
+          target.url !== undefined ||
+          target.snapshot !== undefined ||
+          (provider !== 'tikhub' &&
+            provider !== 'github' &&
+            provider !== 'onedrive' &&
+            provider !== 'doubao') ||
+          services.has(provider)
+        )
+          throw new Fault('invalid_monitor_catalog');
+        services.add(provider);
+        return { id, name, kind: 'service', provider };
+      }
+      if (target.provider !== undefined) throw new Fault('invalid_monitor_catalog');
       if (target.kind === 'https' && target.snapshot === undefined) {
         const url = new URL(inputText(target.url, 1024));
         if (
@@ -224,6 +244,7 @@ export function gpuSample(body: unknown): Extract<Reading, { kind: 'gpu' }> {
 export function probes(cwd: string): Probe {
   return async (target, signal) => {
     signal.throwIfAborted();
+    if (target.kind === 'service') throw new Fault('unsupported_service');
     if (target.kind === 'host') return host(cwd, signal);
     if (target.kind === 'https') return website(target.url, signal);
     if (target.snapshot) return gpuSample(protectedJson(target.snapshot));

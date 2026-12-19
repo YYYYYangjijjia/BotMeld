@@ -206,7 +206,8 @@ export class McpHttp {
       const res = await this.send(signal, version, message);
       try {
         const status = res.statusCode ?? 0;
-        if (status === 401 || status === 403) throw new Fault('mcp_auth');
+        if (status === 401) throw new Fault('mcp_auth');
+        if (status === 403) throw new Fault('mcp_forbidden', 403);
         if (status === 429) throw new Fault('mcp_rate_limited', 429);
         if ((status === 400 || status === 404) && method === 'initialize') throw new Fault('mcp_rpc');
         if (status === 404 && this.session) {

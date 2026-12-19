@@ -56,6 +56,11 @@ async function main() {
   delete process.env.BOTMELD_TOKEN;
   const speechKey = process.env.BOTMELD_DOUBAO_API_KEY;
   delete process.env.BOTMELD_DOUBAO_API_KEY;
+  const accessKey = process.env.BOTMELD_VOLC_BILLING_AK,
+    secretKey = process.env.BOTMELD_VOLC_BILLING_SK;
+  delete process.env.BOTMELD_VOLC_BILLING_AK;
+  delete process.env.BOTMELD_VOLC_BILLING_SK;
+  const billing = accessKey && secretKey ? { accessKey, secretKey } : undefined;
   const cwd = realpathSync(dir);
   const approval = process.env.BOTMELD_APPROVAL_POLICY ?? 'never';
   if (approval !== 'never' && approval !== 'untrusted' && approval !== 'on-request')
@@ -126,7 +131,7 @@ async function main() {
       token,
       folders,
       publicOrigin: process.env.BOTMELD_SSH_PAIRING_URL,
-      speech: { directory: dirname(file), apiKey: speechKey },
+      speech: { directory: dirname(file), apiKey: speechKey, billing },
       port: Number(process.env.BOTMELD_PORT ?? (desktop ? 47380 : 0)),
     });
     console.log('BotMeld Server listening on loopback, port', server.port);

@@ -1,3 +1,4 @@
+import { outcome } from './service-outcome.ts';
 import { isAbsolute } from 'node:path';
 import { Host } from './codex/host.ts';
 import { RpcFault } from './codex/rpc-fault.ts';
@@ -119,7 +120,7 @@ function cleanSchema(value: unknown, secrets: string[], depth = 0): unknown {
   return typeof value === 'string' ? scrub(value, secrets) : value;
 }
 
-function output(result: Dict, secrets: string[]) {
+function output(result: Dict, secrets: string[], url: string) {
   if (result.resultType !== undefined && result.resultType !== 'complete') throw new Fault('mcp_protocol');
   if (result.isError !== undefined && typeof result.isError !== 'boolean') throw new Fault('mcp_protocol');
   let text: string;
@@ -136,12 +137,16 @@ function output(result: Dict, secrets: string[]) {
   } else if (Array.isArray(result.content)) {
     text = result.content.length ? '[non-text content omitted]' : '';
   } else throw new Fault('mcp_protocol');
+  const details = outcome(url, text, result.isError === true);
+  const structured = record(result.structuredContent) ? outcome(url, result.structuredContent, false) : {};
+  const state = structured.problem || (!details.problem && structured.empty) ? structured : details;
   const bytes = Buffer.from(scrub(text, secrets));
   const max = 8192;
   return {
     text: new TextDecoder().decode(bytes.subarray(0, max), { stream: true }),
     truncated: bytes.length > max,
-    isError: result.isError === true,
+    isError: !!state.problem,
+    ...state,
   };
 }
 
@@ -320,7 +325,7 @@ export class McpClient {
     if (bytes > 256 * 1024) throw new Fault('mcp_too_large', 400);
     return this.withSession(spec, identity, signal, async (session, current) => {
       const result = await session.request('tools/call', { name: tool, arguments: args }, current);
-      return output(result, session.secrets);
+      return output(result, session.secrets, spec.url);
     });
   }
 
@@ -379,7 +384,9 @@ export class McpClient {
       if (error instanceof SessionExpired) throw error;
       if (
         error instanceof Fault &&
-        ['mcp_auth', 'mcp_rate_limited', 'mcp_rpc', 'mcp_endpoint_invalid'].includes(error.code)
+        ['mcp_auth', 'mcp_forbidden', 'mcp_rate_limited', 'mcp_rpc', 'mcp_endpoint_invalid'].includes(
+          error.code,
+        )
       )
         throw error;
       if (session.dispatched) throw new Fault('mcp_uncertain');

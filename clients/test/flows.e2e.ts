@@ -1844,7 +1844,13 @@ test('phone and desktop views only mark visible replies read and share local Bot
   await send('start\n'+'sample line\n'.repeat(64)+'end');
   await see('sample line');
   await until(()=>!!card()?.readAt);
-  await log.evaluate(el=>{el.scrollTop=0});
+  // Complete the first turn before scrolling. A late frame can otherwise
+  // follow its last update between a scripted scrollTop and the scroll event.
+  await until(() => !app.work.ledger.state(sid)?.active);
+  await log.evaluate(el => {
+    el.scrollTop = 0;
+    el.dispatchEvent(new Event('scroll'));
+  });
   await button('回到最新消息').waitFor();
   await chat(sid,'Second reply');
   await see('Second reply');
@@ -1862,3 +1868,39 @@ test('phone and desktop views only mark visible replies read and share local Bot
   await see('New on mobile');
   await until(()=>!!card()?.readAt);
 });
+
+test(
+  'service monitoring shows verified balance without misreporting website status',
+  { timeout: 35000 },
+  async (t) => {
+    const { app, button, p, sheet, close } = await open(t, [
+      { id: 'voice', kind: 'service', name: '豆包语音', provider: 'doubao' },
+    ]);
+    app.monitors.speechProbe = async () => ({
+      kind: 'service',
+      provider: 'doubao',
+      state: 'verified',
+      billing: { state: 'verified', available: 23.4 },
+    });
+    const peer = { id: 'server', manage: true };
+    const item = app.monitors.page(peer).items.find((x) => x.id === 'voice')!;
+    app.monitors.command(peer, {
+      id: 'enableVoiceMonitor',
+      kind: 'save',
+      target: item.id,
+      revision: item.revision,
+      interval: 300,
+      notify: false,
+      paused: false,
+    });
+    await button('设置').click();
+    await sheet.getByRole('button', { name: /服务与状态/ }).click();
+    await sheet.getByText('账户 ¥23.4', { exact: true }).waitFor();
+    await button('置顶到左栏 · 豆包语音').click();
+    await close();
+    await p.locator('nav .mon-dock').getByText('账户 ¥23.4').waitFor();
+    await button('查看监控详情 · 豆包语音').click();
+    await sheet.getByText('火山引擎账户可用余额 ¥23.4').waitFor();
+    assert.equal(await sheet.getByText(/HTTP 200/).count(), 0);
+  },
+);

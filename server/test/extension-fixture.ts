@@ -49,6 +49,8 @@ export async function catalog(size = 1) {
       const code = randomBytes(6).toString('hex');
       outputs.push(code);
       if (params.arguments.sample === 'hold') return;
+      if (params.arguments.sample === 'denied')
+        return result({ content:[{type:'text',text:JSON.stringify({error:true,status:403,message:'synthetic denial'})}] });
       return result({
         content: [
           { type: 'text', text: code + (req.headers.authorization ? ' ' + req.headers.authorization : '') },

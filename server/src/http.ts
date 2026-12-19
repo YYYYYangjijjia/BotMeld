@@ -11,6 +11,7 @@ import { workspace, timeline, search } from './workspace.ts';
 
 const maxBody = 512 * 1024;
 const queries = new Map<string, string[]>([
+  ['/v1/monitors',['services']],
   ['/v1/connections',['serviceId','memberId','projectId','query','offset']],
   ['/v1/engine', ['provider']],
   ['/v1/directories', ['memberId','path']],
@@ -80,6 +81,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
     throw new Fault('invalid_port', 400);
   if(config.folders?.enabled) app.directories=new DirectoryAccess(app,config.folders);
   const speech = new SpeechService(app.devices, app.work.ledger, config.speech);
+  app.monitors.speechProbe=signal=>speech.probe(signal);
   const expected = Buffer.from('Bearer ' + config.token);
   function authenticate(request: IncomingMessage) {
     const value = Buffer.from(request.headers.authorization ?? '');
@@ -124,7 +126,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         authenticate(request);
         return json(response, 200, result);
       }
-      if (pathname === '/v1/monitors') return json(response, 200, app.monitors.page(peer));
+      if (pathname === '/v1/monitors') return json(response, 200, app.monitors.page(peer,searchParams.get('services')==='1'));
       if (pathname === '/v1/memory')
         return json(response, 200, app.notes.list(Object.fromEntries(searchParams)));
       if (pathname === '/v1/devices')
@@ -223,7 +225,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         );
       if (pathname === '/v1/snapshot') return json(response, 200, app.snapshot());
       if (pathname === '/v1/workspace') return json(response, 200, {
-        ...workspace(app, peer.id), connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, serverFolders: peer.manage && !!config.folders?.enabled,
+        ...workspace(app, peer.id), serviceMonitors:true, connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, serverFolders: peer.manage && !!config.folders?.enabled,
       });
       if (pathname === '/v1/attachments')
         return json(
@@ -288,7 +290,11 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
           app.native?.runs.revalidate();
           return saved;
         }
-        if (pathname === '/v1/speech') return speech.command(peer, data);
+        if (pathname === '/v1/speech') {
+          const result=speech.command(peer,data);
+          if(record(data)&&data.kind==='settings')app.monitors.invalidate('doubao');
+          return result;
+        }
         if (pathname === '/v1/handoff') return app.independent.handoff(data, peer.id);
         if (pathname === '/v1/monitors') return app.monitors.command(peer, data);
         if (pathname === '/v1/memory') return app.notes.save(data);

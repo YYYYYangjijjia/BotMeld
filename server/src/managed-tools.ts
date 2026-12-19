@@ -1,3 +1,4 @@
+import { callHelp } from './service-outcome.ts';
 import { lstatSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { record, type Dict } from './common.ts';
@@ -92,6 +93,22 @@ export class ManagedTools {
   call(name: string, args: Dict, reply: ToolReply) {
     const turnId = this.active();
     if (!turnId || !this.catalog.some((t) => t.name === name)) return reply(false, 'tool_unavailable');
+    if (name === 'tool_call') {
+      // ACP can produce alias fields. Never infer the grant version or invent an operation key.
+      if (Object.hasOwn(args, 'idempotencyKey') && !Object.hasOwn(args, 'key')) {
+        const { idempotencyKey, ...rest } = args;
+        args = { ...rest, key: idempotencyKey };
+      }
+      if (
+        Object.keys(args).length !== 4 ||
+        typeof args.toolId !== 'string' ||
+        typeof args.key !== 'string' ||
+        !/^[A-Za-z0-9_-]{1,100}$/.test(args.key) ||
+        !Number.isSafeInteger(args.version) ||
+        !record(args.arguments)
+      )
+        return reply(false, 'Not dispatched. ' + callHelp);
+    }
     this.requests.open(reply, 'item/tool/call', { turnId, tool: name, arguments: args });
   }
   sdk(id: string, msg: Dict, respond: (r: Dict) => void) {

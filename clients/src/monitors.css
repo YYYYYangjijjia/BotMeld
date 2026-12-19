@@ -274,3 +274,10 @@
 .mon-proposal .mon-editor {
   margin-top: 10px;
 }
+
+.mon-service {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}

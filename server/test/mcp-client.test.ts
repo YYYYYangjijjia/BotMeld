@@ -229,7 +229,7 @@ test('classifies setup failures without returning upstream diagnostics or follow
   );
   for (const [value, code] of [
     [401, 'mcp_auth'],
-    [403, 'mcp_auth'],
+    [403, 'mcp_forbidden'],
     [429, 'mcp_rate_limited'],
     [302, 'mcp_unavailable'],
     [503, 'mcp_unavailable'],
@@ -384,6 +384,7 @@ test('provider errors stay bounded and explicit rejections do not leak raw diagn
   });
   assert.deepEqual(await client.call(spec, 'find', {}, 'a', signal), {
     isError: true,
+    problem: 'upstream',
     text: 'Denied: [redacted]',
     truncated: false,
   });

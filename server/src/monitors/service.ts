@@ -1,3 +1,4 @@
+import type { Provider, ServiceReading } from './accounts.ts';
 import { randomBytes } from 'node:crypto';
 import { digest, Fault, safeId, type Dict } from '../common.ts';
 import type { Peer } from '../devices.ts';
@@ -28,11 +29,12 @@ type Check = {
   at?: number;
   expiresAt?: number;
   reading?: Reading;
-  issue?: 'http' | 'timeout' | 'unavailable' | 'stale';
+  issue?: 'service' | 'http' | 'timeout' | 'unavailable' | 'stale';
 };
 const revision = () => randomBytes(12).toString('hex');
 const day = 24 * 3600_000;
-const intervals = (t: Target) => (t.kind === 'host' ? [15, 30, 60, 300] : [30, 60, 300, 900, 3600]);
+const intervals = (t: Target) =>
+  t.kind === 'service' ? [300, 900, 3600] : t.kind === 'host' ? [15, 30, 60, 300] : [30, 60, 300, 900, 3600];
 function preferences(target: Target, data: Dict): Preferences {
   const { interval, notify, paused } = data;
   if (
@@ -51,6 +53,7 @@ function descriptor(t: Target) {
     kind: t.kind,
     intervals: intervals(t),
     hostname: t.kind === 'https' ? new URL(t.url).hostname : undefined,
+    provider: t.kind === 'service' ? t.provider : undefined,
     snapshot: t.kind === 'gpu' && !!t.snapshot,
   };
 }
@@ -71,6 +74,7 @@ export class Monitors {
   }
   constructor(work: WorkService, targets: Target[], probe: Probe, clock: () => number) {
     this.work = work;
+    if (work.connections) work.connections.onMonitorChange = (provider) => this.invalidate(provider);
     this.probe = probe;
     this.clock = clock;
     this.targets.set('host', { id: 'host', kind: 'host', name: '服务器' });
@@ -127,10 +131,23 @@ export class Monitors {
           this.work.messages.sourceCurrent(p.sessionId, p.ref),
       );
   }
-  private describe(t: Target) {
+  speechProbe?: (signal: AbortSignal) => Promise<ServiceReading>;
+  invalidate(provider: Provider) {
+    for (const t of this.targets.values()) {
+      if (t.kind !== 'service' || t.provider !== provider) continue;
+      this.checks.get(t.id)?.pending?.abort();
+      this.checks.delete(t.id);
+    }
+  }
+  private describe(t: Target, manage = false) {
     const { settings, revision, updatedAt } = this.config(t.id);
     const check = this.checks.get(t.id);
     const expired = check?.expiresAt !== undefined && check.expiresAt <= this.clock();
+    let reading = expired ? undefined : check?.reading;
+    if (reading?.kind === 'service') {
+      reading = this.work.connections?.observations(reading) ?? reading;
+      if (!manage) reading = { kind: 'service', provider: reading.provider, state: reading.state };
+    }
     return {
       ...descriptor(t),
       settings,
@@ -141,18 +158,22 @@ export class Monitors {
       checking: !!check?.pending,
       expiresAt: check?.expiresAt,
       issue: expired ? ('stale' as const) : check?.issue,
-      reading: expired ? undefined : check?.reading,
+      reading,
     };
   }
-  page(peer: Peer) {
+  page(peer: Peer, includeServices = true) {
     this.watchingUntil = this.clock() + 60_000;
     this.tick();
     return {
       version: 1 as const,
       now: this.clock(),
       manage: peer.manage,
-      items: Array.from(this.targets.values(), (t) => this.describe(t)),
-      proposals: peer.manage ? this.drafts() : [],
+      items: Array.from(this.targets.values())
+        .filter((t) => includeServices || t.kind !== 'service')
+        .map((t) => this.describe(t, peer.manage)),
+      proposals: peer.manage
+        ? this.drafts().filter((p) => includeServices || this.targets.get(p.target)?.kind !== 'service')
+        : [],
     };
   }
 
@@ -312,10 +333,19 @@ export class Monitors {
     }
   }
   private async sample(t: Target, check: Check, settings: Preferences) {
-    const signal = AbortSignal.any([check.pending!.signal, AbortSignal.timeout(5000)]);
+    const signal = AbortSignal.any([
+      check.pending!.signal,
+      AbortSignal.timeout(t.kind === 'service' ? 24000 : 5000),
+    ]);
     let reading: Reading | undefined, issue: Check['issue'];
     try {
-      reading = await this.probe(t, signal);
+      if (t.kind === 'service') {
+        reading = await (t.provider === 'doubao'
+          ? this.speechProbe?.(signal)
+          : this.work.connections?.probe(t.provider, signal));
+        if (!reading) throw new Fault('service_unconfigured');
+        if (reading.state !== 'verified' && reading.state !== 'busy') issue = 'service';
+      } else reading = await this.probe(t, signal);
       signal.throwIfAborted();
     } catch {
       issue = signal.aborted ? 'timeout' : 'unavailable';
@@ -334,12 +364,16 @@ export class Monitors {
     const failures = issue ? check.failures + 1 : 0;
     const due = at + settings.interval * 1000 * 2 ** Math.min(2, Math.max(0, failures - 1));
     this.checks.set(t.id, { at, failures, due, expiresAt: reading ? expiresAt : undefined, reading, issue });
-    if (!settings.notify) return;
+    if (!settings.notify || (reading?.kind === 'service' && reading.state === 'busy')) return;
     const config = this.config(t.id);
-    if (config.incident === !!issue) return;
+    // Observed tool failures affect alerts, not the probe backoff or subsequent live observations.
+    const incident =
+      !!issue ||
+      (reading?.kind === 'service' && this.work.connections?.observations(reading).state === 'partial');
+    if (config.incident === incident) return;
     this.store.transaction(() => {
-      this.save(t.id, { ...config, incident: !!issue });
-      this.alert(t.id, issue ? 'unavailable' : 'recovered');
+      this.save(t.id, { ...config, incident });
+      this.alert(t.id, incident ? 'unavailable' : 'recovered');
     });
   }
   close() {

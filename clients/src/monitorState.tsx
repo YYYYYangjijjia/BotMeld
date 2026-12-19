@@ -32,7 +32,7 @@ function readPrefs(key: string): Preferences {
 // One status read per connected, visible window. It never changes the
 // transport's chat readiness or sends a probe request directly to a service.
 export function MonitorProvider({ children }: { children: ReactNode }) {
-  const { api, online, data, say } = useUI();
+  const { api, online, data, say, home } = useUI();
   const key = 'monitors:' + data.account?.instanceId + ':' + data.account?.deviceId;
   const [prefs, change] = useState(() => readPrefs(key));
   function setPrefs(p: Preferences) {
@@ -63,7 +63,7 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
     async function fetchStatus() {
       const start = performance.now();
       try {
-        const next = await api.call('monitors');
+        const next = await api.call('monitors', home.serviceMonitors ? {services: '1'} : undefined);
         if (cancelled) return;
         if (next?.version !== 1 || !Array.isArray(next.items) || !Array.isArray(next.proposals))
           throw Error('monitor_version');
@@ -99,7 +99,7 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [api, online, visible, data.monitorRevision, epoch]);
+  }, [api, online, visible, data.monitorRevision, home.serviceMonitors, epoch]);
   // Expire each target independently even while the next read is in flight.
   // Anchor to server time so a skewed device clock cannot revive stale data.
   useEffect(() => {

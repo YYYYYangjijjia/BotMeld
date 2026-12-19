@@ -372,3 +372,59 @@ test('project revocation hides tools before a repeat lookup. Revoked roles canno
     'mcp_denied',
   );
 });
+
+test('business errors are failed calls, with no replay or raw diagnostics', async (t) => {
+  const { script, start, f, admin } = await setup(t);
+  const { serviceId, version } = await start();
+  const args = {
+    toolId: serviceId + ':research_lookup',
+    version,
+    key: 'checked',
+    arguments: { sample: 'denied' },
+  };
+  const reply = await script('alice', 'tool_call', args);
+  assert.match(reply, /mcp_service_denied_403/);
+  assert.doesNotMatch(reply, /synthetic denial/);
+  const page = await request<ConnectionPage>(admin, '/connections?serviceId=' + serviceId);
+  assert.equal(page.usage[0]?.status, 'error');
+  assert.equal(page.usage[0]?.httpStatus, 403);
+  assert.equal(page.services[0]?.enabled, true);
+  assert.equal(f.calls.length, 1);
+});
+
+test('only current grant failures affect account health until the same tool succeeds', async (t) => {
+  const { l, w, start, update } = await setup(t);
+  const { serviceId, version } = await start();
+  l.db
+    .prepare("UPDATE connections SET data=json_set(data,'$.url',?) WHERE id=?")
+    .run('https://mcp.tikhub.io/weibo/mcp', serviceId);
+  const health = () =>
+    w.connections!.observations({ kind: 'service', provider: 'tikhub', state: 'verified' });
+  const add = (id: string, fields: object) =>
+    l.db.prepare('INSERT INTO connection_usage VALUES (?,?,?)').run(
+      id,
+      serviceId,
+      JSON.stringify({
+        at: Date.now(),
+        version,
+        tool: 'research_lookup',
+        status: 'error',
+        problem: 'denied',
+        httpStatus: 403,
+        ...fields,
+      }),
+    );
+  add('old', { version: version - 1 });
+  add('expired', { at: Date.now() - 86400100 });
+  add('bad_request', { problem: 'request', httpStatus: 400 });
+  assert.equal(health().state, 'verified');
+  add('forbidden', {});
+  add('another', { tool: 'other', status: 'success' });
+  assert.equal(health().state, 'partial');
+  assert.equal(health().failures?.[0]?.httpStatus, 403);
+  add('fixed', { status: 'success' });
+  assert.equal(health().state, 'verified');
+  add('failure', { problem: 'limited', httpStatus: 429 });
+  await update({ action: 'disable', version, serviceId });
+  assert.equal(health().lastCall, undefined);
+});

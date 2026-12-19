@@ -1,14 +1,16 @@
+import { volcBalance, type BillingAuth, type ServiceReading } from '../monitors/accounts.ts';
 import { WebSocket } from 'ws';
 import { Fault, record, safeId } from '../common.ts';
 import type { Devices, Peer } from '../devices.ts';
 import type { Ledger } from '../work/ledger.ts';
 import { fields } from '../work/model.ts';
-import { createSession, frame, openDoubao, providerError, Transcript } from './doubao.ts';
+import { checkSpeech, createSession, frame, openDoubao, providerError, Transcript } from './doubao.ts';
 import { SpeechSettings, hotwords, type SpeechStatus } from './settings.ts';
 
 export type SpeechOptions = {
   directory?: string;
   apiKey?: string;
+  billing?: BillingAuth;
   // Only server construction can replace the transport for isolated tests.
   connect?: typeof openDoubao;
 };
@@ -180,12 +182,39 @@ class Dictation {
 export class SpeechService {
   private readonly settings: SpeechSettings;
   private readonly connect: typeof openDoubao;
+  private readonly billing?: BillingAuth;
+  private checking?: AbortController;
+  async probe(signal: AbortSignal): Promise<ServiceReading> {
+    const base = { kind: 'service', provider: 'doubao' } as const;
+    if (this.active.size || this.checking) return { ...base, state: 'busy' };
+    const controller = (this.checking = new AbortController());
+    try {
+      const { apiKey, hints } = this.settings.session({ kind: 'start', useHotwords: false });
+      const current = AbortSignal.any([controller.signal, signal]);
+      const [state, billing] = await Promise.all([
+        checkSpeech(this.connect, apiKey, hints.delay, current),
+        volcBalance(this.billing, AbortSignal.any([current, AbortSignal.timeout(5000)])),
+      ]);
+      return { ...base, state: controller.signal.aborted ? 'busy' : state, billing };
+    } catch (e) {
+      return {
+        ...base,
+        state:
+          e instanceof Fault && ['speech_disabled', 'speech_not_configured'].includes(e.code)
+            ? 'disabled'
+            : 'unknown',
+      };
+    } finally {
+      this.checking = undefined;
+    }
+  }
   private readonly active = new Map<string, Dictation>();
   private readonly starts = new Map<string, number[]>();
   private readonly unbind: () => void;
   private readonly ledger: Ledger;
   constructor(devices: Devices, ledger: Ledger, options: SpeechOptions = {}) {
     this.ledger = ledger;
+    this.billing = options.billing;
     ledger.db.exec(
       'CREATE TABLE IF NOT EXISTS speech_projects(project TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT',
     );
@@ -232,6 +261,7 @@ export class SpeechService {
     const starts = (this.starts.get(peer.id) ?? []).filter((t) => now - t < 60_000);
     if (starts.length >= 10) return finish(client, 'speech_rate_limited');
     this.starts.set(peer.id, [...starts, now]);
+    this.checking?.abort();
     this.active.set(
       peer.id,
       new Dictation(client, this.settings, this.connect, () => this.active.delete(peer.id)),
@@ -239,6 +269,7 @@ export class SpeechService {
   }
   close() {
     this.unbind();
+    this.checking?.abort();
     for (const session of this.active.values()) session.stop();
   }
 }

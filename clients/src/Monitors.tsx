@@ -1,3 +1,4 @@
+import { amount, health, summary } from './serviceHealth.ts';
 import { tr, translated, locale } from './locale.ts';
 import { useState } from 'react';
 import {
@@ -25,8 +26,8 @@ import { VoiceLink } from './VoiceSettings.tsx';
 import { ConnectionLink, ConnectionPin, useConnectionPins } from './Connections.tsx';
 
 const monitorName=(m: {id:string;name:string})=>m.id==='host' ? tr('服务器') : m.name;
-const icons = { host: Server, https: Globe, gpu: Cpu };
-const issues = translated({ unavailable: '未采集到数据', http: '响应异常', timeout: '检查超时', stale: '读数已过期' });
+const icons = { service:Cloud, host: Server, https: Globe, gpu: Cpu };
+const issues = translated({ service:'服务返回错误', unavailable: '未采集到数据', http: '响应异常', timeout: '检查超时', stale: '读数已过期' });
 const pct = (part: number, total: number) => Math.round((100 * part) / total);
 const giB = (mib: number) => (mib / 1024).toFixed(1) + ' GiB';
 const every = (s: number) => (s === 3600 ? tr('1 小时') : s < 60 ? s + tr(' 秒') : s / 60 + tr(' 分钟'));
@@ -36,6 +37,7 @@ const capacity = ({ total, available }: { total: number; available: number }) =>
 function status(m: Monitor, error?: string) {
   if (error) return tr('暂不可用');
   if (m.settings?.paused) return tr('已暂停');
+  if (m.reading?.kind === 'service') return health[m.reading.state];
   if (m.issue) return issues[m.issue];
   if (!m.reading) return tr('采集中…');
   if (m.reading.kind === 'gpu') return tr('采样正常');
@@ -43,6 +45,7 @@ function status(m: Monitor, error?: string) {
   return tr('正常');
 }
 function source(m: Monitor) {
+  if (m.kind === 'service') return tr('服务可用性检查');
   if (m.kind === 'https') return 'HTTPS · ' + m.hostname;
   if (m.kind === 'gpu') return m.snapshot ? tr('GPU · 采集器快照') : tr('GPU · 本机 NVIDIA');
   return tr('Linux 主机 · 工作目录所在磁盘');
@@ -76,6 +79,8 @@ function PinButton({ item: m }: { item: Monitor }) {
   );
 }
 
+const warning = (m: Monitor) =>
+  !!m.issue || (m.reading?.kind === 'service' && !['busy', 'verified'].includes(m.reading.state));
 function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }) {
   const { open } = useUI();
   const { error } = useMonitors();
@@ -87,7 +92,7 @@ function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }
     .filter(Boolean)
     .join(' · ');
   return (
-    <div className="mon-cell" data-health={m.issue || error ? 'warn' : r ? 'ok' : 'unknown'}>
+    <div className="mon-cell" data-health={warning(m) || error ? 'warn' : r && !(r.kind==='service'&&r.state==='busy') ? 'ok' : 'unknown'}>
       <button
         type="button"
         className="mon-card"
@@ -115,6 +120,11 @@ function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }
                 <Bar percent={v} />
               </span>
             ))}
+          </span>
+        ) : r?.kind === 'service' ? (
+          <span className="mon-stats">
+            <b className="clip">{summary(r)}</b>
+            {compact && summary(r)!==state && <small>{state}</small>}
           </span>
         ) : r?.kind === 'https' ? (
           <span className="mon-stats">
@@ -154,7 +164,7 @@ export function MonitorDock() {
   const pins = items.filter((m) => m.settings && prefs.pins.includes(m.id));
   const services = useConnectionPins(prefs.pins);
   const hasPins = pins.length + services.length > 0;
-  const alerts = pins.filter((m) => m.issue).length + services.filter((s) => s.status === 'error').length;
+  const alerts = pins.filter(warning).length + services.filter((s) => s.status === 'error').length;
   return (
     <section className="mon-dock" aria-label={tr("置顶监控")}>
       <div className="row">
@@ -289,6 +299,70 @@ function Measurements({ m }: { m: Monitor }) {
         <Metric label={tr("磁盘")} percent={usage(r.disk)} detail={capacity(r.disk)} />
         <small>{tr("按 Linux 主机统计。内存按可用内存折算，磁盘按工作目录所在文件系统的可用空间折算。")}</small>
       </>
+    );
+  if (r.kind === 'service')
+    return (
+      <div className="mon-service">
+        {r.provider === 'tikhub' && (
+          <>
+            {r.account && (
+              <div className="mon-response">
+                <b>{summary(r)}</b>
+                <span>{tr('免费额度 {0}', amount(r.account.freeCredit))}</span>
+              </div>
+            )}
+            <small>{tr('核验 TikHub 账户和已授权平台的工具列表。后台不发起计费搜索。')}</small>
+          </>
+        )}
+        {r.provider === 'doubao' && (
+          <>
+            <small>{tr('验证实时识别会话，不上传音频。')}</small>
+            {r.billing && (
+              <b>
+                {r.billing.state === 'verified'
+                  ? tr('火山引擎账户可用余额 ¥{0}', amount(r.billing.available))
+                  : r.billing.state === 'unconfigured'
+                    ? tr('未配置账单查询权限')
+                    : tr('账户余额读取失败')}
+              </b>
+            )}
+            <small>{tr('语音资源包剩余时长请在豆包语音控制台查看。')}</small>
+          </>
+        )}
+        {r.provider === 'github' && (
+          <small>{tr('使用 GitHub 当前登录查询账号，不验证单个仓库的写入权限。')}</small>
+        )}
+        {r.provider === 'onedrive' && (
+          <>
+            {r.totalBytes !== undefined && r.availableBytes !== undefined && (
+              <Metric
+                label={tr('云端存储')}
+                percent={usage({ total: r.totalBytes, available: r.availableBytes })}
+                detail={summary(r)}
+              />
+            )}
+            <small>{tr('检查同步进程和云端配额。文件传输可能仍在进行。')}</small>
+          </>
+        )}
+        {r.lastCall && (
+          <small>
+            {tr('最近调用')} <Time at={r.lastCall} full />
+          </small>
+        )}
+        {!!r.failures?.length && (
+          <>
+            <b>{tr('近 24 小时仍未恢复的调用')}</b>
+            {r.failures.map((f) => (
+              <div key={f.tool}>
+                <small className="caution">
+                  {f.tool} · {health[f.problem]} {f.httpStatus}
+                </small>{' '}
+                <Time at={f.at} full />
+              </div>
+            ))}
+          </>
+        )}
+      </div>
     );
   if (r.kind === 'https')
     return (
@@ -443,7 +517,7 @@ export function MonitorDetail({ id }: { id: string }) {
       <div className="row">
         <div className="fill">
           <h3>
-            {monitorName(m)} <small className={m.issue ? 'caution' : ''}>{status(m)}</small>
+            {monitorName(m)} <small className={warning(m) ? 'caution' : ''}>{status(m)}</small>
           </h3>
           <small>{source(m)}</small>
         </div>
@@ -486,7 +560,7 @@ function parseDescription(raw: string, items: Monitor[]) {
   } catch {
     return tr('请检查 JSON 格式');
   }
-  if (!x || x.version !== 1 || !['https', 'gpu'].includes(x.kind)) return tr('此协议需要兼容的服务器采集适配器');
+  if (!x || x.version !== 1 || !['https', 'gpu', 'service'].includes(x.kind)) return tr('此协议需要兼容的服务器采集适配器');
   if (Object.keys(x).some((k) => !['version', 'kind', 'target', 'interval', 'notify'].includes(k)))
     return tr('描述仅接受已有目标 ID 和监控偏好，不能指定地址、文件或脚本');
   const m = items.find((t) => t.id === x.target && t.kind === x.kind);

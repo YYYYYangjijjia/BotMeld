@@ -1,5 +1,9 @@
 # BotMeld 共享客户端
 
+## 0.3.10 · 服务可用性
+
+Windows 和 iPhone 在「设置 → 服务与状态」查看服务的认证、额度及最近调用异常，可将常用卡片置顶。调用记录区分参数错误、权限拒绝、限流、空结果和待核对的操作。需要支持[服务监控](../docs/monitoring.md)的 Server 并启用相应目标。
+
 ## 0.3.8 · Mobile Phase 1
 
 Windows 和 iPhone 共用 React、TypeScript 与 Server 协议。支持管理设备改名、生成一次性配对二维码、分 Bot 配置本机通知及处理设备请求。见[开发和测试](../docs/mobile-phase-1.md)与[真机 IPA 安装指南](../docs/ios-distribution.md)。

@@ -1,3 +1,4 @@
+import { health, summary } from './serviceHealth.ts';
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, ChevronLeft, Pin, Plug, Plus, RefreshCw, Search, Trash2, Undo2 } from 'lucide-react';
 import type { ConnectionPage, ServiceView } from '../../server/src/connections.ts';
@@ -27,7 +28,7 @@ const statuses = translated({
   disabled: '已停用',
   untested: '待测试',
   error: '连接失败',
-  ready: '已连接',
+  ready: '已启用',
 });
 const sections = translated({
   details: '服务详情',
@@ -89,11 +90,19 @@ export function useConnectionPins(pins: string[]) {
 
 export function ConnectionPin({ service: s }: { service: ServiceView }) {
   const { open } = useUI();
+  const reading = useMonitors().items.find(
+    (m) => s.monitorProvider && m.provider === s.monitorProvider,
+  )?.reading;
+  const current = s.status === 'ready' && reading?.kind === 'service' ? reading : undefined;
+  const label = current ? health[current.state] : statuses[s.status];
   return (
-    <div className="mon-cell" data-health={s.status === 'ready' ? 'ok' : s.issue ? 'warn' : 'unknown'}>
+    <div
+      className="mon-cell"
+      data-health={current ? (current.state === 'verified' ? 'ok' : 'warn') : s.issue ? 'warn' : 'unknown'}
+    >
       <button
         className="mon-card"
-        title={s.name + ' · ' + statuses[s.status]}
+        title={s.name + ' · ' + label}
         aria-label={tr('服务详情') + ' · ' + s.name}
         onClick={() => open({ kind: 'connections', serviceId: s.serviceId })}
       >
@@ -102,7 +111,7 @@ export function ConnectionPin({ service: s }: { service: ServiceView }) {
           <b className="clip">{s.name}</b>
           <span className="mon-dot" />
         </span>
-        <small>{statuses[s.status]}</small>
+        <small>{label}</small>
       </button>
     </div>
   );
@@ -587,18 +596,26 @@ function Permissions({ page, service: s, target, apply }: EditProps & { service:
 const outcomes: Record<string, string> = translated({
   running: '运行中',
   success: '成功',
+  empty: '未返回数据',
   error: '执行失败',
   cancelled: '已取消',
   uncertain: '执行状态待核对',
 });
 function Usage({ page, service: s }: { page: ConnectionPage; service: ServiceView }) {
   const { home } = useUI();
+  const reading = useMonitors().items.find(
+    (m) => s.monitorProvider && m.provider === s.monitorProvider,
+  )?.reading;
   return (
     <section>
       <h3>
         {tr('累计调用 {0} 次', s.calls)} · {tr('最近 {0} 条', page.usage.length)}
       </h3>
-      <small>{tr('费用、余额和额度暂不可获取。')}</small>
+      {reading?.kind === 'service' && (
+        <small>
+          {summary(reading)} · {health[reading.state]}
+        </small>
+      )}
       {page.usage.map((entry, i) => (
         <div key={i} className="mcp-call">
           <div>
@@ -617,7 +634,10 @@ function Usage({ page, service: s }: { page: ConnectionPage; service: ServiceVie
           </div>
           <div>
             <span className={['success', 'running'].includes(entry.status) ? '' : 'caution'}>
-              {outcomes[entry.status] ?? tr('状态未知')}
+              {entry.problem && entry.status !== 'uncertain'
+                ? health[entry.problem]
+                : (outcomes[entry.status] ?? tr('状态未知'))}{' '}
+              {entry.httpStatus}
             </span>{' '}
             · {entry.status === 'running' ? '—' : entry.ms + ' ms'}
             <small className="block">{new Date(entry.at).toLocaleString(locale())}</small>

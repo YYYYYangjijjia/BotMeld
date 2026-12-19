@@ -61,6 +61,7 @@ export type Home = Snapshot & {
   managedAttachments?: boolean;
   attachmentLimits?: { fileLimit: number; countLimit: number };
   attachmentSave?: boolean;
+  serviceMonitors?: boolean;
   connections?: boolean;
   library?:boolean;
   memberFiles?: boolean;
