@@ -1,0 +1,73 @@
+name: iOS device IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Optional trusted code ref (branch, tag or commit)
+        type: string
+        required: false
+      version:
+        description: Marketing version x.y.z (defaults to clients/package.json)
+        type: string
+        required: false
+      notes:
+        description: Release notes for the candidate source
+        type: string
+        required: false
+      history:
+        description: Merge public ios-catalog history (turn off only for archive checks)
+        type: boolean
+        default: true
+  # Permit the first opt-in test before this workflow reaches the default branch.
+  push:
+    branches: ['codex/mobile-phase-1']
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build-ios]')
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: clients
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.20.0
+          package-manager-cache: false
+      - name: Check locked dependencies, TypeScript and source generation
+        run: |
+          git rev-parse HEAD
+          npm ci --prefix ../server
+          npm ci
+          npm run check
+          node --test test/ios-source.test.ts
+      - name: Build and verify unsigned iPhoneOS release
+        env:
+          IOS_VERSION: ${{ inputs.version }}
+          IOS_NOTES: ${{ inputs.notes }}
+          IOS_HISTORY: ${{ github.event_name == 'push' || inputs.history }}
+        run: bash scripts/ios-build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: BotMeld-iPhoneOS-unsigned-${{ github.run_number }}
+          path: |
+            clients/out-ios/*.ipa
+            clients/out-ios/*.sha256
+            clients/out-ios/source.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
