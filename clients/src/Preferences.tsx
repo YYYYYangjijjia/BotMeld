@@ -25,8 +25,8 @@ import {
 import { operationId, providerName, type Engine, type Member } from './api.ts';
 import { HarnessLink } from './Harness.tsx';
 import { LibraryLink } from './Connections.tsx';
-import { VoiceLink } from './VoiceSettings.tsx';
 import { AmbientOptions } from './Ambient.tsx';
+import { VoiceLink } from './VoiceSettings.tsx';
 import { inviteText } from './platform.ts';
 import { useAction, useRead, useUI } from './context.ts';
 import { Avatar, Empty, Field, Footer, Icon, Loading, ProjectIcon, Row, Swatches, Time } from './shared.tsx';
@@ -77,7 +77,7 @@ function ArchivePolicy() {
 }
 
 export function Settings() {
-  const { data, open, dark, setDark, home,api, ambient } = useUI();
+  const { data, open, dark, setDark, home, api, ambient } = useUI();
   return (
     <div className="form">
       <section><Language /></section>

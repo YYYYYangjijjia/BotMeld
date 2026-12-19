@@ -16,7 +16,7 @@ import { Sheets } from './Sheets.tsx';
 import { nativeTarget } from './native-state.ts';
 import { useDevice } from './useDevice.ts';
 import { useAmbient } from './Ambient.tsx';
-import { useLayout,useVisualViewport } from './layout.tsx';
+import { useLayout, useVisualViewport } from './layout.tsx';
 import './palette.css';
 import './app.css';
 import './navigation.css';
