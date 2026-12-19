@@ -226,6 +226,9 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
         let generation = epoch
         func text(_ key: String) -> String { call.getString(key) ?? "" }
         switch action {
+        case "haptic":
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            return NSNull()
         case "restore", "pair":
             guard !pairing else { throw Failure("pairing_busy") }
             let create = action == "pair"

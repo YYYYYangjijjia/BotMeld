@@ -39,3 +39,217 @@
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* Preserve the native editor. Only the lower voice pad owns hold gestures. */
+.composer.phone-composer {
+  padding: 8px;
+  border-radius: 23px;
+}
+.phone-composer.capturing { opacity: 0; }
+/* Anchor the controls when attachments, quotes and a tall draft together
+   exceed the area available above a small software keyboard. */
+.composer-area:has(.phone-composer) {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.composer-area:has(.phone-composer) > .column { flex: none; width: 100%; }
+.phone-composer .composer-buttons { gap: 9px; }
+.phone-composer .composer-buttons :is(.send, .phone-plus) {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 50%;
+}
+.phone-composer .phone-plus {
+  border: 1px solid var(--line2);
+  color: var(--ink);
+}
+.phone-composer .send { margin-left: auto; }
+.phone-composer .scope {
+  max-width: 74%;
+  flex-shrink: 1;
+}
+.phone-target { padding-inline: 3px; }
+.phone-composer textarea, .phone-composer textarea:focus {
+  padding: 4px 8px;
+  min-height: 34px;
+  font-size: 16px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.phone-composer .voice-pad {
+  flex: 1;
+  height: 42px;
+  border-radius: 21px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--tint) 58%, var(--soft));
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+}
+.phone-composer .voice-pad svg { color: var(--accent); }
+.phone-composer .voice-pad:active { background: var(--ring); }
+html[style*="--viewport-height"] .phone-composer {
+  padding-block: 4px;
+  gap: 2px;
+}
+html[style*="--viewport-height"] .phone-composer .composer-buttons :is(.send, .phone-plus, .voice-pad) {
+  height: 38px;
+}
+.phone-actions.sheet {
+  width: min(100%, 540px);
+  max-width: 100%;
+  margin: auto auto 0;
+  padding: 6px 12px max(12px, env(safe-area-inset-bottom));
+  border: none;
+  border-radius: 26px 26px 0 0;
+  overflow-y: auto;
+}
+.phone-actions > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(30%, 108px), 1fr));
+  gap: 8px;
+  padding: 16px 0;
+}
+.phone-actions > div button {
+  flex-direction: column;
+  color: var(--ink);
+  font-size: 13px;
+  padding: 6px 0;
+  gap: 9px;
+}
+.phone-actions > div button svg {
+  color: var(--accent);
+  padding: 14px;
+  width: 54px;
+  height: 54px;
+  border-radius: 18px;
+  background: var(--tint);
+}
+.phone-actions > button {
+  padding: 12px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--dim);
+}
+
+/* A portal keeps the overlay independent from composer scrolling, masks,
+   translucent panels and any transformed ancestors. */
+.voice-room {
+  position: fixed;
+  z-index: 1000;
+  top: var(--viewport-offset, 0px);
+  left: 0;
+  width: 100%;
+  height: var(--viewport-height, 100dvh);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: min(9dvh, 88px);
+  padding-bottom: env(safe-area-inset-bottom);
+  background: linear-gradient(#0a0e19a8, #121725bd 65%, #111623eb);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  color: white;
+  overscroll-behavior: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  animation: appear .14s ease;
+}
+.voice-room[data-zone="cancel"] { --voice-color: #ce3848; --voice-ink: white; }
+.voice-bubble {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px 20px;
+  min-width: min(190px, 67vw);
+  min-height: 76px;
+  max-width: min(80vw, 520px);
+  color: var(--voice-ink, var(--bm-accent-ink));
+  background: var(--voice-color, var(--accent));
+  border-radius: 22px;
+  box-shadow: 0 10px 38px #02050d28;
+  transition: color .15s, background .15s;
+  animation: rise .2s var(--ease-standard);
+}
+.voice-bubble::after {
+  content: '';
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: inherit;
+  bottom: -7px;
+  left: calc(50% - 9px);
+  transform: rotate(45deg);
+}
+.voice-transcript {
+  white-space: pre-wrap;
+  font: 16px/1.55 var(--face);
+  overflow-y: auto;
+  max-height: min(33dvh, 400px);
+}
+.voice-meter { display: flex; gap: 3px; align-items: center; justify-content: center; height: 30px; }
+.voice-meter i { background: currentColor; opacity: .82; width: 3px; border-radius: 4px; transition: height 95ms; }
+.voice-arcs {
+  flex: none;
+  width: 100%;
+  height: clamp(148px, 48vw, 220px);
+  position: relative;
+  touch-action: none;
+}
+.voice-arcs::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% - 1px);
+  height: calc(1px + env(safe-area-inset-bottom));
+  background: var(--paper);
+}
+.voice-arcs svg { display: block; width: 100%; height: 100%; }
+.voice-arcs g path {
+  stroke: #ffffff30;
+  transition: stroke .15s, stroke-width .18s cubic-bezier(.2,1.5,.45,1);
+}
+.voice-room[data-zone="cancel"] .cancel-arc { stroke: var(--voice-color); stroke-width: 72px; }
+.voice-room[data-zone="send"] .send-arc { stroke: var(--accent); stroke-width: 72px; }
+.voice-arcs :is(span, strong) {
+  position: absolute;
+  top: 25%;
+  translate: -50% -50%;
+  text-align: center;
+  font-size: clamp(15px, 4.25vw, 20px);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: scale .16s, color .16s;
+}
+.voice-arcs .voice-left { left: 21%; rotate: -7deg; }
+.voice-arcs .voice-right { left: 79%; rotate: 7deg; }
+.voice-room[data-zone="cancel"] .voice-left { scale: 1.09; }
+.voice-room[data-zone="send"] .voice-right { scale: 1.09; color: var(--bm-accent-ink); }
+.voice-arcs strong { top: 70%; left: 50%; color: var(--ink); }
+.dictation-actions {
+  display: grid;
+  width: min(100%, 480px);
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  padding: 0 16px max(24px, 5dvh);
+}
+.dictation-actions strong { text-align: center; grid-column: 1 / -1; padding-block: 8px; }
+.dictation-actions button { flex-direction: column; color: white; min-height: 86px; font-size: 13px; }
+.dictation-actions svg { width: 50px; height: 50px; padding: 13px; background: #ffffff26; border-radius: 50%; }
+.dictation-actions button:last-child svg { color: var(--bm-accent-ink); background: var(--accent); }
+@media (max-height: 500px) {
+  .voice-room { gap: 6dvh; }
+  .voice-arcs { height: 41dvh; }
+  .voice-transcript { max-height: 21dvh; }
+  .voice-bubble { padding-block: 9px; }
+  .dictation-actions { padding-bottom: 7px; gap: 4px; }
+}

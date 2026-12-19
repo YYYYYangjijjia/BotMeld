@@ -35,7 +35,7 @@ export function VoiceLink({ projectId, service }: Options) {
           ? tr('专用词汇与文件名')
           : service
             ? (error ?? state(value))
-            : api.platform.kind==='ios'?tr('点麦克风开始听写') : [key.mode === 'hold' ? tr('按住说话') : tr('按键切换'), key.shortcut].filter(Boolean).join(' · ')
+            : api.platform.kind==='ios'?tr('轻触持续听写，长按说话') : [key.mode === 'hold' ? tr('按住说话') : tr('按键切换'), key.shortcut].filter(Boolean).join(' · ')
       }
       onClick={() => open({ kind: 'voice', projectId, service })}
     />
@@ -144,7 +144,6 @@ function KeyboardOptions({ status }: { status: SpeechStatus }) {
             <option value="toggle">{tr("按一次开始，再按一次结束")}</option>
           </select>
         </label>
-        </>}
         <label className="setting voice-choice">
           <span>{tr("定稿后自动发送")}</span>
           <input
@@ -157,6 +156,8 @@ function KeyboardOptions({ status }: { status: SpeechStatus }) {
         <small>
           {tr("仅用于空白私聊。已有草稿、附件、任务干预、共享板和问题回答始终先保留文字。Enter 只写草稿，Esc 取消。")}
         </small>
+        </>}
+        {phone && <small>{tr('轻触持续听写，长按松开追加。长按后滑到左上取消本段，滑到右上发送全部。')}</small>}
       </section>
       <Footer busy={busy} disabled={invalid || capture} />
     </form>

@@ -61,10 +61,13 @@ export function recordVoice(api: Api, options: RecordingOptions) {
     }
     if (input)
       for (const track of input.getTracks()) {
-        track.onended = null;
+        track.onended = track.onmute = null;
         track.stop();
       }
-    if (context) void context.close().catch(() => {});
+    if (context) {
+      context.onstatechange = null;
+      void context.close().catch(() => {});
+    }
     context = undefined;
     input = undefined;
   };
@@ -96,6 +99,7 @@ export function recordVoice(api: Api, options: RecordingOptions) {
       return;
     }
     if (event.kind === 'final') {
+      if (phase !== 'finishing') return done('speech_protocol');
       if (!event.text.trim()) return done('speech_no_text');
       transcript = event.text;
       done();
@@ -149,6 +153,7 @@ export function recordVoice(api: Api, options: RecordingOptions) {
       input = stream;
       const mic = stream.getAudioTracks()[0];
       mic.onended = () => done('speech_microphone');
+      mic.onmute = () => done('speech_cancelled');
       const ctx = (context = new AudioContext({ sampleRate: 16000 }));
       await ctx.audioWorklet.addModule(new URL('./microphone.js', document.baseURI).href);
       if (!alive()) return;
@@ -174,6 +179,11 @@ export function recordVoice(api: Api, options: RecordingOptions) {
       ctx.createMediaStreamSource(stream).connect(recorder);
       // The worklet only consumes frames, the output is silent.
       recorder.connect(ctx.destination);
+      // WebKit can interrupt an AudioContext during a call without ending
+      // the track. Never let an interrupted session submit on release.
+      ctx.onstatechange = () => {
+        if (context === ctx && ctx.state !== 'running') done('speech_cancelled');
+      };
       phase = 'recording';
       draw();
       clearTimeout(timer);
