@@ -1,4 +1,4 @@
-// Implement this interface once in Electron and later with a Capacitor plugin.
+// Implement this interface once in Electron and with a Capacitor plugin.
 // No URL/token-bearing requests or Node primitives in the React component tree.
 import type { PageCommand, PageState } from './browser.ts';
 export const routes = {
@@ -15,8 +15,8 @@ export const routes = {
   saveHarness: 'harness',
   skills: 'skills',
   library: 'library',
-  connections:'connections',
-  connection:'connections',
+  connections: 'connections',
+  connection: 'connections',
   devices: 'devices',
   inbox: 'inbox',
   desk: 'work',
@@ -89,7 +89,8 @@ export function connectionLabel(connection: Connection) {
   return connection.sshHost ? 'SSH · ' + connection.sshHost : connection.origin;
 }
 export type Frame =
-  | { kind:'voice'; event:import('./speech.ts').VoiceOutput }
+  | { kind: 'lifecycle'; active: boolean }
+  | { kind: 'voice'; event: import('./speech.ts').VoiceOutput }
   | { kind: 'ready'; key: string }
   | { kind: 'batch'; key: string; entries: unknown[] }
   | { kind: 'closed'; key: string; error: string }
@@ -112,8 +113,12 @@ export type UpdateStatus = UpdatePreferences & {
   revision: number;
 };
 export type UpdateCommand = 'status' | 'check' | 'download' | 'install' | UpdatePreferences;
+export type SystemPermission = 'granted' | 'denied' | 'ask' | 'unknown';
 export interface Platform {
-  voice?(frame:import('./speech.ts').VoiceInput):Promise<Reply<null>>;
+  kind?: 'windows' | 'ios' | 'android';
+  notificationPermission?(): Promise<Reply<SystemPermission>>;
+  dismiss?(item: string): void;
+  voice?(frame: import('./speech.ts').VoiceInput): Promise<Reply<null>>;
   transports?(): Promise<Reply<Routes | null>>;
   switchTransport?(target: Transport): Promise<Reply<Connection>>;
   sshProfile?(): Promise<Reply<string>>;
@@ -159,4 +164,20 @@ export function parseInvite(text: string): Invite {
   const m = /^BM1\.([\w-]{22})\.([\w-]{16})\.([\w-]{16})$/.exec(text.trim());
   if (!m) throw new Error('bad_invitation');
   return { protocol: serverProtocol, instanceId: m[1], inviteId: m[2], code: m[3] };
+}
+
+export function requestPath(route: Route, params: Params) {
+  if (!Object.hasOwn(routes, route) || !params || typeof params !== 'object' || Array.isArray(params))
+    throw new Error('invalid_route');
+  let path: string = routes[route];
+  if (reads.has(route)) {
+    const query = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v === undefined) continue;
+      if (typeof v !== 'string' && typeof v !== 'number') throw new Error('invalid_query');
+      query.set(k, String(v));
+    }
+    if (query.toString()) path += '?' + query;
+  }
+  return path;
 }

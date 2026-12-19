@@ -681,6 +681,9 @@ export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (
           return (
             <button
               key={id}
+              aria-label={name}
+              aria-description={id === 'messages' && unread + home.counts.total > 0
+                ? unread + tr(' 条未读') + ' · ' + home.counts.total + tr(' 项待处理') : undefined}
               aria-current={id === page ? 'page' : undefined}
               onClick={() => {
                 setDirectory(false);

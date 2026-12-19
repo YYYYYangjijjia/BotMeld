@@ -1,4 +1,8 @@
-# BotMeld 桌面预览版
+# BotMeld 共享客户端
+
+## Mobile Phase 1 开发版
+
+Windows 和 iPhone 共用 React、TypeScript 与 Server 协议。开发分支支持管理设备改名、生成一次性配对二维码、分 Bot 配置本机通知及处理设备请求。见[开发和测试](../docs/mobile-phase-1.md)与[真机 IPA 安装指南](../docs/ios-distribution.md)。
 
 [共享 React 工作台](src/index.tsx)连接你自己的 [BotMeld Server](../server/README.md)。安装包和便携包都支持带路径的 HTTPS 地址、本机服务或 SSH 转发。首次连接时没有预设主机和示例数据。
 
@@ -152,7 +156,7 @@ Windows v0.3.1 的[功能核对与引擎支持表](../docs/desktop-parity-v0.3.1
 - [导航](src/useNavigation.ts)单独维护消息、项目、我的、当前会话、通知目标与返回栈。[面板作用域](src/PanelScope.tsx)根据最新工作台数据解析成员和项目，在桌面右栏或窄屏面板显示。返回时重新检查目标。阅读锚点与导航历史只保留在本次应用运行中。设备偏好和本机文字草稿与 Server 的消息历史分开保存。
 - [src/](src/) 只依赖 React、Web 标准和受限的 [Platform 接口](src/platform.ts)。[Api](src/api.ts) 通过类型导入核对 Server 返回值，打包时不引入 SQLite、Node 或引擎实现。[Client](src/client.ts) 处理实时同步、重连、草稿和发送队列，[timeline](src/timeline.ts) 合并实时增量和历史。消息、任务和审批各自按稳定 ID 更新。
 - [electron/](electron/) 负责主进程网络、协议白名单、窗口、系统通知、安全保存、剪贴板文本写入和经保存对话框确认的副本。授权令牌仅在主进程使用。界面从本地应用协议加载，启用沙箱和上下文隔离，禁止脚本跳转或嵌入远程页面，外部网页需经用户确认后在系统浏览器打开。对应 [Electron 安全建议](https://www.electronjs.org/docs/latest/tutorial/security) 和 [safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)。该存储只保护本机静态数据，不能抵御控制同一系统账户的程序。
-- [layout](src/layout.tsx) 结合响应式 CSS 处理窄屏、抽屉与手势。未来 Android 和 iOS 可以将 `build/ui` 作为 Capacitor 的 `webDir`，用[原生插件](https://capacitorjs.com/docs/plugins/creating-plugins)实现同一接口。插件需覆盖带授权头的 HTTP/WS、系统密钥库、文件选择与保存、前后台切换、通知和返回键。移动端每台设备独立配对，需要可达的安全地址，电脑的回环地址不能直接沿用。当前没有生成 APK 或 IPA。
+- [layout](src/layout.tsx) 结合响应式 CSS 和 visualViewport 处理软键盘、抽屉与手势。iOS 通过 [Capacitor 适配器](src/mobile.ts) 连接原生 HTTPS、WSS、Keychain、生命周期和本地通知。Android 同样使用 build/ui，目前只初始化工程。
 - 只在单用户信任域使用。工作区、上传、会话内容和工具日志都属于私人数据。Server 的 SQLite、附件和原生 Codex 记录各有保存位置。不要把不适合模型处理的资料发给 Agent。
 
 ### 界面语言与设置同步

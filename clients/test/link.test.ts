@@ -62,6 +62,7 @@ function host(vault = new MemoryVault()) {
     bridge,
     vault,
     link,
+    emit:(frame:Frame)=>sink?.(frame),
     disconnect: () => sink?.({ kind: 'closed', key: current, error: 'connection_lost' }),
   };
 }
@@ -599,4 +600,60 @@ test('native drafts survive a desktop restart on the paired device and never joi
   assert.deepEqual(next.snapshot().outbox, []);
   assert.deepEqual(calls, []);
   assert.equal(app.messages.page('alice').messages.length, 0);
+});
+
+test('foreground resume replays the missed range, retains drafts and handles authorized local actions once',async t=>{
+  const {bridge,emit,grant,cmd,chat,replies,vault,app}=await setup(t);
+  cmd('alice','bot',{name:'Alice'});
+  cmd('bob','bot',{name:'Bob'});
+  bridge.kind='ios';
+  bridge.notificationPermission=async()=>({ok:true,data:'granted'});
+  const banners:string[]=[];
+  bridge.notify=async(_id,_title,text)=>{banners.push(text);return true};
+  const watched:number[]=[];
+  const watch=bridge.watch;
+  bridge.watch=(key,cursor,sid)=>{watched.push(cursor);return watch(key,cursor,sid)};
+  const client=new Client(bridge);
+  t.after(client.start());
+  await until(()=>client.snapshot().status==='pair');
+  await client.connect(grant);
+  await until(()=>!!client.snapshot().timeline&&!!client.snapshot().notificationSettings);
+  const id=client.snapshot().account!.deviceId;
+  await client.changeNotifications({enabled:true,defaultEnabled:false,bots:{alice:true}});
+  client.setViewing('alice');
+  await chat('alice','hello');
+  await until(()=>client.snapshot().inbox.some(i=>i.kind==='message'&&!i.readAt));
+  assert.equal(banners.length,0);
+  await client.readVisible('alice',0);
+  assert.equal(app.inbox.page(id,0,true).items[0]?.unreadCount,1);
+  await client.readVisible('alice',app.store.latest());
+  await until(()=>!client.snapshot().inbox.some(i=>i.kind==='message'&&!i.readAt));
+  client.draft('alice','local only');
+  emit({kind:'lifecycle',active:false});
+  assert.equal(client.snapshot().status,'offline');
+  await until(()=>JSON.parse(vault.contents).drafts.alice?.text==='local only');
+  await chat('bob','one');
+  await until(()=>replies('bob')[0]?.status==='complete');
+  const end=app.store.latest();
+  emit({kind:'lifecycle',active:true});
+  await until(()=>client.snapshot().status==='ready'&&client.snapshot().inbox.some(i=>i.sessionId==='bob'));
+  assert.ok(watched.at(-1)!<end);
+  assert.equal(client.snapshot().drafts.alice.text,'local only');
+  assert.equal(client.snapshot().selected,'alice');
+  client.setViewing(undefined);
+  await chat('alice','new reply');
+  await until(()=>banners.length===1);
+  const item=client.snapshot().inbox.find(i=>i.sessionId==='alice')!;
+  emit({kind:'openInbox',item:item.id});
+  await until(()=>client.snapshot().openItem===item.id);
+  client.handled();
+  client.setViewing('alice');
+  const row=await client.api.call('operation',{kind:'request',id:'localNotice',sessionId:'alice',capability:'notification.show',
+    args:{label:'test OS notification'},targetId:id,expiresAt:Date.now()+120000}) as {id:string;state:string;version:number};
+  assert.equal(row.state,'permission');
+  await client.api.call('operation',{kind:'authorize',operationId:row.id,version:row.version,allow:true});
+  await until(()=>app.deviceActions.page({id,manage:true},0).items[0]?.state==='done');
+  await client.refresh();
+  assert.equal(banners.filter(x=>x==='test OS notification').length,1);
+  assert.equal(banners.length,2);
 });

@@ -1,3 +1,4 @@
+import {BotPreference} from './DevicePreferences.tsx';
 import { tr,locale } from './locale.ts';
 import { useState, type ReactNode } from 'react';
 import {
@@ -782,6 +783,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
         </details>
       </section>}
       {m && !m.direct && <HarnessLink memberId={m.id}/>}
+      {m?.role==='bot'&&!m.quick&&!m.direct&&<BotPreference id={m.id}/>}
       {m && !m.quick && !m.direct && <LibraryLink memberId={m.id} />}
       {m && !m.quick && !m.direct && <ConnectionLink memberId={m.id} />}
       <Footer

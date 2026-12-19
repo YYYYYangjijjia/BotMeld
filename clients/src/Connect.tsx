@@ -1,3 +1,4 @@
+import {ScanInvite} from './DevicePreferences.tsx';
 import { Language } from './Language.tsx';
 import { tr } from './locale.ts';
 import { explain } from './errors.ts';
@@ -134,7 +135,8 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
     [remoteAddress, setRemoteAddress] = useState(''),
     [localAddress, setLocalAddress] = useState(loopbackOrigin),
     [invitation, setInvitation] = useState('');
-  const name = customName ?? tr('我的电脑');
+  const mobile=client.api.platform.kind==='ios';
+  const name = customName ?? (mobile?'iPhone':tr('我的电脑'));
   const ssh = method === 'ssh';
   const auto = method === 'auto';
   const needsHost = ssh || auto;
@@ -195,7 +197,7 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
                     ? tr('连接本机服务或已有的端口转发。')
                     : tr('输入你自己的 HTTPS 地址和一次性配对码。')}
             </p>
-            <div className="connection-method" role="group" aria-label={tr('连接方式')}>
+            {mobile?<ScanInvite disabled={connecting} fill={(address,code)=>{setRemoteAddress(address);setInvitation(code);setSubmitted(undefined)}}/>:<div className="connection-method" role="group" aria-label={tr('连接方式')}>
               <button
                 type="button"
                 disabled={connecting}
@@ -222,7 +224,7 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
               >
                 {tr('本机')}
               </button>
-            </div>
+            </div>}
             {window.botmeld?.sshProfile && !local && (
               <button
                 type="button"

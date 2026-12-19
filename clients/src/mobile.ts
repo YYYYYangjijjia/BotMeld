@@ -1,0 +1,263 @@
+import { registerPlugin } from '@capacitor/core';
+import {
+  parseInvite,
+  reads,
+  requestPath,
+  type Frame,
+  type Platform,
+  type Reply,
+  type Params,
+} from './platform.ts';
+import { tr } from './locale.ts';
+import type { VoiceInput } from './speech.ts';
+
+type Event =
+  | Extract<Frame, { kind: 'lifecycle' | 'openInbox' }>
+  | {
+      kind: 'socket';
+      name: 'speech' | 'events';
+      key: string;
+      state: 'ready' | 'closed' | 'data';
+      text?: string;
+    };
+export interface NativeBridge {
+  invoke(args: Params): Promise<{ data: unknown }>;
+  addListener(name: 'frame', fn: (event: Event) => void): Promise<unknown>;
+}
+export function httpsOrigin(address: string) {
+  const url = new URL(address);
+  if (
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    !/^[/a-zA-Z0-9._-]*$/.test(url.pathname) ||
+    address.includes('\\')
+  )
+    throw Error('bad_address');
+  return url.origin + url.pathname.replace(/\/+$/, '');
+}
+export function phoneInvitation(payload: string) {
+  const { origin, invitation } = JSON.parse(payload);
+  if (typeof origin !== 'string' || typeof invitation !== 'string') throw Error('bad_invitation');
+  parseInvite(invitation);
+  return { origin: httpsOrigin(origin), invitation };
+}
+
+type Speech = {
+  id: string;
+  start: string;
+  ready: boolean;
+  finishing: boolean;
+  queue: Params[];
+  sending: boolean;
+  timer: ReturnType<typeof setTimeout>;
+};
+
+// One adapter per WebView. Only native code sees the device token. Frames from
+// superseded streams are discarded even if an old socket closes during a switch.
+export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld')): Platform {
+  const subscribers = new Set<(f: Frame) => void>();
+  let pending: (Event & { kind: 'openInbox' }) | undefined;
+  const emit = (frame: Frame) => {
+    if (!subscribers.size && frame.kind === 'openInbox') pending = frame;
+    subscribers.forEach((fn) => fn(frame));
+  };
+  async function call<T>(action: string, params: Params = {}): Promise<Reply<T>> {
+    try {
+      return { ok: true, data: (await native.invoke({ ...params, action })).data as T };
+    } catch (e) {
+      return {
+        ok: false,
+        error: e instanceof Error && /^[a-z_]+$/.test(e.message) ? e.message : 'connection_lost',
+      };
+    }
+  }
+  let speech: Speech | undefined;
+  function stopVoice(error?: string) {
+    const t = speech;
+    if (!t) return;
+    speech = undefined;
+    clearTimeout(t.timer);
+    void call('stop', { name: 'speech', key: t.id });
+    if (error) emit({ kind: 'voice', event: { kind: 'error', id: t.id, error } });
+  }
+  async function drain(t: Speech) {
+    if (t.sending || !t.ready) return;
+    t.sending = true;
+    while (speech === t && t.queue.length) {
+      const r = await call('audio', { key: t.id, ...t.queue.shift() });
+      if (!r.ok && speech === t) stopVoice(r.error);
+    }
+    t.sending = false;
+  }
+  async function voice(input: VoiceInput): Promise<Reply<null>> {
+    const { id, action } = input;
+    if (action === 'open') {
+      if (speech) return { ok: false, error: 'speech_busy' };
+      const { hotwords, projectHotwords, useHotwords } = input;
+      speech = {
+        id,
+        ready: false,
+        finishing: false,
+        sending: false,
+        queue: [],
+        start: JSON.stringify({ kind: 'start', hotwords, projectHotwords, useHotwords }),
+        timer: setTimeout(() => stopVoice('speech_timeout'), 14000),
+      };
+      const r = await call<null>('speech', { key: id });
+      if (!r.ok && speech?.id === id) stopVoice();
+      return r;
+    }
+    if (action === 'cancel') {
+      if (speech?.id === id) stopVoice();
+    } else {
+      const t = speech;
+      if (!t || t.id !== id || t.finishing) return { ok: false, error: 'speech_cancelled' };
+      if (t.queue.length >= 120 || (action === 'audio' && input.bytes.length > 3200)) {
+        stopVoice('speech_timeout');
+        return { ok: false, error: 'speech_timeout' };
+      }
+      if (action === 'finish') t.finishing = true;
+      t.queue.push(
+        action === 'audio'
+          ? { bytes: btoa(String.fromCharCode(...input.bytes)) }
+          : { line: JSON.stringify({ kind: action }) },
+      );
+      void drain(t);
+    }
+    return { ok: true, data: null };
+  }
+  function transcript(e: Event & { kind: 'socket' }) {
+    const t = speech;
+    if (!t || t.id !== e.key) return;
+    const id = t.id;
+    if (e.state === 'ready') {
+      void call('audio', { key: id, line: t.start }).then((r) => {
+        if (!r.ok && speech === t) stopVoice(r.error);
+      });
+      return;
+    }
+    if (e.state === 'closed') return stopVoice('speech_open_failed');
+    try {
+      const { kind, error, text } = JSON.parse(e.text!);
+      if (kind === 'error') return stopVoice(/^speech_[a-z_]{1,60}$/.test(error) ? error : 'speech_provider');
+      if (kind === 'ready' && !t.ready) {
+        t.ready = true;
+        clearTimeout(t.timer);
+        t.timer = setTimeout(() => stopVoice('speech_duration'), 310000);
+        void drain(t);
+        emit({ kind: 'voice', event: { id, kind } });
+      } else if (
+        t.ready &&
+        (kind === 'partial' || (kind === 'final' && t.finishing)) &&
+        typeof text === 'string' &&
+        text.length <= 128000
+      ) {
+        if (kind === 'final') stopVoice();
+        emit({ kind: 'voice', event: { id, kind, text } });
+      } else stopVoice('speech_protocol');
+    } catch {
+      stopVoice('speech_protocol');
+    }
+  }
+  let key = '',
+    entries: unknown[] = [],
+    timer: ReturnType<typeof setTimeout> | undefined;
+  function flush() {
+    clearTimeout(timer);
+    timer = undefined;
+    if (entries.length) emit({ kind: 'batch', key, entries: entries.splice(0) });
+  }
+  const listening = native.addListener('frame', (event) => {
+    if (event.kind !== 'socket') {
+      if (event.kind === 'lifecycle' && !event.active) stopVoice('speech_cancelled');
+      return emit(event);
+    }
+    if (event.name === 'speech') return transcript(event);
+    if (!key || key !== event.key) return;
+    if (event.state === 'ready') return emit({ kind: 'ready', key });
+    if (event.state === 'data') {
+      try {
+        entries.push(JSON.parse(event.text!));
+        if (entries.length >= 48) flush();
+        else timer ??= setTimeout(flush, 16);
+        return;
+      } catch {
+        /* invalidate malformed streams and resync from the server */
+      }
+    }
+    flush();
+    emit({ kind: 'closed', key: event.key, error: 'connection_lost' });
+  });
+  return {
+    kind: 'ios',
+    voice,
+    restore: () => call('restore'),
+    async pair(input) {
+      if (!input.invitation || input.sshHost) return { ok: false, error: 'bad_invitation' };
+      try {
+        return call('pair', {
+          ...parseInvite(input.invitation),
+          name: input.name,
+          origin: httpsOrigin(input.origin),
+        });
+      } catch (e) {
+        return {
+          ok: false,
+          error: e instanceof Error && e.message === 'bad_invitation' ? 'bad_invitation' : 'bad_address',
+        };
+      }
+    },
+    forget: () => call('forget'),
+    async call(route, params = {}) {
+      try {
+        return call('api', {
+          path: requestPath(route, params),
+          ...(reads.has(route) ? {} : { body: JSON.stringify(params) }),
+        });
+      } catch {
+        return { ok: false, error: 'invalid_route' };
+      }
+    },
+    async watch(next, cursor, session) {
+      key = next;
+      entries = [];
+      try {
+        await listening;
+      } catch {
+        return { ok: false, error: 'unsupported_version' };
+      }
+      if (key !== next) return { ok: true, data: null };
+      return call('watch', { key, after: String(cursor), session });
+    },
+    unwatch() {
+      if (key) void call('stop', { name: 'events', key });
+      key = '';
+      entries = [];
+      stopVoice('speech_cancelled');
+    },
+    subscribe(fn) {
+      subscribers.add(fn);
+      if (pending) {
+        fn(pending);
+        pending = undefined;
+      }
+      return () => subscribers.delete(fn);
+    },
+    readDrafts: () => call('drafts'),
+    saveDrafts: (deviceId, contents) => call('drafts', { deviceId, contents }),
+    copyText: (text) => call('copy', { text }),
+    external: (url) => call('external', { url }),
+    notificationPermission: () => call('permission'),
+    dismiss: (item) => {
+      void call('dismiss', { item });
+    },
+    testNotification: () => call('notify', { ask: true, item: '', body: tr('测试通知') }),
+    async notify(item, _title, body) {
+      const result = await call<boolean>('notify', { item, body });
+      return result.ok && result.data;
+    },
+  };
+}

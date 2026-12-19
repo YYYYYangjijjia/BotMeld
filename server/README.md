@@ -160,7 +160,7 @@ SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按�
 | `GET /v1/work` 及 `/task`、`/report`、`/changes`，`POST /v1/work` | 按成员读取面板、详情、报告和增量，管理项目、授权、成员、派工与干预 |
 | `GET /v1/board`、`/v1/board/inbox`，`POST /v1/board` | 项目消息、决定、订阅和定时跟进 |
 | `GET /v1/identity`、`POST /v1/pair`，`GET/POST /v1/devices`、`/v1/inbox` | 识别实例、一次性配对、撤权、游标、通知确认和共享已读 |
-| `GET/POST /v1/device-actions` | 注册能力和授权、选择设备、领取操作及上报结果。当前用[模拟设备](../docs/server-work.md#设备操作模拟)验收 |
+| `GET/POST /v1/device-actions` | [多设备通知和授权](../docs/mobile-phase-1.md#多设备协议)、目标选择、领取操作及回报结果。系统闹钟仍为模拟 |
 
 首次读历史从 0 开始。已有本地副本时按最后已处理的 `seq` 接续。事件包为 `{seq, at, sessionId, source, event}`，`at` 为 Server 收到事件的 Unix 毫秒。正文按 `turnId + itemId` 追加 `message.delta`，收到 `message.completed` 用最终文本校正。工具日志同理，快照截断会有 `truncated` 标记。迟到输出只更新原轮次。未来游标会被拒绝，客户端应重新核对快照。
 

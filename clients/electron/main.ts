@@ -13,7 +13,7 @@ import {
   type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from 'electron';
-import { identify, showNotice, testNotice } from './notifications.ts';
+import { identify, showNotice, testNotice, dismiss, noticePermission } from './notifications.ts';
 import { join, extname } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { Link, result } from './link.ts';
@@ -180,6 +180,8 @@ async function launch() {
     if (answer.response === 1) await shell.openExternal(url.href);
     return null;
   });
+  bind('permission',noticePermission);
+  bind('dismiss',(item:string)=>dismiss(item));
   bind('testNotification', () => testNotice(win!, focus));
   ipcMain.on('bm:locale', (e, language: unknown) => {
     if (allowed(e) && (language === 'zh-CN' || language === 'en')) setLocale(language);
@@ -195,11 +197,10 @@ async function launch() {
   });
   ipcMain.handle('bm:notify', (e, item: string, title: string, body: string) => {
     if (!allowed(e) || ![item, title, body].every((v) => typeof v === 'string')) return false;
-    if (win?.isFocused()) return true;
     return showNotice(title, body, () => {
       focus();
       send({ kind: 'openInbox', item });
-    });
+    },item);
   });
   const open = async () => {
     const dark = nativeTheme.shouldUseDarkColors;

@@ -5,7 +5,7 @@ import { issueOverSsh, SshTunnel } from './ssh.ts';
 import {
   parseInvite,
   reads,
-  routes,
+  requestPath,
   serverProtocol,
   type Connection,
   type Pairing,
@@ -336,19 +336,8 @@ export class Link {
     return null;
   }
   async call(route: Route, params: Params = {}) {
-    if (!Object.hasOwn(routes, route) || !params || typeof params !== 'object' || Array.isArray(params))
-      throw new Error('invalid_route');
     const c = this.current();
-    let path: string = routes[route];
-    if (reads.has(route)) {
-      const query = new URLSearchParams();
-      for (const [k, v] of Object.entries(params)) {
-        if (v === undefined) continue;
-        if (typeof v !== 'string' && typeof v !== 'number') throw new Error('invalid_query');
-        query.set(k, String(v));
-      }
-      if (query.size) path += '?' + query;
-    }
+    const path = requestPath(route,params);
     const epoch = this.epoch;
     const response = await json(this.endpoint(c), path, reads.has(route) ? undefined : params, c.token);
     if (epoch !== this.epoch) throw new Error('not_paired');

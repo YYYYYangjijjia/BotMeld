@@ -108,7 +108,8 @@ export type Results = {
   workspace: Home;
   timeline: Timeline;
   engine: Engine;
-  devices: { self: Device; devices: Device[] };
+  devices: { self: Device; devices: ReturnType<Runtime['deviceActions']['registry']['directory']>;
+    notifications?:import('./deviceSync.ts').NotificationSettings|null; publicOrigin?:string };
   inbox: ReturnType<Runtime['inbox']['page']>;
   desk: Desk;
   task: Detail;
@@ -143,7 +144,7 @@ export function value<T>(r: Reply<T>): T {
   if (!r.ok) throw new Error(r.error);
   return r.data;
 }
-export const operationId = () => crypto.randomUUID().replaceAll('-', '');
+export const operationId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,'0')).join('');
 export class Api {
   readonly platform: Platform;
   constructor(platform: Platform) {

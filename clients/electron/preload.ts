@@ -3,6 +3,9 @@ import type { Platform, Frame, UpdateStatus } from '../src/platform.ts';
 import type { PageState } from '../src/browser.ts';
 
 const platform: Platform = {
+  kind:'windows',
+  notificationPermission:()=>ipcRenderer.invoke('bm:permission'),
+  dismiss:item=>{void ipcRenderer.invoke('bm:dismiss',item)},
   voice: frame=>ipcRenderer.invoke('bm:voice',frame),
   setLocale: (language) => ipcRenderer.send('bm:locale', language),
   setCaptionColors: (background, symbols) => ipcRenderer.send('bm:caption', background, symbols),

@@ -135,7 +135,7 @@ Worker 先按已有指令和项目决定工作。仅 `botmeld_consult` 的单题
 
 ## 设备操作模拟
 
-`GET /v1/device-actions` 提供操作同步和可选 `capability` 查询。`POST /v1/device-actions` 接收下表各类动作。协议仅供联调，当前没有安装原生执行器，也没有向模型开放通用设备控制。
+`GET /v1/device-actions` 提供操作同步和可选 `capability` 查询。`POST /v1/device-actions` 接收下表各类动作。闹钟仍只在测试环境模拟，系统通知已接入受管 Bot 工具和正式客户端，见[多设备协议](mobile-phase-1.md#多设备协议)。
 
 | 动作 | 约束 |
 |---|---|

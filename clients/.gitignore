@@ -3,3 +3,5 @@
 /out/
 /.taste-skill/
 *.tsbuildinfo
+
+/out-ios/

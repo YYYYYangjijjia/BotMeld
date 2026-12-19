@@ -1,0 +1,109 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import QRCode from 'qrcode';
+import jsQR from 'jsqr';
+import { mobilePlatform, phoneInvitation, type NativeBridge } from '../src/mobile.ts';
+import { freshNotices, permits } from '../src/deviceSync.ts';
+import type { Attention } from '../src/api.ts';
+import type { Params, Frame } from '../src/platform.ts';
+import { until } from '../../server/test/util.ts';
+
+function phone() {
+  const commands: Params[] = [];
+  let send: Parameters<NativeBridge['addListener']>[1];
+  const platform = mobilePlatform({
+    async invoke(args) {
+      commands.push(args);
+      return { data: null };
+    },
+    async addListener(name, cb) {
+      assert.equal(name, 'frame');
+      send = cb;
+    },
+  });
+  return { commands, platform, send: (e: Parameters<typeof send>[0]) => send(e) };
+}
+const invitation = ['BM1', 'p'.repeat(22), 'q'.repeat(16), 'r'.repeat(16)].join('.');
+const origin = 'https://example.invalid/service';
+test('phone QR round trip is HTTPS-only, contains one invite, never a persistent credential', async () => {
+  const payload = JSON.stringify(phoneInvitation(JSON.stringify({ origin, invitation, token: 'discard' })));
+  assert.deepEqual(JSON.parse(payload), { origin, invitation });
+  const { modules } = QRCode.create(payload);
+  const size = (modules.size + 8) * 5;
+  const pixels = new Uint8ClampedArray(size * size * 4).fill(255);
+  for (let y = 20; y < size - 20; y++)
+    for (let x = 20; x < size - 20; x++) {
+      if (!modules.get(Math.floor(y / 5) - 4, Math.floor(x / 5) - 4)) continue;
+      const offset = (y * size + x) * 4;
+      pixels.fill(0, offset, offset + 3);
+    }
+  assert.equal(jsQR(pixels, size, size)?.data, payload);
+  for (const url of [
+    'http://localhost',
+    'https://a:b@x',
+    'https://x?a=b',
+    'https://x/#bad',
+    'file:///test',
+  ]) {
+    assert.throws(() => phoneInvitation(JSON.stringify({ origin: url, invitation })));
+  }
+  assert.throws(() => phoneInvitation(JSON.stringify({ origin, invitation: 'invalid' })));
+  const { platform, commands } = phone();
+  assert.equal((await platform.pair({ origin: 'http://localhost', name: 'SE', invitation })).ok, false);
+  assert.equal(commands.length, 0);
+  await platform.pair({ origin: origin + '/', name: 'SE', invitation });
+  assert.equal(commands[0].origin, origin);
+  assert.equal(commands[0].protocol, 1);
+  await platform.call('timeline', { sessionId: 'bot', before: 20 });
+  assert.equal(commands[1].path, 'timeline?sessionId=bot&before=20');
+  await platform.call('mark', { kind: 'read' });
+  assert.equal(commands[2].body, '{"kind":"read"}');
+  assert.equal((await platform.call('constructor' as 'mark')).ok, false);
+});
+test('cold inbox tap, stream replacement, background, keyed audio commands and final transcript', async () => {
+  const { commands, send, platform } = phone();
+  const frames: Frame[] = [];
+  send({ kind: 'openInbox', item: 'request' });
+  platform.subscribe((f) => frames.push(f));
+  assert.deepEqual(frames.shift(), { kind: 'openInbox', item: 'request' });
+  await platform.watch('old', 20, 'a');
+  await platform.watch('new', 36, 'b');
+  send({ kind: 'socket', name: 'events', key: 'old', state: 'closed' });
+  send({ kind: 'socket', name: 'events', key: 'new', state: 'ready' });
+  send({ kind: 'socket', name: 'events', key: 'new', state: 'data', text: '{"seq":37}' });
+  await until(() => frames.length === 2);
+  assert.deepEqual(frames.pop(), { kind: 'batch', key: 'new', entries: [{ seq: 37 }] });
+  const voice = platform.voice!;
+  const id = 'record';
+  await voice({ id, action: 'open', hotwords: ['test'], useHotwords: true, projectHotwords: [] });
+  await voice({ id, action: 'audio', bytes: new Uint8Array([42, 1]) });
+  const event = { kind: 'socket', name: 'speech', key: id } as const;
+  send({ ...event, state: 'ready' });
+  assert.equal(commands.at(-1)?.bytes, undefined);
+  send({ ...event, state: 'data', text: '{"kind":"ready"}' });
+  await voice({ id, action: 'finish' });
+  await until(() => commands.filter((c) => c.action === 'audio').length === 3);
+  assert.equal(commands.at(-2)?.bytes, 'KgE=');
+  send({ ...event, state: 'data', text: '{"kind":"final","text":"早上好"}' });
+  assert.deepEqual(frames.at(-1), { kind: 'voice', event: { id, kind: 'final', text: '早上好' } });
+  send({ kind: 'lifecycle', active: false });
+  assert.deepEqual(frames.at(-1), { kind: 'lifecycle', active: false });
+});
+test('mute wins over overrides and an offline backlog does not trickle in after reconnect', () => {
+  const p = { enabled: false, defaultEnabled: false, bots: { a: true } };
+  assert.equal(permits(p, 'a'), false);
+  assert.equal(permits({ ...p, enabled: true }, 'a'), true);
+  assert.equal(permits({ ...p, enabled: true }, 'b'), false);
+  const seen = new Set<string>();
+  const all = Array.from({ length: 12 }, (_, index) => ({
+    sessionId: String(index),
+    notificationId: 'n' + index,
+    at: index === 0 ? 0 : 199999,
+    notify: true,
+  })) as Attention[];
+  assert.deepEqual(
+    freshNotices(all, seen, '1', 200000).map((i) => i.sessionId),
+    ['2', '3', '4'],
+  );
+  assert.equal(freshNotices(all, seen, undefined, 201000).length, 0);
+});

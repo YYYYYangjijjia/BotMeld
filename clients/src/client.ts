@@ -1,3 +1,11 @@
+import {
+  registerDevice,
+  executeNotices,
+  freshNotices,
+  permits,
+  type NotificationSettings,
+} from './deviceSync.ts';
+import type { SystemPermission } from './platform.ts';
 import { tr, translated } from './locale.ts';
 import { nativeNotice, type NativeDraft } from './native-state.ts';
 import {
@@ -62,6 +70,9 @@ export type Data = {
   monitorRevision?: number;
   connectionRevision?: number;
   notify: boolean;
+  notificationSettings?: NotificationSettings;
+  systemPermission?: SystemPermission;
+  savingNotifications?: boolean;
   showQuick: boolean;
   undoArchive?: { ids: string[]; until: number };
   moreBusy: boolean;
@@ -91,6 +102,7 @@ export function botFor(m: Member, home: Home) {
   );
 }
 const labels: Record<string, string> = translated({
+  message: '新消息',
   approval: '有操作需要确认',
   question: '有问题等你回答',
   review: '执行状态待核对',
@@ -136,6 +148,15 @@ export class Client {
   private collecting?: Entry[];
   private flushing = false;
   private seen = new Set<string>();
+  private presented = new Map<string, string>();
+  private suspended = false;
+  private foreground = true;
+  private viewing?: string;
+  private reading = new Set<string>();
+  private registering = '';
+  private queuedOpen?: string;
+  private actionsPending = false;
+  private checkingActions = false;
   // Keep draft text and pending files local. Only transitions between empty
   // and nonempty are reported, serialized per session across rapid edits.
   private draftMarks = new Map<string, boolean>();
@@ -162,6 +183,8 @@ export class Client {
   private cancel() {
     this.generation++;
     this.watchKey = '';
+    this.registering = '';
+    this.reading.clear();
     this.marking.clear();
     this.draftMarks.clear();
     this.bridge.unwatch();
@@ -196,10 +219,10 @@ export class Client {
     await this.connect(undefined, next);
   }
   async connect(pair?: Pairing, switched?: Connection) {
-    if (this.switching) return;
+    if (this.switching || this.suspended) return;
     this.cancel();
     const g = this.generation;
-    this.patch({ status: 'connecting', problem: undefined });
+    this.patch({ status: 'connecting', problem: undefined, savingNotifications: false });
     try {
       const account = switched ?? value(await (pair ? this.bridge.pair(pair) : this.bridge.restore()));
       if (g !== this.generation) return;
@@ -250,6 +273,24 @@ export class Client {
         if (g !== this.generation) return;
         presets = { ...result.value, serverVersion: result.version };
       } else if (presets.serverVersion !== undefined) presets = pendingLibrary ?? blankPresets();
+      if (this.bridge.kind) {
+        const info = await this.api.call('devices');
+        if (g !== this.generation) return;
+        if (info.notifications !== undefined) {
+          const settings = info.notifications ?? {
+            enabled: this.data.notify,
+            defaultEnabled: true,
+            bots: {},
+          };
+          if (!info.notifications) await this.api.call('device', { kind: 'notifications', ...settings });
+          if (g !== this.generation) return;
+          this.patch({
+            notificationSettings: settings,
+            notify: settings.enabled,
+            savingNotifications: false,
+          });
+        } else this.patch({ notificationSettings: undefined, savingNotifications: false });
+      }
       this.cursor = home.cursor;
       // Reconcile before the offline queue can replay. Colons are reserved
       // for local reply / board drafts, never server session identifiers.
@@ -319,12 +360,15 @@ export class Client {
     if (locked.includes(code(error))) {
       clearTimeout(this.saveTimer);
       this.seen.clear();
+      this.presented.clear();
+      this.queuedOpen = undefined;
       this.data = fresh();
       this.patch({ status: 'locked', problem: explain(error) });
       return;
     }
     this.patch({ status: 'offline', problem: explain(error) });
-    if (!this.switching) this.reconnectTimer = setTimeout(() => void this.connect(), this.retryDelay);
+    if (!this.switching && !this.suspended)
+      this.reconnectTimer = setTimeout(() => void this.connect(), this.retryDelay);
     this.retryDelay = Math.min(20000, this.retryDelay * 1.7);
   }
   async forget() {
@@ -333,6 +377,8 @@ export class Client {
     clearTimeout(this.saveTimer);
     value(await this.bridge.forget());
     this.seen.clear();
+    this.presented.clear();
+    this.queuedOpen = undefined;
     this.data = fresh();
     this.patch({ status: 'pair' });
   }
@@ -355,9 +401,23 @@ export class Client {
     }
   }
   private receive = (frame: Frame) => {
-    if(frame.kind==='voice')return;
+    if (frame.kind === 'voice') return;
+    if (frame.kind === 'lifecycle') {
+      if (this.suspended === !frame.active) return;
+      this.suspended = !frame.active;
+      if (this.suspended) {
+        void this.persist();
+        this.cancel();
+        if (this.data.account) this.patch({ status: 'offline', savingNotifications: false });
+      } else if (this.data.home && this.data.account) {
+        this.patch({ status: 'connecting' });
+        void this.watch();
+      } else if (this.data.status !== 'pair' && this.data.status !== 'locked') void this.connect();
+      return;
+    }
     if (frame.kind === 'openInbox') {
-      this.patch({ openItem: frame.item });
+      this.queuedOpen = frame.item;
+      this.schedule(0);
       return;
     }
     if (frame.key !== this.watchKey || !this.watchKey) return;
@@ -368,6 +428,7 @@ export class Client {
     if (frame.kind === 'ready') {
       this.retryDelay = 900;
       this.patch({ status: 'ready', problem: undefined });
+      if (this.data.notificationSettings && !this.registering) void this.register();
       this.schedule(0);
       void this.flush();
       return;
@@ -382,6 +443,7 @@ export class Client {
       }
       this.cursor = entry.seq;
       const e = entry.event;
+      if (e.type === 'device.operation') this.checkActions();
       if (e.type === 'session.connection') this.patch({ connectionRevision: entry.seq });
       if (e.type === 'session.monitor' || e.type === 'inbox.monitor')
         this.patch({ monitorRevision: entry.seq });
@@ -404,7 +466,13 @@ export class Client {
       if (e.type === 'quota.updated') {
         if (entry.source === 'claude' || entry.source === 'antigravity') {
           const engine = this.data.engines?.[entry.source];
-          if (engine) this.patch({ engines: { ...this.data.engines, [entry.source]: { ...engine, quota: e.limits, measuredAt: entry.at } } });
+          if (engine)
+            this.patch({
+              engines: {
+                ...this.data.engines,
+                [entry.source]: { ...engine, quota: e.limits, measuredAt: entry.at },
+              },
+            });
         } else if (this.data.engine) {
           this.patch({ engine: { ...this.data.engine, quota: e.limits } });
         }
@@ -435,7 +503,10 @@ export class Client {
     let after = 0;
     const all: Attention[] = [];
     for (;;) {
-      const page = await this.api.call('inbox', { after });
+      const page = await this.api.call('inbox', {
+        after,
+        ...(this.data.notificationSettings ? { messages: 1 } : {}),
+      });
       all.push(...page.items.filter((i) => !i.closed));
       if (page.items.length < 100 || page.after <= after || page.after >= page.cursor) break;
       after = page.after;
@@ -508,6 +579,7 @@ export class Client {
         timeline,
         inbox,
         issues: issues.items,
+        ...(this.queuedOpen ? { openItem: this.queuedOpen } : {}),
         outbox,
         refresh: this.data.refresh + 1,
       });
@@ -515,6 +587,7 @@ export class Client {
         this.saveSoon();
         void this.watch();
       }
+      this.queuedOpen = undefined;
       this.notifications(inbox);
     } catch (e) {
       if (stale()) return;
@@ -554,26 +627,128 @@ export class Client {
   async inspect(provider?: Member['provider']) {
     const g = this.generation;
     const engine = await this.api.call('engine', provider ? { provider } : undefined);
-    if (g === this.generation) this.patch(provider ? { engines: { ...this.data.engines, [provider]: engine } } : { engine });
+    if (g === this.generation)
+      this.patch(provider ? { engines: { ...this.data.engines, [provider]: engine } } : { engine });
     return engine;
   }
-  private notifications(inbox: Attention[]) {
-    if (!this.data.notify) return;
-    for (const i of inbox.filter((i) => i.notify && !this.seen.has(i.notificationId)).slice(0, 4)) {
-      this.seen.add(i.notificationId);
-      const account = this.data.account;
-      void this.bridge
-        .notify(i.id, 'BotMeld', i.kind === 'native' ? nativeNotice(i.reason)
-          : i.kind === 'monitor'
-          ? (i.reason === 'recovered' ? tr('监控已恢复') : tr('有监控项异常'))
-          : (labels[i.kind] ?? tr('有新的待办')))
-        .then((ok) => {
-          if (account === this.data.account && !ok) this.warn('notice_failed');
-          if (ok && account === this.data.account)
-            return this.api.call('mark', { kind: 'ack', itemId: i.id, revision: i.revision });
-        })
-        .catch(() => this.seen.delete(i.notificationId));
+  setViewing(session?: string) {
+    this.viewing = session;
+  }
+  focused(active: boolean) {
+    if (active === this.foreground) return;
+    this.foreground = active;
+    if (this.data.status === 'ready' && this.data.notificationSettings) void this.register();
+  }
+  hasNotificationTarget() {
+    return !!(this.queuedOpen || this.data.openItem);
+  }
+  async readVisible(sessionId: string, through: number) {
+    if (
+      !this.data.notificationSettings ||
+      this.viewing !== sessionId ||
+      !this.foreground ||
+      this.suspended ||
+      this.data.status !== 'ready' ||
+      this.reading.has(sessionId)
+    )
+      return;
+    if (
+      !this.data.inbox.some(
+        (i) => i.sessionId === sessionId && i.kind === 'message' && !i.readAt && i.revision <= through,
+      )
+    )
+      return;
+    this.reading.add(sessionId);
+    try {
+      await this.api.call('mark', { kind: 'readSession', sessionId, through });
+      this.schedule(0);
+    } catch (e) {
+      this.warn(e);
+    } finally {
+      this.reading.delete(sessionId);
     }
+  }
+  private async register() {
+    if (!this.data.notificationSettings || this.data.status !== 'ready') return;
+    const g = this.generation;
+    const id = (this.registering = operationId());
+    try {
+      const reply = await this.bridge.notificationPermission?.();
+      if (g !== this.generation || this.registering !== id) return;
+      const permission = reply?.ok ? reply.data : 'unknown';
+      this.patch({ systemPermission: permission });
+      await registerDevice(this.api, this.foreground, permission);
+      if (g === this.generation) this.checkActions();
+    } catch (e) {
+      if (g === this.generation) {
+        this.registering = '';
+        this.warn(e);
+      }
+    }
+  }
+  private checkActions() {
+    if (!this.data.notificationSettings || this.data.status !== 'ready') return;
+    if (this.checkingActions) {
+      this.actionsPending = true;
+      return;
+    }
+    this.checkingActions = true;
+    const g = this.generation;
+    void executeNotices(
+      this.api,
+      this.data.account!.deviceId,
+      () => this.generation === g && this.data.notify,
+    )
+      .catch(this.warn)
+      .finally(() => {
+        this.checkingActions = false;
+        if (this.actionsPending) {
+          this.actionsPending = false;
+          this.checkActions();
+        }
+      });
+  }
+  private notifications(inbox: Attention[]) {
+    for (const [id, notice] of this.presented) {
+      if (!inbox.some((i) => i.notificationId === notice && !i.readAt)) {
+        this.bridge.dismiss?.(id);
+        this.presented.delete(id);
+      }
+    }
+    const active = new Set(inbox.map((i) => i.notificationId));
+    for (const id of this.seen) if (!active.has(id)) this.seen.delete(id);
+    const list = freshNotices(inbox, this.seen, this.foreground ? this.viewing : undefined);
+    if (!this.data.notify) return;
+    for (const i of list)
+      void this.deliver(i).catch((e) => {
+        if (code(e) !== 'stale_inbox_item') this.warn(e);
+      });
+  }
+  private async deliver(i: Attention) {
+    const g = this.generation;
+    const item = { itemId: i.id, revision: i.revision };
+    if (this.data.notificationSettings) {
+      if (!permits(this.data.notificationSettings, i.botId)) return;
+      const grant = (await this.api.call('mark', { kind: 'claim', ...item })) as { claimed: boolean };
+      if (!grant.claimed) return;
+    }
+    if (g !== this.generation || !this.data.notify || (this.foreground && this.viewing === i.sessionId))
+      return;
+    this.presented.set(i.id, i.notificationId);
+    const ok = await this.bridge.notify(
+      i.id,
+      'BotMeld',
+      i.kind === 'native'
+        ? nativeNotice(i.reason)
+        : i.kind === 'monitor'
+          ? i.reason === 'recovered'
+            ? tr('监控已恢复')
+            : tr('有监控项异常')
+          : (labels[i.kind] ?? tr('有新的待办')),
+    );
+    if (g !== this.generation) return;
+    if (!ok) return this.warn('notice_failed');
+    await this.api.call('mark', { kind: 'ack', ...item });
   }
   handled() {
     this.patch({ openItem: undefined });
@@ -612,11 +787,27 @@ export class Client {
       );
     }
   }
-  setNotify(notify: boolean) {
-    if (notify) this.seen.clear();
+  async setNotify(notify: boolean) {
+    if (this.data.notificationSettings)
+      return this.changeNotifications({ ...this.data.notificationSettings, enabled: notify });
     this.patch({ notify });
     this.saveSoon();
     this.schedule(0);
+  }
+  async changeNotifications(settings: NotificationSettings) {
+    if (this.data.savingNotifications || !this.data.notificationSettings) return;
+    const g = this.generation;
+    this.patch({ savingNotifications: true });
+    try {
+      await this.api.call('device', { kind: 'notifications', ...settings });
+      if (g !== this.generation) return;
+      this.patch({ notify: settings.enabled, notificationSettings: settings });
+      this.saveSoon();
+      this.schedule(0);
+      await this.register();
+    } finally {
+      if (g === this.generation) this.patch({ savingNotifications: false });
+    }
   }
   // Local only. A native draft must never join the normal chat replay queue.
   nativeDraft(id: string, value?: NativeDraft) {
@@ -730,7 +921,11 @@ export class Client {
     if (status === 'connecting' || status === 'boot') return tr('请等连接完成后再试。');
     if (Object.keys(transfers).length || Object.values(staged).some((files) => files.length))
       return tr('请先发送或移除待发附件，并等待文件传输完成。');
-    if (account && !account.persistent && (Object.keys(drafts).length || Object.keys(this.data.nativeDrafts).length || outbox.length))
+    if (
+      account &&
+      !account.persistent &&
+      (Object.keys(drafts).length || Object.keys(this.data.nativeDrafts).length || outbox.length)
+    )
       return tr('本机安全存储不可用，请先处理草稿和待发消息。');
     if (account && !(await this.persist())) return tr('无法保存本机草稿，请稍后重试。');
   }

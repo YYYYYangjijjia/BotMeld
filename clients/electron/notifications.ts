@@ -73,12 +73,28 @@ export async function testNotice(win: BrowserWindow, activate: () => void) {
   return true;
 }
 
+const notices=new Map<string,Notification>();
+export function dismiss(item:string){
+  notices.get(item)?.close();
+  notices.delete(item);
+}
+export function noticePermission(){
+  if(!Notification.isSupported())return 'denied';
+  return portable&&!shortcut().valid?'ask':'granted';
+}
 // A requested toast is not proof that the system could display it.
-export async function showNotice(title: string, body: string, activate: () => void) {
+export async function showNotice(title: string, body: string, activate: () => void, item?:string) {
   if (!Notification.isSupported()) return false;
   try {
     if (portable && !shortcut().valid) return false;
     const notice = new Notification({ title: title.slice(0, 64), body: body.slice(0, 160), silent: true });
+    if(item){
+      dismiss(item);
+      notices.set(item,notice);
+      const clear=()=>{if(notices.get(item)===notice)notices.delete(item)};
+      notice.once('close',clear);
+      notice.once('failed',clear);
+    }
     notice.once('click', activate);
     return await new Promise<boolean>((resolve) => {
       const timeout = setTimeout(() => resolve(false), 7000);

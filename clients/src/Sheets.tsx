@@ -214,6 +214,7 @@ function Search() {
   );
 }
 const labels: Record<Attention['kind'], string> = translated({
+  message: '新消息',
   native: '原生会话有新进展',
   question: '待回答',
   approval: '待审批',
@@ -256,7 +257,8 @@ function Mail({ item: i }: { item: Attention }) {
         }
         onClick={() => {
           void run(mark);
-          if (external) open({ kind: 'native', ...external });
+          if(i.kind==='device')open({kind:'devices'});
+          else if (external) open({ kind: 'native', ...external });
           else if (i.monitorId) open({ kind: 'monitorDetail', id: i.monitorId });
           else if (i.kind === 'quota') open({ kind: 'engine' });
           else if (m && (i.reason === 'routine_invalid'||i.reason === 'routine_blocked')) open({ kind: 'routines', member: m });

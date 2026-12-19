@@ -35,7 +35,7 @@ export function VoiceLink({ projectId, service }: Options) {
           ? tr('专用词汇与文件名')
           : service
             ? (error ?? state(value))
-            : [key.mode === 'hold' ? tr('按住说话') : tr('按键切换'), key.shortcut].filter(Boolean).join(' · ')
+            : api.platform.kind==='ios'?tr('点麦克风开始听写') : [key.mode === 'hold' ? tr('按住说话') : tr('按键切换'), key.shortcut].filter(Boolean).join(' · ')
       }
       onClick={() => open({ kind: 'voice', projectId, service })}
     />
@@ -43,7 +43,8 @@ export function VoiceLink({ projectId, service }: Options) {
 }
 
 function KeyboardOptions({ status }: { status: SpeechStatus }) {
-  const { data, open, back } = useUI();
+  const { data, open, back, api } = useUI();
+  const phone=api.platform.kind==='ios';
   const device = data.account!.deviceId;
   const [pref, set] = useState(() => voiceSettings(device));
   const [capture, listen] = useState(false);
@@ -79,6 +80,7 @@ function KeyboardOptions({ status }: { status: SpeechStatus }) {
         <small>{tr("仅在你开始听写时开启麦克风。音频和启用的热词经 Server 发往豆包，BotMeld 不保存录音。")}</small>
       </section>
       <section>
+        {!phone&&<>
         <h3>{tr("键盘快捷键")}</h3>
         <div className="row voice-key">
           <button
@@ -142,6 +144,7 @@ function KeyboardOptions({ status }: { status: SpeechStatus }) {
             <option value="toggle">{tr("按一次开始，再按一次结束")}</option>
           </select>
         </label>
+        </>}
         <label className="setting voice-choice">
           <span>{tr("定稿后自动发送")}</span>
           <input

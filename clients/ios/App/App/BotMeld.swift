@@ -1,0 +1,353 @@
+import UIKit
+import Foundation
+import Security
+import UserNotifications
+import Capacitor
+
+// Only the embedded, local app gets this plugin. Keep credentials and socket
+// authentication entirely native. There is no arbitrary authenticated URL API.
+final class BotMeldController: CAPBridgeViewController {
+    override func capacitorDidLoad() {
+        bridge?.registerPluginInstance(BotMeldPlugin())
+    }
+}
+
+private struct Failure: Error {
+    let code: String
+    init(_ code: String) { self.code = code }
+}
+
+private struct Pair: Codable {
+    let origin: String
+    let instanceId: String
+    let deviceId: String
+    let token: String
+
+    static var key: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: Bundle.main.bundleIdentifier! + ".pairing",
+         kSecAttrAccount as String: "current"]
+    }
+    static func load() throws -> Pair? {
+        var query = key
+        query[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = item as? Data,
+              let pair = try? JSONDecoder().decode(Pair.self, from: data)
+        else { throw Failure("keyring_unavailable") }
+        return pair
+    }
+    func save() throws {
+        var query = Self.key
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        query[kSecValueData as String] = try JSONEncoder().encode(self)
+        guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw Failure("keyring_unavailable") }
+    }
+    static func clear() throws {
+        let status = SecItemDelete(key as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure("keyring_unavailable") }
+    }
+    func draftURL() throws -> URL {
+        var folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                  appropriateFor: nil, create: true)
+        folder.appendPathComponent("BotMeld", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try folder.setResourceValues(flags)
+        return folder.appendingPathComponent(deviceId + ".draft")
+    }
+    func publicInfo(_ device: [String: Any]) -> [String: Any] {
+        ["origin": origin, "instanceId": instanceId, "deviceId": deviceId,
+         "name": device["name"] as? String ?? "iPhone", "manage": device["manage"] as? Bool ?? false,
+         "persistent": true]
+    }
+}
+
+private typealias ObjectMap = [String: Any]
+private func validID(_ value: String) -> Bool {
+    value.range(of: "^[a-zA-Z0-9_-]{1,100}$", options: .regularExpression) != nil
+}
+private func failureCode(_ error: Error) -> String {
+    if let failure = error as? Failure { return failure.code }
+    if let urlError = error as? URLError {
+        if urlError.code == .timedOut { return "timeout" }
+        if (-1206 ... -1200).contains(urlError.errorCode) { return "certificate_invalid" }
+    }
+    return "connection_lost"
+}
+
+// Network callbacks are serialized on the main queue. TLS uses the system
+// trust store. A redirect cannot transfer an invite or a bearer to a new host.
+private final class Transport: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+    var opened: ((URLSessionWebSocketTask) -> Void)?
+    lazy var session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config, delegate: self, delegateQueue: .main)
+    }()
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol proto: String?) {
+        opened?(webSocketTask)
+    }
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+                    didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {}
+
+    func fetch(_ origin: String, _ path: String, _ token: String? = nil, _ body: String? = nil) async throws -> Any {
+        guard let url = URL(string: origin + "/v1/" + path), url.scheme == "https" else { throw Failure("bad_address") }
+        var request = URLRequest(url: url, timeoutInterval: path == "engine" ? 45 : 30)
+        if let token = token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        if let body = body {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(body.utf8)
+        }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw Failure("not_botmeld") }
+        if http.statusCode == 401 { throw Failure("unauthorized") }
+        guard http.mimeType == "application/json", data.count <= 32 * 1024 * 1024,
+              let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
+            throw Failure("not_botmeld")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let code = (value as? ObjectMap)?["error"] as? String ?? ""
+            throw Failure(validID(code) ? code : "connection_lost")
+        }
+        return value
+    }
+}
+
+@objc(BotMeldPlugin)
+public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificationCenterDelegate {
+    public let identifier = "BotMeldPlugin"
+    public let jsName = "BotMeld"
+    public let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "invoke", returnType: CAPPluginReturnPromise)]
+    private let network = Transport()
+    private var account: Pair?
+    private var epoch = 0
+    private var pairing = false
+    private var sockets = [String: URLSessionWebSocketTask]()
+    private var keys = [String: String]()
+    private var observers: [NSObjectProtocol] = []
+    static weak var current: BotMeldPlugin?
+    static var pending: String?
+    static func tapped(_ notification: UNNotification) {
+        guard let item = notification.request.content.userInfo["item"] as? String, !item.isEmpty else { return }
+        DispatchQueue.main.async {
+            if let plugin = current { plugin.frame(["kind":"openInbox", "item":item]) }
+            else { pending = item }
+        }
+    }
+    public override func load() {
+        Self.current = self
+        UNUserNotificationCenter.current().delegate = self
+        if let item = Self.pending { Self.pending = nil; frame(["kind":"openInbox", "item":item]) }
+        network.opened = { [weak self] task in
+            guard let self = self, let name = self.sockets.first(where: { $0.value === task })?.key,
+                  let key = self.keys[name] else { return }
+            self.frame(["kind":"socket", "state":"ready", "key":key, "name":name])
+        }
+        for state in [UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: state, object: nil, queue: .main) { [weak self] _ in
+                let active = state == UIScene.willEnterForegroundNotification
+                self?.frame(["kind":"lifecycle", "active":active])
+                if !active { self?.stop("events"); self?.stop("speech") }
+            })
+        }
+    }
+    deinit {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        network.session.invalidateAndCancel()
+    }
+    private func frame(_ data: ObjectMap) {
+        notifyListeners("frame", data: data, retainUntilConsumed: data["kind"] as? String == "openInbox")
+    }
+    public func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                       withCompletionHandler completionHandler: @escaping () -> Void) {
+        Self.tapped(response.notification)
+        completionHandler()
+    }
+    public func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                       withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound, .list])
+    }
+    private func stop(_ name: String) {
+        keys.removeValue(forKey: name)
+        sockets.removeValue(forKey: name)?.cancel(with: .goingAway, reason: nil)
+    }
+    private func receive(_ task: URLSessionWebSocketTask, name: String, key: String) {
+        task.receive { [weak self, weak task] result in
+            DispatchQueue.main.async {
+                guard let self = self, let task = task, self.sockets[name] === task else { return }
+                if case .success(.string(let text)) = result {
+                    self.frame(["kind":"socket","state":"data","key":key,"name":name,"text":text])
+                    self.receive(task, name: name, key: key)
+                } else {
+                    self.stop(name)
+                    self.frame(["kind":"socket","state":"closed","key":key,"name":name])
+                }
+            }
+        }
+    }
+    private func socket(_ pair: Pair, name: String, path: String, key: String) throws {
+        guard validID(key), let url = URL(string: "wss" + String(pair.origin.dropFirst(5)) + "/v1/" + path)
+        else { throw Failure("invalid_cursor") }
+        stop(name)
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
+        let task = network.session.webSocketTask(with: request)
+        task.maximumMessageSize = 8 * 1024 * 1024
+        sockets[name] = task
+        keys[name] = key
+        task.resume()
+        receive(task, name: name, key: key)
+    }
+
+    @objc public func invoke(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            do {
+                let data = try await self.handle(call)
+                call.resolve(["data":data])
+            } catch { call.reject(failureCode(error)) }
+        }
+    }
+
+    @MainActor
+    private func handle(_ call: CAPPluginCall) async throws -> Any {
+        let action = call.getString("action") ?? ""
+        let generation = epoch
+        func text(_ key: String) -> String { call.getString(key) ?? "" }
+        switch action {
+        case "restore", "pair":
+            guard !pairing else { throw Failure("pairing_busy") }
+            let create = action == "pair"
+            pairing = true
+            defer { pairing = false }
+            let old = try Pair.load()
+            if create && old != nil { throw Failure("already_paired") }
+            if !create && old == nil { return NSNull() }
+            let origin = old?.origin ?? text("origin")
+            let instance = old?.instanceId ?? text("instanceId")
+            guard let parts = URLComponents(string: origin), parts.scheme == "https", parts.host?.isEmpty == false,
+                  parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+                  parts.percentEncodedPath.range(of: "^[/a-zA-Z0-9._-]*$", options: .regularExpression) != nil,
+                  !origin.contains("\\") else { throw Failure("bad_address") }
+            guard let who = try await network.fetch(origin, "identity") as? ObjectMap,
+                  who["instanceId"] as? String == instance else { throw Failure("different_server") }
+            guard who["protocol"] as? Int == 1 else { throw Failure("unsupported_version") }
+            let pair: Pair
+            let device: ObjectMap
+            if let old = old {
+                guard let result = try await network.fetch(origin, "devices", old.token) as? ObjectMap,
+                      result["instanceId"] as? String == instance, let me = result["self"] as? ObjectMap,
+                      me["id"] as? String == old.deviceId else { throw Failure("different_server") }
+                pair = old
+                device = (result["devices"] as? [ObjectMap])?.first { $0["id"] as? String == old.deviceId } ?? me
+            } else {
+                let entry: ObjectMap = ["instanceId":instance, "protocol":1, "inviteId":text("inviteId"),
+                                        "code":text("code"), "name":text("name"), "platform":"ios"]
+                let data = try JSONSerialization.data(withJSONObject: entry)
+                guard let result = try await network.fetch(origin, "pair", nil, String(decoding:data, as:UTF8.self)) as? ObjectMap,
+                      result["instanceId"] as? String == instance, result["protocol"] as? Int == 1,
+                      let token = result["token"] as? String, validID(token),
+                      let me = result["device"] as? ObjectMap, let id = me["id"] as? String, validID(id)
+                else { throw Failure("invalid_pairing") }
+                pair = Pair(origin: origin, instanceId: instance, deviceId: id, token: token)
+                device = me
+                try pair.save()
+            }
+            guard generation == epoch else { throw Failure("not_paired") }
+            account = pair
+            return pair.publicInfo(device)
+        case "forget":
+            guard !pairing else { throw Failure("pairing_busy") }
+            epoch += 1
+            stop("events"); stop("speech")
+            if let pair = try Pair.load() {
+                let path = try pair.draftURL()
+                if FileManager.default.fileExists(atPath: path.path) { try FileManager.default.removeItem(at: path) }
+            }
+            try Pair.clear()
+            account = nil
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            return NSNull()
+        case "permission", "notify":
+            let center = UNUserNotificationCenter.current()
+            if call.getBool("ask") == true { _ = try await center.requestAuthorization(options: [.alert,.sound]) }
+            let settings = await center.notificationSettings()
+            let status = settings.authorizationStatus
+            if action == "permission" {
+                if status == .notDetermined { return "ask" }
+                return status == .denied ? "denied" : "granted"
+            }
+            guard status == .authorized || status == .provisional || status == .ephemeral else { return false }
+            let content = UNMutableNotificationContent()
+            content.title = "BotMeld"
+            content.body = String(text("body").prefix(220))
+            content.sound = .default
+            let item = text("item")
+            if !item.isEmpty { content.userInfo = ["item":item] }
+            try await center.add(UNNotificationRequest(identifier:item.isEmpty ? UUID().uuidString : item, content:content, trigger:nil))
+            return true
+        case "dismiss":
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers:[text("item")])
+            return NSNull()
+        case "copy":
+            UIPasteboard.general.string = text("text")
+            return NSNull()
+        case "external":
+            guard let url = URL(string:text("url")), ["https","http"].contains(url.scheme ?? ""), url.host != nil,
+                  url.user == nil, url.password == nil else { throw Failure("bad_address") }
+            guard await UIApplication.shared.open(url) else { throw Failure("bad_address") }
+            return NSNull()
+        case "stop":
+            let name = text("name")
+            if text("key").isEmpty || keys[name] == text("key") { stop(name) }
+            return NSNull()
+        default: break
+        }
+        guard let pair = account else { throw Failure("not_paired") }
+        switch action {
+        case "drafts":
+            let file = try pair.draftURL()
+            if let data = call.getString("contents") {
+                guard pair.deviceId == text("deviceId"), data.utf8.count <= 16000000 else { throw Failure("invalid_drafts") }
+                try Data(data.utf8).write(to:file, options:[.atomic, .completeFileProtection])
+                return NSNull()
+            }
+            if !FileManager.default.fileExists(atPath:file.path) { return "" }
+            return try String(contentsOf:file, encoding:.utf8)
+        case "api":
+            let path = text("path")
+            guard let base = path.split(separator:"?").first, !base.contains(".."),
+                  String(base).range(of:"^[a-z-]+(/[a-z-]+)?$",options:.regularExpression) != nil,
+                  !["pair","identity","events"].contains(String(base)), !path.contains("#"), !path.contains("\\")
+            else { throw Failure("invalid_route") }
+            let response = try await network.fetch(pair.origin, path, pair.token, call.getString("body"))
+            guard generation == epoch else { throw Failure("not_paired") }
+            return response
+        case "watch":
+            let after = text("after"), session = text("session")
+            guard Int(after) != nil, session.isEmpty || validID(session) else { throw Failure("invalid_cursor") }
+            try socket(pair, name:"events", path:"events?after=" + after + (session.isEmpty ? "" : "&watch=" + session), key:text("key"))
+        case "speech":
+            try socket(pair, name:"speech", path:"speech", key:text("key"))
+        case "audio":
+            guard let task = sockets["speech"], keys["speech"] == text("key") else { throw Failure("speech_cancelled") }
+            if let data = Data(base64Encoded:text("bytes")), !data.isEmpty, data.count <= 3200 {
+                try await task.send(.data(data))
+            } else if let line = call.getString("line") { try await task.send(.string(line)) }
+            else { throw Failure("speech_protocol") }
+        default: throw Failure("invalid_route")
+        }
+        return NSNull()
+    }
+}

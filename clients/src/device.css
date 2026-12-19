@@ -1,0 +1,73 @@
+.device-prefs {
+  margin-top: 12px;
+}
+.device-prefs summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding-block: 8px;
+}
+.device-prefs .block {
+  margin-block: 8px;
+  overflow-wrap: anywhere;
+}
+.setting.alert-preference {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.alert-preference span {
+  flex: 1;
+  min-width: 6em;
+  overflow-wrap: anywhere;
+}
+.alert-preference small {
+  flex-basis: 100%;
+}
+.setting.alert-preference select {
+  width: auto;
+  max-width: 100%;
+  padding-block: 6px;
+}
+.row.device {
+  align-items: flex-start;
+}
+.device .fill {
+  overflow-wrap: anywhere;
+}
+.device .block {
+  line-height: 1.7;
+}
+.rename-device {
+  margin: 8px 0;
+  flex-wrap: wrap;
+}
+.rename-device input {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.pair-qr {
+  margin: 10px auto;
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: var(--muted);
+}
+.pair-qr img {
+  display: block;
+  margin: 8px auto;
+  width: min(220px, 100%);
+  border-radius: 12px;
+}
+.device-action {
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--side);
+  overflow-wrap: anywhere;
+}
+.device-action .row {
+  flex-wrap: wrap;
+}
+.device-action select {
+  flex: 1 1 130px;
+  min-width: 0;
+}

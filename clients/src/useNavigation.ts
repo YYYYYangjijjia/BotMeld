@@ -76,7 +76,7 @@ export function useNavigation(
     const resume = () => {
       if (document.hidden) hiddenAt = Date.now();
       else {
-        if (hiddenAt && Date.now() - hiddenAt > 15 * 60_000 && !client.snapshot().openItem) {
+        if (hiddenAt && Date.now() - hiddenAt > 15 * 60_000 && !client.hasNotificationTarget()) {
           resetAfterIdle();
         }
         hiddenAt = undefined;

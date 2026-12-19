@@ -2,7 +2,7 @@
 
 2026-12-17 · 产品约定与实现建议 · [架构速览](../README.md) · [设备配对](connection.md) · [服务与插件](project-integration.md#5-扩展与服务)
 
-本机 Server 已提供[设备操作协议](server-work.md#设备操作模拟)和[四台设备的模拟测试](../server/test/device-actions.test.ts)。可验证设备选择、权限、一次领取、过期和迟到回执。测试没有创建系统闹钟或发出真实通知，尚未接入平台插件。
+开发分支已接入[多设备通知](mobile-phase-1.md)、[手机试装](ios-distribution.md)和受管 Bot 的 `device_notify` 工具。Windows 和 iOS 提供本地系统通知适配，实际显示要在对应系统验收。[四台设备模拟](../server/test/device-actions.test.ts)继续覆盖闹钟、权限、一次领取、过期和迟到回执。
 
 **普通提醒由 Server 统一调度。需要操作具体设备时，默认优先使用发出这条要求的设备。** Windows、Android 和 iOS 都可以发起请求，也都可以执行自己已声明、已获准的操作。引擎和 Bot 继续在 Server 上运行。下文描述目标行为，当前 HTML 原型和早期 Windows 工程均未实现设备执行链路。
 

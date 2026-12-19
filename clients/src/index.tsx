@@ -14,7 +14,8 @@ import { useNavigation } from './useNavigation.ts';
 import { MonitorProvider } from './monitorState.tsx';
 import { Sheets } from './Sheets.tsx';
 import { nativeTarget } from './native-state.ts';
-import { useLayout } from './layout.tsx';
+import { useDevice } from './useDevice.ts';
+import { useLayout,useVisualViewport } from './layout.tsx';
 import './palette.css';
 import './app.css';
 import './navigation.css';
@@ -27,6 +28,7 @@ import './workbench.css';
 
 setLocale(localStorage.getItem('language') === 'en' ? 'en' : 'zh-CN');
 function App({ client }: { client: Client }) {
+  useVisualViewport();
   useSyncExternalStore(onLocaleChange,locale);
   const data = useSyncExternalStore(client.subscribe, client.snapshot);
   useEffect(() => client.start(), [client]);
@@ -34,11 +36,18 @@ function App({ client }: { client: Client }) {
     const key = localStorage.getItem('palette');
     return key === 'warm' || key === 'astral' ? key : 'mist';
   });
-  const [dark, setDark] = useState(() =>
+  const [dark, applyDark] = useState(() =>
     localStorage.getItem('dark') === null
       ? matchMedia('(prefers-color-scheme:dark)').matches
       : localStorage.getItem('dark') === 'true',
   );
+  const setDark=(value:boolean)=>{localStorage.setItem('dark', String(value));applyDark(value)};
+  useEffect(()=>{
+    const system=matchMedia('(prefers-color-scheme:dark)');
+    const sync=()=>{if(localStorage.getItem('dark')===null)applyDark(system.matches)};
+    system.addEventListener('change',sync);
+    return ()=>system.removeEventListener('change',sync);
+  },[]);
   useLayoutEffect(() => {
     document.body.className = `pal-${theme} ${dark ? 'dark' : 'light'}`;
     const colors = getComputedStyle(document.body);
@@ -47,7 +56,7 @@ function App({ client }: { client: Client }) {
       colors.getPropertyValue('--ink').trim(),
     );
     localStorage.setItem('palette', theme);
-    localStorage.setItem('dark', String(dark));
+
   }, [theme, dark]);
   if (!data.home) return <Connect data={data} client={client} />;
   return (
@@ -112,6 +121,7 @@ function Workspace(props: Props) {
     say,
   );
   const onHome = phone && !!page;
+  useDevice(client,data,!onHome&&!stack.length&&!panes.drawer&&!panes.expanded);
   const tasks = [...(data.desk?.current ?? []), ...(data.desk?.history ?? [])];
   const ui = {
     ...props,
@@ -153,6 +163,7 @@ function Workspace(props: Props) {
     const request = pending.find((i) => i.requestId === item?.requestId);
     client.handled();
     const native = nativeTarget(item);
+    if (item?.kind==='device'||data.openItem.startsWith('operation:'))return open({kind:'devices'});
     if (!item || (!member && !item.monitorId && !native) || (item.requestId && !request)) {
       open({ kind: 'inbox' });
       return;
@@ -332,7 +343,15 @@ function Fresh({ start }: { start: () => void }) {
   );
 }
 const root = createRoot(document.getElementById('root')!);
+const host=(window as Window & {Capacitor?:{getPlatform():string}}).Capacitor?.getPlatform();
+document.documentElement.dataset.platform=window.botmeld?.kind??host??'web';
 if (window.botmeld) root.render(<App client={new Client(window.botmeld)} />);
+else if(host==='ios'){
+  void import('./mobile.ts').then(({mobilePlatform})=>{
+    window.botmeld=mobilePlatform();
+    root.render(<App client={new Client(window.botmeld)} />);
+  }).catch(()=>root.render(<main className="welcome">{tr('设备连接需要更新')}</main>));
+}
 else
   root.render(
     <main className="welcome">

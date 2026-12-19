@@ -1,0 +1,395 @@
+import { Bell, Pencil, QrCode } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { useUI, useAction, useRead } from './context.ts';
+import { deviceActions, capability } from './deviceSync.ts';
+import { tr, translated } from './locale.ts';
+import { Field, Icon, Time, Loading } from './shared.tsx';
+import type { Device } from './api.ts';
+import './device.css';
+
+export function NotificationControl() {
+  const { data, client, say, api } = useUI();
+  const { busy, run } = useAction();
+  const test = api.platform.testNotification;
+  const ios = api.platform.kind === 'ios';
+  const label = ios ? tr('本机通知') : tr('桌面通知');
+  const check = () =>
+    void run(async () => {
+      const ack = await test?.();
+      if (ack && !ack.ok) throw Error(ack.error);
+      if (ack && !ack.data) {
+        if (ios) say(tr('请在 iOS 设置中允许 BotMeld 发送通知'));
+        return;
+      }
+      if (data.account === client.snapshot().account) {
+        await client.setNotify(true);
+        if (test) say(tr('系统已接受测试通知'));
+      }
+    });
+  const disabled = busy || data.savingNotifications;
+  return (
+    <>
+      <div className="setting">
+        <label className="check">
+          <Bell size={16} />
+          {label}
+        </label>
+        <div className="row">
+          {data.notify && test && (
+            <button type="button" className="link" disabled={disabled} onClick={check}>
+              {tr('测试通知')}
+            </button>
+          )}
+          <input
+            aria-label={label}
+            type="checkbox"
+            role="switch"
+            disabled={disabled}
+            checked={data.notify}
+            onChange={(e) => (e.target.checked ? check() : void run(() => client.setNotify(false)))}
+          />
+        </div>
+      </div>
+      <small>
+        {ios
+          ? tr('仅在应用运行且已连接时提醒。应用挂起或退出后，重新打开可同步未读。')
+          : tr('查看当前对话时不重复提醒。系统通知不显示聊天正文。退出后停止提醒。')}
+      </small>
+    </>
+  );
+}
+const permission = translated({
+  ask: '等待系统授权',
+  denied: '系统不可用或已拒绝',
+  granted: '已授权',
+  unknown: '尚未确认',
+});
+export function BotPreference({ id, name }: { id: string; name?: string }) {
+  const { data, client, online } = useUI();
+  const { run, busy } = useAction();
+  const prefs = data.notificationSettings;
+  if (!prefs) return null;
+  const choice = Object.hasOwn(prefs.bots, id) ? String(prefs.bots[id]) : '';
+  return (
+    <label className="setting alert-preference">
+      <span>{name ?? tr('在此设备接收通知')}</span>
+      <select
+        value={choice}
+        disabled={busy || !online || data.savingNotifications}
+        onChange={(e) => {
+          const bots = { ...prefs.bots };
+          if (!e.target.value) delete bots[id];
+          else bots[id] = e.target.value === 'true';
+          void run(() => client.changeNotifications({ ...prefs, bots }));
+        }}
+      >
+        <option value="">{tr('跟随本机默认')}</option>
+        <option value="true">{tr('本机接收')}</option>
+        <option value="false">{tr('本机静音')}</option>
+      </select>
+      {!name && !prefs.enabled && <small>{tr('本机通知总开关已关闭')}</small>}
+    </label>
+  );
+}
+export function DeviceNotifications() {
+  const { data, client, api, members, online } = useUI();
+  const { busy, run } = useAction();
+  const prefs = data.notificationSettings;
+  const status = data.systemPermission ?? 'unknown';
+  return (
+    <section>
+      <NotificationControl />
+      {prefs && (
+        <>
+          <small className="block">
+            {api.platform.kind === 'windows' && status === 'granted'
+              ? tr('Windows 支持通知，实际显示取决于系统设置')
+              : permission[status]}
+          </small>
+          <label className="setting">
+            {tr('默认接收 Bot 通知')}
+            <input
+              type="checkbox"
+              role="switch"
+              checked={prefs.defaultEnabled}
+              disabled={!online || busy || data.savingNotifications}
+              onChange={(e) => {
+                const defaultEnabled = e.target.checked;
+                void run(() => client.changeNotifications({ ...prefs, defaultEnabled }));
+              }}
+            />
+          </label>
+          <details className="device-prefs">
+            <summary>{tr('按 Bot 设置本机通知')}</summary>
+            {members
+              .filter((m) => m.role === 'bot' && !m.quick && !m.direct && !m.departure)
+              .map((m) => (
+                <BotPreference key={m.id} id={m.id} name={m.name} />
+              ))}
+          </details>
+        </>
+      )}
+    </section>
+  );
+}
+export function DeviceName({ device, retry }: { device: Device; retry: () => void }) {
+  const { data, api, online } = useUI();
+  const { busy, run } = useAction();
+  const [name, edit] = useState<string>();
+  if (!data.notificationSettings || (!data.account?.manage && device.id !== data.account?.deviceId))
+    return null;
+  if (name === undefined)
+    return <Icon icon={Pencil} label={tr('修改设备名称')} size={14} onClick={() => edit(device.name)} />;
+  return (
+    <div className="row rename-device">
+      <input aria-label={tr('设备名称')} value={name} maxLength={48} onChange={(e) => edit(e.target.value)} />
+      <button
+        type="button"
+        className="link"
+        disabled={!name.trim() || busy || !online}
+        onClick={() =>
+          void run(async () => {
+            await api.call('device', { kind: 'rename', deviceId: device.id, name: name.trim() });
+            retry();
+            edit(undefined);
+          })
+        }
+      >
+        {tr('保存')}
+      </button>
+      <button type="button" className="link" onClick={() => edit(undefined)}>
+        {tr('取消')}
+      </button>
+    </div>
+  );
+}
+export function InviteQR({ origin, invitation }: { origin: string; invitation: string }) {
+  const [url, show] = useState('');
+  useEffect(() => {
+    let active = true;
+    show('');
+    if (origin.startsWith('https://'))
+      void Promise.all([import('qrcode'), import('./mobile.ts')])
+        .then(async ([qr, m]) => {
+          const text = JSON.stringify(m.phoneInvitation(JSON.stringify({ origin, invitation })));
+          const img = await qr.default.toDataURL(text, { width: 440, margin: 4 });
+          if (active) show(img);
+        })
+        .catch(() => {
+          if (active) show('');
+        });
+    return () => {
+      active = false;
+    };
+  }, [origin, invitation]);
+  return url ? (
+    <figure className="pair-qr">
+      <img alt={tr('一次性配对二维码')} src={url} />
+      <figcaption>{origin}</figcaption>
+    </figure>
+  ) : (
+    <small>{tr('手机配对需要可访问的 HTTPS 地址。也可手动输入地址和配对码。')}</small>
+  );
+}
+export function ScanInvite({
+  fill,
+  disabled,
+}: {
+  fill: (origin: string, invitation: string) => void;
+  disabled: boolean;
+}) {
+  const picker = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function scan(file: File) {
+    setBusy(true);
+    setError(false);
+    try {
+      const [{ default: decode }, { phoneInvitation }] = await Promise.all([
+        import('jsqr'),
+        import('./mobile.ts'),
+      ]);
+      const bitmap = await createImageBitmap(file);
+      const canvas = document.createElement('canvas');
+      const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
+      canvas.width = bitmap.width * scale;
+      canvas.height = bitmap.height * scale;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const result = decode(image.data, image.width, image.height);
+      if (!result) throw Error('bad_invitation');
+      const { origin, invitation } = phoneInvitation(result.data);
+      fill(origin, invitation);
+    } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <input
+        type="file"
+        hidden
+        ref={picker}
+        accept="image/*"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) void scan(file);
+        }}
+      />
+      <button
+        type="button"
+        className="secondary wide"
+        disabled={busy || disabled}
+        onClick={() => picker.current?.click()}
+      >
+        <QrCode size={18} />
+        {tr('拍摄或选择配对二维码')}
+      </button>
+      {error && <small role="alert">{tr('未识别到有效的 BotMeld 配对码')}</small>}
+    </>
+  );
+}
+const actionLabels = translated({
+  waiting: '等待设备上线',
+  choose: '请选择设备',
+  permission: '等待授权',
+  ready: '等待执行',
+  attention: '请检查目标设备与通知权限',
+  uncertain: '执行结果待核对',
+  executing: '正在发送',
+  done: '系统已接收',
+  failed: '发送失败',
+  cancelled: '已取消',
+  expired: '已过期',
+});
+export function DeviceOperations() {
+  const { api, data, online, members } = useUI();
+  const { run, busy } = useAction();
+  const { value, error, retry } = useRead(
+    'device-operations',
+    () => deviceActions(api),
+    true,
+    !!data.notificationSettings,
+  );
+  if (!data.notificationSettings) return null;
+  if (!value) return <Loading error={error} retry={retry} />;
+  const { items, preference } = value;
+  const candidates = value.candidates?.filter((d) => d.implementation === 'native') ?? [];
+  const active = items.filter((o) => !['done', 'failed', 'cancelled', 'expired'].includes(o.state));
+  const send = (params: Record<string, unknown>) =>
+    void run(async () => {
+      await api.call('operation', params);
+      retry();
+    });
+  const disabled = busy || !online;
+  return (
+    <section className="device-actions">
+      <h3>
+        {tr('设备操作')} · {tr('系统通知')}
+      </h3>
+      {data.account?.manage && (
+        <Field label={tr('从本机发起时的目标')}>
+          <select
+            disabled={disabled}
+            value={
+              preference?.mode === 'ask'
+                ? 'ask'
+                : preference?.targetId
+                  ? preference.mode + ':' + preference.targetId
+                  : 'auto'
+            }
+            onChange={(e) => {
+              const [mode, targetId] = e.target.value.split(':');
+              send({ kind: 'prefer', sourceId: data.account!.deviceId, capability, mode, targetId });
+            }}
+          >
+            <option value="auto">{tr('优先当前设备')}</option>
+            <option value="ask">{tr('每次询问')}</option>
+            {candidates.map((d) => (
+              <option key={d.id} value={'auto:' + d.id}>
+                {tr('本机不可用时选 {0}', d.name)}
+              </option>
+            ))}
+            {candidates.map((d) => (
+              <option key={d.id} value={'fixed:' + d.id}>
+                {tr('固定使用 {0}', d.name)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      {active.map((o) => {
+        const target = candidates.find((c) => c.id === o.targetId);
+        const source = members.find((m) => m.id === o.memberId);
+        const params = { operationId: o.id, version: o.version };
+        return (
+          <div className="device-action" key={o.id}>
+            <small>
+              {source?.name} → {target?.name ?? tr('请选择设备')} ·{' '}
+              {o.reason === 'no_available_device'
+                ? tr('没有可用的在线设备，请先开启系统通知')
+                : o.reason === 'notifications_disabled'
+                  ? tr('这台设备已静音')
+                  : actionLabels[o.state]}
+            </small>
+            <p>{o.args.label}</p>
+            {!o.claimedAt && (
+              <div className="row">
+                {o.state === 'permission' && (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={disabled}
+                    onClick={() => send({ ...params, kind: 'authorize', allow: true })}
+                  >
+                    {tr('允许本次通知')}
+                  </button>
+                )}
+                {['attention', 'choose', 'waiting', 'permission'].includes(o.state) && (
+                  <select
+                    value=""
+                    disabled={disabled}
+                    aria-label={tr('请选择设备')}
+                    onChange={(e) => send({ ...params, kind: 'select', targetId: e.target.value })}
+                  >
+                    <option value="" disabled>
+                      {tr('请选择设备')}
+                    </option>
+                    {candidates.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} · {permission[c.system]}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  className="link danger"
+                  disabled={disabled}
+                  onClick={() => send({ ...params, kind: 'cancel' })}
+                >
+                  {tr('取消')}
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {items.length > 0 && (
+        <details className="device-prefs">
+          <summary>{tr('最近的设备操作')}</summary>
+          {items.slice(0, 10).map((o) => (
+            <small className="block" key={o.id}>
+              <Time at={o.updatedAt} /> · {o.args.label} · {actionLabels[o.state]}
+            </small>
+          ))}
+        </details>
+      )}
+    </section>
+  );
+}

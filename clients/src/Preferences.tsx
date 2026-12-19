@@ -1,3 +1,4 @@
+import {NotificationControl,DeviceNotifications,DeviceOperations,InviteQR,DeviceName} from './DevicePreferences.tsx';
 import { TransportSwitch } from './Connect.tsx';
 import { Language } from './Language.tsx';
 import { sharedInfo } from './recovery.ts';
@@ -7,7 +8,6 @@ import { UpdateEntry } from './Updates.tsx';
 import { useEffect, useState } from 'react';
 import {
   Activity,
-  Bell,
   CalendarClock,
   ChevronRight,
   Clock,
@@ -76,19 +76,7 @@ function ArchivePolicy() {
 }
 
 export function Settings() {
-  const { data, client, open, dark, setDark, say, home } = useUI();
-  const { busy, run } = useAction();
-  const test = client.api.platform.testNotification;
-  const check = () =>
-    void run(async () => {
-      const ack = await test?.();
-      if (ack && !ack.ok) throw Error(ack.error);
-      if (ack && !ack.data) return;
-      if (data.account === client.snapshot().account) {
-        client.setNotify(true);
-        if (test) say(tr('系统已接受测试通知'));
-      }
-    });
+  const { data, open, dark, setDark, home,api } = useUI();
   return (
     <div className="form">
       <section><Language /></section>
@@ -120,28 +108,7 @@ export function Settings() {
         <h3>{tr("此设备")}</h3>
         <VoiceLink/>
         <UpdateEntry />
-        <div className="setting">
-          <label className="check">
-            <Bell size={16} />
-            {tr("桌面通知")}
-          </label>
-          <div className="row">
-            {data.notify && test && (
-              <button className="link" disabled={busy} onClick={check}>
-                {tr("测试通知")}
-              </button>
-            )}
-            <input
-              aria-label={tr("桌面通知")}
-              type="checkbox"
-              role="switch"
-              disabled={busy}
-              checked={data.notify}
-              onChange={(e) => (e.target.checked ? check() : client.setNotify(false))}
-            />
-          </div>
-        </div>
-        <small>{tr("窗口不在前台时提醒待办，不显示消息正文。退出应用后将停止通知。")}</small>
+        <NotificationControl/>
         <div className="setting">
           {tr("配色")}
           <Swatches />
@@ -154,7 +121,7 @@ export function Settings() {
           </button>
         </div>
       </section>
-      <section>
+      {api.platform.kind!=='ios'&&<section>
         <h3>{tr("键盘操作")}</h3>
         {[
           [tr('全局搜索'), 'Ctrl K'],
@@ -168,7 +135,7 @@ export function Settings() {
             <kbd>{v}</kbd>
           </div>
         ))}
-      </section>
+      </section>}
     </div>
   );
 }
@@ -201,7 +168,7 @@ export function Devices() {
       <div className="notice">
         <Monitor size={18} />
         <div>
-          {self.name}
+          {info?.devices.find(d=>d.id===self.deviceId)?.name??self.name}
           <small>{connectionLabel(self)}</small>
         </div>
       </div>
@@ -210,6 +177,7 @@ export function Devices() {
         <small className="caution">{tr("系统安全存储不可用。配对、草稿和离线消息仅在本次运行期间保留。")}</small>
       )}
       <Row icon={Activity} titleText={tr("服务连接")} onClick={() => open({ kind: 'monitors', connections: true })} />
+      <DeviceOperations/>
       <h3>{tr("已连接设备")}</h3>
       {info ? (
         info.devices.map((d) => (
@@ -217,7 +185,15 @@ export function Devices() {
             {d.platform === 'windows' ? <Monitor size={18} /> : <Smartphone size={18} />}
             <div className="fill">
               <strong>{d.name}</strong>
+              <DeviceName device={d} retry={retry}/>
               {self.deviceId === d.id && <small> {tr("· 当前设备")}</small>}
+              <small className="block">
+                {d.platform==='ios'?'iOS':d.platform==='windows'?'Windows':'Android'} {d.client} · {d.online===undefined?'':d.online?tr('在线'):tr('离线')}
+              </small>
+              {d.lastActiveAt&&<small className="block">{tr('最近活跃')} <Time at={d.lastActiveAt}/></small>}
+              {d.offers?.map(o=><small key={o.capability} className="block">
+                {o.capability==='notification.show'?tr('系统通知'):o.capability} · {o.implementation==='native'?tr('原生'):tr('模拟')} · {o.system==='granted'?tr('可用'):o.system==='ask'?tr('等待系统授权'):tr('系统不可用或已拒绝')}
+              </small>)}
               <small className="block">
                 {d.manage ? tr('管理设备') : tr('普通设备')} {tr("· 配对于")} <Time at={d.createdAt} />
               </small>
@@ -264,6 +240,7 @@ export function Devices() {
           </label>
           {invite ? (
             <>
+              <InviteQR origin={self.origin.startsWith('https://')?self.origin:info?.publicOrigin??''} invitation={invite}/>
               <small>{tr("三分钟内可用一次。仅在你自己的设备上输入。")}</small>
               <div className="row">
                 <input
@@ -300,6 +277,7 @@ export function Devices() {
           </button>
         </section>
       )}
+      <DeviceNotifications/>
       <button type="button" className="link danger" onClick={disconnect}>
         <LogOut size={15} />
         {tr("清除本机连接")}

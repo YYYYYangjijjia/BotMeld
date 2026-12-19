@@ -1,5 +1,7 @@
 # 从零部署到三端接续
 
+[iPhone 配对与三端验收](mobile-phase-1.md)使用带路径的 HTTPS/WSS 入口，支持一次性配对二维码和手动输入。
+
 2026-12-18 · 连接设计与实现 · [架构速览](../README.md) · [Matrix 源码审查](matrix-sdk-review.md)
 
 当前[本机 Server](../server/README.md)的 TCP 接口仅监听回环地址，已用多条独立连接验证一次性配对、撤销、断线补齐和审批去重。[Windows 预览版](../clients/README.md)支持在配对页选择 HTTPS、SSH 或本机。可在 Electron 中启用桌面通知。配对、恢复与撤销使用[同一协议](server-work.md#设备接续与恢复)。已提供 [Nginx 自托管示例](../server/README.md#https-接入)并验证 HTTPS、带前缀的 WSS 和撤权断连。自动托管隧道、移动推送与真机接入仍是目标。
