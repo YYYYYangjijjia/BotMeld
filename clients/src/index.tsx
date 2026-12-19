@@ -14,6 +14,7 @@ import { useNavigation } from './useNavigation.ts';
 import { MonitorProvider } from './monitorState.tsx';
 import { Sheets } from './Sheets.tsx';
 import { nativeTarget } from './native-state.ts';
+import { useAmbient } from './Ambient.tsx';
 import { useLayout } from './layout.tsx';
 import './palette.css';
 import './app.css';
@@ -24,6 +25,7 @@ import './attachments.css';
 import './panels.css';
 import './responsive.css';
 import './workbench.css';
+import './ambient.css';
 
 setLocale(localStorage.getItem('language') === 'en' ? 'en' : 'zh-CN');
 function App({ client }: { client: Client }) {
@@ -80,6 +82,7 @@ function Workspace(props: Props) {
   const [notified, ack] = useState(false);
   const pending = data.issues.filter((i) => i.available && !i.automatic);
   const api = client.api;
+  const ambient = useAmbient(!phone, say);
   const open = (s: Sheet, scoped = false) => {
     // Native sessions bind their own project and turn. Keep this modal
     // mounted when a window resize collapses or restores the inspector.
@@ -115,6 +118,7 @@ function Workspace(props: Props) {
   const tasks = [...(data.desk?.current ?? []), ...(data.desk?.history ?? [])];
   const ui = {
     ...props,
+    ambient,
     api,
     members,
     current,
@@ -265,7 +269,12 @@ function Workspace(props: Props) {
             </button>
           </div>
         )}
-        <div className={panes.classes + (half ? ' half-work' : '')} style={panes.style}>
+        <div
+          className={panes.classes + (half ? ' half-work' : '')}
+          style={panes.style}
+          data-ambient={ambient?.mode}
+          data-paused={ambient && (ambient.paused || panes.expanded || !!panes.drawer || undefined)}
+        >
           {phone && (
             <div className="home-layer" hidden={!onHome} inert={!!panes.drawer}>
               <MobileHome page={lastPage} selectPage={selectPage} />
@@ -280,7 +289,7 @@ function Workspace(props: Props) {
             />
           )}
           <nav aria-label={tr("会话")} className="left" inert={!panes.left}>
-            <Navigation close={panes.read} />
+            <Navigation close={panes.read} collapse={ambient && panes.left ? toggleLeft : undefined} />
           </nav>
           {panes.separator('left')}
           <main className="stage" inert={onHome || !!panes.drawer || panes.expanded}>
@@ -310,7 +319,7 @@ function Fresh({ start }: { start: () => void }) {
   const { open, data } = useUI();
   return (
     <div className="fresh">
-      <Icon label={tr("切换导航")} icon={PanelLeft} onClick={start} />
+      <Icon label={tr("切换导航")} icon={PanelLeft} className="open-nav" onClick={start} />
       <Companions />
       <h1>{data.selected ? tr('正在打开对话…') : tr('从哪儿开始？')}</h1>
       {!data.selected && (

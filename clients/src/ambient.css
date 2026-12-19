@@ -1,0 +1,218 @@
+/* Desktop companion layout from prototype/BotMeld.html (868d5b2b).
+   The workspace only advertises an ambient mode in the desktop layout. */
+@property --companion-tint {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+
+.workspace[data-ambient] {
+  background: var(--side);
+  & > nav { box-shadow: none; }
+  & > .stage { background: var(--paper); }
+  & > nav:not([inert]) ~ .stage {
+    border-radius: 16px 0 0 16px;
+    box-shadow: -1px 0 0 var(--line);
+    & .open-nav { display: none; }
+  }
+  &:has(> aside:not([inert])) .open-panel { display: none; }
+  & .nav-head {
+    min-height: 68px;
+    padding-inline: 22px 14px;
+    gap: 8px;
+    & .icon { width: 30px; height: 30px; border-radius: 10px; }
+    & .fold-nav { margin-left: -5px; }
+  }
+  & .head-tools {
+    gap: 4px;
+    & .icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      transition: background-color 140ms ease, color 140ms ease, transform 110ms ease;
+    }
+    & .icon:active { transform: scale(.95); }
+  }
+  & :is(.head-tools, .nav-head) .icon:is(:hover, [aria-expanded=true]) {
+    background: var(--hover);
+    color: var(--ink);
+  }
+}
+
+/* Two moving fields behind the entire conversation. Only transform moves
+   continuously. Keep the scroll mask and the controls on separate layers. */
+.workspace[data-ambient] .chat:has(> .pet-head) {
+  isolation: isolate;
+  overflow: clip;
+  --pet-inset: 128px;
+  &:has(.pet-head .route-line:empty) { --pet-inset: 102px; }
+  &::before, &::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    z-index: -1;
+    opacity: 0;
+    background: radial-gradient(ellipse closest-side, var(--companion-tint), transparent);
+  }
+  &::before { width: 160%; height: 148%; left: -85%; top: -45%; }
+  &::after { width: 172%; height: 155%; right: -88%; bottom: -51%; }
+}
+.workspace:is([data-ambient=still], [data-ambient=motion]) .chat:has(> .pet-head) {
+  &::before { opacity: .094; }
+  &::after { opacity: .086; }
+  .dark &::before { opacity: .066; }
+  .dark &::after { opacity: .061; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace[data-ambient] .chat:has(> .pet-head) {
+    transition: --companion-tint 450ms ease;
+    &::before, &::after { transition: opacity 350ms ease; }
+  }
+  .workspace[data-ambient=motion] .chat:has(> .pet-head) {
+    &::before { animation: ambient-drift 32s ease-in-out infinite alternate; }
+    &::after { animation: ambient-drift 43s ease-in-out infinite alternate-reverse; }
+  }
+  .workspace[data-ambient=motion][data-paused] .chat:has(> .pet-head) {
+    &::before, &::after { animation-play-state: paused; }
+  }
+}
+@keyframes ambient-drift {
+  from { transform: translate(-5%, -15%); }
+  48% { transform: translate(6%, 0); }
+  to { transform: translate(-4%, 16%); }
+}
+
+.workspace[data-ambient] .pet-head {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+  grid-template-columns: 1fr minmax(0, min(440px, 100% - 216px)) 1fr;
+  padding: 10px 14px 8px;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+  & .head-tools {
+    align-self: start;
+    margin-top: 6px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  & :is(button, .ambient-picker, dialog) { pointer-events: auto; }
+  & .identity { gap: 2px; }
+  & .who {
+    flex-direction: column;
+    gap: 1px;
+    padding: 5px 14px 0;
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 18px;
+    box-shadow: none;
+  }
+  & .pet-name-line {
+    display: flex;
+    align-items: center;
+    max-width: 100%;
+    padding-left: 12px;
+    gap: 2px;
+    font-size: 15.5px;
+    line-height: 1.25;
+    font-weight: 660;
+    letter-spacing: -.015em;
+    & svg { flex: none; color: var(--muted); opacity: .72; margin-right: -4px; }
+  }
+  & .who:hover { color: var(--accent); }
+  @media (prefers-reduced-motion: no-preference) {
+    & .avatar, & .pet-name-line svg { transition: transform 150ms ease; }
+    & .who:hover .avatar { transform: translateY(-1.5px) scale(1.04); }
+    & .who:hover .pet-name-line svg { transform: translateX(1px); }
+  }
+  & .route-line { gap: 2px; }
+  & .project-route {
+    padding: 2px 5px;
+    border-radius: 999px;
+    gap: 4px;
+    & > svg:first-child { display: none; }
+    &:hover { color: var(--ink); background: var(--hover); }
+  }
+  & .state {
+    font-size: 12px;
+    line-height: 17px;
+    gap: 5px;
+    padding: 1.5px 5px;
+    & i { width: 5px; height: 5px; }
+    &:has(.ask) { color: var(--warn); }
+  }
+}
+
+.workspace[data-ambient] .chat:has(> .pet-head) {
+  & > .pet-head + .thread { margin-top: calc(var(--pet-inset) - 32px); }
+  /* Session recovery, pause and review controls must remain fully clickable. */
+  & > .pet-head + :is(.notice, .recovery) { margin-top: var(--pet-inset); }
+  & .bubbles {
+    padding-block: 60px 28px;
+    scroll-padding: 60px 0 28px;
+    mask-image:
+      linear-gradient(transparent, #0002 16px, #000d 42px, black 56px, black calc(100% - 18px), transparent),
+      radial-gradient(ellipse 85% 39px at 50% 0, transparent 52%, black 100%);
+    mask-composite: intersect;
+  }
+  & .message .bubble { border-color: transparent; box-shadow: none; border-radius: 18px; }
+  .pal-mist.dark & { --bm-bot-bubble: #26282e; --bm-user-bubble: #345579; }
+  & .milestone {
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--card) 74%, transparent);
+  }
+  & .composer-area { background: transparent; padding-top: 6px; }
+}
+
+.ambient-picker { position: relative; }
+#ambient-options {
+  position: absolute;
+  right: 0;
+  top: 38px;
+  z-index: 1;
+  width: 172px;
+  padding: 6px;
+  border-radius: 15px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 30px #0002;
+  & small { display: block; padding: 5px 9px; color: var(--dim); }
+  & button {
+    display: flex;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 9px;
+    font-size: 13px;
+    color: var(--ink);
+    justify-content: start;
+    background: none;
+  }
+  & button:hover { background: var(--hover); }
+  & button::before {
+    content: '';
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px var(--line2);
+    background: var(--paper);
+  }
+  & [data-mode=still]::before { background: color-mix(in srgb, var(--companion-tint) 50%, var(--paper)); }
+  & [data-mode=motion]::before { background: radial-gradient(circle at 70% 20%, var(--companion-tint), var(--paper)); }
+  & [aria-pressed=true]::after { content: '✓'; margin-left: auto; color: var(--accent); }
+}
+.ambient-choices {
+  display: grid;
+  gap: 8px;
+  & button { padding: 6px 12px; border: 1px solid var(--line2); font-size: 13px; }
+  & [aria-pressed=true] { background: var(--tint); color: var(--accent); border-color: currentColor; }
+}
+@container stage (max-width: 475px) {
+  .workspace[data-ambient] .pet-head {
+    padding-inline: 8px;
+    grid-template-columns: 64px minmax(0, 1fr) 64px;
+    & .head-tools { gap: 0; }
+  }
+}

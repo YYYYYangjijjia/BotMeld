@@ -25,6 +25,7 @@ import {
 import { operationId, providerName, type Engine, type Member } from './api.ts';
 import { HarnessLink } from './Harness.tsx';
 import { LibraryLink } from './Connections.tsx';
+import { AmbientOptions } from './Ambient.tsx';
 import { VoiceLink } from './VoiceSettings.tsx';
 import { inviteText } from './platform.ts';
 import { useAction, useRead, useUI } from './context.ts';
@@ -76,7 +77,7 @@ function ArchivePolicy() {
 }
 
 export function Settings() {
-  const { data, client, open, dark, setDark, say, home } = useUI();
+  const { data, client, open, dark, setDark, say, home, ambient } = useUI();
   const { busy, run } = useAction();
   const test = client.api.platform.testNotification;
   const check = () =>
@@ -146,6 +147,14 @@ export function Settings() {
           {tr("配色")}
           <Swatches />
         </div>
+        {ambient && (
+          <div className="setting">
+            {tr('聊天背景')}
+            <div className="ambient-choices" role="group" aria-label={tr('聊天背景')}>
+              <AmbientOptions {...ambient} />
+            </div>
+          </div>
+        )}
         <div className="setting">
           {tr("显示模式")}
           <button className="secondary" onClick={() => setDark(!dark)}>

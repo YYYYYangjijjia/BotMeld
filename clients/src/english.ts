@@ -1,5 +1,10 @@
 // Only UI copy is translated. Runtime names, prompts and messages keep their original text.
 export const english = {
+  '聊天背景': 'Chat background',
+  '无法保存聊天背景，本次更改仅在当前窗口生效。': 'Could not save the chat background. It will only apply to this window.',
+  '纯色': 'Solid',
+  '静态环境光': 'Static glow',
+  '动态环境光': 'Moving glow',
   '确认技能共享范围':'Review skill access',
   '范围内所有成员':'Everyone in scope',
   '改为私有':'Make private',
