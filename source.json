@@ -1,17 +1,27 @@
 {
   "name": "BotMeld",
   "identifier": "app.botmeld.mobile.source",
-  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.9/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.10/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   "website": "https://github.com/YYYYYangjijjia/BotMeld",
   "apps": [
     {
       "name": "BotMeld",
       "bundleIdentifier": "app.botmeld.mobile",
       "developerName": "YYYYYangjijjia",
-      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.9/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.10/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "subtitle": "个人助手、团队与项目",
       "localizedDescription": "连接你自己的 BotMeld Server，查看消息、跟进任务和处理请求。",
       "versions": [
+        {
+          "version": "0.3.10",
+          "buildVersion": "5",
+          "minOSVersion": "15.0",
+          "date": "2026-12-19T16:38:17Z",
+          "localizedDescription": "服务监控新增 TikHub 余额与免费额度、OneDrive 可用空间、GitHub 账户验证和豆包语音实时连接检查。调用记录可区分权限受限、参数错误与空结果，改进 Antigravity 的工具调用。",
+          "downloadURL": "https://github.com/YYYYYangjijjia/BotMeld/releases/download/ios-v0.3.10/BotMeld-0.3.10-5-iphoneos-unsigned.ipa",
+          "size": 1401006,
+          "sha256": "1ccc3056f0ad405b957a7eb4edb220ee9699e7c3b81250c890e762fdbede3227"
+        },
         {
           "version": "0.3.9",
           "buildVersion": "4",
