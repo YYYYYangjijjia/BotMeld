@@ -60,6 +60,7 @@ export type Data = {
   refresh: number;
   scopeVersion: number;
   monitorRevision?: number;
+  connectionRevision?: number;
   notify: boolean;
   showQuick: boolean;
   undoArchive?: { ids: string[]; until: number };
@@ -381,6 +382,7 @@ export class Client {
       }
       this.cursor = entry.seq;
       const e = entry.event;
+      if (e.type === 'session.connection') this.patch({ connectionRevision: entry.seq });
       if (e.type === 'session.monitor' || e.type === 'inbox.monitor')
         this.patch({ monitorRevision: entry.seq });
       // Discard scoped views and invalidate any in-flight refresh, even on

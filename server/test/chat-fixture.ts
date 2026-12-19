@@ -2,7 +2,7 @@ import type { TestContext } from 'node:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-export function engineFixture(t: TestContext, trace?: string) {
+export function engineFixture(t: TestContext, trace?: string, images = false) {
   const home = mkdtempSync(join(tmpdir(), 'bm-provider-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(home, '.config/antigravity'), { recursive: true });
@@ -15,8 +15,8 @@ import {createInterface} from 'node:readline';
 import {spawn} from 'node:child_process';
 import {appendFileSync} from 'node:fs';
 const trace = ${JSON.stringify(trace)};
-const recordInput = text => {
-  if(trace) appendFileSync(trace, JSON.stringify({sid,text})+'\\n');
+const recordInput = (text, blocks) => {
+  if(trace) appendFileSync(trace, JSON.stringify({sid,text,blocks})+'\\n');
 };
 const args=process.argv, acp=args.includes('acp');
 const classifier=args.includes('--system-prompt');
@@ -38,13 +38,13 @@ if(args.includes('/usage')) {
   process.exit(0);
 }
 let sid = acp ? crypto.randomUUID() : args[args.indexOf(args.includes('--resume')?'--resume':'--session-id')+1];
-let last;
+let last, selectedModel;
 const print=v=>console.log(JSON.stringify(v));
 for await(const line of createInterface({input:process.stdin})){
   const {method,params,id,type,request,request_id,message,uuid,response}=JSON.parse(line);
   const reply=result=>print({id,jsonrpc:'2.0',result});
   if(acp){
-    if(method==='initialize') reply({protocolVersion:1,agentInfo:{name:'Antigravity ACP Server'}});
+    if(method==='initialize') reply({protocolVersion:1,agentCapabilities:{promptCapabilities:{image:${images}}},agentInfo:{name:'Antigravity ACP Server'}});
     if(method==='session/new'||method==='session/load'){
       if(params.sessionId)sid=params.sessionId;
       if(work){
@@ -54,14 +54,20 @@ for await(const line of createInterface({input:process.stdin})){
         await rpc(1,'initialize',{protocolVersion:'2025-03-26'});
         if(!(await rpc(2,'tools/list')).tools.length)process.exit(1);
       }else if(params.mcpServers.length)process.exit(1);
-      reply({sessionId:sid,configOptions:[{id:'mode',currentValue:'default'}],models:{currentModelId:'gem',availableModels:[{modelId:'gem',name:'Gem'}]},
+      reply({sessionId:sid,configOptions:[{id:'mode',currentValue:'default'}],models:{currentModelId:'gem',availableModels:[{modelId:'gem',name:'Gem'},{modelId:'gem-high',name:'Gem High'}]},
         _meta:{antigravity:{tier:{name:'Test plan',upgradeUri:'PRIVATE'}}}});
+    }
+    if(method==='session/set_model'){
+      if(params.sessionId!==sid||params.modelId!=='gem-high')process.exit(1);
+      selectedModel=params.modelId;
+      reply({});
     }
     if(method==='session/prompt'){
       last=id;
       const send=(sessionUpdate,text)=>print({method:'session/update',params:{sessionId:sid,update:{sessionUpdate,content:{type:'text',text}}}});
       const text=params.prompt[0].text;
-      recordInput(text);
+      recordInput(text,params.prompt.length > 1 ? params.prompt : undefined);
+      if(text.includes('explicit-agy') && selectedModel!=='gem-high')process.exit(1);
       if(work&&text.startsWith('Execute the following')){
         await rpc(3,'tools/call',{name:'work_current',arguments:{}});
         const {taskId,version}=JSON.parse(text.slice(text.indexOf('{')));
@@ -74,13 +80,15 @@ for await(const line of createInterface({input:process.stdin})){
     if(method==='session/cancel')print({id:last,result:{stopReason:'cancelled'}});
   }else{
     if(type==='control_request'&&request.subtype==='initialize')print({type:'control_response',response:{request_id,response:{
-      pid:process.pid,session_state:'idle',account:{email:'PRIVATE',subscriptionType:'Pro'},models:[{value:'sonnet',displayName:'Sonnet'}]}}});
+      pid:process.pid,session_state:'idle',account:{email:'PRIVATE',subscriptionType:'Pro'},models:[{value:'sonnet',displayName:'Sonnet',supportedEffortLevels:['high']}]}}});
     if(type==='control_response'&&response.request_id==='quick-'+last){
       const result=response.response.mcp_response.result.content[0].text;
       print({session_id:sid,type:'result',terminal_reason:'completed',user_message_uuid:last,result});
     }
     if(type==='user'){
-      recordInput(message.content);
+      const media = Array.isArray(message.content) ? message.content : undefined;
+      if(media)message.content=media[0].text;
+      recordInput(message.content,media);
       const send=v=>print({session_id:sid,...v});
       send({type:'user',isReplay:true,uuid});
       if(classifier){
@@ -98,8 +106,11 @@ for await(const line of createInterface({input:process.stdin})){
           message:{method:'tools/call',id:1,params:{name:'quick_search',arguments:{}}}}});
         continue;
       }
-      if(work&&message.content.startsWith('Execute the following')){
-        const {taskId,version}=JSON.parse(message.content.slice(message.content.indexOf('{')));
+      const current=message.content.split('[Current input]\\n').at(-1);
+      if(work&&current.startsWith('Execute the following')){
+        const {taskId,version,brief}=JSON.parse(current.slice(current.indexOf('{')));
+        if(brief==='explicit-claude' && (args[args.indexOf('--model')+1]!=='sonnet' || args[args.indexOf('--effort')+1]!=='high'))process.exit(1);
+        send({type:'system',subtype:'init',model:brief==='wrong-family'?'claude-haiku-4':'claude-sonnet-4'});
         send({type:'control_request',request_id:'proof',request:{subtype:'mcp_message',server_name:'botmeld',
           message:{method:'tools/call',id:1,params:{name:'work_submit',arguments:{key:'proof',taskId,version,summary:'checked',markdown:'Claude proof'}}}}});
       }

@@ -195,6 +195,11 @@ export class CodexSession {
   private readonly finished = new Set<string>();
   private checkTerminals = false;
   private readonly review = new IntentCheck();
+  async reviewProfile(policy: string, data: Dict, schema: Dict, signal: AbortSignal) {
+    if (this.closed || !this.running || (await accountKey(this.wire)) !== this.owner)
+      throw new Fault('stale_turn', 409);
+    return this.review.structured(this.wire, this.model, policy, data, schema, signal);
+  }
   async intent(text: string, signal: AbortSignal) {
     if (this.closed || !this.running || (await accountKey(this.wire)) !== this.owner)
       throw new Fault('stale_turn', 409);
@@ -313,8 +318,14 @@ export class CodexSession {
           ? saved
           : await registeredTools(session.wire, launch, options.nativeId, saved);
         session.registered = names.filter((name) => registered.includes(name));
+        // Pre-catalog Codex threads retain the old parameter schemas even
+        // after resume. Offer the current versions through the same scoped
+        // MCP relay as the new capability tool. Leave native registrations
+        // intact and do not mark these aliases persistent.
+        const oldDelegation = names.includes('work_capabilities') && !registered.includes('work_capabilities');
         const missing = names
-          .filter((name) => !session.registered.includes(name))
+          .filter((name) => !session.registered.includes(name) ||
+            (oldDelegation && ['work_delegate', 'work_assign', 'work_routine', 'history_read'].includes(name)))
           .map((name) => dynamicTools.find((t) => t.name === name)!);
         if (session.shared && !cold) session.limited = missing.length > 0;
         else if (missing.length) {
@@ -347,6 +358,8 @@ export class CodexSession {
                 }),
           );
       const thread = object(reply.thread);
+      if (!options.nativeId && options.ephemeral && thread.ephemeral === false)
+        throw new Fault('native_policy_mismatch', 409);
       if (options.sandbox) {
         const policy = object(reply.sandbox);
         // A sandbox override persists in the loaded thread for both clients.

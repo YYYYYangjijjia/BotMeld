@@ -28,6 +28,7 @@ export function workspace(app: Runtime, device = 'server') {
         nativeAway: app.native?.journal.away(m.sessionId),
         instructions: m.instructions,
         delegation: m.delegation,
+        profileVersion: m.profileVersion ?? 1,
         quick: m.quick,
         provider: m.provider,
         model: m.model,
@@ -57,6 +58,8 @@ export function workspace(app: Runtime, device = 'server') {
     nativeHarness: !!app.harness,
     chatEngines: app.chatEngines,
     managedEngines: app.chatEngines,
+    workerSelection: app.chatEngines,
+    managedAttachments: app.chatEngines,
     nativeSessions: !!app.native,
     serverPresets: true,
     presetsVersion: app.presets.version,
@@ -158,6 +161,10 @@ export function timeline(app: Runtime, sessionId: string, before: number, limit:
   const milestones = moments(app, sessionId, since, before || page.cursor + 1);
   return {
     ...page,
+    skillChanges:app.work.library?.feedback(sessionId,page.messages.map(m=>m.id)),
+    serviceChanges:app.work.connections?.feedback(sessionId,page.messages.map(m=>m.id)),
+    profileChanges: app.work.preferences.page(sessionId,page.messages) as
+      ReturnType<typeof app.work.preferences.page> | undefined,
     tools: [...tools.values()],
     milestones,
     limited: rows.length === 256 || milestones.length === 100,

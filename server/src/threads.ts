@@ -5,7 +5,7 @@ import { binding, type Target } from './handoff.ts';
 import type { ChatProvider } from './chat-engines.ts';
 import type { State, Store, Entry } from './store.ts';
 
-type Reason = 'manual' | 'context_full' | 'thread_missing';
+type Reason = 'manual' | 'context_full' | 'thread_missing' | 'ephemeral_ended';
 export function targetOf(state: State, provider?: ChatProvider): Target | undefined {
   const item = provider ? state.chatBindings?.[provider] : state.binding;
   if (!item) return;
@@ -72,6 +72,20 @@ export class Threads {
   stage(prior: Target, t: Target, reason: Reason) {
     if (prior.accountKey !== t.accountKey || prior.nativeId === t.nativeId)
       throw new Fault('native_changed', 409);
+    if (reason === 'ephemeral_ended') {
+      const change = this.pending(prior);
+      if (!change) this.request(prior, reason);
+      else if (!change.fresh) {
+        // A transient candidate died before its first receipt. Keep the
+        // last confirmed generation and replace only the lost candidate.
+        this.remember(t, this.clock());
+        this.store.db.prepare('UPDATE managed_threads SET archived=?,reason=? WHERE key=?')
+          .run(this.clock(), reason, binding(prior));
+        this.store.db.prepare('UPDATE thread_changes SET candidate=? WHERE candidate=?')
+          .run(binding(t), binding(prior));
+        return;
+      }
+    }
     if (reason === 'thread_missing') this.request(prior, reason);
     if (!this.pending(prior)?.fresh) throw new Fault('native_changed', 409);
     this.remember(t, this.clock());

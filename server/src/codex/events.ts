@@ -91,6 +91,7 @@ export type FileAction = {
 };
 export type EngineEvent =
   | { type: 'turn.started'; turnId: string }
+  | { type: 'turn.model'; turnId: string; model: string; rerouted?: true }
   | { type: 'turn.completed'; turnId: string; status: TurnStatus; issue?: Issue }
   | { type: 'turn.problem'; turnId: string; retrying: boolean; issue?: Issue }
   | { type: 'input.observed'; turnId: string; itemId: string; clientId: string }
@@ -261,6 +262,10 @@ export function itemEvent(params: Dict, started: boolean): EngineEvent | undefin
 
 export function notification(method: string, p: Dict): EngineEvent | undefined {
   switch (method) {
+    case 'model/rerouted':
+      if (typeof p.turnId === 'string' && typeof p.toModel === 'string' && /^[a-z0-9][a-z0-9_.:/-]{0,119}$/i.test(p.toModel))
+        return { type: 'turn.model', turnId: p.turnId, model: p.toModel, rerouted: true };
+      return;
     case 'turn/started':
       return { type: 'turn.started', turnId: string(object(p.turn).id) };
     case 'turn/completed': {

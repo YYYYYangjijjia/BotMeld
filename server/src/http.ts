@@ -11,6 +11,7 @@ import { workspace, timeline, search } from './workspace.ts';
 
 const maxBody = 512 * 1024;
 const queries = new Map<string, string[]>([
+  ['/v1/connections',['serviceId','memberId','projectId','query','offset']],
   ['/v1/engine', ['provider']],
   ['/v1/directories', ['memberId','path']],
   ['/v1/harness', ['memberId', 'projectId']],
@@ -110,10 +111,11 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
     if (pathname === '/v1/pair' && request.method === 'POST')
       return json(response, 200, { ...app.devices.pair(await body(request)), publicOrigin: config.publicOrigin });
     const peer = authenticate(request);
-    if ((pathname === '/v1/directories' || pathname === '/v1/harness' || pathname === '/v1/skills') && !peer.manage)
+    if ((pathname === '/v1/connections'||pathname==='/v1/library'||pathname === '/v1/directories' || pathname === '/v1/harness' || pathname === '/v1/skills') && !peer.manage)
       throw new Fault('device_admin_required', 403);
     if (request.method === 'GET') {
       if (pathname === '/v1/directories' && app.directories) return json(response,200,app.directories.read(searchParams.get('memberId') ?? undefined, searchParams.get('path') || undefined));
+      if(pathname==='/v1/connections'&&app.work.connections)return json(response,200,app.work.connections.page(Object.fromEntries(searchParams)));
       if (pathname === '/v1/presets') return json(response,200,app.presets.read());
       if (pathname === '/v1/harness' && app.harness)
         return json(response, 200, app.harness.read(Object.fromEntries(searchParams)));
@@ -210,7 +212,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         );
       if (pathname === '/v1/snapshot') return json(response, 200, app.snapshot());
       if (pathname === '/v1/workspace') return json(response, 200, {
-        ...workspace(app, peer.id), directoryAccess: peer.manage && !!app.directories, memberFiles: true, serverFolders: peer.manage && !!config.folders?.enabled,
+        ...workspace(app, peer.id), connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, serverFolders: peer.manage && !!config.folders?.enabled,
       });
       if (pathname === '/v1/attachments')
         return json(
@@ -252,6 +254,15 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         const result = await app.native.command(peer, data);
         authenticate(request);
         return json(response, 200, result);
+      }
+      if(pathname==='/v1/connections'&&app.work.connections){
+        const result=await app.work.connections.command(data,()=>authenticate(request),peer.id);
+        authenticate(request);
+        return json(response,200,result);
+      }
+      if(pathname==='/v1/library'&&app.work.library&&record(data)){
+        const {id,...args}=data;
+        return json(response,200,app.work.library.request(args));
       }
       if (pathname === '/v1/repositories') {
         const result = await app.work.files.repositories.command(data, () => authenticate(request));

@@ -22,6 +22,7 @@ import { useMonitors, useProposals, type Monitor, type Proposal } from './monito
 import type { Message } from './api.ts';
 import './monitors.css';
 import { VoiceLink } from './VoiceSettings.tsx';
+import { ConnectionLink, ConnectionPin, useConnectionPins } from './Connections.tsx';
 
 const monitorName=(m: {id:string;name:string})=>m.id==='host' ? tr('服务器') : m.name;
 const icons = { host: Server, https: Globe, gpu: Cpu };
@@ -151,7 +152,9 @@ export function MonitorDock() {
   const { open } = useUI();
   const { items, error, prefs, setPrefs } = useMonitors();
   const pins = items.filter((m) => m.settings && prefs.pins.includes(m.id));
-  const alerts = pins.filter((m) => m.issue).length;
+  const services = useConnectionPins(prefs.pins);
+  const hasPins = pins.length + services.length > 0;
+  const alerts = pins.filter((m) => m.issue).length + services.filter((s) => s.status === 'error').length;
   return (
     <section className="mon-dock" aria-label={tr("置顶监控")}>
       <div className="row">
@@ -165,7 +168,7 @@ export function MonitorDock() {
           )}
           <ChevronRight size={13} />
         </button>
-        {!!pins.length && (
+        {hasPins && (
           <Icon
             size={15}
             icon={prefs.collapsed ? ChevronRight : ChevronDown}
@@ -175,8 +178,9 @@ export function MonitorDock() {
           />
         )}
       </div>
-      {!!pins.length && !prefs.collapsed && (
+      {hasPins && !prefs.collapsed && (
         <div className="mon-mini scroll">
+          {services.map((service) => <ConnectionPin key={service.serviceId} service={service} />)}
           {pins.map((m) => (
             <Card key={m.id} item={m} compact />
           ))}
@@ -207,6 +211,7 @@ function Connections() {
         detail={home.chatEngines ? 'Codex · Claude Code · Antigravity' : tr('检查登录与用量')}
         onClick={() => open({ kind: 'engine', usageOnly:true })}
       />
+      <ConnectionLink />
       <VoiceLink service/>
     </section>
   );

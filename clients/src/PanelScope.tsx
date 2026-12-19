@@ -49,7 +49,7 @@ export function PanelScope({ route, setRoute, visible, open, children, ...contro
           current: desk.current.filter((t) => t.related),
           history: desk.history.filter((t) => t.related),
           members: desk.members.filter(
-            (m) => m.id === bot!.id || (m.role === 'worker' && (!m.routineId || m.pinned) && (m.managerId ?? m.creatorId) === bot!.id),
+            (m) => m.id === bot!.id || (m.role === 'worker' && (m.managerId ?? m.creatorId) === bot!.id),
           ),
         }
       : desk;

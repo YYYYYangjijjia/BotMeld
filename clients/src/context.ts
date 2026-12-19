@@ -42,6 +42,8 @@ export type Sheet =
     }
   | { kind: 'engine'; usageOnly?: boolean }
   | { kind: 'monitors'; connections?: boolean }
+  | { kind: 'connections'; memberId?: string; projectId?: string; serviceId?: string; tab?: 'details' | 'tools' | 'edit' | 'usage' }
+  | { kind: 'library'; memberId?: string; projectId?: string; skillId?: string }
   | { kind: 'monitorDetail'; id: string }
   | { kind: 'monitorAdd' }
   | { kind: 'access'; member?: Member }

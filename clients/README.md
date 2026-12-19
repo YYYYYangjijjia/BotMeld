@@ -2,6 +2,14 @@
 
 [共享 React 工作台](src/index.tsx)连接你自己的 [BotMeld Server](../server/README.md)。安装包和便携包都支持带路径的 HTTPS 地址、本机服务或 SSH 转发。首次连接时没有预设主机和示例数据。
 
+## 0.3.6 新增的工作方式
+
+配套新版 Server 后，管理设备在「设置 → Skill 库」维护通用方法，在「设置 → 服务与状态 → 服务连接 → MCP 服务」核对来源、测试连接、选择工具和启停。成员和项目设置可查看对应范围。连接与授权存于 Server，监控置顶保留在本设备。见[首次配置、复用 TikHub 和授权边界](../docs/capability-discovery.md)。
+
+在私聊中直接说明以后的工作偏好，点开消息下方的变更记录核对差异、确认或撤销。单次要求可直接覆盖默认偏好。需要独立判断时可在派工时选择 Worker 的引擎、模型和思考强度。临时执行者可从工作面板查看，需要持续跟进时可保留。入口对话继续接收新消息。
+
+从 0.3.5 升级时请先更新 Server，再到「设置 → 关于与更新」检查客户端更新。
+
 ## 第一次在 Windows 上使用
 
 桌面端适用 [SUL 1.0](../LICENSE)。个人自用和企业内部使用免费，收费托管或商业再分发需[另行授权](../COMMERCIAL.md)。在安装目录或解压后的 BotMeld 目录中可查看 `BotMeld-LICENSE.txt` 和[第三方声明](../docs/third-party.md)。
@@ -15,7 +23,7 @@
 如需在 PowerShell 校验下载，将安装包与对应的摘要文件放在同一个目录，将下方文件名改为实际版本。摘要只能核对文件内容，请另行确认来源。
 
 ```powershell
-$package = "BotMeld-Setup-0.3.5-x64.exe"
+$package = "BotMeld-Setup-0.3.6-x64.exe"
 $expected = ((Get-Content -LiteralPath "$package.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath $package -ErrorAction Stop).Hash -ne $expected) {
     throw "SHA-256 校验不符，请重新获取两个文件。"

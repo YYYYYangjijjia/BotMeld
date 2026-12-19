@@ -1,7 +1,9 @@
 import { tr, translated, locale } from './locale.ts';
 import { useState } from 'react';
 import { ChevronRight, FileText, MessageSquare, RefreshCw, Send } from 'lucide-react';
-import type { Member } from './api.ts';
+import type { Choice } from './presets.ts';
+import { ChatChoice } from './Preferences.tsx';
+import { providerName, type Member } from './api.ts';
 import { actions, memberName, phases, taskLabels, type Sheet, useAction, useRead, useUI } from './context.ts';
 import { Avatar, CopyButton, Field, Footer, Loading, Row, Time } from './shared.tsx';
 import { IssueRow } from './Questions.tsx';
@@ -11,7 +13,7 @@ import { workerTools } from './portraits.ts';
 function WorkerField({ bot, id, onPick }: { bot: Member; id: string; onPick: (s: string) => void }) {
   const { members } = useUI();
   const workers = members.filter(
-    (m) => m.scope.kind === bot.scope.kind && m.scope.id === bot.scope.id && m.role === 'worker' && (!m.routineId || m.pinned || m.id === id),
+    (m) => m.scope.kind === bot.scope.kind && m.scope.id === bot.scope.id && m.role === 'worker' && (!(m.routineId || m.temporary) || m.pinned || m.id === id),
   );
   return (
     <Field label={tr("执行者")}>
@@ -34,6 +36,10 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
   const [receiver, select] = useState(bot.id);
   const [worker, pick] = useState(workerId ?? '');
   const [mode, choose] = useState(previous ? 'independent' : 'new');
+  const [engine,setEngine]=useState<Choice>({provider:bot.provider,model:bot.model,effort:bot.effort});
+  const [custom,override]=useState(false);
+  const [ready,setReady]=useState(false);
+  const selectable=home.workerSelection && receiver===bot.id && !worker && mode!=='continue';
   const [need, depends] = useState('');
   const [prop, setProp] = useState('none'),
     [reports, limit] = useState(3);
@@ -62,6 +68,10 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
             projectId: scope,
             workerId: receiver === bot.id && worker && !previous ? worker : undefined,
             mode,
+            ...(selectable && custom && {
+              workerProvider:engine.provider??'codex', workerModel:engine.model || undefined,
+              workerEffort:engine.effort || undefined,
+            }),
             previousTaskId: previous?.taskId,
             prop,
             maxReports: reports,
@@ -144,6 +154,13 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
           {receiver === bot.id && <WorkerField bot={bot} id={worker} onPick={pick} />}
         </>
       )}
+      {selectable && <>
+        <label className="row">
+          <input type="checkbox" checked={custom} onChange={e=>override(e.target.checked)} />
+          {tr('为本次派工选择引擎')}
+        </label>
+        {custom && <ChatChoice value={engine} change={setEngine} ready={setReady} />}
+      </>}
       {blocked && <small className="caution">{tr("这个 Worker 正忙，可改为新建或向当前任务补充要求。")}</small>}
       <details className="more-options">
         <summary>{tr("依赖、工具与验收")}</summary>
@@ -187,7 +204,7 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
       <Footer
         busy={busy}
         label={tr("确认派工")}
-        disabled={!title.trim() || !brief.trim() || blocked || (!!(board || basis) && !snippet)}
+        disabled={!title.trim() || !brief.trim() || !!(selectable && custom && !ready) || blocked || (!!(board || basis) && !snippet)}
       />
     </form>
   );
@@ -225,6 +242,9 @@ const logs: Record<string, string> = translated({
   source_changed: '依据已变更',
   project_decision: '全队决定',
   subagent: '原生子代理活动',
+  model:'引擎返回的模型',
+  dispatch_failed:'等待引擎重试',
+  dispatch_retry:'重试',
   upstream_changed: '前置任务已变更',
 });
 
@@ -299,6 +319,13 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
         <Time at={t.updatedAt} />
       </div>
       <h2>{t.title}</h2>
+      {t.engine && <div className="caption">
+        <strong>{providerName(t.engine.provider)}</strong>
+        {t.engine.model && <div>{tr('已请求模型')} · {t.engine.model} {t.engine.effort}</div>}
+        {t.engine.observedModel && <div>{tr('引擎返回的模型')} · {t.engine.observedModel}</div>}
+        {t.engine.rerouted && <div className="caution">{tr('引擎报告已改道')}</div>}
+      </div>}
+      {t.dispatchIssue && <details className="caution"><summary>{tr('等待引擎重试')}</summary>{t.dispatchIssue}</details>}
       {t.stale && <div className="notice caution">{tr("这项工作所依据的消息已更正或撤回。")}</div>}
       {d.brief && <p className="plain">{d.brief}</p>}
       <div className="route">

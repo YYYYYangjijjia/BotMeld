@@ -1,5 +1,6 @@
 // Each member owns a separate binding per provider. Only explicitly managed
 // sessions receive workspace tools. Discovery and quick chats remain isolated.
+import type { InlineImage, Media } from './materials.ts';
 import { intentPolicy, parseIntent, type Intent } from './codex/intent.ts';
 import { Host } from './codex/host.ts';
 import { ResumeTools } from './codex/resume-tools.ts';
@@ -24,6 +25,8 @@ export type EngineInfo = Awaited<ReturnType<typeof inspectCodex>> & {
 };
 export type ChatOptions = { root: string; claude?: PersonalCLI; antigravity?: PersonalCLI };
 export type ChatBinding = {
+  profileHash?: string;
+  ephemeral?: true;
   workspace?: string;
   legacyCwd?: true;
   nativeId: string;
@@ -32,7 +35,7 @@ export type ChatBinding = {
 };
 type Output = (event: EngineEvent) => void;
 type Window = NonNullable<Awaited<ReturnType<typeof inspectCodex>>['quota']>['primary'];
-type Params = { intent?: true; managed?: Managed; model?: string; effort?: string; saved?: ChatBinding };
+type Params = { ephemeral?: boolean; intent?: true | string; managed?: Managed; model?: string; effort?: string; saved?: ChatBinding };
 type Child = Host['child'];
 
 const agent = `---
@@ -186,6 +189,7 @@ type Turn = {
   clientId: string;
   text: string;
   observed: boolean;
+  observedModel?: string;
   stopping: boolean;
   done: ReturnType<typeof Promise.withResolvers<boolean>>;
 };
@@ -208,6 +212,12 @@ export class ChatSession {
   private closing?: Promise<boolean>;
   private ready = false;
   private confirmedToolFree = false;
+  private imageInput = false;
+  media(): Media {
+    if (!this.tools) throw new Fault('text_only_engine', 409);
+    const images = this.provider === 'claude' || this.imageInput;
+    return { textBytes: 0, imageBytes: 0, images: images ? [] : undefined };
+  }
   threadId: string = randomUUID();
   accountKey = '';
   model = '';
@@ -239,6 +249,10 @@ export class ChatSession {
     if (!claude && existsSync(join(env.HOME!, '.gemini/config/hooks.json')))
       throw new Fault('native_unverified');
     const work = params.managed;
+    // Transient Workers still go through login, policy, MCP and model checks.
+    // The probe path is unrelated and cannot resume managed state.
+    if (params.saved?.ephemeral || (params.ephemeral && (!claude || !work || work.policy.write || params.saved || probe)))
+      throw new Fault('native_unverified');
     if (work && params.saved?.workspace && digest(directory(work.cwd)) !== params.saved.workspace)
       throw new Fault('native_changed', 409);
     const legacy = !!params.saved && (!params.saved.workspace || params.saved.legacyCwd);
@@ -277,10 +291,10 @@ export class ChatSession {
           '--include-partial-messages',
           '--replay-user-messages',
           ...(probe && !work && !params.intent ? [] : [params.saved ? '--resume' : '--session-id', id]),
-          ...(probe ? ['--no-session-persistence'] : []),
+          ...(probe || params.ephemeral ? ['--no-session-persistence'] : []),
           ...(params.intent ? [
             '--system-prompt',
-            intentPolicy + '\nReturn only one JSON object with keys "action" (search, handoff, none) and "subject" (string).',
+            typeof params.intent === 'string' ? params.intent : intentPolicy + '\nReturn only one JSON object with keys "action" (search, handoff, none) and "subject" (string).',
           ] : []),
           ...(params.model ? ['--model', params.model] : []),
           ...(params.effort ? ['--effort', params.effort] : []),
@@ -317,6 +331,8 @@ export class ChatSession {
       if (params.saved && session.accountKey !== params.saved.accountKey) throw new Fault('profile_changed');
       if (params.model && !session.info.models.some((m) => m.id === params.model))
         throw new Fault('unknown_model');
+      if (params.effort && !session.info.models.find((m) => m.id === params.model)?.efforts.includes(params.effort))
+        throw new Fault('unsupported_effort', 409);
       if (!session.info.signedIn && !probe) throw new Fault('login_required', 409);
       session.ready = true;
       return session;
@@ -403,6 +419,8 @@ export class ChatSession {
     const init = object(await wire.request('initialize', { protocolVersion: 1, clientCapabilities: {} }));
     if (init.protocolVersion !== 1 || object(init.agentInfo).name !== 'Antigravity ACP Server')
       throw new Fault('native_unsupported');
+    this.imageInput = record(init.agentCapabilities) && record(init.agentCapabilities.promptCapabilities) &&
+      init.agentCapabilities.promptCapabilities.image === true;
     const scope = join(
       env.XDG_CONFIG_HOME || join(env.HOME!, '.config'),
       'antigravity/credential-user-scope',
@@ -614,6 +632,17 @@ export class ChatSession {
       throw new Fault('native_policy_mismatch');
     if (d.type === 'system' && d.subtype === 'init')
       this.confirmedToolFree = Array.isArray(d.tools) && d.tools.length === 0;
+    const actual = d.type === 'system' && d.subtype === 'init' ? d.model :
+      d.type === 'assistant' && record(d.message) ? d.message.model : undefined;
+    if (typeof actual === 'string' && current.observedModel !== actual && /^[a-z0-9][a-z0-9_.:/-]{0,119}$/i.test(actual)) {
+      // Common CLI selectors such as "sonnet" resolve to dated model IDs.
+      // A different model family, however, must not pass as the chosen one.
+      const family = (id: string) => /(?:^|-)(sonnet|opus|haiku)(?:-|$)/i.exec(id)?.[1]?.toLowerCase();
+      current.observedModel = actual;
+      const requested = family(this.model);
+      const rerouted = !!(requested && family(actual) && requested !== family(actual));
+      this.emit({ type: 'turn.model', turnId: current.id, model: actual, ...(rerouted && { rerouted: true as const }) });
+    }
     if (record(d.message) && Array.isArray(d.message.content)) {
       for (const block of d.message.content) {
         if (!record(block)) continue;
@@ -701,7 +730,7 @@ export class ChatSession {
     return this.running?.id;
   }
   get busy() {
-    return !!this.running;
+    return !!this.running || !!this.tools?.requests.size;
   }
   get stopped() {
     return this.closed;
@@ -709,10 +738,12 @@ export class ChatSession {
   async idleCheck() {
     return this.busy ? ('busy' as const) : ('clear' as const);
   }
-  async send(input: () => { text: string; clientUserMessageId: string }) {
+  async send(input: () => { text: string; clientUserMessageId: string; inlineImages?: InlineImage[] }) {
     if (this.closed || !this.proc.stdin.writable) throw new Fault('engine_closed');
     if (this.running) throw new Fault('turn_in_progress');
-    const { text, clientUserMessageId } = input();
+    const { text, clientUserMessageId, inlineImages = [] } = input();
+    if (inlineImages.length && (!this.tools || (this.wire && !this.imageInput)))
+      throw new Fault('text_only_engine', 409);
     const turn: Turn = {
       id: randomUUID(),
       clientId: clientUserMessageId,
@@ -725,7 +756,7 @@ export class ChatSession {
     this.running = turn;
     if (this.wire) {
       void this.wire
-        .request('session/prompt', { sessionId: this.threadId, prompt: [{ type: 'text', text }] }, 600000)
+        .request('session/prompt', { sessionId: this.threadId, prompt: [{ type: 'text', text }, ...inlineImages.map((image) => ({ type: 'image', ...image }))] }, 600000)
         .then((raw) => {
           const reason = object(raw).stopReason;
           this.complete(
@@ -734,7 +765,14 @@ export class ChatSession {
           );
         })
         .catch(() => this.lost());
-    } else this.write({ type: 'user', uuid: turn.id, message: { role: 'user', content: text } });
+    } else {
+      const content = inlineImages.length
+        ? [{ type: 'text', text }, ...inlineImages.map(({ mimeType, data }) => ({
+            type: 'image', source: { type: 'base64', media_type: mimeType, data },
+          }))]
+        : text;
+      this.write({ type: 'user', uuid: turn.id, message: { role: 'user', content } });
+    }
     this.emit({ type: 'turn.started', turnId: turn.id });
     return turn.id;
   }
@@ -747,6 +785,9 @@ export class ChatSession {
   // Classify the observed human input in a separate, private Claude process.
   // Never register MCP tools here, persist the probe, or fall back to another account.
   async intent(text: string, signal: AbortSignal): Promise<Intent> {
+    return parseIntent(await this.classify({utterance:text}, signal),text);
+  }
+  async classify(data: Dict, signal: AbortSignal, policy?: string): Promise<Dict> {
     if (this.provider !== 'claude' || !this.tools) throw new Fault('unsupported_method', 409);
     const turn = this.running;
     const current = () =>
@@ -762,7 +803,7 @@ export class ChatSession {
       probe = await ChatSession.open(
         this.options,
         'claude',
-        { intent: true, model: this.model === 'default' ? undefined : this.model },
+        { intent: policy ?? true, model: this.model === 'default' ? undefined : this.model },
         (event) => {
           if (event.type === 'message.completed') result = event.text;
           if (event.type === 'turn.completed') done.resolve(event.status === 'completed');
@@ -772,7 +813,7 @@ export class ChatSession {
       );
       if (!current()) throw new Fault('stale_turn', 409);
       if (!probe.info.signedIn || probe.accountKey !== this.accountKey) throw new Fault('profile_changed');
-      await probe.send(() => ({ text: JSON.stringify({ utterance: text }), clientUserMessageId: 'intent' }));
+      await probe.send(() => ({ text: JSON.stringify(data), clientUserMessageId: 'intent' }));
       if (!(await done.promise) || !probe.confirmedToolFree || !result || !current())
         throw new Fault('intent_unavailable', 409);
       let value: Dict;
@@ -781,7 +822,7 @@ export class ChatSession {
       } catch {
         throw new Fault('intent_unavailable', 409);
       }
-      return parseIntent(value, text);
+      return value;
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', stop);

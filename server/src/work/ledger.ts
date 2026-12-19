@@ -208,12 +208,16 @@ export class Ledger {
       sessionId: m.sessionId,
       name: m.name,
       title: m.title,
+      provider: m.provider,
+      model: m.model,
+      effort: m.effort,
       role: m.role,
       scope: m.scope,
       creatorId: m.creatorId,
       managerId: m.managerId,
       departure: m.departure,
       routineId: m.routineId,
+      temporary: m.temporary,
       globalId: m.globalId,
       pet: this.appearance(m),
       inherits: !m.pet && !!(m.creatorId || m.globalId),
@@ -243,7 +247,7 @@ export class Ledger {
       return {
         bots: this.roster(b)
           .filter((m) => m.role === 'bot' && !m.departure)
-          .map((m) => ({ id: m.id, name: m.name, title: m.title })),
+          .map(({ id, name, title, provider, model, effort }) => ({ id, name, title, provider:provider ?? 'codex', model, effort })),
         projects: [],
       };
     const bots = this.db
@@ -253,7 +257,9 @@ export class Ledger {
       .all()
       .map((row) => {
         const m = decode<Member>(row)!;
-        return { id: m.id, name: m.name, title: m.title };
+        return {
+          id: m.id, name: m.name, title: m.title, provider: m.provider ?? 'codex', model: m.model, effort: m.effort,
+        };
       });
     const projects = this.db
       .prepare("SELECT project,data FROM project_grants WHERE bot=? AND json_extract(data,'$.mode')<>'none'")

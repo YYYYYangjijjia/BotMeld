@@ -1,0 +1,196 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { team } from './team.ts';
+import { engineFixture } from './chat-fixture.ts';
+import { until } from './util.ts';
+
+test('on-demand capability discovery and isolated three-engine review retain selected and observed models', async (t) => {
+  const { script, l, w, state, control, worker, task, replies, chat } = team(t, {
+    chatEngines: engineFixture(t),
+  });
+  const result = await script('owner', 'work_capabilities', {});
+  assert.doesNotMatch(result, /PRIVATE|email|workspace|cwd/);
+  const { inherited, providers } = JSON.parse(result);
+  assert.deepEqual(inherited, { provider: 'codex' });
+  assert.deepEqual(
+    providers.map((p: { provider: string }) => p.provider),
+    ['codex', 'claude', 'antigravity'],
+  );
+  assert.ok(providers.every((p: { signedIn: boolean }) => p.signedIn));
+  assert.equal(providers[0].capabilities.receiptReconciliation, 'persistent-thread');
+  assert.equal(providers[1].capabilities.temporaryNative, true);
+  assert.equal(providers[2].capabilities.temporaryNative, false);
+  assert.equal(providers[2].capabilities.profileUpdate, 'confirm');
+  assert.deepEqual(providers[1].models[0], { id: 'sonnet', efforts: ['high'], isDefault: false });
+  assert.deepEqual(providers[2].models[0].efforts, []);
+  const { taskId: a } = JSON.parse(
+    await script('owner', 'work_delegate', {
+      key: 'one',
+      title: 'Independent A',
+      brief: 'explicit-codex',
+      workerProvider: 'codex',
+      workerModel: 'large',
+      workerEffort: 'low',
+    }),
+  );
+  await until(() => l.task(a).progress);
+  const b = task('owner', 'Independent B', 'explicit-claude', {
+    workerProvider: 'claude',
+    workerModel: 'sonnet',
+    workerEffort: 'high',
+  });
+  const c = task('owner', 'Independent C', 'explicit-agy', {
+    workerProvider: 'antigravity',
+    workerModel: 'gem-high',
+  });
+  assert.equal(new Set([a, b, c].map((id) => worker(id).sessionId)).size, 3);
+  await until(() => l.task(b).status === 'submitted' && l.task(c).status === 'submitted');
+  assert.deepEqual(w.summary(l.bot('owner'), l.task(a)).engine, {
+    provider: 'codex',
+    model: 'large',
+    observedModel: 'large',
+    effort: 'low',
+  });
+  assert.deepEqual(l.task(b).engine, {
+    provider: 'claude',
+    model: 'sonnet',
+    observedModel: 'claude-sonnet-4',
+    effort: 'high',
+  });
+  assert.deepEqual(l.task(c).engine, {
+    provider: 'antigravity',
+    model: 'gem-high',
+    observedModel: 'gem-high',
+  });
+  assert.equal(w.desk('owner').members.find((member) => member.id === worker(c).id)?.model, 'gem-high');
+  await chat('owner', 'hello');
+  await until(() => replies('owner').some((r) => r.text.includes('hello')));
+  assert.equal(l.task(a).status, 'running');
+  control('owner', a, 'pause');
+  await until(() => l.task(a).status === 'paused');
+  await until(
+    () =>
+      replies('owner').some((r) => r.text === 'Claude proof') &&
+      replies('owner').some((r) => r.text === 'AGY proof'),
+  );
+  for (const id of [b, c]) control('owner', id, 'accept');
+  assert.equal(state(worker(a).sessionId)?.active, undefined);
+  assert.equal(w.desk('owner').current[0]?.taskId, a);
+  assert.ok([b, c].every((id) => l.task(id).status === 'accepted'));
+});
+
+test('worker choices reject stale, mixed or conflicting configuration before creating work; no silent reassignment', async (t) => {
+  const { app, cmd, l, task, worker, control } = team(t, { chatEngines: engineFixture(t) });
+  await app.inspect();
+  await app.inspect('claude');
+  cmd('owner', 'bot', { name: 'Owner', model: 'small', effort: 'low' });
+  const idle = cmd('owner', 'worker', { name: 'Existing' }).workerId!;
+  assert.throws(() => task('owner', 'Bad', 'review', { workerModel: 'sonnet' }), /unknown_model/);
+  assert.throws(
+    () =>
+      task('owner', 'Bad', 'review', {
+        workerProvider: 'claude',
+        workerModel: 'sonnet',
+        workerEffort: 'low',
+      }),
+    /unsupported_effort/,
+  );
+  assert.throws(
+    () => task('owner', 'Bad', 'review', { workerId: idle, workerModel: 'small' }),
+    /invalid_worker/,
+  );
+  assert.equal(l.list(l.bot('owner')).length, 0);
+  const id = task('owner', 'First', 'research', { workerModel: 'large' });
+  assert.equal(worker(id).effort, undefined);
+  control('owner', id, 'pause');
+  await until(() => l.task(id).status === 'paused' && !l.state(worker(id).sessionId)?.queue.length);
+  assert.throws(() => cmd(worker(id).sessionId, 'model', { model: 'small' }), /invalid_worker/);
+  const reassign = { taskId: id, version: l.task(id).version };
+  assert.throws(() => cmd('owner', 'reassign', { ...reassign, workerId: idle }), /invalid_worker/);
+  cmd('owner', 'reassign', reassign);
+  assert.equal(worker(id).model, 'large');
+  const same = task('owner', 'Inherit', 'research', { workerProvider: 'codex' });
+  assert.equal(worker(same).effort, 'low');
+  assert.equal(worker(same).model, 'small');
+});
+
+test('request owner can use work_assign fields; blocked explicit selection survives loss of inventory', async (t) => {
+  const { app, cmd, l, task, worker, control } = team(t, { chatEngines: engineFixture(t) });
+  await app.inspect('claude');
+  cmd('owner', 'bot', { name: 'Owner' });
+  cmd('peer', 'bot', { name: 'Peer' });
+  const request = task('owner', 'Delegate', 'explicit-claude', { ownerId: 'peer' });
+  cmd('peer', 'assign', {
+    taskId: request,
+    version: 1,
+    workerProvider: 'claude',
+    workerModel: 'sonnet',
+    workerEffort: 'high',
+  });
+  const blocked = task('peer', 'Later', 'explicit-claude', {
+    needs: [request],
+    workerProvider: 'claude',
+    workerModel: 'sonnet',
+    workerEffort: 'high',
+  });
+  assert.equal(l.task(blocked).status, 'blocked');
+  app.work.chatModels.clear();
+  await until(() => l.task(request).status === 'submitted');
+  control('peer', request, 'accept');
+  await until(() => l.task(blocked).status === 'submitted');
+  assert.equal(worker(blocked).provider, 'claude');
+  assert.equal(worker(blocked).model, 'sonnet');
+});
+
+test('provider changed a pinned model: no report, no acceptance, owner sees the observed alternate model', async (t) => {
+  const { app, cmd, l, task, control } = team(t, { chatEngines: engineFixture(t) });
+  await app.inspect();
+  await app.inspect('claude');
+  cmd('owner', 'bot', { name: 'Owner' });
+  const a = task('owner', 'A', 'model-redirect', { workerModel: 'small' });
+  const b = task('owner', 'B', 'wrong-family', { workerProvider: 'claude', workerModel: 'sonnet' });
+  for (const id of [a, b]) {
+    await until(() => l.task(id).status === 'needs_check');
+    assert.ok(l.task(id).engine?.rerouted);
+    assert.equal(l.task(id).reports.length, 0);
+    assert.throws(() => control('owner', id, 'accept'), /action_unavailable/);
+  }
+});
+
+test('failed start is visible to owner, queued for retry and can be independently cancelled', async (t) => {
+  const { cmd, l, task, control, replies, worker, state, app } = team(t, { chatEngines: engineFixture(t) });
+  app.work.chatModels.set('claude', [{ id: 'obsolete', efforts: [] }]);
+  cmd('owner', 'bot', { name: 'Owner' });
+  const id = task('owner', 'Unavailable', 'review', { workerProvider: 'claude', workerModel: 'obsolete' });
+  const sid = worker(id).sessionId;
+  await until(() => l.task(id).dispatchIssue === 'unknown_model');
+  assert.equal(l.task(id).status, 'queued');
+  assert.equal(state(sid)?.recovery?.status, 'failed');
+  assert.equal(state(sid)?.queue.length, 1);
+  await until(() => replies('owner').some((r) => r.text.includes('unknown_model')));
+  control('owner', id, 'cancel');
+  await until(() => !state(sid)?.recovery && !state(sid)?.queue.length);
+  assert.equal(l.task(id).status, 'cancelled');
+});
+
+test('independent provider quota notices do not suppress or resolve one another', (t) => {
+  const { app, store } = team(t);
+  const quota = (provider: 'codex' | 'claude', remainingPercent: number) =>
+    store.transaction(() =>
+      store.append(
+        provider,
+        { type: 'quota.updated', limits: { primary: { remainingPercent }, secondary: null } },
+        provider,
+      ),
+    );
+  const open = () =>
+    app.inbox
+      .page('test')
+      .items.filter((i) => i.kind === 'quota' && !i.closed)
+      .map((i) => i.sessionId);
+  quota('codex', 0);
+  quota('claude', 0);
+  assert.deepEqual(open(), ['codex', 'claude']);
+  quota('claude', 100);
+  assert.deepEqual(open(), ['codex']);
+});

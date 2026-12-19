@@ -44,7 +44,7 @@ export type State = {
   paused: boolean;
   archived: boolean;
   chatBindings?: Partial<Record<ChatProvider, ChatBinding>>;
-  binding?: { nativeId: string; accountKey: string; model: string; toolNames?: string[]; profileHash?: string };
+  binding?: { ephemeral?: true; nativeId: string; accountKey: string; model: string; toolNames?: string[]; profileHash?: string };
   active?: Active;
   followups?: Active['questions'];
   background?: 'busy' | 'unknown';
@@ -55,7 +55,9 @@ export type State = {
   // sending event. Never expose the provider's session or turn identifiers.
   flight?: {
     handoff?: string;
+    profileHash?: string;
     core?: string;
+    discovery?: {summary:string;known:string[];suggested:string[]};
     turnId: string;
     bindingKey: string;
     provider?: ChatProvider;

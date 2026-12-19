@@ -22,6 +22,7 @@ import { pets, shape, workerTools } from './portraits.ts';
 import { Appearance } from './PetStudio.tsx';
 import { ChatChoice, ModelPicker } from './Preferences.tsx';
 import { HarnessLink } from './Harness.tsx';
+import { ConnectionLink, LibraryLink } from './Connections.tsx';
 import { VoiceLink } from './VoiceSettings.tsx';
 import { RepositoryAccess, type Preview } from './Repositories.tsx';
 import { presetLocation, type Choice, type Spec, type Role } from './presets.ts';
@@ -479,7 +480,7 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
           </div>
           <Identity key={index + ':' + template} spec={member} update={set}>
             <Appearance pet={member.pet} set={(pet) => set({ ...member, pet })} />
-            {home.managedEngines && <DelegationPreference spec={member} update={set} />}
+            <DelegationPreference spec={member} update={set} />
             {home.managedEngines ? (
               <ChatChoice value={member} ready={ready}
                 change={v => set({ ...member, provider: v.provider, model: v.model, effort: v.effort })} />
@@ -512,6 +513,8 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
       )}
       {projectStyle(icon, symbol, color, tint)}
       {project && <HarnessLink projectId={project.id}/>}
+      {project && <LibraryLink projectId={project.id} />}
+      {project && <ConnectionLink projectId={project.id} />}
       {project && <VoiceLink projectId={project.id}/>}
       <Footer
         label={project ? tr('保存') : repository ? (writable ? tr('确认读写接入') : tr('确认只读接入')) : tr('创建项目')}
@@ -528,6 +531,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
     { busy, run } = useAction();
   const original = page.kind === 'profile' ? page.member : undefined;
   const m = home.members.find((v) => v.id === original?.id) ?? original;
+  const [profileVersion] = useState(m?.profileVersion);
   const worker = page.kind === 'newWorker' || m?.role === 'worker';
   const project = page.kind === 'newBot' ? page.project : undefined;
   const parent =
@@ -575,6 +579,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
             const result = await api.post('work', {
               kind: m ? 'profile' : worker ? 'worker' : 'bot',
               sessionId: m?.sessionId ?? parent?.sessionId ?? 'bot_' + operationId(),
+              profileVersion,
               name: spec.name.trim(),
               projectId: project?.id,
               ...metadata(spec),
@@ -624,7 +629,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
         }}
       />
       <Identity spec={spec} update={update} />
-      {!worker && !m?.quick && home.managedEngines && <DelegationPreference spec={spec} update={update} />}
+      {!worker && !m?.quick && <DelegationPreference spec={spec} update={update} />}
       {!m && (!worker || home.managedEngines) && <ChatChoice value={spec} ready={ready}
         change={v => update({ ...spec, provider: v.provider, model: v.model, effort: v.effort })} />}
       {!m && worker && !home.managedEngines && data.engine && <ModelPicker engine={data.engine} value={spec}
@@ -771,12 +776,14 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
             <small className="fill">{v.engine} · {v.archived ? tr('已归档') : v.current?tr('当前使用'):tr('可接续')}
             {v.compactions>0 && tr(' · 已压缩 {0} 次',v.compactions)}
             {v.capacity && v.used!==undefined && tr(' · 上下文 {0}%',Math.round(100*v.used/v.capacity))}
-            {v.reason && ' · '+(v.reason==='manual'?tr('手动刷新'):v.reason==='context_full'?tr('上下文已满'):tr('原会话失效'))}</small>
+            {v.reason && ' · '+(v.reason==='ephemeral_ended'?tr('临时会话已释放'):v.reason==='manual'?tr('手动刷新'):v.reason==='context_full'?tr('上下文已满'):tr('原会话失效'))}</small>
             {(v.archived||v.lastAt) && <small>{new Date((v.archived||v.lastAt)!).toLocaleString(locale())}</small>}
           </div>)}
         </details>
       </section>}
       {m && !m.direct && <HarnessLink memberId={m.id}/>}
+      {m && !m.quick && !m.direct && <LibraryLink memberId={m.id} />}
+      {m && !m.quick && !m.direct && <ConnectionLink memberId={m.id} />}
       <Footer
         label={m ? tr('保存') : worker ? tr('创建 Worker') : tr('创建助手')}
         busy={busy}

@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Message, Tool, Timeline } from './api.ts';
-import { useUI, memberName, openTask, ref, taskLabels } from './context.ts';
+import { useAction, useUI, memberName, openTask, ref, taskLabels } from './context.ts';
 import { Avatar, CopyButton, Icon, Loading, Time, day } from './shared.tsx';
 import { Rich } from './Rich.tsx';
 import type { Outgoing } from './client.ts';
@@ -41,6 +41,9 @@ function receipt(m: Message) {
   return m.delivery ? states[m.delivery] : null;
 }
 const tools: Record<string, string> = translated({
+  profile_update:'更新工作约定',
+  profile_read:'查看工作约定',
+  work_capabilities:'查看可用引擎',
   quick_search: '检索独立对话',
   quick_read: '核对来源原文',
   quick_handoff: '转交给助手',
@@ -219,6 +222,7 @@ function Bubble({ m }: { m: Message }) {
         {!m.withdrawn && <Chips files={m.attachments} />}
         {m.status === 'streaming' && <span className="pulse" aria-label={tr("正在输入")} />}
       </div>
+      {mine && !m.withdrawn && <><Agreement message={m} /><ExtensionFeedback message={m} /></>}
       {mine && !m.withdrawn && <MonitorProposals message={m} />}
       {source && !m.withdrawn && (
         <button
@@ -579,4 +583,70 @@ export function Messages() {
       )}
     </div>
   );
+}
+
+function Agreement({ message }: { message: Message }) {
+  const {data, home, api, online} = useUI();
+  const {busy,run} = useAction();
+  const c = data.timeline?.profileChanges?.find(v=>v.messageId===message.id && v.sourceVersion===message.version);
+  if(!c || c.status==='dismissed') return null;
+  const member=home.members.find(m=>m.sessionId===message.sessionId);
+  const current=member?.profileVersion===c.version;
+  const update=(action:'apply'|'undo'|'dismiss')=>void run(()=>api.post('work',{
+    kind:'profileChange', sessionId:message.sessionId, messageId:message.id, sourceVersion:c.sourceVersion,version:c.version,action,
+  }));
+  const pending=c.status==='pending';
+  const label=c.field==='delegation'?tr('已更新派工偏好'):tr('已更新工作指令');
+  return <div className="agreement">
+    <details>
+      <summary>{c.status==='undone'?tr('已撤销更改'):pending?tr('待确认更改'):'✓ '+label} · {tr('查看')}</summary>
+      <small>{c.field==='delegation'?tr('派工偏好'):tr('工作指令')} · v{c.version} · <Time at={c.resolvedAt??c.at} full /></small>
+      {c.previous && <del>− {c.previous}</del>}
+      {c.replacement && <div>+ {c.replacement}</div>}
+      {!current && c.status!=='undone' && <small>{tr('已被后续更改替代')}</small>}
+    {pending && <>
+      {current && <button className="link" disabled={busy||!online} onClick={()=>update('apply')}>{tr('应用更改')}</button>}
+      <button className="link" disabled={busy||!online} onClick={()=>update('dismiss')}>{tr('放弃更改')}</button>
+    </>}
+    </details>
+    {current && c.status==='applied' && <button className="link" disabled={busy||!online} onClick={()=>update('undo')}>{tr('撤销更改')}</button>}
+
+  </div>;
+}
+
+function ExtensionFeedback({message}:{message:Message}){
+  const {home,data,api,online,open}=useUI();
+  const {busy,run}=useAction();
+  const skill=home.library&&data.timeline?.skillChanges?.find(c=>c.messageId===message.id);
+  const services=home.connections?data.timeline?.serviceChanges?.filter(c=>c.messageId===message.id):undefined;
+  const owner=home.members.find(m=>m.sessionId===message.sessionId);
+  const proposal=skill&&skill.proposal;
+  const access=translated({private:'仅限所属 Bot',discoverable:'可发现，可委派',shared:'可直接读取'});
+  const resolve=(action:'approve'|'dismiss')=>proposal&&void run(()=>api.post('library',{
+    action,sessionId:message.sessionId,messageId:message.id,revision:proposal.revision,skillId:proposal.skillId,version:proposal.version
+  }));
+  const memberLabel=(id:string)=>home.members.find(m=>m.id===id)?.name??id;
+  if(!skill&&!services?.length)return null;
+  return <>
+    {skill&&<div className="agreement">
+      {proposal&&<div>
+        <b>{tr('确认技能共享范围')} · {proposal.name}</b>
+        <p>{proposal.scope==='global'?tr('全局技能'):proposal.scope==='project'?
+           home.projects.find(p=>p.id===proposal.ownerId)?.name??proposal.ownerId:memberLabel(proposal.ownerId)}
+           {' · '}{access[proposal.visibility]}{' · '}
+           {proposal.shareWith.length?proposal.shareWith.map(memberLabel).join('、'):
+            proposal.visibility==='private'?memberLabel(proposal.ownerId):tr('范围内所有成员')}</p>
+        <button className="link" disabled={busy||!online} onClick={()=>resolve('approve')}>{tr('确认修改')}</button>
+        <button className="link" disabled={busy||!online} onClick={()=>resolve('dismiss')}>{tr('放弃更改')}</button>
+      </div>}
+      {!proposal&&<span>{skill.current?tr('技能已更新'):tr('已有新版本')} · {skill.name} v{skill.version}</span>}
+      <button className="link" onClick={()=>open({kind:'library',skillId:skill.skillId})}>{tr('查看')}</button>
+      {skill.canPrivatize&&owner&&<button className="link" disabled={busy||!online} onClick={()=>void run(()=>api.post('library',{action:'update',skillId:skill.skillId,version:skill.version,scope:'bot',ownerId:owner.globalId??owner.id,visibility:'private',shareWith:[]}))}>{tr('改为私有')}</button>}
+      {!proposal&&skill.current&&<button className="link" disabled={busy||!online} onClick={()=>void run(()=>api.post('library',{action:'undo',skillId:skill.skillId,version:skill.version}))}>{tr('撤销更改')}</button>}
+    </div>}
+    {services?.map(c=><div key={c.serviceId} className="agreement">
+      <span>{c.name} · {c.issue?tr('连接测试失败'):c.draft?tr('待配置连接'):c.enabled?tr('服务已启用'):tr('服务已停用')}</span>
+      <button className="link" onClick={()=>open({kind:'connections',serviceId:c.serviceId,tab:c.draft?'edit':'details'})}>{tr('管理连接')}</button>
+    </div>)}
+  </>;
 }

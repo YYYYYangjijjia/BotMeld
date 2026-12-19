@@ -26,7 +26,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import type { Member, Task } from './api.ts';
+import { providerName, type Member, type Task } from './api.ts';
 import { caption, memberName, openTask, status, taskLabels, teamBots, type Panel, useUI } from './context.ts';
 import { Avatar, Badge, Empty, Icon, ProjectIcon, Row, Time } from './shared.tsx';
 import { IssueRow } from './Questions.tsx';
@@ -97,11 +97,12 @@ export function Job({ t }: { t: Task }) {
       titleText={t.title}
       detail={
         <>
+          {t.engine && <>{providerName(t.engine.provider)} · </>}
           {project ? project.name + ' · ' : ''}T-{t.number} ·{' '}
           {t.executor?.name ?? memberName(home, t.ownerId)} · <Time at={t.updatedAt} />
         </>
       }
-      tail={<span className={'job-status ' + t.status}>{t.stale ? tr('依据变更') : taskLabels[t.status]}</span>}
+      tail={<span className={'job-status ' + t.status}>{t.stale ? tr('依据变更') : t.dispatchIssue ? tr('等待引擎重试') : taskLabels[t.status]}</span>}
       onClick={() => openTask(ui, t)}
     />
   );
@@ -285,7 +286,7 @@ function Seat({ m }: { m: Member }) {
         <strong className="clip">{m.name}</strong>
         <small className="clip">
           {m.role === 'worker' && m.creatorId && !m.title
-            ? memberName(home, m.managerId ?? m.creatorId) + tr(' 的 Worker')
+            ? [providerName(m.provider),m.model].filter(Boolean).join(' · ')
             : caption(m)}
         </small>
         <small
@@ -313,7 +314,8 @@ function Seat({ m }: { m: Member }) {
 function People() {
   const { bot, data, project, open } = useUI();
   const [mode, setMode] = useState<'seats' | 'org' | 'live'>('seats');
-  const members = data.desk?.members.filter((m) => !m.routineId || m.pinned) ?? [];
+  const temporary = data.desk?.members.filter(m => (m.temporary || m.routineId) && !m.pinned) ?? [];
+  const members = data.desk?.members.filter((m) => !(m.routineId || m.temporary) || m.pinned) ?? [];
   const bots = members.filter((m) => m.role === 'bot' && !m.archived);
   const archived = members.filter((m) => m.archived);
   const coordinator = bots.find((m) => m.id === project?.coordinatorId) ?? bot;
@@ -361,6 +363,14 @@ function People() {
       {mode !== 'seats' && coordinator && (
         <Relationships key={mode} stars={mode === 'live'} leader={coordinator} group={members} />
       )}
+      {temporary.length > 0 && (
+        <details className="more-options">
+          <summary>{tr('临时 Worker')} · {temporary.length}</summary>
+          <div className="seats">
+            {temporary.map(m => <Seat key={m.id} m={m} />)}
+          </div>
+        </details>
+      )}
       {archived.length > 0 && (
         <Group
           name={
@@ -386,7 +396,7 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
   const { data, bot, project, home, open, showProject, go } = useUI();
   const [scope, choose] = useState('all');
   const desk = data.desk;
-  const workers = desk?.members.filter((m) => m.role === 'worker' && (!m.routineId || m.pinned) && !m.archived) ?? [];
+  const workers = desk?.members.filter((m) => m.role === 'worker' && (!(m.routineId || m.temporary) || m.pinned) && !m.archived) ?? [];
   const relatedProjects =
     !bot || project
       ? []

@@ -177,6 +177,8 @@ test(
       await button('确认撤回').click();
       await p.locator('.board-post').filter({ hasText: '消息已撤回' }).waitFor();
       await tab('成员').click();
+      assert.equal(await p.locator('nav .identity').filter({hasText: '样本核查'}).count(), 0);
+      await p.locator('.right summary').filter({hasText:'临时 Worker'}).click();
       await p.locator('.seat').filter({ hasText: '样本核查' }).waitFor();
       await button('展开右栏').click();
       await shot('team');

@@ -88,7 +88,7 @@ function Card({
       <div className="row">
         {plan.mode === 'alert' ? <Bell size={16} /> : <CalendarClock size={16} />}
         <strong className="fill">
-          {frequency(plan.weekdays)} · {plan.time}
+          {plan.intervalHours ? tr('每 {0} 小时',plan.intervalHours) : plan.monthDay ? tr('每月 {0} 日',plan.monthDay) : frequency(plan.weekdays)} · {plan.time}
         </strong>
         <small>{zoneLabel(plan.timeZone)}</small>
         <Icon
@@ -258,7 +258,10 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
   const [time, setTime] = useState(routine?.time ?? '08:30');
   const [zone, choose] = useState(routine?.timeZone ?? local);
   const [weekdays, select] = useState(routine?.weekdays ?? days);
+  const [monthly, setMonthly] = useState(routine?.monthDay ?? 1);
+  const [hours, setHours] = useState(routine?.intervalHours ?? 2);
   const [repeat, cycle] = useState(
+    routine?.intervalHours ? 'interval' : routine?.monthDay ? 'monthly' :
     weekdays.length === 7 ? 'daily' : weekdays.join() === workdays.join() ? 'workdays' : 'weekly',
   );
   const [projects, link] = useState(routine?.projectIds ?? []);
@@ -292,7 +295,7 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
               : { action: 'create' }),
             time,
             timeZone: zone,
-            weekdays,
+            ...(repeat==='monthly' ? {monthDay:monthly} : repeat==='interval' ? {intervalHours:hours} : {weekdays}),
             text,
             mode,
             ...(heavy && {
@@ -376,12 +379,22 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
             <option value="daily">{tr('每天')}</option>
             <option value="workdays">{tr('工作日（周一至周五）')}</option>
             <option value="weekly">{tr('每周自选')}</option>
+            {desk.calendarRules && <>
+              <option value="monthly">{tr('每月固定日期')}</option>
+              <option value="interval">{tr('按小时间隔')}</option>
+            </>}
           </select>
         </Field>
-        <Field label={tr('执行时间')}>
+        <Field label={repeat==='interval'?tr('首次执行时间'):tr('执行时间')}>
           <input type="time" value={time} required onChange={(e) => setTime(e.target.value)} />
         </Field>
       </div>
+      {repeat==='monthly' && <Field label={tr('每月第几日')} hint={tr('当月没有该日期时跳过。')}>
+        <input type="number" min={1} max={31} required value={monthly||''} onChange={e=>setMonthly(Number(e.target.value))}/>
+      </Field>}
+      {repeat==='interval' && <Field label={tr('间隔小时数')}>
+        <input type="number" min={1} max={24} required value={hours||''} onChange={e=>setHours(Number(e.target.value))}/>
+      </Field>}
       {repeat === 'weekly' && (
         <div className="routine-days" role="group" aria-label={tr('每周执行日')}>
           {days.map((n) => (

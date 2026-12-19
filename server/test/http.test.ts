@@ -127,6 +127,8 @@ test('CLI starts on a private loopback socket with no eager model calls and shut
     await closed;
     const path = join(state, 'server.sqlite');
     if (statSync(path, { throwIfNoEntry: false })) unlinkSync(path);
+    const skills = join(state,'skills');
+    if (statSync(skills,{throwIfNoEntry:false})) rmdirSync(skills);
     rmdirSync(state);
   });
   await until(() => output.includes('port ') || child.exitCode !== null);
@@ -135,6 +137,7 @@ test('CLI starts on a private loopback socket with no eager model calls and shut
   const client = new Client(port, token);
   assert.deepEqual(await client.snapshot(), { cursor: 0, sessions: [] });
   assert.equal(statSync(join(state, 'server.sqlite')).mode & 0o777, 0o600);
+  assert.equal(statSync(join(state, 'skills')).mode & 0o777, 0o700);
   child.kill('SIGTERM');
   const [code] = await closed;
   assert.equal(code, 0);

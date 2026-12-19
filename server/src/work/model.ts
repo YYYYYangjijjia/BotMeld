@@ -17,6 +17,7 @@ export type Member = {
   title?: string;
   instructions?: string;
   delegation?: string;
+  profileVersion?: number;
   quick?: true;
   hidden?: boolean;
   archivePending?: boolean;
@@ -36,6 +37,7 @@ export type Member = {
   pinned: boolean;
   archived: boolean;
   retire?: boolean;
+  temporary?: true; // A fresh per-assignment Worker until pinned or explicitly reused.
   routineId?: string; // An unpinned per-run Worker lives under this plan.
 };
 export type Project = { id: string; name: string; coordinatorId: string; icon?: string; color?: string };
@@ -78,6 +80,13 @@ export type Intervention = {
   decision?: Ref;
 };
 export type Artifact = { version: number; name: string; digest: string; bytes: number; summary: string };
+export type WorkerEngine = {
+  provider: 'codex' | 'claude' | 'antigravity';
+  model?: string;
+  effort?: string;
+  observedModel?: string;
+  rerouted?: true;
+};
 export type Task = {
   id: string;
   number: number;
@@ -87,6 +96,9 @@ export type Task = {
   scope: Scope;
   createdBy: string;
   delegatedBy: string;
+  attachmentIds?: string[];
+  skillIds?: string[];
+  toolGrants?: { id: string; version: number }[];
   chain: string[];
   ownerId: string;
   assignedBy?: string;
@@ -99,7 +111,11 @@ export type Task = {
   notifyCoordinator?: boolean;
     projects: { id: string; epoch: number }[];
   };
-  workerProvider?: 'codex' | 'claude' | 'antigravity';
+  workerProvider?: WorkerEngine['provider'];
+  workerModel?: string;
+  workerEffort?: string;
+  engine?: WorkerEngine;
+  dispatchIssue?: string;
   executorId?: string;
   origin: { botId: string; sessionId: string; turnId?: string; basedOn: Ref[]; sourceDevice?: string };
   reportTo: { botId: string; sessionId: string };

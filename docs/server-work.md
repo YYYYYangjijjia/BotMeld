@@ -1,6 +1,22 @@
 # 委派、用户请求与工作回放
 
-适用范围是单用户、回环地址、本机 Codex。启动和费用说明见 [Server README](../server/README.md)。以下接口与[原型演示](../prototype/README.md#在入口对话处理-worker-请求)分别验收，客户端可直接按这份契约联调。所有时间均按服务端 Unix 毫秒记录，原生额度窗口除外。
+适用范围是单用户、回环地址和服务账户已配置的原生引擎。启动和费用说明见 [Server README](../server/README.md)。以下接口与[原型演示](../prototype/README.md#在入口对话处理-worker-请求)分别验收，客户端可直接按这份契约联调。所有时间均按服务端 Unix 毫秒记录，原生额度窗口除外。
+
+## 跨引擎派工与成员配置（0.3.6）
+
+入口 Bot 可以直接完成简单任务。需要独立执行、长期跟进、跨引擎处理或单独中断时，委派给受管 Worker。已有专业同事可直接接单。原生 Subagent 由当前引擎调度和管理。任务状态、报告、复核与验收仍以同一个 BotMeld 任务为准。
+
+| 操作 | 约定 |
+| --- | --- |
+| `capability_search` | 根据任务描述找工具、方法和协作者。返回的负责人可用于派工。详见[检索、权限和失效](capability-discovery.md) |
+| `work_capabilities({provider?, offset?})` | 核对可用引擎、登录、模型及强度，每个引擎每页至多 16 个模型。能力探测不消耗模型轮次，不保证配额 |
+| `work_delegate`、`work_assign` | 新 Worker 可指定 `workerProvider`、`workerModel`、`workerEffort`，复用已有成员时保留其配置。委托另一位 Bot 时指定 `ownerId`，由接手方决定如何执行。用户指定的引擎不可用要报告缺口 |
+| 任务材料及工具 | 委派时以 `attachmentIds` 选择有权使用的来源附件。直接分派 Worker 可指定 `skillIds` 和 `toolIds`，分别最多 12 和 16 个。跨 Bot 委托不转授这些工具。版本变化、撤权或任务结束后重新校验 |
+| `profile_read`、`profile_update` | 仅当前 Bot 的 `instructions` 或 `delegation`。提交已读版本，新增使用本轮直接人类要求的原文，替换须给出原整行 `previous`，删除另设 `remove`。不接受整份配置覆盖、权限提升或引用他人指令 |
+
+多模型独立审阅每个引擎一个新任务、独立会话和操作键。只分发共同的原始材料。入口 Bot 立即返回聊天，按异步回报检查缺失、失败和分歧。对已收到的报告单独验收。新建 Worker 的临时显示状态与原生会话持久化分别决定，见[运行时约束](work-continuity.md)。
+
+工作偏好以来源消息和版本去重。Codex 和 Claude Code 通过无工具的独立核验确认持久修改意图。Antigravity 留给人类在原消息旁确认。返回 `pending` 时不得宣称已生效。聊天页的 `profileChanges` 展示差异和可操作状态。撤回或更正来源时，只能回退仍是最新的变更，禁止覆盖后续人工修改。新规则在下一独立轮次生效，当前明确要求优先。偏好不增加授权。
 
 ## 沿原始委派关系处理请求
 

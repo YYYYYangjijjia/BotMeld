@@ -50,6 +50,7 @@ const categories = {
     'invalid_config',
     'native_unsupported',
     'unknown_model',
+    'unsupported_effort',
     'text_only_engine',
     'invalid_codex_config',
     'unsupported_config_key',

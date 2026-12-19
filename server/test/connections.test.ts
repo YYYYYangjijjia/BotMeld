@@ -1,0 +1,374 @@
+import test, { type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { connected, request } from './connected.ts';
+import { catalog } from './extension-fixture.ts';
+import { until } from './util.ts';
+import type { ConnectionPage } from '../src/connections.ts';
+import type { LibraryResult } from '../src/library.ts';
+import { timeline } from '../src/workspace.ts';
+
+async function setup(t: TestContext, size = 2) {
+  const root = mkdtempSync(join(tmpdir(), 'bm-connection-'));
+  const f = await catalog(size);
+  const s = await connected(t, Date.now, [], undefined, {
+    extensions: { root, mcp: f.mcp, env: { HOME: root } },
+  });
+  t.after(async () => {
+    await s.server.close();
+    f.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  s.cmd('alice', 'bot', { name: 'Alice' });
+  s.cmd('david', 'bot', { name: 'David', title: 'Independent peer reviewer' });
+  const post = (data: unknown) => request<ConnectionPage>(s.admin, '/connections', data);
+  const save = { action: 'save', name: 'TikHub · xiaohongshu', url: f.url, scope: 'global' };
+  const update = async (data: unknown) => (await post(data)).services[0]!;
+  async function start(blocked: string[] = [], all = false) {
+    const c = await update(save);
+    const serviceId = c.serviceId;
+    const test = await post({ action: 'test', serviceId, version: c.version });
+    assert.equal(test.total, size);
+    assert.equal(test.services[0]?.status, 'disabled');
+    const allowed = all
+      ? Array.from({ length: size }, (_, i) => (i ? 'research_extra_' + i : 'research_lookup'))
+      : ['research_lookup'];
+    const d = await update({ ...save, serviceId, version: test.services[0]!.version, allowed, blocked });
+    return update({ action: 'enable', serviceId, version: d.version });
+  }
+  const skill = async (data: Record<string, unknown>) => {
+    const result = await request<LibraryResult>(s.admin, '/library', {
+      action: 'create',
+      body: 'Read the full paper.',
+      description: 'Independent peer review',
+      name: 'paper-review',
+      scope: 'bot',
+      ownerId: 'david',
+      ...data,
+    });
+    assert.equal(result.kind, 'detail');
+    return result.skill;
+  };
+  return { ...s, f, start, post, update, save, ext: root, skill };
+}
+test('management devices alone configure verified tools, shared across allowed Bots, revoked before reuse', async (t) => {
+  const { script, admin, pair, start, post, save, f, update } = await setup(t);
+  const c = (await pair('windows')).c;
+  await assert.rejects(request(c, '/connections'), /device_admin_required/);
+  await assert.rejects(request(c, '/library', { action: 'list' }), /device_admin_required/);
+  const { serviceId, version } = await start();
+  const toolId = serviceId + ':research_lookup';
+  await assert.rejects(post(save), /connection_duplicate/);
+  for (const id of ['alice', 'david']) {
+    const list = await script(id, 'tool_search', {});
+    assert.ok(list.includes(toolId), list);
+    assert.doesNotMatch(list, /research_extra|inputSchema/);
+    const cmd = { toolId, version, key: 'one', arguments: { sample: 'first' } };
+    const result = await script(id, 'tool_call', cmd);
+    assert.ok(result.includes(f.outputs.at(-1)!), result);
+  }
+  const page = await request<ConnectionPage>(admin, '/connections?serviceId=' + serviceId);
+  assert.equal(page.usage.length, 2);
+  const d = await update({ action: 'disable', version, serviceId });
+  await assert.rejects(post({ action: 'enable', version, serviceId }), /stale_connection/);
+  assert.equal((await update({ action: 'undo', version: d.version, serviceId })).enabled, false);
+  assert.doesNotMatch(await script('david', 'tool_search', {}), /research_lookup/);
+  assert.equal(f.calls.length, 2);
+});
+
+test('Worker grants are task and version bound. Concurrent disable aborts the outstanding operation even if later re-enabled', async (t) => {
+  const { start, task, worker, w, l, f, update, skill } = await setup(t);
+  const { serviceId, version } = await start();
+  const toolId = serviceId + ':research_lookup';
+  const { skillId } = await skill({ ownerId: 'alice', requires: ['research_lookup'] });
+  const id = task('alice', 'Review', 'decision', { toolIds: [toolId], skillIds: [skillId] });
+  const m = worker(id);
+  await until(() => l.state(m.sessionId)?.active?.phase === 'running');
+  const state = l.state(m.sessionId)!;
+  const tool = w
+    .connections!.tools(
+      state,
+      () => {
+        throw Error();
+      },
+      async () => false,
+    )
+    .find((v) => v.name === 'tool_call')!;
+  const invoke = (key: string) =>
+    tool.run({ key, toolId, version, arguments: { sample: 'hold' } }, new AbortController().signal);
+  assert.equal(w.library!.request({ action: 'read', skillId }, m).kind, 'detail');
+  const wait = assert.rejects(invoke('one'), /mcp_cancelled|mcp_denied/);
+  await until(() => f.calls.length);
+  await assert.rejects(invoke('one'), /mcp_already_attempted/);
+  const changed = await update({ action: 'disable', serviceId, version });
+  await wait;
+  await update({ action: 'enable', serviceId, version: changed.version });
+  await assert.rejects(invoke('two'), /mcp_denied/);
+  assert.equal(w.connections!.discover(m).length, 0);
+  assert.equal(f.calls.length, 1);
+});
+
+test('credentials encrypted, reusable only on the same origin. Native helper bound to URL and unchanged contents, never loaded from a project', async (t) => {
+  const { ext, save, update, post, f, admin, l, script } = await setup(t);
+  mkdirSync(join(ext, '.codex'));
+  const helper = join(ext, 'headers.py');
+  writeFileSync(helper, 'print(\'{"Authorization":"Bearer ' + f.secret + '"}\')', { mode: 0o600 });
+  const url = 'https://mcp.test/auth';
+  writeFileSync(
+    join(ext, '.codex/config.toml'),
+    '[mcp_servers.local]\nurl="' + url + '"\nhttp_headers_helper="python3 ' + helper + '"\n',
+    { mode: 0o600 },
+  );
+  const info = await request<ConnectionPage>(admin, '/connections');
+  assert.ok(!JSON.stringify(info).includes(f.secret));
+  const reuseFrom = info.nativeAuth![0]!.sourceId;
+  await assert.rejects(post({ ...save, reuseFrom }), /mcp_denied/);
+  const first = await update({ ...save, reuseFrom, url });
+  const { serviceId } = first;
+  const checked = await update({ action: 'test', serviceId, version: first.version });
+  assert.equal(checked.issue, undefined);
+  writeFileSync(helper, 'raise Exception()');
+  const invalid = await update({ action: 'test', serviceId, version: checked.version });
+  assert.equal(invalid.issue, 'mcp_auth');
+  const saved = await update({ ...save, url, serviceId, version: invalid.version, token: f.secret });
+  assert.equal(saved.status, 'untested');
+  assert.ok(!JSON.stringify(l.db.prepare('SELECT * FROM connection_auth').all()).includes(f.secret));
+  await assert.rejects(
+    post({ ...save, reuseFrom: serviceId, url: 'https://other.test/remote' }),
+    /mcp_denied/,
+  );
+  const test = await update({ action: 'test', serviceId, version: saved.version });
+  assert.equal(test.issue, undefined);
+  const next = await update({ ...save, url, serviceId, version: test.version, allowed: ['research_lookup'] });
+  const c = await update({ action: 'enable', version: next.version, serviceId });
+  const output = await script('alice', 'tool_call', {
+    toolId: serviceId + ':research_lookup',
+    version: c.version,
+    key: 'once',
+    arguments: { sample: 'secret' },
+  });
+  assert.ok(!output.includes(f.secret));
+  const shared = await post({ ...save, reuseFrom: serviceId, url: url + '2' });
+  assert.ok(shared.services[1]!.configured);
+  assert.ok(!JSON.stringify(shared).includes(f.secret));
+  assert.ok(!JSON.stringify(l.db.prepare('SELECT payload FROM events').all()).includes(f.secret));
+});
+
+test('capability_search: Chinese intent finds English tools and specialists, omits private methods, delegates by ownerId', async (t) => {
+  const { start, script, skill, f, l } = await setup(t, 300);
+  await start(['david'], true);
+  const shared = await skill({ visibility: 'discoverable' });
+  const hidden = await skill({ visibility: 'private', name: 'secret-paper' });
+  await skill({ scope: 'global', name: 'paper-audit', ownerId: 'global', requires: ['absent_tool'] });
+  const q = '帮我看看小红书上最近大家对黄金走势的看法';
+  const hits = await script('alice', 'capability_search', { query: q });
+  assert.match(hits, /research_lookup/);
+  assert.doesNotMatch(hits, /inputSchema/);
+  assert.ok(hits.length < 3600);
+  assert.doesNotMatch(await script('david', 'capability_search', { query: q }), /research_lookup|TikHub/i);
+  const review = await script('alice', 'capability_search', { query: '多模型独立审阅论文' });
+  assert.ok(review.includes(shared.skillId), review);
+  assert.ok(!review.includes(hidden.skillId));
+  assert.match(review, /dependency_missing/);
+  assert.match(review, /work_delegate/);
+  assert.match(review, /David/);
+  const job = await script('alice', 'work_delegate', {
+    key: 'paper',
+    title: 'review',
+    brief: 'decision',
+    ownerId: 'david',
+  });
+  assert.equal(l.task(JSON.parse(job).taskId).ownerId, 'david');
+  assert.deepEqual(f.calls, []);
+});
+
+test('small per-thread brief and high-confidence suggestions, not a per-turn transcript or an autonomous call', async (t) => {
+  const { start, l, chat, state, app, f, update } = await setup(t, 360);
+  const service = await start([], true);
+  const captures: string[] = [];
+  const d = app.capabilities!,
+    prepare = d.prepare.bind(d);
+  d.prepare = (...args) => {
+    const data = prepare(...args);
+    captures.push(data);
+    return data;
+  };
+  async function send(text: string) {
+    const before = captures.length;
+    await chat('alice', text);
+    await until(() => captures.length > before && !state('alice')?.active);
+    return captures.at(-1)!;
+  }
+  assert.match(await send('你好'), /capability_search/);
+  assert.equal(await send('hello'), '');
+  const query = '帮我看看小红书上最近大家对黄金走势的看法';
+  const hint = await send(query);
+  assert.match(hint, /research_lookup/);
+  assert.ok(hint.length < 920);
+  assert.equal(await send(query), '');
+  await update({ action: 'disable', serviceId: service.serviceId, version: service.version });
+  const removed = await send(query);
+  assert.match(removed, /capability_search/);
+  assert.doesNotMatch(removed, /research_lookup|TikHub/);
+  assert.equal(l.db.prepare("select count(*) n from capability_activity where kind='search'").get()?.n, 0);
+  assert.deepEqual(f.calls, []);
+});
+
+test('service draft from the current chat appears once at its source, only the manager can connect it', async (t) => {
+  const { admin, app, replies, state, post, f } = await setup(t);
+  const message = '以后添加服务 ' + f.url;
+  await request(admin, '/messages', { sessionId: 'alice', id: 'first', text: message });
+  await until(() => replies('alice').length > 0 && !state('alice')?.active);
+  const changes = timeline(app, 'alice', 0, 50).serviceChanges!;
+  assert.equal(changes.length, 1, replies('alice')[0]?.text);
+  assert.ok(changes[0]!.draft);
+  assert.equal(changes[0]!.messageId, 'first');
+  const { serviceId, version } = changes[0]!;
+  await assert.rejects(post({ action: 'enable', serviceId, version }), /connection_not_ready/);
+  assert.equal(f.calls.length, 0);
+  await request(admin, '/messages', { sessionId: 'alice', id: 'second', text: '以后保留这个方法' });
+  await until(() => replies('alice').length > 1 && !state('alice')?.active);
+  const created = timeline(app, 'alice', 0, 50).skillChanges![0]!;
+  assert.ok(created, replies('alice').at(-1)?.text);
+  assert.equal(created.name, 'sample-audit');
+  await request(admin, '/library', { action: 'undo', skillId: created.skillId, version: created.version });
+  assert.equal(timeline(app, 'alice', 0, 50).skillChanges![0]!.current, false);
+});
+
+test('OAuth device authorization is destination-bound, transient, throttled and single use', async () => {
+  const { DeviceLogin } = await import('../src/service-login.ts');
+  const url = 'https://mcp.test/research';
+  const verification = 'https://auth.test/verify';
+  const registration = {
+    device: 'https://auth.test/issue',
+    token: 'https://auth.test/token',
+    verification,
+    clientId: 'public',
+    scope: 'read',
+  };
+  let now = 0,
+    calls = 0;
+  const auth = new DeviceLogin(
+    { [url]: registration },
+    () => now,
+    async (dest, fields) => {
+      assert.equal(fields.resource, url);
+      if (dest === registration.device)
+        return { device_code: 'private', user_code: 'DEMO', verification_uri: verification, expires_in: 200 };
+      assert.equal(fields.device_code, 'private');
+      assert.equal(dest, registration.token);
+      return ++calls === 1 ? { error: 'slow_down' } : { access_token: 'fixture-only', token_type: 'Bearer' };
+    },
+  );
+  const login = await auth.start('pair', url);
+  assert.equal(login.interval, 5);
+  assert.ok(!JSON.stringify(login).includes('private'));
+  await assert.rejects(auth.poll('another', url), /oauth_failed/);
+  await auth.poll('pair', url);
+  assert.equal(calls, 0);
+  now += 5000;
+  assert.equal((await auth.poll('pair', url)).login?.interval, 10);
+  now += 10000;
+  assert.equal((await auth.poll('pair', url)).token, 'fixture-only');
+  await assert.rejects(auth.poll('pair', url), /oauth_failed/);
+  await assert.rejects(auth.start('pair', url + '/unregistered'), /oauth_failed/);
+  await auth.start('pair', url);
+  now += 202000;
+  await assert.rejects(auth.poll('pair', url), /oauth_failed/);
+});
+
+test('a new thread restores the bounded brief. A large library, one-off translation and idle chat cause no search', async (t) => {
+  const { app, cmd, chat, state, skill } = await setup(t);
+  for (let i = 0; i < 80; i++)
+    await skill({ name: 'method-' + i, ownerId: 'alice', description: '论文评审 ' + i });
+  const captures: string[] = [];
+  const d = app.capabilities!,
+    prepare = d.prepare.bind(d);
+  d.prepare = (...args) => {
+    const data = prepare(...args);
+    captures.push(data);
+    return data;
+  };
+  async function send(text: string) {
+    const before = captures.length;
+    await chat('alice', text);
+    await until(() => captures.length > before && !state('alice')?.active);
+    return captures.at(-1)!;
+  }
+  const first = await send('你好');
+  assert.ok(first.length < 920 && first.includes('method-'));
+  assert.equal(await send('翻译这段文字：独立论文审阅'), '');
+  const revision = state('alice')!.threads!.revision;
+  await app.command({ kind: 'rotate', id: 'rotate', sessionId: 'alice', revision });
+  const refreshed = await send('继续');
+  assert.match(refreshed, /capability_search/);
+  assert.ok(refreshed.length < 920);
+  const rec = await send('请帮我进行独立论文审阅');
+  assert.ok(rec.length < 920);
+  assert.equal((rec.match(/skill_read/g) ?? []).length, 3);
+  assert.equal(await send('谢谢'), '');
+  cmd('alice', 'profile', { name: 'NewName', profileVersion: 1 });
+});
+
+test('sharing proposals need a manager, the exact original message, membership and current skill revision', async (t) => {
+  const { admin, pair, app, skill, replies, state, l, w } = await setup(t);
+  const other = (await pair('windows')).c;
+  const propose = async (id: string) => {
+    const { skillId } = await skill({ ownerId: 'alice', visibility: 'private', name: 'method-' + id });
+    const n = replies('alice').length;
+    await request(admin, '/messages', { sessionId: 'alice', id, text: 'Test share ' + skillId });
+    await until(() => replies('alice').length > n && !state('alice')?.active);
+    const proposal = timeline(app, 'alice', 0, 50).skillChanges?.find((r) => r.messageId === id)?.proposal;
+    assert.ok(proposal, replies('alice').at(-1)?.text);
+    assert.deepEqual(proposal.shareWith, ['david']);
+    return { action: 'approve', messageId: id, sessionId: 'alice', revision: 1, skillId, version: 1 };
+  };
+  const first = await propose('one');
+  const read = () => w.library!.request({ action: 'read', skillId: first.skillId }, l.member('david'));
+  assert.throws(read, /skill_not_found/);
+  await assert.rejects(request(other, '/library', first), /device_admin_required/);
+  await request(admin, '/library', first);
+  assert.equal(read().kind, 'detail');
+  await assert.rejects(request(admin, '/library', first), /stale_skill/);
+  const second = await propose('two');
+  await request(admin, '/messages', {
+    sessionId: 'alice',
+    kind: 'withdraw',
+    id: 'cancel',
+    messageId: second.messageId,
+    version: 1,
+  });
+  await assert.rejects(request(admin, '/library', second), /stale_skill/);
+});
+
+test('project revocation hides tools before a repeat lookup. Revoked roles cannot use old IDs or switch scopes', async (t) => {
+  const { cmd, script, update, save } = await setup(t);
+  cmd('alice', 'project', { projectId: 'study', name: 'Study' });
+  cmd('alice', 'access', { projectId: 'study', mode: 'delegate' });
+  const service = { ...save, scope: 'project', ownerId: 'study' };
+  const created = await update(service);
+  const { serviceId } = created;
+  const checked = await update({ action: 'test', serviceId, version: created.version });
+  const granted = await update({
+    ...service,
+    serviceId,
+    version: checked.version,
+    allowed: ['research_lookup'],
+  });
+  const { version } = await update({ action: 'enable', serviceId, version: granted.version });
+  const query = '查询小红书样本';
+  assert.match(await script('alice', 'capability_search', { query }), /research_lookup/);
+  cmd('alice', 'access', { projectId: 'study', mode: 'none' });
+  assert.doesNotMatch(await script('alice', 'capability_search', { query }), /research_lookup|TikHub/);
+  assert.equal(
+    await script('alice', 'tool_call', {
+      toolId: serviceId + ':research_lookup',
+      version,
+      key: 'check',
+      arguments: { sample: 'test' },
+    }),
+    'mcp_denied',
+  );
+});

@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { operationId, providerName, type Engine, type Member } from './api.ts';
 import { HarnessLink } from './Harness.tsx';
+import { LibraryLink } from './Connections.tsx';
 import { VoiceLink } from './VoiceSettings.tsx';
 import { inviteText } from './platform.ts';
 import { useAction, useRead, useUI } from './context.ts';
@@ -112,6 +113,7 @@ export function Settings() {
           onClick={() => open({ kind: 'engine', usageOnly:true })}
         />
         <HarnessLink />
+        <LibraryLink />
       </section>
       <ArchivePolicy key={home.quickArchiveDays} />
       <section>
@@ -402,7 +404,7 @@ function ProviderPicker({ provider, change }: { provider: Member['provider']; ch
         <option value="claude">Claude Code</option>
         <option value="antigravity">Antigravity</option>
       </select>
-      {provider && <small>{home.managedEngines ? tr('Bot 和 Worker 用所选引擎执行工作。独立对话仅支持文字，附件请使用 Codex。') : tr('文字私聊使用独立的引擎上下文。附件和派工工具仅在 Codex 可用，后台任务仍由 Codex 处理。')}</small>}
+      {provider && <small>{home.managedAttachments ? tr('常驻助手支持上传附件，实际解析能力因引擎而异。此引擎的独立对话仅支持文字。') : home.managedEngines ? tr('Bot 和 Worker 用所选引擎执行工作。独立对话仅支持文字，附件请使用 Codex。') : tr('文字私聊使用独立的引擎上下文。附件和派工工具仅在 Codex 可用，后台任务仍由 Codex 处理。')}</small>}
     </Field>
   );
 }

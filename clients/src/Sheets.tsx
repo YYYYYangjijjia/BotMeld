@@ -29,6 +29,8 @@ import {
 import { Handoff, HistoryList, QuickMenu, RenameQuick } from './QuickChats.tsx';
 import { DirectoryPanel } from './DirectoryPanel.tsx';
 import { HarnessPanel } from './Harness.tsx';
+import { ConnectionsPanel } from './Connections.tsx';
+import { LibraryPanel } from './Library.tsx';
 import { NativeSessions } from './NativeSessions.tsx';
 import { nativeNotice, nativeTarget } from './native-state.ts';
 import { VoiceSettings } from './VoiceSettings.tsx';
@@ -51,6 +53,8 @@ const titles: Record<Sheet['kind'], string> = translated({
   updates: '关于与更新',
   devices: '服务器与设备',
   monitors: '服务与状态',
+  connections: 'MCP 服务',
+  library: 'Skill 库',
   monitorAdd: '添加监控',
   monitorDetail: '监控详情',
   inbox: '收件箱',
@@ -445,6 +449,10 @@ function View({ page }: { page: Sheet }) {
       if (page.kind === 'quickRename') return <RenameQuick member={member} />;
       return <Handoff member={member} />;
     }
+    case 'connections':
+      return <ConnectionsPanel {...page} />;
+    case 'library':
+      return <LibraryPanel memberId={page.memberId} projectId={page.projectId} skillId={page.skillId} />;
     case 'monitors':
       return <MonitorCenter connections={page.connections} />;
     case 'monitorDetail':

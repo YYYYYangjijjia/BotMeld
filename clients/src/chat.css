@@ -882,3 +882,18 @@
   line-height: 1.5;
   text-align: start;
 }
+
+.agreement {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 4px 12px;
+  max-width: min(100%, 34rem);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+.agreement summary { cursor: pointer; }
+.agreement details[open] { flex-basis: 100%; }
+.agreement del, .agreement small { display: block; opacity: .75; }

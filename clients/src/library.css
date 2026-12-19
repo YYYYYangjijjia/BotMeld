@@ -1,0 +1,43 @@
+.library {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.library > .link {
+  align-self: flex-start;
+}
+.library > .row > .primary {
+  flex: none;
+}
+.library-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+  gap: 7px;
+}
+.library-filters select {
+  font-size: 13px;
+  padding: 7px 8px;
+}
+.library-list .item {
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 6px;
+}
+.library-list .item-copy small {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+.library-file {
+  display: grid;
+  gap: 6px;
+}
+.library pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.65;
+}

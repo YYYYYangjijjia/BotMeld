@@ -1,3 +1,4 @@
+import {catalog} from '../../server/test/extension-fixture.ts';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Target } from '../../server/src/monitors/probes.ts';
@@ -11,9 +12,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-async function open(t: TestContext, monitors: Target[] = [], engines = false, folder?: string) {
+async function open(t: TestContext, monitors: Target[] = [], engines = false, folder?: string, extensions?:import('../../server/src/connections.ts').Extensions) {
   const s = await connected(t, Date.now, monitors, undefined, engines ?
-    { chatEngines: engineFixture(t), harness: {} } : undefined, folder ? serverFolders(folder, []) : undefined);
+    { chatEngines: engineFixture(t), harness: {},extensions } : extensions?{extensions}:undefined, folder ? serverFolders(folder, []) : undefined);
   t.after(() => s.server.close());
   const sid = s.cmd('home', 'project', {
     projectId: 'sample',
@@ -48,7 +49,7 @@ async function open(t: TestContext, monitors: Target[] = [], engines = false, fo
 }
 
 test('member permissions lead to editable global grants and chat engines use separate model catalogs', {timeout: 40000}, async t => {
-  const {app, sid, button, sheet, send, see, closed, close, l} = await open(t, [], true);
+  const {app, sid, p, button, sheet, send, see, closed, close, l} = await open(t, [], true);
   await button('设置').click();
   await sheet.getByText('服务器与设备', {exact:true}).click();
   await sheet.locator('summary').filter({hasText:'切换连接'}).click();
@@ -86,6 +87,12 @@ test('member permissions lead to editable global grants and chat engines use sep
   await button('保存').click();
   await closed();
   await button('查看 Claude Code 模型与额度').waitFor();
+  const attach = async (name: string) => {
+    await p.getByLabel('选择文件').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('sample') });
+    await button('移除 ' + name).waitFor();
+    await p.getByText(/可读取 UTF-8 文本/).waitFor();
+  };
+  await attach('claude.txt');
   await send('say hello');
   await see('Claude');
   await button('查看 Claude Code 模型与额度').click();
@@ -98,8 +105,10 @@ test('member permissions lead to editable global grants and chat engines use sep
   await button('保存').click();
   await closed();
   await button('查看 Antigravity 模型与额度').waitFor();
+  await attach('gem.txt');
   await send('long-lived context');
   await see('Gem');
+  assert.deepEqual(app.uploads.list('server').items.map(f => f.name).sort(), ['claude.txt', 'gem.txt']);
 });
 
 test('about and update controls are independent of server pairing', async (t) => {
@@ -378,6 +387,8 @@ test(
     await see('继续和协调者聊天');
     assert.equal(l.task(id).status, 'paused');
     await tab('成员').click();
+    assert.equal(await p.locator('nav .identity').filter({hasText: '核查统计'}).count(), 0);
+    await p.locator('.right summary').filter({hasText:'临时 Worker'}).click();
     await p.locator('.seat').filter({ hasText: w.name }).locator('button').first().click();
     await mark(w.name);
     await send('deliver');
@@ -1698,4 +1709,69 @@ test('member settings refresh native context without changing the conversation',
   await send('second');
   await until(()=>view().revision!==prior && view().recent.some(v=>v.archived&&v.reason==='manual'));
   await see('second');
+});
+
+test('chat profile change shows a diff, syncs with settings and can be undone', {timeout:30000},async t=>{
+  const {p,send,sid,l,button,sheet,close,closed}=await open(t);
+  const rule='以后正式审阅文章时，都让三个引擎分别审阅一下。';
+  await send(rule);
+  const change=p.locator('main .agreement');
+  await change.getByText('已更新派工偏好',{exact:false}).click();
+  await change.getByText('+ '+rule,{exact:true}).waitFor();
+  await button('成员设置').click();
+  assert.equal(await sheet.getByLabel('派工偏好').inputValue(),rule);
+  await close();await closed();
+  await change.getByRole('button',{name:'撤销更改'}).click();
+  await change.getByText('已撤销更改',{exact:false}).waitFor();
+  assert.equal(l.actor(sid)?.delegation,undefined);
+});
+
+test('extension management uses the real Skill library, verified MCP grants and conversation receipts', {timeout:60000}, async t=>{
+  const root=mkdtempSync(join(tmpdir(),'bm-desktop-extension-'));
+  const fixture=await catalog();
+  const {button,sheet,p,send,w,closed,close}=await open(t,[],false,undefined,{root,mcp:fixture.mcp});
+  t.after(()=>{fixture.close();rmSync(root,{recursive:true,force:true})});
+  await button('设置').click();
+  await sheet.getByText('Skill 库',{exact:true}).click();
+  await button('新建技能').click();
+  await sheet.locator('input[name="name"]').fill('study-review');
+  await sheet.locator('input[name="description"]').fill('方法复核');
+  await sheet.locator('textarea[name="body"]').fill('Check methods and references.');
+  await button('保存').click();
+  await sheet.getByText('study-review',{exact:true}).first().waitFor();
+  const list=w.library!.request({action:'list'});
+  assert.ok(list.kind==='list'&&list.items.some(v=>v.name==='study-review'));
+  await close();
+  await closed();
+  await button('设置').click();
+  await sheet.getByRole('button',{name:/服务与状态/}).click();
+  await button('服务连接').click();
+  await sheet.getByText('MCP 服务',{exact:true}).click();
+  await button('添加服务').click();
+  await sheet.getByLabel('服务名称').fill('Research');
+  await sheet.getByLabel('服务地址').fill('https://mcp.test/auth');
+  await sheet.getByLabel('访问令牌',{exact:true}).fill(fixture.secret);
+  await button('保存连接').click();
+  await button('确认保存').click();
+  await button('测试连接').click();
+  await until(()=>w.connections!.page().services[0]?.count===1);
+  await button('工具与权限').click();
+  await sheet.getByLabel('research_lookup').check();
+  await button('保存权限').click();
+  await button('确认授权').click();
+  await button('启用服务').click();
+  await button('启用服务').click();
+  await until(()=>w.connections!.page().services[0]?.enabled);
+  assert.ok(!(await p.locator('body').innerText()).includes(fixture.secret));
+  await button('停用服务').click();
+  await until(()=>!w.connections!.page().services[0]?.enabled);
+  await close();
+  await closed();
+  await send('以后保留这个方法');
+  await p.locator('.agreement').filter({hasText:'sample-audit'}).waitFor();
+  await button('撤销更改').click();
+  await p.locator('.agreement').filter({hasText:'已有新版本'}).waitFor();
+  await send('以后添加服务 '+fixture.url);
+  await button('管理连接').click();
+  await sheet.getByLabel('服务地址').waitFor();
 });

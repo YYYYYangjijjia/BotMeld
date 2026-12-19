@@ -20,6 +20,8 @@ export type Member = {
   title?: string;
   instructions?: string;
   delegation?: string;
+  profileVersion?: number;
+  temporary?: boolean;
   creatorId?: string;
   managerId?: string;
   departure?: 'pending' | 'left';
@@ -55,6 +57,10 @@ export type Home = Snapshot & {
   nativeHarness?: boolean;
   chatEngines?: boolean;
   managedEngines?: boolean;
+  workerSelection?: boolean;
+  managedAttachments?: boolean;
+  connections?: boolean;
+  library?:boolean;
   memberFiles?: boolean;
   serverFolders?: boolean;
   directoryAccess?: boolean;
@@ -82,7 +88,7 @@ export type Message = Timeline['messages'][number];
 export type Tool = Timeline['tools'][number];
 export type Issue = ReturnType<Runtime['decisions']['list']>['items'][number];
 export type Attention = ReturnType<Runtime['inbox']['page']>['items'][number];
-export const providerName = (provider?: Member['provider']) => provider === 'claude' ? 'Claude Code' : provider === 'antigravity' ? 'Antigravity' : 'Codex';
+export const providerName = (provider?: Member['provider'] | 'codex') => provider === 'claude' ? 'Claude Code' : provider === 'antigravity' ? 'Antigravity' : 'Codex';
 export type Engine = Awaited<ReturnType<Runtime['inspect']>>;
 export type HarnessView = ReturnType<NonNullable<Runtime['harness']>['read']>;
 export type { NativePage, NativeRow, NativeRun, NativeCommand, NativeSource } from '../../server/src/native/contracts.ts';
@@ -95,6 +101,9 @@ export type Results = {
   saveDirectory: ReturnType<NonNullable<Runtime['directories']>['save']>;
   harness: HarnessView;
   saveHarness: HarnessView;
+  connection:import('../../server/src/connections.ts').ConnectionPage;
+  connections:import('../../server/src/connections.ts').ConnectionPage;
+  library:import('../../server/src/library.ts').LibraryResult;
   skills: Awaited<ReturnType<Runtime['skills']>>;
   workspace: Home;
   timeline: Timeline;
@@ -143,7 +152,7 @@ export class Api {
   async call<K extends Route>(key: K, params?: Params): Promise<Results[K]> {
     return value(await this.platform.call(key, params)) as Results[K];
   }
-  post<K extends 'work' | 'postBoard' | 'command' | 'postMessage' | 'saveMemory' | 'monitor'>(key: K, params: Params) {
+  post<K extends 'library' | 'connection' | 'work' | 'postBoard' | 'command' | 'postMessage' | 'saveMemory' | 'monitor'>(key: K, params: Params) {
     return this.call(key, { id: operationId(), ...params });
   }
 }

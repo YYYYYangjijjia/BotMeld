@@ -46,10 +46,17 @@ const call = (id, tool, args) =>
 let assignment;
 const callbacks = new Map();
 function assigned(text) {
+  if (text.startsWith('[BotMeld handoff:')) text = text.split('[Current input]\n').at(-1);
   const brief = text.startsWith('Execute the following assigned work.');
   if (!brief && !text.startsWith('The human updated this assignment.')) return false;
   assignment = JSON.parse(text.slice(text.indexOf('{')));
   const { taskId, version } = assignment;
+  if (brief && assignment.brief === 'model-redirect') {
+    note('model/rerouted', {turnId, fromModel:'small', toModel:'large', reason:'test'});
+    call('submitted','work_submit',{key:'wrong',taskId,version,summary:'wrong',markdown:'wrong'});
+    return true;
+  }
+  if (brief && assignment.brief === 'lose-worker-process') process.exit(42);
   if (brief && assignment.brief === 'folder-request') {
     call('folder-grant','directory_request',{path:'Data/Study',mode:'read',reason:'Read notes'});
     return true;
@@ -328,7 +335,7 @@ for await (const line of input) {
         });
         break;
       }
-      if (p.ephemeral && p.dynamicTools?.length === 0 && p.baseInstructions?.includes('Classify')) {
+      if (p.ephemeral && p.dynamicTools?.length === 0 && /Classify|strict verifier/.test(p.baseInstructions)) {
         result(id, { thread: { id: 'intent' }, model: 'small' });
         break;
       }
@@ -358,7 +365,7 @@ for await (const line of input) {
       break;
     }
     case 'turn/start': {
-      const text = p.input[0].text;
+      const text = p.input[0].text.replace(/^\[BotMeld capabilities[^\n]*\n/, '');
       if (p.threadId === 'dream') {
         const { records } = JSON.parse(text);
         result(id, { turn: { id: 'selection' } });
@@ -375,7 +382,7 @@ for await (const line of input) {
         break;
       }
       if (p.threadId === 'intent') {
-        const { utterance } = JSON.parse(text);
+        const { utterance, instruction } = JSON.parse(text);
         const verdict = {
           找独立对话中睡眠分期的讨论: ['search', '睡眠分期'],
           慢查独立对话中睡眠分期的讨论: ['search', '睡眠分期'],
@@ -390,11 +397,11 @@ for await (const line of input) {
         const emit = () => {
           note('item/completed', {
             threadId: 'intent',
-            item: { type: 'agentMessage', text: JSON.stringify({ action: verdict[0], subject: verdict[1] }) },
+            item: { type: 'agentMessage', text: JSON.stringify(p.outputSchema.properties.allow ? {allow:(utterance??instruction??'').startsWith('以后')} : { action: verdict[0], subject: verdict[1] }) },
           });
           note('turn/completed', { threadId: 'intent', turn: { id: 'classification', status: 'completed' } });
         };
-        if (utterance.startsWith('慢')) setTimeout(emit, 150);
+        if (utterance?.startsWith('慢')) setTimeout(emit, 150);
         else emit();
         break;
       }
@@ -416,6 +423,22 @@ for await (const line of input) {
       note('turn/started', { turn });
       observed(p);
       if (text !== 'early') result(id, { turn });
+      if(text==='以后添加服务 https://mcp.test/research'){
+        call('script','service_manage',{action:'add',url:'https://mcp.test/research',name:'Sandbox'});
+        break;
+      }
+      if(text.startsWith('Test share ')){
+        call('script','skill_manage',{action:'share',skillId:text.slice(11),version:1,scope:'bot',visibility:'shared',shareWith:['david']});
+        break;
+      }
+      if(text==='以后保留这个方法'){
+        call('script','skill_manage',{action:'create',name:'sample-audit',description:'Check sample',body:'Check samples one by one.',scope:'global'});
+        break;
+      }
+      if (['以后正式审阅文章时，都让三个引擎分别审阅一下。','这次让 Claude Code 审阅。','我比较喜欢 Claude Code 给出的审稿意见。'].includes(text)) {
+        call('pref-chat','profile_update',{field:'delegation',version:1});
+        break;
+      }
       if(text==='probe-policy'){
         answer(JSON.stringify([p.sandboxPolicy,p.approvalPolicy,p.cwd===process.cwd()]));
         break;
@@ -438,6 +461,10 @@ for await (const line of input) {
         const cfg = p.collaborationMode.settings;
         answer([cfg.model, cfg.reasoning_effort ?? 'default', p.model ?? 'default'].join('/'));
         break;
+      }
+      if (text.startsWith('Execute the following assigned work.') && text.includes('explicit-codex')) {
+        const cfg = p.collaborationMode.settings;
+        if (p.model !== 'large' || cfg.model !== 'large' || cfg.reasoning_effort !== 'low' || p.effort !== 'low') process.exit(1);
       }
       if (assigned(text)) break;
       if (

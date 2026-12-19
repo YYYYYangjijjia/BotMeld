@@ -74,6 +74,12 @@ async function main() {
   delete process.env.BOTMELD_FILE_WRITE_ROOTS;
   delete process.env.BOTMELD_FILE_ROOTS;
   const options = {
+    extensions: {
+      root:dirname(file),env:process.env,
+      mcp:{stdio:process.env.BOTMELD_MCP_STDIO ? JSON.parse(process.env.BOTMELD_MCP_STDIO) : undefined},
+      oauth:process.env.BOTMELD_MCP_OAUTH ? JSON.parse(process.env.BOTMELD_MCP_OAUTH) : undefined,
+      trusted:process.env.BOTMELD_MCP_TRUSTED ? JSON.parse(process.env.BOTMELD_MCP_TRUSTED) : undefined,
+    },
     chatEngines: { root: join(dirname(file), 'chat-engines') },
     sharedCodex: socket
       ? { socket, memberId: safeId(member), workspaceWrite: sharedWrite === '1' }

@@ -67,7 +67,11 @@ export class Inbox {
       .prepare('INSERT OR REPLACE INTO attention VALUES(?,?,?)')
       .run(a.id, a.seq, JSON.stringify(a));
   }
-  private project({ seq, at, event: e, sessionId }: Entry) {
+  private project({ seq, at, event: e, sessionId, source }: Entry) {
+    // Quota recovery from one provider never clears another's alert.
+    const provider = e.type === 'session.review' && record(e.review) ? e.review.provider :
+      e.type === 'session.recovery' ? e.provider : source;
+    const quota = (provider === 'claude' || provider === 'antigravity' ? provider : 'codex') + ':quota';
     const open = (key: string, kind: Attention['kind'], info: Partial<Attention> = {}) => {
       const id = localId('attention', key);
       const old = this.get(id);
@@ -151,7 +155,7 @@ export class Inbox {
         const r = e.review;
         if (!record(r)) return;
         if (r.reason === 'quota_exhausted' || r.reason === 'rate_limited')
-          open('codex:quota', 'quota', { reason: r.reason });
+          open(quota, 'quota', { reason: r.reason });
         const turnId = typeof r.turnId === 'string' ? r.turnId : undefined;
         const d = turnId ? this.decisions.l.delivery(turnId) : undefined;
         const taskId =
@@ -174,7 +178,7 @@ export class Inbox {
       case 'session.recovery': {
         const r = e.recovery;
         if (!record(r) || r.status !== 'failed') return;
-        if (r.category === 'quota') open('codex:quota', 'quota', { reason: String(r.reason) });
+        if (r.category === 'quota') open(quota, 'quota', { reason: String(r.reason) });
         else
           open('recovery:' + sessionId, 'exception', {
             reason: String(r.reason),
@@ -192,14 +196,14 @@ export class Inbox {
       case 'quota.updated': {
         const pools = [e.limits?.primary, e.limits?.secondary].filter((p) => p != null);
         if (pools.some((p) => p.remainingPercent === 0))
-          open('codex:quota', 'quota', { reason: 'quota_exhausted' });
-        else if (pools.length) close('codex:quota');
+          open(quota, 'quota', { reason: 'quota_exhausted' });
+        else if (pools.length) close(quota);
         return;
       }
       case 'turn.completed':
       case 'turn.problem':
         if (e.issue === 'quota_exhausted' || e.issue === 'rate_limited')
-          open('codex:quota', 'quota', { reason: e.issue });
+          open(quota, 'quota', { reason: e.issue });
         return;
       case 'task.completed':
         close('exception:' + e.taskId);

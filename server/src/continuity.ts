@@ -108,25 +108,19 @@ export class Continuity {
     const l = this.work.ledger;
     const items: Change[] = [];
     // Keep corrections even when the original exchange no longer fits.
-    const revisions = l.db
-      .prepare(
-        `SELECT id,version,json_extract(detail,'$.lastSeq') seq,
-        json_extract(detail,'$.withdrawn') withdrawn FROM messages m
-      WHERE session=? AND version>1 AND json_extract(detail,'$.lastSeq')>?
-        AND json_extract(detail,'$.source')='user' AND json_extract(detail,'$.hidden') IS NOT 1
-        AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.session=m.session AND n.id=m.id AND n.version>m.version)
-        AND NOT EXISTS (SELECT 1 FROM handoff_inputs i WHERE i.session=m.session AND i.turn=m.turn AND i.target=?)
-      ORDER BY seq DESC LIMIT 6`,
-      )
-      .all(m.sessionId, after, targetKey);
-    for (const r of revisions) {
-      const key = 'input:' + r.id + '@' + (Number(r.version) - 1);
+    const revisions = this.history.revisions(m, after, true);
+    if (revisions.length > 6) items.push({
+      key: 'input:overflow', kind:'constraint',seq:revisions[0]!.seq,
+      summary: 'More edits or withdrawals. Treat older instructions as stale. Check history_read({"changesAfter":'+after+'}) before relying on them.',
+    });
+    for (const r of revisions.slice(0,6)) {
+      const key = 'input:' + r.messageId + '@' + (r.version - 1);
       const seq = Number(r.seq);
       items.push(
         r.withdrawn
           ? { key, seq, kind: 'withdrawn' }
           : {
-              key: 'input:' + r.id + '@' + r.version,
+              key: 'input:' + r.messageId + '@' + r.version,
               seq,
               kind: 'constraint',
               replaces: key,
@@ -139,10 +133,12 @@ export class Continuity {
         `
       SELECT data FROM tasks WHERE scope=? AND seq>? AND
       (executor=? OR json_extract(data,'$.ownerId')=? OR json_extract(data,'$.reportTo.botId')=?)
-      ORDER BY seq DESC LIMIT 5`,
+      ORDER BY seq DESC LIMIT 6`,
       )
       .all(scopeKey(m.scope), after, m.id, m.id, m.id);
-    for (const row of tasks) {
+    if (tasks.length > 5) items.push({key:'tasks:overflow',seq:l.store.latest(),kind:'constraint',
+      summary:'Task excerpt only. Check work_list for current status before acting.'});
+    for (const row of tasks.slice(0,5)) {
       const task = JSON.parse(String(row.data)) as Task;
       if (!l.visible(m, task)) continue;
       const { seq, id, status, version } = task;
@@ -179,19 +175,18 @@ export class Continuity {
       const rows = l.db
         .prepare(
           `SELECT data FROM board_posts p WHERE project=? AND live=1 AND seq>?
-        AND (json_extract(data,'$.kind')='decision' OR EXISTS
-          (SELECT 1 FROM board_seen s WHERE s.member=? AND s.post=p.id))
-        ORDER BY (json_extract(data,'$.kind')='decision') DESC,seq DESC LIMIT 5`,
+        AND (p.seq=(SELECT max(d.seq) FROM board_posts d WHERE d.project=p.project
+                AND d.live=1 AND json_extract(d.data,'$.kind')='decision')
+          OR (json_extract(data,'$.kind')='message' AND EXISTS
+            (SELECT 1 FROM board_seen s WHERE s.member=? AND s.post=p.id)))
+        ORDER BY (json_extract(data,'$.kind')='decision') DESC,seq DESC LIMIT 6`,
         )
         .all(m.scope.id, after, m.id);
-      let decision = false;
-      for (const row of rows) {
+      if (rows.length>5) items.push({key:'board:overflow',seq:l.store.latest(),kind:'constraint',
+        summary:'More board revisions. Check current shared messages before using older material.'});
+      for (const row of rows.slice(0,5)) {
         const p = JSON.parse(String(row.data));
-        const key = 'board:' + p.messageId + '@' + p.version;
-        if (p.kind === 'decision') {
-          if (decision) continue;
-          decision = true;
-        }
+        const key = 'board:' + p.messageId + '@' + (p.withdrawn ? p.version-1 : p.version);
         if (p.withdrawn) items.push({ key, seq: p.seq, kind: 'withdrawn' });
         else
           items.push({
@@ -199,7 +194,8 @@ export class Continuity {
             seq: p.seq,
             kind: p.kind === 'decision' ? 'decision' : 'constraint',
             summary: excerpt(p.text),
-            replaces: p.replaces && 'board:' + p.replaces.messageId + '@' + p.replaces.version,
+            replaces: p.replaces ? 'board:' + p.replaces.messageId + '@' + p.replaces.version
+              : p.version>1 ? 'board:'+p.messageId+'@'+(p.version-1) : undefined,
           });
       }
     }

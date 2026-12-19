@@ -181,6 +181,8 @@ export class Routines {
         time: r.time,
         timeZone: r.timeZone,
         weekdays: r.weekdays,
+        monthDay: r.monthDay,
+        intervalHours: r.intervalHours,
         until: r.until,
         projectIds: valid ? r.projects.map((p) => p.id) : [],
         nextAt: valid ? r.nextAt : undefined,
@@ -190,7 +192,8 @@ export class Routines {
   }
 
   private settings(c: Dict, m: Member) {
-    const fixed = scheduleOf(c.time, c.timeZone, c.weekdays);
+    const now = this.clock();
+    const fixed = scheduleOf(c.time, c.timeZone, c.weekdays, c.monthDay, c.intervalHours, now);
     const mode = oneOf(c.mode ?? 'followup', ['alert', 'followup', 'worker', 'track'] as const);
     const workerId = mode === 'track' ? safeId(c.workerId) : undefined;
     if (workerId) this.runs.target(m, workerId);
@@ -216,7 +219,7 @@ export class Routines {
       if (grant.mode === 'none' || grant.untilTurn) throw new Fault('project_not_found', 404);
       return { id, epoch: grant.epoch };
     });
-    const nextAt = occurrence(fixed, this.clock());
+    const nextAt = occurrence(fixed, now);
     const until = c.until === undefined ? undefined : positive(c.until);
     if (until !== undefined && (until <= nextAt || until > 253402300799999))
       throw new Fault('invalid_time', 400);
@@ -267,6 +270,8 @@ export class Routines {
             'time',
             'timeZone',
             'weekdays',
+            'monthDay',
+            'intervalHours',
             'until',
             'projectIds',
             'text',
@@ -306,7 +311,7 @@ export class Routines {
     if (action === 'edit') {
       const settings = this.settings(c, m);
       this.runs.stop(r, false);
-      Object.assign(r, settings, {
+      Object.assign(r, {monthDay: undefined, intervalHours: undefined, anchor: undefined}, settings, {
         basedOn,
         resumedBy: undefined,
         last: undefined,

@@ -167,6 +167,12 @@ export function mergePages(older: Timeline, newer: Timeline): Timeline {
   const markers = new Set(newer.milestones.map((m) => m.seq));
   return {
     ...newer,
+    skillChanges:[...(older.skillChanges??[]).filter(c=>!known.has(c.messageId)),...(newer.skillChanges??[])],
+    serviceChanges:[...(older.serviceChanges??[]).filter(c=>!known.has(c.messageId)),...(newer.serviceChanges??[])],
+    profileChanges: [
+      ...(older.profileChanges ?? []).filter(c=>!known.has(c.messageId)),
+      ...(newer.profileChanges ?? []),
+    ],
     after: older.after,
     more: older.more,
     limited: older.limited || newer.limited,

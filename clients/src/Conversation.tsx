@@ -393,14 +393,15 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     if (privateRef && privateRef !== previousRef.current && all) toTeam(false);
     previousRef.current = privateRef;
   }, [privateRef]);
-  const supports = !team && !answer && m.role === 'bot' && !m.taskId && !m.provider;
+  const mediaAllowed = !m.provider || (!m.quick && !!ui.home.managedAttachments);
+  const supports = !team && !answer && m.role === 'bot' && !m.taskId && mediaAllowed;
   const files = supports ? data.staged[sid] : undefined;
   const progress = supports ? data.transfers[sid] : undefined;
   const finalText =
     [pasted, text].filter(Boolean).join('\n\n').trim() || (files?.length ? tr('请查看附件。') : '');
   function add(files: File[]) {
     if (!supports || busy || progress !== undefined) {
-      say(m.provider ? tr('此引擎暂不支持上传附件，请切换到 Codex。') : tr('请在空闲的 Bot 私聊输入框添加附件'));
+      say(!mediaAllowed ? tr('此引擎暂不支持上传附件，请切换到 Codex。') : tr('请在空闲的 Bot 私聊输入框添加附件'));
       return;
     }
     client.selectFiles(sid, files);
@@ -557,6 +558,9 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
       }}
     >
       {!!files?.length && <Picks {...{ sid, files, progress }} />}
+      {!!files?.length && m.provider && (
+        <small>{tr('可读取 UTF-8 文本。PDF 文本与图片取决于服务支持，图片合计最多 2 MiB。其他格式仅缓存。')}</small>
+      )}
       {answer && (
         <div className="preface">
           <span className="clip">

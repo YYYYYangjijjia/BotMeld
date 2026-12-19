@@ -4,6 +4,20 @@
 
 管理设备的[服务器文件浏览](../docs/file-previews.md)可通过 `BOTMELD_FILE_ROOTS` 配置额外的只读目录。[Bot 目录权限](../docs/file-previews.md#bot-和-worker-的目录访问)可单独设置，全局默认按需询问。只有列入 `BOTMELD_FILE_WRITE_ROOTS` 的根目录才能授权 BotMeld 文件工具写入。两项服务器配置均默认关闭。
 
+## 受管能力与备份
+
+0.3.6 支持[共享 Skill、服务连接和能力发现](../docs/capability-discovery.md)。需使用配套管理客户端。只使用受管技能和远程 HTTPS MCP 时，可从客户端直接配置，无需增加环境变量。已有原生连接只读发现。逐项确认匹配的认证来源，测试、选择工具后再启用。不要把个人配置写入仓库、日志或公开构建。
+
+以下可选配置仅由部署者提供，均为 JSON 对象。未配置时不开放对应能力。
+
+| 变量 | 键和值 |
+| --- | --- |
+| `BOTMELD_MCP_STDIO` | 别名对应 `{command, cwd, args?}`。可执行文件与工作目录均为绝对路径，参数是可选字符串数组。管理端只引用 `stdio://别名`。仅注册可信程序，它以服务账户权限执行 |
+| `BOTMELD_MCP_TRUSTED` | 规范化服务地址对应允许 Bot 按明确要求自动启用的工具名数组。只给已核对的具体服务和工具预授权，公共模板不会自动获得权限 |
+| `BOTMELD_MCP_OAUTH` | 资源地址对应公共客户端的 `{device, token, verification, clientId, scope}`。前三项为 HTTPS 地址，设备码和令牌端点须同源，验证地址须与返回值匹配。仅适用于支持设备授权的服务 |
+
+升级和回退均需先等任务空闲并停服，完整备份私有状态目录，包括 SQLite、`skills/` 和保存令牌时生成的 `connection.key`。密钥与数据库配套，按服务账户独占权限保存，恢复时密钥权限为 0600。只备份数据库会丢失技能正文或令牌解密能力。引用外部认证来源时，迁移后还需在新环境重新核实原生注册项。PDF 文本提取需要系统的 `pdftotext` 和 `prlimit`，缺少依赖时保持不可用。
+
 ## 本地验收
 
 Server 采用 [SUL 1.0](../LICENSE)。企业可免费自托管供内部使用，面向客户提供收费托管服务或商业再分发需取得[独立商业授权](../COMMERCIAL.md)。
@@ -18,7 +32,16 @@ npm ci --ignore-scripts
 npm run verify
 ```
 
-真实检查需要服务运行账户已在主机登录 Codex CLI。当前受管会话核对 ChatGPT 账户的邮箱和工作区名摘要。仅有 API Key 或无法识别身份时不启动受管会话。诊断只返回登录状态、模型能力与额度信息。
+以下新增脚本从 `server/` 单独运行，会消耗相应模型额度。使用独立测试数据。模型行为、登录、可选模型与工具支持随原生版本及账户变化。
+
+| 命令 | 验收目标 |
+| --- | --- |
+| `node scripts/extensions.ts --live` | 真实三引擎接力，创建并使用 Skill、接入并停用本机测试 MCP。加 `--natural` 验证只描述目标时的发现和协作。两者均不调用 TikHub |
+| `node scripts/review.ts --live` | 三引擎独立审阅及入口对话并发响应。加 `--profile` 单测工作偏好，可再选 `--claude` 或 `--antigravity` |
+| `node scripts/standalone.ts --live` | 仅用 Claude Code 建队、派工、验收和重启恢复 |
+| `node scripts/temporary-smoke.ts --live` | 临时 Codex 执行者的回收，加 `--claude` 改测 Claude Code |
+
+以下 Codex 检查需要服务运行账户已在主机登录 Codex CLI。当前受管会话核对 ChatGPT 账户的邮箱和工作区名摘要。仅有 API Key 或无法识别身份时不启动受管 Codex 会话。诊断只返回登录状态、模型能力与额度信息。
 
 | 命令 | 核对内容 | 成本与清理 |
 |---|---|---|

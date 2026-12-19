@@ -1,0 +1,92 @@
+@media (min-width: 760px) {
+  .sheet.sheet-connections {
+    width: min(630px, 92vw);
+  }
+}
+.mcp {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.mcp .row h3 {
+  margin: 0;
+}
+.mcp .row > .item > span:last-child {
+  flex: none;
+  font-size: 13px;
+}
+.mcp .segments {
+  overflow-x: auto;
+}
+.mcp .segments button {
+  min-width: max-content;
+  padding-inline: 9px;
+}
+.mcp-summary {
+  display: grid;
+  gap: 6px;
+  border-radius: 12px;
+  padding: 14px;
+  background: var(--soft);
+}
+.mcp-summary .row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.mcp-summary .fill {
+  text-align: right;
+}
+.mcp-checks {
+  overflow-y: auto;
+  max-height: clamp(140px, 100dvh - 590px, 280px);
+  overscroll-behavior: contain;
+  padding-inline: 3px;
+}
+.mcp-choice,
+.mcp-call {
+  display: flex;
+  justify-content: start;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 4px;
+}
+.mcp-choice {
+  cursor: pointer;
+  border-radius: 8px;
+}
+.mcp-choice:hover {
+  background: var(--soft);
+}
+.mcp .mcp-choice input {
+  align-self: start;
+  margin-top: 3px;
+}
+.mcp-call {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+}
+.mcp-call > div:last-child {
+  text-align: right;
+  margin-left: auto;
+  font-size: 13px;
+}
+.mcp small.block {
+  margin-top: 3px;
+  line-height: 1.6;
+}
+.mcp .actions .push {
+  font-size: 13px;
+}
+@media (max-width: 759px) {
+  .mcp .segments button {
+    flex: 1 1 auto;
+    padding-inline: 4px;
+    white-space: normal;
+    min-width: 0;
+    overflow-wrap: normal;
+  }
+  .mcp .segments button,
+  .mcp button {
+    min-height: 44px;
+  }
+}

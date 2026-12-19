@@ -282,3 +282,29 @@ test('a withdrawn trial closes just that inbox card, keeping the independently a
     1,
   );
 });
+
+test('monthly skips missing dates and elapsed hourly rules keep their anchor on edit, pause and resume', t=>{
+ const monthly=scheduleOf('09:00','UTC',undefined,31);
+ const jan=Date.parse('2028-01-31T09:00Z');
+ const mar=Date.parse('2028-03-31T09:00Z');
+ assert.equal(occurrence(monthly,jan),mar);
+ assert.equal(occurrence(monthly,mar-1,-1),jan);
+ const spring=Date.parse('2026-03-08T06:30Z');
+ const hourly=scheduleOf('01:30','America/New_York',undefined,undefined,2,spring-60000);
+ assert.equal(occurrence(hourly,spring),spring+7200000);
+ assert.equal(occurrence(hourly,spring+7200001,-1),spring+7200000);
+ for(const [d,h] of [[0,undefined],[1,2],[undefined,0],[undefined,25],[undefined,0.5]])
+   assert.throws(()=>scheduleOf('02:00','UTC',undefined,d,h),/invalid_routine_schedule/);
+ const x=setup(t);
+ const plan=x.create({weekdays:undefined,intervalHours:2});
+ const action=(action:string,extra={})=>x.command(action,{routineId:plan.id,revision:x.list()[0]!.revision,...extra});
+ action('pause');
+ x.advance(3*3600000);
+ action('resume');
+ assert.equal(x.list()[0]!.nextAt,monday+4*3600000+60000);
+ action('edit',{...daily,weekdays:undefined,monthDay:31});
+ assert.equal(x.list()[0]!.nextAt,Date.parse('2026-01-31T00:01Z'));
+ assert.equal(x.list()[0]!.intervalHours,undefined);
+ action('edit',daily);
+ assert.equal(x.list()[0]!.monthDay,undefined);
+});

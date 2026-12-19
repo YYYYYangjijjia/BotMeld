@@ -12,7 +12,7 @@ async function open(t: TestContext, options: SessionOptions) {
   const events: EngineEvent[] = [];
   const calls: string[] = [];
   let aborted = false;
-  const tools = ['old', 'work_current', 'memory_index'].map(
+  const tools = options.tools ?? ['old', 'work_current', 'memory_index'].map(
     (name): LocalTool => ({
       name,
       description: name,
@@ -117,4 +117,17 @@ test('an invalid handshake or lost relay fails closed', async (t) => {
   await until(() => s.session.stopped);
   assert.ok(s.events.some((e) => e.type === 'engine.failed' && e.code === 'resume_tools_unavailable'));
   assert.deepEqual(s.calls, []);
+});
+
+test('managed pre-catalog threads get the current delegate and assign schemas on the private relay', async (t) => {
+  const names = ['work_delegate', 'work_assign', 'work_routine', 'history_read', 'work_capabilities'];
+  const tools: LocalTool[] = names.map((name) => ({
+    name, description: name, inputSchema: { type: 'object', properties: {} }, async run() { return ''; },
+  }));
+  const saved = ['botmeld_ask', 'work_delegate', 'work_assign', 'work_routine', 'history_read'];
+  const old = await open(t, { nativeId: 'older', resumeTools: saved, tools });
+  assert.deepEqual(old.session.dynamicToolNames, saved);
+  assert.equal(await old.ask('list'), 'history_read,work_assign,work_capabilities,work_delegate,work_routine');
+  const current = await open(t, { nativeId: 'current', resumeTools: [...saved, 'work_capabilities'], tools });
+  assert.equal(await current.ask('list'), '');
 });

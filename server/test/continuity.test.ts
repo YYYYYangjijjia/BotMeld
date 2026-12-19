@@ -339,3 +339,48 @@ test('context exhaustion waits for review and rotates without replaying the fail
   assert.equal(snapshot().threads!.recent.filter((t) => t.reason === 'context_full').length, 1);
   assert.equal(x.app.messages.page(sessionId).messages.filter((m) => m.id === 'full').length, 1);
 });
+
+test('a large batch of withdrawals hands off a bounded warning and a paged metadata-only cursor', async t => {
+  const x=scenario(t);
+  const {app,cmd,send}=x;
+  const sid='reader';
+  cmd(sid,'bot',{name:'Reader'});
+  for(let i=0;i<14;i++){
+    await send(sid,'discarded text '+i,'old'+i);
+    await app.command({sessionId:sid,kind:'withdraw',messageId:'old'+i,id:'delete'+i,version:1});
+    await until(()=>!app.work.ledger.state(sid)?.active&&!app.work.ledger.state(sid)?.queue.length);
+  }
+  await app.inspect('claude');
+  cmd(sid,'model',{provider:'claude',model:'sonnet'});
+  await send(sid,'continue');
+  const text=x.inputs().at(-1)!.text;
+  assert.match(text,/changesAfter/);
+  assert.doesNotMatch(text,/discarded text/);
+  const state={...app.work.ledger.state(sid)!,active:{turnId:'active',phase:'running' as const,questions:[]}};
+  const tool=app.continuity.history.tool(state);
+  const read=async(changesAfter:number)=>JSON.parse(await tool.run({changesAfter},new AbortController().signal));
+  const first=await read(0);
+  assert.equal(first.changes.length,12);
+  const next=await read(first.nextChangesAfter);
+  assert.equal(next.changes.length,2);
+  assert.equal(next.nextChangesAfter,undefined);
+  assert.deepEqual([...first.changes,...next.changes].map(x=>[x.messageId,x.withdrawn,x.version,x.text]),
+    Array.from({length:14},(_,i)=>['old'+i,true,2,undefined]));
+});
+
+test('resumed Claude receives an updated profile once on the original thread, also after restart',async t=>{
+ const x=scenario(t);
+ await x.app.inspect('claude');
+ x.cmd('helper','bot',{name:'Earlier',provider:'claude',model:'sonnet'});
+ await x.send('helper','start');
+ const thread=()=>x.app.work.ledger.state('helper')!.chatBindings!.claude!.nativeId;
+ const first=thread();
+ x.cmd('helper','profile',{profileVersion:1,name:'Later',instructions:'Remember Violet'});
+ await x.restart();
+ await x.app.inspect('claude');
+ await x.send('helper','again');
+ assert.equal(thread(),first);
+ assert.match(x.inputs().at(-1)!.text,/Remember Violet/);
+ await x.send('helper','another');
+ assert.equal(x.inputs().at(-1)!.text,'another');
+});
