@@ -34,6 +34,10 @@
 
 ## 验收与后续计划
 
+2026 年 12 月 19 日，[开发提交 4bf176d 的 iOS 构建](https://github.com/YYYYYangjijjia/BotMeld/actions/runs/50463645024)通过。Xcode 26.5 生成的 0.3.7 Build 1 为未签名 arm64 iPhoneOS 包，最低部署目标 15.0。下载后再次核验 Mach-O 平台、资源、应用标识、版本、大小和 SHA-256，与候选应用源一致。开发产物保留 14 天，尚未发布稳定应用源。
+
+从该 IPA 取出前端资源及 Capacitor JavaScript 桥，在 Chromium 中用测试适配器替代 Swift，分别连接隔离的 0.3.6 和开发版 Server。两种尺寸均验证了配对、跨端收发、回车换行、点击发送、前台重连和重新打开后恢复草稿。此项使用回环 HTTP、WebSocket 和测试引擎。真实 iOS 网络、Keychain、权限、通知及签名安装仍待手机验收。
+
 - Server 跑 `npm run verify --prefix server`，其中[多设备测试](../server/test/mobile.test.ts)使用本地 HTTP、WebSocket、SQLite 和隔离引擎，覆盖三台设备、并发审批、撤权、延迟回执及重启迁移。
 - 共享客户端跑 `npm run verify --prefix clients`，再在有图形会话的主机跑 `npm run test:desktop --prefix clients`。[移动桥接测试](../clients/test/mobile.test.ts)校验二维码、语音、通知、流与冷启动事件。[客户端联调](../clients/test/link.test.ts)用实际 Server 和测试投递回调。[手机界面测试](../clients/test/navigation.e2e.ts)模拟屏幕、触摸、软键盘及后台恢复。Linux 上可在 clients 目录执行 `npx --no-install cap sync ios` 和 `npx --no-install cap sync android`。设备构建在 macOS 验证。
 - 首次真机验收先用 SE 3，依次看安装和冷启动、配对、流式消息、长按引用、小屏键盘、语音、附件、锁屏与断网恢复。再用第二台手机对照 Windows 测试已读、受理同一审批、按 Bot 静音及单机撤权。发送「在这台设备上发一条系统通知，内容为验收完成」，在设备设置核对目标和文字后批准，确认系统实际显示一次。再做续签和覆盖安装，核对身份、设置及草稿。

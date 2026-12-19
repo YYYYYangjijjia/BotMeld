@@ -391,6 +391,9 @@ test(
     await p.locator('.right summary').filter({hasText:'临时 Worker'}).click();
     await p.locator('.seat').filter({ hasText: w.name }).locator('button').first().click();
     await mark(w.name);
+    // The header uses cached member data. Only the refreshed task carries
+    // the version and allowed actions needed to send a Worker instruction.
+    await p.locator('main .taskbar').getByLabel('继续任务').waitFor();
     await send('deliver');
     await until(() => l.task(id).version >= 3);
     await button('继续任务').click();
