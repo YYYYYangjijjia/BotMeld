@@ -312,6 +312,10 @@ export class QuickChats {
     db.prepare(
       "DELETE FROM notification_receipts WHERE item IN (SELECT id FROM attention WHERE json_extract(data,'$.sessionId')=?)",
     ).run(sid);
+    db.prepare(
+      "DELETE FROM notification_claims WHERE item IN (SELECT id FROM attention WHERE json_extract(data,'$.sessionId')=?)",
+    ).run(sid);
+    db.prepare('DELETE FROM unread_messages WHERE session=?').run(sid);
     db.prepare("DELETE FROM attention WHERE json_extract(data,'$.sessionId')=?").run(sid);
     db.prepare('DELETE FROM messages WHERE session=?').run(sid);
     db.prepare('DELETE FROM members WHERE session=?').run(sid);

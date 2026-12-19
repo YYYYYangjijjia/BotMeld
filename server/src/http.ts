@@ -28,7 +28,7 @@ const queries = new Map<string, string[]>([
   ['/v1/work/changes', ['botId', 'after']],
   ['/v1/board', ['memberId', 'projectId', 'after']],
   ['/v1/board/inbox', ['memberId', 'after']],
-  ['/v1/inbox', ['after']],
+  ['/v1/inbox', ['after','messages']],
   ['/v1/device-actions', ['after', 'capability']],
   ['/v1/requests', ['sessionId', 'projectId', 'scope', 'after', 'taskId', 'requestId']],
 ]);
@@ -128,11 +128,22 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       if (pathname === '/v1/memory')
         return json(response, 200, app.notes.list(Object.fromEntries(searchParams)));
       if (pathname === '/v1/devices')
-        return json(response, 200, { ...app.devices.identity, self: peer, devices: app.devices.list(), publicOrigin: config.publicOrigin, cursor: app.store.latest() });
+        return json(response, 200, {
+          ...app.devices.identity,
+          self: peer,
+          devices: app.deviceActions.registry.directory(),
+          notifications: app.devices.notifications(peer.id),
+          publicOrigin: config.publicOrigin,
+          cursor: app.store.latest(),
+        });
       const bot = () => safeId(searchParams.get('botId'));
       const task = () => safeId(searchParams.get('taskId'));
       const after = () => number(searchParams.get('after'), 0);
-      if (pathname === '/v1/inbox') return json(response, 200, app.inbox.page(peer.id, after()));
+      if (pathname === '/v1/inbox') {
+        const mode = searchParams.get('messages');
+        if (mode !== null && mode !== '1') throw new Fault('invalid_query', 400);
+        return json(response, 200, app.inbox.page(peer.id, after(), mode === '1'));
+      }
       if (pathname === '/v1/device-actions')
         return json(
           response,
@@ -342,6 +353,22 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       let cursor = number(url.searchParams.get('after'), 0);
       if (cursor > app.store.latest()) throw new Fault('invalid_cursor', 409);
       wss.handleUpgrade(req, socket, head, (ws) => {
+        const disconnect = app.devices.connect(peer.id);
+        let alive = true;
+        ws.on('pong', () => {
+          if (ws.readyState !== WebSocket.OPEN) return;
+          alive = true;
+          app.devices.touch(peer.id);
+        });
+        // A TCP connection may linger when iOS suspends the process or its
+        // network disappears. Do not consider a stale socket a notification target.
+        const heartbeat = setInterval(() => {
+          if (!alive) return ws.terminate();
+          if (ws.readyState !== WebSocket.OPEN) return;
+          alive = false;
+          ws.ping();
+        }, 25_000);
+        heartbeat.unref();
         const unbind = app.devices.onRevoke((id) => {
           if (id === peer.id) ws.terminate();
         });
@@ -382,6 +409,8 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         ws.on('message', () => ws.close(1008, 'receive only'));
         ws.once('close', () => {
           clearTimeout(timer);
+          clearInterval(heartbeat);
+          disconnect();
           unbind();
           unsubscribe();
           unwatch?.();

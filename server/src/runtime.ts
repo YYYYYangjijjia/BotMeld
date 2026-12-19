@@ -231,7 +231,7 @@ export class Runtime {
       this.harness = new Harness(this.work, options.harness ?? {}, (scope) => this.work.files.writable(scope), options.fixedApproval ?? options.session?.approvalPolicy);
     this.work.board.routines.runs.canSearch = (member) => member.provider !== 'antigravity' && !!this.harness?.effective(member).web;
     this.deviceActions = new DeviceActions(this.devices, this.work);
-    this.inbox = new Inbox(store, this.decisions);
+    this.inbox = new Inbox(store, this.decisions, this.deviceActions.registry);
     this.notes = new Notes(this.work, this.clock, {
       available: (automatic) => {
         if (this.closing || this.options.pressure?.() || this.inspection || this.claudeIntent || this.probes.size || this.discovery) return false;
@@ -1586,6 +1586,7 @@ export class Runtime {
             const result=await checkChange(data,signal,extensionPolicy);
             return Object.keys(result).length===1 && result.allow===true;
           };
+          if(member.role==='bot') managedTools.push(this.deviceActions.tool(state.id,direct));
           if(this.work.library)managedTools.push(...this.work.library.tools(state,direct,verify));
           if(this.work.connections)managedTools.push(...this.work.connections.tools(state,direct,verify));
         }

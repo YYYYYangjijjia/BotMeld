@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { digest, Fault, safeId } from './common.ts';
+import { digest, Fault, safeId, record } from './common.ts';
 import type { Store } from './store.ts';
 import { fields, label, oneOf } from './work/model.ts';
 
@@ -14,6 +14,25 @@ export type Device = Peer & {
   revokedAt?: number;
   cursor: number;
 };
+export type NotificationSettings = {
+  enabled: boolean;
+  defaultEnabled: boolean;
+  bots: Record<string, boolean>;
+};
+export function allowsNotification(settings: NotificationSettings | null, botId?: string) {
+  return (
+    !settings ||
+    (settings.enabled &&
+      (botId && Object.hasOwn(settings.bots, botId)
+        ? settings.bots[botId] === true
+        : settings.defaultEnabled))
+  );
+}
+function deviceName(value: unknown) {
+  const name = label(value);
+  if (/[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(name)) throw new Fault('invalid_text', 400);
+  return name;
+}
 type Row = Record<string, unknown>;
 const publicDevice = (r: Row): Device => ({
   id: String(r.id),
@@ -31,6 +50,7 @@ export class Devices {
   readonly store: Store;
   readonly identity: { instanceId: string; protocol: number };
   readonly clock: () => number;
+  private readonly streams = new Map<string, number>();
   private readonly observers = new Set<(deviceId: string) => void>();
   constructor(store: Store, clock: () => number) {
     this.store = store;
@@ -39,6 +59,9 @@ export class Devices {
       CREATE TABLE IF NOT EXISTS devices(
         id TEXT PRIMARY KEY,name TEXT NOT NULL,platform TEXT NOT NULL,manage INTEGER NOT NULL,
         credential TEXT UNIQUE,created INTEGER NOT NULL,revoked INTEGER,cursor INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS device_status(
+        device TEXT PRIMARY KEY,last INTEGER,notifications TEXT
       ) STRICT;
       CREATE TABLE IF NOT EXISTS invitations(
         id TEXT PRIMARY KEY,verifier TEXT NOT NULL,issuer TEXT NOT NULL,manage INTEGER NOT NULL,
@@ -60,7 +83,45 @@ export class Devices {
       .prepare('SELECT id,manage FROM devices WHERE credential=? AND revoked IS NULL')
       .get(digest(header.slice(7)));
     if (!row) throw new Fault('unauthorized', 401);
+    this.touch(String(row.id));
     return { id: String(row.id), manage: !!row.manage };
+  }
+  // Presence is a live transport property. A stale registration must not
+  // survive a process restart or the last socket closing.
+  touch(id: string) {
+    if (id === administrator.id) return;
+    const now = this.clock();
+    const last = this.db.prepare('SELECT last FROM device_status WHERE device=?').get(id)?.last;
+    if (typeof last === 'number' && now - last < 20_000) return;
+    this.db
+      .prepare(
+        'INSERT INTO device_status(device,last) VALUES(?,?) ON CONFLICT(device) DO UPDATE SET last=excluded.last',
+      )
+      .run(id, now);
+  }
+  connect(id: string) {
+    if (id === administrator.id) return () => {};
+    this.streams.set(id, (this.streams.get(id) ?? 0) + 1);
+    return () => {
+      const n = this.streams.get(id)! - 1;
+      if (n === 0) this.streams.delete(id);
+      else this.streams.set(id, n);
+    };
+  }
+  online(id: string) {
+    return this.streams.has(id);
+  }
+  lastActive(device: Device) {
+    return Number(
+      this.db.prepare('SELECT last FROM device_status WHERE device=?').get(device.id)?.last ??
+        device.createdAt,
+    );
+  }
+  notifications(id: string): NotificationSettings | null {
+    const settings = this.db
+      .prepare('SELECT notifications FROM device_status WHERE device=?')
+      .get(id)?.notifications;
+    return typeof settings === 'string' ? JSON.parse(settings) : null;
   }
   device(id: string) {
     const row = this.db.prepare('SELECT * FROM devices WHERE id=? AND revoked IS NULL').get(safeId(id));
@@ -99,7 +160,7 @@ export class Devices {
     if (instanceId !== input.instanceId || protocol !== input.protocol)
       throw new Fault('different_server', 409);
     const inviteId = safeId(input.inviteId);
-    const name = label(input.name);
+    const name = deviceName(input.name);
     const platform = oneOf(input.platform, platforms);
     const code = safeId(input.code);
     const now = this.clock();
@@ -130,8 +191,58 @@ export class Devices {
     return () => this.observers.delete(listener);
   }
   command(peer: Peer, input: unknown) {
-    fields(input, ['kind', 'deviceId', 'manage', 'cursor']);
+    if (!record(input)) throw new Fault('invalid_device_command', 400);
+    if (!this.active(peer.id)) throw new Fault('device_revoked', 403);
     switch (input.kind) {
+      case 'rename': {
+        fields(input, ['kind', 'deviceId', 'name']);
+        const id = safeId(input.deviceId);
+        if (id !== peer.id && !peer.manage) throw new Fault('device_admin_required', 403);
+        const name = deviceName(input.name);
+        return this.store.transaction(() => {
+          if (this.device(id).name !== name) {
+            this.db.prepare('UPDATE devices SET name=? WHERE id=?').run(name, id);
+            this.store.append('server', { type: 'device.settings', deviceId: id, kind: 'rename' }, 'user');
+          }
+          return this.device(id);
+        });
+      }
+      case 'notifications': {
+        fields(input, ['kind', 'enabled', 'defaultEnabled', 'bots']);
+        if (peer.id === administrator.id) throw new Fault('paired_device_required', 403);
+        const { enabled, defaultEnabled, bots } = input;
+        if (
+          typeof enabled !== 'boolean' ||
+          typeof defaultEnabled !== 'boolean' ||
+          !record(bots) ||
+          Object.keys(bots).length > 1000
+        )
+          throw new Fault('invalid_permission', 400);
+        const lookup = this.db.prepare(
+          "SELECT 1 FROM members WHERE id=? AND json_extract(data,'$.role')='bot'",
+        );
+        for (const [id, value] of Object.entries(bots)) {
+          if (typeof value !== 'boolean' || !lookup.get(safeId(id)))
+            throw new Fault('invalid_permission', 400);
+        }
+        const settings = { enabled, defaultEnabled, bots };
+        return this.store.transaction(() => {
+          const data = JSON.stringify(settings);
+          if (data !== JSON.stringify(this.notifications(peer.id))) {
+            this.db
+              .prepare(
+                'INSERT INTO device_status(device,notifications) VALUES(?,?) ON CONFLICT(device) DO UPDATE SET notifications=excluded.notifications',
+              )
+              .run(peer.id, data);
+            this.store.append(
+              'server',
+              { type: 'device.settings', deviceId: peer.id, kind: 'notifications' },
+              'user',
+            );
+          }
+          return settings;
+        });
+      }
       case 'invite':
         fields(input, ['kind', 'manage']);
         if (input.manage !== undefined && typeof input.manage !== 'boolean')
@@ -147,6 +258,7 @@ export class Devices {
           this.store.transaction(() => {
             this.db.prepare('UPDATE devices SET revoked=?,credential=NULL WHERE id=?').run(this.clock(), id);
             this.db.prepare('DELETE FROM invitations WHERE issuer=?').run(id);
+            this.db.prepare('DELETE FROM device_status WHERE device=?').run(id);
             this.store.append('server', { type: 'device.revoked', deviceId: id }, 'user');
           });
           for (const listener of this.observers) listener(id);

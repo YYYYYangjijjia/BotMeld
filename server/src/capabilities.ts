@@ -1,10 +1,11 @@
 import { Fault, safeId, type Dict } from './common.ts';
 import { fields, label, oneOf, positive } from './work/model.ts';
-import type { Devices, Peer } from './devices.ts';
+import { allowsNotification, type Devices, type Peer } from './devices.ts';
 
 export const capabilities = ['alarm.create', 'notification.show'] as const;
 export type Capability = (typeof capabilities)[number];
-type Offer = {
+export type Offer = {
+  implementation: 'native' | 'simulation';
   capability: Capability;
   version: 1;
   system: 'granted' | 'ask' | 'denied';
@@ -51,9 +52,16 @@ export class Capabilities {
     if (!Array.isArray(input.offers) || input.offers.length > capabilities.length)
       throw new Fault('invalid_manifest', 400);
     const offers: Offer[] = input.offers.map((o) => {
-      fields(o, ['capability', 'version', 'system', 'foreground', 'confirmation']);
+      fields(o, ['capability', 'version', 'system', 'foreground', 'confirmation', 'implementation']);
+      const implementation =
+        o.implementation === undefined
+          ? 'simulation'
+          : oneOf(o.implementation, ['native', 'simulation'] as const);
+      if (implementation === 'native' && o.capability !== 'notification.show')
+        throw new Fault('unsupported_capability', 400);
       if (positive(o.version) !== 1) throw new Fault('unsupported_version', 409);
       return {
+        implementation,
         capability: oneOf(o.capability, capabilities),
         version: 1,
         system: oneOf(o.system, ['granted', 'ask', 'denied'] as const),
@@ -78,6 +86,19 @@ export class Capabilities {
     const online = !!(row?.connected && data && this.devices.clock() - data.at < 60_000);
     return { online, data };
   }
+  directory() {
+    return this.devices.list().map((device) => {
+      const { data } = this.manifest(device.id);
+      return {
+        ...device,
+        online: this.devices.online(device.id),
+        lastActiveAt: this.devices.lastActive(device),
+        client: data?.client,
+        foreground: data?.foreground,
+        offers: data?.offers.map((o) => ({ ...o, implementation: o.implementation ?? 'simulation' })) ?? [],
+      };
+    });
+  }
   candidates(capability: Capability) {
     return this.devices.list().flatMap(({ id, name, platform }) => {
       const { data, online } = this.manifest(id);
@@ -90,9 +111,10 @@ export class Capabilities {
               platform,
               client: data.client,
               updatedAt: data.at,
-              online,
+              online: offer.implementation === 'native' ? this.devices.online(id) : online,
               inForeground: data.foreground,
               ...offer,
+              implementation: offer.implementation ?? 'simulation',
             },
           ]
         : [];
@@ -126,14 +148,40 @@ export class Capabilities {
       ? { mode: row.mode as Preference['mode'], targetId: row.target ? String(row.target) : undefined }
       : { mode: 'auto' };
   }
-  choose(source: string, capability: Capability) {
+  deliverySettings(id: string) {
+    // A device can store its preferences while the native permission is denied.
+    // Unregistered legacy clients retain their previous local delivery checks.
+    const offer = this.manifest(id).data?.offers.find((o) => o.capability === 'notification.show');
+    if (offer && (offer.system !== 'granted' || offer.implementation !== 'native'))
+      return { enabled: false, defaultEnabled: false, bots: {} };
+    return this.devices.notifications(id);
+  }
+  choose(source: string, capability: Capability, member: string, recipient: string, owner?: string) {
     const pref = this.preference(source, capability);
     if (pref.mode === 'fixed') return pref.targetId;
     if (pref.mode === 'ask') return;
     const options = this.candidates(capability);
-    if (options.some((d) => d.id === source)) return source;
+    if (capability === 'alarm.create') {
+      if (options.some((d) => d.id === source)) return source;
+      if (pref.targetId) return pref.targetId;
+      if (options.length === 1) return options[0]!.id;
+      return;
+    }
+    const allowed = (id: string) =>
+      allowsNotification(this.devices.notifications(id), recipient) &&
+      this.permission(member, capability, id) !== 'deny' &&
+      (!owner || this.permission(owner, capability, id) !== 'deny');
+    const native = options.filter((d) => d.implementation === 'native');
+    const current = native.find((d) => d.id === source);
+    // Denial, mute or offline on a selected device must never silently send
+    // a private notification to another screen. Let inspect report the block.
+    if (!allowed(source) || (current && current.system !== 'ask')) return source;
     if (pref.targetId) return pref.targetId;
-    if (options.length === 1) return options[0]!.id;
+    const ready = native.filter(
+      (d) => d.online && d.system === 'granted' && (!d.foreground || d.inForeground) && allowed(d.id),
+    );
+    if (ready.length === 1) return ready[0]!.id;
+    if (ready.length === 0) return current?.id;
   }
   grant(member: string, input: Dict) {
     fields(input, ['kind', 'memberId', 'capability', 'targetId', 'mode']);

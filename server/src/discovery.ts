@@ -16,6 +16,7 @@ const purposes: Record<string, string> = {
   work_delegate: '团队协作 委派成员 多引擎独立复核 delegate review worker',
   work_list: '任务进度 成员目录 team status',
   work_routine: '定期任务 周报 schedule recurring',
+  device_notify: '设备 系统通知 手机 电脑 send local system notification',
   work_remind: '定时提醒 reminder',
   board_read: '项目共享板 project board',
   memory_read: '长期记忆 recall memory',

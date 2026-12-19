@@ -1,6 +1,7 @@
 import { digest, Fault, record, safeId, type Dict } from './common.ts';
+import { localTool } from './work/tools.ts';
 import { refs, type Ref } from './commands.ts';
-import type { Devices, Peer } from './devices.ts';
+import { allowsNotification, type Devices, type Peer } from './devices.ts';
 import type { WorkService } from './work/service.ts';
 import { fields, label, localId, oneOf, positive, terminal, type Task } from './work/model.ts';
 import { Capabilities, capabilities, type Capability } from './capabilities.ts';
@@ -45,7 +46,8 @@ const decode = (r: Record<string, unknown>) => JSON.parse(String(r.data)) as Ope
 const finished = (o: Operation) => ['done', 'failed', 'cancelled', 'expired'].includes(o.state);
 const started = (o: Operation) => o.state === 'executing' || o.state === 'uncertain';
 
-// Phase 4 protocol simulator. No OS commands, arbitrary tool descriptors,
+// Native notifications and simulated alarms share one authorization flow.
+// No OS commands, arbitrary tool descriptors,
 // or engine credentials cross this boundary. A target must explicitly pull
 // its action and later report the outcome under the same authenticated ID.
 export class DeviceActions {
@@ -74,6 +76,60 @@ export class DeviceActions {
   }
   get db() {
     return this.store.db;
+  }
+  // A managed Bot can propose one notification per direct human request.
+  // Derive the origin from the message, never from model-provided IDs.
+  tool(sessionId: string, direct: () => { ref: Ref; device: string }) {
+    return localTool(
+      'device_notify',
+      'List paired devices or request one immediate local system notification only when the human explicitly asks. Omit targetId for automatic routing. Use a brief non-sensitive label. Only done confirms device execution; permission or choose means the user must decide.',
+      {
+        action: { type: 'string', enum: ['list', 'request'] },
+        targetId: { type: 'string' },
+        label: { type: 'string' },
+      },
+      ['action'],
+      (args) => {
+        const { ref, device } = direct();
+        const capability = 'notification.show';
+        if (oneOf(args.action, ['list', 'request'] as const) === 'list')
+          return this.registry
+            .candidates(capability)
+            .filter((d) => d.implementation === 'native')
+            .map(({ id, name, platform, system, online }) => ({
+              id,
+              name,
+              platform,
+              system,
+              online,
+              current: id === device,
+            }));
+        const source = { messageId: ref.messageId, version: ref.version };
+        const id = localId('notify', sessionId, source);
+        this.sweep();
+        const action = this.store.transaction(() => {
+          const prior = this.db
+            .prepare('SELECT data FROM device_actions WHERE id=?')
+            .get(localId('operation', id));
+          if (prior) return decode(prior);
+          return this.create(
+            { id: device, manage: false },
+            {
+              kind: 'request',
+              id,
+              sessionId,
+              source,
+              capability,
+              targetId: args.targetId,
+              args: { label: args.label },
+              expiresAt: this.devices.clock() + 120000,
+            },
+          );
+        });
+        const { state, reason, targetId } = action;
+        return { operationId: action.id, state, reason, targetId };
+      },
+    );
   }
   private get(id: string) {
     const row = this.db.prepare('SELECT data FROM device_actions WHERE id=?').get(id);
@@ -131,7 +187,14 @@ export class DeviceActions {
       }
     }
     const target = o.targetId;
-    if (!target) return ['choose'];
+    if (!target) {
+      const missing =
+        o.capability === 'notification.show' &&
+        !this.registry
+          .candidates(o.capability)
+          .some((d) => d.implementation === 'native' && d.online && d.system === 'granted');
+      return ['choose', missing ? 'no_available_device' : undefined];
+    }
     const permissions = [this.registry.permission(o.memberId, o.capability, target)];
     if (t && t.ownerId !== o.memberId)
       permissions.push(this.registry.permission(t.ownerId, o.capability, target));
@@ -143,6 +206,12 @@ export class DeviceActions {
     }
     const offer = this.registry.candidates(o.capability).find((d) => d.id === target);
     if (!offer) return ['attention', 'capability_missing'];
+    if (o.capability === 'notification.show') {
+      if (offer.implementation !== 'native') return ['attention', 'capability_missing'];
+      const recipient = this.work.ledger.actor(o.sessionId);
+      if (!allowsNotification(this.devices.notifications(target), recipient?.id ?? o.memberId))
+        return ['attention', 'notifications_disabled'];
+    }
     if (!offer.online) return ['waiting', 'offline'];
     if (offer.system !== 'granted') return ['attention', 'system_' + offer.system];
     if (offer.foreground && !offer.inForeground) return ['attention', 'foreground_required'];
@@ -214,7 +283,7 @@ export class DeviceActions {
     const targetId =
       input.targetId !== undefined
         ? this.devices.device(safeId(input.targetId)).id
-        : this.registry.choose(sourceId, capability);
+        : this.registry.choose(sourceId, capability, m.id, l.actor(entry)?.id ?? m.id, task?.ownerId);
     const now = this.devices.clock();
     const args = input.args;
     fields(args, capability === 'alarm.create' ? ['fireAt', 'label'] : ['label']);
@@ -324,7 +393,10 @@ export class DeviceActions {
         this.sweep();
         return data;
       }
-      if (input.kind === 'request') return this.create(peer, input);
+      if (input.kind === 'request') {
+        if (safeId(input.id).startsWith('notify_')) throw new Fault('reserved_command_id', 400);
+        return this.create(peer, input);
+      }
       return this.update(peer, input);
     });
   }

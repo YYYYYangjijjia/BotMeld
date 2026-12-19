@@ -1,5 +1,7 @@
 import { Fault, safeId, record } from './common.ts';
 import type { Store, Entry } from './store.ts';
+import type { Capabilities } from './capabilities.ts';
+import { allowsNotification, type NotificationSettings } from './devices.ts';
 import type { Decisions } from './work/decisions.ts';
 import { fields, localId } from './work/model.ts';
 
@@ -7,6 +9,7 @@ type Attention = {
   id: string;
   sessionId: string;
   kind:
+    | 'message'
     | 'approval'
     | 'question'
     | 'quota'
@@ -20,6 +23,7 @@ type Attention = {
     | 'reminder'
     | 'handoff';
   messageId?: string;
+  unreadCount?: number;
   seq: number;
   at: number;
   revision: number;
@@ -45,7 +49,10 @@ const decode = (row: Record<string, unknown>) => JSON.parse(String(row.data)) as
 export class Inbox {
   readonly store: Store;
   readonly decisions: Decisions;
-  constructor(store: Store, decisions: Decisions) {
+  private readonly start: number;
+  private readonly registry: Capabilities;
+  constructor(store: Store, decisions: Decisions, registry: Capabilities) {
+    this.registry = registry;
     this.store = store;
     this.decisions = decisions;
     store.db.exec(`
@@ -55,8 +62,22 @@ export class Inbox {
         item TEXT NOT NULL,revision INTEGER NOT NULL,device TEXT NOT NULL,
         PRIMARY KEY(item,revision,device)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS notification_claims(
+        item TEXT NOT NULL,revision INTEGER NOT NULL,device TEXT NOT NULL,
+        PRIMARY KEY(item,revision,device)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS unread_messages(
+        session TEXT NOT NULL,seq INTEGER NOT NULL,PRIMARY KEY(session,seq)
+      ) STRICT;
       INSERT OR IGNORE INTO meta VALUES('inboxCursor','0');
     `);
+    // Existing installations must not surface old replies as newly unread.
+    store.db
+      .prepare("INSERT OR IGNORE INTO meta VALUES('messageNotificationsStart',?)")
+      .run(String(store.latest()));
+    this.start = Number(
+      store.db.prepare("SELECT value FROM meta WHERE key='messageNotificationsStart'").get()!.value,
+    );
   }
   private get(id: string) {
     const row = this.store.db.prepare('SELECT data FROM attention WHERE id=?').get(id);
@@ -69,8 +90,12 @@ export class Inbox {
   }
   private project({ seq, at, event: e, sessionId, source }: Entry) {
     // Quota recovery from one provider never clears another's alert.
-    const provider = e.type === 'session.review' && record(e.review) ? e.review.provider :
-      e.type === 'session.recovery' ? e.provider : source;
+    const provider =
+      e.type === 'session.review' && record(e.review)
+        ? e.review.provider
+        : e.type === 'session.recovery'
+          ? e.provider
+          : source;
     const quota = (provider === 'claude' || provider === 'antigravity' ? provider : 'codex') + ':quota';
     const open = (key: string, kind: Attention['kind'], info: Partial<Attention> = {}) => {
       const id = localId('attention', key);
@@ -83,6 +108,28 @@ export class Inbox {
       if (old && !old.closed) this.save({ ...old, closed: true, seq });
     };
     switch (e.type) {
+      case 'message.completed': {
+        if (seq <= this.start || !e.messageId || !e.text || e.phase === 'commentary') return;
+        const actor = this.decisions.l.actor(sessionId);
+        if (actor?.role !== 'bot' || actor.departure || actor.hidden || actor.archived) return;
+        // One badge per conversation. Only final, public Bot output counts.
+        // The response body stays in the versioned message store.
+        const id = localId('message', sessionId);
+        const last = this.get(id);
+        this.store.db.prepare('INSERT INTO unread_messages VALUES(?,?)').run(sessionId, seq);
+        this.save({
+          id,
+          sessionId,
+          seq,
+          at,
+          kind: 'message',
+          revision: seq,
+          messageId: e.messageId,
+          unreadCount: (last?.unreadCount ?? 0) + 1,
+          closed: false,
+        });
+        return;
+      }
       case 'inbox.native': {
         const key = 'native:' + e.key;
         close(key);
@@ -195,8 +242,7 @@ export class Inbox {
         return;
       case 'quota.updated': {
         const pools = [e.limits?.primary, e.limits?.secondary].filter((p) => p != null);
-        if (pools.some((p) => p.remainingPercent === 0))
-          open(quota, 'quota', { reason: 'quota_exhausted' });
+        if (pools.some((p) => p.remainingPercent === 0)) open(quota, 'quota', { reason: 'quota_exhausted' });
         else if (pools.length) close(quota);
         return;
       }
@@ -278,62 +324,151 @@ export class Inbox {
       });
     }
   }
-  page(device: string, after = 0) {
+  page(device: string, after = 0, messages = false) {
     if (!Number.isSafeInteger(after) || after < 0 || after > this.store.latest())
       throw new Fault('invalid_cursor', 409);
     this.catchUp();
     const db = this.store.db;
     // One event can invalidate more than a page of links. Keep ties in a
     // single response so advancing the journal cursor never skips a card.
+    const filter = messages ? '' : "AND id NOT GLOB 'message_*'";
     const rows = db
       .prepare(
-        `SELECT data FROM attention WHERE seq>? AND seq<=COALESCE(
-      (SELECT seq FROM attention WHERE seq>? ORDER BY seq LIMIT 1 OFFSET 99),?)
+        `SELECT data FROM attention WHERE seq>? ${filter} AND seq<=COALESCE(
+      (SELECT seq FROM attention WHERE seq>? ${filter} ORDER BY seq LIMIT 1 OFFSET 99),?)
       ORDER BY seq,id`,
       )
       .all(after, after, this.store.latest())
       .map(decode);
-    const items = rows.map((a) => {
-      const request = a.requestId ? this.decisions.get(a.requestId) : undefined;
-      const ack = db
-        .prepare('SELECT 1 FROM notification_receipts WHERE item=? AND revision=? AND device=?')
-        .get(a.id, a.revision, device);
-      const reminder =
-        a.reminderId && !a.closed
-          ? db
-              .prepare("SELECT json_extract(data,'$.text') text FROM timers WHERE id=? AND status='fired'")
-              .get(a.reminderId)
-          : undefined;
-      const l = this.decisions.l;
-      const task = a.taskId && !a.requestId ? l.findTask(a.taskId) : undefined;
-      const destination = request?.sessionId ?? (task ? l.reportRecipient(task).sessionId : a.sessionId);
-      return {
-        ...a,
-        reminder: reminder?.text,
-        sessionId: destination,
-        requestRevision: request?.revision,
-        phase: request?.phase,
-        notify:
-          !a.closed &&
-          a.readAt === undefined &&
-          !ack &&
-          (!request || request.phase === 'uncertain' || (request.available && !request.automatic)),
-        notificationId: localId('notification', a.id, a.revision),
-      };
-    });
+    const settings = this.registry.deliverySettings(device);
+    const items = rows.map((a) => this.item(a, device, settings));
     return { items, after: items.at(-1)?.seq ?? after, cursor: this.store.latest() };
   }
+  private attempted(id: string, revision: number, device: string) {
+    return this.store.db
+      .prepare(
+        `SELECT 1 FROM notification_receipts WHERE item=? AND revision=? AND device=?
+            UNION ALL SELECT 1 FROM notification_claims WHERE item=? AND revision=? AND device=? LIMIT 1`,
+      )
+      .get(id, revision, device, id, revision, device);
+  }
+  private item(a: Attention, device: string, settings: NotificationSettings | null) {
+    const db = this.store.db;
+    const request = a.requestId ? this.decisions.get(a.requestId) : undefined;
+    const ack = this.attempted(a.id, a.revision, device);
+    const reminder =
+      a.reminderId && !a.closed
+        ? db
+            .prepare("SELECT json_extract(data,'$.text') text FROM timers WHERE id=? AND status='fired'")
+            .get(a.reminderId)
+        : undefined;
+    const l = this.decisions.l;
+    const task = a.taskId && !a.requestId ? l.findTask(a.taskId) : undefined;
+    const destination = request?.sessionId ?? (task ? l.reportRecipient(task).sessionId : a.sessionId);
+    const recipient = l.actor(destination);
+    const botId = recipient?.role === 'bot' ? recipient.id : undefined;
+    const allowed = allowsNotification(settings, botId);
+    return {
+      ...a,
+      botId,
+      reminder: reminder?.text,
+      sessionId: destination,
+      requestRevision: request?.revision,
+      phase: request?.phase,
+      notify:
+        allowed &&
+        !recipient?.departure &&
+        !recipient?.hidden &&
+        !a.closed &&
+        a.readAt === undefined &&
+        !ack &&
+        (!request || request.phase === 'uncertain' || (request.available && !request.automatic)),
+      notificationId: localId('notification', a.id, a.revision),
+    };
+  }
+  private readSession(session: string, through: unknown) {
+    if (
+      typeof through !== 'number' ||
+      !Number.isSafeInteger(through) ||
+      through < 0 ||
+      through > this.store.latest()
+    )
+      throw new Fault('invalid_cursor', 409);
+    return this.store.transaction(() => {
+      const card = this.get(localId('message', session));
+      if (!card || card.closed) return { read: 0 };
+      const result = this.store.db
+        .prepare('DELETE FROM unread_messages WHERE session=? AND seq<=?')
+        .run(session, through);
+      const read = Number(result.changes);
+      if (!read) return { read: 0 };
+      const unreadCount = (card.unreadCount ?? 0) - read;
+      const event = this.store.append(
+        session,
+        { type: 'inbox.read', itemId: card.id, revision: card.revision, through },
+        'user',
+      );
+      this.save({
+        ...card,
+        seq: event.seq,
+        unreadCount,
+        closed: !unreadCount,
+        readAt: unreadCount ? undefined : event.at,
+      });
+      return { read };
+    });
+  }
   command(device: string, input: unknown) {
-    fields(input, ['kind', 'itemId', 'revision']);
     this.catchUp();
+    if (record(input) && input.kind === 'readSession') {
+      fields(input, ['kind', 'sessionId', 'through']);
+      return this.readSession(safeId(input.sessionId), input.through);
+    }
+    fields(input, ['kind', 'itemId', 'revision']);
     const a = this.get(safeId(input.itemId));
-    if (!a || a.revision !== input.revision) throw new Fault('stale_inbox_item', 409);
+    if (input.kind === 'claim') {
+      // Check again after any concurrent decision, shared read or preferences
+      // change. Only a delivery attempt is claimed here. ACK means OS delivery.
+      return this.store.transaction(() => {
+        if (
+          !a ||
+          a.revision !== input.revision ||
+          !this.registry.devices.active(device) ||
+          !this.item(a, device, this.registry.deliverySettings(device)).notify
+        )
+          return { claimed: false };
+        const result = this.store.db
+          .prepare('INSERT OR IGNORE INTO notification_claims VALUES(?,?,?)')
+          .run(a.id, a.revision, device);
+        return { claimed: result.changes === 1 };
+      });
+    }
     const kind = input.kind;
+    const revision = input.revision;
+    // An OS callback can arrive after another reply replaced a conversation
+    // badge. Only acknowledge that exact already-claimed, earlier delivery.
+    if (
+      !a ||
+      typeof revision !== 'number' ||
+      !Number.isSafeInteger(revision) ||
+      (revision !== a.revision && !(kind === 'ack' && this.attempted(a.id, revision, device)))
+    )
+      throw new Fault('stale_inbox_item', 409);
     if (kind !== 'ack' && kind !== 'read') throw new Fault('invalid_inbox_action', 400);
     return this.store.transaction(() => {
-      this.store.db
-        .prepare('INSERT OR IGNORE INTO notification_receipts VALUES(?,?,?)')
-        .run(a.id, a.revision, device);
+      if (kind === 'read' && a.kind === 'message') {
+        this.readSession(a.sessionId, a.revision);
+        return this.get(a.id)!;
+      }
+      if (kind === 'ack') {
+        this.store.db
+          .prepare('DELETE FROM notification_claims WHERE item=? AND revision=? AND device=?')
+          .run(a.id, revision, device);
+        this.store.db
+          .prepare('INSERT OR IGNORE INTO notification_receipts VALUES(?,?,?)')
+          .run(a.id, revision, device);
+        if (revision !== a.revision) return { itemId: a.id, revision, closed: true };
+      }
       if (kind === 'read' && !a.closed && a.readAt === undefined) {
         const event = this.store.append(
           a.sessionId,
