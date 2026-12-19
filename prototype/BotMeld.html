@@ -11152,6 +11152,184 @@
         animation: none !important;
       }
     }
+    /* Desktop Bot chat: keep the companion above the scrolling paper. */
+    @property --companion-tint {
+      syntax: "<color>";
+      inherits: true;
+      initial-value: transparent;
+    }
+    .task-line { display: contents; }
+    .fold-nav, .ambient-picker, .ambient-choices { display: none; }
+    @media (min-width: 760px) {
+      body { background: var(--bm-sidebar); }
+      #tree { border-right: 0; }
+      #tree .brand { padding-inline: 8px 0; gap: 8px; }
+      #tree .brand > button { width: 30px; height: 30px; padding: 5px; }
+      #tree .brand > .fold-nav { display: inline-flex; margin-left: -5px; }
+      body:not(.focus):has(#tree:not([inert])) main {
+        border-radius: 16px 0 0 16px;
+        box-shadow: -1px 0 0 var(--bm-line);
+      }
+      body:not(.focus):has(#tree:not([inert])) .head-left [data-do="menu"],
+      main:has(aside:not([inert])) .head-right [data-do="panel"] { display: none; }
+
+      /* Both light fields live on the persistent chat container, outside the scroll mask. */
+      #chat { position: relative; overflow: clip; transition: --companion-tint 450ms ease; }
+      #chat:has(> .pet-head) { --pet-inset: 128px; }
+      #chat:has(> .pet-head .identity-sub > #botSignal:only-child:empty) { --pet-inset: 102px; }
+      #chat .pet-head .identity-sub:has(> #botSignal:only-child:empty) { display: none; }
+      #chat:has(> .pet-head)::before,
+      #chat:has(> .pet-head)::after {
+        content: "";
+        position: absolute;
+        pointer-events: none;
+        z-index: -1;
+        opacity: 0;
+        transition: opacity 350ms ease;
+        background: radial-gradient(ellipse closest-side, var(--companion-tint), transparent);
+      }
+      #chat:has(> .pet-head)::before {
+        width: 160%;
+        height: 148%;
+        left: -85%;
+        top: -45%;
+      }
+      #chat:has(> .pet-head)::after {
+        width: 172%;
+        height: 155%;
+        right: -88%;
+        bottom: -51%;
+      }
+      body:not([data-ambient="plain"]) #chat:has(> .pet-head)::before { opacity: .094; }
+      body:not([data-ambient="plain"]) #chat:has(> .pet-head)::after { opacity: .086; }
+      body.dark:not([data-ambient="plain"]) #chat:has(> .pet-head)::before { opacity: .066; }
+      body.dark:not([data-ambient="plain"]) #chat:has(> .pet-head)::after { opacity: .061; }
+      @media (prefers-reduced-motion: no-preference) {
+        body[data-ambient="motion"] #chat:has(> .pet-head)::before {
+          animation: ambient-drift 32s ease-in-out infinite alternate;
+        }
+        body[data-ambient="motion"] #chat:has(> .pet-head)::after {
+          animation: ambient-drift 43s ease-in-out infinite alternate-reverse;
+        }
+        body[data-ambient="motion"].ambient-paused #chat:has(> .pet-head)::before,
+        body[data-ambient="motion"].ambient-paused #chat:has(> .pet-head)::after {
+          animation-play-state: paused;
+        }
+      }
+      @keyframes ambient-drift {
+        from { transform: translate(-5%, -15%); }
+        48% { transform: translate(6%, 0); }
+        to { transform: translate(-4%, 16%); }
+      }
+
+      #chat > header.pet-head {
+        position: absolute;
+        inset: 0 0 auto;
+        background: transparent;
+        backdrop-filter: none;
+        pointer-events: none;
+      }
+      #chat > header.pet-head::after, #chat:has(> .pet-head) > footer::before { display: none; }
+      #chat > header.pet-head .head-side { align-self: start; margin-top: 6px; }
+      #chat > header.pet-head :is(button, .ambient-picker, .identity) { pointer-events: auto; }
+      #chat > header.pet-head .bot-face,
+      #chat > header.pet-head .bot-face:is(:hover, .is-open) {
+        gap: 1px;
+        padding-bottom: 0;
+        background: transparent;
+        border-color: transparent;
+        box-shadow: none;
+      }
+      #chat > header.pet-head .project-route:not(:hover) {
+        background: transparent;
+        border-color: transparent;
+      }
+      #chat > header.pet-head .pet-work-hint { opacity: .72; }
+      #chat > header.pet-head .pet-name-line { padding-left: 12px; }
+      #chat > header.pet-head .bot-face .pet-stage { background: none; }
+      #chat > header.pet-head .bot-face.is-busy .pet-stage::after { content: none; }
+      #chat > header.pet-head .bot-face:hover b { color: var(--bm-accent); }
+      #chat > header.pet-head .bot-face .companion { width: 50px; height: 50px; }
+      #chat > header.pet-head .identity-sub { gap: 2px; }
+      #chat > header.pet-head .project-route { padding-inline: 5px; }
+      #chat > header.pet-head .project-route .proj-ico { display: none; }
+      #chat > header.pet-head #botSignal {
+        border: 0; background: transparent; padding-inline: 5px; font-size: 12px;
+      }
+      #chat > header.pet-head #botSignal::before { width: 5px; height: 5px; }
+      #flow.bot-flow .bot-speech > p, #flow.bot-flow .my-turn .msg.me {
+        border-color: transparent; box-shadow: none; border-radius: 18px;
+      }
+      body.pal-mist.dark #chat:has(> .pet-head) {
+        --bm-bot-bubble: #26282e; --bm-user-bubble: #345579;
+      }
+      #flow.bot-flow :is(.request-list, .study-chart) {
+        border-color: var(--bm-line); box-shadow: none; border-radius: 16px;
+        background: color-mix(in srgb, var(--bm-card) 74%, transparent);
+      }
+      #flow.bot-flow .relay, #flow.bot-flow .summary:not([open]) summary {
+        padding-inline: 5px; border-color: transparent;
+        background: transparent; color: var(--bm-ink2);
+      }
+      #flow.bot-flow .summary:not([open]) summary:hover { background: var(--bm-hover); }
+      #flow.bot-flow .summary summary > svg:first-child { color: var(--bm-warn); }
+      #flow.bot-flow .task-line:has(.relay) {
+        display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px;
+      }
+      #flow.bot-flow .task-line .relay { margin: 0; padding-inline: 0; }
+      #flow.bot-flow .summary:not([open]) summary { padding-block: 4px; }
+      #flow.bot-flow .request-via { background: none; border: none; padding-inline: 0; }
+      #chat > .pet-head + #flow.bot-flow {
+        margin-top: calc(var(--pet-inset) - 32px);
+        padding-top: 60px;
+        padding-bottom: 28px;
+        scroll-padding: 60px 0 28px;
+        /* Feather the edge evenly across tables and paragraphs. Keep the centre clear. */
+        mask-image:
+          linear-gradient(transparent, #0002 16px, #000d 42px, black 56px, black calc(100% - 18px), transparent),
+          radial-gradient(ellipse 85% 39px at 50% 0, transparent 52%, black 100%);
+        mask-composite: intersect;
+      }
+      #chat:has(> .pet-head) > footer { background: transparent; }
+      .ambient-picker { position: relative; display: block; }
+      #chat header .ambient-picker > button {
+        width: 32px; height: 32px; padding: 7px; color: var(--bm-ink2);
+      }
+      #chat header .ambient-picker > button:hover,
+      #chat header .ambient-picker > button[aria-expanded=true] {
+        background: var(--bm-hover); color: var(--bm-ink);
+      }
+      .ambient-options {
+        position: absolute; right: 0; top: 38px; z-index: 1; width: 172px;
+        padding: 6px; border-radius: 15px;
+        background: var(--bm-paper); border: 1px solid var(--bm-line);
+        box-shadow: 0 10px 30px #0002;
+      }
+      #chat header .ambient-options > small { display: block; padding: 5px 9px; color: var(--bm-ink2); }
+      #chat header .ambient-options button {
+        display: flex; gap: 10px; width: 100%; font-size: 13px;
+        padding: 8px 9px; color: var(--bm-ink); justify-content: start;
+      }
+      .ambient-options button::before {
+        content: ""; width: 16px; height: 16px; flex: none;
+        border-radius: 50%; box-shadow: inset 0 0 0 1px var(--bm-line-strong);
+        background: var(--bm-paper);
+      }
+      .ambient-options button[data-do$="still"]::before { background: color-mix(in srgb, var(--companion-tint) 50%, var(--bm-paper)); }
+      .ambient-options button[data-do$="motion"]::before { background: radial-gradient(circle at 70% 20%, var(--companion-tint), var(--bm-paper)); }
+      .ambient-options button[aria-pressed=true]::after { content: "✓"; margin-left: auto; color: var(--bm-accent); }
+      .ambient-choices { display: grid; gap: 8px; }
+      .ambient-choices button[aria-pressed=true] { background: var(--bm-accent-soft); color: var(--bm-accent); border-color: currentColor; }
+      @media (prefers-reduced-motion: reduce) {
+        #chat, #chat:has(> .pet-head)::before, #chat:has(> .pet-head)::after { transition: none; }
+      }
+      @container (max-width: 475px) {
+        #chat > header.pet-head { padding-inline: 8px; }
+        #chat > header.pet-head .head-side { gap: 0; }
+        #chat > header.pet-head .head-right { flex-flow: row wrap; justify-self: end; width: 64px; }
+        #chat > header.pet-head .identity { max-width: calc(100cqw - 105px); }
+      }
+    }
   </style>
   <body class="pal-mist light">
     <div id="read-only-preview">
@@ -12216,7 +12394,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         phoneHome();
         const recent=quickList().filter(o=>!o.filed);
         $('#tree').innerHTML =
-          `<div class="flex brand">${mark()}<b>BotMeld</b>${ib('search', 'search', '搜索成员和消息', 'end')}${ib('menu', 'close', '关闭导航', 'mobile end')}</div>
+          `<div class="flex brand">${mark()}<b>BotMeld</b>${ib('search', 'search', '搜索成员和消息', 'end')}${ib('menu', 'panel', '收起导航栏', 'fold-nav')}${ib('menu', 'close', '关闭导航', 'mobile end')}</div>
        <div class="scroll">
        <div class="flex nav-quick-bar">${btn('temp', icon('chat') + '新建独立对话', 'wide fill newchat') + `<button type="button" class="eye-switch ${showQuick ? 'is-on' : 'is-off'}" data-do="quickEye" aria-pressed="${showQuick}" title="${showQuick ? '隐藏最近列表中的独立对话' : '显示最近列表中的独立对话'}" aria-label="${showQuick ? '隐藏独立对话' : '显示独立对话'}">${icon(showQuick ? 'eye' : 'eyeOff')}</button>` + ib('history', 'clock', '独立对话与归档')}</div>
        ${showQuick && recent.length ? `<div class="quick-nav-group">${recent.slice(0,5).map(o=>`<div class="quick-nav" data-quick="${o.id}">${btn('go '+o.id,icon(o.favorite?'pin':'bubble')+'<span class="cut">'+esc(o.name)+'</span>','wide fill '+(active===o.id?'on':''),o.name)+ib('quickFile '+o.id,'archive',o.later?'取消归档':'归档','quick-hover')+ib('quickMenu '+o.id,'more','管理对话','quick-hover')}</div>`).join('')}</div>` : ''}
@@ -13887,8 +14065,63 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         if(o.jobs?.length) return 'live';
         return '';
       }
+      // The preview preference is per browser. Switching modes never rebuilds the conversation.
+      const ambientNames = {plain:'纯色', still:'静态环境光', motion:'动态环境光'};
+      const ambientKey = 'botmeld.chat.ambient.v1';
+      function setAmbient(mode, save = false) {
+        if (!Object.hasOwn(ambientNames, mode)) mode = 'still';
+        document.body.dataset.ambient = mode;
+        for (const button of document.querySelectorAll('[data-do^="ambient "]')) {
+          button.setAttribute('aria-pressed', String(button.dataset.do === 'ambient ' + mode));
+        }
+        const toggle = $('#ambientToggle');
+        if (toggle) {
+          toggle.title = '聊天背景 · ' + ambientNames[mode];
+          toggle.setAttribute('aria-label', toggle.title);
+        }
+        if (save) {
+          try { localStorage.setItem(ambientKey, mode); }
+          catch { notify('此浏览器仅在当前页面保留背景设置'); }
+        }
+      }
+      let initialAmbient;
+      try { initialAmbient = localStorage.getItem(ambientKey); } catch { /* Restricted file preview */ }
+      setAmbient(initialAmbient);
+      function ambientButtons(inSettings = false) {
+        return Object.entries(ambientNames).map(([key, name]) =>
+          btn('ambient ' + key, name, inSettings ? 'outline' : '').replace('<button ',
+            '<button aria-pressed="' + (key === document.body.dataset.ambient) + '" ')).join('');
+      }
+      function ambientPicker() {
+        return `<div class="ambient-picker">
+          <button id="ambientToggle" type="button" data-do="backgroundMenu" aria-expanded="false"
+            aria-controls="ambientOptions" aria-label="聊天背景">${icon('palette')}</button>
+          <div hidden id="ambientOptions" class="ambient-options" role="group" aria-label="聊天背景">
+            <small>聊天背景</small>${ambientButtons()}
+          </div>
+        </div>`;
+      }
+      function showAmbientMenu(open, refocus = false) {
+        const toggle = $('#ambientToggle');
+        if (!toggle) return;
+        $('#ambientOptions').hidden = !open;
+        toggle.setAttribute('aria-expanded', String(open));
+        if (refocus) toggle.focus({preventScroll:true});
+      }
+      function dismissAmbient(event) {
+        if (!event.target.closest('.ambient-picker')) showAmbientMenu(false);
+      }
+      document.addEventListener('pointerdown', dismissAmbient);
+      document.addEventListener('focusin', dismissAmbient);
+      function pauseAmbient() {
+        document.body.classList.toggle('ambient-paused', document.hidden || !document.hasFocus());
+      }
+      window.addEventListener('blur', pauseAmbient);
+      window.addEventListener('focus', pauseAmbient);
+      document.addEventListener('visibilitychange', pauseAmbient);
+      pauseAmbient();
       function chatHeading(o,p) {
-        const back=ib('phoneBack','back','返回','phone-only')+ib('menu','panel','收放导航栏','desk');
+        const back=ib('phoneBack','back','返回','phone-only')+ib('menu','panel','展开导航栏','desk');
         const panel=btn('panel',icon('side')+(!tab&&p&&team().some(w=>w.ask||needs(w))?badge():''),'desk','切换详情栏');
         let identity='', actions='', headKind='';
         if(botChat(o)) {
@@ -13901,7 +14134,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
           const projBtn = p ? btn('phoneProject '+o.p,projectIcon(p)+`<span class="cut">${esc(p.name)}</span>`+icon('right'),'project-route','点击进入项目 '+p.name+' · 右键或长按切换成员') : '';
           identity = faceBtn + `<div class="identity-sub">${projBtn}<small id="botSignal" role="status" data-tone="${sigTone}">${esc(sig)}</small></div>`;
           actions=(['暂停中','已停止'].includes(o.status)?ib('run','playVoice','恢复 Bot'):'')+
-            ib('memberSettings','settings','成员设置','desk')+ib('chatMore','more','更多操作','phone-only');
+            ambientPicker()+ib('memberSettings','settings','成员设置','desk')+ib('chatMore','more','更多操作','phone-only');
         } else if(o.temp) {
           headKind='quick-head';
           identity=`<div class="quick-title-line">${o.favorite?`<span class="quick-pin-ico" aria-hidden="true">${icon('pin')}</span>`:''}<b class="cut">${esc(o.name)}</b></div>`+
@@ -14258,11 +14491,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
         const o = current(),
           p = project(),
           disabled = !online || (blocked(o) && scope !== '全队决定');
+        $('#chat').style.setProperty('--companion-tint', botChat(o) ? petOf(o).color : 'transparent');
         $('#chat').innerHTML = `${chatHeading(o,p)}
        ${o.owner ? workerContext(o) : ''}
        <div id="flow" class="scroll ${botChat(o)?'bot-flow':o.owner?'worker-flow':'chat-flow'}"><section>${botChat(o)?'':'<div class="day">今天</div>'}
        ${timeline(o) || empty('可以直接发送第一条消息。')}
-       ${p || taskScope(o).tasks ? activeTasks(o) : ''}${o.id === 'a' ? relay() : ''}${p && decisions().length ? decisionSummary() : ''}${requestPanel(o)}
+       <div class="task-line">${p || taskScope(o).tasks ? activeTasks(o) : ''}${o.id === 'a' ? relay() : ''}</div>${p && decisions().length ? decisionSummary() : ''}${requestPanel(o)}
        </section></div>
        <footer>${questionBanner(o)}${disabled ? `<div class="notice">${online ? status(o) : '连接已断开，草稿保留在本页'} ${btn(online ? 'quota' : 'server', online ? '查看处理方式' : '重新连接', 'link')}</div>` : ''}
        ${o.archived ? `<div class="worker-history">${icon('clock')}${esc(o.archiveNote)} · 发送消息会唤醒原会话</div>` : ''}
@@ -14272,6 +14506,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
        ${globalAssistant(o)?btn('accessDesk','项目','dim'):''}${canDelegate(o) ? btn('delegate','委派','dim') : p && !o.owner && !o.advisory && !unassigned(o) ? btn('newTask','派工','dim'):''}${p?scopeButton():''}
        <span class="end"></span>${o.temp?'':modelButton(o)}${!botChat(o) && (o.jobs?.length || o.status === '暂停中') && scope === '当前成员' ? btn('enqueue', '排到下一轮', 'dim') : ''}
        ${micButton('send')}<button class="primary" aria-label="发送" ${disabled ? 'disabled' : ''}>${icon('send')}</button></div></form></footer>`;
+        if (botChat(o)) setAmbient(document.body.dataset.ambient);
         $('#flow').addEventListener('scroll',fitHeading,{passive:true});
         observeMessage('#send textarea');
         syncSend();
@@ -16110,6 +16345,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
           case 'close':
             box.close();
             break;
+          case 'backgroundMenu':
+            showAmbientMenu($('#ambientOptions').hidden);
+            break;
+          case 'ambient':
+            setAmbient(k, true);
+            if (!box.open) showAmbientMenu(false, true);
+            break;
           case 'theme': {
             const { pal, mode } = currentThemeState();
             const cur = pal + ' ' + mode;
@@ -16123,7 +16365,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
             ];
             modal(
               '外观',
-              `<div class="stack"><h3>阅读字号</h3><div class="wrap">${['14', '16', '18'].map((v, i) => btn('scale ' + v, ['紧凑 14', '舒适 16', '大字 18'][i], (document.body.dataset.size || '16') === v ? 'selected' : 'outline')).join('')}</div><h3>配色方案</h3><div class="palette-grid">${choices.map(([s, label, sw]) => btn('palette ' + s, `<span class="pal-chip ${sw}"><i></i></span><span>${label}</span>`, cur === s ? 'selected palette-choice' : 'outline palette-choice')).join('')}</div><small>提示：左下角配色圆点与明暗按钮支持一键直接切换，无需打开弹窗。</small></div>`,
+              `<div class="stack"><h3>阅读字号</h3><div class="wrap">${['14', '16', '18'].map((v, i) => btn('scale ' + v, ['紧凑 14', '舒适 16', '大字 18'][i], (document.body.dataset.size || '16') === v ? 'selected' : 'outline')).join('')}</div><div class="ambient-choices"><h3>Bot 聊天背景</h3><div class="wrap">${ambientButtons(true)}</div></div><h3>配色方案</h3><div class="palette-grid">${choices.map(([s, label, sw]) => btn('palette ' + s, `<span class="pal-chip ${sw}"><i></i></span><span>${label}</span>`, cur === s ? 'selected palette-choice' : 'outline palette-choice')).join('')}</div><small>提示：左下角配色圆点与明暗按钮支持一键直接切换，无需打开弹窗。</small></div>`,
             );
             break;
           }
@@ -16853,6 +17095,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = TeamPlan;
       });
       document.addEventListener('keydown', (e) => {
         if(studio.open||roleDialog.open||e.isComposing)return;
+        if (e.key==='Escape' && $('#ambientOptions:not([hidden])')) {
+          e.preventDefault();
+          return showAmbientMenu(false, true);
+        }
         if (e.target.id==='nativeText' && e.key==='Enter' && !e.shiftKey && !matchMedia('(pointer:coarse)').matches) {
           e.preventDefault();
           if (!e.repeat) nativeSend(project(),+e.target.closest('.native-thread').dataset.index);

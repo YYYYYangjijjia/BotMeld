@@ -1,5 +1,6 @@
 import { tr, locale } from './locale.ts';
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { AmbientPicker } from './Ambient.tsx';
 import {
   ArrowLeft,
   ArrowUp,
@@ -202,18 +203,20 @@ function ProjectRoute({ project }: { project: Project }) {
   );
 }
 
+const isCompanion = (m: Member) => m.role === 'bot' && !m.quick && !m.direct;
+
 function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRight: () => void }) {
-  const { current, project, open, session, online, showBot, navigateBack, api } = useUI();
+  const { current, project, open, session, online, showBot, navigateBack, api, ambient } = useUI();
   const m = current!;
   const worker = m.role === 'worker';
-  const assistant = !worker && !m.quick && !m.direct;
+  const assistant = isCompanion(m);
   const state = status(m, session);
   const { busy, run } = useAction();
   const profile = () => open({ kind: 'profile', member: m });
   return (
     <header className={'chat-head conversation-head' + (assistant ? ' pet-head' : '')}>
       <div className="head-tools">
-        <Icon label={tr("切换导航")} className="desktop-only" icon={PanelLeft} onClick={toggleLeft} />
+        <Icon label={tr("切换导航")} className="desktop-only open-nav" icon={PanelLeft} onClick={toggleLeft} />
         <Icon label={tr("返回")} className="mobile-only" icon={ArrowLeft} onClick={navigateBack} />
         <Icon label={tr("打开导航")} className="mobile-only" icon={Menu} onClick={toggleLeft} />
       </div>
@@ -234,10 +237,15 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
             >
               <Avatar
                 member={m}
-                size={worker ? 29 : 43}
+                size={worker ? 29 : assistant && ambient ? 50 : 43}
                 mood={session?.paused || m.archived ? 'paused' : undefined}
               />
-              <span className="clip">{m.name}</span>
+              {assistant && ambient ? (
+                <span className="pet-name-line">
+                  <span className="clip">{m.name}</span>
+                  <ChevronRight size={12} aria-hidden />
+                </span>
+              ) : <span className="clip">{m.name}</span>}
             </button>
           )}
         </h1>
@@ -279,6 +287,7 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
             }
           />
         )}
+        {assistant && ambient && <AmbientPicker key={m.sessionId} {...ambient} />}
         {m.quick ? (
           <Icon
             label={tr("管理独立对话")}
@@ -288,7 +297,7 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
         ) : (
           assistant && <Icon label={tr("成员设置")} icon={Settings2} onClick={profile} />
         )}
-        <Icon label={tr("切换工作栏")} icon={PanelRight} onClick={toggleRight} />
+        <Icon label={tr("切换工作栏")} className="open-panel" icon={PanelRight} onClick={toggleRight} />
       </div>
     </header>
   );
@@ -726,7 +735,7 @@ export function Conversation({
   toggleLeft: () => void;
   toggleRight: () => void;
 }) {
-  const { current, data, session, pending, tasks, answer, show, api, online, open, home } = useUI();
+  const { current, data, session, pending, tasks, answer, show, api, online, open, home, ambient } = useUI();
   const { busy, run } = useAction();
   const m = current!;
   const task = m.taskId ? tasks.find((t) => m.taskId === t.taskId) : undefined;
@@ -735,7 +744,12 @@ export function Conversation({
     (p) => p.messageId === data.board?.activeDecision?.messageId && !p.withdrawn,
   );
   return (
-    <div className={'chat ' + m.role}>
+    <div
+      className={'chat ' + m.role}
+      style={ambient && isCompanion(m)
+        ? { '--companion-tint': m.pet.color } as CSSProperties
+        : undefined}
+    >
       <Header {...{ toggleLeft, toggleRight }} />
       {task && <TaskBar t={task} />}
       <SessionNotice m={m} />

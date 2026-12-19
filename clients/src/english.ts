@@ -1,5 +1,10 @@
 // Only UI copy is translated. Runtime names, prompts and messages keep their original text.
 export const english = {
+  '聊天背景': 'Chat background',
+  '无法保存聊天背景，本次更改仅在当前窗口生效。': 'Could not save the chat background. It will only apply to this window.',
+  '纯色': 'Solid',
+  '静态环境光': 'Static glow',
+  '动态环境光': 'Moving glow',
   '点麦克风开始听写':'Tap the microphone to dictate',
   '没有可用的在线设备，请先开启系统通知':'No eligible devices online. Enable notifications first.',
   '这台设备已静音':'Notifications muted on this device',

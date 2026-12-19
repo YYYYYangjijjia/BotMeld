@@ -391,6 +391,7 @@ test(
     await p.locator('.right summary').filter({hasText:'临时 Worker'}).click();
     await p.locator('.seat').filter({ hasText: w.name }).locator('button').first().click();
     await mark(w.name);
+    assert.equal(await p.locator('.pet-head, .ambient-picker').count(), 0);
     // The header uses cached member data. Only the refreshed task carries
     // the version and allowed actions needed to send a Worker instruction.
     await p.locator('main .taskbar').getByLabel('继续任务').waitFor();
@@ -640,6 +641,7 @@ test(
     await button('发送并开始').click();
     await closed();
     await see('睡眠分期 REM 数据');
+    assert.equal(await p.locator('.pet-head, .ambient-picker').count(), 0);
     await p.locator('.chat-head').getByRole('button', { name: '管理独立对话' }).click();
     await sheet.getByRole('button', { name: '归档', exact: true }).click();
     await closed();

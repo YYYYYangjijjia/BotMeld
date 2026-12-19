@@ -17,7 +17,7 @@
     "manifest:win": "node scripts/manifest.mjs",
     "test": "node --test --test-concurrency=1 test/*.test.ts",
     "verify": "npm run build && npm test",
-    "test:desktop": "npm run build && node --test --test-concurrency=1 test/ui.e2e.ts test/flows.e2e.ts test/quick.e2e.ts test/navigation.e2e.ts test/voice.e2e.ts test/language.e2e.ts test/native.e2e.ts",
+    "test:desktop": "npm run build && node --test --test-concurrency=1 test/ui.e2e.ts test/flows.e2e.ts test/quick.e2e.ts test/navigation.e2e.ts test/voice.e2e.ts test/language.e2e.ts test/native.e2e.ts test/ambient.e2e.ts",
     "smoke:codex": "npm run build && node --test test/live.e2e.ts",
     "smoke:desktop": "npm run build && node --test test/launch.e2e.ts"
   },

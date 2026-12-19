@@ -151,6 +151,8 @@ Windows v0.3.1 的[功能核对与引擎支持表](../docs/desktop-parity-v0.3.1
 
 `Ctrl+N` 新建对话，`Ctrl+K` 搜索，`Ctrl+I` 收件箱，`Ctrl+B` 导航，`Shift+Enter` 换行。触控设备用发送键，回车用于换行。
 
+在 Windows 桌面布局中，点击常驻 Bot 对话右上角的调色盘，或打开「设置 → 此设备 → 聊天背景」。默认的静态环境光跟随 Bot 配色，也可以选择纯色或动态环境光。偏好只保存在本机。动态环境光在失焦或隐藏时暂停，系统要求减少动画时显示静态效果。Worker、独立对话、原生直连与手机布局保留各自的顶部和背景。
+
 ## 代码与移动端边界
 
 - [导航](src/useNavigation.ts)单独维护消息、项目、我的、当前会话、通知目标与返回栈。[面板作用域](src/PanelScope.tsx)根据最新工作台数据解析成员和项目，在桌面右栏或窄屏面板显示。返回时重新检查目标。阅读锚点与导航历史只保留在本次应用运行中。设备偏好和本机文字草稿与 Server 的消息历史分开保存。
@@ -190,7 +192,8 @@ npm run verify
 npm start
 ```
 
-- `npm run test:desktop` 编译前端和 Electron，在有图形会话的主机启动隔离应用，连接真实本机服务和测试引擎。四组用例覆盖派工审批、面板切换、独立对话整理与交接、附件和窄屏导航。主服务进程测试依赖 Linux。`BM_TEST_ASAR` 可指定从 ZIP 中提取的 `app.asar` 做跨环境联调。
+- `npm run test:desktop` 编译前端和 Electron，在有图形会话的主机启动隔离应用，连接真实本机服务和测试引擎。用例覆盖派工审批、面板切换、独立对话整理与交接、附件和窄屏导航。主服务进程测试依赖 Linux。`BM_TEST_ASAR` 可指定从 ZIP 中提取的 `app.asar` 做跨环境联调。
+- 构建后可单独运行 `node --test test/ambient.e2e.ts` 检查背景偏好、缩放和流式阅读位置。设置 `BM_SCREENSHOTS` 为输出目录可保存示例对话截图。测试记录 1 秒内的动画帧回调、布局次数和渲染器任务耗时，便于对比前后台表现。显卡负载需在目标设备测量。
 - 在仓库根目录可用 `npm run smoke:independent --prefix server` 验证真实模型检索和交接，用 `npm run smoke:work --prefix server` 验证两个 Worker 执行期间的正常交流。均使用临时工作区并消耗 Codex 额度。
 - 客户端另有真实模型检查，使用当前账户、合成材料和临时目录，会消耗额度。结束时仅清理经核实的本次测试线程。`npm run smoke:codex` 验证 Worker 后台运行时的连续交流、读取报告和图片识别。`npm run smoke:desktop` 用 Linux 的 `script` 启动真实交互终端，验证配对、读取合成 CSV、服务停止时发消息和重启后补交。`BM_SMOKE_HANDOFF=1 npm run smoke:desktop` 则从首次启动开始验证真实派工、提问、无关对话、定向回答和打开报告，使用默认服务配置与普通聊天输入。运行 `npm run build` 后，用 `BOTMELD_NATIVE_DESKTOP_LIVE=1 node --test test/native-live.e2e.ts` 验证两轮个人原生会话续聊。
 - `npm run dist:win` 构建 Windows x64 NSIS 安装包、差分文件、更新清单、便携 ZIP 和 SHA-256。默认输出 `clients/out/`，可以指定 `BOTMELD_OUTPUT`。`ELECTRON_ZIP_DIR` 可以指向已有 Electron 原始 ZIP 的目录，会先按依赖自带的摘要核对。构建检查 PE 架构、图标、ASAR 摘要、应用文件范围和运行时开关。Linux 交叉打包需要带 32 位支持的 Wine 和图形会话。见[签名与发布流程](../docs/windows-release.md)。

@@ -21,6 +21,7 @@ import {
   Inbox,
   LayoutDashboard,
   Moon,
+  PanelLeft,
   MoreHorizontal,
   Pin,
   Plus,
@@ -194,7 +195,7 @@ function Team({ p }: { p: Project }) {
     </div>
   );
 }
-export function Navigation({ close }: { close: () => void }) {
+export function Navigation({ close, collapse }: { close: () => void; collapse?: () => void }) {
   const { data, home, open, members, dark, setDark, online } = useUI();
   const globals = members.filter(
     (m) => (m.role === 'bot' || m.direct) && m.scope.kind === 'private' && !m.archived && !m.quick,
@@ -211,6 +212,7 @@ export function Navigation({ close }: { close: () => void }) {
           icon={Search}
           onClick={() => open({ kind: 'search' })}
         />
+        {collapse && <Icon className="fold-nav" label={tr('切换导航')} icon={PanelLeft} onClick={collapse} />}
         <Icon className="mobile-only" label={tr("关闭导航")} icon={X} onClick={close} />
       </div>
       <div className="shortcuts">
