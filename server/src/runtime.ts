@@ -309,6 +309,7 @@ export class Runtime {
       probes(options.launch.cwd),
       this.clock,
     );
+    this.monitors.jobBindings = projectId => this.work.jobs?.bindings(projectId) ?? [];
     this.independent = new Independent(this, (member, id, text) => {
       if (this.closing) throw new Fault('shutting_down', 503);
       const { sessionId, role } = member;
