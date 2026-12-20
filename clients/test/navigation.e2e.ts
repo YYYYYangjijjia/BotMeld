@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { connected } from '../../server/test/connected.ts';
+import { until } from '../../server/test/util.ts';
 import { desktop, pair } from './desktop.ts';
 
 test(
@@ -212,7 +213,9 @@ test(
     s.w.register('anna', 'Anna');
     const alice = s.cmd('home', 'project', { projectId: 'group', name: 'Study', coordinatorName: 'Alice' });
     await s.chat('anna', 'First');
+    await until(() => s.replies('anna').at(-1)?.status === 'complete');
     await s.chat(alice.sessionId, 'Second');
+    await until(() => s.replies(alice.sessionId).at(-1)?.status === 'complete');
     const { page: p, size, close } = await desktop();
     t.after(close);
     await pair(p, s.server.port, await s.invite(s.admin, true));
@@ -263,11 +266,16 @@ test(
     const row = p.locator('.mobile-record').filter({ hasText: 'Anna' });
     await row.waitFor();
     const y = (await row.boundingBox())!.y + 24;
+    // Mouse drags miss touch-action cancellation and clicks synthesized on release.
+    const cdp = await p.context().newCDPSession(p);
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x = 0, y = 0) =>
+      cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
     const drag = async (from: number, to: number, end = y) => {
-      await p.mouse.move(from, y);
-      await p.mouse.down();
-      await p.mouse.move(to, end, { steps: 12 });
-      await p.mouse.up();
+      await touch('touchStart', from, y);
+      for (let i = 1; i <= 8; i++)
+        await touch('touchMove', from + ((to - from) * i) / 8, y + ((end - y) * i) / 8);
+      await touch('touchEnd');
     };
     const on = (id: string) => p.locator('.mobile-home[data-page="' + id + '"]:visible').waitFor();
     const drawer = p.locator('nav.left');
@@ -290,5 +298,12 @@ test(
     await on('messages');
     assert.equal(await drawer.isVisible(), false);
     assert.equal(await p.locator('dialog[open]').count(), 0);
+    await touch('touchStart', 120, y);
+    const pin = p.locator('dialog').getByRole('button', { name: '置顶', exact: true });
+    await pin.waitFor();
+    await touch('touchEnd');
+    await pin.click();
+    await row.locator('.nav-title .accent').waitFor();
+    await on('messages');
   },
 );

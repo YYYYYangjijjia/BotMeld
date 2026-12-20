@@ -404,6 +404,10 @@ function MobileContact({ member: m }: { member: Member }) {
       <button
         className="mobile-record"
         data-quick={m.quick || undefined}
+        onTouchEnd={(e) => {
+          // After a long press, the synthetic click can land on the newly opened sheet.
+          if (ignoreClick.current && e.cancelable) e.preventDefault();
+        }}
         onClick={(e) => {
           if (ignoreClick.current && e.detail) return;
           if (revealed) reveal(false);
