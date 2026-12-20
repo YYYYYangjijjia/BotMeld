@@ -1415,6 +1415,7 @@ export class Runtime {
   private detach(s: Slot) {
     s.host = undefined;
     s.launchKey = undefined;
+    s.noSteer = false;
     s.state.background = undefined;
     s.generation++;
     s.turns.clear();
@@ -1499,6 +1500,8 @@ export class Runtime {
       return;
     }
     if (e.type === 'input.observed') {
+      // An input receipt can unlock steering on the root or its continuation.
+      if (active?.provider === 'claude' && state.queue.length) this.schedule();
       return this.store.transaction(() => {
         if (turnId === e.clientId && state.flight?.turnId === turnId && state.flight.provider && state.flight.profileHash) {
           const binding = state.chatBindings?.[state.flight.provider];
@@ -2064,15 +2067,17 @@ export class Runtime {
   private canSteer(s: Slot) {
     if(this.work.draining)return false;
     const { state, host } = s;
+    if (!state.queue.length || !state.active) return false;
+    const provider = state.active.provider;
+    const binding = provider ? state.chatBindings?.[provider] : state.binding;
+    const actor = this.work.ledger.actor(state.id);
     return (
-      !(host instanceof ChatSession) &&
+      (!(host instanceof ChatSession) || host.canSteer) &&
       this.options.autoSteer !== false &&
-      (state.queue[0]?.managed || !this.work.ledger.actor(state.id)?.provider) &&
+      actor?.provider === provider &&
       !s.noSteer &&
       (state.role === 'bot' ||
-        (state.queue[0]?.managed &&
-          state.active &&
-          this.work.canSupplement(state.queue[0].id, state.active.turnId))) &&
+        (state.queue[0]?.managed && this.work.canSupplement(state.queue[0].id, state.active.turnId))) &&
       state.queue[0]?.automatic &&
       !state.paused &&
       !state.review &&
@@ -2081,8 +2086,8 @@ export class Runtime {
       !state.active.silent &&
       s.finalizing !== state.active.turnId &&
       // A message after a profile edit belongs to the next independent turn.
-      (!state.binding?.profileHash ||
-        state.binding.profileHash === digest(managedProfile(this.work.ledger.actor(state.id)) ?? '')) &&
+      (!binding?.profileHash ||
+        binding.profileHash === digest(managedProfile(actor && this.work.ledger.effective(actor)) ?? '')) &&
       !state.active.questions.some((q) => q.request.kind === 'approval' || q.request.blocking)
     );
   }

@@ -41,10 +41,10 @@ if(args.includes('/usage')) {
   process.exit(0);
 }
 let sid = acp ? crypto.randomUUID() : args[args.indexOf(args.includes('--resume')?'--resume':'--session-id')+1];
-let last, selectedModel;
+let last, selectedModel, pending;
 const print=v=>console.log(JSON.stringify(v));
 for await(const line of createInterface({input:process.stdin})){
-  const {method,params,id,type,request,request_id,message,uuid,response}=JSON.parse(line);
+  const {method,params,id,type,request,request_id,message,uuid,response,priority}=JSON.parse(line);
   const reply=result=>print({id,jsonrpc:'2.0',result});
   if(acp){
     if(method==='initialize') reply({protocolVersion:1,agentCapabilities:{promptCapabilities:{image:${images}}},agentInfo:{name:'Antigravity ACP Server'}});
@@ -75,8 +75,17 @@ for await(const line of createInterface({input:process.stdin})){
       if(work&&text.startsWith('Execute the following')){
         await rpc(3,'tools/call',{name:'work_current',arguments:{}});
         const {taskId,version}=JSON.parse(text.slice(text.indexOf('{')));
+        if(text.includes('wait-worker-next')){
+          send('agent_message_chunk','Starting');
+          setTimeout(()=>reply({stopReason:'end_turn'}),350);
+          continue;
+        }
         if(text.includes('report-gap')) {reply({stopReason:'end_turn'});continue;}
         await rpc(4,'tools/call',{name:'work_submit',arguments:{key:'proof',taskId,version,summary:'checked',markdown:'AGY proof'}});
+      }
+      if (work && text.startsWith('The human updated this assignment.')) {
+        const {taskId,version,text:detail}=JSON.parse(text.slice(text.indexOf('{')));
+        await rpc(5,'tools/call',{name:'work_submit',arguments:{key:'proof',taskId,version,summary:'updated',markdown:detail}});
       }
       if (work && text.startsWith('Report only.')) {
         const {taskId,version}=JSON.parse(text.slice(text.indexOf('{')));
@@ -94,7 +103,8 @@ for await(const line of createInterface({input:process.stdin})){
       }
       send('agent_thought_chunk','PRIVATE');
       if(!text.includes('mock-empty-reply')) send('agent_message_chunk','Gem');
-      if(!params.prompt[0].text.endsWith('hold')) reply({stopReason:'end_turn'});
+      if(text.endsWith('wait-next')) setTimeout(()=>reply({stopReason:'end_turn'}), 350);
+      else if(!text.endsWith('hold')) reply({stopReason:'end_turn'});
     }
     if(method==='session/cancel')print({id:last,result:{stopReason:'cancelled'}});
   }else{
@@ -115,6 +125,38 @@ for await(const line of createInterface({input:process.stdin})){
       if(media)message.content=media[0].text;
       recordInput(message.content,media);
       const send=v=>print({session_id:sid,...v});
+      if(pending){
+        if (priority!=='next'||pending.ids.includes(uuid)) process.exit(20);
+        const {kind,ids}=pending;
+        if(kind==='steer-lost') process.exit(21);
+        const done=(uuids,result)=>send({type:'result',terminal_reason:'completed',
+          user_message_uuid:uuids[0],user_message_uuids:uuids,queued_turn_count:0,result});
+        if(kind==='steer-race') {
+          done(ids, 'Earlier answer');
+          done(ids, 'Earlier answer'); // a duplicate final cannot end the continuation
+          ids.length=0;
+        }
+        // Neither queued nor an unrelated replay is a delivery receipt.
+        send({type:'system',subtype:'command_lifecycle',command_id:uuid,lifecycle:'queued'});
+        send({type:'user',isReplay:true,uuid:crypto.randomUUID()});
+        if(kind==='steer-unconfirmed'){
+          send({type:'user',isReplay:true,parent_tool_use_id:'nested',uuid});
+          done(ids,'Earlier answer');
+          continue;
+        }
+        if(kind!=='steer-result') send({type:'user',isReplay:true,uuid});
+        ids.push(uuid);
+        if(kind==='steer-many' && ids.length===2) continue;
+        if(kind==='steer-worker'){
+          if(!message.content.startsWith('The human updated this assignment'))process.exit(22);
+          const {taskId,version,text}=JSON.parse(message.content.slice(message.content.indexOf('{')));
+          send({type:'control_request',request_id:'steered',request:{subtype:'mcp_message',server_name:'botmeld',
+            message:{method:'tools/call',id:2,params:{name:'work_submit',arguments:{key:'proof',taskId,version,summary:'checked',markdown:text}}}}});
+        }
+        done(ids, 'Updated answer');
+        pending=undefined;
+        continue;
+      }
       send({type:'user',isReplay:true,uuid});
       if(classifier){
         const {utterance}=JSON.parse(message.content);
@@ -132,6 +174,16 @@ for await(const line of createInterface({input:process.stdin})){
         continue;
       }
       const current=message.content.split('[Current input]\\n').at(-1);
+      const kind=work&&current.startsWith('Execute the following')
+        ? JSON.parse(current.slice(current.indexOf('{'))).brief : current;
+      if(kind==='steer-delay') {
+        setTimeout(()=>send({type:'result',terminal_reason:'completed',user_message_uuid:uuid,result:'First'}),350);
+        continue;
+      }
+      if(['steer-worker','steer-race','steer-result','steer-many','steer-lost','steer-unconfirmed','steer-merged'].includes(kind)){
+        pending={kind,ids:[uuid]};
+        continue;
+      }
       if(work&&current.startsWith('Execute the following')){
         const {taskId,version,brief}=JSON.parse(current.slice(current.indexOf('{')));
         if(brief==='explicit-claude' && (args[args.indexOf('--model')+1]!=='sonnet' || args[args.indexOf('--effort')+1]!=='high'))process.exit(1);

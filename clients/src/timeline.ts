@@ -1,4 +1,35 @@
-import type { Entry, Timeline, Message, Tool, Member, Ref } from './api.ts';
+import type { Entry, Timeline, Message, Tool, Member, Ref, Session } from './api.ts';
+import { tr, translated } from './locale.ts';
+
+const states: Record<NonNullable<Message['delivery']>, string> = translated({
+  received: '服务器已接收',
+  sending: '投递中',
+  submitted: '已提交，等待引擎确认',
+  delivered: '已送达引擎',
+  cancelled: '已取消',
+  withdrawn: '已撤回',
+  uncertain: '送达待核对',
+  superseded: '已更正',
+  refused: '未送达',
+});
+export function receipt(m: Message, session?: Session) {
+  if (m.withdrawn) return tr('已撤回');
+  if (m.status === 'partial') return tr('已中止');
+  if (m.status === 'streaming') return tr('正在回复');
+  if (m.delivery === 'delivered' || m.observedAt) {
+    if (m.route === 'steer') return tr('已追加至当前轮次');
+    if (m.route === 'followup') return tr('已送达下一轮');
+    return states.delivered;
+  }
+  if (m.route === 'steer' && (m.delivery === 'sending' || m.delivery === 'submitted'))
+    return tr('追加中，等待引擎确认');
+  const active = session?.active;
+  if (m.delivery === 'received' && session?.id === m.sessionId && active &&
+      active.turnId !== m.id && !session.paused && !session.review &&
+      (active.provider === 'antigravity' || m.attachments?.length))
+    return tr('已排队，等待下一轮');
+  return m.delivery ? states[m.delivery] : null;
+}
 
 // Feedback belongs to the original instruction for authorization, but is presented
 // after its Bot's last reply. A silent turn still needs a visible place to act.
@@ -97,7 +128,7 @@ export function projectEvents(
       messages[i] = {
         ...old,
         delivery,
-        route: e.route === 'start' || e.route === 'steer' ? e.route : undefined,
+        route: e.route === 'start' || e.route === 'steer' || e.route === 'followup' ? e.route : undefined,
         turnId: typeof e.turnId === 'string' ? e.turnId : undefined,
         deliveredAt: delivery === 'delivered' ? (old.deliveredAt ?? at) : old.deliveredAt,
         observedAt: e.evidence === 'native_item' ? at : old.observedAt,

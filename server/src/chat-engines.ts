@@ -219,6 +219,12 @@ type Turn = {
   clientId: string;
   text: string;
   observed: boolean;
+  // A Claude result can cover several user inputs or race an input still
+  // in stdin. Keep those identities private to this native invocation.
+  steers: Map<string, { clientId: string; observed: boolean; followup?: true }>;
+  continuation?: NodeJS.Timeout;
+  receiptTimeoutMs?: number;
+  outputId: string;
   humanInput: boolean;
   observedModel?: string;
   stopping: boolean;
@@ -719,7 +725,10 @@ export class ChatSession {
           tools.activity(block.tool_use_id, null, block.is_error ? 'failed' : 'completed', null);
       }
     }
-    if (d.type === 'user' && d.uuid === current.id && d.isReplay === true) this.ack(current);
+    if (d.type === 'user' && d.isReplay === true && typeof d.uuid === 'string') {
+      if (d.uuid === current.id && !current.observed) this.ack(current);
+      else this.observeSteer(current, d.uuid);
+    }
     if (
       d.type === 'stream_event' &&
       record(d.event) &&
@@ -735,23 +744,80 @@ export class ChatSession {
       const quota = claudeQuota(d.rate_limit_info);
       if (quota) this.emit({ type: 'quota.updated', limits: quota });
     }
-    if (d.type === 'result') {
-      if (d.user_message_uuid !== current.id) throw new Fault('wrong_turn');
-      const sample = this.meter.claude(d);
-      if (sample) this.emit({ type: 'usage.sample', turnId: current.id, sample });
-      if (!current.text && !d.is_error) this.chunk(d.result);
-      this.complete(
-        current,
-        d.terminal_reason === 'completed' && !d.is_error
-          ? 'completed'
-          : d.terminal_reason === 'aborted_streaming'
-            ? 'interrupted'
-            : 'failed',
-      );
+    if (d.type === 'result') this.claudeResult(current, d);
+  }
+
+  // A repeated terminal frame from the previous input must not finalize
+  // or disconnect a different, already running input on this same CLI.
+  private lastResultIds = new Set<string>();
+
+  private observeSteer(turn: Turn, uuid: string) {
+    const extra = turn.steers.get(uuid);
+    if (!extra || extra.observed) return;
+    extra.observed = true;
+    // A native follow-up has started. Its tools / approvals may run for
+    // much longer than the deadline for an initial receipt.
+    clearTimeout(turn.continuation);
+    turn.continuation = undefined;
+    this.emit({
+      type: 'input.observed',
+      turnId: turn.id,
+      itemId: uuid,
+      clientId: extra.clientId,
+      followup: extra.followup,
+    });
+  }
+
+  private claudeResult(turn: Turn, frame: Dict) {
+    const batch = Array.isArray(frame.user_message_uuids) ? frame.user_message_uuids : [];
+    const ids = [frame.user_message_uuid, ...batch].filter((id): id is string => typeof id === 'string');
+    if (ids.length && ids.every(id => this.lastResultIds.has(id))) return;
+    const primary = frame.user_message_uuid;
+    const belongs = (id: string) => id === turn.id || turn.steers.has(id);
+    if (typeof primary === 'string' ? !belongs(primary) : !ids.some(belongs)) throw new Fault('wrong_turn');
+    this.lastResultIds = new Set(ids);
+    const sample = this.meter.claude(frame);
+    if (sample) this.emit({ type: 'usage.sample', turnId: turn.id, sample });
+    for (const id of this.lastResultIds) {
+      this.observeSteer(turn, id);
+      turn.steers.delete(id);
     }
+    if (!turn.text && !frame.is_error) this.chunk(frame.result);
+    const status = frame.terminal_reason === 'completed' && !frame.is_error
+      ? 'completed' : frame.terminal_reason === 'aborted_streaming' ? 'interrupted' : 'failed';
+    // A zero queued_turn_count can arrive *before* the later line reaches
+    // the CLI queue. Do not release the Worker or start another invocation
+    // while any sent UUID is absent from this result.
+    const pending = [...turn.steers.values()];
+    const missingReceipt = pending.some(input => !input.observed);
+    const queued = typeof frame.queued_turn_count === 'number' && frame.queued_turn_count > 0;
+    if (!turn.stopping && status === 'completed' && pending.length && (batch.length || queued || missingReceipt)) {
+      for (const input of pending) input.followup = true;
+      if (turn.text) {
+        this.emit({ type: 'message.completed', turnId: turn.id, itemId: turn.outputId,
+          text: turn.text, phase: 'commentary' });
+        turn.text = '';
+        turn.outputId = randomUUID();
+      }
+      clearTimeout(turn.continuation);
+      // Wait only for a missing receipt. An observed native continuation
+      // can legitimately run much longer, e.g. awaiting an approval.
+      if (missingReceipt) {
+        turn.continuation = setTimeout(() => {
+          if (!this.closed && this.running === turn && !turn.stopping) this.lost();
+        }, turn.receiptTimeoutMs ?? 15_000);
+        turn.continuation.unref();
+      }
+      return;
+    }
+    this.complete(turn, status);
   }
 
   private ack(turn: Turn) {
+    // Receiving output or a tool request proves activity even if the
+    // continuation's UUID is only available in its eventual result.
+    clearTimeout(turn.continuation);
+    turn.continuation = undefined;
     if (turn.observed) return;
     turn.observed = true;
     this.emit({ type: 'input.observed', turnId: turn.id, clientId: turn.clientId, itemId: turn.id });
@@ -762,10 +828,11 @@ export class ChatSession {
     if (turn.text.length + delta.length > 1024 * 1024) throw new Fault('frame_too_large');
     this.ack(turn);
     turn.text += delta;
-    this.emit({ type: 'message.delta', turnId: turn.id, itemId: turn.id, text: delta });
+    this.emit({ type: 'message.delta', turnId: turn.id, itemId: turn.outputId, text: delta });
   }
   private complete(turn: Turn, status: 'completed' | 'interrupted' | 'failed') {
     if (this.running !== turn || this.closed) return;
+    clearTimeout(turn.continuation);
     if (status === 'completed') this.ack(turn);
     // ACP may end a denied file read with end_turn and no answer at all.
     // Report the failed interaction instead of acknowledging a blank reply.
@@ -775,7 +842,7 @@ export class ChatSession {
       this.emit({
         type: 'message.completed',
         turnId: turn.id,
-        itemId: turn.id,
+        itemId: turn.outputId,
         text: turn.text,
         phase: 'final_answer',
       });
@@ -810,8 +877,11 @@ export class ChatSession {
     const { text, clientUserMessageId, inlineImages = [], humanInput = true } = input();
     if (inlineImages.length && (!this.tools || (this.wire && !this.imageInput)))
       throw new Fault('text_only_engine', 409);
+    const id = randomUUID();
     const turn: Turn = {
-      id: randomUUID(),
+      id,
+      outputId: id,
+      steers: new Map(),
       clientId: clientUserMessageId,
       text: '',
       observed: false,
@@ -866,11 +936,25 @@ export class ChatSession {
     this.emit({ type: 'turn.started', turnId: turn.id });
     return turn.id;
   }
-  async steer(): Promise<never> {
-    throw new Fault('unsupported_method', 409);
+  get canSteer() {
+    const turn = this.running;
+    return this.provider === 'claude' && !!turn?.observed && !turn.stopping && !turn.continuation &&
+      !this.closed && this.proc.stdin.writable;
+  }
+  async steer(turnId: string, text: string, clientId: string, timeoutMs?: number) {
+    if (this.provider !== 'claude') throw new Fault('unsupported_method', 409);
+    const turn = this.running;
+    if (!turn || turn.id !== turnId || !this.canSteer) throw new Fault('stale_turn', 409);
+    // No await between checking the live turn and recording the write.
+    // "next" is cooperative. "now" could interrupt a running command.
+    const uuid = randomUUID();
+    turn.receiptTimeoutMs = timeoutMs;
+    turn.steers.set(uuid, { clientId, observed: false });
+    this.write({ type: 'user', uuid, priority: 'next', message: { role: 'user', content: text } });
   }
   async checkSteer() {
-    throw new Fault('unsupported_method', 409);
+    // Only a matching live replay/result is evidence on these transports.
+    // An ambiguous write must not be redirected to a new invocation.
   }
   // Classify the observed human input in a separate, private Claude process.
   // Never register MCP tools here, persist the probe, or fall back to another account.
@@ -960,6 +1044,7 @@ export class ChatSession {
   close() {
     if (this.closing) return this.closing;
     this.closed = true;
+    clearTimeout(this.running?.continuation);
     this.tools?.end();
     this.bridge?.close();
     this.wire?.end();

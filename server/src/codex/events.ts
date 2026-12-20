@@ -98,7 +98,7 @@ export type EngineEvent =
   | { type: 'turn.model'; turnId: string; model: string; rerouted?: true }
   | { type: 'turn.completed'; turnId: string; status: TurnStatus; issue?: Issue }
   | { type: 'turn.problem'; turnId: string; retrying: boolean; issue?: Issue }
-  | { type: 'input.observed'; turnId: string; itemId: string; clientId: string }
+  | { type: 'input.observed'; turnId: string; itemId: string; clientId: string; followup?: boolean }
   | {
       type: 'message.started' | 'message.delta' | 'message.completed';
       turnId: string;

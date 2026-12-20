@@ -80,6 +80,8 @@ test('on-demand capability discovery and isolated three-engine review retain sel
     ['codex', 'claude', 'antigravity'],
   );
   assert.ok(providers.every((p: { signedIn: boolean }) => p.signedIn));
+  assert.deepEqual(providers.map((p: { capabilities: { additionalInput: string } }) => p.capabilities.additionalInput),
+    ['steer', 'next-step', 'next-turn']);
   assert.equal(providers[0].capabilities.receiptReconciliation, 'persistent-thread');
   assert.equal(providers[1].capabilities.temporaryNative, true);
   assert.equal(providers[2].capabilities.temporaryNative, false);

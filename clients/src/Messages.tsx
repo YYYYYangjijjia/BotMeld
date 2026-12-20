@@ -1,6 +1,6 @@
 import { tr, translated, locale } from './locale.ts';
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { feedbackAnchors } from './timeline.ts';
+import { feedbackAnchors, receipt } from './timeline.ts';
 import { Chips } from './Attachments.tsx';
 import { MonitorProposals } from './Monitors.tsx';
 import { relayFrom } from './native-state.ts';
@@ -29,24 +29,6 @@ import { copyText } from './platform.ts';
 import { Rich } from './Rich.tsx';
 import type { Outgoing } from './client.ts';
 
-const states: Record<NonNullable<Message['delivery']>, string> = translated({
-  received: '服务器已接收',
-  sending: '投递中',
-  submitted: '已提交，等待引擎确认',
-  delivered: '已送达引擎',
-  cancelled: '已取消',
-  withdrawn: '已撤回',
-  uncertain: '送达待核对',
-  superseded: '已更正',
-  refused: '未送达',
-});
-function receipt(m: Message) {
-  if (m.withdrawn) return tr('已撤回');
-  if (m.status === 'partial') return tr('已中止');
-  if (m.status === 'streaming') return tr('正在回复');
-  if (m.observedAt) return states.delivered;
-  return m.delivery ? states[m.delivery] : null;
-}
 const tools: Record<string, string> = translated({
   bot_propose: '提议创建常驻助手',
   native_binding_propose: '提议绑定原生会话',
@@ -308,7 +290,7 @@ function Bubble({ m }: { m: Message }) {
             className={latest ? 'accent' : ''}
             title={m.deliveredAt ? tr('投递于 ') + new Date(m.deliveredAt).toLocaleString(locale()) : undefined}
           >
-            {receipt(m)}
+            {receipt(m, ui.session)}
           </span>
         )}
         {m.needsNotice && <span>{tr("已通知相关成员")}</span>}

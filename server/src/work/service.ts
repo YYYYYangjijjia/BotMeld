@@ -1464,7 +1464,7 @@ export class WorkService {
     const recipient = kind === 'result' && !t.reviewStop ? t.ownerId : l.reportRecipient(t).id;
     l.post(t, kind, recipient, t.executorId ?? t.ownerId, detail);
   }
-  private change(t: Task, i: Intervention, outcome: Outcome) {
+  private change(t: Task, i: Intervention, outcome: Outcome, route?: 'steer' | 'followup') {
     if (i.outcome === outcome || i.outcome === 'applied' || i.outcome === 'superseded') return;
     i.outcome = outcome;
     if (
@@ -1472,7 +1472,7 @@ export class WorkService {
       i.text &&
       (outcome === 'delivered' || outcome === 'uncertain' || outcome === 'superseded')
     )
-      this.messages.instructionReceipt(i.sessionId, i.id, outcome);
+      this.messages.instructionReceipt(i.sessionId, i.id, outcome, route);
     this.ledger.record(t, 'intervention_status', {
       id: i.id,
       action: i.action,
@@ -1751,7 +1751,7 @@ export class WorkService {
       if (delivery === 'delivered') {
         for (const i of t.interventions) {
           if (i.version > d.version || (d.kind === 'supplement' && i.version !== d.version)) continue;
-          if (i.text) this.change(t, i, 'delivered');
+          if (i.text) this.change(t, i, 'delivered', e.route === 'steer' || e.route === 'followup' ? e.route : undefined);
           else if (i.action === 'resume') this.change(t, i, 'applied');
         }
       } else if (delivery === 'uncertain') {

@@ -52,7 +52,7 @@ type Message = {
   firstDeltaAt?: number;
   completedAt?: number;
   delivery?: Delivery;
-  route?: 'start' | 'steer';
+  route?: 'start' | 'steer' | 'followup';
   dispatchAt?: number;
   submittedAt?: number;
   deliveredAt?: number;
@@ -297,7 +297,7 @@ export class Messages {
     };
     this.save({ message, text }, seq, at);
   }
-  instructionReceipt(sessionId: string, id: string, delivery: 'delivered' | 'uncertain' | 'superseded') {
+  instructionReceipt(sessionId: string, id: string, delivery: 'delivered' | 'uncertain' | 'superseded', route?: Message['route']) {
     const row = this.get(sessionId, id);
     if (
       !row ||
@@ -312,8 +312,10 @@ export class Messages {
       taskId: row.message.taskId,
       version: 1,
       delivery,
+      route,
     });
     row.message.delivery = delivery;
+    row.message.route = route;
     if (delivery === 'delivered') row.message.deliveredAt = at;
     this.save(row, seq, at);
   }
@@ -644,6 +646,7 @@ export class Messages {
     if (m.observedAt !== undefined) return;
     m.itemId = digest([state.id, turnId, e.itemId]).slice(0, 24);
     m.delivery = 'delivered';
+    if (e.followup && m.route === 'steer') m.route = 'followup';
     this.store.record(
       state,
       {

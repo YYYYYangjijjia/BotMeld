@@ -318,6 +318,7 @@ export function workTools(
               // Adapter limits, not permission grants or predictions about a particular turn.
               capabilities: {
                 temporaryNative: provider !== 'antigravity',
+                additionalInput: provider === 'codex' ? 'steer' : provider === 'claude' ? 'next-step' : 'next-turn',
                 receiptReconciliation: provider === 'codex' ? 'persistent-thread' : 'manual',
                 profileUpdate: provider === 'antigravity' ? 'confirm' : 'verified',
               },
