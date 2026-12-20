@@ -1,17 +1,27 @@
 {
   "name": "BotMeld",
   "identifier": "app.botmeld.mobile.source",
-  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.21/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.22/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   "website": "https://github.com/YYYYYangjijjia/BotMeld",
   "apps": [
     {
       "name": "BotMeld",
       "bundleIdentifier": "app.botmeld.mobile",
       "developerName": "YYYYYangjijjia",
-      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.21/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.22/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "subtitle": "个人助手、团队与项目",
       "localizedDescription": "连接你自己的 BotMeld Server，查看消息、跟进任务和处理请求。",
       "versions": [
+        {
+          "version": "0.3.22",
+          "buildVersion": "17",
+          "minOSVersion": "15.0",
+          "date": "2026-12-20T21:48:45Z",
+          "localizedDescription": "- Bot 和 Worker 发来的项目图片可在对话内预览。点开后可缩放、切换，长按可保存原图到相册或「文件」。\n- 点文件链接直接打开文件面板，支持 PPTX、DOCX、XLSX 内容预览、ZIP 目录和设备能解码的音视频。支持在预览中保存原件。\n- 需要配合新版 BotMeld Server。单文件读取上限为 32 MiB。覆盖安装请使用原有签名身份，保留已有配对。",
+          "downloadURL": "https://github.com/YYYYYangjijjia/BotMeld/releases/download/ios-v0.3.22/BotMeld-0.3.22-17-iphoneos-unsigned.ipa",
+          "size": 1438533,
+          "sha256": "d43affc5e726f9a329c98fc8b230664dab604ac5f8e13feffbcfeda05bf3e5a4"
+        },
         {
           "version": "0.3.21",
           "buildVersion": "16",
