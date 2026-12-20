@@ -1,3 +1,4 @@
+import { ProjectComputeLink } from './Compute.tsx';
 import { tr, translated, locale } from './locale.ts';
 import {ProjectFiles} from './ProjectFiles.tsx';
 import { Memory } from './Memory.tsx';
@@ -192,6 +193,7 @@ function Overview({ read }: { read: (t: Task) => void }) {
   return (
     <>
       <Roster />
+      {project && <ProjectComputeLink projectId={project.id} />}
       {project && home.nativeSessions && data.account?.manage && (
         <Row icon={SquareTerminal} titleText={tr('外部会话')} detail={tr('查阅或继续原生会话')}
           onClick={() => open({ kind: 'native', projectId: project.id })} />

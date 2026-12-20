@@ -6,7 +6,7 @@ Windows 工作台左下角默认置顶当前 BotMeld 服务器。一张卡对应
 
 - 当前版本的监控属于服务器全局。已配对的设备可以查看，只有管理设备可以更改目标设置。项目和单个 Bot 的设置不会改变这些连接。
 - 默认主机卡统计 Linux 主机 CPU、可用内存及工作目录所在文件系统的可用空间。CPU 在约 240 毫秒内采样两次。内存来自内核的 `MemAvailable`，磁盘按当前进程能使用的空间计算。读数没有折算为容器配额。
-- 已启用的外部目标由 Server 统一检查。主机默认每 15 秒采一次，连续一分钟无人查看且未启用提醒时暂停采样。每目标同时最多一次，合计最多四次。网络检查限时五秒。连续失败逐步延长检查间隔，最多为设置值的四倍。正常繁忙仅显示读数。
+- 已启用的外部目标由 Server 统一检查。主机默认每 15 秒采一次，连续一分钟无人查看且未启用提醒时暂停采样。每目标同时最多一次，合计最多四次。网站检查限时五秒，GPU 采集限时十四秒。连续失败逐步延长检查间隔，最多为设置值的四倍。正常繁忙仅显示读数。
 - 管理设备可开启「异常与恢复提醒」。同一目标连续失败只发一次提醒，恢复时更新同一条收件箱记录。采样不产生聊天消息。设备离线或采样失败时不显示旧数字。超过两倍采样间隔再加五秒也会标记过期。重新连接后以服务器读数为准。
 
 ## 服务可用性与余额
@@ -44,6 +44,7 @@ Server 通过工作台的 `serviceMonitors` 声明支持，兼容客户端用 `G
   "version": 1,
   "targets": [
     { "id": "docs", "name": "文档站", "kind": "https", "url": "https://example.com/" },
+    { "id": "worker-node", "name": "实验节点", "kind": "gpu", "ssh": "lab-node", "diskPath": "/data" },
     { "id": "graphics", "name": "本机显卡", "kind": "gpu" },
     { "id": "compute", "name": "计算节点", "kind": "gpu", "snapshot": "/var/lib/example/gpu.json" }
   ]
@@ -51,18 +52,31 @@ Server 通过工作台的 `serviceMonitors` 声明支持，兼容客户端用 `G
 ```
 
 1. 目录只登记目标。管理设备在「状态概览 → 添加监控」确认后才开始检查。网站限公开 IPv4、标准 HTTPS 端口、无用户信息、查询串或片段。每次检查验证域名解析结果，将连接固定到已验证的地址并按原域名校验证书。仅发 HEAD，不跟随跳转。HTTP 4xx 和 5xx 触发异常。该检查仅证明本次请求结果。
-2. 不带 `snapshot` 的 GPU 目标只在本机以固定参数运行 `/usr/bin/nvidia-smi`。外部 GPU 目标由管理员自己的采集器在本机提供快照文件，要求与目录文件相同，建议原子替换。BotMeld 不会登录远端或启动远端任务。每个文件是一个 JSON 对象，含 `sampledAt`（UTC Unix 毫秒）和 `cards` 数组（1 至 32 张）。每卡填写 `name`、整数 `usedMiB` 和 `totalMiB`、百分比 `utilization`（未知时为 null）。失去快照只能说明无法读取，剩余显存不能证明有调度权限。
+2. GPU 支持本机、SSH 只读采集和管理员提供的快照三种来源。设置 `snapshot` 时，文件保护要求与目录文件相同，建议原子替换。快照与 `ssh`、`diskPath` 互斥。每个文件是一个 JSON 对象，含 `sampledAt`（UTC Unix 毫秒）和 `cards` 数组（1 至 32 张）。每卡填写 `name`、整数 `usedMiB` 和 `totalMiB`、百分比 `utilization`（未知时为 null）。失去快照只能说明无法读取，剩余显存不能证明有调度权限。
 3. 查看者只能看到名称、网站主机名、采样来源及读数，不会拿到地址路径、采集文件或脚本。暂停或移除后丢弃在途结果。更改管理员目录中的目标定义后，启动时作废旧配置，需要再次确认。
+
+## 项目计算资源
+
+管理设备进入「服务与状态 → 状态概览 → 添加监控」，选择已登记的 GPU 节点并勾选项目。也可以在节点详情里授予或收回项目权限。Windows 和 iOS 都可从「项目总览 → 计算资源」查看已授权节点，或在任务详情展开「计算资源」。概览卡片和左栏图钉继续复用同一份采样。
+
+- 新建 GPU 监控默认每 15 秒采一次，可调整间隔。每个目标只由 Server 定时采集，查看详情和连续刷新只读共享结果。没有额外模型调用，无需在节点上安装常驻服务。
+- 默认在 Server 本机采集，设置 `ssh` 后使用服务账户已配置的 OpenSSH 别名。仅在受保护的服务器目录文件内指定可信目标，预先核验主机密钥并配置非交互式身份验证。使用固定的 `/usr/bin/ssh` 命令，严格校验主机密钥，禁用端口、代理和 X11 转发。客户端及 Bot 均不能改变目标、SSH 参数或采集脚本。
+- Linux 节点需要 `/usr/bin/python3` 和 `/usr/bin/nvidia-smi`，只读查询 NVIDIA 数据和内核进程信息。可选 `diskPath` 指定实验盘的绝对路径。本机默认查看工作目录的文件系统，远程默认查看登录目录。磁盘、温度、功率或进程活动不可用时保留其他有效指标。
+- 已配对设备可见节点整体指标和可用空间。项目授权列表在管理设备保存 `POST /v1/monitors` 时使用 `projectIds` 字段。省略保留现有授权，传空数组清空，移除目标时清除授权。监控草案不能增加项目授权。`GET /v1/monitors?projectId=…` 仅列出该项目获准的 GPU 目标，当前账户的配对设备共享项目视图。普通监控查询及模型的监控目录都不提供原始进程数据。
+- 任务关联必须匹配项目、有效任务及执行轮次、节点、系统启动标识、PID 和进程启动时钟刻度。采集器也检查同一系统用户下最多十六级父进程，以便定位由启动脚本派生的计算进程。本机作业节点为 `local`，远程为 SSH 别名，外部快照使用目标 ID。只显示核实过的计算 PID、估计启动时间、已运行时间、显存及活动，未匹配的进程只标为「其他任务」。不返回命令行、账户、工作路径、GPU UUID 或系统启动标识。
+- 整卡利用率大于零只能表明该卡有活动。进程的「计算中」需要 [NVIDIA pmon](https://docs.nvidia.com/deploy/nvidia-smi/index.html) 采到该 PID 的非零 SM 利用率。采不到时显示未知，不能从显存反推计算。仅当采到零利用率、没有进程且显存占用小于 512 MiB 时标注整卡空闲。任务阶段可由作业报告为等待资源、初始化或阶段切换。在阶段未明确、已有进度记录、持续采到零活动且十分钟无新进展时提示「疑似停滞」。采集失败、身份变化和未知活动中断这个判断。采样只提供线索，完成或异常以作业记录为准，不自动暂停、重启或调度实验。
+- 扩展快照可提供 `bootId`、`disk: { total, available }`（字节）以及每卡的 `index`、`temperatureC`、`powerWatts` 和 `processes`。进程包括整数 `pid`、十进制字符串 `startTicks`、整数 `elapsedSeconds`，可选 `memoryMiB`、进程级 `utilization` 和同样以 PID、启动刻度标识的 `ancestors`。旧快照仅显示其具备的指标。
 
 ## 通过聊天或描述添加
 
 向全局 Bot 提出添加监控的要求。收到人类消息的轮次可用 `monitor_list` 按需获取目录，用 `monitor_propose` 对指定消息提出草案。三个受管引擎都可通过全局 Bot 新增已登记目标的监控、调整已有监控的间隔和提醒、暂停或恢复。即便只有自带服务器监控也可以修改。省略 `paused` 保留当前暂停状态。设置相同则无需提交，设置修订发生变化时旧草案失效。仅管理设备显示确认卡。可更改间隔和提醒后再确认。草案 24 小时后过期，确认前更正或撤回原文也会失效。确认之后撤回消息不会停用已生效的监控。
 
-添加页接受已有目标的声明式配置，例如 `{"version":1,"kind":"https","target":"docs","interval":300,"notify":true}`。客户端按 Server 返回的间隔选项生成表单。手动设置和草案共用 `POST /v1/monitors`，按命令 ID 去重、按配置修订防止多端覆盖。`GET /v1/monitors` 返回当前目录、配置和最新读数。任意 URL、脚本、密钥和新协议都不能通过该接口安装。网盘 OAuth、任意新适配器、跨节点共享故障合并和项目级授权不在这套接口内。
+添加页接受已有目标的声明式配置，例如 `{"version":1,"kind":"https","target":"docs","interval":300,"notify":true}`。客户端按 Server 返回的间隔选项生成表单。手动设置和草案共用 `POST /v1/monitors`，按命令 ID 去重、按配置修订防止多端覆盖。`GET /v1/monitors` 返回当前目录、配置和最新读数。任意 URL、脚本、密钥和新协议都不能通过该接口安装。网盘 OAuth、任意新适配器、跨节点共享故障合并和非 GPU 服务的项目级授权不在这套接口内。
 
 ## 参考与验证
 
 - 采样优先参考 [T3 Code](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/server/src/resourceTelemetry/HostResources.ts) 的主机统计和缓存。BotMeld 选用 Linux 自带接口，没有引入其完整遥测栈和容器统计。
 - 目录参考 [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/src/lib/app-catalog-cache.ts) 的共享目录。其自有服务检查不能覆盖任意站点和 GPU。
 - [Agentix](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/swarmd/src/plugins.ts) 按节点和时间更新状态，便于总体比较。这里没有移植其运行器或动态脚本。设备显示偏好与共享数据分开也参考了 Matrix Rust SDK 的列表视图。
-- 回归见 `server/test/monitors.test.ts` 和 `clients/test/flows.e2e.ts`。使用真实 Linux 资源、隔离 HTTP 服务、测试引擎及受控采样输入，不需要访问实际网站、远端服务器或个人账户。
+- GPU 采集主要借鉴 OpenMausBot 的 `server/perf/process-sampler.ts`，由 Server 维护共享样本。T3 Code 的 `ResourceTelemetry.ts` 用于对照过期处理，Agentix 的 `swarmd/src/board.ts` 用于对照任务归属，Matrix Rust SDK 的 `sync_service.rs` 用于对照前后台切换。远端采集和带权限的进程映射由 BotMeld 实现。
+- 回归见 `server/test/compute.test.ts`、`server/test/monitors.test.ts` 和 `clients/test/flows.e2e.ts`。使用真实 Linux 资源、隔离 HTTP 服务、测试引擎及受控采样输入，不需要访问实际网站、远端服务器或个人账户。

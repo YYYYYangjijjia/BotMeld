@@ -1,0 +1,63 @@
+.compute-section {
+  border-block: 1px solid var(--line);
+  padding: 9px 0;
+}
+.compute-section summary {
+  cursor: pointer;
+  padding-block: 5px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.compute-grid,
+.compute-card,
+.compute-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 8px;
+}
+.compute-grid {
+  margin-block-start: 5px;
+}
+.compute-card {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  padding: 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.compute-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.compute-meta [data-load='busy'] {
+  color: var(--accent);
+}
+.compute-meta [data-load='idle'] {
+  color: var(--ok);
+}
+.compute-task {
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.compute-task button.link {
+  text-align: start;
+  justify-content: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-height: 32px;
+}
+.compute-grants {
+  max-height: 185px;
+  overflow: auto;
+}
+.compute-grants .check {
+  min-height: 36px;
+  overflow-wrap: anywhere;
+}

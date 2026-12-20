@@ -1,3 +1,4 @@
+import { TaskCompute } from './Compute.tsx';
 import { tr, translated, locale } from './locale.ts';
 import { useState } from 'react';
 import { ChevronRight, FileText, MessageSquare, RefreshCw, Send } from 'lucide-react';
@@ -390,6 +391,7 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
           onClick={() => open({ kind: 'task', taskId, botId: owner.id })}
         />
       )}
+      {!link && <TaskCompute task={t} />}
       {executor && t.executor?.sessionId && executor.sessionId !== ui.current?.sessionId && (
         <Row
           lead={<Avatar member={executor} size={27} />}

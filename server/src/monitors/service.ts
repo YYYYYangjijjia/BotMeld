@@ -7,10 +7,11 @@ import type { State } from '../store.ts';
 import type { WorkService } from '../work/service.ts';
 import { fields, localId, oneOf } from '../work/model.ts';
 import { localTool } from '../work/tools.ts';
+import { projectSample, trackInactivity, type Binding, type PublicSample } from './gpu.ts';
 import type { Probe, Reading, Target } from './probes.ts';
 
 type Preferences = { interval: number; notify: boolean; paused: boolean };
-type Config = { revision: string; settings?: Preferences; updatedAt: number; incident: boolean };
+type Config = { projectIds?: string[]; revision: string; settings?: Preferences; updatedAt: number; incident: boolean };
 type Proposal = {
   id: string;
   target: string;
@@ -33,8 +34,12 @@ type Check = {
 };
 const revision = () => randomBytes(12).toString('hex');
 const day = 24 * 3600_000;
-const intervals = (t: Target) =>
-  t.kind === 'service' ? [300, 900, 3600] : t.kind === 'host' ? [15, 30, 60, 300] : [30, 60, 300, 900, 3600];
+function intervals(t: Target) {
+  if (t.kind === 'service') return [300, 900, 3600];
+  if (t.kind === 'host') return [15, 30, 60, 300];
+  if (t.kind === 'gpu') return [15, 30, 60, 300, 900, 3600];
+  return [30, 60, 300, 900, 3600];
+}
 function preferences(target: Target, data: Dict): Preferences {
   const { interval, notify, paused } = data;
   if (
@@ -54,6 +59,7 @@ function descriptor(t: Target) {
     intervals: intervals(t),
     hostname: t.kind === 'https' ? new URL(t.url).hostname : undefined,
     provider: t.kind === 'service' ? t.provider : undefined,
+    remote: t.kind === 'gpu' && !!t.ssh,
     snapshot: t.kind === 'gpu' && !!t.snapshot,
   };
 }
@@ -131,6 +137,7 @@ export class Monitors {
           this.work.messages.sourceCurrent(p.sessionId, p.ref),
       );
   }
+  jobBindings?: (projectId: string) => Binding[];
   speechProbe?: (signal: AbortSignal) => Promise<ServiceReading>;
   invalidate(provider: Provider) {
     for (const t of this.targets.values()) {
@@ -139,17 +146,26 @@ export class Monitors {
       this.checks.delete(t.id);
     }
   }
-  private describe(t: Target, manage = false) {
-    const { settings, revision, updatedAt } = this.config(t.id);
+  private describe(t: Target, device?: { manage: boolean; projectId?: string; jobs?: Binding[] }) {
+    const { settings, revision, updatedAt, projectIds } = this.config(t.id);
     const check = this.checks.get(t.id);
     const expired = check?.expiresAt !== undefined && check.expiresAt <= this.clock();
-    let reading = expired ? undefined : check?.reading;
+    const raw = expired ? undefined : check?.reading;
+    let reading: Exclude<Reading, { kind: 'gpu' }> | PublicSample | undefined;
+    if (raw?.kind !== 'gpu') reading = raw;
+    else if (t.kind === 'gpu') {
+      const host = t.ssh ?? (t.snapshot ? t.id : 'local');
+      reading = projectSample(raw, this.work, host, device?.projectId, device?.jobs);
+    }
     if (reading?.kind === 'service') {
       reading = this.work.connections?.observations(reading) ?? reading;
-      if (!manage) reading = { kind: 'service', provider: reading.provider, state: reading.state };
+      if (!device?.manage) reading = { kind: 'service', provider: reading.provider, state: reading.state };
     }
     return {
       ...descriptor(t),
+      projectIds: device && t.kind === 'gpu'
+        ? device.projectId ? [device.projectId] : (projectIds ?? []).filter(id => !this.work.ledger.removed(id))
+        : undefined,
       settings,
       revision,
       updatedAt,
@@ -161,17 +177,21 @@ export class Monitors {
       reading,
     };
   }
-  page(peer: Peer, includeServices = true) {
+  page(peer: Peer, includeServices = true, projectId?: string) {
+    if (projectId !== undefined) this.work.ledger.project(projectId);
+    const targets = Array.from(this.targets.values()).filter((t) => {
+      if (projectId === undefined) return includeServices || t.kind !== 'service';
+      return t.kind === 'gpu' && this.config(t.id).projectIds?.includes(projectId);
+    });
+    const jobs = projectId && targets.length ? this.jobBindings?.(projectId) : undefined;
     this.watchingUntil = this.clock() + 60_000;
     this.tick();
     return {
       version: 1 as const,
       now: this.clock(),
       manage: peer.manage,
-      items: Array.from(this.targets.values())
-        .filter((t) => includeServices || t.kind !== 'service')
-        .map((t) => this.describe(t, peer.manage)),
-      proposals: peer.manage
+      items: targets.map((t) => this.describe(t, { manage: peer.manage, projectId, jobs })),
+      proposals: peer.manage && !projectId
         ? this.drafts().filter((p) => includeServices || this.targets.get(p.target)?.kind !== 'service')
         : [],
     };
@@ -179,7 +199,7 @@ export class Monitors {
 
   command(peer: Peer, data: unknown) {
     if (!peer.manage) throw new Fault('device_admin_required', 403);
-    fields(data, ['id', 'kind', 'target', 'revision', 'interval', 'notify', 'paused', 'proposalId']);
+    fields(data, ['id', 'kind', 'target', 'revision', 'interval', 'notify', 'paused', 'proposalId', 'projectIds']);
     const kind = oneOf(data.kind, ['save', 'remove', 'dismiss'] as const);
     const id = safeId(data.id),
       target = safeId(data.target);
@@ -198,6 +218,12 @@ export class Monitors {
         throw new Fault('expired_monitor_proposal', 409);
       if (kind === 'remove' && (!before.settings || t.kind === 'host' || proposal))
         throw new Fault('invalid_monitor_settings', 400);
+      let projectIds = before.projectIds;
+      if (data.projectIds !== undefined) {
+        if (proposal || t.kind !== 'gpu' || kind !== 'save' || !Array.isArray(data.projectIds) || data.projectIds.length > 128)
+          throw new Fault('invalid_monitor_settings', 400);
+        projectIds = [...new Set(data.projectIds.map((p: unknown) => this.work.ledger.project(safeId(p)).id))];
+      }
       if (proposal) this.store.db.prepare('DELETE FROM monitor_proposals WHERE id=?').run(proposal.id);
       if (kind !== 'dismiss') {
         const settings = kind === 'save' ? preferences(t, data) : undefined;
@@ -205,6 +231,7 @@ export class Monitors {
         if (reset && before.settings?.notify) this.alert(target, 'closed');
         this.save(target, {
           settings,
+          projectIds: settings ? projectIds : undefined,
           revision: revision(),
           updatedAt: this.clock(),
           incident: !reset && before.incident,
@@ -335,7 +362,7 @@ export class Monitors {
   private async sample(t: Target, check: Check, settings: Preferences) {
     const signal = AbortSignal.any([
       check.pending!.signal,
-      AbortSignal.timeout(t.kind === 'service' ? 24000 : 5000),
+      AbortSignal.timeout(t.kind === 'service' ? 24000 : t.kind === 'gpu' ? 14_000 : 5000),
     ]);
     let reading: Reading | undefined, issue: Check['issue'];
     try {
@@ -361,6 +388,8 @@ export class Monitors {
       reading = undefined;
       issue = 'stale';
     }
+    if (reading?.kind === 'gpu')
+      trackInactivity(reading, check.reading?.kind === 'gpu' && check.expiresAt && check.expiresAt > at ? check.reading : undefined);
     const failures = issue ? check.failures + 1 : 0;
     const due = at + settings.interval * 1000 * 2 ** Math.min(2, Math.max(0, failures - 1));
     this.checks.set(t.id, { at, failures, due, expiresAt: reading ? expiresAt : undefined, reading, issue });

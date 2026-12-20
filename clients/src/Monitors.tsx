@@ -1,3 +1,4 @@
+import { GPUReading } from './Compute.tsx';
 import { amount, health, summary } from './serviceHealth.ts';
 import { tr, translated, locale } from './locale.ts';
 import { useState } from 'react';
@@ -47,7 +48,7 @@ function status(m: Monitor, error?: string) {
 function source(m: Monitor) {
   if (m.kind === 'service') return tr('服务可用性检查');
   if (m.kind === 'https') return 'HTTPS · ' + m.hostname;
-  if (m.kind === 'gpu') return m.snapshot ? tr('GPU · 采集器快照') : tr('GPU · 本机 NVIDIA');
+  if (m.kind === 'gpu') return m.remote ? tr('GPU · SSH 只读采样') : m.snapshot ? tr('GPU · 采集器快照') : tr('GPU · 本机 NVIDIA');
   return tr('Linux 主机 · 工作目录所在磁盘');
 }
 function Bar({ percent }: { percent: number }) {
@@ -87,6 +88,7 @@ function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }
   const Glyph = icons[m.kind];
   const { reading: r } = m;
   const state = status(m, error);
+  const idle = r?.kind === 'gpu' ? r.cards.filter(c => c.load === 'idle').length : 0;
   const last = r?.kind === 'gpu' ? r.sampledAt : m.at;
   const tip = [monitorName(m), state, last && new Date(last).toLocaleString(locale(), { hour12: false })]
     .filter(Boolean)
@@ -134,7 +136,7 @@ function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }
         ) : r?.kind === 'gpu' ? (
           <>
             <span className="mon-stats">
-              <b>{r.cards.length} {tr("卡")}</b>
+              <b>{idle ? tr('空闲 {0}/{1} 张', idle, r.cards.length) : <>{r.cards.length} {tr('卡')}</>}</b>
               <small>{tr("单卡空余最多")} {giB(Math.max(...r.cards.map((c) => c.totalMiB - c.usedMiB)))}</small>
             </span>
             <span className="mon-strips">
@@ -379,25 +381,7 @@ function Measurements({ m }: { m: Monitor }) {
     );
   return (
     <>
-      <small>
-        {tr("采集时间")} <Time at={r.sampledAt} full /> · {r.cards.length} {tr("张卡")}
-      </small>
-      {r.cards.map((card, i) => (
-        <div key={i} className="mon-gpu">
-          <h3>
-            GPU {i} · {card.name}
-          </h3>
-          <Metric
-            label={tr("显存")}
-            percent={pct(card.usedMiB, card.totalMiB)}
-            detail={giB(card.usedMiB) + ' / ' + giB(card.totalMiB)}
-          />
-          <small>
-            {tr("剩余")} {giB(card.totalMiB - card.usedMiB)} {tr("· 利用率")}{' '}
-            {card.utilization === null ? tr('未知') : card.utilization + '%'}
-          </small>
-        </div>
-      ))}
+      <GPUReading reading={r} />
       <small>{tr("采样只反映当时的资源占用。运行前请另行确认节点连通性、使用权限和调度队列。")}</small>
     </>
   );
@@ -406,12 +390,14 @@ function Measurements({ m }: { m: Monitor }) {
 // Same validator, editor and confirmation path for a catalog entry and a Bot draft.
 type Initial = Pick<Proposal, 'interval' | 'notify'>;
 function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; initial?: Initial }) {
-  const { api, open, back, online } = useUI();
+  const { api, open, back, online, home } = useUI();
   const { manage, refresh, error } = useMonitors();
   const cfg = m.settings;
   const { busy, run } = useAction();
   const start = proposal ?? initial ?? cfg;
-  const [interval, setInterval] = useState(start?.interval ?? 300);
+  const [interval, setInterval] = useState(start?.interval ?? (m.kind === 'gpu' && m.intervals.includes(15) ? 15 : 300));
+  const canGrant = m.kind === 'gpu' && m.projectIds !== undefined && !proposal;
+  const [projectIds, setProjectIds] = useState(() => m.projectIds ?? []);
   const [notify, setNotify] = useState(start?.notify ?? false);
   const [revision] = useState(m.revision);
   if (!manage) return null;
@@ -425,6 +411,7 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
         revision,
         proposalId: proposal?.id,
         ...(kind === 'save' && { interval, notify, paused }),
+        ...(kind === 'save' && canGrant && { projectIds: projectIds.filter(id => home.projects.some(p => p.id === id)) }),
       });
     } finally {
       refresh();
@@ -439,7 +426,8 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
       cfg ? (paused ? tr('监控已暂停') : tr('监控设置已更新')) : tr('已添加监控 · ') + monitorName(m),
     );
   const paused = proposal?.paused ?? cfg?.paused ?? false;
-  const dirty = !cfg || cfg.interval !== interval || cfg.notify !== notify || paused !== cfg.paused;
+  const dirty = !cfg || cfg.interval !== interval || cfg.notify !== notify || paused !== cfg.paused ||
+    (canGrant && JSON.stringify(m.projectIds) !== JSON.stringify(projectIds));
   return (
     <div className="mon-editor">
       <div className="setting">
@@ -468,6 +456,21 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
           {tr("异常与恢复提醒")}
         </label>
       </div>
+      {canGrant && home.projects.length > 0 && (
+        <>
+          <strong>{tr('授权项目查看计算资源')}</strong>
+          <small>{tr('配对设备可查看节点概览，所选项目可查看对应任务的计算进程。')}</small>
+          <div className="setting compute-grants">
+            {home.projects.map(p => (
+              <label key={p.id} className="check">
+                <input type="checkbox" disabled={disabled} checked={projectIds.includes(p.id)}
+                  onChange={e => setProjectIds(e.target.checked ? [...projectIds, p.id] : projectIds.filter(id => id !== p.id))} />
+                {p.name}
+              </label>
+            ))}
+          </div>
+        </>
+      )}
       <small>{tr("服务器全局 · 所有已配对设备可见")}{notify && tr('，状态变化时发送收件箱提醒')}</small>
       {stale && <small className="caution">{tr("设置已有变化，请返回后重新打开。")}</small>}
       <div className="row">
@@ -509,6 +512,7 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
 }
 
 export function MonitorDetail({ id }: { id: string }) {
+  const { open, home } = useUI();
   const { items, ready, error, manage, refresh } = useMonitors();
   const m = items.find((i) => i.id === id);
   if (!ready || error) return <Problem />;
@@ -526,6 +530,11 @@ export function MonitorDetail({ id }: { id: string }) {
         <Icon icon={RefreshCw} size={15} label={tr("同步最新状态")} onClick={refresh} />
       </div>
       <Measurements m={m} />
+      {home.projects.filter(p => m.projectIds?.includes(p.id)).map(p => (
+        <button key={p.id} className="link" onClick={() => open({ kind: 'compute', projectId: p.id })}>
+          {p.name} · {tr('计算资源')}
+        </button>
+      ))}
       <small>
         {m.at ? (
           <>

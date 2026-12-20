@@ -11,7 +11,7 @@ import { workspace, timeline, search } from './workspace.ts';
 
 const maxBody = 512 * 1024;
 const queries = new Map<string, string[]>([
-  ['/v1/monitors',['services']],
+  ['/v1/monitors',['services','projectId']],
   ['/v1/connections',['serviceId','memberId','projectId','query','offset']],
   ['/v1/engine', ['provider']],
   ['/v1/directories', ['memberId','path']],
@@ -146,7 +146,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         recheck();
         return json(response, 200, result);
       }
-      if (pathname === '/v1/monitors') return json(response, 200, app.monitors.page(peer,searchParams.get('services')==='1'));
+      if (pathname === '/v1/monitors') return json(response, 200, app.monitors.page(peer,searchParams.get('services')==='1', searchParams.get('projectId') ?? undefined));
       if (pathname === '/v1/memory')
         return json(response, 200, app.notes.list(Object.fromEntries(searchParams)));
       if (pathname === '/v1/devices')

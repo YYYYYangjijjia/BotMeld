@@ -1,5 +1,6 @@
 import type { Provider, ServiceReading } from './accounts.ts';
-import { execFile } from 'node:child_process';
+import { collect, gpuSample, validHost, type Sample } from './gpu.ts';
+export { gpuSample } from './gpu.ts';
 import { constants, fstatSync, openSync, closeSync, readFileSync, realpathSync } from 'node:fs';
 import { readFile, statfs } from 'node:fs/promises';
 import { request } from 'node:https';
@@ -7,7 +8,6 @@ import { BlockList, isIP } from 'node:net';
 import { Resolver } from 'node:dns/promises';
 import { isAbsolute, relative } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { promisify } from 'node:util';
 import { Fault, inputText, safeId } from '../common.ts';
 import { fields } from '../work/model.ts';
 
@@ -15,15 +15,14 @@ export type Target = { id: string; name: string } & (
   | { kind: 'host' }
   | { kind: 'service'; provider: Provider }
   | { kind: 'https'; url: string }
-  | { kind: 'gpu'; snapshot?: string }
+  | { kind: 'gpu'; snapshot?: string; ssh?: string; diskPath?: string }
 );
-export type GPU = { name: string; usedMiB: number; totalMiB: number; utilization: number | null };
 type Usage = { total: number; available: number };
 export type Reading =
   | ServiceReading
   | { kind: 'host'; cpu: number; memory: Usage; disk: Usage }
   | { kind: 'https'; status: number; latencyMs: number }
-  | { kind: 'gpu'; cards: GPU[]; sampledAt: number };
+  | Sample;
 export type Probe = (target: Target, signal: AbortSignal) => Promise<Reading>;
 
 export function outsideWorkspace(path: unknown, cwd: string) {
@@ -67,7 +66,9 @@ export function monitorTargets(path: string | undefined, cwd: string): Target[] 
     const ids = new Set(['host']);
     const services = new Set<Provider>();
     return catalog.targets.map((target: unknown): Target => {
-      fields(target, ['id', 'name', 'kind', 'url', 'snapshot', 'provider']);
+      fields(target, ['id', 'name', 'kind', 'url', 'snapshot', 'provider', 'ssh', 'diskPath']);
+      if ((target.ssh !== undefined || target.diskPath !== undefined) && (target.kind !== 'gpu' || target.snapshot !== undefined))
+        throw new Fault('invalid_monitor_catalog');
       const id = safeId(target.id);
       const name = inputText(target.name, 48).trim();
       if (ids.has(id) || /[\p{C}]/u.test(name)) throw new Fault('invalid_monitor_catalog');
@@ -103,13 +104,20 @@ export function monitorTargets(path: string | undefined, cwd: string): Target[] 
           throw new Fault('invalid_monitor_catalog');
         return { id, name, kind: 'https', url: url.href };
       }
-      if (target.kind === 'gpu' && target.url === undefined)
+      if (target.kind === 'gpu' && target.url === undefined) {
+        const { ssh, diskPath } = target;
+        if (ssh !== undefined && !validHost(ssh)) throw new Fault('invalid_monitor_catalog');
+        if (diskPath !== undefined && (typeof diskPath !== 'string' || !isAbsolute(diskPath) || /[\p{C}]/u.test(diskPath) || diskPath.length > 1024))
+          throw new Fault('invalid_monitor_catalog');
         return {
+          ...(ssh ? { ssh } : {}),
+          ...(diskPath ? { diskPath } : {}),
           id,
           name,
           kind: 'gpu',
           snapshot: target.snapshot === undefined ? undefined : outsideWorkspace(target.snapshot, cwd),
         };
+      }
       throw new Fault('invalid_monitor_catalog');
     });
   } catch {
@@ -209,38 +217,6 @@ async function website(address: string, signal: AbortSignal): Promise<Reading> {
   });
 }
 
-export function gpuSample(body: unknown): Extract<Reading, { kind: 'gpu' }> {
-  fields(body, ['sampledAt', 'cards']);
-  if (
-    typeof body.sampledAt !== 'number' ||
-    !Number.isSafeInteger(body.sampledAt) ||
-    body.sampledAt <= 0 ||
-    !Array.isArray(body.cards) ||
-    !body.cards.length ||
-    body.cards.length > 32
-  )
-    throw new Fault('invalid_gpu_sample');
-  const cards = body.cards.map((raw: unknown) => {
-    fields(raw, ['name', 'usedMiB', 'totalMiB', 'utilization']);
-    const { usedMiB, totalMiB, utilization } = raw;
-    const name = inputText(raw.name, 80).trim();
-    if (
-      /[\p{C}]/u.test(name) ||
-      typeof usedMiB !== 'number' ||
-      !Number.isSafeInteger(usedMiB) ||
-      usedMiB < 0 ||
-      typeof totalMiB !== 'number' ||
-      !Number.isSafeInteger(totalMiB) ||
-      totalMiB <= 0 ||
-      usedMiB > totalMiB ||
-      !(utilization === null || (typeof utilization === 'number' && utilization >= 0 && utilization <= 100))
-    )
-      throw new Fault('invalid_gpu_sample');
-    return { name, usedMiB, totalMiB, utilization };
-  });
-  return { kind: 'gpu', sampledAt: body.sampledAt, cards };
-}
-
 export function probes(cwd: string): Probe {
   return async (target, signal) => {
     signal.throwIfAborted();
@@ -248,23 +224,6 @@ export function probes(cwd: string): Probe {
     if (target.kind === 'host') return host(cwd, signal);
     if (target.kind === 'https') return website(target.url, signal);
     if (target.snapshot) return gpuSample(protectedJson(target.snapshot));
-    const { stdout } = await promisify(execFile)(
-      '/usr/bin/nvidia-smi',
-      ['--query-gpu=name,memory.used,memory.total,utilization.gpu', '--format=csv,noheader,nounits'],
-      { signal, timeout: 4000, maxBuffer: 16384, env: { LANG: 'C' } },
-    );
-    const cards = stdout
-      .trim()
-      .split(/\r?\n/)
-      .map((line) => {
-        const [name, used, total, load] = line.split(/,\s*/);
-        return {
-          name,
-          usedMiB: Number(used),
-          totalMiB: Number(total),
-          utilization: load === '[N/A]' ? null : Number(load),
-        };
-      });
-    return gpuSample({ sampledAt: Date.now(), cards });
+    return collect(target.ssh, target.diskPath ?? (target.ssh ? '.' : cwd), signal);
   };
 }

@@ -959,6 +959,53 @@ test(
   },
 );
 
+test('GPU project grants connect the dock, project and live task without exposing processes globally',
+  { timeout: 35000 }, async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'bm-gpu-ui-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const snapshot = join(dir, 'sample.json');
+    const { p, app, l, task, sid, sheet, size, shot, button } = await open(t, [
+      { id: 'lab', kind: 'gpu', name: '实验节点', snapshot },
+    ]);
+    const taskId = task(sid, 'GPU 实验');
+    const bootId = 'a'.repeat(32);
+    const process = { pid: 2918, startTicks: '4001', memoryMiB: 1024, elapsedSeconds: 3655, utilization: 76 };
+    app.monitors.jobBindings = () => [{
+      host: 'lab', taskId, run: l.task(taskId).run, bootId, pid: process.pid, startTicks: process.startTicks,
+    }];
+    writeFileSync(snapshot, JSON.stringify({
+      sampledAt: Date.now(), bootId, cards: [
+        { name: 'GPU Test', usedMiB: 4096, totalMiB: 8192, utilization: 90, temperatureC: 59, powerWatts: 52, processes: [process] },
+        { name: 'GPU Test', usedMiB: 0, totalMiB: 8192, utilization: 0, processes: [] },
+      ],
+    }), { mode: 0o600 });
+    await button('打开状态概览').click();
+    await button('添加监控').click();
+    await sheet.locator('select').first().selectOption('lab');
+    assert.equal(await sheet.locator('select').last().inputValue(), '15');
+    await sheet.getByRole('checkbox', {name:'课题组'}).check();
+    await button('确认添加').click();
+    await sheet.getByText('空闲 1/2 张').waitFor();
+    await button('置顶到左栏 · 实验节点').click();
+    await sheet.getByRole('button', { name: '查看监控详情 · 实验节点' }).click();
+    await sheet.getByText('59 °C').waitFor();
+    assert.equal(await sheet.locator('.compute-task').count(), 0);
+    await sheet.getByRole('button', { name: '课题组 · 计算资源' }).click();
+    await sheet.getByText('SM 76%').waitFor();
+    await sheet.getByRole('button', {name:/GPU 实验/}).click();
+    await sheet.locator('summary').filter({hasText:'计算资源'}).click();
+    await sheet.getByText('PID 2918 · 01:00:55').waitFor();
+    assert.equal(await p.locator('nav .mon-mini .mon-strips').count(), 1);
+    await size(380, 700);
+    assert.ok(await sheet.locator('.compute-grid').evaluate(el => el.scrollWidth <= el.clientWidth));
+    await shot('task-gpu');
+    await sheet.getByRole('button', { name: '查看项目计算资源' }).click();
+    await sheet.locator('.compute-card').first().waitFor();
+    assert.equal(await sheet.locator('.compute-card').count(), 2);
+    await shot('project-gpu');
+  },
+);
+
 test(
   'monitor dock shares real readings with settings, retains pins and handles unavailable collectors',
   { timeout: 35000 },
