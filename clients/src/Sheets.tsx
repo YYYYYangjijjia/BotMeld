@@ -428,12 +428,13 @@ function Confirm({ page }: { page: Extract<Sheet, { kind: 'confirm' }> }) {
           className={'primary' + (page.danger ? ' destructive' : '')}
           type="button"
           disabled={busy || (!online && !page.allowOffline)}
-          onClick={() =>
+          onClick={(event) => {
+            const trigger = event.currentTarget;
             void run(async () => {
-              await page.onConfirm();
+              await page.onConfirm(() => trigger.isConnected && !trigger.closest('[hidden]'));
               back();
-            })
-          }
+            });
+          }}
         >
           {page.action}
         </button>

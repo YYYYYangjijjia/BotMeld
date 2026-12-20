@@ -63,6 +63,7 @@ export function workTools(
   const l = work.ledger;
   const providers = work.managedEngines ? ['codex', 'claude', 'antigravity'] as const : ['codex'] as const;
   const workerSelection = {
+    ...(work.nativeReads && m.scope.kind === 'project' && {nativeKeys:{type:'array',items:{type:'string'},maxItems:12,description:'Optional external session keys from native_session list. Give this Worker read-only access for this assignment only. Never grant more than necessary.'}}),
     ...(work.library && {skillIds:{type:'array',items:{type:'string'},maxItems:12,description:'Only needed, accessible Skill IDs for this assignment.'}}),
     ...(work.connections && {toolIds:{type:'array',items:{type:'string'},maxItems:16,description:'Authorize only necessary external tool IDs from tool_search for your own Worker.'}}),
     workerProvider: { type: 'string', enum: providers,

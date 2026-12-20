@@ -53,6 +53,11 @@ function assigned(text) {
   if (!brief && !text.startsWith('The human updated this assignment.')) return false;
   assignment = JSON.parse(text.slice(text.indexOf('{')));
   const { taskId, version } = assignment;
+  if (brief && assignment.brief === 'native-task') {
+    if (assignment.nativeKeys?.length) call('native-worker', 'native_session', { operation: 'read', key: assignment.nativeKeys[0] });
+    else call('native-request', 'native_session', { operation: 'request', reason: 'Read the first session' });
+    return true;
+  }
   if (brief && assignment.brief === 'model-redirect') {
     note('model/rerouted', {turnId, fromModel:'small', toModel:'large', reason:'test'});
     call('submitted','work_submit',{key:'wrong',taskId,version,summary:'wrong',markdown:'wrong'});
@@ -178,6 +183,25 @@ input.on('close', () => {
 for await (const line of input) {
   const { id, method, params: p, result: value, error } = JSON.parse(line);
   if (!method) {
+    if (id === 'native-owner-list' && value?.success) {
+      const { items } = JSON.parse(value.contentItems[0].text);
+      call('native-owner-decision','native_session',{operation:'decide', requestId:assignment.requestId,keys:[items[0].key]});
+      continue;
+    }
+    if (id === 'native-owner-decision' && value?.success) {
+      call('quiet', 'work_silent', {});
+      continue;
+    }
+    if (id === 'native-request' && value?.success) {
+      const {keys} = JSON.parse(value.contentItems[0].text);
+      call('native-worker', 'native_session', {operation:'read',key:keys[0]});
+      continue;
+    }
+    if (id === 'native-worker') {
+      const summary = value?.success && value.contentItems[0].text.includes('personal original content') ? 'read' : 'denied';
+      call('submitted','work_submit',{key:'native',taskId:assignment.taskId,version:assignment.version,summary,markdown:summary});
+      continue;
+    }
     if (id === 'open-upload' && value?.success) {
       const { path, type } = { ...selected.shift(), ...JSON.parse(value.contentItems[0].text) };
       lengths.push(readFileSync(path).length + (type === 'png' ? ' image' : ' file'));
@@ -475,6 +499,11 @@ for await (const line of input) {
       if (text.startsWith('Execute the following assigned work.') && text.includes('explicit-codex')) {
         const cfg = p.collaborationMode.settings;
         if (p.model !== 'large' || cfg.model !== 'large' || cfg.reasoning_effort !== 'low' || p.effort !== 'low') process.exit(1);
+      }
+      if (text.startsWith('Worker requests read-only external history.')) {
+        assignment = JSON.parse(text.slice(text.indexOf('{')));
+        call('native-owner-list','native_session',{operation:'list'});
+        break;
       }
       if (assigned(text)) break;
       if (

@@ -1,5 +1,18 @@
 // Only UI copy is translated. Runtime names, prompts and messages keep their original text.
 export const english = {
+  '批量管理已关联':'Manage linked sessions',
+  '批量操作':'Bulk action',
+  '添加只读授权':'Grant read access',
+  '撤销该 Bot 的读取权限':'Revoke this Bot’s access',
+  '项目全员只读':'All resident project Bots · Read only',
+  '仅本人可读':'Only me',
+  '处理所选 ({0})':'Apply ({0})',
+  '确认处理 {0} 条':'Confirm for {0} sessions',
+  '已处理 {0} 条，未完成 {1} 条':'Processed {0} · Unfinished {1}',
+  '所有 Bot 的读取与跟进权限都将撤销。':'Revoke read access and subscriptions for all Bots.',
+  '项目中现有和以后加入的常驻 Bot 均可按需读取。':'Current and future resident project Bots can read on demand.',
+  '保留其余已授权成员，后续新成员不会自动加入。':'Other authorized Bots keep access. Future members will need an explicit grant.',
+  '仅批量管理已关联的只读会话。已开放写入或正在接管的会话请单独处理。':'Only linked read-only sessions are eligible. Manage writable or controlled sessions individually.',
   '只读来源 · {0}': 'Read-only source · {0}',
   '原生端已打开 · 可只读': 'Open in native app · Readable',
   '批量只读关联': 'Link multiple sessions',

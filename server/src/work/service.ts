@@ -97,6 +97,7 @@ export class WorkService {
   readonly preferences: Preferences;
   readonly proposals: BotProposals;
   library?: import('../library.ts').Library;
+  nativeReads?: import('../native/task-reads.ts').TaskReads;
   connections?: import('../connections.ts').Connections;
   readonly links: TaskLinks;
   readonly board: Board;
@@ -697,7 +698,7 @@ export class WorkService {
               'parentTaskId',
               'reason',
               'boardRefs',
-              'attachmentIds', 'skillIds', 'toolIds',
+              'attachmentIds', 'skillIds', 'toolIds', 'nativeKeys',
               'resourceId',
               'maxReports',
             );
@@ -706,13 +707,14 @@ export class WorkService {
             break;
           }
           case 'assign': {
-            check('taskId', 'version', 'workerId', 'workerProvider', 'workerModel', 'workerEffort', 'skillIds', 'toolIds');
+            check('taskId', 'version', 'workerId', 'workerProvider', 'workerModel', 'workerEffort', 'skillIds', 'toolIds', 'nativeKeys');
             const t = l.require(m, safeId(c.taskId));
             requireVersion(t, c.version);
             if (m.id !== t.ownerId || t.status !== 'requested' || t.stale)
               throw new Fault('cannot_assign', 409);
             if (t.pendingQuestions.length) throw new Fault('answer_required', 409);
             this.grantTools(t,m,c);
+            this.grantNative(t, m, c);
             Object.assign(t, this.workerSelection(c, m));
             this.assign(t, c.workerId);
             Object.assign(receipt, versioned(t));
@@ -797,6 +799,12 @@ export class WorkService {
     return response;
   }
 
+  private grantNative(t: Task, owner: Member, c: Dict) {
+    const keys = identifiers(c.nativeKeys, 12);
+    if (!keys.length) return;
+    if (!this.nativeReads || owner.id !== t.ownerId) throw new Fault('native_denied', 403);
+    this.nativeReads.authorize(t, keys, t.run + 1);
+  }
   private grantTools(t:Task,owner:Member,c:Dict) {
     if(c.skillIds!==undefined){
       const ids=identifiers(c.skillIds,12);
@@ -927,6 +935,7 @@ export class WorkService {
       this.grantTools(t,b,c);
     }
     const ready = this.links.bind(t, b, c);
+    this.grantNative(t, b, c);
     // bind() can replace the origin with the parent's. Authorize only after
     // that transformation. Subtasks never gain the parent's other files.
     const parent = t.parentTaskId ? l.task(t.parentTaskId) : undefined;
@@ -1374,6 +1383,7 @@ export class WorkService {
           'Execute the following assigned work. Use work_submit with the current task ID and version to deliver. ' +
           JSON.stringify({
             ...this.context(t),
+            nativeKeys: this.nativeReads?.keys(t),
             skillIds: t.skillIds, toolIds: t.toolGrants?.map(g=>g.id),
             previous: previous ? { taskId: previous.id, report: previous.reports.at(-1)?.name } : undefined,
           })

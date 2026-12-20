@@ -8,6 +8,7 @@ import { Access, changed, denied, missing, sourceOf, unavailable } from './acces
 import { bindingKey, NativeJournal, sameBinding, version, type Link } from './journal.ts';
 import { NativeRuns } from './runs.ts';
 import { ManagedHandover } from './managed.ts';
+import { TaskReads } from './task-reads.ts';
 import { nativeId } from './personal.ts';
 
 const busy = () => new Fault('native_busy', 409);
@@ -46,6 +47,7 @@ function restrict(thread: NativeThread): NativeThread {
 
 export class NativeSessions {
   readonly journal: NativeJournal;
+  readonly taskReads: TaskReads;
   readonly access: Access;
   readonly runs: NativeRuns;
   private readonly managed: ManagedHandover;
@@ -72,7 +74,10 @@ export class NativeSessions {
     this.journal = new NativeJournal(app.store);
     this.runs = new NativeRuns(app.store, this.journal, clock, (key, status) => this.changed(key, status));
     this.managed = new ManagedHandover(app, this.journal, this.providers.get('codex'));
+    this.taskReads = app.work.nativeReads = new TaskReads(this, wake);
+    app.work.board.nativeQuestion = (n) => this.taskReads.prompt(n);
     app.work.board.nativeValid = (n) => {
+      if (n.native?.status === 'request') return !!this.taskReads.prompt(n);
       if (!n.native) return false;
       const link = this.journal.get(n.native.key);
       return (
@@ -132,7 +137,7 @@ export class NativeSessions {
     const run = linked ? this.runs.latest(key) : undefined;
     const active = this.runs.busy(key);
     const reason = link.invalid ?? (active ? undefined : thread.reason);
-    const allowedBots = link.allowedBots.filter((id) => this.access.authorized(link, id));
+    const allowedBots = this.access.readers(link);
     let writable = true;
     try {
       this.access.write(link.projectId);
@@ -152,6 +157,7 @@ export class NativeSessions {
       readOnlySource,
       controller: !link.controller ? 'none' : link.controller === peer.id ? 'mine' : 'other',
       writable: link.writable && writable && !link.invalid,
+      projectRead: linked && this.access.projectRead(link),
       canBindReadOnly: !link.writable && !link.invalid && !link.controller && !active && thread.features.read,
       allowedBots,
       following: link.following,
@@ -425,18 +431,21 @@ export class NativeSessions {
             throw denied();
           const id = safeId(data.botId);
           this.access.location(link, id);
+          const alreadyShared = this.access.projectRead(link);
           const grant = this.access.epoch(projectId, id);
           if (link.epoch === 1) {
             if (this.journal.get(key)) throw changed();
             link.authority = hash;
             link.generation = hash;
           }
-          if (!link.allowedBots.includes(id)) {
-            if (link.allowedBots.length >= 48) throw denied();
-            link.allowedBots.push(id);
+          if (!alreadyShared) {
+            if (!link.allowedBots.includes(id)) {
+              if (link.allowedBots.length >= 48) throw denied();
+              link.allowedBots.push(id);
+            }
+            link.grants ??= {};
+            link.grants[id] = grant;
           }
-          link.grants ??= {};
-          link.grants[id] = grant;
           if (data.proposalId !== undefined)
             this.app.work.proposals.bind(projectId, safeId(data.proposalId), id);
           break;
@@ -459,9 +468,15 @@ export class NativeSessions {
           this.journal.commit(commandId, hash, key);
           return { items: [] };
         case 'grant': {
-          check('writable', 'allowedBots');
+          check('writable', 'allowedBots', 'projectRead');
           const writable = flag(data.writable);
           const ids = identifiers(data.allowedBots, 48);
+          const share = data.projectRead === true;
+          if (
+            data.projectRead !== undefined &&
+            (!share || writable || ids.length || link.controller || link.invalid || !link.generation || active)
+          ) throw denied();
+          if (share) this.access.location(link);
           if (limited(link) && writable) throw denied();
           for (const id of ids) this.access.location(link, id);
           if (writable) {
@@ -474,10 +489,10 @@ export class NativeSessions {
             )
               throw unsupported();
           }
-          if (!owner && (writable || ids.some((id) => !link.allowedBots.includes(id)))) throw denied();
+          if (!owner && (writable || ids.some((id) => !this.access.authorized(link, id)))) throw denied();
           const grants = Object.fromEntries(ids.map((id) => [id, this.access.epoch(projectId, id)]));
-          for (const id of link.allowedBots)
-            if (!ids.includes(id) || grants[id] !== link.grants?.[id]) {
+          for (const id of new Set([...link.allowedBots, ...link.followers]))
+            if (!share && (!ids.includes(id) || (link.grants && grants[id] !== link.grants[id]))) {
               this.runs.revoke(key, id);
               link.followers = link.followers.filter((x) => x !== id);
               if (link.watches) delete link.watches[id];
@@ -489,7 +504,8 @@ export class NativeSessions {
           }
           link.writable = writable;
           link.allowedBots = ids;
-          link.grants = grants;
+          link.grants = share ? undefined : grants;
+          link.readerRevision = hash;
           break;
         }
         case 'follow': {
@@ -841,6 +857,7 @@ export class NativeSessions {
     }
   }
   async close() {
+    this.taskReads.close();
     this.closing = true;
     await Promise.allSettled([this.runs.close(), this.watching, ...this.pending]);
   }

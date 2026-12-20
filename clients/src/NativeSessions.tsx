@@ -25,6 +25,7 @@ import {
   inProgress,
   sending,
   type NativeDraft,
+  type NativeEdit,
   type NativePanel,
 } from './native-state.ts';
 import { useNative } from './useNative.ts';
@@ -96,6 +97,8 @@ function Directory({
   const [filter, filterBy] = useState('');
   const [target, setTarget] = useState(page.binding?.memberId ?? '');
   const [complete, finish] = useState(false);
+  const [manage, managing] = useState(false);
+  const [operation, setOperation] = useState('project');
   const [selection, choose] = useState<string[]>();
   const [failed, showFailed] = useState<Record<string, string>>({});
   const [lookup, find] = useState(false);
@@ -120,43 +123,102 @@ function Directory({
     lookup && canLocate,
   );
   const rows = canLocate && lookup ? (exact.value?.items ?? []) : local;
-  const available = local.filter(
+  const candidates = local.filter(
     (r) => !r.managed && !r.linked && r.features.read && (!binding || r.canBindReadOnly),
   );
+  const linked = local.filter(
+    (r) => r.linked && !r.managed && r.canBindReadOnly && r.run?.phase !== 'uncertain',
+  );
+  const available = manage ? linked : candidates;
   const selected = available.filter((r) => selection?.includes(r.key));
+  const projectPolicy = !!list.value?.items.some((r) => r.projectRead !== undefined);
+  const actions: string[][] = [
+    ...(bot
+      ? [
+          ['add', tr('添加只读授权')],
+          ['remove', tr('撤销该 Bot 的读取权限')],
+        ]
+      : projectPolicy
+        ? [
+            ['project', tr('项目全员只读')],
+            ['private', tr('仅本人可读')],
+          ]
+        : []),
+    ['unlink', tr('解除关联')],
+  ];
+  const label = actions.find(([value]) => value === operation)?.[1];
+  const start = (linked: boolean) => {
+    managing(linked);
+    setOperation(bot ? 'add' : projectPolicy ? 'project' : 'unlink');
+    choose([]);
+    showFailed({});
+  };
+  function payload(row: NativeRow): NativeEdit {
+    if (manage) {
+      if (operation === 'unlink') return { kind: 'unlink' };
+      if (operation === 'project')
+        return { kind: 'grant', writable: false, allowedBots: [], projectRead: true };
+      if (operation === 'private') return { kind: 'grant', writable: false, allowedBots: [] };
+      if (operation === 'remove' && bot)
+        return { kind: 'grant', writable: false, allowedBots: row.allowedBots.filter((id) => id !== bot.id) };
+    }
+    return bot ? { kind: 'bindReadOnly', botId: bot.id, confirm: true } : { kind: 'link' };
+  }
   const batch = () => {
     if (!selected.length || !online || (binding && !bot)) return;
-    const commands = selected.map((row) => ({ row, commandId: operationId() }));
+    if (manage && !label) return;
+    const commands = selected.map((row) => ({ row, commandId: operationId(), edit: payload(row) }));
+    const unlink = manage && operation === 'unlink';
+    const detail = unlink
+      ? tr('将撤销跟进、读取和后续代发，并移除此会话的本机草稿。保留原生历史。')
+      : manage && operation === 'remove'
+        ? tr('保留其余已授权成员，后续新成员不会自动加入。')
+        : manage && operation === 'private'
+          ? tr('所有 Bot 的读取与跟进权限都将撤销。')
+          : !binding && projectPolicy
+            ? tr('项目中现有和以后加入的常驻 Bot 均可按需读取。')
+            : '';
     open({
       kind: 'confirm',
-      title: tr('批量只读关联'),
+      title: manage ? label! : tr('批量只读关联'),
+      danger: unlink || (manage && ['private', 'remove'].includes(operation)),
       description: [
-        project.name + (bot ? ' → ' + bot.name : ''),
+        project.name + (bot && !unlink ? ' → ' + bot.name : ''),
+        ...(detail ? [detail] : []),
         tr('共 {0} 条，不授予发送或接管权限。', selected.length),
-        ...selected.map((r) => engines[r.engine] + ' · ' + r.title),
+        ...selected.map((r) => [engines[r.engine], r.title, r.readOnlySource].filter(Boolean).join(' · ')),
       ].join('\n'),
-      action: tr('确认关联 {0} 条', selected.length),
+      action: manage ? tr('确认处理 {0} 条', selected.length) : tr('确认关联 {0} 条', selected.length),
       onConfirm: async () => {
         const errors: Record<string, string> = {};
-        for (const { row, commandId } of commands) {
+        for (const { row, commandId, edit } of commands) {
           try {
             await api.call('native', {
               projectId: project.id,
               key: row.key,
               commandId,
               version: row.version,
-              ...(bot
-                ? { kind: 'bindReadOnly' as const, botId: bot.id, confirm: true as const }
-                : { kind: 'link' as const }),
+              ...edit,
             });
+            if (edit.kind === 'unlink') {
+              const prefix = draftPrefix(project.id, row.key);
+              for (const id of Object.keys(client.snapshot().nativeDrafts)) {
+                if (id.startsWith(prefix)) client.nativeDraft(id, undefined);
+              }
+            }
           } catch (error) {
             errors[row.key] = explain(error);
           }
         }
         const remaining = Object.keys(errors);
         choose(remaining.length ? remaining : undefined);
+        if (!remaining.length) managing(false);
         showFailed(errors);
-        say(tr('已关联 {0} 条，未完成 {1} 条', selected.length - remaining.length, remaining.length));
+        say(
+          manage
+            ? tr('已处理 {0} 条，未完成 {1} 条', selected.length - remaining.length, remaining.length)
+            : tr('已关联 {0} 条，未完成 {1} 条', selected.length - remaining.length, remaining.length),
+        );
         list.retry();
         client.schedule(0);
       },
@@ -234,6 +296,7 @@ function Directory({
         value={filter}
         onChange={(e) => {
           filterBy(e.target.value);
+          managing(false);
           find(false);
           choose(undefined);
           showFailed({});
@@ -247,9 +310,16 @@ function Directory({
           <select
             value={target}
             disabled={!!page.binding?.memberId || complete}
-            onChange={(e) => setTarget(e.target.value)}
+            onChange={(e) => {
+              setTarget(e.target.value);
+              setOperation(e.target.value ? 'add' : projectPolicy ? 'project' : 'unlink');
+              choose(selection ? [] : undefined);
+              showFailed({});
+            }}
           >
-            <option value="">{page.binding ? tr('请选择项目助手') : tr('仅浏览会话')}</option>
+            <option value="">
+              {page.binding ? tr('请选择项目助手') : projectPolicy ? tr('项目全员只读') : tr('仅浏览会话')}
+            </option>
             {bots.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name}
@@ -263,17 +333,34 @@ function Directory({
         {complete
           ? tr('绑定已完成，可关闭此窗口。')
           : selection
-            ? tr('选择本项目的会话，已关联的会话会自动跳过。')
+            ? manage
+              ? tr('仅批量管理已关联的只读会话。已开放写入或正在接管的会话请单独处理。')
+              : tr('选择本项目的会话，已关联的会话会自动跳过。')
             : binding
               ? tr('选定助手后，点击下方会话确认只读绑定。已开放写入的会话请在访问权限中单独管理。')
               : name
                 ? tr('选择目标，编辑后由 {0} 代发。', name)
-                : tr('关联后可按需查阅。原生历史保留在原引擎，不自动加入团队。')}
+                : projectPolicy
+                  ? tr('项目中现有和以后加入的常驻 Bot 均可按需读取。')
+                  : tr('关联后可按需查阅。原生历史保留在原引擎，不自动加入团队。')}
       </small>
-      {!page.binding && !page.relay && !keys && (!!available.length || selection) && (
+      {!page.binding && !page.relay && !keys && (!!candidates.length || !!linked.length || selection) && (
         <div className="native-bar native-batch">
           {selection ? (
             <>
+              {manage && (
+                <select
+                  aria-label={tr('批量操作')}
+                  value={operation}
+                  onChange={(e) => setOperation(e.target.value)}
+                >
+                  {actions.map(([value, title]) => (
+                    <option key={value} value={value}>
+                      {title}
+                    </option>
+                  ))}
+                </select>
+              )}
               <button
                 className="link"
                 onClick={() =>
@@ -285,6 +372,7 @@ function Directory({
               <button
                 className="link"
                 onClick={() => {
+                  managing(false);
                   choose(undefined);
                   showFailed({});
                 }}
@@ -296,13 +384,22 @@ function Directory({
                 disabled={!selected.length || !online || (binding && !bot)}
                 onClick={batch}
               >
-                {tr('只读关联 ({0})', selected.length)}
+                {manage ? tr('处理所选 ({0})', selected.length) : tr('只读关联 ({0})', selected.length)}
               </button>
             </>
           ) : (
-            <button className="link" onClick={() => choose([])}>
-              {tr('批量只读关联')}
-            </button>
+            <>
+              {!!candidates.length && (
+                <button className="link" onClick={() => start(false)}>
+                  {tr('批量只读关联')}
+                </button>
+              )}
+              {!!linked.length && (
+                <button className="link" onClick={() => start(true)}>
+                  {tr('批量管理已关联')}
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
@@ -319,7 +416,7 @@ function Directory({
                     <Row
                       key={row.key}
                       icon={
-                        selection && !row.linked && !row.managed
+                        selection && available.includes(row)
                           ? selection.includes(row.key)
                             ? SquareCheck
                             : Square
@@ -333,6 +430,7 @@ function Directory({
                       detail={
                         <>
                           {meta(row)}
+                          {row.projectRead && <> · {tr('项目全员只读')}</>}
                           {failed[row.key] && <span className="block">{failed[row.key]}</span>}
                           {row.updatedAt > 0 && (
                             <>
@@ -736,6 +834,7 @@ function Detail({
 } & Sender) {
   const { online, client, open } = useUI();
   const { projectId, relay } = page;
+  const [access, show] = useState(false);
   const {
     row,
     page: record,
@@ -745,9 +844,9 @@ function Detail({
     error,
     load,
     change,
-  } = useNative(projectId, selected, back, seed);
+  } = useNative(projectId, selected, back, seed, access);
   const [preview, view] = useState(false);
-  const [access, show] = useState(false);
+
   useLayoutEffect(() => {
     if (!relay || !row?.linked || row.managed || (!row.features.send && !row.writable) || used.has(selected))
       return;
@@ -825,6 +924,9 @@ function Detail({
                   ? tr('仅关联这一条会话，不开放目录、发送或接管权限。')
                   : tr('关联后可查阅历史。发送和 Bot 代发需要另行授权。')}
               </p>
+              {row.projectRead !== undefined && (
+                <small>{tr('项目中现有和以后加入的常驻 Bot 均可按需读取。')}</small>
+              )}
               <button
                 className="primary"
                 disabled={!row.features.read || props.disabled}
@@ -836,7 +938,12 @@ function Detail({
               </button>
             </div>
           ) : access ? (
-            <Access key={row.version} props={props} bots={bots} done={() => show(false)} />
+            <Access
+              key={JSON.stringify([row.key, row.writable, row.projectRead, row.allowedBots])}
+              props={props}
+              bots={bots}
+              done={() => show(false)}
+            />
           ) : (
             <>
               {!preview ? (

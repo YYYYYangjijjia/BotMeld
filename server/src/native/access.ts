@@ -49,20 +49,27 @@ export class Access {
   }
   location(link: Link, botId?: string) {
     const place = link.origin ?? link.thread.readLocation;
-    if (!place) return;
     const cwd = link.thread.readLocation?.cwd ?? link.thread.cwd;
-    const source = this.source(cwd);
-    if (source.pin !== place.pin || (!link.origin && source.project !== link.projectId)) throw changed();
     if (botId && this.app.directories) {
       const bot = this.bot(link.projectId, botId);
       this.app.directories.checkProjectReader(bot, cwd);
     }
+    if (!place) return;
+    const source = this.source(cwd);
+    if (source.pin !== place.pin || (!link.origin && source.project !== link.projectId)) throw changed();
     return source.name;
   }
   bot(projectId: string, id: string) {
     const ledger = this.app.work.ledger;
     const bot = ledger.bot(id);
-    if (bot.archived || bot.scope.kind !== 'project' || bot.scope.id !== projectId) throw denied();
+    if (
+      ledger.removed(projectId) ||
+      bot.archived ||
+      bot.departure ||
+      bot.scope.kind !== 'project' ||
+      bot.scope.id !== projectId
+    )
+      throw denied();
     if (bot.globalId) {
       const grant = ledger.grant(bot.globalId, projectId);
       if (grant.mode !== 'join' || grant.memberId !== bot.id) throw denied();
@@ -77,12 +84,33 @@ export class Access {
       bot.globalId ? this.app.work.ledger.grant(bot.globalId, projectId).epoch : null,
     ]);
   }
+  // A plain link has no ACL. Even an empty saved ACL is an explicit override.
+  projectRead(link: Link) {
+    return (
+      !!link.generation &&
+      !link.writable &&
+      !link.controller &&
+      link.grants === undefined &&
+      !link.allowedBots.length
+    );
+  }
+  readers(link: Link) {
+    const ids = this.projectRead(link)
+      ? this.app.work.ledger.db
+          .prepare(
+            "SELECT id FROM members WHERE scope=? AND json_extract(data,'$.role')='bot' ORDER BY rowid",
+          )
+          .all('project:' + link.projectId)
+          .map((r) => String(r.id))
+      : link.allowedBots;
+    return ids.filter((id) => this.authorized(link, id));
+  }
   authorized(link: Link, id: string) {
     try {
       this.location(link, id);
-      return (
-        !link.invalid && link.allowedBots.includes(id) && link.grants?.[id] === this.epoch(link.projectId, id)
-      );
+      if (link.invalid) return false;
+      const epoch = this.epoch(link.projectId, id);
+      return this.projectRead(link) || (link.allowedBots.includes(id) && link.grants?.[id] === epoch);
     } catch {
       return false;
     }

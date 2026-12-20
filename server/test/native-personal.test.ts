@@ -283,3 +283,32 @@ test('Antigravity exact lookup and read-only linking inspect metadata without lo
   assert.equal((await h.agy.inspectReadOnly!(row, () => assert.fail())).id, h.id);
   assert.ok(h.events().every((e) => e === 'initialize' || e === 'session/list'));
 });
+
+test('Claude full read accepts a nested work directory omitted by discovery but refuses to launch or follow aliases', async (t) => {
+  const h = isolated(t);
+  const child = join(h.cwd, 'group', 'data');
+  mkdirSync(child, { recursive: true });
+  const lines = readFileSync(h.file, 'utf8')
+    .trimEnd()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  lines[3].padding = lines[52].padding = 'x'.repeat(170000);
+  const write = (path: string) => {
+    lines[25].cwd = lines[26].cwd = path;
+    writeFileSync(h.file, lines.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  };
+  write(child);
+  const input = await h.execution();
+  const page = await h.claude.read(input.thread);
+  assert.equal(page.messages.length, 50);
+  assert.equal((await h.claude.read(input.thread, page.messages[0]!.id)).messages.length, 6);
+  assert.equal(page.thread.features.send, false);
+  await assert.rejects(h.claude.run!(input), /native_unverified/);
+  const alias = join(h.cwd, 'alias');
+  symlinkSync(child, alias);
+  for (const path of [alias, h.cwd + '-other', child + '/../data', h.home]) {
+    write(path);
+    await assert.rejects(h.claude.read(input.thread), /native_unverified/);
+  }
+  assert.deepEqual(h.events(), []);
+});

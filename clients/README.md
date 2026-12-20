@@ -1,5 +1,9 @@
 # BotMeld 共享客户端
 
+## 0.3.16 · 已关联会话批量管理
+
+Windows 和 iOS 在「项目 → 外部会话 → 批量管理已关联」多选只读会话。可选择目标 Bot 增减授权，或恢复项目共享、设为仅本人可读、解除关联。普通关联默认向项目现有及未来常驻 Bot 开放只读，包含确认过的跨项目来源。手动授权保持原设置。详见[使用说明](../docs/desktop-native-sessions.md)和[任务内读取](../docs/team-awareness.md)。需要同步升级 Server。
+
 ## 0.3.15 · 原生会话只读关联
 
 Windows 和 iOS 在「项目 → 外部会话」批量关联同目录会话，或粘贴原生链接并按 ID 查找其他目录中的会话。确认前可核对来源和目标 Bot。原生端已打开时仍可只读关联。[使用范围和限制](../docs/desktop-native-sessions.md)与[成员自动感知工作目录](../docs/project-integration.md)需要配套 Server。

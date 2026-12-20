@@ -42,7 +42,8 @@ export type NativeRow = {
   reason?: string;
   linked: boolean;
   controller: 'none' | 'mine' | 'other';
-  // Native access is a distinct grant, never inferred from team membership.
+  // Project read follows membership. Relay and control always require explicit grants.
+  projectRead?: boolean;
   writable: boolean;
   canBindReadOnly?: boolean;
   readOnlySource?: string;
@@ -71,7 +72,7 @@ export type NativeCommand = { projectId: string } & (
       | { kind: 'bindReadOnly'; botId: string; confirm: true; proposalId?: string }
       | { kind: 'unlink'; abandon?: true }
       | { kind: 'follow'; enabled: boolean; botId?: string }
-      | { kind: 'grant'; writable: boolean; allowedBots: string[] }
+      | { kind: 'grant'; writable: boolean; projectRead?: true; allowedBots: string[] }
       | { kind: 'send'; text: string; botId?: string; source?: NativeSource; attachments?: string[] }
       | { kind: 'interrupt' | 'pause' | 'resume'; runId: string; turnId: string; control: number }
       | { kind: 'approval'; runId: string; turnId: string; control: number; id: string; approve: boolean }

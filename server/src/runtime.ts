@@ -1652,7 +1652,7 @@ export class Runtime {
           else if (projectAccess)
             managedTools.push(...projectAccess.tools(state).filter((t) => t.name === 'directory_files'));
         }
-        if (this.native && member?.role === 'bot' && !member.quick && member.scope.kind === 'project')
+        if (this.native && member && !member.quick && member.scope.kind === 'project')
           managedTools.push(...nativeTools(this.native, member, state));
         if (member?.role === 'bot' && !member.quick && member.scope.kind === 'private')
           managedTools.push(...this.monitors.tools(state));

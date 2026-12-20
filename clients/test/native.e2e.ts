@@ -547,7 +547,7 @@ test(
   'multi-select links readable busy sessions independently and leaves failed candidates selected',
   { timeout: 35000 },
   async (t) => {
-    const { panel, fixture, button, entry, app, sheet } = await launch(t);
+    const { panel, fixture, button, entry, app, sheet, p, size, close } = await launch(t);
     const original = fixture.provider.scan;
     fixture.provider.scan = async (cwd) => {
       const first = (await original(cwd))[0]!;
@@ -575,6 +575,32 @@ test(
     assert.equal(results.length, 2);
     assert.ok(results.every((r) => !r.writable && !r.controller && !r.allowedBots.length));
     assert.deepEqual([fixture.sent, fixture.reads], [[], []]);
+    const manage = async (action:string) => {
+      await button('批量管理已关联').click();
+      await sheet.getByLabel('批量操作').selectOption(action);
+      await button('全选').click();
+      await button('处理所选 (2)').click();
+      await button('确认处理 2 条').click();
+      await button('批量管理已关联').or(button('批量只读关联')).first().waitFor();
+    };
+    await manage('private');
+    assert.ok(app.native!.journal.list('sample').every(r=>!app.native!.access.readers(r).length));
+    await sheet.locator('.native-label select').selectOption({index:1});
+    await manage('add');
+    assert.ok(app.native!.journal.list('sample').every(r=>app.native!.access.readers(r).length===1));
+    await manage('remove');
+    assert.ok(app.native!.journal.list('sample').every(r=>!app.native!.access.readers(r).length));
+    await sheet.locator('.native-label select').selectOption({index:0});
+    await size(390,844);
+    await manage('project');
+    assert.ok(app.native!.journal.list('sample').every(r=>app.native!.access.readers(r).length===2));
+    assert.ok(await sheet.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await manage('unlink');
+    assert.equal(app.native!.journal.list('sample').length,0);
+    assert.deepEqual([fixture.sent, fixture.reads], [[], []]);
+    await close();
+    await size(1440,900);
+    await p.locator('.who').filter({hasText:'Alice'}).waitFor();
   },
 );
 
@@ -627,5 +653,60 @@ test(
     assert.equal(link.allowedBots.length, 1);
     assert.equal(link.thread.features.send, false);
     assert.deepEqual([fixture.sent, fixture.reads], [[], []]);
+  },
+);
+
+test(
+  'leaving the confirmation before a late conversion cannot switch the current chat',
+  { timeout: 30000 },
+  async (t) => {
+    const { p, button, sheet, link, close, fixture, app } = await launch(t);
+    await link();
+    const original = fixture.provider.read;
+    const pending = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    fixture.provider.read = async (...args) => {
+      started.resolve();
+      await pending.promise;
+      return original(...args);
+    };
+    await button('访问权限').click();
+    await sheet.getByText('转为受管会话', { exact: true }).click();
+    await sheet.getByLabel('项目成员名称').fill('测试接续');
+    await button('转为受管').click();
+    await button('确认转为受管').click();
+    try {
+      await started.promise;
+      await p.keyboard.press('Escape');
+      await button('返回会话').waitFor();
+    } finally {
+      pending.resolve();
+    }
+    await sheet.locator('.native-directory').waitFor();
+    await close();
+    assert.equal(app.native!.journal.list('sample').length, 0);
+    await p.locator('.who').filter({ hasText: 'Alice' }).waitFor();
+  },
+);
+
+test(
+  'a new native revision keeps unsaved permission edits and closing leaves the same project open',
+  { timeout: 25000 },
+  async (t) => {
+    const { p, button, sheet, link, close, fixture, alice } = await launch(t);
+    await link();
+    fixture.busy(true);
+    await button('刷新原生会话').click();
+    await sheet.locator('.native-heading').filter({ hasText: '原生端已打开' }).waitFor();
+    await button('访问权限').click();
+    assert.ok(await alice.isChecked());
+    await alice.uncheck();
+    fixture.busy(true);
+    await button('刷新原生会话').click();
+    await p.waitForTimeout(1800);
+    assert.equal(await alice.isChecked(), false);
+    await close();
+    await p.locator('.right').getByText('外部会话', { exact: true }).waitFor();
+    await p.locator('.who').filter({ hasText: 'Alice' }).waitFor();
   },
 );

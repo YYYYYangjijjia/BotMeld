@@ -14,7 +14,13 @@ const unavailable = new Set([
 
 // Native writes are deliberately outside the chat outbox. Only this view
 // polls for a live turn. Never resubmit after losing a reply.
-export function useNative(projectId: string, key: string, unlinked: () => void, seed?: NativeRow) {
+export function useNative(
+  projectId: string,
+  key: string,
+  unlinked: () => void,
+  seed?: NativeRow,
+  editing = false,
+) {
   const ui = useUI();
   const { client, api, online, data } = ui;
   // An unlinked candidate has no readable history or status endpoint.
@@ -152,14 +158,14 @@ export function useNative(projectId: string, key: string, unlinked: () => void, 
     };
   }, [key, projectId, online, data.scopeVersion]);
   useEffect(() => {
-    if (!online || busy || loading || error || !row) return;
+    if (editing || !online || busy || loading || error || !row) return;
     const active = inProgress(row.run);
     if (!active && !(row.state === 'busy' && row.features.observe && row.linked && !row.managed)) return;
     const timer = setTimeout(() => void load('poll'), active ? 300 : 1600);
     return () => clearTimeout(timer);
-  }, [page, busy, loading, online, error]);
+  }, [page, busy, loading, online, error, editing]);
 
-  async function change(edit: NativeEdit, slot?: string) {
+  async function change(edit: NativeEdit, slot?: string, active?: () => boolean) {
     if (gate.current) return;
     if (!row || !usable() || row.version !== current.current?.items[0]?.version) {
       fail(explain('native_changed'));
@@ -200,10 +206,16 @@ export function useNative(projectId: string, key: string, unlinked: () => void, 
       if (edit.kind === 'unlink') {
         clearDrafts();
         unlinked();
-      } else if (next.convertedSession || (edit.kind === 'claim' && row.managed)) {
+      } else if (
+        (edit.kind === 'convert' && next.convertedSession) ||
+        (edit.kind === 'claim' && row.managed)
+      ) {
         const sid = next.convertedSession ?? row.managed!.sessionId;
         clearDrafts();
-        ui.go(sid, undefined, true);
+        // A completed handover may arrive after Back or Escape. Only the
+        // still-visible confirmation may navigate the underlying workspace.
+        if (active?.()) ui.go(sid, undefined, true);
+        else unlinked();
       } else {
         const updated = store(next);
         history =

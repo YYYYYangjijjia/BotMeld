@@ -79,7 +79,7 @@ export type Sheet =
       action: string;
       danger?: boolean;
       allowOffline?: boolean;
-      onConfirm: () => Promise<unknown>;
+      onConfirm: (active: () => boolean) => Promise<unknown>;
     }
   | { kind: 'paste'; text: string }
   | { kind: 'cache'; sid?: string }

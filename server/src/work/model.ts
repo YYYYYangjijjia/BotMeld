@@ -100,6 +100,7 @@ export type Task = {
   attachmentSources?: Ref[];
   attachmentEpoch?: string;
   skillIds?: string[];
+  nativeRead?: { run: number; version: number; owner: string; grants: Record<string, string> };
   toolGrants?: { id: string; version: number }[];
   chain: string[];
   ownerId: string;

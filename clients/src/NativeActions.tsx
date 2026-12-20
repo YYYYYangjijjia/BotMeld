@@ -8,7 +8,7 @@ import { Avatar, CopyButton, Field, Icon } from './shared.tsx';
 
 export type NativeActions = {
   row: NativeRow;
-  change: (edit: NativeEdit, slot?: string) => Promise<void>;
+  change: (edit: NativeEdit, slot?: string, active?: () => boolean) => Promise<void>;
   disabled: boolean;
 };
 
@@ -21,7 +21,7 @@ function useConfirm({ row, change }: NativeActions) {
       description: row.title + '\n\n' + description,
       action,
       danger,
-      onConfirm: () => change(edit),
+      onConfirm: (active) => change(edit, undefined, active),
     });
 }
 
@@ -124,10 +124,12 @@ export function Access({ props, bots, done }: { props: NativeActions; bots: Memb
   const { row, change, disabled } = props;
   const confirm = useConfirm(props);
   const [writable, write] = useState(row.writable);
+  const [shared, share] = useState(!!row.projectRead);
   const [allowed, allow] = useState(row.allowedBots.filter((id) => bots.some((b) => b.id === id)));
   const [name, rename] = useState('');
   const names = bots.filter((b) => allowed.includes(b.id)).map((b) => b.name);
   const changed =
+    shared !== !!row.projectRead ||
     writable !== row.writable ||
     allowed.length !== row.allowedBots.length ||
     allowed.some((id) => !row.allowedBots.includes(id));
@@ -150,7 +152,13 @@ export function Access({ props, bots, done }: { props: NativeActions; bots: Memb
             role="switch"
             checked={writable}
             disabled={disabled || (!row.writable && !canEnable)}
-            onChange={(e) => write(e.target.checked)}
+            onChange={(e) => {
+              if (e.target.checked && shared) {
+                share(false);
+                allow([]);
+              }
+              write(e.target.checked);
+            }}
           />
           <span>{tr('允许按原生权限发送')}</span>
         </label>
@@ -163,6 +171,20 @@ export function Access({ props, bots, done }: { props: NativeActions; bots: Memb
             : tr('此引擎当前未开放原生发送。')}
       </small>
       {!!bots.length && <h3>{tr('授权项目 Bot')}</h3>}
+      {!writable && row.projectRead !== undefined && (
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={shared}
+            disabled={disabled || other || lostBinding(row)}
+            onChange={(e) => {
+              share(e.target.checked);
+              allow(e.target.checked ? bots.map((b) => b.id) : []);
+            }}
+          />
+          <span>{tr('项目中现有和以后加入的常驻 Bot 均可按需读取。')}</span>
+        </label>
+      )}
       {bots.map((b) => {
         const following = row.followers.includes(b.id);
         const granted = row.allowedBots.includes(b.id);
@@ -174,9 +196,10 @@ export function Access({ props, bots, done }: { props: NativeActions; bots: Memb
                 aria-label={tr('授权 {0}', b.name)}
                 checked={allowed.includes(b.id)}
                 disabled={disabled || ((other || lostBinding(row)) && !granted)}
-                onChange={(e) =>
-                  allow(e.target.checked ? [...allowed, b.id] : allowed.filter((id) => id !== b.id))
-                }
+                onChange={(e) => {
+                  share(false);
+                  allow(e.target.checked ? [...allowed, b.id] : allowed.filter((id) => id !== b.id));
+                }}
               />
               <Avatar member={b} size={25} />
               <span className="clip">{b.name}</span>
@@ -202,13 +225,17 @@ export function Access({ props, bots, done }: { props: NativeActions; bots: Memb
         disabled={disabled || !changed || (other && writable)}
         onClick={() =>
           confirm(
-            { kind: 'grant', writable, allowedBots: allowed },
+            shared
+              ? { kind: 'grant', writable: false, allowedBots: [], projectRead: true }
+              : { kind: 'grant', writable, allowedBots: allowed },
             tr('确认原生权限'),
-            (writable
-              ? tr('允许本人和下列 Bot 在原生账户权限内执行请求。')
-              : tr('仅允许下列 Bot 跟进，不允许发送。')) +
-              '\n' +
-              (names.join(', ') || tr('未授权任何 Bot')),
+            shared
+              ? tr('项目中现有和以后加入的常驻 Bot 均可按需读取。')
+              : (writable
+                  ? tr('允许本人和下列 Bot 在原生账户权限内执行请求。')
+                  : tr('仅允许下列 Bot 跟进，不允许发送。')) +
+                  '\n' +
+                  (names.join(', ') || tr('未授权任何 Bot')),
             tr('确认授权'),
           )
         }

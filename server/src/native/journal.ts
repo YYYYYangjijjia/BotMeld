@@ -18,6 +18,7 @@ export type Link = {
   invalid?: string;
   authority?: string;
   revision?: string;
+  readerRevision?: string;
   grants?: Record<string, string>;
   watches?: Record<string, string>;
   generation?: string;

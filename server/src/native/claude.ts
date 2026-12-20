@@ -10,7 +10,7 @@ import {
   readSync,
   readdirSync,
 } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { setImmediate as yieldToServer } from 'node:timers/promises';
 import { displayable } from '../repositories/paths.ts';
@@ -217,6 +217,9 @@ async function journal(c: Context, id: string, scan?: ReturnType<typeof registra
   const file = nativeFile(path);
   if (file.size > 128 * 1024 * 1024) throw new Fault('native_unsupported', 409);
   const messages: NativeMessage[] = [];
+  // Claude can change directories within a single journal. A verified
+  // descendant is valid historical context, never a new launch directory.
+  const children = new Set<string>();
   let mode: string | undefined, owner: string | undefined, model: string | undefined;
   let title = '',
     hasCwd = false,
@@ -256,8 +259,16 @@ async function journal(c: Context, id: string, scan?: ReturnType<typeof registra
     } else if (item.type === 'custom-title' && typeof item.customTitle === 'string') title = item.customTitle;
     else if (item.type === 'ai-title' && !title && typeof item.aiTitle === 'string') title = item.aiTitle;
     else if (item.type === 'user' || item.type === 'assistant') {
-      if (item.cwd !== c.cwd) throw unverified();
-      hasCwd = true;
+      if (item.cwd === c.cwd) hasCwd = true;
+      else {
+        const path = item.cwd;
+        if (typeof path !== 'string' || !path.startsWith(c.cwd + sep)) throw unverified();
+        if (!children.has(path)) {
+          if (!path.slice(c.cwd.length + 1).split(sep).every(displayable)) throw unverified();
+          try { directory(path); } catch { throw unverified(); }
+          children.add(path);
+        }
+      }
       if (item.type === 'user' && !item.isMeta && !item.isCompactSummary) {
         user = true;
         if (typeof item.permissionMode === 'string') mode = item.permissionMode;
@@ -320,6 +331,7 @@ async function journal(c: Context, id: string, scan?: ReturnType<typeof registra
     !!owner &&
     !!mode &&
     !!model &&
+    !children.size &&
     !foreign &&
     state === 'idle' &&
     mode !== 'bypassPermissions';
@@ -344,7 +356,7 @@ async function journal(c: Context, id: string, scan?: ReturnType<typeof registra
       pause: false,
       convert: false,
     },
-    reason: send ? undefined : state === 'busy' ? 'native_busy' : 'native_unverified',
+    reason: send ? undefined : state === 'busy' ? 'native_busy' : children.size ? undefined : 'native_unverified',
   };
   return { thread, messages, mode, content: content.digest('hex') };
 }

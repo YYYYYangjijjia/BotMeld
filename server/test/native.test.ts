@@ -432,8 +432,8 @@ test('server restart distinguishes pre-submission rejection from unknown accepta
 });
 
 test('permissions apply to direct API and read/list through a managed Bot, even before the first tool call', async (t) => {
-  const { link, grant, alice, guest, replies, store, a } = await suite(t);
-  const r = await grant(await link());
+  const { link, alice, guest, replies, store, a } = await suite(t);
+  const r = await link();
   for (const [i, operation] of ['list', 'read'].entries()) {
     const args = operation === 'list' ? { operation } : { operation, key: r.key };
     const ask = (id: string) => ({
@@ -740,7 +740,9 @@ test('an exact external preview is per-device, scoped and grants one read-only h
   await assert.rejects(edit(candidate, 'link', { confirm: true }, b.c), /native_not_found/);
   await assert.rejects(edit(candidate, 'link'), /native_denied/);
   await assert.rejects(read(candidate), /native_not_found/);
-  const linked = await edit(candidate, 'bindReadOnly', { botId: alice.memberId, confirm: true });
+  const linked = await edit(candidate, 'link', { confirm: true });
+  const second = cmd(alice.sessionId,'bot',{projectId,name:'Reviewer'});
+  assert.equal(app.native!.forBot(projectId, second.memberId!).length, 1);
   assert.equal(linked.features.send, false);
   assert.ok((await read(linked)).messages?.length);
   assert.ok((await list()).items.find((i) => i.key === linked.key)?.linked);
@@ -750,4 +752,97 @@ test('an exact external preview is per-device, scoped and grants one read-only h
   await remove();
   await assert.rejects(read(linked), /native_changed/);
   assert.equal(calls.length, 0);
+});
+
+test('plain links follow project membership, explicit revocation survives new joins and project sharing can be restored', async (t) => {
+  const { app, alice, link, edit, cmd, status } = await suite(t);
+  const r = await link();
+  const b = cmd(alice.sessionId, 'bot', { projectId, name: 'Bob' });
+  assert.deepEqual((await status(r)).allowedBots, [alice.memberId, b.memberId]);
+  assert.equal(app.native!.forBot(projectId, b.memberId!)[0]?.canRelay, false);
+  const following = await edit(r, 'follow', { enabled: true, botId: b.memberId });
+  const revoked = await edit(following, 'grant', { writable: false, allowedBots: [] });
+  assert.deepEqual(revoked.followers, []);
+  cmd(alice.sessionId, 'bot', { projectId, name: 'Clara' });
+  assert.deepEqual((await status(revoked)).allowedBots, []);
+  await assert.rejects(
+    edit(revoked, 'grant', { writable: true, projectRead: true, allowedBots: [] }),
+    /native_denied/,
+  );
+  const shared = await edit(revoked, 'grant', { writable: false, projectRead: true, allowedBots: [] });
+  assert.equal(shared.allowedBots.length, 3);
+  assert.equal(shared.projectRead, true);
+});
+
+for (const requestAccess of [false, true])
+  test('task-scoped read via ' + (requestAccess ? 'Worker request' : 'explicit delegation'), async (t) => {
+    const { alice, app, l, link, edit, a, replies, calls, stops } = await suite(t);
+    const r = await link();
+    const args = {
+      key: 'read',
+      title: 'Review',
+      brief: 'native-task',
+      ...(requestAccess ? {} : { nativeKeys: [r.key] }),
+    };
+    await request(a, '/messages', {
+      sessionId: alice.sessionId,
+      id: 'review',
+      text: 'Test tool:' + JSON.stringify({ tool: 'work_delegate', args }),
+    });
+    await until(() => replies(alice.sessionId)[0]?.status === 'complete');
+    const result = replies(alice.sessionId)[0]!.text;
+    const owner = l.bot(alice.memberId!);
+    const task = l.list(owner)[0];
+    assert.ok(task, result);
+    await until(() => !!l.task(task.id).reports.length);
+    const saved = l.task(task.id);
+    assert.equal(saved.reports[0]?.summary, 'read');
+    assert.throws(() => app.native!.forBot(projectId, saved.executorId!), /bot_required/);
+    assert.equal(app.native!.taskReads.keys(saved), undefined);
+    assert.deepEqual(app.native!.taskReads.keys({ ...saved, status: 'running' }), [r.key]);
+    const reads = app.native!.taskReads;
+    assert.deepEqual(reads.keys({ ...saved, run: saved.run + 1 }), undefined);
+    assert.deepEqual(reads.keys({ ...saved, version: saved.version + 1 }), undefined);
+    const revoked = await edit(r, 'grant', { writable: false, allowedBots: [] });
+    assert.deepEqual(reads.keys({ ...saved, status: 'running' }), []);
+    await edit(revoked, 'grant', { writable: false, allowedBots: [owner.id] });
+    assert.deepEqual(reads.keys({ ...saved, status: 'running' }), []);
+    assert.deepEqual([calls, stops], [[], []]);
+  });
+
+test('a guest cannot delegate a project link and revocation while the Worker reads withholds the response', async (t) => {
+  const { a, guest, alice, app, link, edit, l, waitInspect, replies, provider } = await suite(t);
+  const r = await link();
+  const owner = l.bot(alice.memberId!);
+  const delegate = async (client: typeof a, id: string) => {
+    const args = { key: id, title: 'Scoped review', brief: 'native-task', nativeKeys: [r.key] };
+    await request(client, '/messages', {
+      id,
+      sessionId: owner.sessionId,
+      text: 'Test tool:' + JSON.stringify({ tool: 'work_delegate', args }),
+    });
+  };
+  await delegate(guest, 'guestAttempt');
+  await until(() => replies(owner.sessionId)[0]?.status === 'complete');
+  assert.match(replies(owner.sessionId)[0]!.text, /native_denied/);
+  assert.equal(l.list(owner).length, 0);
+  let started = false;
+  const original = provider.read;
+  provider.read = async (...args) => {
+    started = true;
+    return original(...args);
+  };
+  const gate = Promise.withResolvers<void>();
+  waitInspect(gate.promise);
+  try {
+    await delegate(a, 'grantedReview');
+    await until(() => started);
+    await edit(r, 'grant', { writable: false, allowedBots: [] });
+  } finally {
+    gate.resolve();
+  }
+  const task = l.list(owner)[0]!;
+  await until(() => !!l.task(task.id).reports.length);
+  assert.equal(l.task(task.id).reports[0]?.summary, 'denied');
+  assert.equal(app.native!.forBot(projectId, owner.id).length, 0);
 });

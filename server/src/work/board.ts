@@ -63,6 +63,7 @@ function reference(v: unknown) {
 }
 export class Board {
   readonly work: WorkService;
+  nativeQuestion?: (notice: Notice) => string | undefined;
   nativeValid?: (notice: Notice) => boolean;
   readonly notices: Notices;
   readonly routines: Routines;
@@ -755,6 +756,7 @@ export class Board {
     const n = this.notices.item(id);
     if (!n || !this.valid(n)) return;
     if (n.native) {
+      if (n.native.status === 'request') return this.nativeQuestion?.(n);
       return (
         'Followed external session changed. Only read when necessary via native_session. Never auto-reply, copy history, share, save to memory or delegate. For routine changes call work_silent before any visible reply. ' +
         JSON.stringify({ key: n.native.key, status: n.native.status })
