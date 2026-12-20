@@ -105,6 +105,7 @@ export type Task = {
   chain: string[];
   ownerId: string;
   assignedBy?: string;
+  directBy?: string;
   routine?: {
     id: string;
     definition: number;
@@ -119,6 +120,7 @@ export type Task = {
   workerEffort?: string;
   engine?: WorkerEngine;
   dispatchIssue?: string;
+  audit?: { reason: string; turnId: string; status: 'checking' | 'blocked' | 'verified'; note?: string; at: number; key: string };
   executorId?: string;
   origin: { botId: string; sessionId: string; turnId?: string; basedOn: Ref[]; sourceDevice?: string };
   reportTo: { botId: string; sessionId: string };

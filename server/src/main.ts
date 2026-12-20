@@ -94,6 +94,7 @@ async function main() {
       : undefined,
     launch: deferredCodex(cwd, process.env.BOTMELD_NATIVE_SUBAGENTS === '1'),
     harness: nativeLimits(process.env),
+    projectCommandReviewer: process.env.BOTMELD_PROJECT_COMMAND_REVIEW === 'owner',
     fixedApproval: process.env.BOTMELD_APPROVAL_POLICY === undefined ? undefined : approval as 'never' | 'untrusted' | 'on-request',
     nativeProviders: [
       createCodexProvider(process.env.BOTMELD_CODEX_CONTROL_SOCKET),

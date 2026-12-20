@@ -104,9 +104,9 @@ test('Worker → Bob → Alice is one request per call, including approvals, wit
   );
   assert.equal(approvalHistory.viaSession, a);
   assert.equal(approvalHistory.actor, 'user');
-  const results = app.inbox.page('test').items.filter((i) => i.kind === 'result' && !i.closed);
+  const results = app.inbox.page('test').items.filter((i) => i.kind === 'result');
   assert.equal(results.length, 2);
-  assert.ok(results.every((i) => i.sessionId === a));
+  assert.ok(results.every((i) => i.sessionId === a && i.closed && !i.notify));
   assert.equal(app.decisions.counts().total, 0);
   assert.equal(state(b)?.loaded, false);
 });
@@ -606,14 +606,13 @@ test('a refused asynchronous answer continues once under its original assignment
     if (name === 'ack-only') assert.ok((await app.command(lost.reply)).received);
     else await assert.rejects(app.command(lost.reply));
     const alerts = app.inbox.page('viewer').items.filter((i) => i.taskId === lost.id && i.notify);
-    assert.equal(alerts.length, 1);
+    assert.equal(alerts.length, 1, JSON.stringify(alerts.map(i=>[i.kind,i.reason,i.phase])));
     assert.equal(alerts[0]?.sessionId, a);
     assert.equal(alerts[0]?.executorSession, lost.sessionId);
     assert.equal(alerts[0]?.reviewId, state(lost.sessionId)?.review?.id);
     await assert.rejects(app.command({ ...lost.reply, id: 'do-not-retry' }), /request_expired/);
     assert.equal(
-      app.store.after(0, 256).filter((e) => e.sessionId === lost.sessionId && e.event.type === 'turn.started')
-        .length,
+      l.db.prepare("SELECT count(*) n FROM events WHERE session_id=? AND json_extract(payload,'$.type')='turn.started'").get(lost.sessionId)?.n,
       1,
     );
   }
@@ -664,4 +663,151 @@ test('revocation during a refused reply returns the same question to the authori
   await until(() => l.task(id).status === 'submitted');
   assert.equal(app.decisions.get(q.requestId)?.phase, 'observed');
   assert.equal(l.task(id).reports.length, 1);
+});
+
+test('only the current assigning Bot handles routine inspections, project trust is explicit and revocable', async t => {
+  const { app, a, b, bob, task, l, history, pending, control } = project(t, { harness: {} });
+  const h = app.harness!;
+  const projectId = 'sleep';
+  const simple = task(a, 'inspect', 'approval:ls -la . && uname -s', { ownerId: bob.memberId });
+  await until(() => l.task(simple).status === 'submitted');
+  const automatic = history(a).find(v => v.taskId === simple)!;
+  assert.equal(automatic.actor, 'member');
+  assert.equal(automatic.viaSession, b);
+  assert.equal(automatic.phase, 'applied');
+  assert.equal(pending(a).length, 0);
+  assert.ok(app.inbox.page('test').items.every(i => !i.notify || i.taskId !== simple));
+  const reports = () => l.db.prepare("SELECT session FROM dispatches WHERE task=? AND json_extract(data,'$.kind')='result' ORDER BY rowid").all(simple).map(r => r.session);
+  assert.deepEqual(reports(), [b]);
+  control(b, simple, 'accept');
+  assert.deepEqual(reports(), [b, a]);
+
+  const id = task(a, 'tests', 'approval:python3 tests.py');
+  await until(() => pending(a).some(i => i.taskId === id));
+  const q = pending(a).find(i => i.taskId === id)!;
+  assert.ok(q.commandGrant);
+  const command = { kind: 'answer', id: 'trust', requestId: q.requestId, sessionId: a, revision: q.revision,
+    answer: { decision: 'accept', rememberProject: q.commandGrant } };
+  await assert.rejects(app.command({...command,id:'no-device'}), /device_admin_required/);
+  await assert.rejects(app.command({...command,id:'changed',answer:{...command.answer,rememberProject:'other'}}), /stale_request/);
+  await app.store.fromDevice('server', () => app.command(command));
+  await until(() => l.task(id).status === 'submitted');
+  const grant = h.read({projectId}).commandTrust!;
+  assert.equal(grant.enabled, true);
+  const next = task(a, 'another', 'approval:npm test');
+  await until(() => l.task(next).status === 'submitted');
+  assert.equal(history(a).find(v => v.taskId === next)?.actor, 'member');
+  h.save({ projectId, version: grant.version, commandTrust: false }, 'server');
+  assert.equal(h.read({ projectId }).commandTrust?.enabled, false);
+  assert.throws(() => h.save({ projectId, version: grant.version, commandTrust: true }, 'server'), /stale_settings/);
+  const later = task(a, 'new', 'approval:npm test');
+  await until(() => pending(a).some(i => i.taskId === later));
+});
+
+test('manual review cannot be widened by a Worker, even for simple inspections', async t => {
+  const {app, task, pending, a} = project(t, {harness:{}, fixedApproval:'on-request'});
+  const id = task(a, 'inspect', 'approval:pwd');
+  await until(() => pending(a).some(i => i.taskId === id));
+  assert.equal(pending(a)[0]?.commandGrant, undefined);
+  const version = app.harness!.read({projectId:'sleep'}).commandTrust!.version;
+  assert.throws(() => app.harness!.save({projectId:'sleep',version,commandTrust:true},'server'), /native_capability_denied/);
+});
+
+test('only the assigning Bot can decide a literal local test command and no trust is persisted', async t => {
+  const {a, task, pending, l, app, history, state} = project(t,{harness:{}});
+  const id = task(a,'owner approves','approval:node --test');
+  await until(() => l.task(id).status === 'submitted');
+  const q = history(a).find(v=>v.taskId===id)!;
+  assert.equal(q.actor,'member');
+  assert.equal(q.phase,'applied');
+  assert.ok(app.decisions.records.get(q.requestId)?.referral?.choice);
+  assert.equal(app.harness!.read({projectId:'sleep'}).commandTrust?.enabled,false);
+  await until(()=>!state(a)?.active && !state(a)?.queue.length);
+  const second = task(a,'ask human','approval:node --test');
+  await until(()=>pending(a).some(v=>v.taskId===second && v.reason === 'manual_required'));
+  assert.ok(pending(a).find(v=>v.taskId===second)?.commandGrant);
+  const outside = task(a,'owner approves','approval:node ../other.js');
+  await until(()=>pending(a).some(v=>v.taskId===outside));
+  assert.equal(l.task(outside).status,'waiting');
+});
+
+test('owner reconciles missing reports from observed evidence without replaying the assignment',async t=>{
+  const {a, task, l, app, w, alice} = project(t);
+  const id = task(a,'check result','check-proof');
+  await until(()=>l.task(id).status==='submitted');
+  assert.equal(l.task(id).audit?.status,'verified');
+  assert.equal(l.task(id).run,1);
+  assert.match(w.read(alice.memberId!,id,1).markdown,/Verified/);
+  assert.equal(app.inbox.page('test').items.filter(i=>i.taskId===id && i.notify).length,0);
+});
+
+test('a coordinator answers directly or forwards one task without an intermediate Worker',async t=>{
+  const {a, b, alice,bob,carol,task,l,w,replies} = project(t);
+  const id = task(b,'direct answer','short',{ownerId:alice.memberId});
+  await until(()=>l.task(id).status==='accepted');
+  assert.equal(l.task(id).executorId,undefined);
+  assert.equal(l.task(id).directBy,alice.memberId);
+  assert.equal(w.read(bob.memberId!,id,1).markdown,'direct evidence');
+  const forwarded=task(b,'forward:'+carol.memberId,'deliver',{ownerId:alice.memberId});
+  await until(()=>l.task(forwarded).status==='submitted');
+  assert.deepEqual(l.task(forwarded).chain,[bob.memberId,alice.memberId,carol.memberId]);
+  assert.equal(l.task(forwarded).origin.sessionId,b);
+  assert.equal(l.task(forwarded).assignedBy,carol.memberId);
+  assert.equal(l.task(forwarded).run,1);
+  const cycle=task(b,'forward:'+bob.memberId,'job',{ownerId:alice.memberId});
+  await until(()=>l.task(cycle).status==='needs_check');
+  assert.equal(l.task(cycle).ownerId,alice.memberId);
+  assert.equal(l.task(cycle).executorId,undefined);
+  assert.ok(replies(a).length);
+});
+
+test('an unavailable command reviewer returns the single live approval to the user on timeout',async t=>{
+  let now = Date.now();
+  const {app,a,task,pending,related} = project(t,{harness:{},clock:()=>now});
+  const id = task(a,'hold review','approval:node --test');
+  await until(()=>related(a).some(q=>q.taskId===id && q.automatic===a));
+  assert.equal(pending(a).length,0);
+  now+=46_000;
+  await app.sweep();
+  await until(()=>pending(a).some(q=>q.taskId===id));
+  assert.equal(pending(a).length,1);
+  assert.equal(pending(a)[0]?.reason,'manual_required');
+});
+
+test('the original project Bot can return a submitted report to the responsible Bot, never accept for it or replay after acceptance',async t=>{
+  const {a,b,c,bob,task,control,l,worker} = project(t);
+  const id = task(a,'review task','deliver',{ownerId:bob.memberId});
+  await until(()=>l.task(id).status==='submitted');
+  const executor = worker(id).id;
+  assert.throws(()=>control(a,id,'accept'),/action_unavailable/);
+  assert.throws(()=>control(c,id,'rework','new evidence'),/action_unavailable/);
+  control(a,id,'rework','new evidence');
+  await until(()=>l.task(id).status==='submitted');
+  assert.equal(l.task(id).ownerId,bob.memberId);
+  assert.equal(l.task(id).executorId,executor);
+  assert.equal(l.task(id).reports.length,2);
+  control(b,id,'accept');
+  assert.throws(()=>control(a,id,'rework','late'),/action_unavailable/);
+});
+
+test('operator opt-in routes remote and inline commands to the assigning Bot, keeping dangerous approvals human',async t=>{
+  const {app,a,b,bob,task,history,pending,l} = project(t,{harness:{},projectCommandReviewer:true});
+  const h = app.harness!;
+  assert.equal(h.read({projectId:'sleep'}).accountReview,true);
+  for (const command of ['ssh compute hostname', 'python3 -c "import csv; print(42)"']) {
+    const id = task(a,'owner approves','approval:'+command,{ownerId:bob.memberId});
+    await until(()=>l.task(id).status==='submitted',6000);
+    const q = history(a).find(x=>x.taskId===id)!;
+    assert.equal(q.viaSession,b);
+    assert.equal(q.actor,'member');
+    assert.equal(app.decisions.records.get(q.requestId)?.referral?.choice,'accept');
+  }
+  const grant = h.read({projectId:'sleep'}).commandTrust!;
+  h.save({projectId:'sleep',version:grant.version,commandTrust:true},'server');
+  for (const command of ['ssh compute sudo reboot','rm -rf scratch','cat .env']) {
+    const id = task(a,'owner approves','approval:'+command);
+    await until(()=>pending(a).some(q=>q.taskId===id));
+    assert.equal(pending(a).find(q=>q.taskId===id)?.commandGrant,undefined);
+    assert.equal(l.task(id).status,'waiting');
+  }
 });

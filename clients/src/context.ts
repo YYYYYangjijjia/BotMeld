@@ -192,7 +192,7 @@ export const taskLabels: Record<Task['status'], string> = translated({
   pausing: '暂停中',
   paused: '已暂停',
   needs_check: '需核对',
-  submitted: '待验收',
+  submitted: '待负责人验收',
   accepted: '已验收',
   cancelled: '已取消',
 });
@@ -235,9 +235,10 @@ export function caption(m: Member) {
 export function status(m: Member, s?: Session) {
   if (m.archived) return tr('已归档');
   if (m.nativeAway) return tr('已交给原生端');
+  if (m.checkingResult) return tr('负责人核查中');
+  if (m.taskStatus === 'needs_check') return tr('查看异常');
   const notice = s && recoveryNotice(s);
   if (notice) return notice.short;
-  if (m.taskStatus === 'needs_check') return tr('需核对');
   if (m.needsHuman) return tr('等你回复');
   if (m.taskStatus && m.taskStatus !== 'running') return taskLabels[m.taskStatus];
   if (s?.paused) return tr('已暂停');

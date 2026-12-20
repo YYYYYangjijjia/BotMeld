@@ -3,7 +3,8 @@ import type { Command } from '../commands.ts';
 import { messageAnswer } from '../codex/requests.ts';
 import type { Ledger } from './ledger.ts';
 import { binding, RequestRecords, type RequestRecord } from './requests.ts';
-import { fields, localId, type Member } from './model.ts';
+import { fields, localId, sameScope, type Member } from './model.ts';
+import type { Harness } from '../harness.ts';
 
 type Answer = Extract<Command, { kind: 'answer' }>;
 
@@ -13,6 +14,7 @@ export class Decisions {
   readonly l: Ledger;
   readonly clock: () => number;
   readonly records: RequestRecords;
+  harness?: Harness;
   constructor(l: Ledger, clock: () => number) {
     this.l = l;
     this.clock = clock;
@@ -101,9 +103,78 @@ export class Decisions {
     };
   }
 
-  // Only explicitly reusable, exact ordinary preferences are automatic.
-  // Provider approvals, personal questions and free-form answers never match.
+  // Bind to the current assignment, never to a Worker's creator or a former
+  // owner. Re-evaluate this at submission as well as when projecting the card.
+  private approval(q: RequestRecord, path: string[]) {
+    if (!this.harness || q.via !== 'native' || q.request.kind !== 'approval') return;
+    const worker = this.l.actor(q.executorSession);
+    const state = this.l.state(q.executorSession);
+    if (!worker || worker.departure || worker.archived || state?.active?.turnId !== q.turnId ||
+        state.active.phase !== 'running' || state.paused || state.review) return;
+    const owner = worker.role === 'worker' ? path[1] && this.l.actor(path[1]) : worker;
+    if (!owner || owner.role !== 'bot' || owner.archived || owner.departure ||
+        !sameScope(owner.scope, worker.scope)) return;
+    if (worker.role === 'worker') {
+      const t = this.l.current(worker.id);
+      if (!t || t.id !== q.taskId || t.executorId !== worker.id || t.run !== q.run || t.stale ||
+          t.version !== q.taskVersion || t.stop || t.assignedBy !== owner.id || t.ownerId !== owner.id ||
+          !sameScope(t.scope, worker.scope) || !['waiting', 'running'].includes(t.status)) return;
+    }
+    const result = this.harness.evaluate(worker, owner, q.request);
+    if (result) return { ...result, sessionId: owner.sessionId };
+  }
+
+  // Never wait on a model before delivering a human-only request. The owner
+  // can decide exactly one live call, under the same grant and task version.
+  private referee(q: RequestRecord, path: string[]) {
+    const f = q.referral;
+    if (!f || f.until <= this.clock() || q.reason === 'manual_required') return;
+    const grant = this.approval(q, path);
+    if (!grant?.consult || grant.commandGrant !== f.grant || grant.sessionId !== f.session) return;
+    const r = this.route(q);
+    if (r.available && !r.paused && r.revision === f.revision) return f;
+  }
+  commandFor(id: string, session: string) {
+    const q = this.records.get(id);
+    if (!q || q.request.kind !== 'approval') return;
+    const f = this.referee(q, this.route(q).path);
+    if (f && !f.choice && f.session === session) return { command: q.request.command, cwd: q.request.cwd };
+  }
+  decide(id: string, session: string, decision: 'accept' | 'decline' | 'ask') {
+    const q = this.records.get(id);
+    if (!q || !this.commandFor(id, session)) throw new Fault('stale_request', 409);
+    if (decision === 'ask') this.records.manual(id);
+    else this.records.refer(q, { ...q.referral!, choice: decision });
+  }
+  referCommands() {
+    for (const q of this.records.unresolved()) {
+      if (q.phase !== 'open' || !q.taskId || q.request.kind !== 'approval' || q.reason === 'manual_required') continue;
+      const route = this.route(q);
+      if (q.referral) {
+        if (!this.referee(q, route.path)) this.records.manual(q.requestId);
+        continue;
+      }
+      if (!route.available || route.paused) continue;
+      const grant = this.approval(q, route.path);
+      if (!grant?.consult || !grant.commandGrant) continue;
+      const owner = this.l.state(grant.sessionId);
+      if (owner?.paused || owner?.review || owner?.recovery) continue;
+      const t = this.l.task(q.taskId);
+      this.l.store.transaction(() => {
+        this.records.refer(q, {session:grant.sessionId, revision:route.revision, grant:grant.commandGrant!, until:this.clock()+(this.harness?.accountReview() ? 120_000 : 45_000)});
+        this.l.post(t, 'exception', t.ownerId, t.executorId!, {reason:'command_review',requestId:q.requestId});
+      });
+    }
+  }
   private rule(q: RequestRecord, path: string[]) {
+    if (q.request.kind === 'approval') {
+      if (q.reason === 'manual_required') return;
+      const referral = this.referee(q, path);
+      if (referral?.choice) return {sessionId:referral.session, decision:referral.choice};
+      const grant = this.approval(q, path);
+      if (grant?.automatic) return { sessionId: grant.sessionId, decision: 'accept' as const };
+      return;
+    }
     if (
       q.via !== 'botmeld_consult' ||
       q.reason === 'manual_required' ||
@@ -141,9 +212,10 @@ export class Decisions {
   }
   private view(q: RequestRecord) {
     const route = this.route(q);
-    const { binding: _binding, ...card } = q;
+    const { binding: _binding, referral: _referral, ...card } = q;
     const automatic = route.available && !route.paused ? this.rule(q, route.path) : undefined;
-    return { ...card, ...route, automatic: automatic?.sessionId };
+    const commandGrant = route.available && !automatic ? this.approval(q, route.path)?.commandGrant : undefined;
+    return { ...card, ...route, automatic: automatic?.sessionId ?? this.referee(q,route.path)?.session, commandGrant };
   }
   get(id: string) {
     const q = this.records.get(id);
@@ -227,7 +299,7 @@ export class Decisions {
         kind: 'answer',
         requestId: q.requestId,
         revision: route.revision,
-        answer: { answers: { answer: [rule.answer] } },
+        answer: rule.decision ? { decision: rule.decision } : { answers: { answer: [rule.answer] } },
       });
     }
     return pending;
@@ -256,6 +328,7 @@ export class Decisions {
       const current = this.rule(q, r.path);
       if (
         !current ||
+        (q.request.kind === 'approval' && (!('decision' in c.answer) || c.answer.decision !== current.decision)) ||
         c.sessionId !== current.sessionId ||
         c.id !== localId('rule', q.requestId, r.revision, current)
       )
@@ -264,6 +337,9 @@ export class Decisions {
     if (q.request.kind === 'approval') {
       if (!('decision' in c.answer) || !q.request.choices.includes(c.answer.decision))
         throw new Fault('invalid_decision', 400);
+      if (c.answer.rememberProject && (!r.projectId || !c.revision || c.answer.decision !== 'accept' ||
+          c.id.startsWith('rule_') || this.approval(q, r.path)?.commandGrant !== c.answer.rememberProject))
+        throw new Fault('stale_request', 409);
     } else messageAnswer(q.request, c.answer);
     return { ...r, executorSession: q.executorSession };
   }

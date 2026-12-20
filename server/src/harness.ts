@@ -1,7 +1,9 @@
-import { digest, Fault, safeId, type Dict } from './common.ts';
+import { digest, Fault, record, safeId, type Dict } from './common.ts';
 import { registrations, type NativePolicy } from './codex/host.ts';
 import { fields, type Member, type Scope } from './work/model.ts';
 import type { WorkService } from './work/service.ts';
+import { ordinaryAccess, projectRun, needsHuman, type Approval } from './work/approval.ts';
+import { administrator, type Devices } from './devices.ts';
 
 const defaults = { write: true, web: true, memory: true, subagents: true, apps: false };
 export type NativeLimits = Partial<Record<keyof typeof defaults | 'extensions', boolean>>;
@@ -39,12 +41,18 @@ export class Harness {
   private readonly limits: NativeLimits;
   private readonly writable: (scope: Scope) => boolean;
   private readonly fixed?: 'never' | 'on-request' | 'untrusted';
+  private readonly devices?: Devices;
+  private readonly ownerReview: boolean;
   constructor(
     work: WorkService,
     limits: NativeLimits,
     writable: (scope: Scope) => boolean,
     fixed?: 'never' | 'on-request' | 'untrusted',
+    devices?: Devices,
+    ownerReview = false,
   ) {
+    this.ownerReview = ownerReview;
+    this.devices = devices;
     this.fixed = fixed;
     this.work = work;
     this.limits = limits;
@@ -175,12 +183,78 @@ export class Harness {
     };
   }
 
-  read(input: unknown) {
-    fields(input, ['memberId', 'projectId']);
-    return this.view(this.resolve(input));
+  // A project trust decision expires on a folder/permission change, even if a
+  // different repository later reuses the same path. Keep a revision on revoke.
+  private trust(project: string) {
+    const db = this.work.ledger.db;
+    const row = db.prepare('SELECT flags,revision FROM native_settings WHERE scope=?').get('commands:' + project);
+    const grant = row && JSON.parse(String(row.flags));
+    const directory = this.work.files.repositories.directories.revision(project);
+    const version = digest([project, directory, row?.revision]);
+    const enabled = !!(grant?.peer?.manage && grant.directory === directory && this.devices?.current(grant.peer));
+    return { directory, version, enabled };
+  }
+  setCommandTrust(project: string, version: string, enabled: boolean, device?: string) {
+    const peer = device === 'server' ? administrator : device && this.devices?.device(device);
+    if (!peer || !peer.manage) throw new Fault('device_admin_required', 403);
+    const t = this.resolve({ projectId: project });
+    const current = this.trust(project);
+    if (version !== current.version) throw new Fault('stale_settings', 409);
+    if (enabled && (this.review() !== 'auto' || !this.view(t, false).items[0]!.enabled))
+      throw new Fault('native_capability_denied', 403);
+    const { id, manage, owner, permissionRevision } = peer;
+    const grant = enabled ? { peer: { id, manage, owner, permissionRevision }, directory: current.directory } : {};
+    const scope = 'commands:' + project;
+    const { db, store } = this.work.ledger;
+    store.transaction(() => {
+      db.prepare('INSERT INTO native_settings VALUES(?,?,1) ON CONFLICT(scope) DO UPDATE SET flags=excluded.flags, revision=revision+1')
+        .run(scope, JSON.stringify(grant));
+      store.append(t.session, { type: 'session.harness', scope, enabled, deviceId: id }, 'user');
+    });
+  }
+  accountReview() {
+    return this.ownerReview && this.review() === 'auto';
+  }
+  evaluate(executor: Member, owner: Member, req: Approval) {
+    if (this.review() !== 'auto' || req.directory || req.grantRoot || req.nested || req.restriction ||
+        !req.choices.includes('accept') || executor.quick || owner.quick) return;
+    try {
+      if (![owner, executor].every(m => this.view(target(m), false).items[0]!.enabled)) return;
+      const cwd = this.work.files.workspace(executor.scope);
+      if (req.cwd !== cwd && !(req.operation === 'file' && req.cwd === undefined)) return;
+      if (req.command && needsHuman(req.command)) return;
+      if (executor.role === 'worker' && ordinaryAccess(cwd, req)) return { automatic: true };
+      if (req.operation !== 'command' || !req.command || owner.scope.kind !== 'project') return;
+      const trust = this.trust(owner.scope.id);
+      const account = this.accountReview();
+      return {
+        automatic: trust.enabled || (account && executor.role === 'bot'),
+        consult: !trust.enabled && executor.role === 'worker' && req.choices.includes('decline') &&
+          (account || projectRun(cwd, req.command)),
+        commandGrant: trust.enabled ? undefined : trust.version,
+      };
+    } catch (e) {
+      // An inaccessible or replaced workspace is never proof of authority.
+      if (!(e instanceof Fault) && !(e instanceof Error && 'code' in e)) throw e;
+    }
   }
 
-  save(input: unknown) {
+  read(input: unknown) {
+    fields(input, ['memberId', 'projectId']);
+    const t = this.resolve(input);
+    const view = this.view(t);
+    const grant = t.scope?.kind === 'project' && !input.memberId ? this.trust(t.scope.id) : undefined;
+    return { ...view, accountReview: this.accountReview(), commandTrust: grant && { version: grant.version, enabled: grant.enabled } };
+  }
+
+  save(input: unknown, device?: string) {
+    if (record(input) && 'commandTrust' in input) {
+      fields(input, ['projectId', 'version', 'commandTrust']);
+      if (typeof input.commandTrust !== 'boolean' || typeof input.version !== 'string') throw new Fault('invalid_option', 400);
+      const projectId = safeId(input.projectId);
+      this.setCommandTrust(projectId, input.version, input.commandTrust, device);
+      return this.read({ projectId });
+    }
     fields(input, ['memberId', 'projectId', 'version', 'flags', 'review']);
     const t = this.resolve(input);
     const view = this.view(t);
@@ -228,7 +302,7 @@ export class Harness {
         'INSERT INTO native_settings VALUES(?,?,1) ON CONFLICT(scope) DO UPDATE SET flags=excluded.flags, revision=revision+1',
       ).run(scope, JSON.stringify(flags));
       store.append(t.session, { type: 'session.harness', scope }, 'user');
-      return this.view(t);
+      return this.read({ memberId: input.memberId, projectId: input.projectId });
     });
   }
 }

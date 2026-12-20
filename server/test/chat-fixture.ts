@@ -75,7 +75,14 @@ for await(const line of createInterface({input:process.stdin})){
       if(work&&text.startsWith('Execute the following')){
         await rpc(3,'tools/call',{name:'work_current',arguments:{}});
         const {taskId,version}=JSON.parse(text.slice(text.indexOf('{')));
+        if(text.includes('report-gap')) {reply({stopReason:'end_turn'});continue;}
         await rpc(4,'tools/call',{name:'work_submit',arguments:{key:'proof',taskId,version,summary:'checked',markdown:'AGY proof'}});
+      }
+      if (work && text.startsWith('Report only.')) {
+        const {taskId,version}=JSON.parse(text.slice(text.indexOf('{')));
+        const denied = await rpc(6,'tools/call',{name:'work_progress',arguments:{key:'forbidden',taskId,version,text:'bad'}}).then(()=>false,()=>true);
+        if(!denied) process.exit(13);
+        await rpc(7,'tools/call',{name:'work_submit',arguments:{key:'report',taskId,version,summary:'partial',markdown:'Blocked on a read'}});
       }
       send('agent_thought_chunk','PRIVATE');
       if(!text.includes('mock-empty-reply')) send('agent_message_chunk','Gem');

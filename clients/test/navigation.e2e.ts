@@ -236,6 +236,20 @@ test(
       await p.locator('dialog').waitFor({ state: 'hidden' });
     };
     await first('Alice');
+    const bob = s.cmd(alice.sessionId, 'bot', {name:'Bob',projectId:'group'});
+    await s.chat(bob.sessionId,'Third');
+    await until(() => s.replies(bob.sessionId).at(-1)?.status === 'complete');
+    const expand = p.getByRole('button',{name:'展开 Study 的对话'});
+    await expand.waitFor();
+    assert.equal(await rows.count(),2);
+    for (let i=0;i<3;i++) {
+      await expand.click();
+      await rows.nth(1).filter({hasText:'Bob'}).waitFor();
+      assert.equal(await rows.count(),3);
+      await p.getByRole('button',{name:'收起 Study 的对话'}).click();
+      await expand.waitFor();
+      assert.equal(await rows.count(),2);
+    }
     await press('Anna', '置顶');
     await first('Anna');
     await p.reload();

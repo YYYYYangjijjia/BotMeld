@@ -147,6 +147,9 @@ export class Requests {
     this.emit = emit;
     this.tools = tools;
   }
+  get awaitingAnswer() {
+    return this.pending.size > 0;
+  }
   get size() {
     return this.pending.size + this.calls.size;
   }

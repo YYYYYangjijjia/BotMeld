@@ -157,7 +157,7 @@ test('notification acknowledgment is per device, read is shared, two approvals e
     assert.equal(history.items[0]?.requestId, receipt.requestId);
     assert.equal((await cards(link + '&scope=history&after=' + history.after)).items.length, 0);
     assert.equal(app.store.after(0, 256).filter((e) => e.event.type === 'input.answered').length, 1);
-    assert.equal(app.inbox.page(a.id).items.filter((i) => i.kind === 'result' && !i.closed).length, 1);
+    assert.equal(app.inbox.page(a.id).items.filter((i) => i.kind === 'result' && !i.closed).length, 0);
   } finally {
     await server.close();
   }

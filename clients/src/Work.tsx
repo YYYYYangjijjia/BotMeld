@@ -261,6 +261,8 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
   const t = d.summary;
   const owner = home.members.find((m) => m.id === t.ownerId);
   const executor = home.members.find((m) => m.id === t.executor?.id);
+  const session = home.sessions.find(v => v.id === t.executor?.sessionId);
+  const checking = t.status === 'needs_check' && t.audit?.status === 'checking';
   const link = t.actions.includes('open');
   const manage = t.ownerId === bot.id && !t.stale;
   const assignable =
@@ -269,6 +271,10 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
   const needsText = (action: string) => action === 'add' || action === 'rework';
   const control = async (action: string) => {
     const version = edit?.version ?? t.version;
+    if (action === 'resume' && t.status === 'needs_check' && session) {
+      if (session.review) await api.post('command', {kind:'confirm',sessionId:session.id,reviewId:session.review.id});
+      if (session.paused) await api.post('command', {kind:'resume',sessionId:session.id});
+    }
     const result = await api.post('work', {
       kind: 'control',
       from: 'panel',
@@ -302,7 +308,7 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
           (action === 'cancel'
             ? tr('\n将停止这项工作的后续执行，已完成的外部操作不会撤销。')
             : action === 'resume'
-              ? tr('\n请先核对上轮执行结果。')
+              ? tr('\n这将手动解除暂停并再次派发任务，可能重复已执行的操作。确认已检查产物并要继续吗？')
               : ''),
         danger: action === 'cancel',
         onConfirm: () => control(action),
@@ -325,6 +331,25 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
         {t.engine.observedModel && <div>{tr('引擎返回的模型')} · {t.engine.observedModel}</div>}
         {t.engine.rerouted && <div className="caution">{tr('引擎报告已改道')}</div>}
       </div>}
+      {t.status === 'needs_check' && !link && !t.stale && (
+        <section className="form">
+          <strong>{checking ? tr('负责人核查中') : tr('任务已暂停，未重复执行。')}</strong>
+          {t.audit && <Time at={t.audit.at} full />}
+          <small>{t.audit?.reason === 'missing_report' ? tr('执行结束，但没有收到工作报告。') :
+            tr('引擎没有确认最终结果。已有操作可能已生效。')}</small>
+          {checking && owner && <small>{tr('{0} 正在核查执行记录和产物。',owner.name)}</small>}
+          {t.audit?.note && <p className="plain">{t.audit.note}</p>}
+          {manage && t.audit?.status === 'blocked' && owner && (
+            <button type="button" className="primary" disabled={busy || !online} onClick={() => void run(async () => {
+              await api.post('work',{kind:'inspect',sessionId:owner.sessionId,taskId,version:t.version});
+              retry();
+            })}>{tr('让 {0} 再查一次',owner.name)}</button>
+          )}
+          {session?.review?.canRecheck && <button type="button" className="secondary" disabled={busy || !online}
+            onClick={() => void run(() => api.post('command',{kind:'recheck',sessionId:session.id,reviewId:session.review!.id}))}>
+            {tr('重新检查')}</button>}
+        </section>
+      )}
       {t.dispatchIssue && <details className="caution"><summary>{tr('等待引擎重试')}</summary>{t.dispatchIssue}</details>}
       {t.stale && <div className="notice caution">{tr("这项工作所依据的消息已更正或撤回。")}</div>}
       {d.brief && <p className="plain">{d.brief}</p>}
@@ -390,6 +415,9 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
           ))}
         </div>
       )}
+      {t.status === 'submitted' && !t.review.stopped && owner && (
+        <small>{tr('{0} 负责验收，必要时你可以介入。', owner.name)}</small>
+      )}
       {t.review.stopped && (
         <small className="caution">
           {t.review.stopped === 'unchanged' ? tr('连续报告内容相同') : tr('已达报告数上限')}{tr("，等你决定。")}
@@ -402,13 +430,13 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
           .map((a) => (
             <button
               className={
-                a === 'accept' || a === 'resume' ? 'primary' : 'secondary' + (a === 'cancel' ? ' danger' : '')
+                (a === 'accept' && t.review.stopped) || a === 'resume' ? 'primary' : 'secondary' + (a === 'cancel' ? ' danger' : '')
               }
-              disabled={busy || !online}
+              disabled={busy || !online || (checking && a === 'resume')}
               key={a}
               onClick={() => begin(a)}
             >
-              {actions[a]}
+              {a === 'resume' && t.status === 'needs_check' ? tr('手动继续任务') : actions[a]}
             </button>
           ))}
         {manage && t.status === 'accepted' && (

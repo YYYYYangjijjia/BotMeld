@@ -437,7 +437,7 @@ test(
     await until(() => l.task(id).version >= 3);
     await button('继续任务').click();
     await until(() => l.task(id).status === 'submitted', 6000);
-    await p.locator('.taskbar').getByText('待验收', { exact: true }).waitFor();
+    await p.locator('.taskbar').getByText('待负责人验收', { exact: true }).waitFor();
     await p.locator('main .milestone').filter({ hasText: '阅读报告' }).waitFor();
     await shot('worker');
     await p.locator('.taskbar button').first().click();
@@ -2172,4 +2172,18 @@ test('server folder manager chooses, edits, replaces and removes a pinned folder
   await button('添加目录').waitFor();
   assert.deepEqual(app.directories!.read().items.map(i=>i.path),['One']);
   assert.equal(readFileSync(join(one,'file.txt'),'utf8'),'retained');
+});
+
+test('project command approval from a paired management device is reused in that project', {timeout:40000}, async t=>{
+  const {sid,button,app,task,l,closed,size,sheet} = await open(t,[],true);
+  const first = task(sid,'run tests','approval:python3 tests.py');
+  await button('查看审批').first().click();
+  await size(390,844);
+  await sheet.getByText(/本项目所有 Bot/).waitFor();
+  await button('始终允许此项目运行命令').click();
+  await closed();
+  await until(()=>l.task(first).status==='submitted');
+  assert.equal(app.harness!.read({projectId:'sample'}).commandTrust?.enabled,true);
+  const second = task(sid,'next','approval:npm test');
+  await until(()=>l.task(second).status==='submitted');
 });

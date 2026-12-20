@@ -259,6 +259,19 @@ export class Inbox {
         if (e.issue === 'quota_exhausted' || e.issue === 'rate_limited')
           open(quota, 'quota', { reason: e.issue });
         return;
+      case 'task.checking':
+        this.store.db.prepare(`UPDATE attention SET seq=?, data=json_set(data,'$.seq',?)
+          WHERE json_extract(data,'$.taskId')=?`).run(seq,seq,String(e.taskId));
+        return;
+      case 'task.check_blocked': {
+        const task = this.decisions.l.findTask(String(e.taskId));
+        const review = task?.executorId && this.decisions.l.state(this.decisions.l.member(task.executorId).sessionId)?.review;
+        if (review && task && this.decisions.records.recent(task.id).some(q =>
+            q.reviewId === review.id && q.phase === 'uncertain')) return;
+        if (review) close('review:' + review.id);
+        open('exception:' + e.taskId, 'exception', { taskId:String(e.taskId), version:Number(e.version) });
+        return;
+      }
       case 'task.completed':
         close('exception:' + e.taskId);
         open('result:' + e.taskId, 'result', { taskId: String(e.taskId), version: Number(e.version) });
@@ -377,9 +390,13 @@ export class Inbox {
     const botId = recipient?.role === 'bot' ? recipient.id : undefined;
     const hidden = !!((recipient && l.removedScope(recipient.scope)) || (task && l.removedScope(task.scope)));
     const allowed = allowsNotification(settings, botId);
+    // An unreviewed report belongs on the owner's desk, not in the human
+    // action queue. Review limits and failures have their own actionable items.
+    const handledByBot = a.kind === 'result' || !!request?.automatic ||
+      (task?.status === 'needs_check' && task.audit?.status === 'checking' && (a.kind === 'review' || a.kind === 'exception'));
     return {
       ...a,
-      closed: a.closed || hidden,
+      closed: a.closed || hidden || handledByBot,
       botId,
       reminder: hidden ? undefined : reminder?.text,
       sessionId: destination,
@@ -387,6 +404,7 @@ export class Inbox {
       phase: request?.phase,
       notify:
         allowed &&
+        !handledByBot &&
         !hidden &&
         !recipient?.departure &&
         !recipient?.hidden &&

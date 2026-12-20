@@ -165,7 +165,9 @@ test('one canonical task per request across peers and projects, revocation remov
   const p = task('alice', 'study', 'deliver', { projectId: 'sleep' });
   const other = task('alice', 'review', 'deliver', { ownerId: 'bob' });
   const own = task('alice', 'figures', 'deliver');
-  await until(() => replies('alice').filter((m) => m.text.includes('Report only')).length === 3);
+  await until(() => ['alice','bob',project.sessionId].every(sid =>
+    replies(sid).some((m) => m.text.includes('Report only'))));
+  assert.equal(replies('alice').filter(m => m.text.includes('Report only')).length,1);
   const desk = w.desk('alice');
   assert.deepEqual(
     desk.current.map((c) => c.number),
@@ -315,15 +317,18 @@ test('revoke before model delivery blocks old notifications even after regrant, 
   const access = (mode: string) => cmd('alice', 'access', { projectId: 'study', mode });
   access('delegate');
   const id = task('alice', 'study task', 'deliver', { projectId: 'study' });
-  await until(() => l.task(id).status === 'submitted' && state('alice')?.queue.length);
+  await until(() => l.task(id).status === 'submitted' && !!replies(p.sessionId).length);
+  cmd(p.sessionId,'control',{taskId:id,action:'accept',version:l.task(id).version,from:'panel'});
+  await until(() => state('alice')?.queue.length);
   const before = app.inbox.page('phone');
   const result = before.items.find((i) => i.kind === 'result' && i.taskId === id)!;
   assert.equal(result.sessionId, 'alice');
   app.inbox.command('phone', { kind: 'ack', itemId: result.id, revision: result.revision });
   access('none');
   const changed = app.inbox.page('phone', before.cursor).items.find((i) => i.id === result.id);
-  assert.equal(changed?.sessionId, p.sessionId);
-  assert.equal(changed?.notify, false);
+  assert.equal(changed,undefined); // Already closed upon acceptance, no new alert on revoke.
+  assert.equal(result.closed,true);
+  assert.equal(result.notify,false);
   assert.equal(w.desk('alice').current.length, 0);
   access('view');
   await chat('alice', 'next');
@@ -333,7 +338,7 @@ test('revoke before model delivery blocks old notifications even after regrant, 
     replies('alice').some((m) => m.text.includes('Report only')),
     false,
   );
-  assert.equal(w.desk(p.memberId!).current[0]?.status, 'submitted');
+  assert.equal(w.desk(p.memberId!).history[0]?.status, 'accepted');
 });
 
 test('HTTP work commands are validated, durable, and a client cannot forge submissions', async (t) => {

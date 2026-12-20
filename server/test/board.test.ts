@@ -299,3 +299,13 @@ test('a later project regrant cannot revive a follow-up registered under the old
   assert.equal(state('paperbot'), undefined);
   assert.equal(l.task(id).status, 'running');
 });
+
+test('automatic board mentions cannot wake a previous sender again, but a new human message can', async t=>{
+  const {alice,bob,a,b,script,inbox,replies,send,page} = setup(t);
+  await script(alice,'board_post',{key:'initial',text:'auto-ping:'+a,mentions:[b]});
+  await until(()=>inbox(alice).some(n=>n.state==='recorded'));
+  assert.deepEqual(page().map(p=>p.text),['auto-ping:'+a,'reply to sender']);
+  assert.equal(replies(alice).length,1);
+  send(bob,'post',{text:'fresh',mentions:[a]});
+  await until(()=>replies(alice).length===2);
+});

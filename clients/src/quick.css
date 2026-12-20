@@ -186,6 +186,20 @@
   -webkit-touch-callout: none;
   transition: transform var(--t-standard) var(--ease-standard);
 }
+.mobile-contact.project-head .mobile-record {
+  width: calc(100% - 44px);
+}
+.mobile-contact .project-fold {
+  position: absolute;
+  right: 0;
+  top: calc(50% - 22px);
+  width: 44px;
+  height: 44px;
+  color: var(--muted);
+}
+.mobile-contact.nested {
+  margin-inline-start: 24px;
+}
 .mobile-contact .mobile-record:is(:hover, :active):not(:disabled) {
   background: var(--soft);
 }

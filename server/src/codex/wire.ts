@@ -8,6 +8,7 @@ type Pending = RpcCall & {
   resolve: (result: unknown) => void;
   reject: (error: RpcFault) => void;
   timer: NodeJS.Timeout;
+  idle?: boolean;
 };
 
 // No implicit resends. A timed out request may already have started a real operation.
@@ -135,16 +136,27 @@ export class Wire {
     channel.stdin.write(line);
   }
 
-  request(method: string, params: Dict, timeoutMs = 30_000): Promise<unknown> {
+  // Only explicitly opted-in long-running calls use an idle timer. Keep
+  // absolute deadlines for initialization, interrupts and ordinary RPCs.
+  activity(method: string) {
+    for (const pending of this.pending.values())
+      if (pending.idle && pending.method === method) pending.timer.refresh();
+  }
+
+  request(method: string, params: Dict, timeoutMs = 30_000, waiting?: () => boolean): Promise<unknown> {
     if (this.pending.size >= 128)
       return Promise.reject(RpcFault.local({ method, sent: false }, new Fault('engine_overloaded', 503)));
     const id = ++this.serial;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
+        if (waiting?.()) {
+          timer.refresh();
+          return;
+        }
         this.pending.delete(id);
         reject(RpcFault.local(call, new Fault('engine_timeout', 504)));
       }, timeoutMs);
-      const call: Pending = { method, sent: false, resolve, reject, timer };
+      const call: Pending = { method, sent: false, resolve, reject, timer, idle: !!waiting };
       this.pending.set(id, call);
       try {
         this.send({ method, params, id }, call);

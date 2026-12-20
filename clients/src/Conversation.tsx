@@ -207,7 +207,9 @@ function ProjectRoute({ project }: { project: Project }) {
 const isCompanion = (m: Member) => m.role === 'bot' && !m.quick && !m.direct;
 
 function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRight: () => void }) {
-  const { current, project, open, session, online, showBot, phone, api, ambient } = useUI();
+  const ui = useUI();
+  const { current, project, open, session, online, showBot, phone, api, ambient } = ui;
+  const tracked = current?.taskStatus === 'needs_check' && ui.tasks.find(t => t.taskId === current.taskId);
   const m = current!;
   const worker = m.role === 'worker';
   const assistant = isCompanion(m);
@@ -283,6 +285,7 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
         <div className="route-line">
           {project && assistant && <ProjectRoute key={project.id} project={project} />}
           {(worker || (state !== tr('空闲') && !session?.recovery && !session?.review)) && !m.quick && (
+            tracked ? <button className="state link" onClick={() => openTask(ui,tracked)}>{state}</button> :
             <small className="state" role="status">
               <i className={m.needsHuman ? 'ask' : 'ok'} />
               {worker ? 'Worker · ' : ''}
@@ -333,9 +336,12 @@ function TaskBar({ t }: { t: Task }) {
           <span className="clip">{owner.name}</span>
         </button>
       )}
-      <small className={'job-status ' + t.status}>{taskLabels[t.status]}</small>
+      {t.status === 'needs_check' ?
+        <button className="job-status needs_check" onClick={() => openTask(ui,t)}>
+          {t.audit?.status === 'checking' ? tr('负责人核查中') : tr('查看异常')}
+        </button> : <small className={'job-status ' + t.status}>{taskLabels[t.status]}</small>}
       <Time at={t.updatedAt} />
-      {action && (
+      {action && t.status !== 'needs_check' && (
         <Icon
           label={action === 'pause' ? tr('暂停任务') : tr('继续任务')}
           icon={action === 'pause' ? Pause : Play}
@@ -846,7 +852,16 @@ export function Conversation({
     >
       <Header {...{ toggleLeft, toggleRight }} />
       {task && <TaskBar t={task} />}
-      <SessionNotice m={m} />
+      {task?.status === 'needs_check' && task.audit ? (
+        <div className="notice">
+          <span>{task.audit.status === 'checking'
+            ? tr('{0} 正在核查执行记录和产物。', home.members.find(v => v.id === task.ownerId)?.name ?? tr('负责人'))
+            : tr('任务已暂停，未重复执行。')}</span>
+          <button className="link" onClick={() => open({kind:'task',botId:task.ownerId,taskId:task.taskId})}>
+            {tr('查看详情')}
+          </button>
+        </div>
+      ) : <SessionNotice m={m} />}
       <Messages key={m.sessionId} />
       <div className="composer-area">
         <div className="column">

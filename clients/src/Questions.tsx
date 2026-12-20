@@ -170,6 +170,15 @@ export function Question({ issue: i }: { issue: Issue }) {
                     {responses[opt]}
                   </button>
                 ))}
+              {i.commandGrant && canApprove && q.choices.includes('accept') && (
+                <div className="form">
+                  <small className="caution">{tr('本项目所有 Bot 和 Worker 的后续命令将自动批准，明显高风险的操作仍会询问你。脚本可能以服务器账号访问其他文件或网络。可在项目的「工作能力与 Skills」中撤销。')}</small>
+                  <button type="button" className="secondary" disabled={disabled}
+                    onClick={() => action({ decision: 'accept', rememberProject: i.commandGrant })}>
+                    {tr('始终允许此项目运行命令')}
+                  </button>
+                </div>
+              )}
               {subject && canApprove && q.choices.includes('accept') && (
                 <button type="button" className="secondary" disabled={disabled}
                   onClick={() => action({ decision: 'accept', rememberRead: true })}>
@@ -252,7 +261,7 @@ export function Question({ issue: i }: { issue: Issue }) {
           <div className="notice">
             {phases[i.phase]}
             {i.actor === 'member' ? tr(' · 助手处理') : i.actor === 'user' ? tr(' · 人工处理') : ''}
-            {i.answer && 'decision' in i.answer && ' · ' + (i.answer.rememberRead && folder
+            {i.answer && 'decision' in i.answer && ' · ' + (i.answer.rememberProject ? tr('始终允许此项目运行命令') : i.answer.rememberRead && folder
               ? tr('始终允许 {0} 只读', memberName(home, folder.subject))
               : responses[i.answer.decision])}
           </div>

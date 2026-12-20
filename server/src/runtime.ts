@@ -74,6 +74,7 @@ type Options = {
   launch: Launch;
   harness?: NativeLimits;
   fixedApproval?: SessionOptions['approvalPolicy'];
+  projectCommandReviewer?: boolean;
   monitorTargets?: Target[];
   autoRegister?: boolean;
   approvalTtlMs?: number;
@@ -269,7 +270,8 @@ export class Runtime {
     }
     this.decisions = this.work.decisions;
     if (options.harness || options.chatEngines)
-      this.harness = new Harness(this.work, options.harness ?? {}, (scope) => this.work.files.writable(scope), options.fixedApproval ?? options.session?.approvalPolicy);
+      this.harness = new Harness(this.work, options.harness ?? {}, (scope) => this.work.files.writable(scope), options.fixedApproval ?? options.session?.approvalPolicy, this.devices, options.projectCommandReviewer);
+    this.decisions.harness = this.harness;
     this.work.board.routines.runs.canSearch = (member) => member.provider !== 'antigravity' && !!this.harness?.effective(member).web;
     this.deviceActions = new DeviceActions(this.devices, this.work);
     this.inbox = new Inbox(store, this.decisions, this.deviceActions.registry);
@@ -355,6 +357,11 @@ export class Runtime {
     }
     if (options.nativeProviders?.length)
       this.native = new NativeSessions(this, options.nativeProviders, this.clock, () => this.schedule());
+    this.work.canSettle = id => {
+      const s = this.slots.get(id);
+      return !!s && !s.jobs && (!s.host || !s.state.review) && !s.opening && !this.native?.away(id);
+    };
+    this.work.recoverChecks(true);
     store.finishInterrupted();
     this.schedule();
   }
@@ -780,8 +787,19 @@ export class Runtime {
           throw new Fault('queue_full', 409);
         const answer = c.answer;
         const remember = 'decision' in answer && answer.rememberRead;
+        const projectGrant = 'decision' in answer && answer.rememberProject;
         const dir = request.request.kind === 'approval' && request.request.directory;
-        if (remember) {
+        if (projectGrant) {
+          const host = s.host;
+          const harness = this.harness;
+          const project = route.projectId;
+          if (!project || !host || !current || !harness || remember) throw new Fault('invalid_decision', 400);
+          this.store.transaction(() => {
+            harness.setCommandTrust(project, projectGrant, true, device);
+            Object.assign(receipt, this.decisions.records.start(c));
+            host.answer(c.requestId, c.answer);
+          });
+        } else if (remember) {
           const host = s.host;
           const access = this.directories;
           if (!dir || !access || !host || !current || !c.revision || request.via === 'message' ||
@@ -834,7 +852,7 @@ export class Runtime {
             },
             'user',
           );
-        } else if (!remember) {
+        } else if (!remember && !projectGrant) {
           if (!s.host) throw new Fault('request_expired', 409);
           s.host.answer(c.requestId, c.answer);
         }
@@ -1731,7 +1749,11 @@ export class Runtime {
               : projectAccess
                 ? 'The main workspace is read-only. Only directory_files may edit explicitly writable extra folders. Do not use side-effecting services or seek elevation.'
                 : 'Read-only session. Do not modify files, use side-effecting services or seek elevation.'),
+          member?.scope.kind === 'project' && !member.quick && policy?.write && this.harness?.accountReview() &&
+            'The operator authorizes project Bots to decide routine server commands, including use of existing remote connections for assigned tasks. Do not bypass engine or directory restrictions. Never expose credentials or modify access, protection or system configuration. Ask the human for dangerous actions. Workers request commands normally; BotMeld routes them to the assigning Bot.',
           projectInstructions,
+          member?.role === 'worker' &&
+            'Prefer existing read and file tools. Use simple literal inspection commands in the workspace, without shell wrappers or scripts when possible. Your assigning Bot can approve routine access. Never ask the human to confirm a report yourself: submit evidence to the owner for review.',
           this.directories && member && !member.quick &&
             'For user-requested server directories outside this workspace use only directory_files with catalog paths. For ask access call directory_request for the narrowest exact directory. Never use a shell or other tools to bypass this policy. A grant is limited to these tools and does not change your workspace.',
           member?.role === 'bot' && !member.quick && member.scope.kind === 'private' &&
@@ -1761,6 +1783,17 @@ export class Runtime {
              saved, ephemeral, model: member?.model, effort: member?.effort,
              managed: member && !member.quick && policy ? {
                attachmentPath: (path) => this.uploads.copies.permits(state.id, state.active?.turnId, path),
+               outstandingReport: member.role === 'worker' ? () => {
+                 const a = state.active;
+                 if (!a || a.phase !== 'running' || state.paused || state.review || a.questions.length ||
+                     state.followups?.length || state.queue.length) return;
+                 const t = this.work.ledger.current(member.id);
+                 const d = this.work.ledger.delivery(a.turnId);
+                 if (t?.status === 'running' && !t.pendingQuestions.length && !t.stop && !t.stale &&
+                     d?.taskId === t.id && d.run === t.run && d.version === t.version &&
+                     d.targetId === member.id && ['brief','supplement'].includes(d.kind))
+                   return {taskId:t.id,version:t.version};
+               } : undefined,
                cwd, policy, tools, approvals: !!approval && approval.approvalPolicy !== 'never',
                instructions: instructions + '\nUse absolute paths under this working directory: ' + JSON.stringify(cwd) +
                  '\nOnly for an attachment, use the exact temporary path returned by the attachment_read MCP tool, even outside this working directory.' +
@@ -2096,6 +2129,7 @@ export class Runtime {
   private pump() {
     this.independent.reconcile();
     const l = this.work.ledger;
+    this.decisions.referCommands();
     for (const c of this.decisions.automatic()) {
       if (this.pending.has(c.id)) continue;
       void this.submit(c).catch((e) => {
@@ -2400,6 +2434,7 @@ export class Runtime {
   // Called periodically by the local server and directly by deterministic tests.
   async sweep() {
     if (this.closing) return;
+    this.work.recoverChecks();
     this.work.board.due();
     this.uploads.sweep();
     this.deviceActions.sweep();

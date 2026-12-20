@@ -198,3 +198,29 @@ test('AGY 1.6 execute authorizes a matching structured MCP request only for a re
     assert.equal(check({ args: bad, rawInput: bad }), false);
   }
 });
+
+test('Antigravity end_turn without submission gets one report-only prompt on the same assignment', async t=>{
+  const {task,l,w,cmd} = team(t,{chatEngines:engineFixture(t)});
+  cmd('boss','bot',{name:'Bot'});
+  const id = task('boss','report-gap','report-gap',{workerProvider:'antigravity'});
+  await until(()=>l.task(id).status==='submitted',6000);
+  const found = l.task(id);
+  assert.equal(found.run,1);
+  assert.equal(found.reports.length,1);
+  assert.equal(w.read('boss',id,1).markdown,'Blocked on a read');
+});
+
+test('managed engine contract errors explain how to correct malformed reports without inventing task versions', async ()=>{
+  const { ManagedTools } = await import('../src/managed-tools.ts');
+  const { localTool } = await import('../src/work/tools.ts');
+  const tools = new ManagedTools({
+    cwd:'/tmp',instructions:'',approvals:false,
+    tools:['work_current','work_submit','work_control'].map(name=>
+      localTool(name,'test',{},[],()=>assert.fail('malformed input was executed'))),
+    policy:{write:false,web:false,memory:false,apps:false,extensions:[],subagents:false},
+  },()=> 'active',()=>{});
+  for (const [name, hint] of [['work_current','no arguments'],['work_submit','markdown'],['work_control','action']] as const) {
+    const failure = await new Promise<string>((resolve,reject)=>tools.call(name,{evidence:'bad'},(ok,text)=>ok?reject():resolve(text)));
+    assert.ok(failure.startsWith('unknown_field') && failure.includes(hint));
+  }
+});

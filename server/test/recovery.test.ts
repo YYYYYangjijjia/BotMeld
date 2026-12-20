@@ -120,7 +120,7 @@ test('a completed asynchronous Worker question survives a host release, two reop
   assert.equal(next.work.ledger.task(id).reports.length, 1);
   assert.equal(next.store.after(0, 256).filter((e) => e.event.type === 'input.answered').length, 1);
   assert.equal(next.messages.page('alice').messages.filter((m) => m.requestId === card.requestId).length, 1);
-  assert.equal(next.inbox.page('test').items.filter((i) => !i.closed && i.kind === 'result').length, 1);
+  assert.equal(next.inbox.page('test').items.filter((i) => !i.closed && i.kind === 'result').length, 0);
 });
 
 test('only dispatches provably unsent resume. Ordinary drafts stay paused, the pending Worker runs once', async (t) => {

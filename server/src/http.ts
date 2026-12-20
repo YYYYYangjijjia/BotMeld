@@ -299,7 +299,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
           : app.directories.save(data, peer);
         if (pathname === '/v1/presets') return app.presets.save(data,peer.id);
         if (pathname === '/v1/harness' && app.harness) {
-          const saved=app.harness.save(data);
+          const saved=app.harness.save(data, peer.id);
           app.native?.runs.revalidate();
           return saved;
         }

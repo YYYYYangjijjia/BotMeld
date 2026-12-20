@@ -50,6 +50,7 @@ export type Member = {
   draftBlocked?: boolean;
   deviceDraft?: boolean;
   taskStatus?: Task['status'];
+  checkingResult?: boolean;
   recent?: { text: string; at: number; seq: number; direction: 'in' | 'out' };
 };
 export type Home = Snapshot & {

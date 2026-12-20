@@ -49,7 +49,7 @@ export type Decision =
     };
 export type Answer =
   | { answers: Record<string, string[]> }
-  | { decision: 'accept' | 'decline' | 'cancel'; rememberRead?: true };
+  | { decision: 'accept' | 'decline' | 'cancel'; rememberRead?: true; rememberProject?: string };
 export type TurnStatus = 'completed' | 'interrupted' | 'failed';
 type Issue =
   | 'quota_exhausted'
@@ -233,14 +233,14 @@ export function itemEvent(params: Dict, started: boolean): EngineEvent | undefin
   const files =
     item.type === 'fileChange' && Array.isArray(item.changes)
       ? item.changes.flatMap((v): FileAction[] => {
-          if (!record(v) || typeof v.path !== 'string') return [];
+          if (!record(v) || typeof v.path !== 'string') return [{path: '', operation:'unknown'}];
           const kind = record(v.kind) ? v.kind : {};
           const op = kind.type;
           return [
             {
               path: v.path,
               operation: op === 'add' || op === 'delete' || op === 'update' ? op : 'unknown',
-              movedTo: statusOf(kind.move_path),
+              movedTo: statusOf(kind.move_path ?? kind.movePath),
             },
           ];
         })

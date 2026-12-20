@@ -71,3 +71,25 @@ for (const [frame, code] of [
     assert.equal(failures.length, 1);
   });
 }
+
+test('an ACP prompt survives a long approval and progress, but still expires when silent',async ()=>{
+  const {wire,stdout} = channel();
+  try {
+    const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
+    let waiting = true;
+    const success = wire.request('session/prompt',{},300,()=>waiting);
+    const hard = assert.rejects(wire.request('session/prompt',{},190),{code:'engine_timeout'});
+    await wait(380);
+    waiting = false;
+    wire.activity('session/prompt');
+    await wait(140);
+    wire.activity('session/prompt');
+    await wait(160);
+    stdout.write('{"id":1,"result":"ok"}\n');
+    assert.equal(await success,'ok');
+    await hard;
+    await assert.rejects(wire.request('session/prompt',{},10,()=>false),{code:'engine_timeout'});
+  } finally {
+    wire.end();
+  }
+});

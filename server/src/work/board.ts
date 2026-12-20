@@ -19,6 +19,7 @@ import { Routines } from './routines.ts';
 import { restricted } from '../history.ts';
 
 type Post = Ref & {
+  wakePath?: string[];
   projectId: string;
   senderId: string;
   kind: 'message' | 'decision';
@@ -357,7 +358,11 @@ export class Board {
     }
     if (withdrawn && ['text', 'mentions', 'reply', 'report'].some((k) => c[k] !== undefined))
       throw new Fault('invalid_withdrawal', 400);
+    const incoming = caller && this.notices.item(caller.turnId)?.post;
+    const source = incoming && this.post(incoming.messageId);
     const item: Post = {
+      ...(source && source.projectId === projectId && source.senderId !== 'user' &&
+        {wakePath:[...(source.wakePath ?? []), digest(source.senderId)].slice(0,8)}),
       messageId: previous?.messageId ?? localId('post', c.id),
       version: (previous?.version ?? 0) + 1,
       projectId,
@@ -530,6 +535,7 @@ export class Board {
     // A fresh human instruction always wins. An automated report announcement
     // can leave a readable link without starting the same review twice.
     if (p.senderId === 'user') return 'pending';
+    if (p.wakePath && (p.wakePath.includes(digest(m.id)) || p.wakePath.length >= 8)) return 'recorded';
     if (p.report && this.covered(p.report, m.id)) return 'recorded';
     const db = this.l.db;
     db.prepare('DELETE FROM board_wakes WHERE at<=?').run(p.at - 300_000);

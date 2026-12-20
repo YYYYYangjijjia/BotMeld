@@ -1,5 +1,5 @@
 import { tr,locale } from './locale.ts';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Empty, Row } from './shared.tsx';
 import { ArchiveUndo, useQuickActions } from './QuickChats.tsx';
 import { assistant, hasDraft, recentConversations } from './quick.ts';
@@ -345,11 +345,17 @@ function QuickRow({ member: m }: { member: Member }) {
   );
 }
 
-function MobileContact({ member: m }: { member: Member }) {
+function MobileContact({ member: m, group, nested }: {
+  member: Member;
+  group?: { others: Member[]; expanded: boolean; toggle: () => void };
+  nested?: boolean;
+}) {
   const { home, go, open, data } = useUI();
   const { update, busy } = useQuickActions();
   const sid = m.sessionId;
-  const unread = unseen(data.inbox, sid);
+  const folded = group && !group.expanded ? group.others : [];
+  const unread = folded.reduce((sum, v) => sum + unseen(data.inbox, v.sessionId), unseen(data.inbox, sid));
+  const pending = folded.reduce((sum, v) => sum + (home.counts.sessions[v.sessionId] ?? 0), home.counts.sessions[sid] ?? 0);
   const draft = data.drafts[sid];
   const preview = hasDraft(data, sid)
     ? tr('[草稿] ') + (draft?.text || draft?.paste || tr('未发内容'))
@@ -370,7 +376,7 @@ function MobileContact({ member: m }: { member: Member }) {
     reveal(false);
   };
   return (
-    <div className={'mobile-contact' + (revealed ? ' revealed' : '')}>
+    <div className={'mobile-contact' + (nested ? ' nested' : group ? ' project-head' : '') + (revealed ? ' revealed' : '')}>
       {m.quick && (
         <div className="swipe-buttons" inert={!revealed}>
           <button
@@ -479,10 +485,15 @@ function MobileContact({ member: m }: { member: Member }) {
           <span className="preview">
             <small className={'clip fill' + (hasDraft(data, sid) ? ' accent' : '')}>{preview}</small>
             <Badge count={unread} unread />
-            <Badge count={home.counts.sessions[sid]} />
+            <Badge count={pending} />
           </span>
         </span>
       </button>
+      {project && group && (
+        <Icon className="project-fold" aria-expanded={group.expanded}
+          label={group.expanded ? tr('收起 {0} 的对话', project.name) : tr('展开 {0} 的对话', project.name)}
+          icon={group.expanded ? ChevronDown : ChevronRight} size={18} onClick={group.toggle} />
+      )}
     </div>
   );
 }
@@ -512,7 +523,26 @@ export function MobileHome({ page, selectPage }: {
     const list = deck.current!.querySelector<HTMLElement>('.mobile-page:not([inert]) > .scroll');
     if (list) list.scrollTop = positions.current.get(view) ?? 0;
   }, [view]);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const recent = recentConversations(members, data.showQuick);
+  // Keep the position of the highest ranked contact, even when that is a
+  // pinned team member. Opening the head always opens the coordinator.
+  const leads = new Map(home.projects.map(p => [p.id, p.coordinatorId]));
+  const groups = new Map<string, Member[]>();
+  const rows = recent.flatMap(m => {
+    if (m.quick || m.scope.kind !== 'project') return [{ member: m, others: [] as Member[] }];
+    const id = m.scope.id;
+    const others = groups.get(id);
+    const lead = members.find(v => v.id === leads.get(id) && assistant(v) && v.scope.kind === 'project' && v.scope.id === id);
+    if (!lead) return [{ member: m, others: [] as Member[] }];
+    if (others) {
+      if (m.id !== lead.id) others.push(m);
+      return [];
+    }
+    const children = m.id === lead.id ? [] : [m];
+    groups.set(id, children);
+    return [{ member: lead, others: children }];
+  });
   const unread = unseen(data.inbox);
   return (
     <div className="mobile-home" data-page={view}>
@@ -642,9 +672,23 @@ export function MobileHome({ page, selectPage }: {
                 }
                 onClick={() => open({ kind: 'inbox' })}
               />
-              {recent.map((m) => (
-                <MobileContact key={m.sessionId} member={m} />
-              ))}
+              {rows.map(({ member, others }) => {
+                const id = member.scope.id;
+                const group = others.length ? {
+                  others, expanded: expanded.has(id),
+                  toggle: () => setExpanded(prev => {
+                    const next = new Set(prev);
+                    if (!next.delete(id)) next.add(id);
+                    return next;
+                  }),
+                } : undefined;
+                return (
+                  <Fragment key={member.sessionId}>
+                    <MobileContact member={member} group={group} />
+                    {group?.expanded && others.map(m => <MobileContact key={m.sessionId} member={m} nested />)}
+                  </Fragment>
+                );
+              })}
               {!recent.length && <Empty>{tr('点右上角的加号找助手，或从右下角开始独立对话。')}</Empty>}
             </>
           ))}

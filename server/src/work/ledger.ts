@@ -215,7 +215,7 @@ export class Ledger {
     const state = this.state(m.sessionId);
     const job = m.role === 'worker' ? this.current(m.id) : undefined;
     const pending = counts?.[m.sessionId] ?? 0;
-    const needsHuman = !!(pending || state?.review || job?.status === 'needs_check');
+    const needsHuman = !!(pending || (job?.audit?.status !== 'checking' && (state?.review || job?.status === 'needs_check')));
     const archived = state?.archived ?? m.archived;
     return {
       id: m.id,
@@ -245,6 +245,7 @@ export class Ledger {
       busy: !!(job || state?.active || state?.queue.length),
       taskId: job?.id,
       taskStatus: job?.status,
+      checkingResult: job?.status === 'needs_check' && job.audit?.status === 'checking',
     };
   }
   roster(b: Member, viewing?: string) {

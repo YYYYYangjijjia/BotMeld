@@ -61,6 +61,11 @@ function assigned(text) {
   if (!brief && !text.startsWith('The human updated this assignment.')) return false;
   assignment = JSON.parse(text.slice(text.indexOf('{')));
   const { taskId, version } = assignment;
+  if (brief && assignment.brief === 'check-proof') {
+    item('completed',{id:'inspect',type:'commandExecution',command:'pwd',status:'completed',exitCode:0});
+    complete();
+    return true;
+  }
   if (brief && assignment.brief === 'native-task') {
     if (assignment.nativeKeys?.length) call('native-worker', 'native_session', { operation: 'read', key: assignment.nativeKeys[0] });
     else call('native-request', 'native_session', { operation: 'request', reason: 'Read the first session' });
@@ -133,7 +138,14 @@ function assigned(text) {
       question: 'Sample policy?',
       options: ['exclude', 'include'],
     });
-  else if (assignment.brief === 'nested') {
+  else if (assignment.brief?.startsWith('approval:')) {
+    send({
+      id: 'needs-decision',
+      method: 'item/commandExecution/requestApproval',
+      params: { threadId, turnId, itemId: 'request', command: assignment.brief.slice(9),
+        cwd: process.cwd(), availableDecisions: ['accept', 'decline'] },
+    });
+  } else if (assignment.brief === 'nested') {
     callbacks.clear();
     for (const name of ['left', 'right'])
       send({
@@ -252,6 +264,10 @@ for await (const line of input) {
       item('completed', { id: 'late-residual', text: 'must also be hidden' });
       continue;
     }
+    if (id === 'reviewed') {
+      answer(value?.success ? 'reviewed' : 'blocked');
+      continue;
+    }
     if (id === 'submitted' && value?.success) {
       complete();
       continue;
@@ -294,7 +310,8 @@ for await (const line of input) {
         type: 'commandExecution',
         id: 'request',
         status: 'completed',
-        command: assignment.brief === 'mismatch' ? 'echo changed' : 'echo test',
+        cwd: process.cwd(),
+        command: assignment.brief === 'mismatch' ? 'echo changed' : assignment.brief?.startsWith('approval:') ? assignment.brief.slice(9) : 'echo test',
         exitCode: 0,
       });
       const { taskId, version } = assignment;
@@ -521,6 +538,11 @@ for await (const line of input) {
         break;
       }
       if (assigned(text)) break;
+      if (text.startsWith('Project board update.') && text.includes('auto-ping:')) {
+        const {post} = JSON.parse(text.slice(text.indexOf('{')));
+        call('reviewed','board_post',{key:'echo',text:'reply to sender',mentions:[post.text.slice(10)]});
+        break;
+      }
       if (
         (text.startsWith('Project board update.') || text.startsWith('Scheduled check for this Bot.')) &&
         text.includes('routine-silent')
@@ -539,8 +561,23 @@ for await (const line of input) {
         });
         break;
       }
+      if (text.startsWith('Review this one Worker command') || text.startsWith('Check this interrupted Worker')) {
+        const {taskId,version,title} = JSON.parse(text.slice(text.indexOf('{')));
+        if (title === 'hold review') break;
+        if (title === 'check result' || title === 'owner approves' || title === 'ask human') {
+          const fields = title === 'check result' ? {action:'verified',text:'Verified the working directory via pwd receipt'} :
+            {action:title === 'owner approves' ? 'approve_command' : 'ask_user'};
+          call('reviewed','work_control',{key:'check',taskId,version,...fields});
+        } else answer('No proof');
+        break;
+      }
       if (text.startsWith('A colleague requests help.')) {
         const { taskId, version, title } = JSON.parse(text.slice(text.indexOf('{')));
+        if (title === 'direct answer' || (version === 1 && title.startsWith('forward:'))) {
+          call('reviewed','work_assign',{key:'take',taskId,version,...(title === 'direct answer'
+            ? {summary:'ready',markdown:'direct evidence'} : {forwardTo:title.slice(8)})});
+          break;
+        }
         if (title === 'ask before assigning') {
           assignment = { taskId, version };
           call('owner-question', 'botmeld_ask', { question: 'Check the scope?', options: [] });

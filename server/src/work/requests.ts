@@ -17,6 +17,7 @@ export type RequestRecord = Question & {
   actor?: 'user' | 'member';
   answer?: Answer;
   reason?: string;
+  referral?: { session: string; revision: string; grant: string; until: number; choice?: 'accept' | 'decline' };
   reviewId?: string;
   reviewedAt?: number;
   timeline: { phase: Phase; at: number; seq: number }[];
@@ -174,10 +175,14 @@ export class RequestRecords {
   }
   // A rule that lost authority before delivery must stop hiding the card.
   // Never submit a second answer to an uncertain or already handled call.
+  refer(q: RequestRecord, referral: NonNullable<RequestRecord['referral']>) {
+    q.referral = referral;
+    this.save(q, 'open', referral.choice ? 'owner_decided' : 'owner_review');
+  }
   manual(id: string) {
     this.store.transaction(() => {
       const q = this.get(id);
-      if (q?.phase === 'open' && q.via === 'botmeld_consult' && q.reason !== 'manual_required')
+      if (q?.phase === 'open' && (q.via === 'botmeld_consult' || q.request.kind === 'approval') && q.reason !== 'manual_required')
         this.save(q, 'open', 'manual_required');
     });
   }

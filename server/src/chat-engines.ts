@@ -391,14 +391,17 @@ export class ChatSession {
             const name = acpToolName(tc);
             const turn = this.running;
             this.ack(turn);
+            wire.activity('session/prompt');
             this.tools.permission(id, name, record(tc.rawInput) ? tc.rawInput : {}, (ok) => {
-              if (!this.closed && this.running === turn)
+              if (!this.closed && this.running === turn) {
+                wire.activity('session/prompt');
                 wire.respond(id, {
                   outcome:
                     ok && typeof once?.optionId === 'string'
                       ? { outcome: 'selected', optionId: once.optionId }
                       : { outcome: 'cancelled' },
                 });
+              }
             }, tc.locations);
             return;
           }
@@ -414,6 +417,8 @@ export class ChatSession {
         )
           return;
         const update = value.update;
+        if (['agent_message_chunk','agent_thought_chunk','tool_call','tool_call_update'].includes(String(update.sessionUpdate)))
+          wire.activity('session/prompt');
         // ACP's live meter is distinct from cumulative billing or quota.
         if (update.sessionUpdate === 'usage_update' && typeof update.used === 'number' &&
             typeof update.size === 'number' && Number.isSafeInteger(update.used) && update.used >= 0 &&
@@ -464,6 +469,7 @@ export class ChatSession {
       mcpServers.push(
         await this.bridge.acpConfig((name, args, reply) => {
           if (this.running) this.ack(this.running);
+          wire.activity('session/prompt');
           tools.call(name, args, reply);
         }),
       );
@@ -805,9 +811,24 @@ export class ChatSession {
     this.running = turn;
     if (this.wire) {
       void this.wire
-        .request('session/prompt', { sessionId: this.threadId, prompt: [{ type: 'text', text }, ...inlineImages.map((image) => ({ type: 'image', ...image }))] }, 600000)
-        .then((raw) => {
-          const reason = object(raw).stopReason;
+        .request('session/prompt', { sessionId: this.threadId, prompt: [{ type: 'text', text }, ...inlineImages.map((image) => ({ type: 'image', ...image }))] }, 600_000, () => !!this.tools?.requests.awaitingAnswer)
+        .then(async (raw) => {
+          let reason = object(raw).stopReason;
+          // ACP can return end_turn after rejected tools with neither text nor
+          // a submission. Stay on the same native thread and logical attempt.
+          const tools = this.tools;
+          if (reason === 'end_turn' && !turn.humanInput && this.running === turn &&
+              !this.closed && !turn.stopping && tools && this.wire) {
+            const due = tools.config.outstandingReport?.();
+            if (due) {
+              tools.reportOnly = true;
+              this.ack(turn);
+              const follow = await this.wire.request('session/prompt', {sessionId:this.threadId, prompt:[{
+                type:'text', text:'Report only. No task execution, commands or file access. Summarize verified work so far using mcp_botmeld_work_submit with key, taskId, version, summary and markdown. Explicitly mark incomplete work, denied calls and blockers. Never claim unverified success. '+JSON.stringify(due)
+              }]}, 90_000);
+              reason = object(follow).stopReason;
+            }
+          }
           this.complete(
             turn,
             reason === 'end_turn' ? 'completed' : reason === 'cancelled' ? 'interrupted' : 'failed',
@@ -879,7 +900,11 @@ export class ChatSession {
     }
   }
   answer(id: string, answer: Answer) {
-    if (this.tools) return this.tools.answer(id, answer);
+    if (this.tools) {
+      this.tools.answer(id, answer);
+      this.wire?.activity('session/prompt');
+      return;
+    }
     throw new Fault('request_expired', 409);
   }
   async interrupt(turnId: string): Promise<StopResult> {

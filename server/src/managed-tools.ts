@@ -13,6 +13,7 @@ export type Managed = {
   tools: LocalTool[];
   policy: NativePolicy;
   approvals: boolean;
+  outstandingReport?: () => {taskId:string; version:number} | undefined;
   attachmentPath?: (path: string) => boolean;
 };
 
@@ -50,6 +51,7 @@ export class ManagedTools {
   private readonly seen = new Set<string>();
   private readonly names = new Map<string, string>();
   effects = false;
+  reportOnly = false;
   constructor(config: Managed, active: () => string | undefined, emit: (event: EngineEvent) => void) {
     this.config = config;
     this.active = active;
@@ -71,6 +73,7 @@ export class ManagedTools {
     );
   }
   begin() {
+    this.reportOnly = false;
     this.effects = false;
     this.seen.clear();
   }
@@ -93,6 +96,7 @@ export class ManagedTools {
   call(name: string, args: Dict, reply: ToolReply) {
     const turnId = this.active();
     if (!turnId || !this.catalog.some((t) => t.name === name)) return reply(false, 'tool_unavailable');
+    if (this.reportOnly && name !== 'work_submit' && name !== 'work_current') return reply(false,'report_only');
     if (name === 'tool_call') {
       // ACP can produce alias fields. Never infer the grant version or invent an operation key.
       if (Object.hasOwn(args, 'idempotencyKey') && !Object.hasOwn(args, 'key')) {
@@ -109,7 +113,21 @@ export class ManagedTools {
       )
         return reply(false, 'Not dispatched. ' + callHelp);
     }
-    this.requests.open(reply, 'item/tool/call', { turnId, tool: name, arguments: args });
+    // Some ACP clients expose MCP names without the argument schema. Return
+    // the contract on validation failure, never fill in a version or a key.
+    const respond: ToolReply = (ok, text, image) => {
+      if (!ok && ['unknown_field', 'missing_field', 'invalid_id', 'invalid_text'].includes(text)) {
+        if (name === 'work_current') return reply(false, text + '. Use work_current with no arguments: {}');
+        if (name === 'work_control') return reply(false, text +
+          '. Required: key (string such as review), taskId (string), version (integer), action. For accept use ONLY these four. For rework add text (feedback).');
+        if (name === 'work_submit') return reply(false, text +
+          '. Use only key (string such as final), taskId (string), version (integer), summary (short text), markdown (full evidence as text). Get taskId and version from work_current({}).');
+      }
+      if (!ok && text === 'action_unavailable' && name === 'work_control')
+        return reply(false, text + '. Read work_read for task status, responsible Bot and allowed actions. Never reopen an accepted report. Use a follow-up task only on a new instruction.');
+      reply(ok, text, image);
+    };
+    this.requests.open(respond, 'item/tool/call', { turnId, tool: name, arguments: args });
   }
   sdk(id: string, msg: Dict, respond: (r: Dict) => void) {
     const send = (result: Dict) => respond({ jsonrpc: '2.0', id: msg.id, result });
@@ -142,12 +160,13 @@ export class ManagedTools {
   permission(id: RpcId, name: string, input: Dict, resolve: (ok: boolean) => void, locations?: unknown) {
     const turnId = this.active();
     if (!turnId || this.authorizations.has(id)) return resolve(false);
+    if (this.reportOnly && !/^mcp(?:__botmeld__|_botmeld_)work_(current|submit)$/.test(name)) return resolve(false);
     if (this.catalog.some((t) => name === 'mcp__botmeld__' + t.name || name === 'mcp_botmeld_' + t.name))
       return resolve(true);
     const { cwd, policy, approvals } = this.config;
     if (['Read', 'read', 'read_file'].includes(name)) {
-      // ACP versions differ in which path field is populated. Alternate
-      // encodings and locations alone can authorize only a live exact copy.
+      // ACP versions use different input field names. A location without
+      // an explicit target can authorize only a live attachment copy.
       // Never trust a title, an ambiguous operation or a batch of paths.
       const fields = ['file_path', 'Path', 'path', 'filePath', 'FilePath', 'AbsolutePath', 'absolutePath', 'absolute_path', 'TargetFile'];
       const paths = fields.filter(k => Object.hasOwn(input, k)).map(k => input[k]);
@@ -157,8 +176,8 @@ export class ManagedTools {
       }
       const [file] = paths;
       if (typeof file !== 'string' || paths.some(p => p !== file)) return resolve(false);
-      const standard = name !== 'read_file' && (input.file_path === file || input.Path === file);
-      return resolve((standard && !!localPath(cwd, file)) || this.config.attachmentPath?.(file) === true);
+      const explicit = fields.some(k => input[k] === file) && (name === 'Read' || file.startsWith('/'));
+      return resolve((explicit && !!localPath(cwd, file)) || this.config.attachmentPath?.(file) === true);
     }
     if (name === 'WebSearch') return resolve(policy.web);
     if (name === 'Glob' || name === 'Grep')

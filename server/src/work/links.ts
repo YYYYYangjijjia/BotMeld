@@ -32,6 +32,12 @@ export class TaskLinks {
       if (p.ownerId !== actor.id || terminal(p)) throw new Fault('invalid_parent', 409);
       t.parentTaskId = p.id;
       const prior = p.chain ?? [...new Set([p.origin.botId, p.ownerId])];
+      // The chain only grows when the owner changes. Also bound same-owner
+      // descendants, including trees created before the depth limit existed.
+      for (let parent = p, depth = 1; parent.parentTaskId; depth++) {
+        if (depth >= 31) throw new Fault('delegation_cycle',409);
+        parent = l.task(parent.parentTaskId);
+      }
       if (prior.length >= 32 || (t.ownerId !== actor.id && prior.includes(t.ownerId)))
         throw new Fault('delegation_cycle', 409);
       t.chain = t.ownerId === actor.id ? prior : [...prior, t.ownerId];

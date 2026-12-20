@@ -100,6 +100,8 @@ export function parseCommand(value: unknown): Command {
       if (!record(v)) throw new Fault('invalid_answer', 400);
       if (v.decision === 'accept' && v.rememberRead === true && Object.keys(v).length === 2) {
         parsed = { ...key, kind, requestId, revision, answer: { decision: 'accept', rememberRead: true } };
+      } else if (v.decision === 'accept' && typeof v.rememberProject === 'string' && Object.keys(v).length === 2) {
+        parsed = { ...key, kind, requestId, revision, answer: { decision: 'accept', rememberProject: safeId(v.rememberProject) } };
       } else if (Object.keys(v).length !== 1) throw new Fault('invalid_answer', 400);
       else if (v.decision === 'accept' || v.decision === 'decline' || v.decision === 'cancel') {
         parsed = { ...key, kind, requestId, revision, answer: { decision: v.decision } };
