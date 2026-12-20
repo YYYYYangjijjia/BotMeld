@@ -1,0 +1,45 @@
+.engine-usage {
+  min-width: 0;
+  background: var(--soft);
+  border-radius: 12px;
+  padding: 0 12px;
+}
+.engine-usage summary {
+  cursor: pointer;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.engine-usage small {
+  display: block;
+  line-height: 1.6;
+}
+.usage-report {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-bottom: 12px;
+}
+.usage-report details {
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.usage-report details > small {
+  margin-top: 6px;
+}
+.usage-counters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.usage-counters dt {
+  color: var(--dim);
+  font-size: 12px;
+}
+.usage-counters dd {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  margin: 0;
+}

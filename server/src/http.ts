@@ -14,6 +14,7 @@ const queries = new Map<string, string[]>([
   ['/v1/monitors',['services','projectId']],
   ['/v1/connections',['serviceId','memberId','projectId','query','offset']],
   ['/v1/engine', ['provider']],
+  ['/v1/usage', ['provider','days']],
   ['/v1/directories', ['memberId','path']],
   ['/v1/harness', ['memberId', 'projectId']],
   ['/v1/skills', ['memberId', 'projectId']],
@@ -147,6 +148,10 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         return json(response, 200, result);
       }
       if (pathname === '/v1/monitors') return json(response, 200, app.monitors.page(peer,searchParams.get('services')==='1', searchParams.get('projectId') ?? undefined));
+      if (pathname === '/v1/usage') {
+        if (!peer.manage) throw new Fault('device_admin_required', 403);
+        return json(response, 200, app.usage.page(searchParams.get('provider'), number(searchParams.get('days'), 7)));
+      }
       if (pathname === '/v1/memory')
         return json(response, 200, app.notes.list(Object.fromEntries(searchParams)));
       if (pathname === '/v1/devices')
@@ -245,6 +250,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         );
       if (pathname === '/v1/snapshot') return json(response, 200, app.snapshot());
       if (pathname === '/v1/workspace') return json(response, 200, {
+        usageStats: peer.manage,
         ...workspace(app, peer.id), serviceMonitors:true, connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, fileLinks: true, serverFolders: peer.manage && !!config.folders?.enabled,
       });
       if (pathname === '/v1/attachments')

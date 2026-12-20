@@ -27,6 +27,7 @@ import {
 import { RpcFault } from './codex/rpc-fault.ts';
 import { reconcileCodex, type NativeReceipt } from './codex/reconcile.ts';
 import { parseCommand, type Command } from './commands.ts';
+import { UsageLedger } from './usage.ts';
 import { agyUsage, ChatSession, type ChatOptions, type ChatProvider, type EngineInfo } from './chat-engines.ts';
 import type { EngineEvent } from './codex/events.ts';
 import { messageAnswer } from './codex/requests.ts';
@@ -171,6 +172,7 @@ export class Runtime {
   readonly capabilities?: Discovery;
   readonly uploads: Uploads;
   readonly work: WorkService;
+  readonly usage: UsageLedger;
   readonly harness?: Harness;
   readonly native?: NativeSessions;
   readonly independent: Independent;
@@ -205,6 +207,7 @@ export class Runtime {
     this.options = options;
     this.clock = options.clock ?? Date.now;
     this.threads = new Threads(store, this.clock);
+    this.usage = new UsageLedger(store, this.clock);
     this.uploads = new Uploads(
       store,
       options.launch.cwd,
@@ -336,6 +339,7 @@ export class Runtime {
     });
     store.projectWork = (entry, state) => {
       this.work.project(entry, state);
+      this.usage.project(entry);
       this.quick.project(entry);
       this.independent.project(entry);
       this.work.preferences.project(entry);
@@ -1489,6 +1493,10 @@ export class Runtime {
     }
     const turnId = s.turns.get(e.turnId);
     if (!turnId) return;
+    if (e.type === 'usage.sample') {
+      if (active?.turnId === turnId) this.usage.update(state.id, turnId, e.sample);
+      return;
+    }
     if (e.type === 'input.observed') {
       return this.store.transaction(() => {
         if (turnId === e.clientId && state.flight?.turnId === turnId && state.flight.provider && state.flight.profileHash) {
@@ -1512,6 +1520,10 @@ export class Runtime {
       return this.messages.output(state, turnId, e);
     }
     const event = { ...e, turnId };
+    if (event.type === 'usage.updated' && event.reading) {
+      this.usage.codex(state.id, turnId, event.reading);
+      delete event.reading; // Do not publish thread counters in the public journal.
+    }
     if (event.type === 'request.closed' && !active?.questions.some((q) => q.requestId === event.requestId))
       return;
     if ('itemId' in event && event.itemId)

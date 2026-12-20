@@ -84,6 +84,14 @@ for await(const line of createInterface({input:process.stdin})){
         if(!denied) process.exit(13);
         await rpc(7,'tools/call',{name:'work_submit',arguments:{key:'report',taskId,version,summary:'partial',markdown:'Blocked on a read'}});
       }
+      if(text.includes('meter-fixture')) {
+        const usage = {inputTokens:88,cachedReadTokens:30,cachedWriteTokens:0,outputTokens:4};
+        print({method:'session/update',params:{sessionId:sid,update:{sessionUpdate:'usage_update',used:50,size:100,
+          _meta:{antigravity:{turnUsage:usage}}}}});
+        send('agent_message_chunk','Gem');
+        reply({stopReason:'end_turn',usage});
+        continue;
+      }
       send('agent_thought_chunk','PRIVATE');
       if(!text.includes('mock-empty-reply')) send('agent_message_chunk','Gem');
       if(!params.prompt[0].text.endsWith('hold')) reply({stopReason:'end_turn'});
@@ -133,7 +141,9 @@ for await(const line of createInterface({input:process.stdin})){
       }
       send({type:'stream_event',event:{delta:{type:'text_delta',text:'Claude'}}});
       send({type:'rate_limit_event',rate_limit_info:{unifiedWindows:{five_hour:{utilization:0.5}}}});
-      send({type:'result',terminal_reason:'completed',user_message_uuid:uuid});
+      const usage = message.content.includes('meter-fixture')
+        ? {input_tokens:7,output_tokens:4,cache_read_input_tokens:80,cache_creation_input_tokens:3} : undefined;
+      send({type:'result',terminal_reason:'completed',user_message_uuid:uuid,usage});
     }
   }
 }

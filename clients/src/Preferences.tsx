@@ -1,4 +1,5 @@
 import {NotificationControl,DeviceNotifications,DeviceOperations,InviteQR,DeviceName,DevicePermission} from './DevicePreferences.tsx';
+import { EngineUsage } from './EngineUsage.tsx';
 import { TransportSwitch } from './Connect.tsx';
 import { Language } from './Language.tsx';
 import { sharedInfo } from './recovery.ts';
@@ -484,6 +485,7 @@ export function Models({usageOnly = false}: {usageOnly?: boolean}) {
       {engine && !engine.signedIn && <small>{tr('在服务器登录 {0} 后，请刷新引擎。',providerName(provider))}</small>}
       {(!engine || error) && <Loading error={error} retry={retry} />}
       {error && provider && <small>{tr('请检查 Server 上的 {0} 是否已安装并登录。', providerName(provider))}</small>}
+      {home.usageStats && <EngineUsage provider={provider ?? 'codex'} />}
       {engine && (
         <>
           {phone && picker}

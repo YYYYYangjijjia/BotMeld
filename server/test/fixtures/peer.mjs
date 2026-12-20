@@ -835,6 +835,18 @@ for await (const line of input) {
           });
         break;
       }
+      if (text.endsWith('meter-fixture')) {
+        item('started', { type: 'commandExecution', command: 'list' });
+        item('completed', { type: 'commandExecution', exitCode: 0, status: 'completed' });
+        const usage = (totalTokens, inputTokens, cachedInputTokens, outputTokens) =>
+          note('thread/tokenUsage/updated', { tokenUsage: {
+            total: { totalTokens }, last: { inputTokens, cachedInputTokens, outputTokens }
+          } });
+        usage(90103,100,72,3);
+        usage(90103,100,72,3);
+        usage(90127,20,18,4);
+        usage(90103,100,72,3);
+      }
       if (text === 'tools') {
         item('started', { type: 'commandExecution', command: 'list' });
         note('item/commandExecution/outputDelta', { itemId: 'm', delta: 'output' });

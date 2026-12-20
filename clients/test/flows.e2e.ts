@@ -111,6 +111,30 @@ test('member permissions lead to editable global grants and chat engines use sep
   assert.deepEqual(app.uploads.list('server').items.map(f => f.name).sort(), ['claude.txt', 'gem.txt']);
 });
 
+test('usage breakdown follows the chosen engine on desktop and phone', {timeout:40000}, async t => {
+  const { p, size, sheet, button, send, see, close, closed } = await open(t, [], true);
+  await send('meter-fixture');
+  await see('meter-fixture');
+  await button('查看 Codex 模型与额度').click();
+  const expand = sheet.locator('.engine-usage > summary');
+  await expand.click();
+  const report = sheet.locator('.usage-report');
+  await report.getByText('有用量记录 1/1 轮 · 工具启动 1 次').first().waitFor();
+  assert.deepEqual(await report.locator('dl').first().locator('dd').allTextContents(), ['30','7','90','—']);
+  await sheet.getByLabel('用量统计周期').selectOption('1');
+  await report.locator('summary').filter({hasText:'Alice'}).click();
+  await report.getByText('恢复 0 轮 · 后台唤醒 0 轮').waitFor();
+  await sheet.getByLabel('对话引擎').selectOption('claude');
+  await report.getByText('这段时间没有受管会话的执行记录。').waitFor();
+  await close();
+  await closed();
+  await size(375,667);
+  await p.locator('.phone-balance').click();
+  await expand.click();
+  await report.getByText('有用量记录 1/1 轮 · 工具启动 1 次').first().waitFor();
+  assert.ok(await report.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+});
+
 test('phone model meter follows the current engine, its default pool and live receipts', {timeout:40000}, async t => {
   const {p, size, sheet, button, closed, send, see, shot} = await open(t, [], true);
   await size(375,667);

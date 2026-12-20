@@ -163,6 +163,7 @@ SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按�
 | `GET/POST /v1/monitors` | 读取服务器指标，管理目标、告警和建议 |
 | `POST /v1/speech`、`WebSocket /v1/speech` | [语音状态、凭据、热词和流式转写](../docs/speech-server.md)。音频不进入消息日志 |
 | `GET /v1/engine` | 可选 `provider=codex`、`claude` 或 `antigravity`，省略时查询 Codex。启动探测进程，返回可用模型和可选的套餐、余额及用量窗口。`remainingPercent` 为剩余百分比，`resetsAt` 为 Unix 秒，`measuredAt` 为 Unix 毫秒。详情见[用量说明](../docs/mobile-phase-1.md#ios-039-模型和额度) |
+| `GET /v1/usage?provider=claude&days=7` | 管理设备查看[受管 Bot 与 Worker 的用量明细](../docs/engine-usage.md)，含任务、缓存、恢复与唤醒统计。读取不调用模型 |
 | `GET /v1/snapshot` | 返回全局事件游标与各对话的成员类型、绑定状态、当前轮次、排队 ID、提问、待核对和等待原因。读取快照不唤醒引擎 |
 | `GET /v1/workspace` | 已配对用户的工作台，含尚未启动的项目、成员、配置、最近消息、待办计数、提醒及上述快照。模型工具仍使用成员作用域 |
 | `GET /v1/timeline?sessionId=alice&before=0&limit=50` | 从最新一页向前读，下一页的 `before` 用返回的 `after`。携带折叠工具记录和派工节点。工具历史有上限，`limited` 标记截断 |

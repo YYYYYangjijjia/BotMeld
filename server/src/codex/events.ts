@@ -1,3 +1,4 @@
+import { codexReading, type Sample } from '../usage-meter.ts';
 import { digest, object, record, string, type Dict } from '../common.ts';
 
 type Window = { remainingPercent: number; minutes?: number; resetsAt?: number };
@@ -136,7 +137,8 @@ export type EngineEvent =
       requestId: string;
       reason: 'answered' | 'resolved' | 'cancelled';
     }
-  | { type: 'usage.updated'; turnId: string; contextTokens: number; capacity?:number }
+  | { type: 'usage.sample'; turnId: string; sample: Sample }
+  | { type: 'usage.updated'; turnId: string; contextTokens: number; capacity?:number; reading?: ReturnType<typeof codexReading> }
   | { type: 'quota.updated'; limits: ReturnType<typeof limits> }
   | { type: 'engine.failed'; code: string };
 
@@ -292,7 +294,8 @@ export function notification(method: string, p: Dict): EngineEvent | undefined {
         text: p.delta,
       };
     case 'thread/tokenUsage/updated': {
-      const last = object(p.tokenUsage).last;
+      const usage = object(p.tokenUsage);
+      const last = usage.last;
       if (!record(last)) return;
       const valid = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
       const tokens = valid(last.totalTokens)
@@ -300,7 +303,8 @@ export function notification(method: string, p: Dict): EngineEvent | undefined {
         : valid(last.inputTokens) && valid(last.outputTokens)
           ? last.inputTokens + last.outputTokens
           : undefined;
-      if (valid(tokens)) return { type: 'usage.updated', turnId: string(p.turnId), contextTokens: tokens };
+      const reading = codexReading(usage);
+      if (valid(tokens)) return { type: 'usage.updated', turnId: string(p.turnId), contextTokens: tokens, ...(reading && { reading }) };
       return;
     }
     case 'account/rateLimits/updated':

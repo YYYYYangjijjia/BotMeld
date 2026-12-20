@@ -62,6 +62,7 @@ export type Home = Snapshot & {
   managedAttachments?: boolean;
   attachmentLimits?: { fileLimit: number; countLimit: number };
   attachmentSave?: boolean;
+  usageStats?: boolean;
   serviceMonitors?: boolean;
   connections?: boolean;
   library?:boolean;
@@ -117,6 +118,7 @@ export type Results = {
   workspace: Home;
   timeline: Timeline;
   engine: Engine;
+  usage: ReturnType<Runtime['usage']['page']>;
   devices: { self: Device; devices: ReturnType<Runtime['deviceActions']['registry']['directory']>;
     notifications?:import('./deviceSync.ts').NotificationSettings|null; publicOrigin?:string };
   inbox: ReturnType<Runtime['inbox']['page']>;

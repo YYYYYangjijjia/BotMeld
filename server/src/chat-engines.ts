@@ -1,5 +1,6 @@
 // Each member owns a separate binding per provider. Only explicitly managed
 // sessions receive workspace tools. Discovery and quick chats remain isolated.
+import { PromptMeter } from './usage-meter.ts';
 import type { InlineImage } from './materials.ts';
 import { intentPolicy, parseIntent, type Intent } from './codex/intent.ts';
 import { Host } from './codex/host.ts';
@@ -240,6 +241,7 @@ export class ChatSession {
   private running?: Turn;
   private usageRequest?: { id: string; finish: (quota: EngineInfo['quota']) => void };
   private usageProbe = false;
+  private meter = new PromptMeter();
   private closed = false;
   private closing?: Promise<boolean>;
   private ready = false;
@@ -419,6 +421,10 @@ export class ChatSession {
         const update = value.update;
         if (['agent_message_chunk','agent_thought_chunk','tool_call','tool_call_update'].includes(String(update.sessionUpdate)))
           wire.activity('session/prompt');
+        if (update.sessionUpdate === 'usage_update' && record(update._meta) && record(update._meta.antigravity)) {
+          const sample = this.meter.acp(update._meta.antigravity.turnUsage);
+          if (sample) this.emit({ type: 'usage.sample', turnId: this.running.id, sample });
+        }
         // ACP's live meter is distinct from cumulative billing or quota.
         if (update.sessionUpdate === 'usage_update' && typeof update.used === 'number' &&
             typeof update.size === 'number' && Number.isSafeInteger(update.used) && update.used >= 0 &&
@@ -666,6 +672,10 @@ export class ChatSession {
     if (!current || d.parent_tool_use_id) return;
     if (d.session_id !== undefined && d.session_id !== this.threadId) throw new Fault('wrong_thread');
     if (d.session_id !== this.threadId) return;
+    if (d.type === 'assistant') {
+      const sample = this.meter.claude(d);
+      if (sample) this.emit({ type: 'usage.sample', turnId: current.id, sample });
+    }
     if (
       d.type === 'system' &&
       d.subtype === 'init' &&
@@ -727,6 +737,8 @@ export class ChatSession {
     }
     if (d.type === 'result') {
       if (d.user_message_uuid !== current.id) throw new Fault('wrong_turn');
+      const sample = this.meter.claude(d);
+      if (sample) this.emit({ type: 'usage.sample', turnId: current.id, sample });
       if (!current.text && !d.is_error) this.chunk(d.result);
       this.complete(
         current,
@@ -807,12 +819,19 @@ export class ChatSession {
       stopping: false,
       done: Promise.withResolvers<boolean>(),
     };
+    this.meter = new PromptMeter();
     this.tools?.begin();
     this.running = turn;
     if (this.wire) {
+      const finishMeter = (result: Dict) => {
+        if (this.running !== turn) return;
+        const sample = this.meter.acp(result.usage, true);
+        if (sample) this.emit({ type: 'usage.sample', turnId: turn.id, sample });
+      };
       void this.wire
         .request('session/prompt', { sessionId: this.threadId, prompt: [{ type: 'text', text }, ...inlineImages.map((image) => ({ type: 'image', ...image }))] }, 600_000, () => !!this.tools?.requests.awaitingAnswer)
         .then(async (raw) => {
+          finishMeter(object(raw));
           let reason = object(raw).stopReason;
           // ACP can return end_turn after rejected tools with neither text nor
           // a submission. Stay on the same native thread and logical attempt.
@@ -826,6 +845,7 @@ export class ChatSession {
               const follow = await this.wire.request('session/prompt', {sessionId:this.threadId, prompt:[{
                 type:'text', text:'Report only. No task execution, commands or file access. Summarize verified work so far using mcp_botmeld_work_submit with key, taskId, version, summary and markdown. Explicitly mark incomplete work, denied calls and blockers. Never claim unverified success. '+JSON.stringify(due)
               }]}, 90_000);
+              finishMeter(object(follow));
               reason = object(follow).stopReason;
             }
           }

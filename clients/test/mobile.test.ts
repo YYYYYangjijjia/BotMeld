@@ -63,6 +63,9 @@ test('phone QR round trip is HTTPS-only, contains one invite, never a persistent
   assert.equal(commands[3].path, 'engine?provider=claude');
   assert.equal(commands[4].path, 'engine?provider=antigravity');
   assert.equal(commands[4].body, undefined);
+  await platform.call('usage', { provider: 'antigravity', days: 7 });
+  assert.equal(commands[5].path, 'usage?provider=antigravity&days=7');
+  assert.equal(commands[5].body, undefined);
   assert.equal((await platform.call('constructor' as 'mark')).ok, false);
 });
 test('cold inbox tap, stream replacement, background, keyed audio commands and final transcript', async () => {
