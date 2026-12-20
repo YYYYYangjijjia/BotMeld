@@ -69,6 +69,16 @@ npm run verify
 3. 用新源码和锁文件安装 Server 依赖，保持服务账户、登录、工作目录、启动选项和状态目录一致，启动一份新服务。首次打开会核对旧库身份并更新结构。若提示绑定不匹配，先核对原启动环境与原生注册配置，勿删除数据库或改成空库。
 4. 验证实例身份、已配对设备、既有成员、对话、文件和实时连接，再开放可选的项目根目录和集成。需要回退时先停新服务，保存升级后的状态，用备份恢复旧代码、依赖、配置及对应数据。回退前单独保存升级后的新工作，旧库没有这部分内容。
 
+### 后续待办 · Server 更新
+
+当前 Server 由部署者手动升级，Windows 或 iOS 客户端更新不会触发 Server 升级。以下能力尚未上线。
+
+- [ ] 按需升级。支持在服务器检查稳定版本、查看变更、校验来源和兼容性，选择目标版本并升级。
+- [ ] 客户端控制。由 Owner 针对指定实例发起升级或延期，多端共享进度，断线重连可查看结果。客户端仅能选择可信版本，不能提交任意命令、下载地址或启动参数。
+- [ ] 可选自动升级。由 Owner 开启并设置维护时段。运行中、等待审批或有待投递工作时推迟，升级前再次确认空闲。预检磁盘、备份状态和配置，验证新服务的实例身份、数据和连接，失败时安全回退。手动和自动升级共用流程。
+
+主参考 T3 Code 的 `serviceLauncher.ts`，由独立启动器负责版本切换和恢复。OpenMausBot 的 `deploy/update-runner.sh` 可参考其受限请求与结果回传，部署脚本依赖其容器环境。Agentix 的中断续跑有助于理解重启后的任务恢复，在所审查的 swarmd 源码中未确认同等升级流程。BotMeld 需要自行对接设备权限、任务状态和本机备份。
+
 ## 连接桌面客户端
 
 在本机交互式终端中进入 `server/` 后执行 `npm run desktop`。服务已经运行时，直接在 Windows 配对页选 HTTPS 或 [SSH](../clients/README.md#个人-ssh-配置)，客户端会自行管理 SSH 隧道。若要从 Windows 临时启动服务，也可以用 [Windows 包里的 Connect.cmd](../clients/scripts/Connect.cmd) 通过已有 SSH 登录自己的 Linux 服务器，指定仓库中 server 目录的绝对路径并转发端口。两种启动方式都以前台运行，**只启动一份**。详见[桌面操作说明](../clients/README.md)。
@@ -118,6 +128,7 @@ npm start
 | `BOTMELD_WORKDIR` | `npm start` 必填，现有目录的绝对路径，启动时解析真实路径。客户端不能切换目录或指定可执行文件 |
 | `BOTMELD_TOKEN` | `npm start` 必填，32–128 个字母、数字、下划线或连字符。每次启动可以更换，使用随机值。不要写进仓库、链接或日志 |
 | `BOTMELD_STATE_DIR` | 默认 `~/.local/state/botmeld`，应在工作目录之外，目录权限 0700，数据库 `server.sqlite` 权限 0600。每个目录只允许一个 Server 写入 |
+| `BOTMELD_FILE_EXCLUDES` | 额外保护的绝对路径，以冒号分隔。用于排除普通名称的服务备份等私有目录。启用前核对项目路径，详见 [Owner 添加整个主目录](../docs/file-previews.md#owner-添加整个主目录) |
 | `BOTMELD_PORT` | `npm start` 默认 0，由系统选择空闲端口。桌面模式默认 47380。可选 1024–65535，保留 8443 |
 | `BOTMELD_PROJECT_ROOTS`、`BOTMELD_PROJECT_WRITE` | [已有项目](../docs/project-integration.md#当前可用的项目接入)的候选父目录，以冒号分隔。未配置时可在最高权限电脑上浏览并开放项目位置。开放写入须设 `1` 且用户逐个确认。0.3.14 起[主目录和附加目录分别授权](../docs/project-integration.md#0314-管理已创建项目)，移除项目保留目录绑定 |
 | `BOTMELD_MANAGED_CODEX_SOCKET`、`BOTMELD_MANAGED_CODEX_MEMBER` | 默认关闭。私有 Unix socket 绝对路径和一个受管 Bot 的成员 ID 同时设置，才可尝试[共用空闲会话](../docs/engine-recovery.md)。仅 Linux，同账户、同目录、原绑定 |

@@ -1707,13 +1707,13 @@ test('vertical wheel over a Markdown table scrolls chat, horizontal wheel scroll
   await p.waitForFunction(()=>document.querySelector('.theirs .table-scroll')!.scrollLeft>0);
 });
 
-test('directory access settings and one-time approval work without a linked project', {timeout:35000},async t=>{
+test('directory access settings, one-time and persistent read approval work at desktop and phone widths', {timeout:35000},async t=>{
   const temp=mkdtempSync(join(tmpdir(),'bm-dirs-'));
   t.after(()=>rmSync(temp,{recursive:true,force:true}));
   const root=join(temp,'Data');
   mkdirSync(join(root,'Study'),{recursive:true});
   writeFileSync(join(root,'Study','note.md'),'hello-folder');
-  const {button,sheet,app,sid,l,closed,close,send,see}=await open(t,[],true,root);
+  const {button,sheet,app,sid,l,closed,close,send,see,size}=await open(t,[],true,root);
   await button('设置').click();
   await sheet.getByText('全局默认权限与 Skills').click();
   await sheet.getByText('服务器目录权限').click();
@@ -1735,9 +1735,18 @@ test('directory access settings and one-time approval work without a linked proj
   await closed();
   await send('Test folder request');
   await button('查看审批').first().click();
-  await sheet.getByText('临时目录授权').waitFor();
+  await sheet.getByText('目录访问授权').waitFor();
   await button('批准本次').click();
   await see('hello-folder');
+  await until(()=>!l.state(sid)?.active);
+  await send('Test folder request');
+  await button('查看审批').first().click();
+  await size(390,844);
+  await sheet.getByText('目录访问授权').waitFor();
+  assert.ok(await sheet.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await button('始终允许 Alice 只读').click();
+  await until(()=>app.directories!.read(l.actor(sid)!.id).items.some(i=>i.path==='Data/Study'&&i.custom==='read'));
+  await closed();
 });
 
 

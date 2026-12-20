@@ -10,13 +10,22 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import type { Peer } from './devices.ts';
+import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
+import { administrator, type Peer } from './devices.ts';
 import { digest, Fault, inputText, safeId, type Dict } from './common.ts';
 import type { Runtime } from './runtime.ts';
 import type { State } from './store.ts';
 import { projectFiles, type serverFolders } from './project-files.ts';
-import { directory, displayable, identity, readSmall, trusted, withDirectory } from './repositories/paths.ts';
+import {
+  directory,
+  displayable,
+  homeDirectory,
+  identity,
+  readSmall,
+  trusted,
+  withDirectory,
+} from './repositories/paths.ts';
 import { fields, oneOf, sameScope, type Member } from './work/model.ts';
 import type { LocalTool } from './codex/requests.ts';
 
@@ -79,6 +88,8 @@ export type DirectoryRequest = {
   pin: string;
   version: string;
   subject: string;
+  rememberRead?: true;
+  ownerOnly?: true;
 };
 
 const match = (rules: Rule[], path: string) =>
@@ -99,12 +110,35 @@ export class DirectoryAccess {
   private get ledger() {
     return this.app.work.ledger;
   }
+  private homePath(abs: string) {
+    const home = homedir();
+    const key = basename(home);
+    return this.roots.folders.get(key)?.root === home && within(abs, home)
+      ? key + abs.slice(home.length)
+      : undefined;
+  }
+  // Preserve existing grants and pins. A path reached via HOME and via a
+  // previously registered child must edit and enforce the same rule.
+  private canonical(path: string) {
+    if (!this.roots.ownerOnly(path)) return path;
+    const [, ...rest] = parts(path);
+    const abs = join(homedir(), ...rest);
+    let best = homedir(),
+      result = path;
+    for (const [name, entry] of this.roots.folders) {
+      if (entry.root.length > best.length && within(abs, entry.root)) {
+        best = entry.root;
+        result = name + abs.slice(best.length);
+      }
+    }
+    return result;
+  }
   private locate(path: string) {
-    const [key, ...rest] = parts(path);
+    const [key, ...rest] = parts(this.canonical(path));
     const root = this.roots.folders.get(key!);
     if (!root) throw blocked();
     const abs = join(root.root, ...rest);
-    if (within(abs, source)) throw blocked();
+    if (within(abs, source) || this.roots.denied(abs)) throw blocked();
     // An overlapping browse root must not provide a second alias around a denial.
     if (
       [...this.roots.folders.values()].some(
@@ -113,12 +147,14 @@ export class DirectoryAccess {
     )
       throw blocked();
     const { linked, allowedWrite } = this.projectAccess(abs);
+    const inheritedWrite =
+      this.homePath(abs) && this.roots.writable.has(homedir()) && !this.roots.readOnly.has(root.root);
     return {
       abs,
       root,
       rest,
       linked,
-      write: this.roots.writable.has(root.root) && allowedWrite,
+      write: (this.roots.writable.has(root.root) || !!inheritedWrite) && allowedWrite,
       allowedWrite,
     };
   }
@@ -173,6 +209,7 @@ export class DirectoryAccess {
     const version = digest([
       roots,
       [...this.roots.writable],
+      [...this.roots.readOnly],
       global,
       bot?.id,
       own,
@@ -196,7 +233,9 @@ export class DirectoryAccess {
   private editVersion(version: string, path: string) {
     return this.revision(version, path).version;
   }
-  read(id?: unknown, selected?: string) {
+  read(id?: unknown, selected?: string, peer?: Peer) {
+    if (selected && peer && !peer.owner && this.roots.ownerOnly(selected))
+      throw new Fault('device_owner_required', 403);
     const bot = id === undefined ? undefined : this.ledger.bot(safeId(id));
     const { global, own, version } = this.settings(bot);
     const paths = new Set([...this.roots.folders.keys(), ...[...global, ...own].map((r) => r.path)]);
@@ -205,45 +244,51 @@ export class DirectoryAccess {
       paths.add(selected);
     }
     const writable = !bot || !!this.app.harness?.effective(bot).write;
-    const items = [...paths].sort().map((path) => {
-      const { version: revision, valid } = this.revision(version, path);
-      const folder = !bot && this.roots.folders.get(path);
-      const root = folder
-        ? { location: folder.root, writable: this.roots.writable.has(folder.root) }
-        : undefined;
-      const custom = (bot ? own : global).find((r) => r.path === path)?.mode;
-      try {
-        if (!valid) throw blocked();
-        const p = this.policy({ settings: { own, global }, writable, grants: [] }, path);
-        return {
-          path,
-          custom,
-          revision,
-          root,
-          canEnable: writable && this.locate(path).allowedWrite,
-          mode: p.mode,
-          writable: p.canWrite,
-          valid: true,
-        };
-      } catch {
-        return {
-          path,
-          custom,
-          revision,
-          root,
-          canEnable: false,
-          mode: 'none',
-          writable: false,
-          valid: false,
-        };
-      }
-    });
+    const items = [...paths]
+      .filter((path) => !peer || peer.owner || !this.roots.ownerOnly(path))
+      .sort()
+      .map((path) => {
+        const { version: revision, valid } = this.revision(version, path);
+        const folder = !bot && this.roots.folders.get(path);
+        const root = folder
+          ? { location: folder.root, writable: this.roots.writable.has(folder.root) }
+          : undefined;
+        const alias = this.canonical(path);
+        const custom = (bot ? own : global).find((r) => r.path === alias)?.mode;
+        try {
+          if (!valid) throw blocked();
+          const p = this.policy({ settings: { own, global }, writable, grants: [] }, path);
+          return {
+            path,
+            custom,
+            revision,
+            root,
+            canEnable: writable && this.locate(path).allowedWrite,
+            mode: p.mode,
+            writable: p.canWrite,
+            valid: true,
+          };
+        } catch {
+          return {
+            path,
+            custom,
+            revision,
+            root,
+            canEnable: false,
+            mode: 'none',
+            writable: false,
+            valid: false,
+          };
+        }
+      });
     return { items, management: !bot, version: selected ? this.editVersion(version, selected) : version };
   }
   save(input: unknown, peer?: Peer) {
     fields(input, ['memberId', 'version', 'path', 'mode', 'enableWrites']);
     const bot = input.memberId === undefined ? undefined : this.ledger.bot(safeId(input.memberId));
-    const path = parts(input.path).join('/');
+    const requested = parts(input.path).join('/');
+    if (this.roots.ownerOnly(requested) && !peer?.owner) throw new Fault('device_owner_required', 403);
+    const path = this.canonical(requested);
     const scope = bot ? 'bot:' + bot.id : 'global';
     const mode = oneOf(input.mode, ['none', 'read', 'write', 'ask', 'inherit'] as const);
     const enable = input.enableWrites === true;
@@ -251,7 +296,7 @@ export class DirectoryAccess {
     const base = enable ? this.locate(path) : undefined;
     this.app.store.transaction(() => {
       const { own, global, version } = this.settings(bot);
-      if (input.version !== this.editVersion(version, path)) throw new Fault('stale_settings', 409);
+      if (input.version !== this.editVersion(version, requested)) throw new Fault('stale_settings', 409);
       if (mode === 'inherit')
         this.db.prepare('DELETE FROM directory_rules WHERE scope=? AND path=?').run(scope, path);
       else {
@@ -279,8 +324,11 @@ export class DirectoryAccess {
       this.db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run('dir:' + scope, String(seq));
       if (base) this.db.prepare("INSERT OR REPLACE INTO meta VALUES('dir:global',?)").run(String(seq));
     });
-    if (base) this.roots.writable.add(base.root.root);
-    return this.read(bot?.id);
+    if (base) {
+      this.roots.writable.add(base.root.root);
+      this.roots.readOnly.delete(base.root.root);
+    }
+    return this.read(bot?.id, undefined, peer);
   }
 
   // Root changes and their default grant are committed together. No engine
@@ -292,6 +340,7 @@ export class DirectoryAccess {
     const action = oneOf(input.action, ['add', 'replace', 'remove', 'access'] as const);
     const old = action === 'add' ? '' : parts(input.path).join('/');
     const prior = this.roots.folders.get(old);
+    if (this.roots.ownerOnly(old) && !peer.owner) throw new Fault('device_owner_required', 403);
     const { version, global } = this.settings();
     if ((old && !prior) || input.version !== (old ? this.editVersion(version, old) : version))
       throw new Fault('stale_settings', 409);
@@ -301,6 +350,8 @@ export class DirectoryAccess {
       : action === 'access'
         ? prior
         : undefined;
+    const home = next && homeDirectory(next.root);
+    if (next && (this.roots.denied(next.root) || (home && !peer.owner))) throw blocked();
     const name = next ? basename(next.root) : old;
     const mode = next ? oneOf(input.mode, ['none', 'ask', 'read', 'write', 'inherit'] as const) : 'inherit';
     const writable = !!next && input.writable === true;
@@ -312,7 +363,8 @@ export class DirectoryAccess {
         (prior?.root === next.root && prior.identity === next.identity) ||
         [...this.roots.folders].some(
           ([key, r]) =>
-            key !== old && (key === name || within(r.root, next.root) || within(next.root, r.root)),
+            key !== old &&
+            (key === name || (!home && within(r.root, next.root)) || within(next.root, r.root)),
         )
       )
         throw new Fault('directory_overlap', 409);
@@ -334,12 +386,23 @@ export class DirectoryAccess {
       // Binding is by directory identity. A new target never inherits the
       // previous occupant's per-Bot overrides or nested grants.
       if (action !== 'access') {
+        if (this.roots.ownerOnly(old)) this.db.prepare("DELETE FROM meta WHERE key='dir:home'").run();
+        if (next && home) this.db.prepare("INSERT OR REPLACE INTO meta VALUES('dir:home',?)").run(next.root);
         for (const alias of new Set([old, name]))
           if (alias)
             this.db
               .prepare("DELETE FROM directory_rules WHERE path=? OR instr(path,?||'/')=1")
               .run(alias, alias);
         if (old && (old !== name || !next)) put.run(old, null, null, 0);
+        // Removing a narrower root must not silently grant access via HOME.
+        const fallback = prior && !homeDirectory(prior.root) && this.homePath(prior.root);
+        if (prior && fallback)
+          this.db
+            .prepare("INSERT OR REPLACE INTO directory_rules VALUES('global',?,'none',?)")
+            .run(
+              fallback,
+              digest([prior.root, this.roots.folders.get(basename(homedir()))!.identity, prior.identity]),
+            );
       }
       if (next) {
         put.run(name, next.root, next.identity, Number(writable));
@@ -361,12 +424,14 @@ export class DirectoryAccess {
     if (prior) {
       this.roots.folders.delete(old);
       this.roots.writable.delete(prior.root);
+      this.roots.readOnly.delete(prior.root);
     }
     if (next) {
       this.roots.folders.set(name, next);
       if (writable) this.roots.writable.add(next.root);
+      else this.roots.readOnly.add(next.root);
     }
-    return this.read();
+    return this.read(undefined, undefined, peer);
   }
 
   private context(state: State) {
@@ -425,8 +490,12 @@ export class DirectoryAccess {
       settings: { own, global },
       grants,
     } = ctx;
-    const r = match([...own, ...global], path);
-    const { linked, write } = this.locate(path);
+    path = this.canonical(path);
+    const { linked, write, abs } = this.locate(path);
+    const home = this.homePath(abs);
+    const local = match([...own, ...global], path);
+    const inherited = !local && home && home !== path ? match([...own, ...global], home) : undefined;
+    const r = local ?? inherited;
     // A parent grant must never silently include a newly linked project.
     const specific = (rule: Rule) => !linked || within(this.locate(rule.path).abs, String(linked.path));
     if (r && r.pin !== this.pin(r.path)) throw blocked();
@@ -436,28 +505,50 @@ export class DirectoryAccess {
       base === 'ask' &&
       grant &&
       specific(grant) &&
-      (!r || within(grant.path, r.path)) &&
+      (!local || within(grant.path, local.path)) &&
       grant.pin === this.pin(grant.path)
         ? grant
         : undefined;
     const allowed = temporary?.mode ?? base;
-    const canWrite = write && ctx.writable;
+    const canWrite = ctx.writable && write;
     return { mode: allowed === 'write' && !canWrite ? 'read' : allowed, canWrite, rule: temporary ?? r };
   }
   private request(state: State, a: Dict): DirectoryRequest {
     const ctx = this.context(state);
     const mode = oneOf(a.mode, ['read', 'write'] as const);
-    const path = parts(a.path).join('/');
+    const path = this.canonical(parts(a.path).join('/'));
     const policy = this.policy(ctx, path);
     if (policy.mode !== 'ask' || (mode === 'write' && !policy.canWrite)) throw blocked();
-    return { path, mode, pin: this.pin(path), version: ctx.settings.version, subject: ctx.bot.id };
+    return {
+      path,
+      mode,
+      pin: this.pin(path),
+      version: ctx.settings.version,
+      subject: ctx.bot.id,
+      rememberRead: mode === 'read' ? true : undefined,
+      ownerOnly: this.roots.ownerOnly(path) ? true : undefined,
+    };
   }
   check(state: State, request: DirectoryRequest, device?: string) {
     if (!device || (device !== 'server' && !this.app.devices.device(device).manage))
       throw new Fault('device_admin_required', 403);
+    if (device !== 'server' && this.roots.ownerOnly(request.path) && !this.app.devices.device(device).owner)
+      throw new Fault('device_owner_required', 403);
     const fresh = this.request(state, request);
     if (fresh.pin !== request.pin || fresh.version !== request.version || fresh.subject !== request.subject)
       throw new Fault('stale_settings', 409);
+  }
+  // Only the live request supplies the target, path and mode. Reuse the
+  // member rule so settings, revocation and Worker inheritance stay in sync.
+  remember(state: State, request: DirectoryRequest, device?: string) {
+    if (!device || !request.rememberRead || request.mode !== 'read') throw blocked();
+    this.check(state, request, device);
+    const { path, subject: memberId } = request;
+    this.save(
+      { path, memberId, mode: 'read', version: this.editVersion(request.version, path) },
+      device === 'server' ? administrator : this.app.devices.device(device),
+    );
+    if (this.pin(path) !== request.pin) throw new Fault('stale_settings', 409);
   }
   // Resolve opaque project aliases at call time. A previous alias cannot be
   // reused in a different project or after a folder was unlinked and re-added.
@@ -469,23 +560,35 @@ export class DirectoryAccess {
       !!this.app.harness?.additionalWrite(member) &&
       (member.id === bot.id || this.app.harness.additionalWrite(bot));
     const abs = join(root.path, ...rest);
+    if (this.roots.denied(abs)) throw blocked();
     if (this.allowedReadOnly(settings, abs)) write = false;
     return { ...root, write };
   }
-  private allowedReadOnly(settings: ProjectReader['settings'], abs: string) {
+  private allowedReadOnly(settings: ProjectReader['settings'], abs: string, transcriptOnly = false) {
     let readOnly = false;
     // A second alias must not bypass explicit member or global restrictions.
     for (const [key, base] of this.roots.folders) {
       if (!within(abs, base.root)) continue;
-      const rule = match([...settings.own, ...settings.global], key + abs.slice(base.root.length));
+      const logical = key + abs.slice(base.root.length);
+      if (this.canonical(logical) !== logical) continue;
+      const home = this.homePath(abs);
+      const rules = [...settings.own, ...settings.global];
+      const rule = match(rules, logical) ?? (home ? match(rules, home) : undefined);
       if (!rule) continue;
-      if (rule.mode === 'none' || rule.mode === 'ask' || this.pin(rule.path) !== rule.pin) throw blocked();
+      // Consent to read a linked transcript is independent of opening files.
+      // Explicit denials and replaced directories still invalidate access.
+      if (
+        rule.mode === 'none' ||
+        (rule.mode === 'ask' && !transcriptOnly) ||
+        this.pin(rule.path) !== rule.pin
+      )
+        throw blocked();
       if (rule.mode === 'read') readOnly = true;
     }
     return readOnly;
   }
-  checkProjectReader(bot: Member, cwd: string) {
-    this.allowedReadOnly(this.settings(bot), cwd);
+  checkProjectReader(bot: Member, cwd: string, transcriptOnly: boolean) {
+    this.allowedReadOnly(this.settings(bot), cwd, transcriptOnly);
   }
   // Use the same owner, pinned root and permissions for the next input as
   // for directory_files. The turn is still starting, so it cannot run a tool.
@@ -634,7 +737,7 @@ export class DirectoryAccess {
             ]);
           }
           parts(a.path);
-          const path = String(a.path);
+          const path = this.canonical(String(a.path));
           if (/^dir_[0-9a-f]{18}(?:\/|$)/.test(path)) return this.projectFile(state, ctx, path, a, signal);
           const { mode, rule } = this.policy(ctx, path);
           if (mode === 'ask') throw new Fault('directory_request_required', 403);
@@ -642,9 +745,14 @@ export class DirectoryAccess {
           if (a.content !== undefined) {
             if (mode !== 'write' || typeof a.content !== 'string' || !path.includes('/')) throw blocked();
             const parent = path.slice(0, path.lastIndexOf('/'));
-            if (!rule || !within(parent, rule.path)) throw blocked();
+            if (!rule) throw blocked();
+            // An inherited HOME rule was checked above. Walk from the
+            // more specific root's own pinned descriptor for the actual edit.
+            const inherited = !within(parent, rule.path);
+            if (inherited && !within(this.homePath(this.locate(parent).abs) ?? '', rule.path))
+              throw blocked();
             const content = a.content;
-            const result = this.walk(parent, rule, (dir) =>
+            const result = this.walk(parent, inherited ? undefined : rule, (dir) =>
               writeText(dir, path.slice(parent.length + 1), content, a.revision),
             );
             this.app.store.transaction(() =>

@@ -127,7 +127,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
     if (request.method === 'GET') {
       if (searchParams.has('sessionId') && app.work.ledger.removedSession(searchParams.get('sessionId')!))
         throw new Fault('project_not_found',404);
-      if (pathname === '/v1/directories' && app.directories) return json(response,200,app.directories.read(searchParams.get('memberId') ?? undefined, searchParams.get('path') || undefined));
+      if (pathname === '/v1/directories' && app.directories) return json(response,200,app.directories.read(searchParams.get('memberId') ?? undefined, searchParams.get('path') || undefined, peer));
       if(pathname==='/v1/connections'&&app.work.connections)return json(response,200,app.work.connections.page(Object.fromEntries(searchParams)));
       if (pathname === '/v1/presets') return json(response,200,app.presets.read());
       if (pathname === '/v1/harness' && app.harness)
@@ -207,7 +207,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
           if (!peer.manage) throw new Fault('device_admin_required', 403);
           if (searchParams.get('server') !== '1' || !config.folders?.enabled)
             throw new Fault('invalid_project_path', 400);
-          page = await config.folders.browse(path, chunk);
+          page = await config.folders.browse(path, chunk, !!peer.owner);
         } else if (searchParams.has('memberId')) {
           const member = app.work.ledger.member(safeId(searchParams.get('memberId')));
           page = await app.work.files.browseMember(member.scope, path, chunk);

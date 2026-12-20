@@ -26,7 +26,20 @@ export function directory(path: string) {
   return identity(item);
 }
 export const within = (file: string, base: string) => file === base || file.startsWith(base + sep);
-export const reserved = (state: string[]) => [resolve(import.meta.dirname, '../..'), ...state];
+// File roots may include HOME. Protected subtrees are excluded even when
+// they are not hidden, for example operator-managed service backups.
+export function reserved(state: string[]) {
+  const hidden = (process.env.BOTMELD_FILE_EXCLUDES ?? '').split(delimiter).filter(Boolean);
+  if (hidden.some((path) => !isAbsolute(path) || resolve(path) === '/'))
+    throw new Fault('repository_configuration', 409);
+  return [resolve(import.meta.dirname, '../..'), ...state, ...hidden.map((p) => resolve(p))];
+}
+
+export function homeDirectory(path: string) {
+  return (
+    path === homedir() && path !== '/' && path !== '/root' && path.split('/').slice(1).every(displayable)
+  );
+}
 export function roots(input = process.env.BOTMELD_PROJECT_ROOTS ?? '') {
   const values = new Set(input.split(delimiter).filter(Boolean));
   return [...values].map((value) => {
@@ -63,10 +76,10 @@ export function displayable(name: string) {
     !!name &&
     !name.startsWith('.') &&
     !/[\\/\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(name) &&
-    !/^(?:node_modules|auth|tokens?|credentials?|secrets?|private[-_]keys?|id_(?:rsa|ed25519|ecdsa|dsa))(?:[.-]|$)/i.test(
+    !/^(?:node_modules|auth|tokens?|credentials?|secrets?|private[-_]keys?|ssh|gnupg|keyrings?|keystores?|passwords?|api[-_]keys?|access[-_]tokens?|refresh[-_]tokens?|oauth[-_]tokens?|service[-_]accounts?|id_(?:rsa|ed25519|ecdsa|dsa))(?:[.-]|$)/i.test(
       name,
     ) &&
-    !/\.(?:key|pem|p12|pfx|kdbx|jks|ppk|env|sqlite3?|db|bak)$/i.test(name)
+    !/\.(?:key|pem|p8|p12|pfx|kdbx?|jks|ppk|keystore|gpg|asc|private|env|sqlite3?|db|bak)$/i.test(name)
   );
 }
 

@@ -47,7 +47,9 @@ export type Decision =
       restriction?: 'missing_target' | 'broader_permission' | 'unsupported_operation';
       nested?: true;
     };
-export type Answer = { answers: Record<string, string[]> } | { decision: 'accept' | 'decline' | 'cancel' };
+export type Answer =
+  | { answers: Record<string, string[]> }
+  | { decision: 'accept' | 'decline' | 'cancel'; rememberRead?: true };
 export type TurnStatus = 'completed' | 'interrupted' | 'failed';
 type Issue =
   | 'quota_exhausted'

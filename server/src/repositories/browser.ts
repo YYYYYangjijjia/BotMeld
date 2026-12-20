@@ -10,6 +10,7 @@ import {
   directory,
   displayable,
   identity,
+  homeDirectory,
   reserved,
   roots,
   trusted,
@@ -97,10 +98,13 @@ export class RepositoryBrowser {
     return key;
   }
 
-  pick(key: string, peer: Peer) {
+  pick(key: string, peer: Peer, files = false) {
     const item = this.picks.get(key);
     if (!item) throw changed();
     if (item.personal && !peer.owner) throw unavailable();
+    // v0.3.17 uses the same picker for files and projects. The HOME key
+    // cannot be spent on project previews or native workspaces.
+    if (homeDirectory(item.path) && (!files || !peer.owner)) throw unavailable();
     return item;
   }
 
@@ -108,10 +112,14 @@ export class RepositoryBrowser {
   // the current device, shared locations and directory identity at commit.
   fileLocation(key: string, peer: Peer) {
     if (!peer.manage) throw unavailable();
-    const { path, identity: pin } = this.pick(key, peer);
+    const { path, identity: pin } = this.pick(key, peer, true);
     const shared = this.shared();
-    if (!this.allowed(path, peer, shared) || !this.selectable(path) ||
-      (!peer.owner && !shared.some(base => path !== base && within(path, base)))) throw unavailable();
+    if (
+      !this.allowed(path, peer, shared) ||
+      (!this.selectable(path) && !(peer.owner && homeDirectory(path))) ||
+      (!peer.owner && !shared.some((base) => path !== base && within(path, base)))
+    )
+      throw unavailable();
     if (directory(path) !== pin) throw changed();
     return { root: path, identity: pin };
   }
@@ -178,8 +186,11 @@ export class RepositoryBrowser {
         dir.closeSync();
       }
       const location = { path, identity: id, personal };
+      const normal = this.selectable(path);
       const key =
-        owned && this.selectable(path) && (!personal || peer.owner) ? this.remember(location) : undefined;
+        owned && ((normal && (!personal || peer.owner)) || (peer.owner && homeDirectory(path)))
+          ? this.remember(location)
+          : undefined;
       const existing =
         key &&
         this.db.prepare('SELECT project FROM project_repositories WHERE path=? AND identity=?').get(path, id);
@@ -192,7 +203,7 @@ export class RepositoryBrowser {
         existing: !!existing,
         parent: path !== parent && this.allowed(parent, peer, shared) ? parent : undefined,
         share:
-          peer.owner && !roots().includes(path) && key
+          normal && peer.owner && !roots().includes(path) && key
             ? shared.includes(path)
               ? 'remove'
               : 'add'

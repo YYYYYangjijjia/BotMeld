@@ -3,7 +3,16 @@ import { constants, type Stats } from 'node:fs';
 import { open, opendir, lstat, type FileHandle } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { digest, Fault } from './common.ts';
-import { directory as pin, displayable, identity, roots, trusted } from './repositories/paths.ts';
+import {
+  directory as pin,
+  displayable,
+  homeDirectory,
+  identity,
+  reserved as protectedLocations,
+  roots,
+  trusted,
+  within,
+} from './repositories/paths.ts';
 
 const maxBytes = 256 * 1024;
 const maxDownload = 32 * 1024 * 1024;
@@ -26,6 +35,8 @@ export function serverFolders(input: string, reserved: string[], writeRoots = ''
       name TEXT PRIMARY KEY, root TEXT, identity TEXT, writable INTEGER NOT NULL) STRICT`);
     return store.prepare('SELECT * FROM directory_roots ORDER BY name').all();
   }
+  const protectedPaths = protectedLocations(reserved);
+  const denied = (path: string) => protectedPaths.some((base) => within(path, base));
   const saved = db ? overrides(db) : [];
   const hidden = new Set(saved.map((r) => r.name));
 
@@ -47,40 +58,76 @@ export function serverFolders(input: string, reserved: string[], writeRoots = ''
   const writable = new Set(roots(writeRoots).filter((path) => !hidden.has(basename(path))));
   for (const path of writable)
     if (folders.get(basename(path))?.root !== path) throw new Fault('repository_configuration', 409);
+  // An explicit client-side write ceiling on a child survives a later HOME grant.
+  const readOnly = new Set<string>();
   function restore(store: DatabaseSync) {
+    const originalHome = store.prepare("SELECT value FROM meta WHERE key='dir:home'").get()?.value;
     for (const row of db === store ? saved : overrides(store)) {
       const name = String(row.name);
       const prior = folders.get(name);
-      if (prior) writable.delete(prior.root);
+      if (prior) {
+        writable.delete(prior.root);
+        readOnly.delete(prior.root);
+      }
       folders.delete(name);
       if (row.root === null) continue;
       const root = String(row.root);
       if (
         basename(root) !== name ||
-        reserved.some((p) => p === root || p.startsWith(root + '/') || root.startsWith(p + '/'))
+        denied(root) ||
+        (originalHome === root
+          ? !homeDirectory(root)
+          : homeDirectory(root) || reserved.some((p) => within(p, root)))
       )
         continue;
       folders.set(name, { root, identity: String(row.identity) });
       if (row.writable) writable.add(root);
+      else readOnly.add(root);
     }
   }
   return {
     folders,
     writable,
+    readOnly,
+    denied,
     restore,
+    ownerOnly(path: string) {
+      const folder = folders.get(path.split('/')[0]!);
+      return !!folder && homeDirectory(folder.root);
+    },
     get enabled() {
       return folders.size > 0;
     },
-    async browse(path: string, chunk?: ReadChunk): Promise<Result> {
+    async browse(path: string, chunk?: ReadChunk, owner = true): Promise<Result> {
       if (!path && !chunk)
         return {
-          items: Array.from(folders.keys(), (name) => ({ name, folder: true, bytes: 0, updatedAt: 0 })),
+          items: [...folders.keys()]
+            .filter((name) => (owner || !this.ownerOnly(name)) && !denied(folders.get(name)!.root))
+            .map((name) => ({ name, folder: true, bytes: 0, updatedAt: 0 })),
           limited: false,
         };
       const [name, ...parts] = path.split('/');
       const folder = folders.get(name!);
-      if (!folder || parts.includes('')) throw new Fault('invalid_project_path', 400);
-      const result = await projectFiles(folder.root, '', parts.join('/'), folder.identity, chunk);
+      if (
+        !folder ||
+        parts.includes('') ||
+        (!owner && this.ownerOnly(path)) ||
+        denied(join(folder.root, ...parts))
+      )
+        throw new Fault('invalid_project_path', 400);
+      // A nested mount keeps its own identity even through the HOME picker.
+      const pins = new Map([...folders.values()].map((entry) => [entry.root, entry.identity]));
+      const result = await projectFiles(
+        folder.root,
+        '',
+        parts.join('/'),
+        folder.identity,
+        chunk,
+        'projects',
+        pins,
+      );
+      if ('items' in result)
+        result.items = result.items.filter((item) => !denied(join(folder.root, ...parts, item.name)));
       if (folders.get(name!) !== folder) throw new Fault('project_file_changed', 409);
       return result;
     },
@@ -97,6 +144,7 @@ export async function projectFiles(
   externalId?: string,
   chunk?: ReadChunk,
   group: 'projects' | 'bots' = 'projects',
+  pins?: ReadonlyMap<string, string>,
 ): Promise<Result> {
   const parts = path ? path.split('/') : [];
   if (
@@ -130,6 +178,9 @@ export async function projectFiles(
       );
       handles.push(child);
       const info = await child.stat();
+      const expected = pins?.get(join(root, ...walk.slice(0, i + 1)));
+      if (expected && (!info.isDirectory() || identity(info) !== expected))
+        throw new Fault('repository_changed', 409);
       if (externalId ? !trusted(info) : info.uid !== owner || info.mode & 0o022)
         throw new Fault('project_file_unavailable', 404);
       if (info.isDirectory()) {
@@ -176,6 +227,8 @@ export async function projectFiles(
       )
         continue;
       const info = await lstat(entry(dir, row.name));
+      const expected = pins?.get(join(root, ...walk, row.name));
+      if (expected && (!info.isDirectory() || identity(info) !== expected)) continue;
       if (
         (externalId ? !trusted(info) : info.uid !== owner || info.mode & 0o022) ||
         (!info.isDirectory() && (!info.isFile() || info.nlink !== 1))

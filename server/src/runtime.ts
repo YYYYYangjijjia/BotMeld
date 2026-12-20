@@ -777,12 +777,27 @@ export class Runtime {
         const { turnId } = request;
         if (request.via === 'message' && !current && state.queue.length >= 16)
           throw new Fault('queue_full', 409);
-        if (request.request.kind === 'approval' && request.request.directory &&
-            'decision' in c.answer && c.answer.decision === 'accept') {
-          if (!this.directories || !current || !c.revision) throw new Fault('directory_denied',403);
-          this.directories.check(state, request.request.directory, device);
+        const answer = c.answer;
+        const remember = 'decision' in answer && answer.rememberRead;
+        const dir = request.request.kind === 'approval' && request.request.directory;
+        if (remember) {
+          const host = s.host;
+          const access = this.directories;
+          if (!dir || !access || !host || !current || !c.revision || request.via === 'message' ||
+              answer.decision !== 'accept' || c.id.startsWith('rule_'))
+            throw new Fault('invalid_decision', 400);
+          this.store.transaction(() => {
+            access.remember(state, dir, device);
+            Object.assign(receipt, this.decisions.records.start(c));
+            host.answer(c.requestId, c.answer);
+          });
+        } else {
+          if (dir && 'decision' in answer && answer.decision === 'accept') {
+            if (!this.directories || !current || !c.revision) throw new Fault('directory_denied',403);
+            this.directories.check(state, dir, device);
+          }
+          Object.assign(receipt, this.decisions.records.start(c));
         }
-        Object.assign(receipt, this.decisions.records.start(c));
         if (request.via === 'message') {
           const text = messageAnswer(request.request, c.answer);
           if (current) {
@@ -818,7 +833,7 @@ export class Runtime {
             },
             'user',
           );
-        } else {
+        } else if (!remember) {
           if (!s.host) throw new Fault('request_expired', 409);
           s.host.answer(c.requestId, c.answer);
         }

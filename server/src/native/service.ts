@@ -478,7 +478,7 @@ export class NativeSessions {
           ) throw denied();
           if (share) this.access.location(link);
           if (limited(link) && writable) throw denied();
-          for (const id of ids) this.access.location(link, id);
+          for (const id of ids) this.access.location(link, id, writable);
           if (writable) {
             this.access.write(projectId);
             if (

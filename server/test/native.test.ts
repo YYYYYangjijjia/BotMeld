@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import type { NativeExecution, NativeProvider, NativeResult, NativeThread } from '../src/native/provider.ts';
 import type { NativePage, NativeRow } from '../src/native/contracts.ts';
 import { NativeJournal } from '../src/native/journal.ts';
+import { DirectoryAccess } from '../src/directory-access.ts';
+import { serverFolders } from '../src/project-files.ts';
 import { randomUUID } from 'node:crypto';
 import { administrator } from '../src/devices.ts';
 import { Store } from '../src/store.ts';
@@ -631,6 +633,42 @@ test('resident Bot proposals need a human decision, native binding is independen
     request(a, '/work', { ...proposal, id: 'late', proposalId: refused.id }),
     /stale_bot_proposal/,
   );
+});
+
+test('asking before file access does not hide authorized native history or break repeated batch binding', async (t) => {
+  const { app, alice, link, edit, grant, snapshots, calls, script } = await suite(t);
+  const botId = alice.memberId!;
+  const cwd = snapshots.get('one')!.cwd;
+  const roots = serverFolders(join(cwd, '..'), []);
+  const dirs = new DirectoryAccess(app, roots);
+  app.directories = dirs;
+  const path = [...roots.folders.keys()][0]!;
+  const rule = (mode: string) =>
+    dirs.save({ path, mode, version: dirs.read(undefined, path).version }, administrator);
+  const rows = [await link(0), await link(1)];
+  rule('ask');
+  const visible = () => app.native!.forBot(projectId, botId);
+  for (const row of rows) {
+    const bound = await edit(row, 'bindReadOnly', { botId, confirm: true });
+    assert.equal(bound.projectRead, true);
+    assert.ok(bound.allowedBots.includes(botId));
+    assert.ok((await app.native!.readForBot(projectId, row.key, botId)).messages?.length);
+    await assert.rejects(grant(bound), /directory_denied/);
+  }
+  assert.equal(visible().length, 2);
+  assert.ok(visible().every((r) => !r.canRelay));
+  assert.match(await script('owner', 'directory_files', { path }), /directory_request_required/);
+  rule('none');
+  assert.deepEqual(visible(), []);
+  assert.throws(() => app.native!.readForBot(projectId, rows[0]!.key, botId), /native_denied/);
+  rule('ask');
+  const one = visible()[0]!;
+  await edit({ ...rows.find((r) => r.key === one.key)!, version: one.version }, 'grant', {
+    allowedBots: [],
+    writable: false,
+  });
+  assert.equal(visible().length, 1);
+  assert.equal(calls.length, 0);
 });
 
 test('external activity can advance during a read-only link but cannot replace the identity', async (t) => {

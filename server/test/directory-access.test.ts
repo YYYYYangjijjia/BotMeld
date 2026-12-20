@@ -99,6 +99,116 @@ test('directory approvals are live human decisions, not ordinary chat or permane
   await assert.rejects(request(admin, '/commands', { ...answer, id: 'again' }), /expired/);
   assert.match(await script('alice', 'directory_files', { path: 'Data/Study/note.md' }), /request_required/);
 });
+test('remembered reads persist for the named Bot only and respect the original folder, revocation and replay', async (t) => {
+  const { app, admin, pair, chat, script, replies, state, bot, dir, save } = await suite(t);
+  const manager = (await pair('ios', true)).c;
+  const guest = (await pair('android')).c;
+  await chat('alice', 'Test folder request');
+  await until(() => !!app.decisions.list().items.length);
+  const q = app.decisions.list().items[0]!;
+  assert.equal(q.request.kind, 'approval');
+  assert.equal(q.request.directory?.rememberRead, true);
+  assert.equal(q.request.directory?.subject, bot.id);
+  const answer = {
+    id: 'remember',
+    sessionId: 'alice',
+    kind: 'answer',
+    requestId: q.requestId,
+    revision: q.revision,
+    answer: { decision: 'accept', rememberRead: true },
+  };
+  await assert.rejects(request(guest, '/commands', { ...answer, id: 'guest' }), /device_admin_required/);
+  await assert.rejects(
+    request(admin, '/commands', {
+      ...answer,
+      id: 'forged',
+      answer: { ...answer.answer, path: 'Data' },
+    }),
+    /invalid_answer/,
+  );
+  const receipt = await request(manager, '/commands', answer);
+  await until(() => !state('alice')?.active);
+  assert.match(replies('alice').at(-1)!.text, /hello/);
+  assert.equal(app.decisions.records.get(q.requestId)?.phase, 'applied');
+  assert.equal(dir.read(bot.id).items.find((r) => r.path === 'Data/Study')?.custom, 'read');
+  const io = (sid: string, path = 'Data/Study/note.md', content?: string) =>
+    script(sid, 'directory_files', { path, content });
+  assert.match(await io('alice'), /hello/);
+  assert.match(await io('alice', 'Data'), /request_required/);
+  assert.match(await io('alice', 'Data/Study/new.md', 'no'), /denied/);
+  assert.match(await io('bob'), /request_required/);
+  save('Data/Study', 'inherit', bot.id);
+  assert.deepEqual(await request(manager, '/commands', answer), receipt);
+  await assert.rejects(request(admin, '/commands', { ...answer, id: 'late' }), /expired/);
+  assert.match(await io('alice'), /request_required/);
+});
+test('a write request cannot be turned into a standing grant by an answer', async (t) => {
+  const { app, admin, chat, dir, bot } = await suite(t);
+  await chat(
+    'alice',
+    'Test tool:' +
+      JSON.stringify({
+        tool: 'directory_request',
+        args: { path: 'Data/Study', mode: 'write', reason: 'Update report' },
+      }),
+  );
+  await until(() => !!app.decisions.list().items.length);
+  const q = app.decisions.list().items[0]!;
+  assert.equal(q.request.kind, 'approval');
+  assert.equal(q.request.directory?.rememberRead, undefined);
+  const answer = { kind: 'answer', requestId: q.requestId, revision: q.revision, sessionId: 'alice' };
+  await assert.rejects(
+    request(admin, '/commands', {
+      ...answer,
+      id: 'bad-write',
+      answer: { decision: 'accept', rememberRead: true },
+    }),
+    /directory_denied/,
+  );
+  assert.equal(
+    dir.read(bot.id).items.some((r) => r.custom),
+    false,
+  );
+  await request(admin, '/commands', { ...answer, id: 'declined', answer: { decision: 'decline' } });
+});
+test('remembering a Worker read uses the task owner and rejects a stale approval', async (t) => {
+  const { task, app, admin, worker, save, bot, dir, script } = await suite(t);
+  const id = task('alice', 'study', 'folder-request');
+  await until(() => !!app.decisions.list('alice').items.length);
+  const q = app.decisions.list('alice').items[0]!;
+  assert.equal(q.executorSession, worker(id).sessionId);
+  const payload = {
+    id: 'worker-read',
+    sessionId: 'alice',
+    kind: 'answer',
+    requestId: q.requestId,
+    revision: q.revision,
+    answer: { decision: 'accept', rememberRead: true },
+  };
+  await request(admin, '/commands', payload);
+  await until(() => app.decisions.records.get(q.requestId)?.phase === 'applied');
+  assert.equal(dir.read(bot.id).items.find((r) => r.path === 'Data/Study')?.custom, 'read');
+  assert.match(await script('alice', 'directory_files', { path: 'Data/Study/note.md' }), /hello/);
+  const second = task('bob', 'other', 'folder-request');
+  await until(() => !!app.decisions.list('bob').items.length);
+  const other = app.decisions.list('bob').items[0]!;
+  assert.equal(other.executorSession, worker(second).sessionId);
+  save('Data', 'none');
+  await assert.rejects(
+    request(admin, '/commands', {
+      ...payload,
+      id: 'stale-worker',
+      sessionId: 'bob',
+      requestId: other.requestId,
+      revision: other.revision,
+    }),
+    /denied|stale/,
+  );
+  assert.equal(
+    dir.read(app.work.ledger.actor('bob')!.id).items.some((r) => r.custom === 'read'),
+    false,
+  );
+});
 test('reused project worker follows live rules of its current task owner', async (t) => {
   const { cmd, l, dir, save, app, task, worker } = await suite(t);
   const a = cmd('home', 'project', { projectId: 'sample', name: 'Example' });

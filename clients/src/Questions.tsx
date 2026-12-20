@@ -2,7 +2,7 @@ import { tr, translated } from './locale.ts';
 import { useState } from 'react';
 import { Check, ChevronRight, MessageCircleReply, MessageSquareText, ShieldCheck } from 'lucide-react';
 import type { Issue } from './api.ts';
-import { issueText, memberName, phases, useAction, useUI } from './context.ts';
+import { issueText, memberName, phases, useAction, useRead, useUI } from './context.ts';
 import { Avatar, Footer, Icon, Row, Time } from './shared.tsx';
 
 function origin(i: Issue, selected?: string) {
@@ -81,6 +81,12 @@ export function Question({ issue: i }: { issue: Issue }) {
   const q = i.request;
   const live = pending.some((v) => v.requestId === i.requestId && v.revision === i.revision && !v.automatic);
   const disabled = !online || !live || closed || busy;
+  const folder = q.kind === 'approval' ? q.directory : undefined;
+  const owner = useRead('devices', () => api.call('devices'), true, !!(folder?.ownerOnly && live && data.account?.manage));
+  const canApprove = !!data.account?.manage && (!folder?.ownerOnly || !!owner.value?.self?.owner);
+  const subject = folder?.rememberRead && folder.mode === 'read'
+    ? home.members.find((m) => m.id === folder.subject)
+    : undefined;
   const action = (answer: unknown) => {
     if (disabled) return;
     void run(async () => {
@@ -128,11 +134,16 @@ export function Question({ issue: i }: { issue: Issue }) {
       </div>
       {q.kind === 'approval' ? (
         <>
-          <h3>{q.directory ? tr('临时目录授权') : q.operation === 'command' ? tr('执行命令') : tr('写入文件')}</h3>
+          <h3>{q.directory ? tr('目录访问授权') : q.operation === 'command' ? tr('执行命令') : tr('写入文件')}</h3>
           {q.directory && <>
             <strong>{q.directory.mode==='write'?tr('可读写'):tr('只读')} · <bdi>{q.directory.path}</bdi></strong>
-            <p>{i.taskId ? tr('仅限本次执行。') : tr('仅限本轮对话及由本轮直接派出的任务。')}</p>
-            {!data.account?.manage && <small>{tr('请在管理设备上批准目录访问。')}</small>}
+            {live && <>
+              <p>{tr('批准本次')} · {i.taskId ? tr('仅限本次执行。') : tr('仅限本轮对话及由本轮直接派出的任务。')}</p>
+              {subject && canApprove && <small>
+                {tr('始终允许后，{0} 和由它负责的 Worker 可读取此目录及子目录。可在成员设置中撤销。', subject.name)}
+              </small>}
+              {!canApprove && <small>{folder?.ownerOnly ? tr('请在最高权限设备上批准主目录访问。') : tr('请在管理设备上批准目录访问。')}</small>}
+            </>}
           </>}
           <p>{q.detail}</p>
           {q.command && <pre>{q.command}</pre>}
@@ -151,7 +162,7 @@ export function Question({ issue: i }: { issue: Issue }) {
                 .map((opt) => (
                   <button
                     type="button"
-                    disabled={disabled || (!!q.directory && opt==='accept' && !data.account?.manage)}
+                    disabled={disabled || (!!folder && opt==='accept' && !canApprove)}
                     key={opt}
                     className={opt === 'accept' ? 'primary' : 'secondary'}
                     onClick={() => action({ decision: opt })}
@@ -159,6 +170,12 @@ export function Question({ issue: i }: { issue: Issue }) {
                     {responses[opt]}
                   </button>
                 ))}
+              {subject && canApprove && q.choices.includes('accept') && (
+                <button type="button" className="secondary" disabled={disabled}
+                  onClick={() => action({ decision: 'accept', rememberRead: true })}>
+                  {tr('始终允许 {0} 只读', subject.name)}
+                </button>
+              )}
             </div>
           )}
         </>
@@ -235,7 +252,9 @@ export function Question({ issue: i }: { issue: Issue }) {
           <div className="notice">
             {phases[i.phase]}
             {i.actor === 'member' ? tr(' · 助手处理') : i.actor === 'user' ? tr(' · 人工处理') : ''}
-            {i.answer && 'decision' in i.answer && ' · ' + responses[i.answer.decision]}
+            {i.answer && 'decision' in i.answer && ' · ' + (i.answer.rememberRead && folder
+              ? tr('始终允许 {0} 只读', memberName(home, folder.subject))
+              : responses[i.answer.decision])}
           </div>
           {i.answer && 'answers' in i.answer && <p>{Object.values(i.answer.answers).flat().join('\n')}</p>}
           <div className="milestones">

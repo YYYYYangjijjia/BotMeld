@@ -47,12 +47,12 @@ export class Access {
     if (source.project !== projectId) throw changed();
     return source.pin;
   }
-  location(link: Link, botId?: string) {
+  location(link: Link, botId?: string, writable = link.writable) {
     const place = link.origin ?? link.thread.readLocation;
     const cwd = link.thread.readLocation?.cwd ?? link.thread.cwd;
     if (botId && this.app.directories) {
       const bot = this.bot(link.projectId, botId);
-      this.app.directories.checkProjectReader(bot, cwd);
+      this.app.directories.checkProjectReader(bot, cwd, !writable);
     }
     if (!place) return;
     const source = this.source(cwd);

@@ -97,8 +97,11 @@ export function parseCommand(value: unknown): Command {
       const v = value.answer;
       const requestId = safeId(value.requestId);
       const revision = value.revision === undefined ? undefined : safeId(value.revision);
-      if (!record(v) || Object.keys(v).length !== 1) throw new Fault('invalid_answer', 400);
-      if (v.decision === 'accept' || v.decision === 'decline' || v.decision === 'cancel') {
+      if (!record(v)) throw new Fault('invalid_answer', 400);
+      if (v.decision === 'accept' && v.rememberRead === true && Object.keys(v).length === 2) {
+        parsed = { ...key, kind, requestId, revision, answer: { decision: 'accept', rememberRead: true } };
+      } else if (Object.keys(v).length !== 1) throw new Fault('invalid_answer', 400);
+      else if (v.decision === 'accept' || v.decision === 'decline' || v.decision === 'cancel') {
         parsed = { ...key, kind, requestId, revision, answer: { decision: v.decision } };
       } else if (record(v.answers)) {
         const answers: Record<string, string[]> = Object.create(null);
