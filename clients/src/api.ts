@@ -70,6 +70,7 @@ export type Home = Snapshot & {
   memoryTools?: boolean;
   nativeSessions?: boolean;
   conversationPins?: boolean;
+  repositoryBrowser?: boolean;
   petAccessories?: boolean;
   serverPresets?: boolean;
   presetsVersion?: number;

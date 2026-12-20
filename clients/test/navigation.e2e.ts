@@ -258,7 +258,7 @@ test(
     t.after(() => s.server.close());
     s.w.register('a', 'Anna');
     await s.chat('a', 'First');
-    const { page: p, size, close } = await desktop();
+    const { page: p, size, close, shot } = await desktop();
     t.after(close);
     await pair(p, s.server.port, await s.invite(s.admin, true));
     await size(390, 844);
@@ -269,8 +269,10 @@ test(
     // Mouse drags miss touch-action cancellation and clicks synthesized on release.
     const cdp = await p.context().newCDPSession(p);
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x = 0, y = 0) =>
-      cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', x = 0, y = 0, timestamp?: number) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type, timestamp, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{ x, y }],
+      });
     const drag = async (from: number, to: number, end = y) => {
       await touch('touchStart', from, y);
       for (let i = 1; i <= 8; i++)
@@ -284,12 +286,48 @@ test(
     await on('messages');
     await drag(130, 260);
     assert.equal(await drawer.isVisible(), false);
+    // In the wider edge strip, the drawer should follow the finger 1:1 before release.
+    await touch('touchStart', 50, y);
+    await touch('touchMove', 98, y + 12);
+    await touch('touchMove', 160, y + 30);
+    await p.waitForFunction(() => {
+      const right = document.querySelector('nav.left')!.getBoundingClientRect().right;
+      return right > 105 && right < 115;
+    }, undefined, { timeout: 3000 });
+    await touch('touchCancel');
+    await drawer.waitFor({ state: 'hidden' });
+    await on('messages');
+    // A short deliberate flick also opens the drawer. CDP timestamps are seconds.
+    const now = Date.now() / 1000;
+    await touch('touchStart', 45, y, now);
+    await touch('touchMove', 63, y, now + 0.016);
+    await touch('touchMove', 79, y, now + 0.032);
+    await touch('touchEnd', 0, 0, now + 0.04);
+    await p.locator('.show-left > nav.left').waitFor();
+    await drag(190, 95);
+    await drawer.waitFor({ state: 'hidden' });
+    await on('messages');
     await drag(12, 172);
     await drawer.waitFor();
     await p.getByRole('button', { name: '关闭导航' }).click();
     await on('messages');
-    await drag(242, 80);
+    await touch('touchStart', 242, y);
+    await touch('touchMove', 192, y);
+    await touch('touchMove', 47, y);
+    await p.waitForFunction(() => {
+      const bounds = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const left = bounds('[data-view="messages"] > header');
+      const right = bounds('[data-view="projects"][inert] > header');
+      const action = bounds('.mobile-home .mobile-new');
+      const slider = bounds('.mobile-tab-slider');
+      return Math.abs(left.x + 195) < 1 && Math.abs(right.x - left.right) < 1 &&
+        Math.abs(action.right - (left.right - 20)) < 1 &&
+        Math.abs(slider.left - (14 + slider.width / 2)) < 1;
+    }, undefined, {timeout: 3000});
+    await shot('phone-between-pages');
+    await touch('touchEnd');
     await on('projects');
+    await p.waitForFunction(() => Math.abs(document.querySelector('[data-view="projects"]')!.getBoundingClientRect().x) < 1);
     await drag(263, 74);
     await on('me');
     await drag(76, 267);

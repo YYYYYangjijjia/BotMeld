@@ -64,6 +64,7 @@ export function workspace(app: Runtime, device = 'server') {
     attachmentSave: true,
     nativeSessions: !!app.native,
     conversationPins: true,
+    repositoryBrowser: true,
     serverPresets: true,
     presetsVersion: app.presets.version,
     sourceLinks: app.independent.links(),

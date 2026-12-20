@@ -23,7 +23,7 @@ function line(file: string) {
 
 // A linked worktree is accepted only when its primary checkout is also
 // approved and both pointers agree. No arbitrary gitdir or bare repository.
-export function locate(path: string, state: string[]): Git | undefined {
+export function locate(path: string, state: string[], approved?: string[]): Git | undefined {
   const dot = join(path, '.git');
   const info = lstatSync(dot, { throwIfNoEntry: false });
   if (!info) {
@@ -42,7 +42,7 @@ export function locate(path: string, state: string[]): Git | undefined {
     common = dirname(group);
   if (basename(group) !== 'worktrees' || basename(common) !== '.git' || !displayable(basename(local)))
     throw unsafe();
-  validate(dirname(common), state);
+  validate(dirname(common), state, approved);
   const family = directory(common);
   directory(group);
   const id = directory(local);

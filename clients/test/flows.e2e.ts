@@ -738,6 +738,7 @@ test(
     const { p, sheet, button, tab, shot, closed, app, size } = await open(t);
     await button('接入已有项目').click();
     await sheet.getByText('FieldNotes', { exact: true }).click();
+    await button('只读预览此目录').click();
     await sheet.getByText('README.md', { exact: true }).waitFor();
     await shot('project-preview');
     await button('选择团队与权限').click();
@@ -1938,5 +1939,60 @@ test(
       assert.equal(await draft.inputValue(), '未发送草稿');
     }
     assert.equal(app.devices.list().length, 3);
+  },
+);
+
+test(
+  'server folder picker shares a root, remembers favorites and connects a nested project on a phone',
+  { timeout: 40000 },
+  async (t) => {
+    const base = mkdtempSync(join(tmpdir(), 'bm-tree-'));
+    const data = join(base, '实验资料');
+    mkdirSync(join(data, 'Project A'), { recursive: true });
+    const prior = process.env.BOTMELD_PROJECT_ROOTS;
+    delete process.env.BOTMELD_PROJECT_ROOTS;
+    t.after(() => {
+      rmSync(base, { recursive: true, force: true });
+      if (prior !== undefined) process.env.BOTMELD_PROJECT_ROOTS = prior;
+    });
+    const { p, sheet, button, server, pair: device, invite, l } = await open(t);
+    await button('接入已有项目').click();
+    const address = sheet.getByLabel('服务器绝对路径');
+    await address.fill(data);
+    await address.press('Enter');
+    await button('收藏此目录').click();
+    await button('取消收藏').waitFor();
+    await button('上一级目录').click();
+    await sheet.getByText('实验资料', { exact: true }).waitFor();
+    await sheet.getByLabel('切换位置').selectOption(data);
+    await sheet.getByText('Project A', { exact: true }).waitFor();
+    await button('开放给管理设备').click();
+    await sheet.locator('button.destructive').click();
+    await button('取消开放').waitFor();
+    assert.equal(await p.locator('dialog[open]').count(), 1);
+    const phone = await desktop();
+    t.after(phone.close);
+    // A manager invite issued by a phone does not grant the test desktop owner access.
+    const issuer = await device('ios', true);
+    await pair(phone.page, server.port, await invite(issuer.c, true));
+    await phone.size(375, 812);
+    await phone.page.reload();
+    const mobile = phone.page;
+    await mobile.locator('.mobile-tabs').getByRole('button', { name: '项目' }).click();
+    await mobile.getByRole('button', { name: '接入已有项目' }).click();
+    const pane = mobile.locator('dialog .sheet-body:not([hidden])');
+    await pane.getByText('Project A', { exact: true }).click();
+    await pane.getByRole('button', { name: '只读预览此目录' }).waitFor();
+    assert.equal(await pane.getByRole('button', { name: '开放给管理设备' }).count(), 0);
+    assert.ok(await pane.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
+    await pane.getByRole('button', { name: '只读预览此目录' }).click();
+    await pane.getByRole('button', { name: '选择团队与权限' }).click();
+    await pane.getByRole('button', { name: '确认只读接入' }).click();
+    await mobile.locator('dialog').waitFor({ state: 'hidden' });
+    assert.equal(
+      l.db.prepare('SELECT writable FROM project_repositories WHERE path=?').get(join(data, 'Project A'))
+        ?.writable,
+      0,
+    );
   },
 );

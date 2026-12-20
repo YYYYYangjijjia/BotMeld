@@ -69,6 +69,8 @@ test('desktop and mobile independent conversations', { timeout: 50000 }, async (
     await home.getByRole('button', { name: '消息', exact: true }).click();
     const row = home.locator('.mobile-record').filter({ hasText: '睡眠分期' });
     const drag = async (offset: number, duration = 0) => {
+      // Coordinates for the trailing action zone are only valid once the page has settled.
+      await p.waitForFunction(() => Math.abs(document.querySelector('[data-view="messages"]')!.getBoundingClientRect().x) < 0.5);
       const pos = (await row.boundingBox())!;
       await p.mouse.move(pos.x + pos.width - 20, pos.y + 20);
       await p.mouse.down();

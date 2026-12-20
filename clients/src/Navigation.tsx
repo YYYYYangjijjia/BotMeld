@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Empty, Row } from './shared.tsx';
 import { ArchiveUndo, useQuickActions } from './QuickChats.tsx';
 import { assistant, hasDraft, recentConversations } from './quick.ts';
+import { pageOrder, rowGesture } from './usePhoneSwipe.ts';
 import './quick.css';
 import {
   Archive,
@@ -344,13 +345,6 @@ function QuickRow({ member: m }: { member: Member }) {
   );
 }
 
-// The trailing time/indicator area of an independent conversation keeps its
-// row actions. A drag starting over its title or avatar belongs to the page.
-function rowGesture(row: Element, x: number) {
-  return !!row.closest('.mobile-contact.revealed') ||
-    (row.hasAttribute('data-quick') && row.getBoundingClientRect().right - x <= 64);
-}
-
 function MobileContact({ member: m }: { member: Member }) {
   const { home, go, open, data } = useUI();
   const { update, busy } = useQuickActions();
@@ -499,75 +493,79 @@ const pages = {
   me: { get name(){return tr('我的');}, icon: UserRound },
 };
 
-const pageOrder = Object.keys(pages) as HomePage[];
-export function MobileHome({ page, selectPage, openNavigation }: {
-  page: HomePage; selectPage: (p: HomePage) => void; openNavigation: () => void;
+export function MobileHome({ page, selectPage }: {
+  page: HomePage; selectPage: (p: HomePage) => void;
 }) {
   const { members, home, data, open, go, showProject, dark, setDark, online } = useUI();
   const [directory, setDirectory] = useState(false);
-  const list = useRef<HTMLDivElement>(null);
   const positions = useRef(new Map<string, number>());
+  const deck = useRef<HTMLDivElement>(null);
   const view = page === 'messages' && directory ? 'directory' : page;
-  const swipe = useRef<{ id: number; x: number; y: number; page: HomePage; edge: boolean }>(undefined);
-  const swiped = useRef(false);
   const navigate = (id: HomePage) => {
     setDirectory(false);
     selectPage(id);
   };
-  const resetSwipe = () => {
-    swipe.current = undefined;
-    list.current?.style.removeProperty('translate');
-  };
   useLayoutEffect(() => {
-    const el = list.current!;
-    el.scrollTop = positions.current.get(view) ?? 0;
+    if (page !== 'messages') setDirectory(false);
+  }, [page]);
+  useLayoutEffect(() => {
+    const list = deck.current!.querySelector<HTMLElement>('.mobile-page:not([inert]) > .scroll');
+    if (list) list.scrollTop = positions.current.get(view) ?? 0;
   }, [view]);
   const recent = recentConversations(members, data.showQuick);
   const unread = unseen(data.inbox);
   return (
-    <div className="mobile-home" data-page={view}
-      onPointerDownCapture={e => {
-        resetSwipe();
-        swiped.current = false;
-        const el = e.target as Element;
-        if (!e.isPrimary || e.button !== 0 || el.closest('input,textarea,select,.swipe-buttons,.mobile-tabs,[role="slider"]')) return;
-        const row = el.closest('.mobile-record');
-        if (row && rowGesture(row, e.clientX)) return;
-        swipe.current = { id:e.pointerId, x:e.clientX, y:e.clientY, page,
-          edge:e.clientX - e.currentTarget.getBoundingClientRect().left <= 36 };
-      }}
-      onPointerMoveCapture={e => {
-        const s = swipe.current;
-        if (!s || s.id !== e.pointerId) return;
-        const dx=e.clientX-s.x, dy=e.clientY-s.y;
-        if (Math.max(Math.abs(dx),Math.abs(dy)) <= 10) return;
-        if (Math.abs(dx) <= Math.abs(dy)*1.35) return resetSwipe();
-        swiped.current = true;
-        if (!e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.setPointerCapture(e.pointerId);
-        if (list.current && !matchMedia('(prefers-reduced-motion: reduce)').matches)
-          list.current.style.translate = Math.max(-30,Math.min(30,dx*0.2)) + 'px';
-      }}
-      onPointerUpCapture={e => {
-        const s = swipe.current;
-        resetSwipe();
-        if (!s || s.id !== e.pointerId || s.page !== page || !swiped.current || document.querySelector('dialog[open]')) return;
-        const dx = e.clientX-s.x;
-        if (Math.abs(dx) < Math.max(48, Math.abs(e.clientY-s.y)*1.35)) return;
-        if (page === 'messages' && dx > 0 && s.edge) return openNavigation();
-        const next = pageOrder[pageOrder.indexOf(page)+(dx<0?1:-1)];
-        if (next) navigate(next);
-      }}
-      onPointerCancelCapture={resetSwipe}
-      onClickCapture={e => {
-        if (swiped.current && e.detail) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
-      }}
-    >
+    <div className="mobile-home" data-page={view}>
+      <div className="mobile-deck" ref={deck}>
+        {pageOrder.map(id => {
+          const key = id === 'messages' && directory ? 'directory' : id;
+          return (
+            <div className="mobile-page" key={id} inert={id !== page} aria-hidden={id !== page} data-view={key}>
+              {renderHeader(id)}
+              <div className="scroll" key={key} onScroll={e => positions.current.set(key, e.currentTarget.scrollTop)}>
+                {renderPage(id)}
+              </div>
+              {id === 'messages' && !directory && (
+                <Icon className="mobile-new" label={tr('新建独立对话')} icon={SquarePen}
+                  size={21} onClick={() => open({kind:'create'})}/>
+              )}
+              {id === 'messages' && <ArchiveUndo />}
+            </div>
+          );
+        })}
+      </div>
+      <div role="navigation" aria-label={tr('主页面')} className="mobile-tabs">
+        <span aria-hidden="true" className="mobile-tab-slider" />
+        {pageOrder.map((id) => {
+          const { name, icon: Glyph } = pages[id];
+          return (
+            <button
+              key={id}
+              aria-label={name}
+              aria-description={id === 'messages' && unread + home.counts.total > 0
+                ? unread + tr(' 条未读') + ' · ' + home.counts.total + tr(' 项待处理') : undefined}
+              aria-current={id === page ? 'page' : undefined}
+              onClick={() => navigate(id)}
+            >
+              <span className="tab-mark">
+                <Glyph size={21} />
+                {id === 'messages' && page !== 'messages' && (
+                  <Badge count={home.counts.total + unread} unread={!home.counts.total} />
+                )}
+              </span>
+              {name}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  function renderHeader(page: HomePage) {
+    return (
       <header className="row">
         <h1>{pages[page].name}</h1>
-        {view === 'messages' && <QuickEye mobile />}
+        {page === 'messages' && !directory && <QuickEye mobile />}
         <span className="fill" />
         {page === 'projects' && data.account?.manage && (
           <button
@@ -591,12 +589,12 @@ export function MobileHome({ page, selectPage, openNavigation }: {
           <Icon label={tr('新建项目')} icon={Plus} onClick={() => open({ kind: 'newProject' })} />
         )}
       </header>
-      <div
-        key={view}
-        ref={list}
-        className="scroll"
-        onScroll={(e) => positions.current.set(view, e.currentTarget.scrollTop)}
-      >
+    );
+  }
+
+  function renderPage(page: HomePage) {
+    return (
+      <>
         {page === 'messages' &&
           (directory ? (
             <>
@@ -733,40 +731,7 @@ export function MobileHome({ page, selectPage, openNavigation }: {
             </div>
           </>
         )}
-      </div>
-      {page === 'messages' && !directory && (
-        <Icon
-          className="mobile-new"
-          label={tr('新建独立对话')}
-          icon={SquarePen}
-          size={21}
-          onClick={() => open({ kind: 'create' })}
-        />
-      )}
-      {page === 'messages' && <ArchiveUndo />}
-      <div role="navigation" aria-label={tr('主页面')} className="mobile-tabs">
-        {pageOrder.map((id) => {
-          const { name, icon: Glyph } = pages[id];
-          return (
-            <button
-              key={id}
-              aria-label={name}
-              aria-description={id === 'messages' && unread + home.counts.total > 0
-                ? unread + tr(' 条未读') + ' · ' + home.counts.total + tr(' 项待处理') : undefined}
-              aria-current={id === page ? 'page' : undefined}
-              onClick={() => navigate(id)}
-            >
-              <span className="tab-mark">
-                <Glyph size={21} />
-                {id === 'messages' && page !== 'messages' && (
-                  <Badge count={home.counts.total + unread} unread={!home.counts.total} />
-                )}
-              </span>
-              {name}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
+      </>
+    );
+  }
 }

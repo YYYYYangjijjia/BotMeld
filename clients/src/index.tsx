@@ -11,6 +11,7 @@ import { Companions, Icon, Logo } from './shared.tsx';
 import { MobileHome, Navigation } from './Navigation.tsx';
 import { Conversation } from './Conversation.tsx';
 import { PanelScope } from './PanelScope.tsx';
+import { usePhoneSwipe } from './usePhoneSwipe.ts';
 import { useNavigation } from './useNavigation.ts';
 import { MonitorProvider } from './monitorState.tsx';
 import { Sheets } from './Sheets.tsx';
@@ -126,6 +127,10 @@ function Workspace(props: Props) {
     say,
   );
   const onHome = phone && !!page;
+  const swipe = usePhoneSwipe(
+    onHome && !stack.length && panes.drawer !== 'right' ? page : undefined,
+    panes.drawer === 'left', selectPage, toggleLeft,
+  );
   useDevice(client,data,!onHome&&!stack.length&&!panes.drawer&&!panes.expanded);
   const tasks = [...(data.desk?.current ?? []), ...(data.desk?.history ?? [])];
   const ui = {
@@ -284,6 +289,7 @@ function Workspace(props: Props) {
           </div>
         )}
         <div
+          {...(onHome ? swipe : {})}
           className={panes.classes + (half ? ' half-work' : '')}
           style={panes.style}
           data-ambient={ambient?.mode}
@@ -291,11 +297,12 @@ function Workspace(props: Props) {
         >
           {phone && (
             <div className="home-layer" hidden={!onHome} inert={!!panes.drawer}>
-              <MobileHome page={lastPage} selectPage={selectPage} openNavigation={toggleLeft} />
+              <MobileHome page={lastPage} selectPage={selectPage} />
             </div>
           )}
-          {panes.drawer && (
+          {(panes.drawer || onHome) && (
             <button
+              inert={!panes.drawer}
               type="button"
               aria-label={tr("收起菜单")}
               className="scrim"

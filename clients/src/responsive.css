@@ -39,12 +39,6 @@
     opacity: 0.3;
   }
 }
-@keyframes slide-left {
-  from {
-    transform: translateX(-22px);
-    opacity: 0.3;
-  }
-}
 @media (max-width: 809px), (pointer: coarse) and (max-width: 1079px) and (max-height: 539px) {
   #root {
     position: relative;
@@ -109,11 +103,41 @@
     width: min(calc(100% - 30px), 332px);
     z-index: 7;
     visibility: hidden;
+    transform: translate3d(-100%, 0, 0);
+    transition: transform 220ms var(--ease-standard), visibility 0s 220ms;
+  }
+  .workspace > .left, .workspace > .left .scroll, .workspace > .scrim {
+    touch-action: pan-y pinch-zoom;
+  }
+  .workspace > .left[inert], .workspace > .scrim[inert] {
+    pointer-events: none;
   }
   .workspace.show-left > .left {
     visibility: visible;
     box-shadow: var(--raised);
-    animation: slide-left 0.2s var(--ease-standard);
+    transform: translate3d(0, 0, 0);
+    transition-delay: 0s;
+  }
+  .workspace:not(.show-right) > .scrim {
+    backdrop-filter: none;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 220ms var(--ease-standard), visibility 0s 220ms;
+  }
+  .workspace.show-left > .scrim {
+    opacity: 1;
+    visibility: visible;
+    transition-delay: 0s;
+  }
+  .workspace:is([data-drag="open"],[data-drag="close"]) > .left {
+    visibility: visible;
+    transform: translate3d(calc(-100% + var(--drawer-x)), 0, 0);
+    transition: none;
+  }
+  .workspace:is([data-drag="open"],[data-drag="close"]) > .scrim {
+    visibility: visible;
+    opacity: var(--shade);
+    transition: none;
   }
   .workspace.show-right > .right {
     width: min(100%, 530px);
@@ -365,6 +389,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .workspace > .left, .workspace > .scrim { transition-delay: 0s !important; }
   *,
   *::before,
   *::after {

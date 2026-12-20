@@ -18,8 +18,8 @@ import {
   validate,
   withDirectory,
 } from './paths.ts';
+import { RepositoryBrowser, type Location } from './browser.ts';
 
-type Location = { path: string; identity: string };
 type Link = Location & { project: string; family: string; git: string; writable: number };
 type Ticket = Location & { peer: string; projectId?: string; until: number; version: string };
 type Open = { sessionId: string; projectId: string };
@@ -29,6 +29,7 @@ export type RepositoryPreview = {
   kind: 'preview';
   token: string;
   folder: string;
+  selectedPath?: string;
   external: boolean;
   projectId?: string;
   existing?: Open;
@@ -39,6 +40,7 @@ export type RepositoryPreview = {
   git: GitState;
 };
 export type RepositoryResult =
+  | ReturnType<RepositoryBrowser['browse']>
   | RepositoryList
   | RepositoryPreview
   | ({ kind: 'open' } & Open)
@@ -79,13 +81,14 @@ export class Repositories {
   private readonly work: WorkService;
   private readonly state: string[];
   private readonly tickets = new Map<string, Ticket>();
-  private readonly candidates = new Map<string, Location>();
+  private readonly browser: RepositoryBrowser;
   private scans = 0;
   constructor(work: WorkService, storage: string) {
     this.work = work;
     const db = work.ledger.db;
     const path = db.location();
     this.state = [storage, ...(path ? [dirname(path)] : [])];
+    this.browser = new RepositoryBrowser(db, this.state);
     db.exec(
       'CREATE TABLE IF NOT EXISTS project_repositories(' +
         'project TEXT PRIMARY KEY, path TEXT UNIQUE, identity TEXT UNIQUE,' +
@@ -123,8 +126,9 @@ export class Repositories {
     const link = scope.kind === 'project' && this.link(scope.id);
     if (!link) return;
     try {
-      if (validate(link.path, this.state) !== link.identity) throw changed();
-      const git = locate(link.path, this.state);
+      const approved = this.browser.shared();
+      if (validate(link.path, this.state, approved, this.browser.selected(link.project)) !== link.identity) throw changed();
+      const git = locate(link.path, this.state, approved);
       if ((git?.id ?? '') !== link.git || (git?.family ?? link.identity) !== link.family) throw changed();
       return { path: link.path, identity: link.identity };
     } catch (error) {
@@ -145,7 +149,6 @@ export class Repositories {
     const items: Candidate[] = [];
     const approved = roots();
     let scanned = 0;
-    this.candidates.clear();
     for (const base of approved) {
       directory(base);
       const dir = opendirSync(base);
@@ -160,8 +163,7 @@ export class Repositories {
           } catch {
             continue;
           }
-          const key = digest([path, id]);
-          this.candidates.set(key, { path, identity: id });
+          const key = this.browser.remember({ path, identity: id });
           const row = this.ledger.db
             .prepare('SELECT project FROM project_repositories WHERE path=? AND identity=?')
             .get(path, id);
@@ -188,9 +190,11 @@ export class Repositories {
   private capture(location: Location, projectId?: string) {
     const { path, identity: id } = location;
     const external = !projectId || !!this.link(projectId);
-    if (external ? validate(path, this.state) !== id : directory(path) !== id) throw changed();
+    const approved = this.browser.shared();
+    const personal = projectId ? this.browser.selected(projectId) : location.personal;
+    if (external ? validate(path, this.state, approved, personal) !== id : directory(path) !== id) throw changed();
     if (projectId && external) this.resolve({ kind: 'project', id: projectId });
-    const git = locate(path, this.state);
+    const git = locate(path, this.state, approved);
     const family = git?.family ?? id;
     const data = withDirectory(path, id, (root) => survey(root, this.plan(projectId)));
     const version = digest([id, family, git?.id, data, canWrite()]);
@@ -203,6 +207,7 @@ export class Repositories {
       const before = this.capture(location, projectId);
       const git = await inspectGit(location.path, before.git);
       const peer = authorize();
+      if (location.personal && !peer.owner) throw unsafe();
       const snapshot = this.capture(location, projectId);
       if (snapshot.version !== before.version) throw changed();
       return { ...snapshot, status: git, peer, version: digest([snapshot.version, git]) };
@@ -229,8 +234,7 @@ export class Repositories {
     let projectId: string | undefined;
     if (c.kind === 'scan') {
       fields(c, ['kind', 'key']);
-      location = this.candidates.get(safeId(c.key));
-      if (!location) throw changed();
+      location = this.browser.pick(safeId(c.key), authorize());
     } else {
       fields(c, ['kind', 'projectId']);
       projectId = this.ledger.project(safeId(c.projectId)).id;
@@ -248,6 +252,7 @@ export class Repositories {
       token: key,
       projectId,
       external,
+      selectedPath: !projectId && peer.manage ? location.path : undefined,
       folder: external ? basename(location.path) : 'BotMeld',
       existing: projectId ? undefined : this.existing(location, family),
       writable: !!projectId && this.writable({ kind: 'project', id: projectId }),
@@ -275,6 +280,10 @@ export class Repositories {
     if (c.writable && !canWrite()) throw new Fault('repository_read_only', 403);
     const existing = this.existing(ticket, family);
     if (existing) return existing;
+    // Overlapping workspaces could grant a second project write access to a read-only one.
+    if (this.ledger.db.prepare(
+      "SELECT 1 FROM project_repositories WHERE instr(path,?||'/')=1 OR instr(?,path||'/')=1",
+    ).get(ticket.path,ticket.path)) throw new Fault('repository_overlap',409);
     const id = localId('attach', c.token);
     const projectId = localId('project', id);
     return this.ledger.store.transaction(() => {
@@ -293,6 +302,8 @@ export class Repositories {
       this.ledger.db
         .prepare('INSERT INTO project_repositories VALUES(?,?,?,?,?,?)')
         .run(projectId, ticket.path, ticket.identity, family, git, c.writable ? 1 : 0);
+      if (ticket.personal)
+        this.ledger.db.prepare('INSERT INTO repository_selections VALUES(?)').run(projectId);
       this.ledger.store.append(
         sessionId,
         { type: 'session.repository', projectId, writable: c.writable },
@@ -348,6 +359,11 @@ export class Repositories {
     };
     const peer = authorize();
     try {
+      if (input.kind === 'browse') return this.browser.browse(input, peer);
+      if (input.kind === 'favorite' || input.kind === 'shareRoot') {
+        this.browser.update(input, peer);
+        return {kind:'updated'};
+      }
       if (input.kind === 'list') {
         fields(input, ['kind']);
         return this.list();

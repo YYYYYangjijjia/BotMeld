@@ -267,3 +267,132 @@ test('managed projects keep their private workspace and a non-empty override pre
   await assert.rejects(s.bridge(blocked, true), /bridge_conflict/);
   assert.deepEqual(readdirSync(dir), ['AGENTS.override.md']);
 });
+
+type Browse = Extract<import('../src/repositories/index.ts').RepositoryResult, { kind: 'browse' }>;
+
+test('project browser isolates device favorites, enforces shared boundaries and persists nested selections', async (t) => {
+  const s = await setup(t);
+  const iphone = (await s.pair('ios', true)).c;
+  const guest = (await s.pair('ios')).c;
+  const browse = (path?: string) => request<Browse>(iphone, '/repositories', { kind: 'browse', path });
+  const child = join(s.repo, '子目录 with spaces');
+  mkdirSync(child);
+  mkdirSync(join(s.repo, '.private'));
+  symlinkSync(s.root, join(s.repo, 'alias'));
+  await assert.rejects(request(guest, '/repositories', { kind: 'browse' }), /device_admin_required/);
+  const first = await browse();
+  assert.equal(first.owner, false);
+  assert.equal(first.folder?.path, s.base);
+  assert.equal(first.folder?.parent, undefined);
+  assert.equal(first.folder?.key, undefined);
+  assert.deepEqual((await browse(s.repo)).folder?.items, ['子目录 with spaces']);
+  const current = (await browse(child)).folder!;
+  assert.equal(current.parent, s.repo);
+  await request(iphone, '/repositories', { kind: 'favorite', path: child, enabled: true });
+  assert.deepEqual((await browse()).favorites, [child]);
+  assert.ok((await browse()).recent.includes(child));
+  assert.deepEqual((await s.post<Browse>({ kind: 'browse' })).favorites, []);
+  for (const path of [
+    s.root,
+    '/',
+    s.base + '2',
+    s.base + '/Lab/../Lab',
+    join(s.repo, '.private'),
+    join(s.repo, 'alias'),
+  ])
+    await assert.rejects(browse(path), /repository_directory_denied|repository_unavailable/);
+  await assert.rejects(browse('Lab'), /repository_absolute_path/);
+  const preview = await request<RepositoryPreview>(iphone, '/repositories', {
+    kind: 'scan',
+    key: current.key,
+  });
+  const a = await request<{ projectId: string }>(iphone, '/repositories', {
+    kind: 'attach',
+    token: preview.token,
+    confirmed: true,
+    name: 'Study',
+    writable: false,
+  });
+  const scope = { kind: 'project' as const, id: a.projectId };
+  assert.equal(new Repositories(s.w, s.root).resolve(scope)?.path, child);
+  assert.equal(s.w.files.writable(scope), false);
+  await assert.rejects(s.attach(await s.scan()), /repository_overlap/);
+  delete process.env.BOTMELD_PROJECT_ROOTS;
+  assert.throws(() => s.w.files.workspace(scope), /repository_unavailable/);
+  assert.deepEqual((await browse()).favorites, []);
+});
+
+test('owner can browse outside roots and grant one exact project without sharing siblings', async (t) => {
+  const s = await setup(t);
+  delete process.env.BOTMELD_PROJECT_ROOTS;
+  const iphone = (await s.pair('ios', true)).c;
+  const owner = (path?: string) => s.post<Browse>({ kind: 'browse', path });
+  assert.equal((await owner('/')).folder?.key, undefined);
+  for (const path of ['/etc', '/proc', '/dev', '/root', s.root, join(s.base, '.ssh')])
+    await assert.rejects(owner(path), /repository_directory_denied|repository_unavailable/);
+  const folder = (await owner(s.repo)).folder!;
+  assert.ok(folder.key);
+  assert.equal(folder.share, 'add');
+  await assert.rejects(
+    request(iphone, '/repositories', { kind: 'scan', key: folder.key }),
+    /repository_directory_denied/,
+  );
+  const preview = await s.post<RepositoryPreview>({ kind: 'scan', key: folder.key });
+  const a = await s.attach(preview);
+  assert.equal(new Repositories(s.w, s.root).resolve({ kind: 'project', id: a.projectId })?.path, s.repo);
+  assert.equal((await request<Browse>(iphone, '/repositories', { kind: 'browse' })).folder, undefined);
+  await assert.rejects(
+    request(iphone, '/repositories', { kind: 'browse', path: s.base }),
+    /repository_directory_denied/,
+  );
+});
+
+test('shared roots require explicit owner confirmation and are rechecked at use and revocation', async (t) => {
+  const s = await setup(t);
+  delete process.env.BOTMELD_PROJECT_ROOTS;
+  const iphone = (await s.pair('ios', true)).c;
+  const post = <T>(arg: unknown) => request<T>(iphone, '/repositories', arg);
+  const b = (await s.post<Browse>({ kind: 'browse', path: s.base })).folder!;
+  const grant = { kind: 'shareRoot', path: s.base, key: b.key, enabled: true, confirmed: true };
+  await assert.rejects(s.post({ ...grant, confirmed: false }), /repository_confirmation_required/);
+  await s.post(grant);
+  await assert.rejects(post(grant), /device_owner_required/);
+  assert.deepEqual((await post<Browse>({ kind: 'browse' })).roots, [s.base]);
+  const child = (await post<Browse>({ kind: 'browse', path: s.repo })).folder!;
+  const p = await post<RepositoryPreview>({ kind: 'scan', key: child.key });
+  await s.post({ ...grant, enabled: false });
+  await assert.rejects(post({ kind: 'scan', key: child.key }), /repository_unavailable/);
+  await assert.rejects(
+    post({ kind: 'attach', token: p.token, confirmed: true, name: 'Study', writable: false }),
+    /repository_unavailable/,
+  );
+  await s.post(grant);
+  renameSync(s.base, s.base + '-moved');
+  try {
+    mkdirSync(s.base);
+    assert.deepEqual((await post<Browse>({ kind: 'browse' })).roots, []);
+    await assert.rejects(s.post(grant), /repository_changed/);
+  } finally {
+    rmSync(s.base, { recursive: true });
+    renameSync(s.base + '-moved', s.base);
+  }
+});
+
+test('server folder picker returns bounded pages and rejects stale paths after an owner is demoted', async (t) => {
+  const s = await setup(t);
+  delete process.env.BOTMELD_PROJECT_ROOTS;
+  for (let i = 0; i < 251; i++) mkdirSync(join(s.base, 'set' + i));
+  const first = (await s.post<Browse>({ kind: 'browse', path: s.base })).folder!;
+  assert.equal(first.items.length, 250);
+  assert.equal(first.next, 250);
+  const second = (await s.post<Browse>({ kind: 'browse', path: s.base, offset: first.next })).folder!;
+  assert.equal(new Set([...first.items, ...second.items]).size, 252);
+  const { c, id } = await s.pair('windows', true);
+  const browse = await request<Browse>(c, '/repositories', { kind: 'browse', path: s.repo });
+  const preview = await request<RepositoryPreview>(c, '/repositories', { kind: 'scan', key: browse.folder!.key });
+  const device = s.app.devices.device(id);
+  await request(s.admin, '/devices', { kind: 'permission', deviceId: id, revision: device.permissionRevision, level: 'manager' });
+  await assert.rejects(request(c, '/repositories', { kind: 'attach', token: preview.token,
+    confirmed: true, writable: false, name: 'Study' }), /repository_unavailable/);
+  assert.deepEqual((await request<Browse>(c, '/repositories', { kind: 'browse' })).recent, []);
+});

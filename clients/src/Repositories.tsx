@@ -1,13 +1,223 @@
 import { tr } from './locale.ts';
 import { useState } from 'react';
-import { Folder, FolderGit2, GitBranch, RefreshCw, Search } from 'lucide-react';
+import { ArrowUp, Star, Folder, FolderGit2, GitBranch, RefreshCw, Search } from 'lucide-react';
 import type { Project, Results } from './api.ts';
-import { useRead, useUI } from './context.ts';
+import { useAction, useRead, useUI } from './context.ts';
 import { Empty, Icon, Loading, Row, Time } from './shared.tsx';
 import './repositories.css';
 
 export type Preview = Extract<Results['repositories'], { kind: 'preview' }>;
 type List = Extract<Results['repositories'], { kind: 'list' }>;
+
+function DirectoryPicker() {
+  const { api, open, online } = useUI();
+  const { run, busy } = useAction();
+  const [target, setTarget] = useState<{ path?: string; offsets: number[] }>({ offsets: [0] });
+  const [editing, edit] = useState<string>();
+  const [filter, search] = useState('');
+  const request = { kind: 'browse', path: target.path, offset: target.offsets.at(-1) };
+  const read = useRead('directory:' + JSON.stringify(request), async () => {
+    const response = await api.call('repositories', request);
+    if (response.kind !== 'browse') throw Error('invalid_repository');
+    return response;
+  });
+  const result = read.value;
+  const folder = result?.folder;
+  const path = folder?.path ?? target.path ?? '';
+  const current = editing ?? path;
+  const locked = busy || !online;
+  const favorite = result?.favorites.includes(path);
+  const navigate = (path?: string, offsets = [0]) => {
+    edit(undefined);
+    search('');
+    if (target.path === path && target.offsets.at(-1) === offsets.at(-1)) read.retry();
+    setTarget({ path, offsets });
+  };
+  const share = () => {
+    if (!folder?.share) return;
+    const enabled = folder.share === 'add';
+    const action = enabled ? tr('开放给管理设备') : tr('取消开放');
+    open({
+      kind: 'confirm',
+      title: action,
+      action,
+      danger: true,
+      description: enabled
+        ? tr('管理设备可以浏览「{0}」并接入下级目录。不会自动创建项目或授权 Bot 写入。', path)
+        : tr('停止通过「{0}」授权浏览。仅依赖此位置的已接入项目也将无法访问目录。其他授权不变。', path),
+      onConfirm: async () => {
+        await api.call('repositories', {
+          kind: 'shareRoot',
+          path,
+          key: folder.key,
+          enabled,
+          confirmed: true,
+        });
+        read.retry();
+      },
+    });
+  };
+  const visible = folder?.items.filter((name) => name.toLowerCase().includes(filter.trim().toLowerCase()));
+  return (
+    <div className="form repo-browser">
+      <div className="row">
+        <h3 className="fill">{tr('服务器目录')}</h3>
+        <Icon icon={RefreshCw} label={tr('刷新目录状态')} onClick={read.retry} disabled={locked} />
+      </div>
+      <section className="repo-toolbar">
+        <div className="row">
+          <select
+            aria-label={tr('切换位置')}
+            disabled={locked}
+            value=""
+            onChange={(e) => navigate(e.target.value)}
+          >
+            <option value="" disabled>
+              {tr('切换位置')}
+            </option>
+            {result?.owner && <option value="/">{tr('服务器根目录')} /</option>}
+            {result &&
+              (
+                [
+                  [tr('已开放目录'), result.roots],
+                  [tr('收藏目录'), result.favorites],
+                  [tr('最近访问'), result.recent],
+                ] as const
+              ).map(
+                ([name, paths]) =>
+                  paths.length > 0 && (
+                    <optgroup key={name} label={name}>
+                      {paths.map((value) => (
+                        <option key={value} value={value}>
+                          {value}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ),
+              )}
+          </select>
+          <Icon
+            icon={ArrowUp}
+            label={tr('上一级目录')}
+            disabled={locked || !folder?.parent}
+            onClick={() => navigate(folder?.parent)}
+          />
+          <Icon
+            icon={Star}
+            label={favorite ? tr('取消收藏') : tr('收藏此目录')}
+            aria-pressed={!!favorite}
+            disabled={locked || !folder}
+            onClick={() =>
+              run(async () => {
+                await api.call('repositories', { kind: 'favorite', path, enabled: !favorite });
+                read.retry();
+              })
+            }
+          />
+        </div>
+        <form
+          className="row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (current.trim()) navigate(current.trim());
+          }}
+        >
+          <input
+            type="text"
+            aria-label={tr('服务器绝对路径')}
+            placeholder={tr('粘贴服务器绝对路径')}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={current}
+            onChange={(e) => edit(e.target.value)}
+            onFocus={(e) => e.target.select()}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && editing !== undefined) {
+                e.preventDefault();
+                edit(undefined);
+              }
+            }}
+          />
+          <button className="secondary" disabled={locked || !current.trim()}>
+            {tr('前往目录')}
+          </button>
+        </form>
+        {folder && editing !== undefined && editing !== path && (
+          <small className="repo-location">{tr('当前目录为 {0}', path)}</small>
+        )}
+        {folder && !folder.key && <small>{tr('此位置仅供浏览，请进入项目所在的子目录。')}</small>}
+        {folder?.key && (
+          <div className="row repo-actions">
+            <button
+              className="primary"
+              disabled={locked || current !== path}
+              onClick={() => open({ kind: 'repositories', folderKey: folder.key })}
+            >
+              {folder.existing ? tr('打开已有项目') : tr('只读预览此目录')}
+            </button>
+            {folder.share && (
+              <button className="link" disabled={locked || current !== path} onClick={share}>
+                {folder.share === 'add' ? tr('开放给管理设备') : tr('取消开放')}
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+      {read.error ? (
+        <>
+          <Loading error={read.error} retry={read.retry} />
+          <button className="secondary" onClick={() => navigate()}>
+            {tr('返回默认位置')}
+          </button>
+        </>
+      ) : !result ? (
+        <Loading />
+      ) : !folder ? (
+        <Empty>{tr('暂无已开放的目录。请在最高权限电脑上开放项目位置。')}</Empty>
+      ) : (
+        <>
+          <div className="search-bar">
+            <Search size={16} />
+            <input
+              aria-label={tr('筛选服务器目录')}
+              placeholder={tr('按目录名筛选')}
+              value={filter}
+              onChange={(e) => search(e.target.value)}
+            />
+          </div>
+          <section className="repo-entries" key={path + ':' + folder.offset}>
+            {visible?.map((name) => (
+              <Row
+                icon={Folder}
+                key={name}
+                titleText={name}
+                onClick={() => navigate((path === '/' ? '' : path) + '/' + name)}
+                disabled={locked}
+              />
+            ))}
+            {!visible?.length && <Empty>{filter ? tr('没有匹配的目录') : tr('没有子目录')}</Empty>}
+          </section>
+          {(folder.offset > 0 || folder.next !== undefined) && (
+            <div className="row">
+              <button disabled={!folder.offset} onClick={() => navigate(path, target.offsets.slice(0, -1))}>
+                {tr('上一页')}
+              </button>
+              <span className="fill" />
+              <button
+                disabled={folder.next === undefined}
+                onClick={() => navigate(path, [...target.offsets, folder.next!])}
+              >
+                {tr('下一页')}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 
 function Picker({ list }: { list: List }) {
   const { open, go } = useUI();
@@ -57,6 +267,7 @@ function Summary({ preview: p }: { preview: Preview }) {
           <strong className="fill">{p.external ? p.folder : tr('BotMeld 托管目录')}</strong>
           <small>{p.projectId ? (p.writable ? tr('可读写') : tr('只读')) : tr('仅预览')}</small>
         </div>
+        {p.selectedPath && <code>{p.selectedPath}</code>}
         {git.state === 'none' ? (
           <small>{tr("普通目录，未检测到 Git 仓库")}</small>
         ) : (
@@ -120,6 +331,7 @@ export function RepositoryAccess({
         <strong className="fill">{p.folder}</strong>
         <small>{writable ? tr('可读写') : tr('只读')}</small>
       </div>
+      {p.selectedPath && <code>{p.selectedPath}</code>}
       {p.canWrite && (
         <label className="check">
           <input type="checkbox" checked={writable} onChange={(e) => setWritable(e.target.checked)} />
@@ -188,7 +400,13 @@ function Integration({ preview: p, retry }: { preview: Preview; retry: () => voi
   );
 }
 
-export function Repositories({ project, folderKey }: { project?: Project; folderKey?: string }) {
+type Options = { project?: Project; folderKey?: string };
+export function Repositories(props: Options) {
+  const {home}=useUI();
+  return home.repositoryBrowser && !props.project && !props.folderKey
+    ? <DirectoryPicker/> : <RepositoryDetails {...props}/>;
+}
+function RepositoryDetails({project,folderKey}: Options) {
   const { api, go, open, online } = useUI();
   const query = project
     ? { kind: 'inspect', projectId: project.id }

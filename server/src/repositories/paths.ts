@@ -25,8 +25,8 @@ export function directory(path: string) {
   if (!item?.isDirectory() || !trusted(item) || realpathSync(path) !== path) throw unsafe();
   return identity(item);
 }
-const within = (file: string, base: string) => file === base || file.startsWith(base + sep);
-const internal = resolve(import.meta.dirname, '../..');
+export const within = (file: string, base: string) => file === base || file.startsWith(base + sep);
+export const reserved = (state: string[]) => [resolve(import.meta.dirname, '../..'), ...state];
 export function roots(input = process.env.BOTMELD_PROJECT_ROOTS ?? '') {
   const values = new Set(input.split(delimiter).filter(Boolean));
   return [...values].map((value) => {
@@ -45,14 +45,17 @@ export function roots(input = process.env.BOTMELD_PROJECT_ROOTS ?? '') {
   });
 }
 
-export function validate(path: string, state: string[]) {
-  if (
-    !roots().includes(dirname(path)) ||
-    !displayable(basename(path)) ||
-    [internal, ...state].some((reserved) => within(path, reserved) || within(reserved, path))
-  )
-    throw unsafe();
-  directory(dirname(path));
+export function validate(path: string, state: string[], approved = roots(), personal = false) {
+  if (reserved(state).some((base) => within(path, base) || within(base, path))) throw unsafe();
+  const root = approved.find((base) => path !== base && within(path, base));
+  if (!root && !personal) throw unsafe();
+  let current = path;
+  while (current !== root) {
+    if (!displayable(basename(current))) throw unsafe();
+    if (!root) break;
+    current = dirname(current);
+    directory(current);
+  }
   return directory(path);
 }
 export function displayable(name: string) {
