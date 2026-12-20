@@ -10,6 +10,7 @@ import { createClaudeProvider } from './native/claude.ts';
 import { createAntigravityProvider } from './native/agy.ts';
 import { monitorTargets } from './monitors/probes.ts';
 import { deferredCodex } from './codex/host.ts';
+import { modelDefaults } from './work/model-defaults.ts';
 import { nativeLimits } from './harness.ts';
 import { Runtime, workspaceKey } from './runtime.ts';
 import { Store } from './store.ts';
@@ -94,6 +95,7 @@ async function main() {
       : undefined,
     launch: deferredCodex(cwd, process.env.BOTMELD_NATIVE_SUBAGENTS === '1'),
     harness: nativeLimits(process.env),
+    modelDefaults: modelDefaults(process.env),
     projectCommandReviewer: process.env.BOTMELD_PROJECT_COMMAND_REVIEW === 'owner',
     fixedApproval: process.env.BOTMELD_APPROVAL_POLICY === undefined ? undefined : approval as 'never' | 'untrusted' | 'on-request',
     nativeProviders: [

@@ -304,7 +304,7 @@ export function workTools(
         const offset = args.offset ?? 0;
         if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0)
           throw new Fault('invalid_offset', 400);
-        const actor = l.bot(m.id);
+        const actor = l.effective(l.bot(m.id));
         const inherited = { provider: actor.provider ?? 'codex', model: actor.model, effort: actor.effort };
         const list = [];
         // Serialize discovery to fit the workbench's existing process budget.

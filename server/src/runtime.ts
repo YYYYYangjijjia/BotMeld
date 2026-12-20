@@ -63,6 +63,8 @@ import type { NativeProvider } from './native/provider.ts';
 import { NativeSessions } from './native/service.ts';
 import { nativeTools } from './native/tools.ts';
 
+import type { ModelDefaults, Provider as ModelProvider } from './work/model-defaults.ts';
+
 type Options = {
   attachmentMiB?: number;
   attachmentCount?: number;
@@ -73,6 +75,7 @@ type Options = {
   sharedCodex?: { socket: string; memberId: string; workspaceWrite?: boolean };
   launch: Launch;
   harness?: NativeLimits;
+  modelDefaults?: ModelDefaults;
   fixedApproval?: SessionOptions['approvalPolicy'];
   projectCommandReviewer?: boolean;
   monitorTargets?: Target[];
@@ -232,6 +235,7 @@ export class Runtime {
       this.clock,
       !!options.chatEngines,
     );
+    this.work.ledger.modelDefaults = options.modelDefaults ?? {};
     this.work.files.repositories.directories.guard = {
       release: async (project, permission) => {
         const slots = this.directoryIdle(project, permission, true);
@@ -439,6 +443,15 @@ export class Runtime {
     if (quota.primary || quota.secondary) return { quota, at: cached.at };
   }
 
+  // A managed model picker and work_capabilities should agree with dispatch.
+  // Never manufacture catalog entries or change native provider settings.
+  private managedCatalog(provider: ModelProvider, info: EngineInfo) {
+    const pref = this.work.ledger.modelDefaults[provider];
+    if (!pref) return info;
+    const models = info.models.map(m => ({ ...m, isDefault: m.id === pref.model }));
+    return { ...info, models };
+  }
+
   // Only an explicit capability request launches the short-lived probe.
   async inspect(provider = 'codex'): Promise<EngineInfo> {
     if (this.closing) throw new Fault('shutting_down', 503);
@@ -466,14 +479,15 @@ export class Runtime {
         } finally {
           await host.close();
         }
-        if (host.info.signedIn) this.work.chatModels.set(key, host.info.models);
+        const info = this.managedCatalog(key, host.info);
+        if (info.signedIn) this.work.chatModels.set(key, info.models);
         else this.work.chatModels.delete(key);
         if (key === 'antigravity') {
           const groups = await agyUsage(options, host.accountKey);
-          return { ...host.info, groups, ...(groups.length ? { measuredAt: this.clock() } : {}) };
+          return { ...info, groups, ...(groups.length ? { measuredAt: this.clock() } : {}) };
         }
-        const usage = host.info.signedIn && this.recentUsage(key, account);
-        return usage ? { ...host.info, quota: usage.quota, measuredAt: usage.at } : host.info;
+        const usage = info.signedIn && this.recentUsage(key, account);
+        return usage ? { ...info, quota: usage.quota, measuredAt: usage.at } : info;
       }).catch((error) => {
         this.work.chatModels.delete(key);
         throw error;
@@ -485,8 +499,9 @@ export class Runtime {
     if (!this.probeAvailable()) throw new Fault('server_busy', 503);
     this.inspection = inspectCodex(this.options.launch)
       .then((result) => {
-        this.work.models = result.signedIn ? result.models : [];
-        return result;
+        const info = this.managedCatalog('codex', result);
+        this.work.models = info.signedIn ? info.models : [];
+        return info;
       })
       .catch((error) => {
         this.work.models = [];
@@ -1606,7 +1621,8 @@ export class Runtime {
     }
     const retries = state.recovery ? state.recovery.retries + 1 : 0;
     let stage: Diagnostic['stage'] = 'launch';
-    const member = this.work.ledger.actor(state.id);
+    const actor = this.work.ledger.actor(state.id);
+    const member = actor && this.work.ledger.effective(actor);
     const profile = managedProfile(member);
     const profileHash = profile && digest(profile);
     // The executor owns its engine for every input, including work and reports.

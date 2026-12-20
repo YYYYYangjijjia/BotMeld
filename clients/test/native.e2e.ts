@@ -529,11 +529,16 @@ test('team proposals follow the matching reply on phone and desktop and retain i
   assert.deepEqual(await rows.locator('summary b').allTextContents(), ['Sophia', 'Nova', 'Iris', 'Atlas', 'Athena']);
   for (const width of [1440, 375]) {
     await size(width, 800);
-    const box = (await group.boundingBox())!;
-    const answer = (await reply.boundingBox())!;
-    assert.ok(box.y >= answer.y + answer.height && box.y < answer.y + answer.height + 25);
-    assert.equal(box.x, answer.x);
-    assert.ok(await group.evaluate(el => el.scrollWidth <= el.clientWidth));
+    // Resizing follows the newest reply. Read both rectangles in the same
+    // frame so an intervening scroll cannot appear to move the cards.
+    const layout = await group.evaluate((el, message) => {
+      const box = el.getBoundingClientRect();
+      const answer = message.getBoundingClientRect();
+      return { gap: box.top - answer.bottom, indent: box.left - answer.left, overflow: el.scrollWidth - el.clientWidth };
+    }, await reply.elementHandle());
+    assert.ok(layout.gap >= 0 && layout.gap < 25, JSON.stringify(layout));
+    assert.equal(layout.indent, 0);
+    assert.ok(layout.overflow <= 0);
     await shot('team-proposals-' + width);
   }
   await rows.nth(2).locator('summary').click();

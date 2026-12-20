@@ -1,3 +1,4 @@
+import { effectiveMember, type ModelDefaults } from './model-defaults.ts';
 import { Fault, safeId } from '../common.ts';
 import type { Ref } from '../commands.ts';
 import type { State, Store } from '../store.ts';
@@ -76,6 +77,10 @@ export class Ledger {
     return this.store.db;
   }
 
+  modelDefaults: ModelDefaults = {};
+  effective(m: Member) {
+    return effectiveMember(m, this.modelDefaults);
+  }
   lookup(id: string) {
     return decode<Member>(this.db.prepare('SELECT data FROM members WHERE id=?').get(id));
   }
@@ -212,6 +217,7 @@ export class Ledger {
     return parent ? this.appearance(parent) : (m.lastPet ?? fallback);
   }
   profile(m: Member, viewing?: string, counts = this.pendingCounts?.()) {
+    m = this.effective(m);
     const state = this.state(m.sessionId);
     const job = m.role === 'worker' ? this.current(m.id) : undefined;
     const pending = counts?.[m.sessionId] ?? 0;
@@ -272,7 +278,7 @@ export class Ledger {
       )
       .all()
       .map((row) => {
-        const m = decode<Member>(row)!;
+        const m = this.effective(decode<Member>(row)!);
         return {
           id: m.id, name: m.name, title: m.title, provider: m.provider ?? 'codex', model: m.model, effort: m.effort,
         };

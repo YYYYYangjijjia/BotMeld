@@ -30,9 +30,6 @@ export function workspace(app: Runtime, device = 'server') {
         delegation: m.delegation,
         profileVersion: m.profileVersion ?? 1,
         quick: m.quick,
-        provider: m.provider,
-        model: m.model,
-        effort: m.effort,
         ...(m.quick ? app.quick.info(m.sessionId, device) : {}),
         recent: m.role === 'bot' ? preview.get(m.sessionId) : undefined,
       };

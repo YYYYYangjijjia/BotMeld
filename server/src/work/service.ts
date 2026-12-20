@@ -1080,7 +1080,7 @@ export class WorkService {
       l.putMember(w);
     }
     this.requireEngine(t, w);
-    t.engine = requestedEngine(w);
+    t.engine = requestedEngine(l.effective(w));
     t.dispatchIssue = undefined;
     if (t.routine && existing===undefined) {
       w.routineId=t.routine.id;
@@ -1195,7 +1195,7 @@ export class WorkService {
     } else if (action === 'resume' || action === 'rework') {
       if (w) {
         this.requireEngine(t, w);
-        t.engine = requestedEngine(w);
+        t.engine = requestedEngine(l.effective(w));
         t.dispatchIssue = undefined;
         t.status = 'queued';
         t.run++;
@@ -1801,7 +1801,7 @@ export class WorkService {
       // Claude aliases resolve only when Claude emits a model frame.
       const observedModel = worker.provider === 'claude' ? undefined :
         worker.provider ? state.chatBindings?.[worker.provider]?.model : state.binding?.model;
-      t.engine = { ...requestedEngine(worker), ...(observedModel && { observedModel }) };
+      t.engine = { ...requestedEngine(l.effective(worker)), ...(observedModel && { observedModel }) };
       l.record(t, 'started', { actor: t.executorId, turnId, engine: t.engine });
     }
     if (e.type === 'request.opened') {

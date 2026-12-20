@@ -6,6 +6,7 @@ import runpy
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 from pathlib import Path
 
@@ -15,6 +16,24 @@ app = "Payload/App.app/"
 
 
 class Ipa(unittest.TestCase):
+    def test_catalog_uses_only_matching_publication_metadata(self):
+        catalog = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "ios-catalog.py"))
+        tag = "ios-v0.3.7"
+        release = dict(tag_name=tag, assets=[dict(name="test.ipa", digest="sha256:test"), dict(name="test.ipa.sha256")])
+        event = dict(action="published", repository=dict(full_name=catalog["repo"]), release=release)
+        path = self.root / "event.json"
+        path.write_text(json.dumps(event))
+        with patch.dict("os.environ", GITHUB_EVENT_NAME="release", GITHUB_EVENT_PATH=str(path)), \
+                patch("subprocess.check_output", return_value=b'{"source":"api"}') as request:
+            self.assertEqual(catalog["release_metadata"](tag), release)
+            with self.assertRaises(ValueError):
+                catalog["release_metadata"]("ios-v0.3.8")
+            request.assert_not_called()
+            release["assets"].pop()
+            path.write_text(json.dumps(event))
+            self.assertEqual(catalog["release_metadata"](tag), {"source": "api"})
+            request.assert_called_once()
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

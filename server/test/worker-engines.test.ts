@@ -3,6 +3,69 @@ import assert from 'node:assert/strict';
 import { team } from './team.ts';
 import { engineFixture } from './chat-fixture.ts';
 import { until } from './util.ts';
+import { modelDefaults } from '../src/work/model-defaults.ts';
+import { workspace } from '../src/workspace.ts';
+
+test('server defaults reach all three worker harnesses without pinning member choices', async t => {
+  const defaults = modelDefaults({
+    BOTMELD_DEFAULT_CODEX_MODEL: 'large', BOTMELD_DEFAULT_CODEX_EFFORT: 'low',
+    BOTMELD_DEFAULT_CLAUDE_MODEL: 'sonnet', BOTMELD_DEFAULT_CLAUDE_EFFORT: 'high',
+    BOTMELD_DEFAULT_ANTIGRAVITY_MODEL: 'gem-high',
+  });
+  const { app, l, cmd, script, worker, task, control } = team(t, {
+    chatEngines: engineFixture(t), modelDefaults: defaults,
+  });
+  cmd('boss', 'bot', { name: 'Boss' });
+  const discovery = JSON.parse(await script('boss', 'work_capabilities', {}));
+  assert.deepEqual(discovery.inherited, { provider: 'codex', ...defaults.codex });
+  for (const engine of discovery.providers) {
+    assert.equal(engine.models.find((m: {isDefault: boolean}) => m.isDefault)?.id,
+      defaults[engine.provider as keyof typeof defaults]?.model);
+  }
+  const a = task('boss', 'A', 'explicit-codex');
+  const b = task('boss', 'B', 'explicit-claude', { workerProvider: 'claude' });
+  const c = task('boss', 'C', 'explicit-agy', { workerProvider: 'antigravity' });
+  await until(() => l.task(a).progress && l.task(b).status === 'submitted' && l.task(c).status === 'submitted', 8000);
+  const members = workspace(app).members;
+  for (const id of [a, b, c]) {
+    const m = worker(id);
+    const pref = defaults[m.provider ?? 'codex']!;
+    assert.equal(m.model, undefined);
+    assert.equal(l.task(id).engine?.model, pref.model);
+    assert.equal(l.task(id).engine?.effort, pref.effort);
+    const visible = members.find(v => v.id === m.id);
+    assert.ok(visible && 'model' in visible && visible.model === pref.model && visible.effort === pref.effort);
+  }
+  assert.equal(l.bot('boss').model, undefined);
+  control('boss', a, 'pause');
+  await until(() => l.task(a).status === 'paused');
+});
+
+test('saved model and effort choices override defaults and resetting picks up the server policy', async t => {
+  assert.deepEqual(modelDefaults({}), {});
+  assert.throws(() => modelDefaults({ BOTMELD_DEFAULT_CLAUDE_EFFORT: 'high' }), /invalid_model_default/);
+  assert.throws(() => modelDefaults({ BOTMELD_DEFAULT_CODEX_MODEL: '--config' }), /invalid_model_default/);
+  assert.throws(() => modelDefaults({
+    BOTMELD_DEFAULT_ANTIGRAVITY_MODEL: 'gem', BOTMELD_DEFAULT_ANTIGRAVITY_EFFORT: 'high',
+  }), /invalid_model_default/);
+  const { app, cmd, chat, replies, l, state } = team(t, {
+    modelDefaults: { codex: { model: 'large', effort: 'low' } },
+  });
+  await app.inspect();
+  cmd('quick', 'chat', { name: 'Quick', model: 'small' });
+  const send = async (expected: string) => {
+    await chat('quick', 'check-config');
+    await until(() => replies('quick').at(-1)?.text === expected && !state('quick')?.active);
+  };
+  await send('small/default/small');
+  const thread = l.state('quick')!.binding!.nativeId;
+  cmd('quick', 'model', { model: null, effort: null });
+  await send('large/low/large');
+  assert.equal(l.state('quick')!.binding!.nativeId, thread);
+  const actor = l.actor('quick')!;
+  assert.equal(l.effective({ ...actor, model: 'large', effort: 'high' }).effort, 'high');
+  assert.equal(l.effective({ ...actor, model: 'large' }).effort, 'low');
+});
 
 test('on-demand capability discovery and isolated three-engine review retain selected and observed models', async (t) => {
   const { script, l, w, state, control, worker, task, replies, chat } = team(t, {

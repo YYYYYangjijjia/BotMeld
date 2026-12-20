@@ -1,6 +1,7 @@
 """Publish only public, byte-verified iPhone assets. Authentication is confined to Git."""
 import hashlib
 import json
+import os
 import re
 import runpy
 import subprocess
@@ -24,11 +25,25 @@ def git(*args, data=None):
     return subprocess.check_output(["git", *args], input=data).strip()
 
 
+def release_metadata(tag):
+    # A shared runner can hit the anonymous API limit. Use GitHub's own
+    # publication event when complete. Asset downloads always stay anonymous.
+    if os.getenv("GITHUB_EVENT_NAME") == "release" and os.getenv("GITHUB_EVENT_PATH"):
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+        release = event["release"]
+        require(event["action"] == "published" and event["repository"]["full_name"] == repo
+                and release["tag_name"] == tag, "Mismatched release event")
+        assets = {a["name"]: a for a in release.get("assets", [])}
+        if any(n.endswith(".ipa") and a.get("digest") and n + ".sha256" in assets for n, a in assets.items()):
+            return release
+    return json.loads(get(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", 1048576))
+
+
 def publish(tag):
     require(tag.startswith("ios-v"), "Invalid iOS tag")
     version = tag[5:]
     source["components"](version)
-    release = json.loads(get(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", 1048576))
+    release = release_metadata(tag)
     require(release["prerelease"] and not release["draft"] and release["tag_name"] == tag, "Expected public iOS pre-release")
     assets = {a["name"]: a for a in release["assets"]}
     name, = [n for n in assets if n.endswith(".ipa")]

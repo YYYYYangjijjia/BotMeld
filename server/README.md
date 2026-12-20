@@ -139,6 +139,8 @@ npm start
 | `BOTMELD_MONITORS_FILE` | 可选的[外部监控目标文件](../docs/monitoring.md)，默认只显示本机 |
 | `BOTMELD_DOUBAO_API_KEY` | 可选的[听写凭据](../docs/speech-server.md)，优先于管理设备保存的设置。仅放在受保护的环境 |
 | `BOTMELD_MAX_HOSTS` | 默认 4。上限至少为 2 时给 Bot 留 1 个名额，默认最多 3 个 Worker 同时占用进程。设为 1 时只能串行。机器可用内存不足 256 MiB 时暂停启动新进程 |
+| `BOTMELD_DEFAULT_CODEX_MODEL`、`BOTMELD_DEFAULT_CLAUDE_MODEL`、`BOTMELD_DEFAULT_ANTIGRAVITY_MODEL` | 可选，填写对应引擎目录中的模型 ID。服务重启后，未指定模型的受管 Bot、Worker 和独立对话按各自引擎使用该值。保留手选配置和原生直连会话。留空沿用引擎默认值 |
+| `BOTMELD_DEFAULT_CODEX_EFFORT`、`BOTMELD_DEFAULT_CLAUDE_EFFORT` | 可选，仅为上述对应模型补齐未设置的推理强度。请使用该模型支持的值。Antigravity 直接选择含强度的模型 ID。个人偏好保存在部署环境中 |
 | `BOTMELD_APPROVAL_POLICY` | 未设置时，普通可写 Codex 会话默认使用自动审批，可在管理设备修改。显式指定 `never`、`untrusted` 或 `on-request` 时锁定策略。只读及共用原生进程的受管会话强制 `never` |
 | `BOTMELD_WORKSPACE_WRITE`、`BOTMELD_WEB_SEARCH`、`BOTMELD_NATIVE_MEMORY`、`BOTMELD_NATIVE_SUBAGENTS` | 默认允许，设为 `0` 全局禁用相应能力 |
 | `BOTMELD_NATIVE_APPS`、`BOTMELD_NATIVE_EXTENSIONS` | 应用、MCP、插件默认未授权，管理设备在全局设置逐项启用。设为 `0` 禁止启用 |
