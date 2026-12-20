@@ -124,8 +124,8 @@ https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/main/docs/install-agent
   <sub>感谢这些项目的作者与贡献者为 BotMeld 带来的启发。</sub>
 </p>
 <p align="center">
-  <a href="https://github.com/wbopan/antigravity-swarm-app">Agentix</a> · 共享板与任务委派<br>
-  <a href="https://github.com/pingdotgg/t3code">T3 Code</a> · 执行进度与引擎切换<br>
-  <a href="https://github.com/milind-soni/OpenMausBot">OpenMausBot</a> · 常驻助手与设备配对<br>
-  <a href="https://github.com/matrix-org/matrix-rust-sdk">Matrix Rust SDK</a> · 跨端同步与断线恢复
+  <samp>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<a href="https://github.com/wbopan/antigravity-swarm-app">Agentix</a></samp> · <samp>共享看板与派工&nbsp;</samp><br>
+  <samp>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<a href="https://github.com/pingdotgg/t3code">T3 Code</a></samp> · <samp>进度与引擎切换&nbsp;</samp><br>
+  <samp>&nbsp;&nbsp;&nbsp;&nbsp;<a href="https://github.com/milind-soni/OpenMausBot">OpenMausBot</a></samp> · <samp>助手与设备配对&nbsp;</samp><br>
+  <samp><a href="https://github.com/matrix-org/matrix-rust-sdk">Matrix Rust SDK</a></samp> · <samp>同步与断线恢复&nbsp;</samp>
 </p>

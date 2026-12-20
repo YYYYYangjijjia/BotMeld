@@ -126,8 +126,8 @@ Conversations and tasks live on your server. Model providers may receive message
   <sub>Thank you to the creators and contributors whose work inspired BotMeld.</sub>
 </p>
 <p align="center">
-  <a href="https://github.com/wbopan/antigravity-swarm-app">Agentix</a> · Shared boards and delegation<br>
-  <a href="https://github.com/pingdotgg/t3code">T3 Code</a> · Progress and engine switching<br>
-  <a href="https://github.com/milind-soni/OpenMausBot">OpenMausBot</a> · Bots and device pairing<br>
-  <a href="https://github.com/matrix-org/matrix-rust-sdk">Matrix Rust SDK</a> · Sync and recovery
+  <samp>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<a href="https://github.com/wbopan/antigravity-swarm-app">Agentix</a></samp> · <samp>Shared boards&nbsp;</samp><br>
+  <samp>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<a href="https://github.com/pingdotgg/t3code">T3 Code</a></samp> · <samp>Engine handoff</samp><br>
+  <samp>&nbsp;&nbsp;&nbsp;&nbsp;<a href="https://github.com/milind-soni/OpenMausBot">OpenMausBot</a></samp> · <samp>Bots &amp; pairing</samp><br>
+  <samp><a href="https://github.com/matrix-org/matrix-rust-sdk">Matrix Rust SDK</a></samp> · <samp>Sync &amp; resume&nbsp;</samp>
 </p>
