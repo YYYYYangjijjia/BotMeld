@@ -52,6 +52,8 @@ export class NativeRuns {
     this.clock = clock;
     this.change = change;
   }
+  draining = false;
+  get count(){return this.active.size;}
   latest(key: string) {
     return this.active.get(key)?.run ?? this.journal.receipts(key, 1)[0];
   }
@@ -60,6 +62,7 @@ export class NativeRuns {
   }
   start(input: Start) {
     const { link, commandId, validate, provider } = input;
+    if (this.draining) throw new Fault('maintenance',409);
     if (!(input.external ? provider.takeover : provider.run)) throw new Fault('native_unsupported', 409);
     if (this.stopping || this.active.has(link.key) || this.active.size >= 3)
       throw new Fault('native_busy', 409);

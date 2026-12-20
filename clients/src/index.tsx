@@ -280,6 +280,9 @@ function Workspace(props: Props) {
   return (
     <Context value={ui}><MonitorProvider>
       <div className="shell">
+        {online && home.maintenance && (
+          <div role="status" className="network">{tr('服务器正在准备升级，消息会保留，恢复后自动投递。')}</div>
+        )}
         {!online && (
           <div role="status" className="network">
             {data.problem ?? tr('正在重新连接…')}

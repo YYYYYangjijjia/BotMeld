@@ -8,6 +8,7 @@ import { codeOf, Fault, safeId } from './common.ts';
 import { createCodexProvider } from './native/codex.ts';
 import { createClaudeProvider } from './native/claude.ts';
 import { createAntigravityProvider } from './native/agy.ts';
+import { jobProfiles } from './work/job-runner.ts';
 import { monitorTargets } from './monitors/probes.ts';
 import { deferredCodex } from './codex/host.ts';
 import { modelDefaults } from './work/model-defaults.ts';
@@ -104,6 +105,7 @@ async function main() {
       createAntigravityProvider(),
     ],
     autoRegister: true,
+    jobs: {profiles:jobProfiles(process.env.BOTMELD_JOBS_FILE,cwd)},
     monitorTargets: monitorTargets(process.env.BOTMELD_MONITORS_FILE, cwd),
     approvalTtlMs: 24 * 60 * 60 * 1000,
     pressure: memoryPressure,
@@ -154,7 +156,13 @@ async function main() {
         };
         console.log('工作目录', cwd);
         console.log('按回车重新签发配对码，按 Ctrl+C 关闭服务。');
-        terminal.on('line', issue);
+        console.log('升级准备 prepare-upgrade · 检查 upgrade-status · 解除 cancel-upgrade');
+        terminal.on('line',line=>{
+          const cmd=line.trim();
+          if(!cmd)return issue();
+          if(['prepare-upgrade','cancel-upgrade','upgrade-status'].includes(cmd))
+            console.log(JSON.stringify(runtime.maintenance(cmd==='upgrade-status'?undefined:cmd==='prepare-upgrade')));
+        });
         terminal.once('SIGINT', () => terminal.close());
         terminal.once('close', resolve);
         issue();

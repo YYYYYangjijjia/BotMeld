@@ -26,7 +26,7 @@ export type Reading =
   | { kind: 'gpu'; cards: GPU[]; sampledAt: number };
 export type Probe = (target: Target, signal: AbortSignal) => Promise<Reading>;
 
-function outsideWorkspace(path: unknown, cwd: string) {
+export function outsideWorkspace(path: unknown, cwd: string) {
   if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0') || path.length > 1024)
     throw new Fault('invalid_monitor_path');
   // Reject symlinks on all components. The operator may preconfigure a
@@ -36,7 +36,7 @@ function outsideWorkspace(path: unknown, cwd: string) {
   return path;
 }
 
-function protectedJson(path: string): unknown {
+export function protectedJson(path: string): unknown {
   if (realpathSync(path) !== path) throw new Fault('invalid_monitor_path');
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {

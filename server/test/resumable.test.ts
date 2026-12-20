@@ -1,0 +1,265 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { Runtime } from '../src/runtime.ts';
+import { Store } from '../src/store.ts';
+import { linuxRunner, jobProfiles, type Operation } from '../src/work/job-runner.ts';
+import { fixture, until } from './util.ts';
+import { connected, request } from './connected.ts';
+import { team } from './team.ts';
+
+const project = { name: 'Research', projectId: 'study' };
+const profile = {
+  projectId: 'study',
+  id: 'compute',
+  name: 'compute',
+  host: 'lab',
+  cwd: '/work',
+  argv: ['/bin/true'],
+};
+const running = {
+  status: 'running',
+  pid: 500,
+  bootId: 'b'.repeat(36),
+  startTicks: '42',
+  started: 1,
+  progress: { completed: 5, total: 10 },
+};
+const finished = { ...running, status: 'succeeded', finished: 100, exitCode: 0 };
+
+for (const mode of ['manual', 'maintenance', 'job', 'wait']) {
+  test(
+    mode + ' resumes the same task and worker across two restarts, without repeating operations',
+    async (t) => {
+      const root = mkdtempSync(join(tmpdir(), 'bm-resume-'));
+      const calls: string[] = [];
+      let now = Date.now(),
+        completed = false;
+      const open = () =>
+        new Runtime(new Store(join(root, 'local.db'), 'testing'), {
+          clock: () => now,
+          launch: { ...fixture, cwd: root },
+          autoRegister: true,
+          harness: {},
+          jobs: {
+            profiles: [profile],
+            runner: async (op) => {
+              calls.push(op.action);
+              return completed ? finished : running;
+            },
+          },
+        });
+      let app = open();
+      const shutdown = async () => {
+        await app.shutdown();
+        app.store.close();
+      };
+      t.after(async () => {
+        await shutdown();
+        rmSync(root, { recursive: true, force: true });
+      });
+      const restart = async () => {
+        await shutdown();
+        app = open();
+      };
+      const bot = app.work.command({
+        kind: 'project',
+        id: 'project',
+        sessionId: 'entry',
+        ...project,
+      }).sessionId!;
+      const brief =
+        mode === 'maintenance' ? 'test-drain' : mode === 'manual' ? 'test-manual' : 'test-' + mode;
+      const id = app.work.command({
+        kind: 'delegate',
+        id: 'delegate',
+        sessionId: bot,
+        brief,
+        title: 'Study',
+      }).taskId!;
+      const task = () => app.work.ledger.task(id);
+      const worker = task().executorId!;
+      const control = (action: string) =>
+        app.work.command({
+          kind: 'control',
+          id: action,
+          sessionId: bot,
+          from: 'panel',
+          taskId: id,
+          version: task().version,
+          action,
+        });
+      if (mode === 'maintenance') {
+        await until(() => task().progress === 'saved');
+        assert.equal(app.maintenance(true).ready, false);
+        await until(() => app.maintenance().ready);
+        assert.equal(task().status, 'queued');
+        assert.equal(task().checkpoint?.next, 'wrap up');
+        await app.command({ kind: 'message', id: 'during', text: 'hi', sessionId: bot });
+        assert.ok(app.maintenance().queued);
+      } else {
+        if (mode === 'manual') await until(() => task().progress);
+        else await until(() => task().status === 'waiting');
+        if (mode === 'job') {
+          assert.equal(app.work.jobs!.bindings('study').length, 1);
+          assert.deepEqual(app.work.jobs!.bindings('other'), []);
+          assert.equal(app.work.jobs!.summary(task())?.completed, 5);
+        }
+        control('pause');
+        await until(() => task().status === 'paused');
+        const progress = task().progress;
+        await restart();
+        assert.equal(task().progress, progress);
+        assert.equal(task().status, 'paused');
+        completed = true;
+        now += 90_000;
+        await app.sweep();
+        await until(() => !app.work.jobs?.inFlight);
+        assert.equal(task().status, 'paused');
+        assert.equal(task().run, 1);
+        app.maintenance(true);
+        control('resume');
+      }
+      await restart();
+      assert.equal(app.maintenance().preparing, false);
+      await app.sweep();
+      await until(() => !!task().reports.length);
+      await app.sweep();
+      assert.equal(task().run, 2);
+      assert.equal(task().executorId, worker);
+      assert.equal(task().reports.length, 1);
+      assert.equal(calls.filter((a) => a === 'start').length, mode === 'job' ? 1 : 0);
+    },
+  );
+}
+
+test('lost receipt, probes, PID reuse, cancellation and authority do not restart a job', async (t) => {
+  let now = Date.now();
+  const ops: Operation[] = [];
+  const { app, cmd, control, l, task } = team(t, {
+    clock: () => now,
+    harness: {},
+    jobs: {
+      profiles: [profile],
+      runner: async (op) => {
+        ops.push(op);
+        if (op.action === 'start') throw Error('lost reply');
+        if (op.action === 'cancel') return { ...finished, status: 'cancelled', exitCode: -15 };
+        return ops.length === 2 ? running : { ...finished, startTicks: '99' };
+      },
+    },
+  });
+  const sid = cmd('entry', 'project', project).sessionId!;
+  const id = task(sid, 'study', 'test-job');
+  const read = () => app.work.jobs!.summary(l.task(id));
+  await until(() => l.task(id).status === 'waiting');
+  assert.equal(read()?.status, 'unknown');
+  const tick = async () => {
+    now += 60000;
+    await app.sweep();
+    await until(() => !app.work.jobs?.inFlight);
+  };
+  await tick();
+  assert.equal(read()?.status, 'running');
+  await tick();
+  assert.equal(read()?.status, 'unknown');
+  control(sid, id, 'cancel');
+  await tick();
+  assert.equal(l.task(id).status, 'cancelled');
+  assert.deepEqual(
+    ops.map((o) => o.action),
+    ['start', 'status', 'status', 'cancel'],
+  );
+  assert.equal(new Set(ops.map((o) => o.id)).size, 1);
+  assert.equal(ops[1]?.launch, undefined);
+  const sid2 = cmd('entry', 'project', { ...project, projectId: 'untrusted' }).sessionId!;
+  const denied = task(sid2, 'other', 'test-job');
+  await until(() => l.task(denied).status === 'needs_check');
+  assert.equal(read()?.status, 'cancelled');
+  assert.equal(ops.length, 4);
+});
+
+test(
+  'real Linux supervisor detaches, persists progress, deduplicates and cancels its child',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'bm-host-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const runner = linuxRunner(root);
+    const file = join(root, 'profiles.json');
+    writeFileSync(file, JSON.stringify([profile]), { mode: 0o600 });
+    assert.deepEqual(jobProfiles(file, join(root, 'project')), [profile]);
+    assert.throws(() => jobProfiles(file, root), /inside_workspace/);
+    const run = async (op: Operation) => (await runner(op)) as Record<string, unknown>;
+    for (const cancel of [false, true]) {
+      const id = 'job_' + randomBytes(16).toString('hex');
+      const op: Operation = {
+        id,
+        host: 'local',
+        action: 'start',
+        launch: {
+          cwd: root,
+          argv: [
+            '/usr/bin/python3',
+            '-c',
+            'import os,time;open("count","a").write("x");open(os.environ["BOTMELD_PROGRESS_FILE"],"w").write(\'{"total":7,"completed":2}\');time.sleep(' +
+              (cancel ? 10 : 0.5) +
+              ')',
+          ],
+        },
+      };
+      const first = await run(op);
+      assert.equal(first.status, 'running');
+      const next = await run(op);
+      assert.equal(first.pid, next.pid);
+      if (cancel) await run({ ...op, action: 'cancel', launch: undefined });
+      let last = next;
+      for (let i = 0; i < 30 && last.status !== (cancel ? 'cancelled' : 'succeeded'); i++) {
+        await new Promise((r) => setTimeout(r, 120));
+        last = await run({ id, host: 'local', action: 'status' });
+      }
+      assert.equal(last.status, cancel ? 'cancelled' : 'succeeded');
+      assert.deepEqual(last.progress, { total: 7, completed: 2 });
+      assert.equal(readFileSync(join(root, 'count'), 'utf8'), cancel ? 'xx' : 'x');
+    }
+  },
+);
+
+test('maintenance status is operator-only and keeps chat open until released', async (t) => {
+  const { admin, pair, server, cmd, chat, replies, app } = await connected(t);
+  t.after(() => server.close());
+  const paired = await pair('windows', true);
+  cmd('b', 'bot', { name: 'Bee' });
+  await assert.rejects(request(paired.c, '/maintenance', { action: 'prepare' }), /operator_required/);
+  await assert.rejects(request(admin, '/maintenance', { action: 'restart' }), /invalid_command/);
+  await request(admin, '/maintenance', { action: 'prepare' });
+  await chat('b', 'saved during maintenance');
+  await app.sweep();
+  assert.equal(replies('b').length, 0);
+  const status = await request<ReturnType<Runtime['maintenance']>>(admin, '/maintenance');
+  assert.equal(status.queued, 1);
+  assert.equal(status.ready, true);
+  await request(admin, '/maintenance', { action: 'cancel' });
+  await until(() => replies('b').length);
+});
+
+test('board change wakes a parked Worker only in its own project and only once', async (t) => {
+  const { app, l, task, cmd } = team(t);
+  const sid = cmd('entry', 'project', project).sessionId!;
+  const other = cmd('entry', 'project', { ...project, projectId: 'other' }).sessionId!;
+  const id = task(sid, 'study', 'test-board');
+  const post = (sessionId: string) =>
+    app.work.board.command({ id: 'post' + sessionId, sessionId, kind: 'post', text: 'update' });
+  await until(() => l.task(id).status === 'waiting');
+  post(other);
+  await app.sweep();
+  assert.equal(l.task(id).run, 1);
+  post(sid);
+  await app.sweep();
+  await until(() => l.task(id).reports.length);
+  await app.sweep();
+  assert.equal(l.task(id).run, 2);
+});

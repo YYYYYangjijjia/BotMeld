@@ -92,6 +92,8 @@ export class WorkService {
   // catalog after a restart requires a fresh GET /engine before changing models.
   models: ReadonlyArray<{ id: string; efforts: string[] }> = [];
   readonly managedEngines: boolean;
+  draining = false;
+  jobs?: import('./jobs.ts').BackgroundJobs;
   readonly chatModels = new Map<string, typeof this.models>();
   readonly ledger: Ledger;
   readonly preferences: Preferences;
@@ -765,6 +767,7 @@ export class WorkService {
               !['paused', 'needs_check'].includes(t.status)
             )
               throw new Fault('pause_before_reassign', 409);
+            if (this.jobs?.pending(t)) throw new Fault('job_running',409);
             const prior = l.member(t.executorId);
             const state = l.state(prior.sessionId);
             if (
@@ -832,7 +835,7 @@ export class WorkService {
           case 'progress':
           case 'submit': {
             if (!caller || m.role !== 'worker') throw new Fault('worker_call_required', 403);
-            check('taskId', 'version', ...(c.kind === 'progress' ? ['text'] : ['summary', 'markdown','items']));
+            check('taskId', 'version', ...(c.kind === 'progress' ? ['text', 'next', 'park'] : ['summary', 'markdown','items']));
             const t = this.execution(m, caller.turnId);
             if (t.id !== c.taskId) throw new Fault('stale_execution', 409);
             requireVersion(t, c.version);
@@ -840,7 +843,16 @@ export class WorkService {
             if (l.deliveredVersion(d, caller.turnId) !== t.version)
               throw new Fault('instruction_not_delivered', 409);
             if (c.kind === 'progress') {
+              if (c.park !== undefined && typeof c.park !== 'boolean') throw new Fault('invalid_option',400);
               t.progress = inputText(c.text, 600);
+              const next = c.next === undefined ? undefined : inputText(c.next, 600);
+              const park = c.park && this.draining && !t.pendingQuestions.length && !t.routine && !this.jobs?.pending(t);
+              if (park) {
+                t.parkAt = caller.turnId;
+                receipt.finishTurn = true;
+              }
+              if (this.draining) receipt.maintenance = true;
+              t.checkpoint = { run:t.run, version:t.version, at:this.clock(), progress:t.progress, next, reason: park ? 'maintenance' : 'progress' };
               l.record(t, 'progress', { actor: m.id, turnId: caller.turnId });
             } else {
               if(c.items!==undefined)this.board.routines.runs.recordItems(t,c.items);
@@ -1170,6 +1182,10 @@ export class WorkService {
     l.bindSources(t, m.sessionId, basis);
     l.record(t, 'intervention', { action, from, actor: caller || id.startsWith('rule_') ? m.id : 'user', id, outcome: i.outcome });
     if (action === 'resume' || action === 'cancel' || action === 'rework') t.audit = undefined;
+    t.parkAt = undefined;
+    if (action === 'pause' && t.executorId) t.checkpoint = {
+      run:t.run, version:t.version, at:this.clock(), progress:t.progress ?? '', next:t.checkpoint?.next, reason:'pause'
+    };
     if (action === 'accept') {
       t.status = 'accepted';
       i.outcome = 'applied';
@@ -1198,9 +1214,17 @@ export class WorkService {
         t.engine = requestedEngine(l.effective(w));
         t.dispatchIssue = undefined;
         t.status = 'queued';
-        t.run++;
-        t.progress = undefined;
-        l.post(t, 'brief', w.id, t.ownerId);
+        if (action === 'resume') {
+          t.continueFrom = 'manual';
+          t.progress ??= t.checkpoint?.progress;
+        } else {
+          t.progress = t.checkpoint = t.continueFrom = undefined;
+        }
+        if (this.jobs?.pending(t)) t.status = 'waiting';
+        else {
+          t.run++;
+          l.post(t, 'brief', w.id, t.ownerId);
+        }
       } else if (!this.links.ready(t)) {
         t.status = 'blocked';
       } else if (t.ownerId === t.origin.botId) {
@@ -1288,6 +1312,10 @@ export class WorkService {
     const decision = t.scope.kind === 'project' ? this.board.decision(t.scope.id) : undefined;
     return {
       ...promptFor(t),
+      checkpoint: t.checkpoint,
+      continuation: t.continueFrom,
+      backgroundJob: this.jobs?.summary(t),
+      maintenance: this.draining || undefined,
       materials: t.attachmentIds ? this.messages.uploads.taskPrompt(this.taskMaterials(t)) : undefined,
       routine: t.routine && this.board.routines.runs.instructions(t),
       boardRefs: t.boardRefs,
@@ -1349,6 +1377,7 @@ export class WorkService {
   }
   private submit(t: Task, turnId: string, summary: string, markdown: string) {
     if (t.pendingQuestions.length) throw new Fault('answer_required', 409);
+    if (this.jobs?.pending(t)) throw new Fault('job_running',409);
     if (t.workerModel && t.engine?.rerouted) throw new Fault('worker_model_changed', 409);
     const artifact = this.files.write(t, summary, markdown);
     const unchanged = t.reports.at(-1)?.digest === artifact.digest;
@@ -1531,6 +1560,7 @@ export class WorkService {
         const previous = t.previous?.mode === 'continue' ? l.task(t.previous.id) : undefined;
         return (
           'Execute the following assigned work. Call work_current with no arguments, then work_submit with key, taskId, version, summary and markdown. Use key final. ' +
+          (t.continueFrom ? 'Continue the same assignment from the last verified checkpoint. Review existing results and current instructions first. Never relaunch a recorded job or repeat side effects. If uncertain ask your owner. ' : '') +
           JSON.stringify({
             ...this.context(t),
             nativeKeys: this.nativeReads?.keys(t),
@@ -1815,6 +1845,23 @@ export class WorkService {
       const waiting = state.queue.some((q) => q.taskId === t.id && q.managed);
       if (e.type === 'turn.completed' && e.status === 'completed' && (waiting || t.pendingQuestions.length))
         return;
+      if (e.type === 'turn.completed' && e.status === 'completed' && d.kind !== 'request') {
+        if (this.jobs?.pending(t)) {
+          t.status = 'waiting';
+          l.record(t,'job_wait',{turnId});
+          return;
+        }
+        if (t.parkAt === turnId && t.executorId && t.checkpoint?.version === t.version) {
+          t.parkAt = undefined;
+          t.status = 'queued';
+          t.continueFrom = 'maintenance';
+          t.run++;
+          l.record(t,'maintenance_saved',{turnId});
+          l.post(t,'brief',t.executorId,t.ownerId);
+          this.schedule();
+          return;
+        }
+      }
       if (t.status === 'needs_check') return;
       const incomplete = d.kind === 'request' ? 'not_assigned' :
         t.workerModel && t.engine?.rerouted ? 'worker_model_changed' : 'missing_report';
@@ -1866,6 +1913,9 @@ export class WorkService {
       updatedAt: t.updatedAt,
       seq: t.seq,
       progress: t.stale ? undefined : t.progress,
+      checkpoint: local && !t.stale ? t.checkpoint : undefined,
+      continuation: local && !t.stale ? t.continueFrom : undefined,
+      backgroundJob: local && !t.stale ? this.jobs?.summary(t) : undefined,
       stale: t.stale,
       report: t.stale ? undefined : t.reports.at(-1),
       attention: t.pendingQuestions.length,

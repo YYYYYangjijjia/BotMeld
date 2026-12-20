@@ -283,6 +283,7 @@ export class Connections {
       project ? this.work.files.repositories.resolve({ kind: 'project', id: project })?.path : undefined,
     );
   }
+  get running(){return this.active.size;}
   private async spec(c: Config) {
     if (!c.auth) return { url: c.url };
     if (c.auth.startsWith('native_')) {

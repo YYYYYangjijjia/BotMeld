@@ -116,6 +116,15 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
     if (pathname === '/v1/pair' && request.method === 'POST')
       return json(response, 200, { ...app.devices.pair(await body(request)), publicOrigin: config.publicOrigin });
     const peer = authenticate(request);
+    if (pathname==='/v1/maintenance') {
+      if (peer!==administrator) throw new Fault('operator_required',403);
+      if (request.method==='GET') return json(response,200,app.maintenance());
+      if (request.method!=='POST') throw new Fault('not_found',404);
+      const data=await body(request);
+      if(!record(data) || Object.keys(data).length!==1 || (data.action!=='prepare' && data.action!=='cancel'))
+        throw new Fault('invalid_command',400);
+      return json(response,200,app.maintenance(data.action==='prepare'));
+    }
     // A permission change can race body reads, remote calls or a directory preview.
     const recheck = () => {
       const current = authenticate(request);

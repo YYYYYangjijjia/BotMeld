@@ -65,6 +65,7 @@ export class NativeSessions {
   private due = 0;
   private watching?: Promise<void>;
   private closing = false;
+  get busy(){return this.runs.count + this.pending.size;}
   constructor(app: Runtime, providers: NativeProvider[], clock: () => number, wake: () => void) {
     this.app = app;
     this.clock = clock;

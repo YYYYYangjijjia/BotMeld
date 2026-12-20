@@ -133,6 +133,10 @@ export type Task = {
   run: number; // which execution may still submit a result
   status: Status;
   progress?: string;
+  checkpoint?: { at: number; run: number; version: number; progress: string; next?: string; reason: 'pause' | 'progress' | 'maintenance' | 'job' };
+  continueFrom?: 'manual' | 'maintenance' | 'job';
+  parkAt?: string; // Voluntary safe boundary. Only the corresponding completed turn can park.
+  jobId?: string;
   interventions: Intervention[];
   reports: Artifact[];
   maxReports: number;
@@ -167,6 +171,8 @@ export type WorkReceipt = Receipt & {
   workerId?: string;
   status?: Status;
   outcome?: Outcome;
+  maintenance?: boolean;
+  finishTurn?: boolean;
 };
 export type Caller = { member: Member; turnId: string; basedOn: Ref[] };
 export const localId = (prefix: string, ...key: unknown[]) => prefix + '_' + digest(key).slice(0, 24);

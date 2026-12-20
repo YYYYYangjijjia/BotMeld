@@ -215,6 +215,14 @@ export class Harness {
   accountReview() {
     return this.ownerReview && this.review() === 'auto';
   }
+  // A detached process has no approval channel. Never infer permission from a one-shot approval.
+  allowsJob(worker: Member, owner: Member, localCommand?: string) {
+    if (this.review() !== 'auto' || worker.scope.kind !== 'project' ||
+        ![worker,owner].every(m => this.view(target(m), false).items[0]!.enabled)) return false;
+    if (!localCommand) return true; // Explicit operator profile pinned to this project.
+    return this.trust(worker.scope.id).enabled && !needsHuman(localCommand) &&
+      projectRun(this.work.files.workspace(worker.scope), localCommand);
+  }
   evaluate(executor: Member, owner: Member, req: Approval) {
     if (this.review() !== 'auto' || req.directory || req.grantRoot || req.nested || req.restriction ||
         !req.choices.includes('accept') || executor.quick || owner.quick) return;

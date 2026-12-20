@@ -2282,3 +2282,20 @@ test('workspace media opens grouped pictures and Office files from the original 
     await shot('phone-media');
   }catch(e){await shot('failed-media');throw e;}
 });
+
+test('background waits show a durable checkpoint and maintenance leaves the composer available', {timeout:45000}, async t=>{
+  const {p,app,l,sid,task,tab,sheet,close,send,see}=await open(t);
+  const id=task(sid,'等待数据','test-wait');
+  await until(()=>l.task(id).status==='waiting',7000);
+  await tab('工作').click();
+  await p.locator('.right .job:visible').filter({hasText:'等待数据'}).click();
+  await sheet.getByTestId('checkpoint').getByText(/read outputs/).waitFor();
+  await sheet.getByTestId('background-job').getByText('定时等待',{exact:true}).waitFor();
+  await close();
+  app.maintenance(true);
+  await p.getByText(/服务器正在准备升级/).waitFor();
+  await send('维护期间的消息');
+  await until(()=>app.maintenance().queued>0);
+  app.maintenance(false);
+  await see('维护期间的消息');
+});

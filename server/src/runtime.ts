@@ -1,3 +1,4 @@
+import { BackgroundJobs, type JobOptions } from './work/jobs.ts';
 import { DirectoryAccess } from './directory-access.ts';
 import { serverFolders } from './project-files.ts';
 import { callHelp } from './service-outcome.ts';
@@ -79,6 +80,7 @@ type Options = {
   fixedApproval?: SessionOptions['approvalPolicy'];
   projectCommandReviewer?: boolean;
   monitorTargets?: Target[];
+  jobs?: JobOptions;
   autoRegister?: boolean;
   approvalTtlMs?: number;
   session?: Pick<SessionOptions, 'instructions' | 'model' | 'approvalPolicy' | 'ephemeral'>;
@@ -276,6 +278,7 @@ export class Runtime {
     if (options.harness || options.chatEngines)
       this.harness = new Harness(this.work, options.harness ?? {}, (scope) => this.work.files.writable(scope), options.fixedApproval ?? options.session?.approvalPolicy, this.devices, options.projectCommandReviewer);
     this.decisions.harness = this.harness;
+    this.work.jobs = new BackgroundJobs(this.work,this.clock,()=>this.schedule(),this.harness,options.jobs);
     this.work.board.routines.runs.canSearch = (member) => member.provider !== 'antigravity' && !!this.harness?.effective(member).web;
     this.deviceActions = new DeviceActions(this.devices, this.work);
     this.inbox = new Inbox(store, this.decisions, this.deviceActions.registry);
@@ -422,7 +425,26 @@ export class Runtime {
         ...(target && {threads:this.threads.view(target)}),
       };
     });
-    return { cursor: this.store.latest(), sessions: structuredClone(sessions) };
+    return { cursor: this.store.latest(), sessions: structuredClone(sessions),
+      ...(this.work.draining && {maintenance:true}) };
+  }
+
+  maintenance(prepare?:boolean) {
+    if(prepare!==undefined && prepare!==this.work.draining){
+      this.store.transaction(()=>this.store.append('server',{type:'session.maintenance',prepare}));
+      this.work.draining=prepare;
+      if(this.native)this.native.runs.draining=prepare;
+      this.schedule();
+    }
+    const slots=[...this.slots.values()];
+    const active=slots.filter(s=>s.opening || s.jobs || s.state.active || s.state.flight ||
+      s.state.background || s.host?.busy || s.finalizing).length;
+    const other=this.pending.size+this.probes.size+this.stopping.size+Number(!!this.inspection)+Number(!!this.claudeIntent)+
+      Number(!!this.discovery)+Number(this.notes.dreams.busy)+(this.work.jobs?.inFlight??0)+
+      (this.native?.busy??0)+(this.work.connections?.running??0);
+    return {preparing:this.work.draining,ready:this.work.draining && !active && !other && !this.closing,
+      active,other,queued:slots.reduce((n,s)=>n+s.state.queue.length,0),jobs:this.work.jobs?.count??0};
+
   }
 
   private probeAvailable() {
@@ -1807,7 +1829,7 @@ export class Runtime {
                      state.followups?.length || state.queue.length) return;
                  const t = this.work.ledger.current(member.id);
                  const d = this.work.ledger.delivery(a.turnId);
-                 if (t?.status === 'running' && !t.pendingQuestions.length && !t.stop && !t.stale &&
+                 if (t?.status === 'running' && !t.parkAt && !this.work.jobs?.pending(t) && !t.pendingQuestions.length && !t.stop && !t.stale &&
                      d?.taskId === t.id && d.run === t.run && d.version === t.version &&
                      d.targetId === member.id && ['brief','supplement'].includes(d.kind))
                    return {taskId:t.id,version:t.version};
@@ -1914,7 +1936,7 @@ export class Runtime {
       stage = 'dispatch';
       const nativeTurnId = await s.host.send(
         () => {
-          if (state.queue[0] !== work || this.closing) throw new Fault('input_superseded', 409);
+          if (state.queue[0] !== work || this.closing || this.work.draining) throw new Fault('input_superseded', 409);
           if (profile && managedProfile(this.work.ledger.actor(state.id)) !== profile)
             throw new Fault('input_superseded', 409);
           if (
@@ -2027,6 +2049,7 @@ export class Runtime {
   }
 
   private canSteer(s: Slot) {
+    if(this.work.draining)return false;
     const { state, host } = s;
     return (
       !(host instanceof ChatSession) &&
@@ -2103,6 +2126,7 @@ export class Runtime {
   }
 
   private ready(s: Slot) {
+    if(this.work.draining)return false;
     const { state } = s;
     return (
       !state.active &&
@@ -2255,6 +2279,7 @@ export class Runtime {
       this.scheduled = false;
       if (this.closing) return;
       this.pump();
+      if(this.work.draining)return;
       const all = [...this.slots.values()].sort(
         (a, b) => Number(a.state.role === 'worker') - Number(b.state.role === 'worker'),
       );
@@ -2453,7 +2478,8 @@ export class Runtime {
   async sweep() {
     if (this.closing) return;
     this.work.recoverChecks();
-    this.work.board.due();
+    this.work.jobs?.tick();
+    if(!this.work.draining)this.work.board.due();
     this.uploads.sweep();
     this.deviceActions.sweep();
     this.monitors.tick();
@@ -2474,7 +2500,9 @@ export class Runtime {
     for (const s of idle) {
       if (this.closing || s.jobs || !this.idleCandidate(s)) continue;
       const ttl = watched(s) ? this.idle.watched : this.idle[s.state.role];
-      const expired = this.clock() - s.idleSince >= ttl;
+      const worker = s.state.role==='worker' && this.work.ledger.actor(s.state.id);
+      const waitingOnJob = worker && this.work.jobs?.pending(this.work.ledger.current(worker.id));
+      const expired = waitingOnJob || this.clock() - s.idleSince >= ttl;
       // A live conversation takes priority over a cached host, even if a
       // client is watching it. A Worker cannot displace the reserved Bot.
       const forWorker = workers > 0 && !watched(s) && (s.state.role === 'worker' || workerSlots > 0);
@@ -2497,7 +2525,7 @@ export class Runtime {
       }
     }
     await this.quick.sweep();
-    if (pressure || bots > 0 || workers > 0) await this.notes.dreams.cancel();
+    if (this.work.draining || pressure || bots > 0 || workers > 0) await this.notes.dreams.cancel();
     else this.notes.dreams.sweep();
     this.schedule();
   }
@@ -2507,6 +2535,7 @@ export class Runtime {
     for (const s of this.slots.values()) this.clearTimer(s);
     this.monitors.close();
     await Promise.allSettled([
+      this.work.jobs?.close(),
       this.native?.close(),
       this.work.connections?.close(),
       this.inspection,

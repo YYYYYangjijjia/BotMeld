@@ -232,6 +232,11 @@ const logs: Record<string, string> = translated({
   decision: '发起请求',
   decision_closed: '请求关闭',
   progress: '更新进度',
+  maintenance_saved: '已保存升级恢复点',
+  job_reserved: '已登记后台作业',
+  job_wait: '等待后台结果',
+  job_status: '后台作业状态更新',
+  job_finished: '已通知原 Worker 继续',
   completed: '提交成果',
   accepted: '验收通过',
   exception: '执行异常',
@@ -267,6 +272,7 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
   const manage = t.ownerId === bot.id && !t.stale;
   const assignable =
     manage &&
+    !['starting','running','unknown'].includes(t.backgroundJob?.status ?? '') &&
     (t.status === 'requested' || ((t.status === 'paused' || t.status === 'needs_check') && t.executor));
   const needsText = (action: string) => action === 'add' || action === 'rework';
   const control = async (action: string) => {
@@ -393,6 +399,11 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
         />
       )}
       {t.progress && <div className="notice plain">{t.progress}</div>}
+      {t.checkpoint && <div className="form" data-testid="checkpoint">
+        <div className="row caption">{tr('最近恢复点')} · v{t.checkpoint.version} <Time at={t.checkpoint.at}/></div>
+        {t.checkpoint.next && <small>{tr('恢复后下一步')} · {t.checkpoint.next}</small>}
+      </div>}
+      {t.backgroundJob && <JobDetails job={t.backgroundJob}/>}
       {d.reason && <small className="caution">{tr("执行记录 ·")} {d.reason}</small>}
       {d.requests
         .filter((i) => i.available && !i.automatic)
@@ -591,4 +602,29 @@ export function ReportView({ taskId, version, botId }: { taskId: string; version
       <Rich text={value.markdown} links={!!speaker && !!home.fileLinks} speaker={speaker} />
     </article>
   );
+}
+
+const jobLabels = translated({
+  starting:'等待启动回执',running:'运行中',unknown:'正在核实作业状态',succeeded:'进程已正常退出',failed:'作业异常退出',cancelled:'已取消',
+});
+const jobPhase = translated({
+  waiting:'等待计算资源',initializing:'作业初始化',transition:'作业阶段切换',computing:'作业报告计算中',
+});
+function JobDetails({job:j}:{job:NonNullable<import('./api.ts').Task['backgroundJob']>}) {
+  const active = ['running','starting','unknown'].includes(j.status);
+  const label = (s:typeof j.status) => j.wakeAt && s==='running'?tr('定时等待'):
+    j.wakeAt && s==='succeeded'?tr('等待已结束'):jobLabels[s];
+  return <div className="form notice plain" data-testid="background-job">
+    <div className="row"><strong>{label(j.status)}</strong><span className="fill"/>
+      {j.wakeAt?<Time at={j.wakeAt}/>:<small>{j.host}{j.pid?' · PID '+j.pid:''}</small>}
+    </div>
+    {j.total && <div className="row"><progress max={j.total} value={j.completed}/> {j.completed} / {j.total}</div>}
+    {j.phase && active && <small>{jobPhase[j.phase]}</small>}
+    {j.lastProgressAt && <small>{tr('最近作业进展')} · <Time at={j.lastProgressAt}/></small>}
+    {active && !j.wakeAt && <small>{tr('暂停 Worker 会保留后台作业，取消任务会请求停止作业。')}</small>}
+    <details><summary>{tr('作业运行记录')}</summary>
+      {j.events.map((event,i)=><div className="row" key={i}><Time at={event.at}/> {label(event.status)}</div>)}
+      {j.exitCode!==undefined && <small>{tr('进程退出码')} · {j.exitCode}</small>}
+    </details>
+  </div>
 }

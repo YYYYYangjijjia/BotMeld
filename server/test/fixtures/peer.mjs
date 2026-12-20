@@ -61,6 +61,14 @@ function assigned(text) {
   if (!brief && !text.startsWith('The human updated this assignment.')) return false;
   assignment = JSON.parse(text.slice(text.indexOf('{')));
   const { taskId, version } = assignment;
+  if (brief && (['test-job','test-wait','test-drain','test-board'].includes(assignment.brief) || (assignment.brief==='test-manual' && assignment.continuation))) {
+    if (assignment.continuation) call('submitted','work_submit',{key:'finished',taskId,version,summary:'verified',markdown:'verified result'});
+    else if (assignment.brief === 'test-drain') {
+      call('milestone','work_progress',{key:'mark',taskId,version,text:'saved'});
+    } else call('job','work_job',{taskId,version,key:'launch',next:'read outputs',
+      ...(assignment.brief==='test-job'?{action:'start',profileId:'compute'}:{action:'wait',seconds:60,...(assignment.brief==='test-board'?{boardAfter:0}:{})})});
+    return true;
+  }
   if (brief && assignment.brief === 'check-proof') {
     item('completed',{id:'inspect',type:'commandExecution',command:'pwd',status:'completed',exitCode:0});
     complete();
@@ -251,6 +259,16 @@ for await (const line of input) {
     }
     if (id === 'expand' && value?.success) {
       call('expanded', 'quick_read', {});
+      continue;
+    }
+    if (id === 'milestone' && value?.success) {
+      await new Promise(resolve=>setTimeout(resolve,200));
+      call('park','work_progress',{key:'safe',taskId:assignment.taskId,version:assignment.version,text:'verified',next:'wrap up',park:true});
+      continue;
+    }
+    if (id==='job' || id==='park'){
+      if(value?.success && JSON.parse(value.contentItems[0].text).finishTurn) complete();
+      else answer('rejected');
       continue;
     }
     if (id === 'progress' && value?.success) continue;

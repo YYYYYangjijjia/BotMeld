@@ -339,7 +339,7 @@ function TaskBar({ t }: { t: Task }) {
       {t.status === 'needs_check' ?
         <button className="job-status needs_check" onClick={() => openTask(ui,t)}>
           {t.audit?.status === 'checking' ? tr('负责人核查中') : tr('查看异常')}
-        </button> : <small className={'job-status ' + t.status}>{taskLabels[t.status]}</small>}
+        </button> : <small className={'job-status ' + t.status}>{t.status==='waiting' && t.backgroundJob ? (t.backgroundJob.wakeAt ? tr('定时等待') : tr('等待后台结果')) : taskLabels[t.status]}</small>}
       <Time at={t.updatedAt} />
       {action && t.status !== 'needs_check' && (
         <Icon
