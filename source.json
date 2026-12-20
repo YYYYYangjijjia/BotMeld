@@ -1,17 +1,27 @@
 {
   "name": "BotMeld",
   "identifier": "app.botmeld.mobile.source",
-  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.13/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.14/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   "website": "https://github.com/YYYYYangjijjia/BotMeld",
   "apps": [
     {
       "name": "BotMeld",
       "bundleIdentifier": "app.botmeld.mobile",
       "developerName": "YYYYYangjijjia",
-      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.13/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.14/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "subtitle": "个人助手、团队与项目",
       "localizedDescription": "连接你自己的 BotMeld Server，查看消息、跟进任务和处理请求。",
       "versions": [
+        {
+          "version": "0.3.14",
+          "buildVersion": "9",
+          "minOSVersion": "15.0",
+          "date": "2026-12-20T04:03:35Z",
+          "localizedDescription": "打开「项目设置 → 工作目录与 Git」，可为已有团队绑定或更换主目录、添加多个附加目录，并分别切换只读和读写。文件面板可以直接切换目录。",
+          "downloadURL": "https://github.com/YYYYYangjijjia/BotMeld/releases/download/ios-v0.3.14/BotMeld-0.3.14-9-iphoneos-unsigned.ipa",
+          "size": 1412039,
+          "sha256": "097733ec27f21dc9e9dd16657c2262e9ceca50d2073bfaef63af79f712e4889f"
+        },
         {
           "version": "0.3.13",
           "buildVersion": "8",
