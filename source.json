@@ -1,17 +1,27 @@
 {
   "name": "BotMeld",
   "identifier": "app.botmeld.mobile.source",
-  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.18/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.19/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   "website": "https://github.com/YYYYYangjijjia/BotMeld",
   "apps": [
     {
       "name": "BotMeld",
       "bundleIdentifier": "app.botmeld.mobile",
       "developerName": "YYYYYangjijjia",
-      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.18/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.19/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "subtitle": "个人助手、团队与项目",
       "localizedDescription": "连接你自己的 BotMeld Server，查看消息、跟进任务和处理请求。",
       "versions": [
+        {
+          "version": "0.3.19",
+          "buildVersion": "14",
+          "minOSVersion": "15.0",
+          "date": "2026-12-20T08:34:41Z",
+          "localizedDescription": "修复项目对话在「仅当前成员」与「全队共享板」之间切换时，输入栏重复出现多个加号、挤压语音和发送按钮的问题。两个发送范围继续分别保留各自的草稿。",
+          "downloadURL": "https://github.com/YYYYYangjijjia/BotMeld/releases/download/ios-v0.3.19/BotMeld-0.3.19-14-iphoneos-unsigned.ipa",
+          "size": 1416657,
+          "sha256": "e677e3ccdf439becc250680521397f59589a49de2c7a3706d1e7731cda3833c6"
+        },
         {
           "version": "0.3.18",
           "buildVersion": "13",
