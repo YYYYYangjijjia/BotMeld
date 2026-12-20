@@ -95,10 +95,13 @@ export function ProjectFiles({ projectId, children }: { projectId?: string; chil
   const { api, data, current, home, open } = useUI();
   const [path, set] = useState('');
   const [source, choose] = useState<Source>();
+  const [folder, setFolder] = useState('');
+  const scope = projectId ?? (current?.scope.kind==='project' ? current.scope.id : undefined);
+  const folders = scope ? home.projectFolders?.[scope] : undefined;
   const [remote, switchTo] = useState(false);
   const admin = home.serverFolders && data.account?.manage;
-  const work: FileLocation | undefined = projectId
-    ? { projectId }
+  const work: FileLocation | undefined = scope
+    ? { projectId:scope, ...(folder && { folder }) }
     : current && !current.direct && home.memberFiles
       ? { memberId: current.id }
       : undefined;
@@ -137,6 +140,12 @@ export function ProjectFiles({ projectId, children }: { projectId?: string; chil
                 {tr('服务器目录')}
               </button>
             </div>
+          )}
+          {!server && !source && !!folders?.length && (
+            <select aria-label={tr('工作目录')} value={folder} onChange={e=>{ setFolder(e.target.value); set(''); }}>
+              <option value="">{tr('主工作目录')}</option>
+              {folders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
+            </select>
           )}
           <div className="section-title">
             {heading && (

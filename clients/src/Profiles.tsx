@@ -399,8 +399,8 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
           <Row icon={UserPlus} titleText={tr("添加项目 Bot")} onClick={() => open({ kind: 'newBot', project })} />
           <Row
             icon={FolderPlus}
-            titleText={tr("项目集成与 Git")}
-            detail={tr("工作目录、当前分支与项目指令")}
+            titleText={tr("工作目录与 Git")}
+            detail={home.projectDirectories && data.account?.manage ? tr('主目录、附加目录与项目指令') : tr('工作目录、当前分支与项目指令')}
             onClick={() => open({ kind: 'repositories', project })}
           />
           {manager && (
@@ -517,6 +517,11 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
       {project && <LibraryLink projectId={project.id} />}
       {project && <ConnectionLink projectId={project.id} />}
       {project && <VoiceLink projectId={project.id}/>}
+      {project && home.projectDirectories && data.account?.manage && (
+        <button type="button" className="link danger" onClick={() => open({ kind: 'removeProject', project })}>
+          {tr('移除项目')}
+        </button>
+      )}
       <Footer
         label={project ? tr('保存') : repository ? (writable ? tr('确认读写接入') : tr('确认只读接入')) : tr('创建项目')}
         busy={busy}

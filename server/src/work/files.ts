@@ -34,10 +34,15 @@ export class WorkFiles {
     return this.linked;
   }
 
-  browse(projectId: string, path: string, chunk?: ReadChunk) {
+  async browse(projectId: string, path: string, chunk?: ReadChunk, folder?: string) {
     safeId(projectId);
-    const link = this.linked?.resolve({ kind: 'project', id: projectId });
-    return projectFiles(link?.path ?? this.root, projectId, path, link?.identity, chunk);
+    const scope = { kind: 'project', id: projectId } as const;
+    const current = () => folder !== undefined
+      ? this.repositories.directories.extra(scope, safeId(folder)) : this.linked?.resolve(scope);
+    const link = current();
+    const page = await projectFiles(link?.path ?? this.root, projectId, path, link?.identity, chunk);
+    if (current()?.identity !== link?.identity) throw new Fault('repository_changed',409);
+    return page;
   }
   browseMember(scope: Scope, path: string, chunk?: ReadChunk) {
     if (scope.kind === 'project') return this.browse(scope.id, path, chunk);

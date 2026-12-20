@@ -160,6 +160,12 @@ export class Harness {
     });
   }
 
+  // An additional directory has its own write ceiling. Never enable native
+  // shell writes in the primary directory to make its file tool writable.
+  additionalWrite(m: Member) {
+    return this.view({...target(m), scope:undefined},false).items[0]!.enabled;
+  }
+
   effective(m: Member): NativePolicy {
     const { items, extensions } = this.view(target(m), !m.provider);
     return {

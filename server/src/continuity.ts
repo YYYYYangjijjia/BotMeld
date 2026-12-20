@@ -203,6 +203,8 @@ export class Continuity {
       .prepare(
         `SELECT seq,json_extract(payload,'$.files') AS changes FROM events e
       WHERE session_id=? AND seq>? AND json_extract(payload,'$.type')='tool.completed'
+      AND seq>coalesce((SELECT max(m.seq) FROM events m WHERE m.session_id=e.session_id
+        AND json_extract(m.payload,'$.type')='session.workspace_changed'),0)
       AND json_extract(payload,'$.status') IN ('completed','success')
       AND json_array_length(payload,'$.files')>0
       AND NOT EXISTS (SELECT 1 FROM handoff_inputs i WHERE i.session=e.session_id

@@ -27,6 +27,7 @@ type Handle = Access & { id: string; version: number; projectId?: string };
 // cannot prove a current membership or preserve a handle across rejoining.
 export function membership(l: Ledger, member: Member) {
   if (member.scope.kind === 'private') return 0;
+  if (l.removed(member.scope.id)) throw new Fault('memory_unavailable', 403);
   const owner =
     member.role === 'worker' ? l.lookup(l.current(member.id)?.ownerId ?? member.creatorId ?? '') : member;
   if (!owner || owner.quick || owner.scope.kind !== 'project' || owner.scope.id !== member.scope.id)

@@ -40,6 +40,9 @@ export class Ledger {
         WHERE json_extract(data,'$.departure')='pending';
       CREATE TABLE IF NOT EXISTS deleted_quick(session TEXT PRIMARY KEY) STRICT;
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,data TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS removed_projects(project TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT;
+      CREATE VIEW IF NOT EXISTS removed_project_members AS
+        SELECT m.id,m.session,p.project FROM members m JOIN removed_projects p ON m.scope='project:'||p.project;
       CREATE TABLE IF NOT EXISTS project_grants(
         bot TEXT NOT NULL, project TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(bot,project)
       ) STRICT;
@@ -89,17 +92,28 @@ export class Ledger {
     if (m.role !== 'bot' || m.quick) throw new Fault('bot_required', 409);
     return m;
   }
+  // Keep identities resolvable for receipts and history while the project is
+  // removed. Treating a known member as unknown could auto-register a private Bot.
+  removed(projectId: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM removed_projects WHERE project=?').get(projectId);
+  }
+  removedSession(sessionId: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM removed_project_members WHERE session=?').get(sessionId);
+  }
+  removedScope(scope: Scope) {
+    return scope.kind === 'project' && this.removed(scope.id);
+  }
   project(id: string) {
     const p = decode<Project>(this.db.prepare('SELECT data FROM projects WHERE id=?').get(safeId(id)));
-    if (!p) throw new Fault('project_not_found', 404);
+    if (!p || this.removed(id)) throw new Fault('project_not_found', 404);
     return p;
   }
   grant(bot: string, project: string): Grant {
-    return (
-      decode<Grant>(
-        this.db.prepare('SELECT data FROM project_grants WHERE bot=? AND project=?').get(bot, project),
-      ) ?? { mode: 'none', epoch: 0, automatic: true }
+    const grant = decode<Grant>(
+      this.db.prepare('SELECT data FROM project_grants WHERE bot=? AND project=?').get(bot, project),
     );
+    if (this.removed(project)) return { mode: 'none', epoch: grant?.epoch ?? 0 };
+    return grant ?? { mode: 'none', epoch: 0, automatic: true };
   }
   visitPolicy(project?: string) {
     const row = this.db.prepare('SELECT value FROM meta WHERE key=?').get('visits:' + (project ?? ''));
@@ -109,7 +123,7 @@ export class Ledger {
     return this.visitPolicy(project) ?? this.visitPolicy() ?? 'collaborate';
   }
   visitsAllowed(project: string) {
-    return this.visitLimit(project) !== 'manual';
+    return !this.removed(project) && this.visitLimit(project) !== 'manual';
   }
   // Record only identifiers and the operation, never a report or message.
   usage(
@@ -155,7 +169,7 @@ export class Ledger {
       )
       .all(m.sessionId);
     const projects = this.db
-      .prepare('SELECT id FROM projects ORDER BY rowid')
+      .prepare('SELECT id FROM projects WHERE id NOT IN (SELECT project FROM removed_projects) ORDER BY rowid')
       .all()
       .map((r) => {
         const id = String(r.id);
@@ -243,6 +257,7 @@ export class Ledger {
       .map((row) => this.profile(decode<Member>(row)!, viewing, counts));
   }
   directory(b: Member) {
+    if (this.removedScope(b.scope)) throw new Fault('project_not_found', 404);
     if (b.scope.kind === 'project')
       return {
         bots: this.roster(b)
@@ -262,7 +277,8 @@ export class Ledger {
         };
       });
     const projects = this.db
-      .prepare("SELECT project,data FROM project_grants WHERE bot=? AND json_extract(data,'$.mode')<>'none'")
+      .prepare(`SELECT project,data FROM project_grants WHERE bot=? AND json_extract(data,'$.mode')<>'none'
+        AND project NOT IN (SELECT project FROM removed_projects)`)
       .all(b.id)
       .map((row) => {
         const g = decode<Grant>(row)!;
@@ -331,7 +347,7 @@ export class Ledger {
     this.db.prepare('INSERT OR REPLACE INTO resource_claims VALUES(?,?,?)').run(scope, t.resourceId, t.id);
   }
   visible(m: Member, t: Task) {
-    if (m.departure === 'left') return false;
+    if (m.departure === 'left' || this.removedScope(t.scope)) return false;
     if (m.role === 'worker') return m.id === t.executorId;
     if (sameScope(m.scope, t.scope)) return true;
     if (m.scope.kind !== 'private') return false;

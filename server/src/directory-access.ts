@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path';
 import { digest, Fault, inputText, safeId, type Dict } from './common.ts';
 import type { Runtime } from './runtime.ts';
 import type { State } from './store.ts';
-import type { serverFolders } from './project-files.ts';
+import { projectFiles, type serverFolders } from './project-files.ts';
 import { directory, displayable, identity, readSmall, trusted, withDirectory } from './repositories/paths.ts';
 import { fields, oneOf, sameScope, type Member } from './work/model.ts';
 import type { LocalTool } from './codex/requests.ts';
@@ -112,10 +112,14 @@ export class DirectoryAccess {
       throw blocked();
     const linked = this.db
       .prepare(
-        "SELECT project,path,identity FROM project_repositories WHERE path=? OR instr(?,path||'/')=1 ORDER BY length(path) DESC LIMIT 1",
+        "SELECT project,path,identity,writable FROM project_locations WHERE path=? OR instr(?,path||'/')=1 ORDER BY length(path) DESC LIMIT 1",
       )
       .get(abs, abs);
-    if (linked && directory(String(linked.path)) !== linked.identity) throw blocked();
+    if (
+      linked &&
+      (this.ledger.removed(String(linked.project)) || directory(String(linked.path)) !== linked.identity)
+    )
+      throw blocked();
     return {
       abs,
       root,
@@ -123,8 +127,7 @@ export class DirectoryAccess {
       linked,
       write:
         this.roots.writable.has(root.root) &&
-        (!linked ||
-          this.app.work.files.repositories.writable({ kind: 'project', id: String(linked.project) })),
+        (!linked || (!!linked.writable && process.env.BOTMELD_PROJECT_WRITE === '1')),
     };
   }
   // Walk from an open root. Never resolve writes through a mutable absolute
@@ -287,7 +290,7 @@ export class DirectoryAccess {
           ? [grant]
           : [];
       });
-    return { bot, settings, writable, grants };
+    return { bot, member, settings, writable, grants };
   }
   private policy(
     ctx: { settings: { own: Rule[]; global: Rule[] }; writable: boolean; grants: Rule[] },
@@ -330,6 +333,82 @@ export class DirectoryAccess {
     const fresh = this.request(state, request);
     if (fresh.pin !== request.pin || fresh.version !== request.version || fresh.subject !== request.subject)
       throw new Fault('stale_settings', 409);
+  }
+  // Resolve opaque project aliases at call time. A previous alias cannot be
+  // reused in a different project or after a folder was unlinked and re-added.
+  private attached(ctx: ReturnType<DirectoryAccess['context']>, id: string, rest: string[]) {
+    const { bot, member, settings } = ctx;
+    const root = this.app.work.files.repositories.directories.extra(bot.scope, id);
+    let write =
+      root.writable &&
+      !!this.app.harness?.additionalWrite(member) &&
+      (member.id === bot.id || this.app.harness.additionalWrite(bot));
+    const abs = join(root.path, ...rest);
+    // A second alias must not bypass explicit member or global restrictions.
+    for (const [key, base] of this.roots.folders) {
+      if (!within(abs, base.root)) continue;
+      const rule = match([...settings.own, ...settings.global], key + abs.slice(base.root.length));
+      if (!rule) continue;
+      if (rule.mode === 'none' || rule.mode === 'ask' || this.pin(rule.path) !== rule.pin) throw blocked();
+      if (rule.mode === 'read') write = false;
+    }
+    return { ...root, write };
+  }
+  private async projectFile(
+    state: State,
+    ctx: ReturnType<DirectoryAccess['context']>,
+    path: string,
+    a: Dict,
+    signal: AbortSignal,
+  ) {
+    const [id, ...rest] = parts(path);
+    const root = this.attached(ctx, id!, rest);
+    const turn = state.active!.turnId;
+    if (a.content !== undefined) {
+      const content = a.content;
+      if (!root.write || typeof content !== 'string' || !rest.length) throw blocked();
+      const save = (dir: string, index: number): ReturnType<typeof writeText> => {
+        const name = rest[index]!;
+        if (index === rest.length - 1) return writeText(dir, name, content, a.revision);
+        const child = join(dir, name);
+        const info = lstatSync(child, { throwIfNoEntry: false });
+        if (!info?.isDirectory() || !trusted(info)) throw blocked();
+        return withDirectory(child, identity(info), (next) => save(next, index + 1));
+      };
+      const result = withDirectory(root.path, root.identity, (dir) => save(dir, 0));
+      this.app.store.transaction(() =>
+        this.app.store.append(state.id, {
+          type: 'session.directory_written',
+          turnId: turn,
+          memberId: ctx.bot.id,
+          path,
+        }),
+      );
+      return JSON.stringify(result);
+    }
+    const data = await projectFiles(root.path, '', rest.join('/'), root.identity);
+    const live = this.context(state);
+    if (
+      signal.aborted ||
+      state.active?.turnId !== turn ||
+      ctx.settings.version !== live.settings.version ||
+      this.attached(live, id!, rest).identity !== root.identity
+    )
+      throw blocked();
+    if ('items' in data)
+      return JSON.stringify({
+        limited: data.limited,
+        items: data.items.flatMap((i) => {
+          try {
+            const p = this.attached(live, id!, [...rest, i.name]);
+            return [{ name: i.name, folder: i.folder, mode: p.write ? 'write' : 'read' }];
+          } catch {
+            return [];
+          }
+        }),
+      });
+    if (!('text' in data)) throw blocked();
+    return JSON.stringify({ text: data.text, revision: digest(Buffer.from(data.text).toString('base64')) });
   }
   tools(state: State): LocalTool[] {
     const path = {
@@ -384,8 +463,19 @@ export class DirectoryAccess {
               ...this.roots.folders.keys(),
               ...[...ctx.settings.global, ...ctx.settings.own, ...ctx.grants].map((r) => r.path),
             ]);
-            return JSON.stringify(
-              [...paths].flatMap((path) => {
+            const extras = this.app.work.files.repositories.directories
+              .catalog(ctx.bot.scope)
+              .flatMap((e) => {
+                try {
+                  const { write } = this.attached(ctx, e.id, []);
+                  return [{ path: e.id, name: e.name, mode: write ? 'write' : 'read', canWrite: write }];
+                } catch {
+                  return [];
+                }
+              });
+            return JSON.stringify([
+              ...extras,
+              ...[...paths].flatMap((path) => {
                 try {
                   const { mode, canWrite } = this.policy(ctx, path);
                   return mode === 'none' ? [] : [{ path, mode, canWrite }];
@@ -393,10 +483,11 @@ export class DirectoryAccess {
                   return [];
                 }
               }),
-            );
+            ]);
           }
           parts(a.path);
           const path = String(a.path);
+          if (/^dir_[0-9a-f]{18}(?:\/|$)/.test(path)) return this.projectFile(state, ctx, path, a, signal);
           const { mode, rule } = this.policy(ctx, path);
           if (mode === 'ask') throw new Fault('directory_request_required', 403);
           if (mode === 'none') throw blocked();

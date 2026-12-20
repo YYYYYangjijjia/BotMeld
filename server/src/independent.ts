@@ -93,7 +93,9 @@ export class Independent {
         `SELECT l.kind,l.session sessionId,l.message messageId,l.version,
        l.origin sourceSession,l.original sourceMessage,l.revision sourceVersion,
        EXISTS(SELECT 1 FROM messages m WHERE m.session=l.origin AND m.id=l.original AND m.version=l.revision
-       AND ${visible}) AS valid FROM quick_links l`,
+       AND ${visible}) AS valid FROM quick_links l
+       WHERE l.session NOT IN (SELECT session FROM removed_project_members)
+       AND l.origin NOT IN (SELECT session FROM removed_project_members)`,
       )
       .all()
       .map((r) => ({ ...r, valid: !!r.valid }) as Link);
@@ -104,7 +106,7 @@ export class Independent {
       .run(kind, dest.sessionId, dest.messageId, dest.version, src.sessionId, src.messageId, src.version);
   }
   private active(m: Member) {
-    if (m.quick || m.role !== 'bot' || m.archived) return false;
+    if (m.quick || m.role !== 'bot' || m.archived || this.app.work.ledger.removedScope(m.scope)) return false;
     if (!m.globalId) return true;
     const grant = this.app.work.ledger.grant(m.globalId, m.scope.id);
     return grant.mode === 'join' && grant.memberId === m.id;

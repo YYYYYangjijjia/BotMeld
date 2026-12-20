@@ -462,7 +462,7 @@ export class Client {
         });
         this.prune(new Set([entry.sessionId]));
       }
-      if (e.type === 'task.access')
+      if (e.type === 'task.access' || e.type === 'session.repository')
         this.patch({ scopeVersion: this.data.scopeVersion + 1, desk: undefined, issues: [], inbox: [] });
       if (e.type === 'device.revoked' && e.deviceId === this.data.account?.deviceId) {
         this.lost('device_revoked');
@@ -542,7 +542,7 @@ export class Client {
       ]);
       if (stale()) return;
       const ids = new Set(home.members.map((m) => m.sessionId));
-      const removed = this.data.home!.members.filter((m) => m.quick && !ids.has(m.sessionId));
+      const removed = this.data.home!.members.filter((m) => (m.quick || m.scope.kind === 'project') && !ids.has(m.sessionId));
       if (removed.length) {
         this.patch({ home });
         this.prune(new Set(removed.map((m) => m.sessionId)));

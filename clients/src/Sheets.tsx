@@ -35,7 +35,7 @@ import { NativeSessions } from './NativeSessions.tsx';
 import { nativeNotice, nativeTarget } from './native-state.ts';
 import { VoiceSettings } from './VoiceSettings.tsx';
 import { ProfileEditor, ProjectEditor, StartChat } from './Profiles.tsx';
-import { Repositories } from './Repositories.tsx';
+import { RemoveProject, Repositories } from './Repositories.tsx';
 import { PetStudio } from './PetStudio.tsx';
 import { RoutineEditor, Routines } from './Routines.tsx';
 import { IssueRow, Question } from './Questions.tsx';
@@ -82,6 +82,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   profile: '成员设置',
   petStudio: '形象工坊',
   project: '项目设置',
+  removeProject: '移除项目',
   issue: '待处理',
   task: '任务详情',
   report: '成果报告',
@@ -96,7 +97,9 @@ const titles: Record<Sheet['kind'], string> = translated({
 function title(page: Sheet) {
   if (page.kind === 'native' && page.relay) return tr('转达给原生会话');
   if (page.kind === 'routineEdit' && page.routine) return tr('编辑周期任务');
-  if (page.kind === 'repositories' && page.project) return tr('项目集成与 Git');
+  if (page.kind === 'repositories' && page.binding)
+    return page.binding.role === 'main' ? tr('选择主工作目录') : tr('添加附加目录');
+  if (page.kind === 'repositories' && page.project) return tr('工作目录与 Git');
   if (page.kind === 'repositories' && page.folderKey) return tr('核对服务器目录');
   if (page.kind === 'confirm') return page.title;
   if (page.kind === 'issue') return page.issue.request.kind === 'approval' ? tr('审批请求') : tr('回复问题');
@@ -508,12 +511,14 @@ function View({ page }: { page: Sheet }) {
       return <ProfileEditor page={page} />;
     case 'petStudio':
       return <PetStudio {...page} />;
+    case 'removeProject':
+      return <RemoveProject project={page.project} />;
     case 'project':
       return <ProjectEditor project={page.project} />;
     case 'newProject':
       return <ProjectEditor />;
     case 'repositories':
-      return <Repositories project={page.project} folderKey={page.folderKey} />;
+      return <Repositories project={page.project} folderKey={page.folderKey} binding={page.binding} />;
     case 'connectProject':
       return <ProjectEditor repository={page.repository} />;
     case 'issue':

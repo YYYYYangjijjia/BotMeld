@@ -605,7 +605,7 @@ export function Inspector({
   setFull: (value: boolean) => void;
   fallback: ReactNode;
 }) {
-  const { panel, show, project, bot, tasks, current, open, api } = useUI();
+  const { panel, show, project, bot, tasks, current, open, api, data } = useUI();
   const [file, select] = useState<{ taskId: string; version: number }>();
   const options: Panel[] = !bot
     ? ['overview', 'files']
@@ -716,7 +716,7 @@ export function Inspector({
                 <ReportView key={file.taskId + file.version} {...file} botId={bot.id} />
               </>
             ) : (tab === 'files' || (web && previous.current === 'files')) && (
-              <ProjectFiles key={project?.id ?? current?.sessionId} projectId={project?.id}>
+              <ProjectFiles key={(project?.id ?? current?.sessionId) + ':' + data.scopeVersion} projectId={project?.id}>
                 <Attachments />
                 {bot && (
                   <Group name={tr("成果文件")}>

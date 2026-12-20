@@ -755,7 +755,7 @@ test(
     await p.locator('.right .rich').getByText('已有项目资料').waitFor();
     assert.equal(existsSync(join(path, 'AGENTS.md')), false);
     await button('项目设置').click();
-    await sheet.getByText('项目集成与 Git').click();
+    await sheet.getByText('工作目录与 Git').click();
     await sheet.getByText('添加文件入口', { exact: true }).click();
     await button('添加文件入口').click();
     await sheet.getByText('已启用标准集成').waitFor();
@@ -1994,5 +1994,90 @@ test(
         ?.writable,
       0,
     );
+  },
+);
+
+test(
+  'existing team changes its main folder, manages additional folders and restores the removed project',
+  { timeout: 50000 },
+  async (t) => {
+    const base = mkdtempSync(join(tmpdir(), 'bm-folders-'));
+    for (const name of ['原目录', '新目录', '参考文献', '实验记录']) mkdirSync(join(base, name));
+    writeFileSync(join(base, '参考文献', 'literature.md'), '# Literature');
+    const original = join(base, '原目录', 'README.md');
+    const records = join(base, '实验记录', 'data.txt');
+    writeFileSync(original, 'Keep this file');
+    writeFileSync(records, 'This remains too');
+    const roots = process.env.BOTMELD_PROJECT_ROOTS;
+    const write = process.env.BOTMELD_PROJECT_WRITE;
+    process.env.BOTMELD_PROJECT_ROOTS = base;
+    process.env.BOTMELD_PROJECT_WRITE = '1';
+    t.after(() => {
+      rmSync(base, { recursive: true, force: true });
+      if (roots === undefined) delete process.env.BOTMELD_PROJECT_ROOTS;
+      else process.env.BOTMELD_PROJECT_ROOTS = roots;
+      if (write === undefined) delete process.env.BOTMELD_PROJECT_WRITE;
+      else process.env.BOTMELD_PROJECT_WRITE = write;
+    });
+    const { p, sheet, size, button, app, sid, composer, shot, closed, tab } = await open(t);
+    const team = p.locator('nav.left .team').filter({ hasText: '课题组' });
+    const folder = (name: string) => sheet.locator('.repo-info').filter({ hasText: join(base, name) });
+    const pick = async (action: string, name: string, main: boolean) => {
+      await button(action).click();
+      await sheet.getByText(name, { exact: true }).click();
+      await button('只读预览此目录').click();
+      assert.equal(await sheet.getByRole('checkbox', { name: /允许本项目的 Bot/ }).isChecked(), false);
+      await button(main ? '确认为主工作目录' : '确认添加附加目录').click();
+      await folder(name).waitFor();
+    };
+    await composer.fill('保留草稿');
+    await p.locator('.project-route').click();
+    await button('项目设置').click();
+    await sheet.getByText('工作目录与 Git').click();
+    await pick('绑定服务器目录', '原目录', true);
+    assert.equal(app.work.files.workspace({ kind: 'project', id: 'sample' }), join(base, '原目录'));
+    await folder('原目录').getByText('改为读写').click();
+    await button('确认更改权限').click();
+    await folder('原目录').getByText('可读写').waitFor();
+    await pick('添加附加目录', '参考文献', false);
+    await shot('project-folders-desktop');
+    await size(375, 812);
+    await pick('添加附加目录', '实验记录', false);
+    await folder('实验记录').getByText('改为读写').click();
+    await button('确认更改权限').click();
+    await folder('实验记录').getByText('可读写').waitFor();
+    await folder('参考文献').getByText('只读').waitFor();
+    assert.ok(await sheet.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
+    await shot('project-folders-phone');
+    await folder('实验记录').getByText('移除附加目录').click();
+    await button('确认移除').click();
+    await folder('实验记录').waitFor({ state: 'hidden' });
+    await pick('更换主目录', '新目录', true);
+    await folder('参考文献').getByText('只读').waitFor();
+    await size(1440, 900);
+    await button('返回上一页').click();
+    await button('关闭窗口').click();
+    await closed();
+    assert.equal(await composer.inputValue(), '保留草稿');
+    assert.equal(app.work.files.workspace({ kind: 'project', id: 'sample' }), join(base, '新目录'));
+    await tab('文件').click();
+    await p.locator('.right').getByLabel('工作目录', { exact: true }).selectOption({ label: '参考文献' });
+    await p.locator('.right').getByText('literature.md', { exact: true }).waitFor();
+    await button('项目设置').click();
+    await button('移除项目').click();
+    await button('确认移除').click();
+    await closed();
+    await team.waitFor({ state: 'hidden' });
+    await button('接入已有项目').click();
+    await sheet.locator('summary').filter({ hasText: '已移除项目' }).click();
+    await sheet.getByText('课题组', { exact: true }).click();
+    await button('恢复项目').click();
+    await sheet.locator('summary').filter({ hasText: '已移除项目' }).waitFor({ state: 'hidden' });
+    await button('关闭窗口').click();
+    await team.waitFor();
+    assert.equal(app.work.ledger.actor(sid)?.name, 'Alice');
+    assert.equal(app.work.files.workspace({ kind: 'project', id: 'sample' }), join(base, '新目录'));
+    assert.equal(readFileSync(original, 'utf8'), 'Keep this file');
+    assert.equal(readFileSync(records, 'utf8'), 'This remains too');
   },
 );

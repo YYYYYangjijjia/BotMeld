@@ -97,7 +97,7 @@ export class Board {
     return this.work.ledger;
   }
   private canRead(m: Member, project: string) {
-    if (m.departure === 'left') return false;
+    if (m.departure === 'left' || this.l.removed(project)) return false;
     return m.scope.kind === 'project'
       ? m.scope.id === project
       : m.role === 'bot' && this.l.grant(m.id, project).mode !== 'none';
@@ -188,7 +188,7 @@ export class Board {
     if (!caller && /^(dispatch|tool|halt|retire|notice|rule)_/.test(id))
       throw new Fault('reserved_command_id', 400);
     const m = this.l.actor(sessionId);
-    if (!m) throw new Fault('member_not_found', 404);
+    if (!m || this.l.removedScope(m.scope)) throw new Fault('member_not_found', 404);
     if (m.quick) throw new Fault('bot_required', 409);
     if (caller && (caller.member.id !== m.id || this.l.state(sessionId)?.active?.turnId !== caller.turnId))
       throw new Fault('stale_turn', 409);
@@ -643,8 +643,10 @@ export class Board {
   private timerValid(timer: Timer) {
     const person = this.l.lookup(timer.memberId);
     if (
-      person?.quick ||
-      person?.departure ||
+      !person ||
+      this.l.removedScope(person.scope) ||
+      person.quick ||
+      person.departure ||
       (timer.routineId && !this.routines.validTimer(timer)) ||
       timer.expiresAt <= this.clock() ||
       timer.basedOn.some((r) => !this.work.messages.sourceCurrent(timer.sessionId, r))

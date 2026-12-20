@@ -17,6 +17,8 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { until } from './util.ts';
+import type { ProjectDirectories } from '../src/repositories/locations.ts';
 import { connected, request } from './connected.ts';
 import { Repositories, type RepositoryList, type RepositoryPreview } from '../src/repositories/index.ts';
 
@@ -30,8 +32,8 @@ function option(t: TestContext, key: string, value?: string) {
   });
 }
 
-async function setup(t: TestContext) {
-  const s = await connected(t);
+async function setup(t: TestContext, harness = false) {
+  const s = await connected(t, Date.now, [], undefined, harness ? { harness: {} } : undefined);
   t.after(() => s.server.close());
   const base = mkdtempSync(join(tmpdir(), 'bm-repositories-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -395,4 +397,188 @@ test('server folder picker returns bounded pages and rejects stale paths after a
   await assert.rejects(request(c, '/repositories', { kind: 'attach', token: preview.token,
     confirmed: true, writable: false, name: 'Study' }), /repository_unavailable/);
   assert.deepEqual((await request<Browse>(c, '/repositories', { kind: 'browse' })).recent, []);
+});
+
+async function managed(t: TestContext) {
+  const s = await setup(t, true);
+  process.env.BOTMELD_PROJECT_WRITE = '1';
+  const projectId = 'existing';
+  const { sessionId } = s.cmd('home', 'project', { projectId, name: 'Research' });
+  const scope = s.l.actor(sessionId)!.scope;
+  const locations = () =>
+    s.post<ReturnType<ProjectDirectories['locations']>>({ kind: 'locations', projectId });
+  const change = async (kind: string, data: Record<string, unknown> = {}) =>
+    s.post({ kind, projectId, confirmed: true, revision: (await locations()).revision, ...data });
+  const bind = async (role: string, name: string, writable = false) =>
+    change('bind', { role, token: (await s.scan(name)).token, writable });
+  const idle = async (sid = sessionId) =>
+    until(() => !!s.l.state(sid)?.binding && !s.l.state(sid)!.active && !s.l.state(sid)!.queue.length);
+  return { ...s, projectId, sessionId, scope, locations, change, bind, idle };
+}
+
+test('late primary binding releases all idle writers and preserves team, old files and logical chat', async (t) => {
+  const s = await managed(t);
+  const worker = s.cmd(s.sessionId, 'worker', { name: 'Analyst' }).sessionId;
+  const old = s.w.files.workspace(s.scope);
+  writeFileSync(join(old, 'keep.md'), 'managed');
+  await s.chat(s.sessionId, 'first');
+  await s.chat(worker, 'second');
+  await s.idle();
+  await s.idle(worker);
+  const original = s.l.state(s.sessionId)!.binding!.nativeId;
+  const state = s.l.state(s.sessionId)!;
+  const sample = { nativeId: 'chat-old', accountKey: 'test', model: 'model' };
+  state.chatBindings = { claude: sample, antigravity: { ...sample, nativeId: 'agy-old' } };
+  await s.bind('main', 'Lab');
+  assert.equal(s.w.files.workspace(s.scope), s.repo);
+  for (const id of [s.sessionId, worker]) {
+    assert.equal(s.l.state(id)!.binding, undefined);
+    assert.equal(s.store.sessions().find((v) => v.id === id)!.binding, undefined);
+    assert.equal(s.l.state(id)!.chatBindings, undefined);
+  }
+  assert.equal(
+    s.l.db.prepare("SELECT count(*) n FROM managed_threads WHERE reason='workspace_changed'").get()?.n,
+    4,
+  );
+  assert.equal(readFileSync(join(old, 'keep.md'), 'utf8'), 'managed');
+  assert.equal(s.w.files.writable(s.scope), false);
+  await s.chat(s.sessionId, 'continue');
+  await s.idle();
+  assert.notEqual(s.l.state(s.sessionId)!.binding!.nativeId, original);
+  assert.equal(s.replies(s.sessionId).length, 2);
+  const current = s.l.state(s.sessionId)!.binding!.nativeId;
+  await s.change('permission', { writable: true });
+  assert.equal(s.w.files.writable(s.scope), true);
+  await s.chat(s.sessionId, 'continue again');
+  await s.idle();
+  assert.equal(s.l.state(s.sessionId)!.binding!.nativeId, current);
+  assert.equal(s.app.harness!.effective(s.l.actor(s.sessionId)!).write, true);
+  await s.change('permission', { writable: false });
+  assert.equal(s.app.harness!.effective(s.l.actor(s.sessionId)!).write, false);
+  mkdirSync(join(s.base, 'Next'));
+  await s.bind('main', 'Next');
+  assert.equal(s.w.files.workspace(s.scope), join(s.base, 'Next'));
+  assert.equal(s.l.actor(worker)?.scope.id, s.projectId);
+  assert.deepEqual(readdirSync(s.repo), []);
+});
+
+test('additional directories use scoped tools, live per-folder write controls and Worker inheritance without shell write', async (t) => {
+  const s = await managed(t);
+  await s.bind('main', 'Lab');
+  const worker = s.cmd(s.sessionId, 'worker', { name: 'Analyst' }).sessionId;
+  const name = 'Experiments';
+  const path = join(s.base, name);
+  mkdirSync(path);
+  mkdirSync(join(s.base, 'Papers'));
+  writeFileSync(join(path, 'note.md'), 'first');
+  await s.bind('extra', name, true);
+  await s.bind('extra', 'Papers');
+  const { extras } = await s.locations();
+  assert.equal(extras.length, 2);
+  const { id } = extras[0]!;
+  const run = (sid: string, args: Record<string, unknown>) => s.script(sid, 'directory_files', args);
+  assert.match(await run(s.sessionId, {}), /Experiments/);
+  assert.match(await run(worker, { path: id + '/note.md' }), /first/);
+  assert.match(await run(worker, { path: id + '/worker.md', content: 'hello' }), /saved/);
+  assert.equal(readFileSync(join(path, 'worker.md'), 'utf8'), 'hello');
+  assert.match(await run(s.sessionId, { path: extras[1]!.id + '/deny.md', content: 'x' }), /denied/);
+  assert.equal(s.app.harness!.effective(s.l.actor(worker)!).write, false);
+  const file = '/project-files?projectId=' + s.projectId + '&folder=' + id + '&path=worker.md';
+  assert.equal((await request<{ text: string }>(s.admin, file)).text, 'hello');
+  const other = s.cmd('home', 'project', { projectId: 'other', name: 'Other' });
+  await assert.rejects(request(s.admin, file.replace(s.projectId, 'other')), /restricted/);
+  assert.throws(
+    () => s.w.files.repositories.directories.extra(s.l.actor(other.sessionId)!.scope, id),
+    /restricted/,
+  );
+  await s.change('extra', { action: 'read', id });
+  assert.match(await run(worker, { path: id + '/denied.md', content: 'x' }), /denied/);
+  await s.change('extra', { action: 'remove', id });
+  assert.equal((await s.locations()).extras.length, 1);
+  await assert.rejects(request(s.admin, file), /restricted/);
+  assert.match(await run(worker, { path: id + '/worker.md' }), /restricted|denied/);
+  assert.equal(readFileSync(join(path, 'worker.md'), 'utf8'), 'hello');
+});
+
+test('management checks, simultaneous edits, preview expiry, offline roots, bridge and busy state', async (t) => {
+  const s = await managed(t);
+  await s.bind('main', 'Lab', true);
+  const projectId = s.projectId;
+  const rev = (await s.locations()).revision;
+  const permission = { kind: 'permission', projectId, revision: rev, confirmed: true, writable: false };
+  await assert.rejects(
+    request((await s.pair('ios')).c, '/repositories', permission),
+    /device_admin_required/,
+  );
+  await assert.rejects(s.post({ ...permission, confirmed: false }), /confirmation_required/);
+  const results = await Promise.allSettled([s.post(permission), s.post(permission)]);
+  assert.equal(results.filter((v) => v.status === 'fulfilled').length, 1);
+  await assert.rejects(s.post(permission), /repository_changed/);
+  delete process.env.BOTMELD_PROJECT_WRITE;
+  await assert.rejects(s.change('permission', { writable: true }), /read_only/);
+  process.env.BOTMELD_PROJECT_WRITE = '1';
+  await s.change('permission', { writable: true });
+  await s.bridge(await s.inspect(projectId), true);
+  mkdirSync(join(s.base, 'Other'));
+  await assert.rejects(s.bind('main', 'Other'), /bridge_active/);
+  await s.bridge(await s.inspect(projectId), false);
+  await s.chat(s.sessionId, 'done');
+  await s.idle();
+  const state = s.l.state(s.sessionId)!;
+  state.queue.push({ id: 'pending', text: 'pending' });
+  await assert.rejects(s.bind('main', 'Other'), /project_busy/);
+  await assert.rejects(s.change('remove'), /project_busy/);
+  await assert.rejects(s.change('permission', { writable: false }), /project_busy/);
+  state.queue.pop();
+  await s.bind('extra', 'Other');
+  await assert.rejects(s.bind('extra', 'Other'), /repository_conflict/);
+  const old = (await s.locations()).extras[0]!;
+  renameSync(old.path, old.path + '-moved');
+  mkdirSync(old.path);
+  assert.equal((await s.locations()).extras[0]!.available, false);
+  await assert.rejects(s.change('extra', { id: old.id, action: 'write' }), /repository_changed/);
+  assert.throws(() => s.w.files.repositories.directories.extra(s.scope, old.id), /repository_changed/);
+});
+
+test('remove and restore through paired clients without deleting files or changing member identities', async (t) => {
+  const s = await managed(t);
+  await s.bind('main', 'Lab');
+  writeFileSync(join(s.repo, 'keep.txt'), 'keep');
+  await s.chat(s.sessionId, 'hello');
+  await s.idle();
+  await s.change('remove');
+  const phone = (await s.pair('ios', true)).c;
+  const removed = await request<ReturnType<ProjectDirectories['removed']>>(phone, '/repositories', {
+    kind: 'removed',
+  });
+  const item = removed.items[0]!;
+  assert.equal(item.projectId, s.projectId);
+  assert.equal(s.state(s.sessionId), undefined);
+  await assert.rejects(s.chat(s.sessionId, 'late'), /project_not_found/);
+  await assert.rejects(s.scan(), /repository_removed/);
+  const restore = { kind: 'restore', projectId: item.projectId, confirmed: true, revision: item.revision };
+  await request(phone, '/repositories', restore);
+  await assert.rejects(request(phone, '/repositories', restore), /repository_changed/);
+  assert.equal(s.w.files.workspace(s.scope), s.repo);
+  assert.equal(s.replies(s.sessionId).length, 1);
+  assert.equal(readFileSync(join(s.repo, 'keep.txt'), 'utf8'), 'keep');
+  await s.chat(s.sessionId, 'back');
+  await s.idle();
+  assert.equal(s.replies(s.sessionId).length, 2);
+});
+
+test('only a project-specific confirmation can rebind a moved checkout and stale bridge tickets fail', async (t) => {
+  const s = await managed(t);
+  s.start();
+  await s.bind('main', 'Lab', true);
+  const initial = await s.inspect(s.projectId);
+  renameSync(s.repo, join(s.base, 'Moved'));
+  assert.equal((await s.locations()).main.available, false);
+  const key = (await s.list()).items.find((i) => i.name === 'Moved')!.key;
+  const p = await s.post<RepositoryPreview>({ kind: 'scan', key, replace: s.projectId });
+  await assert.rejects(s.attach(p), /repository_changed/);
+  await s.change('bind', { role: 'main', token: p.token, writable: true });
+  assert.equal(s.w.files.workspace(s.scope), join(s.base, 'Moved'));
+  await assert.rejects(s.bridge(initial, true), /repository_unavailable|repository_changed/);
+  assert.equal(existsSync(join(s.base, 'Moved', 'AGENTS.md')), false);
 });

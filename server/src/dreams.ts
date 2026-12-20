@@ -304,7 +304,7 @@ export class Dreams {
     if (this.busy || now < this.nextCheck) return;
     this.nextCheck = now + 60_000;
     const next = this.l.db
-      .prepare("SELECT scope,sid,mode FROM dream_scopes WHERE mode<>'off' AND due<=? AND NOT EXISTS (SELECT 1 FROM members WHERE session=sid AND json_extract(data,'$.provider') IS NOT NULL) ORDER BY due LIMIT 1")
+      .prepare("SELECT scope,sid,mode FROM dream_scopes WHERE mode<>'off' AND due<=? AND sid NOT IN (SELECT session FROM removed_project_members) AND NOT EXISTS (SELECT 1 FROM members WHERE session=sid AND json_extract(data,'$.provider') IS NOT NULL) ORDER BY due LIMIT 1")
       .get(now) as (Target & { mode: Mode }) | undefined;
     if (!next || !this.engine.available(true)) return;
     this.l.store.transaction(() => {

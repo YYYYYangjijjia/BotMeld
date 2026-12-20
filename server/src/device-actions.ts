@@ -253,7 +253,7 @@ export class DeviceActions {
     if (prior) return this.get(operationId);
     const l = this.work.ledger;
     const m = l.actor(sessionId);
-    if (!m) throw new Fault('member_not_found', 404);
+    if (!m || l.removedScope(m.scope)) throw new Fault('member_not_found', 404);
     let task: Task | undefined, source: Ref | undefined;
     let sourceId = peer.id,
       entry = sessionId,

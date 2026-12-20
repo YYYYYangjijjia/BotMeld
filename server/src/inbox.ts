@@ -179,6 +179,14 @@ export class Inbox {
         }
         return;
       }
+      case 'session.repository':
+        if (e.change !== 'remove' && e.change !== 'restore') return;
+        // Reissue affected cards at this cursor without consuming unread receipts.
+        this.store.db.prepare(`UPDATE attention SET seq=?, data=json_set(data,'$.seq',?)
+          WHERE json_extract(data,'$.sessionId') IN (SELECT session FROM members WHERE scope=?)
+          OR json_extract(data,'$.taskId') IN (SELECT id FROM tasks WHERE scope=?)`)
+          .run(seq, seq, 'project:' + e.projectId, 'project:' + e.projectId);
+        return;
       case 'task.access': {
         const rows = this.store.db
           .prepare("SELECT data FROM attention WHERE json_extract(data,'$.closed')=0")
@@ -367,16 +375,19 @@ export class Inbox {
     const destination = request?.sessionId ?? (task ? l.reportRecipient(task).sessionId : a.sessionId);
     const recipient = l.actor(destination);
     const botId = recipient?.role === 'bot' ? recipient.id : undefined;
+    const hidden = !!((recipient && l.removedScope(recipient.scope)) || (task && l.removedScope(task.scope)));
     const allowed = allowsNotification(settings, botId);
     return {
       ...a,
+      closed: a.closed || hidden,
       botId,
-      reminder: reminder?.text,
+      reminder: hidden ? undefined : reminder?.text,
       sessionId: destination,
       requestRevision: request?.revision,
       phase: request?.phase,
       notify:
         allowed &&
+        !hidden &&
         !recipient?.departure &&
         !recipient?.hidden &&
         !a.closed &&

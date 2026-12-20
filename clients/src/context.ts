@@ -55,7 +55,8 @@ export type Sheet =
   | { kind: 'quickRename'; sessionId: string }
   | { kind: 'handoff'; sessionId: string }
   | { kind: 'project'; project: Project }
-  | { kind: 'repositories'; project?: Project; folderKey?: string }
+  | { kind: 'removeProject'; project: Project }
+  | { kind: 'repositories'; project?: Project; folderKey?: string; binding?: import('./Repositories.tsx').FolderBinding }
   | import('./native-state.ts').NativePanel
   | { kind: 'connectProject'; repository: import('./Repositories.tsx').Preview }
   | { kind: 'newBot'; project?: Project; starter?: true }

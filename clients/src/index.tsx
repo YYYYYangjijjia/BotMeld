@@ -109,12 +109,14 @@ function Workspace(props: Props) {
     stackTo((pages) => {
       const gone = pages.findIndex(
         (p) =>
-          (p.kind === 'quick' || p.kind === 'quickRename' || p.kind === 'handoff') &&
-          !members.some((m) => m.quick && m.sessionId === p.sessionId),
+          ((p.kind === 'quick' || p.kind === 'quickRename' || p.kind === 'handoff') &&
+            !members.some((m) => m.quick && m.sessionId === p.sessionId)) ||
+          ((p.kind === 'project' || p.kind === 'repositories' || p.kind === 'newBot') &&
+            !!p.project && !home.projects.some((entry) => entry.id === p.project?.id)),
       );
       return gone < 0 ? pages : pages.slice(0, gone);
     });
-  }, [members]);
+  }, [members, home.projects]);
   // A response to an action in an already-dismissed dialog must not pop
   // whichever unrelated page the user has opened in the meantime.
   const back = () => stackTo((s) => (s.at(-1) === stack.at(-1) ? s.slice(0, -1) : s));

@@ -197,12 +197,12 @@ export class WorkService {
       const b = l.bot(String(row.bot));
       const project = String(row.project);
       if (
-        !l.visitsAllowed(project) ||
+        l.visitLimit(project) === 'manual' ||
         (g.mode !== 'view' && l.visitLimit(project) !== 'collaborate') ||
         (g.untilTurn && (!session || ended === '' || ended === g.untilTurn)) ||
         (g.source && !this.messages.sourceCurrent(b.sessionId, g.source))
       )
-        this.access(b, project, 'inherit');
+        this.access(b, project, 'inherit', undefined, g);
     }
   }
 
@@ -300,6 +300,7 @@ export class WorkService {
       .prepare("SELECT id FROM members WHERE json_extract(data,'$.departure')='pending'")
       .all()) {
       const m = l.bot(String(row.id));
+      if (l.removedScope(m.scope)) continue;
       const project = l.project(m.scope.id);
       if (project.coordinatorId === m.id) continue;
       const reports = l.roster(m).filter((w) => w.role === 'worker' && (w.managerId ?? w.creatorId) === m.id);
@@ -338,13 +339,21 @@ export class WorkService {
     }
   }
 
-  private access(b: Member, projectId: string, value: unknown, visit?: Pick<Grant, 'source' | 'untilTurn'>) {
+  private access(
+    b: Member,
+    projectId: string,
+    value: unknown,
+    visit?: Pick<Grant, 'source' | 'untilTurn'>,
+    expiring?: Grant,
+  ) {
     if (b.scope.kind !== 'private') throw new Fault('global_bot_required', 409);
     const l = this.ledger;
-    l.project(projectId);
+    // An automatic grant can lose its source while hidden. Persist that
+    // revocation so restoring the project never revives an expired grant.
+    if (!expiring) l.project(projectId);
     const automatic = !!visit || value === 'inherit';
     const mode = value === 'inherit' ? 'none' : oneOf(value, ['none', 'view', 'delegate', 'join'] as const);
-    const prior = l.grant(b.id, projectId);
+    const prior = expiring ?? l.grant(b.id, projectId);
     const g: Grant = {
       mode,
       epoch: prior.epoch + Number(mode !== prior.mode || automatic !== !!prior.automatic),
@@ -423,6 +432,7 @@ export class WorkService {
     if (!caller && /^(dispatch|tool|halt|retire|notice|rule)_/.test(id))
       throw new Fault('reserved_command_id', 400);
     const sid = caller?.member.sessionId ?? safeId(c.sessionId);
+    if (this.ledger.removedSession(sid)) throw new Fault('project_not_found', 404);
     if (
       caller &&
       (sid !== c.sessionId ||
@@ -1742,6 +1752,7 @@ export class WorkService {
     const touched = new Set<string>();
     let reset = false;
     for (const { sessionId, event: e } of entries) {
+      if (e.type === 'session.repository' && (e.change === 'remove' || e.change === 'restore')) reset = true;
       if (sessionId === m.sessionId && (e.type === 'task.access' || e.type === 'session.member'))
         reset = true;
       if (!e.type.startsWith('task.') || !('taskId' in e) || typeof e.taskId !== 'string') continue;

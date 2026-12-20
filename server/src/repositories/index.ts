@@ -20,8 +20,14 @@ import {
 } from './paths.ts';
 import { RepositoryBrowser, type Location } from './browser.ts';
 
-type Link = Location & { project: string; family: string; git: string; writable: number };
-type Ticket = Location & { peer: string; projectId?: string; until: number; version: string };
+import { canWrite, ProjectDirectories } from './locations.ts';
+type Ticket = Location & {
+  replace?: string;
+  peer: string;
+  projectId?: string;
+  until: number;
+  version: string;
+};
 type Open = { sessionId: string; projectId: string };
 type Candidate = { key: string; name: string; parent?: string; existing?: Open };
 export type RepositoryList = { kind: 'list'; configured: boolean; limited: boolean; items: Candidate[] };
@@ -40,12 +46,14 @@ export type RepositoryPreview = {
   git: GitState;
 };
 export type RepositoryResult =
+  | ReturnType<ProjectDirectories['locations']>
+  | ReturnType<ProjectDirectories['removed']>
   | ReturnType<RepositoryBrowser['browse']>
   | RepositoryList
   | RepositoryPreview
   | ({ kind: 'open' } & Open)
   | { kind: 'updated' };
-const canWrite = () => process.env.BOTMELD_PROJECT_WRITE === '1';
+
 const token = () => randomBytes(18).toString('base64url');
 const hints = [
   'AGENTS.override.md',
@@ -82,6 +90,7 @@ export class Repositories {
   private readonly state: string[];
   private readonly tickets = new Map<string, Ticket>();
   private readonly browser: RepositoryBrowser;
+  readonly directories: ProjectDirectories;
   private scans = 0;
   constructor(work: WorkService, storage: string) {
     this.work = work;
@@ -95,14 +104,13 @@ export class Repositories {
         'family TEXT UNIQUE, git TEXT NOT NULL, writable INTEGER NOT NULL) STRICT;' +
         'CREATE TABLE IF NOT EXISTS project_bridges(project TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;',
     );
+    this.directories = new ProjectDirectories(work, this.browser, this.state);
   }
   private get ledger() {
     return this.work.ledger;
   }
   private link(projectId: string) {
-    return this.ledger.db.prepare('SELECT * FROM project_repositories WHERE project=?').get(projectId) as
-      | Link
-      | undefined;
+    return this.directories.main(projectId);
   }
   private plan(projectId?: string) {
     if (!projectId) return;
@@ -123,26 +131,25 @@ export class Repositories {
   // Always check the original binding. A missing, revoked or replaced root
   // must never silently turn into a different (even managed) workspace.
   resolve(scope: Scope): Location | undefined {
-    const link = scope.kind === 'project' && this.link(scope.id);
-    if (!link) return;
-    try {
-      const approved = this.browser.shared();
-      if (validate(link.path, this.state, approved, this.browser.selected(link.project)) !== link.identity) throw changed();
-      const git = locate(link.path, this.state, approved);
-      if ((git?.id ?? '') !== link.git || (git?.family ?? link.identity) !== link.family) throw changed();
-      return { path: link.path, identity: link.identity };
-    } catch (error) {
-      if (error instanceof Fault) throw error;
-      throw unsafe();
-    }
+    if (scope.kind !== 'project') return;
+    if (this.ledger.removed(scope.id)) throw new Fault('project_not_found', 404);
+    const link = this.link(scope.id);
+    if (link) return this.directories.check(link, this.browser.selected(link.project));
   }
   instructions(scope: Scope) {
     if (scope.kind !== 'project') return '';
     const plan = this.plan(scope.id);
     const path = this.work.files.workspace(scope);
-    if (plan && previewBridge(path, plan).state === 'active')
-      return '请遵守当前项目原有规则并先阅读 .botmeld/AGENTS.md。进度快照需按当前状态核对。';
-    return guide.trim();
+    const main =
+      plan && previewBridge(path, plan).state === 'active'
+        ? '请遵守当前项目原有规则并先阅读 .botmeld/AGENTS.md。进度快照需按当前状态核对。'
+        : guide.trim();
+    const extras = this.directories.catalog(scope);
+    return extras.length
+      ? main +
+          '\nProject folders: call directory_files without a path to find attached folders. Access them only via that tool. Catalog version ' +
+          digest(extras).slice(0, 12)
+      : main;
   }
 
   private list(): RepositoryList {
@@ -171,7 +178,8 @@ export class Repositories {
             key,
             name: entry.name,
             parent: approved.length > 1 ? basename(base) : undefined,
-            existing: row ? this.target(String(row.project)) : undefined,
+            existing:
+              row && !this.ledger.removed(String(row.project)) ? this.target(String(row.project)) : undefined,
           });
         }
       } finally {
@@ -192,7 +200,8 @@ export class Repositories {
     const external = !projectId || !!this.link(projectId);
     const approved = this.browser.shared();
     const personal = projectId ? this.browser.selected(projectId) : location.personal;
-    if (external ? validate(path, this.state, approved, personal) !== id : directory(path) !== id) throw changed();
+    if (external ? validate(path, this.state, approved, personal) !== id : directory(path) !== id)
+      throw changed();
     if (projectId && external) this.resolve({ kind: 'project', id: projectId });
     const git = locate(path, this.state, approved);
     const family = git?.family ?? id;
@@ -216,7 +225,7 @@ export class Repositories {
     }
   }
 
-  private existing(location: Location, family: string) {
+  private existing(location: Location, family: string, replace?: string) {
     const row = this.ledger.db
       .prepare(
         'SELECT project, path, identity FROM project_repositories WHERE path=? OR identity=? OR family=?',
@@ -224,6 +233,10 @@ export class Repositories {
       .get(location.path, location.identity, family);
     if (!row) return;
     const projectId = String(row.project);
+    if (this.ledger.removed(projectId)) throw new Fault('repository_removed', 409);
+    // The same checkout may have been moved or replaced on disk. Only a
+    // preview explicitly bound to its original project can repair that link.
+    if (projectId === replace && (row.path !== location.path || row.identity !== location.identity)) return;
     if (row.path === location.path && row.identity !== location.identity) throw changed();
     this.resolve({ kind: 'project', id: projectId });
     return this.target(projectId);
@@ -233,7 +246,7 @@ export class Repositories {
     let location: Location | undefined;
     let projectId: string | undefined;
     if (c.kind === 'scan') {
-      fields(c, ['kind', 'key']);
+      fields(c, ['kind', 'key', 'replace']);
       location = this.browser.pick(safeId(c.key), authorize());
     } else {
       fields(c, ['kind', 'projectId']);
@@ -241,11 +254,19 @@ export class Repositories {
       const path = this.work.files.workspace({ kind: 'project', id: projectId });
       location = { path, identity: directory(path) };
     }
+    const replace = c.replace === undefined ? undefined : this.ledger.project(safeId(c.replace)).id;
     const { data, family, version, status, peer, external } = await this.scan(location, projectId, authorize);
     const key = token();
     if (peer.manage) {
       while (this.tickets.size >= 64) this.tickets.delete(this.tickets.keys().next().value!);
-      this.tickets.set(key, { ...location, projectId, version, peer: peer.id, until: Date.now() + 600_000 });
+      this.tickets.set(key, {
+        ...location,
+        projectId,
+        replace,
+        version,
+        peer: peer.id,
+        until: Date.now() + 600_000,
+      });
     }
     return {
       kind: 'preview',
@@ -254,7 +275,7 @@ export class Repositories {
       external,
       selectedPath: !projectId && peer.manage ? location.path : undefined,
       folder: external ? basename(location.path) : 'BotMeld',
-      existing: projectId ? undefined : this.existing(location, family),
+      existing: projectId ? undefined : this.existing(location, family, replace),
       writable: !!projectId && this.writable({ kind: 'project', id: projectId }),
       canWrite: (!external || canWrite()) && peer.manage,
       git: status,
@@ -280,10 +301,7 @@ export class Repositories {
     if (c.writable && !canWrite()) throw new Fault('repository_read_only', 403);
     const existing = this.existing(ticket, family);
     if (existing) return existing;
-    // Overlapping workspaces could grant a second project write access to a read-only one.
-    if (this.ledger.db.prepare(
-      "SELECT 1 FROM project_repositories WHERE instr(path,?||'/')=1 OR instr(?,path||'/')=1",
-    ).get(ticket.path,ticket.path)) throw new Fault('repository_overlap',409);
+    this.directories.ensureFree(ticket, family);
     const id = localId('attach', c.token);
     const projectId = localId('project', id);
     return this.ledger.store.transaction(() => {
@@ -315,6 +333,11 @@ export class Repositories {
 
   private bridge(c: Dict, ticket: Ticket) {
     fields(c, ['kind', 'token', 'confirmed', 'enable']);
+    if (
+      ticket.projectId &&
+      this.work.files.workspace({ kind: 'project', id: ticket.projectId }) !== ticket.path
+    )
+      throw changed();
     const projectId = ticket.projectId;
     if (!projectId || typeof c.enable !== 'boolean') throw new Fault('invalid_repository', 400);
     const scope = { kind: 'project', id: projectId } as const;
@@ -359,23 +382,57 @@ export class Repositories {
     };
     const peer = authorize();
     try {
+      if (input.kind === 'locations') {
+        fields(input, ['kind', 'projectId']);
+        return this.directories.locations(safeId(input.projectId), peer);
+      }
+      if (input.kind === 'removed') {
+        fields(input, ['kind']);
+        return this.directories.removed();
+      }
+      if (
+        input.kind === 'remove' ||
+        input.kind === 'restore' ||
+        input.kind === 'permission' ||
+        input.kind === 'extra'
+      ) {
+        if (input.kind === 'remove' || input.kind === 'permission')
+          await this.directories.release(input, peer);
+        return this.ledger.store.fromDevice(peer.id, () => this.directories.change(input, authorize()));
+      }
       if (input.kind === 'browse') return this.browser.browse(input, peer);
       if (input.kind === 'favorite' || input.kind === 'shareRoot') {
         this.browser.update(input, peer);
-        return {kind:'updated'};
+        return { kind: 'updated' };
       }
       if (input.kind === 'list') {
         fields(input, ['kind']);
         return this.list();
       }
       if (input.kind === 'scan' || input.kind === 'inspect') return await this.preview(input, authorize);
-      if (input.kind !== 'attach' && input.kind !== 'bridge') throw new Fault('invalid_repository', 400);
+      if (input.kind !== 'attach' && input.kind !== 'bridge' && input.kind !== 'bind')
+        throw new Fault('invalid_repository', 400);
       if (input.confirmed !== true) throw new Fault('repository_confirmation_required', 400);
       const ticket = this.tickets.get(safeId(input.token));
       if (!ticket || ticket.peer !== peer.id || ticket.until < Date.now()) throw changed();
+      if (
+        ticket.replace &&
+        (input.kind !== 'bind' || input.role !== 'main' || input.projectId !== ticket.replace)
+      )
+        throw changed();
+      if (input.kind === 'bind') {
+        if (ticket.projectId) throw changed();
+        if (input.role === 'main') await this.directories.release(input, peer);
+      }
       const scan = await this.scan(ticket, ticket.projectId, authorize);
       if (scan.version !== ticket.version || ticket.until < Date.now()) throw changed();
       return this.ledger.store.fromDevice(peer.id, () => {
+        if (input.kind === 'bind')
+          return this.directories.change(input, authorize(), {
+            ...ticket,
+            family: scan.family,
+            git: scan.git?.id ?? '',
+          });
         if (input.kind === 'attach')
           return { kind: 'open' as const, ...this.attach(input, ticket, scan.family, scan.git?.id ?? '') };
         this.bridge(input, ticket);

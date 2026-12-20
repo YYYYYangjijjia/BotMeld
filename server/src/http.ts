@@ -18,7 +18,7 @@ const queries = new Map<string, string[]>([
   ['/v1/harness', ['memberId', 'projectId']],
   ['/v1/skills', ['memberId', 'projectId']],
   ['/v1/memory', ['botId', 'projectId', 'details', 'sharedProject']],
-  ['/v1/project-files', ['projectId', 'memberId', 'server', 'path', 'offset', 'revision']],
+  ['/v1/project-files', ['projectId', 'memberId', 'server', 'folder', 'path', 'offset', 'revision']],
   ['/v1/events', ['after', 'limit', 'watch']],
   ['/v1/messages', ['after', 'limit', 'sessionId']],
   ['/v1/timeline', ['before', 'limit', 'sessionId']],
@@ -122,6 +122,8 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
     if ((pathname === '/v1/connections'||pathname==='/v1/library'||pathname === '/v1/directories' || pathname === '/v1/harness' || pathname === '/v1/skills') && !peer.manage)
       throw new Fault('device_admin_required', 403);
     if (request.method === 'GET') {
+      if (searchParams.has('sessionId') && app.work.ledger.removedSession(searchParams.get('sessionId')!))
+        throw new Fault('project_not_found',404);
       if (pathname === '/v1/directories' && app.directories) return json(response,200,app.directories.read(searchParams.get('memberId') ?? undefined, searchParams.get('path') || undefined));
       if(pathname==='/v1/connections'&&app.work.connections)return json(response,200,app.work.connections.page(Object.fromEntries(searchParams)));
       if (pathname === '/v1/presets') return json(response,200,app.presets.read());
@@ -192,7 +194,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         return json(response, 200, app.work.read(bot(), task(), number(searchParams.get('version'), 0)));
       if (pathname === '/v1/project-files') {
         const sources = ['projectId', 'memberId', 'server'].filter(k => searchParams.has(k));
-        if (sources.length !== 1) throw new Fault('invalid_query', 400);
+        if (sources.length !== 1 || (searchParams.has('folder') && !searchParams.has('projectId'))) throw new Fault('invalid_query', 400);
         const path = searchParams.get('path') ?? '';
         const chunk = searchParams.has('offset') || searchParams.has('revision')
           ? { offset: number(searchParams.get('offset'), -1), revision: searchParams.get('revision') ?? '' }
@@ -209,7 +211,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
           app.work.ledger.member(member.id);
         } else {
           const project = app.work.ledger.project(safeId(searchParams.get('projectId')));
-          page = await app.work.files.browse(project.id, path, chunk);
+          page = await app.work.files.browse(project.id, path, chunk, searchParams.get('folder') ?? undefined);
         }
         recheck();
         return json(response, 200, page);

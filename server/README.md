@@ -119,7 +119,7 @@ npm start
 | `BOTMELD_TOKEN` | `npm start` 必填，32–128 个字母、数字、下划线或连字符。每次启动可以更换，使用随机值。不要写进仓库、链接或日志 |
 | `BOTMELD_STATE_DIR` | 默认 `~/.local/state/botmeld`，应在工作目录之外，目录权限 0700，数据库 `server.sqlite` 权限 0600。每个目录只允许一个 Server 写入 |
 | `BOTMELD_PORT` | `npm start` 默认 0，由系统选择空闲端口。桌面模式默认 47380。可选 1024–65535，保留 8443 |
-| `BOTMELD_PROJECT_ROOTS`、`BOTMELD_PROJECT_WRITE` | [已有项目](../docs/project-integration.md#当前可用的项目接入)的候选父目录，以冒号分隔。未配置时可在最高权限电脑上浏览并开放项目位置。开放写入须设 `1` 且用户逐个确认 |
+| `BOTMELD_PROJECT_ROOTS`、`BOTMELD_PROJECT_WRITE` | [已有项目](../docs/project-integration.md#当前可用的项目接入)的候选父目录，以冒号分隔。未配置时可在最高权限电脑上浏览并开放项目位置。开放写入须设 `1` 且用户逐个确认。0.3.14 起[主目录和附加目录分别授权](../docs/project-integration.md#0314-管理已创建项目)，移除项目保留目录绑定 |
 | `BOTMELD_MANAGED_CODEX_SOCKET`、`BOTMELD_MANAGED_CODEX_MEMBER` | 默认关闭。私有 Unix socket 绝对路径和一个受管 Bot 的成员 ID 同时设置，才可尝试[共用空闲会话](../docs/engine-recovery.md)。仅 Linux，同账户、同目录、原绑定 |
 | `BOTMELD_MANAGED_CODEX_WRITE` | 默认关闭。经确认设为 `1`，允许以上全局 Bot 把共享只读会话改为仅其私有目录可写。后续原生窗口也会沿用，项目目录仍须单独接入 |
 | `BOTMELD_CODEX_CONTROL_SOCKET` | 默认关闭。指定[专用私有宿主](../docs/native-codex-control.md)才可尝试接管已在原生客户端运行的轮次 |

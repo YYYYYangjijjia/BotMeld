@@ -50,3 +50,22 @@
   .repo-browser :is(select,input:not([type='checkbox'])) { font-size: 16px; }
   .repo-browser .repo-actions button { min-height: 40px; }
 }
+.repo-locations > section > .wrap {
+  justify-content: space-between;
+}
+.repo-locations > section > .repo-info {
+  margin-top: 10px;
+}
+.repo-locations > section > .wrap > h3 {
+  margin: 0;
+}
+.repo-locations .repo-info,
+.repo-binding .repo-info {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 759px) {
+  .repo-locations button,
+  .repo-binding button {
+    min-height: 40px;
+  }
+}

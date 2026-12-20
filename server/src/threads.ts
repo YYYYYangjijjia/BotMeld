@@ -45,6 +45,19 @@ export class Threads {
       )
       .run(binding(t), t.sessionId, t.engine, t.accountKey, t.nativeId, created ?? null);
   }
+  retireWorkspace(state: State) {
+    // Older databases and native conversions may not have a generation row yet.
+    for (const engine of [undefined, 'claude', 'antigravity'] as const) {
+      const prior = targetOf(state, engine);
+      if (prior) this.remember(prior);
+    }
+    this.store.db
+      .prepare(
+        "UPDATE managed_threads SET archived=?,reason='workspace_changed' WHERE session=? AND archived IS NULL",
+      )
+      .run(this.clock(), state.id);
+    this.store.db.prepare('DELETE FROM thread_changes WHERE session=?').run(state.id);
+  }
   pending(t: Target) {
     const r = this.store.db
       .prepare('SELECT prior,reason,candidate FROM thread_changes WHERE session=? AND engine=?')
@@ -79,9 +92,11 @@ export class Threads {
         // A transient candidate died before its first receipt. Keep the
         // last confirmed generation and replace only the lost candidate.
         this.remember(t, this.clock());
-        this.store.db.prepare('UPDATE managed_threads SET archived=?,reason=? WHERE key=?')
+        this.store.db
+          .prepare('UPDATE managed_threads SET archived=?,reason=? WHERE key=?')
           .run(this.clock(), reason, binding(prior));
-        this.store.db.prepare('UPDATE thread_changes SET candidate=? WHERE candidate=?')
+        this.store.db
+          .prepare('UPDATE thread_changes SET candidate=? WHERE candidate=?')
           .run(binding(t), binding(prior));
         return;
       }

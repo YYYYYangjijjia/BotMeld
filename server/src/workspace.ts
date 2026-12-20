@@ -11,7 +11,7 @@ export function workspace(app: Runtime, device = 'server') {
   const l = app.work.ledger;
   const counts = app.decisions.counts();
   const projects = l.db
-    .prepare('SELECT data FROM projects ORDER BY rowid')
+    .prepare('SELECT data FROM projects WHERE id NOT IN (SELECT project FROM removed_projects) ORDER BY rowid')
     .all()
     .map((r) => JSON.parse(String(r.data)) as Project);
   const preview = l.db.prepare(`SELECT substr(body,1,160) text,first_seq seq,json_extract(detail,'$.at') at,
@@ -19,7 +19,7 @@ export function workspace(app: Runtime, device = 'server') {
       AND (json_extract(detail,'$.direction')='out' OR json_extract(detail,'$.source')='user')
     ORDER BY first_seq DESC LIMIT 1`);
   const members = l.db
-    .prepare('SELECT data FROM members ORDER BY rowid')
+    .prepare('SELECT data FROM members WHERE id NOT IN (SELECT id FROM removed_project_members) ORDER BY rowid')
     .all()
     .map((r) => {
       const m = JSON.parse(String(r.data)) as Member;
@@ -65,6 +65,11 @@ export function workspace(app: Runtime, device = 'server') {
     nativeSessions: !!app.native,
     conversationPins: true,
     repositoryBrowser: true,
+    projectDirectories: true,
+    projectFolders: Object.fromEntries(projects.flatMap(p=>{
+      const folders=app.work.files.repositories.directories.catalog({kind:'project',id:p.id});
+      return folders.length ? [[p.id,folders.map(({id,name})=>({id,name}))]] : [];
+    })) as Record<string,{id:string; name:string}[]>,
     serverPresets: true,
     presetsVersion: app.presets.version,
     sourceLinks: app.independent.links(),
@@ -88,7 +93,8 @@ export function search(app: Runtime, input: unknown) {
     .prepare(
       `SELECT session sessionId,id messageId,first_seq seq,
     json_extract(detail,'$.at') at, substr(body,max(1,instr(lower(body),lower(?))-24),128) text
-    FROM messages m WHERE ${visible} AND instr(lower(body),lower(?))>0
+    FROM messages m WHERE m.session NOT IN (SELECT session FROM removed_project_members)
+    AND ${visible} AND instr(lower(body),lower(?))>0
     ORDER BY first_seq DESC LIMIT 60`,
     )
     .all(text, text);

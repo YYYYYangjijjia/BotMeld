@@ -347,6 +347,7 @@ export class Library {
     return { actor: member, owner, grants, selected };
   }
   private project(view: View, id: string) {
+    if (this.l.removed(id)) return false;
     const m = view.owner;
     if (!m) return true;
     if (view.selected && !view.selected.has(id)) return false;
@@ -359,6 +360,8 @@ export class Library {
     );
   }
   private access(r: Revision, v: View) {
+    if (r.scope === 'project' && this.l.removed(r.ownerId)) return;
+    if (r.scope === 'bot' && this.l.db.prepare('SELECT 1 FROM removed_project_members WHERE id=?').get(r.ownerId)) return;
     const m = v.owner;
     if (!m) return 'read';
     if (v.selected && v.selected.size && r.scope === 'bot' && m.scope.kind === 'private') return;

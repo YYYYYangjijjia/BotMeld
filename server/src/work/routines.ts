@@ -87,6 +87,9 @@ export class Routines {
     });
     return summary;
   }
+  private suspended(r: Routine) {
+    return r.status === 'paused' && r.projects.some(({ id }) => this.l.removed(id));
+  }
   private valid(r: Routine) {
     if (r.status !== 'active' && r.status !== 'paused') return false;
     if (r.until && this.clock() >= r.until) return false;
@@ -140,6 +143,9 @@ export class Routines {
   // Re-granting access later must never silently reactivate the old plan.
   reconcile(sessionId: string, changedSource?: string) {
     for (const r of this.all(sessionId)) {
+      // Removal temporarily masks grants. Do not erase paused definitions.
+      // Their sources and access epochs are rechecked before every resume.
+      if (this.suspended(r)) continue;
       if ((r.status === 'active' || r.status === 'paused') && !this.valid(r)) this.retire(r, 'invalid');
     }
     if (!changedSource) this.runs.recheckGrants(sessionId);
@@ -161,7 +167,7 @@ export class Routines {
   }
   list(m: Member) {
     if (m.scope.kind !== 'private' || m.role !== 'bot' || m.quick) return [];
-    return this.all(m.sessionId).map((r) => {
+    return this.all(m.sessionId).filter((r) => !this.suspended(r)).map((r) => {
       const valid = this.valid(r);
       const last = r.last;
       const n = last?.timerId && this.notices.item(localId('notice', last.timerId, m.id));

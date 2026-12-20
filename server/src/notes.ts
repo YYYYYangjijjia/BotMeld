@@ -81,6 +81,7 @@ export class Notes {
       return { scope: 'project:' + p.id, sid: this.ledger.bot(p.coordinatorId).sessionId };
     }
     const b = this.ledger.bot(safeId(input.botId));
+    if (this.ledger.removedScope(b.scope)) throw new Fault('memory_unavailable', 403);
     return { scope: 'bot:' + b.id, sid: b.sessionId };
   }
   list(input: unknown) {

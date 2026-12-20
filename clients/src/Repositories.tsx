@@ -1,6 +1,6 @@
 import { tr } from './locale.ts';
 import { useState } from 'react';
-import { ArrowUp, Star, Folder, FolderGit2, GitBranch, RefreshCw, Search } from 'lucide-react';
+import { ArrowUp, Star, Folder, FolderGit2, GitBranch, RefreshCw, Search, RotateCcw } from 'lucide-react';
 import type { Project, Results } from './api.ts';
 import { useAction, useRead, useUI } from './context.ts';
 import { Empty, Icon, Loading, Row, Time } from './shared.tsx';
@@ -9,8 +9,18 @@ import './repositories.css';
 export type Preview = Extract<Results['repositories'], { kind: 'preview' }>;
 type List = Extract<Results['repositories'], { kind: 'list' }>;
 
-function DirectoryPicker() {
-  const { api, open, online } = useUI();
+type Locations = Extract<Results['repositories'], { kind: 'locations' }>;
+export type FolderBinding = {
+  project: Project;
+  role: 'main' | 'extra';
+  revision: string;
+  previous?: string;
+  refresh: () => void;
+};
+
+function DirectoryPicker({ binding }: { binding?: FolderBinding }) {
+  const { api, open, online, home } = useUI();
+  const [preview, select] = useState<string>();
   const { run, busy } = useAction();
   const [target, setTarget] = useState<{ path?: string; offsets: number[] }>({ offsets: [0] });
   const [editing, edit] = useState<string>();
@@ -57,13 +67,16 @@ function DirectoryPicker() {
       },
     });
   };
+  if (preview && binding)
+    return <ReviewBinding binding={binding} folderKey={preview} cancel={() => select(undefined)} />;
   const visible = folder?.items.filter((name) => name.toLowerCase().includes(filter.trim().toLowerCase()));
   return (
     <div className="form repo-browser">
       <div className="row">
-        <h3 className="fill">{tr('服务器目录')}</h3>
+        <h3 className="fill clip">{binding?.project.name ?? tr('服务器目录')}</h3>
         <Icon icon={RefreshCw} label={tr('刷新目录状态')} onClick={read.retry} disabled={locked} />
       </div>
+      {!binding && home.projectDirectories && <RemovedProjects />}
       <section className="repo-toolbar">
         <div className="row">
           <select
@@ -153,9 +166,9 @@ function DirectoryPicker() {
             <button
               className="primary"
               disabled={locked || current !== path}
-              onClick={() => open({ kind: 'repositories', folderKey: folder.key })}
+              onClick={() => binding ? select(folder.key) : open({ kind: 'repositories', folderKey: folder.key })}
             >
-              {folder.existing ? tr('打开已有项目') : tr('只读预览此目录')}
+              {!binding && folder.existing ? tr('打开已有项目') : tr('只读预览此目录')}
             </button>
             {folder.share && (
               <button className="link" disabled={locked || current !== path} onClick={share}>
@@ -400,13 +413,15 @@ function Integration({ preview: p, retry }: { preview: Preview; retry: () => voi
   );
 }
 
-type Options = { project?: Project; folderKey?: string };
+type Options = { project?: Project; folderKey?: string; binding?: FolderBinding };
 export function Repositories(props: Options) {
-  const {home}=useUI();
+  const { home, data } = useUI();
+  if (props.project && home.projectDirectories && data.account?.manage)
+    return <ProjectDirectories project={props.project} />;
   return home.repositoryBrowser && !props.project && !props.folderKey
-    ? <DirectoryPicker/> : <RepositoryDetails {...props}/>;
+    ? <DirectoryPicker binding={props.binding} /> : <RepositoryDetails {...props}/>;
 }
-function RepositoryDetails({project,folderKey}: Options) {
+function RepositoryDetails({project,folderKey,refresh}: Options & { refresh?: () => void }) {
   const { api, go, open, online } = useUI();
   const query = project
     ? { kind: 'inspect', projectId: project.id }
@@ -418,20 +433,24 @@ function RepositoryDetails({project,folderKey}: Options) {
     at: Date.now(),
   }));
   const p = result.value?.value;
-  if (!p) return <Loading error={result.error} retry={result.retry} />;
+  const reload = () => {
+    result.retry();
+    refresh?.();
+  };
+  if (!p) return <Loading error={result.error} retry={reload} />;
   return (
     <div className="form">
       <div className="row">
-        <h3 className="fill">{project ? tr('工作目录') : folderKey ? tr('目录预览') : tr('服务器目录')}</h3>
+        <h3 className="fill">{refresh ? tr('Git 与项目指令') : project ? tr('工作目录') : folderKey ? tr('目录预览') : tr('服务器目录')}</h3>
         <Time at={result.value?.at} />
-        <Icon icon={RefreshCw} label={tr("刷新目录状态")} onClick={result.retry} disabled={!online} />
+        <Icon icon={RefreshCw} label={tr("刷新目录状态")} onClick={reload} disabled={!online} />
       </div>
       {p.kind === 'list' && <Picker list={p} />}
       {p.kind === 'preview' && (
         <>
           <Summary preview={p} />
           {project ? (
-            <Integration preview={p} retry={result.retry} />
+            <Integration preview={p} retry={reload} />
           ) : p.existing ? (
             <Row
               icon={FolderGit2}
@@ -455,5 +474,336 @@ function RepositoryDetails({project,folderKey}: Options) {
         </>
       )}
     </div>
+  );
+}
+
+function useLocations(project: Project) {
+  const { api } = useUI();
+  return useRead('locations:' + project.id, async () => {
+    const view = await api.call('repositories', { kind: 'locations', projectId: project.id });
+    if (view.kind !== 'locations') throw Error('invalid_repository');
+    return view;
+  });
+}
+
+function ProjectDirectories({ project }: { project: Project }) {
+  const { api, open, online } = useUI();
+  const read = useLocations(project);
+  const view = read.value;
+  if (!view) return <Loading error={read.error} retry={read.retry} />;
+  const { main, extras, revision, canWrite, canReplace } = view;
+  const pick = (role: FolderBinding['role']) =>
+    open({
+      kind: 'repositories',
+      binding: { project, revision, role, previous: main.path, refresh: read.retry },
+    });
+  const change = (
+    folder: Locations['extras'][number] | Locations['main'],
+    action: 'read' | 'write' | 'remove',
+  ) => {
+    if (!folder.path) return;
+    const remove = action === 'remove';
+    open({
+      kind: 'confirm',
+      title: remove ? tr('移除附加目录') : tr('更改权限'),
+      action: remove ? tr('确认移除') : tr('确认更改权限'),
+      description: remove
+        ? tr('从「{0}」移除 {1}？服务器上的原文件会保留。', project.name, folder.path)
+        : !('id' in folder)
+          ? tr(
+              '将「{0}」的主目录 {1} 改为{2}？请先结束项目中的工作。',
+              project.name,
+              folder.path,
+              action === 'write' ? tr('可读写') : tr('只读'),
+            )
+          : action === 'write'
+            ? tr('允许「{0}」的 Bot 和 Worker 通过文件工具修改 {1} 中的文件？', project.name, folder.path)
+            : tr('将「{0}」对 {1} 的访问改为只读？', project.name, folder.path),
+      danger: remove || action === 'write',
+      onConfirm: async () => {
+        try {
+          await api.call('repositories', {
+            projectId: project.id,
+            revision,
+            confirmed: true,
+            ...('id' in folder
+              ? { kind: 'extra', id: folder.id, action }
+              : { kind: 'permission', writable: action === 'write' }),
+          });
+        } finally {
+          read.retry();
+        }
+      },
+    });
+  };
+  return (
+    <div className="form repo-locations">
+      <div className="row">
+        <strong className="fill clip">{project.name}</strong>
+        <Icon icon={RefreshCw} label={tr('刷新工作目录')} onClick={read.retry} disabled={!online} />
+      </div>
+      <section>
+        <div className="wrap">
+          <h3 className="push">{tr('主工作目录')}</h3>
+          <button className="secondary" disabled={!online || !canReplace} onClick={() => pick('main')}>
+            {main.external ? tr('更换主目录') : tr('绑定服务器目录')}
+          </button>
+        </div>
+        <div className="repo-info">
+          <code>{main.path ?? (main.external ? tr('服务器目录') : tr('BotMeld 托管目录'))}</code>
+          <div className="wrap">
+            <small className={main.available ? 'push' : 'push caution'}>
+              {!main.available ? tr('目录不可用') : main.writable ? tr('可读写') : tr('只读')}
+            </small>
+            {main.restricted ? (
+              <small>{tr('仅最高权限设备可管理')}</small>
+            ) : (
+              main.available &&
+              main.external &&
+              main.path &&
+              (main.writable || canWrite) && (
+                <button
+                  className="link"
+                  disabled={!online}
+                  onClick={() => change(main, main.writable ? 'read' : 'write')}
+                >
+                  {main.writable ? tr('改为只读') : tr('改为读写')}
+                </button>
+              )
+            )}
+          </div>
+          {!canReplace && !main.restricted && (
+            <small>{tr('请先移除项目指令的文件入口，再更换主目录。')}</small>
+          )}
+        </div>
+      </section>
+      <section>
+        <div className="wrap">
+          <h3 className="push">{tr('附加工作目录')}</h3>
+          <button className="secondary" disabled={!online} onClick={() => pick('extra')}>
+            {tr('添加附加目录')}
+          </button>
+        </div>
+        <small>{tr('项目 Bot 和 Worker 可通过文件工具访问这些目录，命令仍在主目录执行。')}</small>
+        {extras.map((folder) => (
+          <div className="repo-info" key={folder.id}>
+            <code>{folder.path}</code>
+            <div className="wrap">
+              <small className="push">
+                {!folder.available ? tr('目录不可用') : folder.writable ? tr('可读写') : tr('只读')}
+              </small>
+              {folder.restricted ? (
+                <small>{tr('仅最高权限设备可管理')}</small>
+              ) : (
+                <>
+                  {folder.available && (folder.writable || canWrite) && (
+                    <button
+                      className="link"
+                      disabled={!online}
+                      onClick={() => change(folder, folder.writable ? 'read' : 'write')}
+                    >
+                      {folder.writable ? tr('改为只读') : tr('改为读写')}
+                    </button>
+                  )}
+                  <button className="link danger" disabled={!online} onClick={() => change(folder, 'remove')}>
+                    {tr('移除附加目录')}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        ))}
+      </section>
+      {main.available && <RepositoryDetails key={revision} project={project} refresh={read.retry} />}
+    </div>
+  );
+}
+
+// Keep the revision that was shown before opening the picker. A simultaneous
+// change from a different device must not be confirmed by this preview.
+function ReviewBinding({
+  binding,
+  folderKey,
+  cancel,
+}: {
+  binding: FolderBinding;
+  folderKey: string;
+  cancel: () => void;
+}) {
+  const { api, online, back } = useUI();
+  const { run, busy } = useAction();
+  const [writable, write] = useState(false);
+  const { project, role, revision, previous, refresh } = binding;
+  const main = role === 'main';
+  const read = useRead('bind:' + folderKey, async () => {
+    const value = await api.call('repositories', {
+      kind: 'scan',
+      key: folderKey,
+      ...(main && { replace: project.id }),
+    });
+    if (value.kind !== 'preview') throw Error('invalid_repository');
+    return value;
+  });
+  const p = read.value;
+  return (
+    <div className="form repo-binding">
+      <div className="wrap">
+        <strong className="fill clip">{project.name}</strong>
+        <button className="link" onClick={cancel} disabled={busy}>
+          {tr('重选目录')}
+        </button>
+      </div>
+      {!p ? (
+        <Loading error={read.error} retry={read.retry} />
+      ) : (
+        <>
+          <Summary preview={p} />
+          {p.existing ? (
+            <small className="caution">{tr('这个目录或关联工作树已经接入。')}</small>
+          ) : (
+            <>
+              <div className="repo-info">
+                {main && <code>{tr('原目录为 {0}', previous ?? tr('BotMeld 托管目录'))}</code>}
+                <small>
+                  {main
+                    ? tr('请先结束项目中的工作。切换后会新建原生会话，保留团队和聊天记录，不移动原文件。')
+                    : tr('项目 Bot 和 Worker 可通过文件工具访问这些目录，命令仍在主目录执行。')}
+                </small>
+                {p.canWrite && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={writable}
+                      onChange={(e) => write(e.target.checked)}
+                    />
+                    {tr('允许本项目的 Bot 和 Worker 修改此目录')}
+                  </label>
+                )}
+              </div>
+              <div className="actions">
+                <small className="push">{writable ? tr('可读写') : tr('只读')}</small>
+                <button
+                  className="primary"
+                  disabled={busy || !online}
+                  onClick={() =>
+                    run(async () => {
+                      try {
+                        await api.call('repositories', {
+                          kind: 'bind',
+                          projectId: project.id,
+                          revision,
+                          token: p.token,
+                          role,
+                          writable,
+                          confirmed: true,
+                        });
+                        back();
+                      } finally {
+                        refresh();
+                      }
+                    }, tr('已更新工作目录'))
+                  }
+                >
+                  {main ? tr('确认为主工作目录') : tr('确认添加附加目录')}
+                </button>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function RemoveProject({ project }: { project: Project }) {
+  const { api, online, back } = useUI();
+  const { busy, run } = useAction();
+  const read = useLocations(project);
+  if (!read.value) return <Loading error={read.error} retry={read.retry} />;
+  const { revision, main } = read.value;
+  return (
+    <div className="form">
+      <p className="plain">
+        {tr(
+          '移除「{0}」后，项目和成员将隐藏。保留文件、目录绑定和聊天记录，可从「接入已有项目」恢复。',
+          project.name,
+        )}
+      </p>
+      {main.path && (
+        <div className="repo-info">
+          <code>{main.path}</code>
+        </div>
+      )}
+      <div className="actions">
+        <button className="secondary" disabled={busy} onClick={back}>
+          {tr('返回')}
+        </button>
+        <button
+          className="primary destructive"
+          disabled={!online || busy}
+          onClick={() =>
+            run(async () => {
+              try {
+                await api.call('repositories', {
+                  kind: 'remove',
+                  projectId: project.id,
+                  revision,
+                  confirmed: true,
+                });
+                back();
+              } finally {
+                read.retry();
+              }
+            })
+          }
+        >
+          {tr('确认移除')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function RemovedProjects() {
+  const { api, online, open } = useUI();
+  const read = useRead('removedProjects', async () => {
+    const result = await api.call('repositories', { kind: 'removed' });
+    if (result.kind !== 'removed') throw Error('invalid_repository');
+    return result.items;
+  });
+  if (read.error) return <Loading error={read.error} retry={read.retry} />;
+  if (!read.value?.length) return null;
+  return (
+    <details>
+      <summary>
+        {tr('已移除项目')} · {read.value.length}
+      </summary>
+      {read.value.map(({ projectId, revision, name, at }) => (
+        <Row
+          key={projectId}
+          icon={RotateCcw}
+          titleText={name}
+          detail={<Time at={at} />}
+          disabled={!online}
+          tail={<small className="accent">{tr('恢复项目')}</small>}
+          onClick={() =>
+            open({
+              kind: 'confirm',
+              title: tr('恢复项目'),
+              action: tr('恢复项目'),
+              description: tr('恢复「{0}」及原有成员、聊天记录与目录绑定？', name),
+              onConfirm: async () => {
+                try {
+                  await api.call('repositories', { kind: 'restore', projectId, revision, confirmed: true });
+                } finally {
+                  read.retry();
+                }
+              },
+            })
+          }
+        />
+      ))}
+    </details>
   );
 }

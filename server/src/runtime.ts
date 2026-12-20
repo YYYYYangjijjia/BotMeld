@@ -1,3 +1,5 @@
+import { DirectoryAccess } from './directory-access.ts';
+import { serverFolders } from './project-files.ts';
 import { callHelp } from './service-outcome.ts';
 import {Discovery} from './discovery.ts';
 import { join } from 'node:path';
@@ -228,6 +230,36 @@ export class Runtime {
       this.clock,
       !!options.chatEngines,
     );
+    this.work.files.repositories.directories.guard = {
+      release: async (project, permission) => {
+        const slots = this.directoryIdle(project, permission, true);
+        for (const slot of slots) {
+          if (slot.host && !(await this.run(slot, () => this.release(slot, 'workspace_changed'))))
+            throw new Fault('repository_project_busy', 409);
+        }
+      },
+      idle: (project, permission) => this.directoryIdle(project, permission),
+      retire: (project) => {
+        const slots = this.projectSlots(project);
+        for (const { state } of slots) {
+          this.threads.retireWorkspace(state);
+          this.store.record(
+            { ...state, binding: undefined, chatBindings: undefined },
+            { type: 'session.workspace_changed', projectId: project },
+            'user',
+          );
+        }
+        // Publish the in-memory state only after the outer transaction committed.
+        return () => {
+          for (const s of slots) {
+            delete s.state.binding;
+            delete s.state.chatBindings;
+            s.capabilities = undefined;
+            s.launchKey = undefined;
+          }
+        };
+      },
+    };
     if (options.extensions) {
       const ext=options.extensions;
       this.capabilities=new Discovery(this.work,m=>this.harness?.effective(m).extensions??[]);
@@ -341,7 +373,13 @@ export class Runtime {
   }
 
   snapshot() {
-    const sessions = [...this.slots.values()].map((s) => {
+    const removed = new Set(
+      this.store.db
+        .prepare('SELECT session FROM removed_project_members')
+        .all()
+        .map((row) => row.session),
+    );
+    const sessions = [...this.slots.values()].filter(s => !removed.has(s.state.id)).map((s) => {
       const { state } = s;
       const { id, role, active, review, paused, archived, queue } = state;
       const provider = active ? active.provider : this.work.ledger.actor(id)?.provider;
@@ -493,6 +531,7 @@ export class Runtime {
     const c = parseCommand(record(input) && input.kind === 'reply' ? this.decisions.reply(input) : input);
     if (/^(dispatch|tool|halt|retire|notice|rule)_/.test(c.id)) throw new Fault('reserved_command_id', 400);
     const l = this.work.ledger;
+    if (l.removedSession(c.sessionId)) throw new Fault('project_not_found', 404);
     const actor = l.actor(c.sessionId);
     if (c.kind === 'message' && c.taskVersion !== undefined) {
       if (!c.taskId || actor?.role !== 'worker' || c.references?.length)
@@ -566,6 +605,7 @@ export class Runtime {
 
   private async dispatch(c: Command, signal?: Signal) {
     const destination = c.kind === 'answer' ? this.decisions.target(c).executorSession : c.sessionId;
+    if (this.work.ledger.removedSession(destination)) throw new Fault('project_not_found', 404);
     if (this.native?.away(destination)) throw new Fault('native_away', 409);
     if (
       ['send', 'queue', 'message', 'steer'].includes(c.kind) &&
@@ -1601,7 +1641,15 @@ export class Runtime {
           managedTools.push(materialTool(this.work, member, state));
           if (!member.quick && member.role === 'bot') managedTools.push(materialSearch(this.work, member, state));
         }
-        if (this.directories && member && !member.quick) managedTools.push(...this.directories.tools(state));
+        if (member && !member.quick) {
+          if (this.directories) managedTools.push(...this.directories.tools(state));
+          else if (this.work.files.repositories.directories.catalog(member.scope).length)
+            managedTools.push(
+              ...new DirectoryAccess(this, serverFolders('', []))
+                .tools(state)
+                .filter((t) => t.name === 'directory_files'),
+            );
+        }
         if (this.native && member?.role === 'bot' && !member.quick && member.scope.kind === 'project')
           managedTools.push(...nativeTools(this.native, member, state));
         if (member?.role === 'bot' && !member.quick && member.scope.kind === 'private')
@@ -1980,6 +2028,7 @@ export class Runtime {
       !state.paused &&
       !state.archived &&
       state.queue.length > 0 &&
+      !this.work.ledger.removedSession(state.id) &&
       !this.native?.away(state.id)
     );
   }
@@ -2192,6 +2241,91 @@ export class Runtime {
     }
     return true;
   }
+  private projectSlots(project: string) {
+    return this.store.db
+      .prepare('SELECT session FROM members WHERE scope=?')
+      .all('project:' + project)
+      .flatMap((row) => this.slots.get(String(row.session)) ?? []);
+  }
+
+  // The first check precedes host release. Repeat synchronously inside the
+  // commit after asynchronous shutdown / Git inspection to close admission races.
+  private directoryIdle(project: string, permission = false, releasing = false) {
+    const db = this.store.db;
+    const scope = 'project:' + project;
+    const slots = this.projectSlots(project);
+    const pending = slots.some((s) => {
+      const state = s.state;
+      return (
+        s.jobs ||
+        s.opening ||
+        s.host?.busy ||
+        (!releasing && s.host) ||
+        state.active ||
+        state.queue.length ||
+        state.flight ||
+        state.review ||
+        state.recovery ||
+        state.followups?.length ||
+        state.background ||
+        this.native?.away(state.id)
+      );
+    });
+    if (
+      this.closing ||
+      pending ||
+      db
+        .prepare(
+          `SELECT 1 FROM tasks WHERE open=1 AND
+        (scope=? OR EXISTS(SELECT 1 FROM json_each(tasks.data,'$.routine.projects') WHERE json_extract(value,'$.id')=?))`,
+        )
+        .get(scope, project) ||
+      db
+        .prepare(
+          "SELECT 1 FROM dispatches d JOIN members m ON m.session=d.session WHERE m.scope=? AND d.status='pending'",
+        )
+        .get(scope) ||
+      db
+        .prepare(
+          "SELECT 1 FROM notices WHERE state IN ('pending','held') AND (project=? OR recipient IN (SELECT id FROM members WHERE scope=?))",
+        )
+        .get(project, scope) ||
+      db
+        .prepare(
+          "SELECT 1 FROM device_actions WHERE closed=0 AND json_extract(data,'$.memberId') IN (SELECT id FROM members WHERE scope=?)",
+        )
+        .get(scope) ||
+      db
+        .prepare(
+          "SELECT 1 FROM dream_scopes WHERE status='running' AND sid IN (SELECT session FROM members WHERE scope=?)",
+        )
+        .get(scope)
+    )
+      throw new Fault('repository_project_busy', 409);
+    // Direct sessions belong to the user. Never migrate them or silently
+    // drop authorization. Also guard a restart with native providers disabled.
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_links'").get()) {
+      if (db.prepare('SELECT 1 FROM native_handover WHERE project=?').get(project))
+        throw new Fault('repository_project_busy', 409);
+      if (db.prepare('SELECT 1 FROM native_links WHERE project=?').get(project)) {
+        if (!permission || !this.native) throw new Fault('repository_native_linked', 409);
+        const native = this.native;
+        if (
+          native.journal.list(project).some((l) => {
+            const last = native.runs.latest(l.key);
+            return (
+              l.controller ||
+              native.runs.busy(l.key) ||
+              (last?.phase === 'uncertain' && l.reviewed !== last.id)
+            );
+          })
+        )
+          throw new Fault('repository_project_busy', 409);
+      }
+    }
+    return slots;
+  }
+
   async releaseForNative(sessionId: string) {
     const slot = this.slots.get(sessionId);
     if (!slot || slot.opening || slot.jobs || this.closing) throw new Fault('native_busy', 409);

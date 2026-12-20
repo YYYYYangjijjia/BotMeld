@@ -193,6 +193,7 @@ export class Decisions {
     const more = history && rows.length > 100;
     if (more) rows.pop();
     const items = rows
+      .filter((q) => !this.l.removedSession(q.executorSession))
       .map((q) => this.view(q))
       .filter(
         (q) =>

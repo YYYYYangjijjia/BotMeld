@@ -71,6 +71,8 @@ export type Home = Snapshot & {
   nativeSessions?: boolean;
   conversationPins?: boolean;
   repositoryBrowser?: boolean;
+  projectDirectories?: boolean;
+  projectFolders?: Record<string, { id:string; name:string }[]>;
   petAccessories?: boolean;
   serverPresets?: boolean;
   presetsVersion?: number;
