@@ -1,5 +1,7 @@
 # BotMeld 交互原型
 
+**[打开在线原型](https://yyyyyangjijjia.github.io/BotMeld/)** · [直达 Alice 的对话](https://yyyyyangjijjia.github.io/BotMeld/#chat=a)。在手机或电脑浏览器中即可操作，无需账号。页面使用模拟数据，部分输入会留在浏览器中，请勿填入真实凭据或私人材料。[GitHub Pages 工作流](../.github/workflows/prototype-pages.yml)仅在主分支的原型或工作流更新时自动发布单个 HTML 文件，也支持手动运行。
+
 在浏览器中打开 [BotMeld.html](BotMeld.html)。单文件内含样式、交互和示例数据，无需安装依赖或连接服务器。与 Antigravity 交换时直接传这个文件。当前交互以 [V2 交接稿](../antigravity/HANDOFF_CODEX_UI_V2.md)为基线，已知差异见[对齐报告](../docs/ui-v2-alignment.md)。原始[视觉规范](../antigravity/UI_DESIGN_SPEC.md)和[参考样稿](../antigravity/botmeld-ui-prototype.html)保留作对照。
 
 手机附件预览器如果没有运行页面脚本，会看到只读的示例对话和成员分工。要实际派工、切换面板或发送消息，请下载 HTML 文件，在允许运行 JavaScript 的浏览器中打开。只读示例不会同步当前会话。
