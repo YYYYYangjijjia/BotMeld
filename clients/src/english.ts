@@ -1,5 +1,20 @@
 // Only UI copy is translated. Runtime names, prompts and messages keep their original text.
 export const english = {
+  '只读来源 · {0}': 'Read-only source · {0}',
+  '原生端已打开 · 可只读': 'Open in native app · Readable',
+  '批量只读关联': 'Link multiple sessions',
+  '共 {0} 条，不授予发送或接管权限。': '{0} sessions. No sending or takeover access.',
+  '确认关联 {0} 条': 'Link {0} sessions',
+  '已关联 {0} 条，未完成 {1} 条': 'Linked {0} · Unfinished {1}',
+  '按链接找到的会话': 'Session from link',
+  '选择本项目的会话，已关联的会话会自动跳过。': 'Select sessions in this project. Linked sessions are skipped.',
+  '取消全选': 'Deselect all',
+  '全选': 'Select all',
+  '只读关联 ({0})': 'Link read-only ({0})',
+  '在服务器其他目录查找此会话': 'Find this session in other server folders',
+  '原生端仍持有此会话，可只读关联，不会打断它。': 'The native app still has this session open. Linking read-only will not interrupt it.',
+  '仅关联这一条会话，不开放目录、发送或接管权限。': 'Link only this session. No folder access, sending or takeover.',
+
   '此位置仅供浏览，请进入项目所在的子目录。': 'Browse only. Open a project subfolder to continue.',
   "切换位置": "Switch location",
   "服务器根目录": "Server root",

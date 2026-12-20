@@ -5,13 +5,12 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const engines = ['codex', 'claude', 'antigravity'] as const;
 type Engine = (typeof engines)[number];
 
-// Local lookup only. The link is never followed or sent to the server.
-// Match the opaque native/journal.bindingKey within the selected directory.
-export function nativeKeys(projectId: string, value: string): Set<string> | undefined {
-  const text = value.trim();
-  if (!text) return;
-  const keys = new Set<string>();
-  if (text.length > 4096 || /[\s\\]/u.test(text)) return keys;
+// Keep remote host names, credentials and query strings on the device.
+export function nativeReference(value: string): { id: string; engine?: Engine } | undefined {
+  const raw = value.trim();
+  if (!raw || raw.length > 4096) return;
+  const text = raw.match(/^\[[^\]\r\n]*\]\(([^\s]+)\)$/u)?.[1] ?? raw;
+  if (/[\s\\]/u.test(text)) return;
   let engine: Engine | undefined;
   let id = text;
   if (!uuid.test(text)) {
@@ -19,9 +18,9 @@ export function nativeKeys(projectId: string, value: string): Set<string> | unde
     try {
       url = new URL(text);
     } catch {
-      return keys;
+      return;
     }
-    if (url.username || url.password || url.port) return keys;
+    if (url.username || url.password || url.port) return;
     const scheme = url.protocol.slice(0, -1);
     if (scheme === 'https') {
       const host = url.hostname;
@@ -31,7 +30,7 @@ export function nativeKeys(projectId: string, value: string): Set<string> | unde
     } else if (engines.includes(scheme as Engine) || scheme === 'claude-code' || scheme === 'agy') {
       engine = scheme === 'claude-code' ? 'claude' : scheme === 'agy' ? 'antigravity' : (scheme as Engine);
     }
-    if (!engine) return keys;
+    if (!engine) return;
     const ids = [url.hostname, ...url.pathname.split('/'), ...url.hash.slice(1).split('/')].filter((v) =>
       uuid.test(v),
     );
@@ -46,9 +45,18 @@ export function nativeKeys(projectId: string, value: string): Set<string> | unde
     ]) {
       for (const v of url.searchParams.getAll(field)) if (uuid.test(v)) ids.push(v);
     }
-    if (new Set(ids).size !== 1) return keys;
+    if (new Set(ids).size !== 1) return;
     id = ids[0]!;
   }
+  return { engine, id: id.toLowerCase() };
+}
+
+export function nativeKeys(projectId: string, value: string): Set<string> | undefined {
+  if (!value.trim()) return;
+  const keys = new Set<string>();
+  const ref = nativeReference(value);
+  if (!ref) return keys;
+  const { engine, id } = ref;
   for (const candidate of engine ? [engine] : engines) {
     const data = JSON.stringify([projectId, candidate, id.toLowerCase()]);
     keys.add(bytesToHex(sha256(new TextEncoder().encode(data))));

@@ -1,8 +1,18 @@
 import { useLayoutEffect, useState, useRef } from 'react';
-import { ArrowLeft, ArrowUp, ChevronRight, Eye, Link2, RefreshCw, SquareTerminal } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowUp,
+  ChevronRight,
+  Eye,
+  Link2,
+  RefreshCw,
+  SquareTerminal,
+  Square,
+  SquareCheck,
+} from 'lucide-react';
 import type { Member, NativePage, NativeRow, NativeRun } from './api.ts';
 import { operationId } from './api.ts';
-import { nativeKeys } from './native-link.ts';
+import { nativeKeys, nativeReference } from './native-link.ts';
 import { teamBots, useUI, useRead } from './context.ts';
 import { tr, translated } from './locale.ts';
 import { Icon, Loading, Row, Empty, Time } from './shared.tsx';
@@ -50,13 +60,20 @@ const tools: Record<string, string> = translated({
 function state(row: NativeRow) {
   if (inProgress(row.run)) return phases[row.run!.phase];
   if (row.managed) return row.controller === 'other' ? tr('已交给原生端') : tr('受管会话');
-  return row.state === 'busy' ? tr('原生端忙碌') : row.state === 'idle' ? tr('空闲') : tr('状态未知');
+  return row.state === 'busy' && row.features.read && !row.writable
+    ? tr('原生端已打开 · 可只读')
+    : row.state === 'busy'
+      ? tr('原生端忙碌')
+      : row.state === 'idle'
+        ? tr('空闲')
+        : tr('状态未知');
 }
 function meta(row: NativeRow) {
   return (
     <>
       {engines[row.engine]}
       {row.model ? ' · ' + row.model : ''} · {state(row)}
+      {row.readOnlySource && ' · ' + tr('只读来源 · {0}', row.readOnlySource)}
     </>
   );
 }
@@ -79,13 +96,79 @@ function Directory({
   const [filter, filterBy] = useState('');
   const [target, setTarget] = useState(page.binding?.memberId ?? '');
   const [complete, finish] = useState(false);
+  const [selection, choose] = useState<string[]>();
+  const [failed, showFailed] = useState<Record<string, string>>({});
+  const [lookup, find] = useState(false);
+  const reference = nativeReference(filter);
   const keys = nativeKeys(page.projectId, filter);
   const binding = !!page.binding || !!target;
   const bot = bots.find((b) => b.id === target);
-  const rows =
+  const local =
     list.value?.items.filter((r) => (!keys || keys.has(r.key)) && (!(page.relay || binding) || !r.managed)) ??
     [];
+  const canLocate = !!(reference?.engine && !local.length && !page.relay && list.value);
+  const exact = useRead(
+    'native-lookup:' + page.projectId + ':' + [...(keys ?? [])].join(','),
+    () =>
+      api.call('native', {
+        kind: 'locate',
+        projectId: page.projectId,
+        engine: reference!.engine!,
+        id: reference!.id,
+      }),
+    false,
+    lookup && canLocate,
+  );
+  const rows = canLocate && lookup ? (exact.value?.items ?? []) : local;
+  const available = local.filter(
+    (r) => !r.managed && !r.linked && r.features.read && (!binding || r.canBindReadOnly),
+  );
+  const selected = available.filter((r) => selection?.includes(r.key));
+  const batch = () => {
+    if (!selected.length || !online || (binding && !bot)) return;
+    const commands = selected.map((row) => ({ row, commandId: operationId() }));
+    open({
+      kind: 'confirm',
+      title: tr('批量只读关联'),
+      description: [
+        project.name + (bot ? ' → ' + bot.name : ''),
+        tr('共 {0} 条，不授予发送或接管权限。', selected.length),
+        ...selected.map((r) => engines[r.engine] + ' · ' + r.title),
+      ].join('\n'),
+      action: tr('确认关联 {0} 条', selected.length),
+      onConfirm: async () => {
+        const errors: Record<string, string> = {};
+        for (const { row, commandId } of commands) {
+          try {
+            await api.call('native', {
+              projectId: project.id,
+              key: row.key,
+              commandId,
+              version: row.version,
+              ...(bot
+                ? { kind: 'bindReadOnly' as const, botId: bot.id, confirm: true as const }
+                : { kind: 'link' as const }),
+            });
+          } catch (error) {
+            errors[row.key] = explain(error);
+          }
+        }
+        const remaining = Object.keys(errors);
+        choose(remaining.length ? remaining : undefined);
+        showFailed(errors);
+        say(tr('已关联 {0} 条，未完成 {1} 条', selected.length - remaining.length, remaining.length));
+        list.retry();
+        client.schedule(0);
+      },
+    });
+  };
   const pick = (row: NativeRow) => {
+    if (selection) {
+      choose(
+        selection.includes(row.key) ? selection.filter((id) => id !== row.key) : [...selection, row.key],
+      );
+      return;
+    }
     if (!binding) return select(row);
     if (!bot || !online || !row.canBindReadOnly || complete) return;
     const commandId = operationId();
@@ -94,6 +177,7 @@ function Directory({
       title: tr('确认只读绑定'),
       description: [
         project.name,
+        ...(row.readOnlySource ? [tr('只读来源 · {0}', row.readOnlySource)] : []),
         engines[row.engine],
         row.title,
         '→ ' + bot.name,
@@ -114,6 +198,7 @@ function Directory({
           });
           if (page.binding) finish(true);
           else setTarget('');
+          find(false);
           say(tr('已为「{0}」完成只读绑定', bot.name));
         } finally {
           list.retry();
@@ -125,21 +210,34 @@ function Directory({
   const drafts = Object.keys(data.nativeDrafts);
   const groups = [
     [tr('已关联'), rows.filter((r) => r.linked && !r.managed)],
-    [tr('同目录的会话'), rows.filter((r) => !r.linked && !r.managed)],
+    [canLocate ? tr('按链接找到的会话') : tr('同目录的会话'), rows.filter((r) => !r.linked && !r.managed)],
     [tr('受管会话'), rows.filter((r) => r.managed)],
   ] as const;
   return (
     <div className="native-directory">
       <div className="native-bar">
         <strong className="clip fill">{project.name}</strong>
-        <Icon label={tr('刷新原生会话')} icon={RefreshCw} disabled={!online} onClick={list.retry} />
+        <Icon
+          label={tr('刷新原生会话')}
+          icon={RefreshCw}
+          disabled={!online}
+          onClick={() => {
+            list.retry();
+            if (lookup) exact.retry();
+          }}
+        />
       </div>
       <input
         type="search"
         autoComplete="off"
         spellCheck={false}
         value={filter}
-        onChange={(e) => filterBy(e.target.value)}
+        onChange={(e) => {
+          filterBy(e.target.value);
+          find(false);
+          choose(undefined);
+          showFailed({});
+        }}
         aria-label={tr('粘贴会话链接或 ID')}
         placeholder={tr('粘贴会话链接或 ID')}
       />
@@ -164,12 +262,50 @@ function Directory({
       <small>
         {complete
           ? tr('绑定已完成，可关闭此窗口。')
-          : binding
-            ? tr('选定助手后，点击下方会话确认只读绑定。已开放写入的会话请在访问权限中单独管理。')
-            : name
-              ? tr('选择目标，编辑后由 {0} 代发。', name)
-              : tr('关联后可按需查阅。原生历史保留在原引擎，不自动加入团队。')}
+          : selection
+            ? tr('选择本项目的会话，已关联的会话会自动跳过。')
+            : binding
+              ? tr('选定助手后，点击下方会话确认只读绑定。已开放写入的会话请在访问权限中单独管理。')
+              : name
+                ? tr('选择目标，编辑后由 {0} 代发。', name)
+                : tr('关联后可按需查阅。原生历史保留在原引擎，不自动加入团队。')}
       </small>
+      {!page.binding && !page.relay && !keys && (!!available.length || selection) && (
+        <div className="native-bar native-batch">
+          {selection ? (
+            <>
+              <button
+                className="link"
+                onClick={() =>
+                  choose(selected.length === available.length ? [] : available.map((r) => r.key))
+                }
+              >
+                {selected.length === available.length ? tr('取消全选') : tr('全选')}
+              </button>
+              <button
+                className="link"
+                onClick={() => {
+                  choose(undefined);
+                  showFailed({});
+                }}
+              >
+                {tr('取消')}
+              </button>
+              <button
+                className="primary"
+                disabled={!selected.length || !online || (binding && !bot)}
+                onClick={batch}
+              >
+                {tr('只读关联 ({0})', selected.length)}
+              </button>
+            </>
+          ) : (
+            <button className="link" onClick={() => choose([])}>
+              {tr('批量只读关联')}
+            </button>
+          )}
+        </div>
+      )}
       {!list.value ? (
         <Loading error={list.error} retry={list.retry} />
       ) : (
@@ -182,12 +318,22 @@ function Directory({
                   {items.map((row) => (
                     <Row
                       key={row.key}
-                      icon={row.linked ? Link2 : SquareTerminal}
+                      icon={
+                        selection && !row.linked && !row.managed
+                          ? selection.includes(row.key)
+                            ? SquareCheck
+                            : Square
+                          : row.linked
+                            ? Link2
+                            : SquareTerminal
+                      }
+                      aria-pressed={selection ? selection.includes(row.key) : undefined}
                       className="native-entry"
                       titleText={row.title}
                       detail={
                         <>
                           {meta(row)}
+                          {failed[row.key] && <span className="block">{failed[row.key]}</span>}
                           {row.updatedAt > 0 && (
                             <>
                               {' '}
@@ -208,21 +354,35 @@ function Directory({
                           <ChevronRight size={15} />
                         </>
                       }
-                      disabled={binding && (!bot || !online || !row.canBindReadOnly || complete)}
+                      disabled={
+                        selection
+                          ? !available.includes(row)
+                          : binding && (!bot || !online || !row.canBindReadOnly || complete)
+                      }
                       onClick={() => pick(row)}
                     />
                   ))}
                 </section>
               ),
           )}
-          {!rows.length && (
-            <Empty>
-              {keys && !keys.size
-                ? tr('链接中没有唯一的本地会话 ID。云端分享链接请改用本地 ID 或从列表选择。')
-                : keys
-                  ? tr('当前项目没有匹配的原生会话。请检查目录和所用引擎。')
-                  : tr('没有找到可用的原生会话。')}
-            </Empty>
+          {canLocate && !rows.length ? (
+            lookup ? (
+              <Loading error={exact.error} retry={exact.retry} />
+            ) : (
+              <button className="secondary" disabled={!online} onClick={() => find(true)}>
+                {tr('在服务器其他目录查找此会话')}
+              </button>
+            )
+          ) : (
+            !rows.length && (
+              <Empty>
+                {keys && !keys.size
+                  ? tr('链接中没有唯一的本地会话 ID。云端分享链接请改用本地 ID 或从列表选择。')
+                  : keys
+                    ? tr('当前项目没有匹配的原生会话。请检查目录和所用引擎。')
+                    : tr('没有找到可用的原生会话。')}
+              </Empty>
+            )
           )}
           {list.value.issues?.map((i) => (
             <small key={i.engine} className="block">
@@ -646,17 +806,31 @@ function Detail({
         ) : null
       ) : (
         <>
-          {row.reason && <small className="native-hint">{explain(row.reason)}</small>}
+          {row.reason && (
+            <small className="native-hint">
+              {row.reason === 'native_busy' && row.features.read && !row.writable
+                ? tr('原生端仍持有此会话，可只读关联，不会打断它。')
+                : explain(row.reason)}
+            </small>
+          )}
           {row.managed ? (
             <ManagedHandoff {...props} />
           ) : !row.linked ? (
             <div className="native-info">
-              <strong>{tr('发现同目录会话')}</strong>
-              <p>{tr('关联后可查阅历史。发送和 Bot 代发需要另行授权。')}</p>
+              <strong>
+                {row.readOnlySource ? tr('只读来源 · {0}', row.readOnlySource) : tr('发现同目录会话')}
+              </strong>
+              <p>
+                {row.readOnlySource
+                  ? tr('仅关联这一条会话，不开放目录、发送或接管权限。')
+                  : tr('关联后可查阅历史。发送和 Bot 代发需要另行授权。')}
+              </p>
               <button
                 className="primary"
                 disabled={!row.features.read || props.disabled}
-                onClick={() => void change({ kind: 'link' })}
+                onClick={() =>
+                  void change({ kind: 'link', ...(row.readOnlySource && { confirm: true as const }) })
+                }
               >
                 {tr('关联只读')}
               </button>

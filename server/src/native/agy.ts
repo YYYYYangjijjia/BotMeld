@@ -61,7 +61,7 @@ function environment(env: NodeJS.ProcessEnv, cwd: string, version: string) {
   return { profile, account, store };
 }
 
-async function query(options: PersonalCLI, cwd: string, key?: NativeIdentity) {
+async function query(options: PersonalCLI, cwd: string, key?: NativeIdentity, locateId?: string) {
   directory(cwd);
   const env = personalEnv(options);
   const home = env.HOME!;
@@ -103,7 +103,7 @@ async function query(options: PersonalCLI, cwd: string, key?: NativeIdentity) {
       for (const s of data.sessions) {
         if (
           !record(s) ||
-          s.cwd !== cwd ||
+          (locateId ? s.sessionId !== locateId || typeof s.cwd !== 'string' : s.cwd !== cwd) ||
           typeof s.sessionId !== 'string' ||
           !nativeId.test(s.sessionId) ||
           (key && s.sessionId !== key.id) ||
@@ -121,7 +121,8 @@ async function query(options: PersonalCLI, cwd: string, key?: NativeIdentity) {
         const read = caps.loadSession === true;
         found.set(id, {
           engine,
-          cwd,
+          cwd: locateId ? String(s.cwd) : cwd,
+          fileIdentity: digest(state.slice(0, 2)),
           id,
           account,
           profile,
@@ -143,6 +144,7 @@ async function query(options: PersonalCLI, cwd: string, key?: NativeIdentity) {
       }
       if (
         (key && found.has(key.id)) ||
+        (locateId && found.has(locateId)) ||
         (!key && found.size >= 100) ||
         typeof data.nextCursor !== 'string' ||
         !data.nextCursor ||
@@ -190,6 +192,27 @@ async function query(options: PersonalCLI, cwd: string, key?: NativeIdentity) {
 export function createAntigravityProvider(options: PersonalCLI = {}): NativeProvider {
   return {
     engine,
+    async locate(cwd, id, allow) {
+      const [candidate] = (await query(options, cwd, undefined, id)).threads;
+      if (!candidate) throw new Fault('native_not_found', 404);
+      allow(candidate.cwd);
+      const [t] =
+        candidate.cwd === cwd ? [candidate] : (await query(options, candidate.cwd, undefined, id)).threads;
+      if (
+        !t ||
+        t.cwd !== candidate.cwd ||
+        t.account !== candidate.account ||
+        t.fileIdentity !== candidate.fileIdentity
+      )
+        throw new Fault('native_changed', 409);
+      return t;
+    },
+    async inspectReadOnly(key) {
+      const [thread] = (await query(options, key.cwd, undefined, key.id)).threads;
+      if (!thread) throw new Fault('native_not_found', 404);
+      bound(key, thread);
+      return thread;
+    },
     async scan(cwd) {
       return (await query(options, cwd)).threads;
     },

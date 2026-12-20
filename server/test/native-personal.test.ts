@@ -175,6 +175,13 @@ test('Claude refuses stale, occupied, changed, unregistered and missing targets 
   };
   const other = join(h.sessions, process.pid + '.json');
   writeFileSync(other, JSON.stringify({ pid: process.pid, sessionId: h.id, cwd: h.cwd }));
+  const occupied = await h.claude.locate!(h.cwd, h.id, (path) => assert.equal(path, h.cwd));
+  const preview = await h.claude.inspectReadOnly!(occupied, () => assert.fail());
+  assert.equal(preview.state, 'busy');
+  assert.equal(preview.features.read, true);
+  assert.equal(preview.features.send, false);
+  assert.equal((await h.claude.read(preview)).messages.length, 50);
+  assert.deepEqual(h.events(), []);
   await assert.rejects(h.claude.run!(input), { code: 'native_busy' });
   unlinkSync(other);
   await assert.rejects(h.claude.run!({ ...input, images: ['x'] }), { code: 'native_unsupported' });
@@ -268,4 +275,11 @@ test('agy lists CLI histories in the exact workspace only, reads on demand and i
   unlinkSync(join(h.db, h.id + '.db'));
   assert.deepEqual(await h.agy.scan(h.cwd), []);
   assert.ok(!h.events().some((x) => x === 'session/new' || x === 'session/prompt' || x === 'session/resume'));
+});
+
+test('Antigravity exact lookup and read-only linking inspect metadata without loading a session', async (t) => {
+  const h = isolated(t);
+  const row = await h.agy.locate!(h.cwd, h.id, (path) => assert.equal(path, h.cwd));
+  assert.equal((await h.agy.inspectReadOnly!(row, () => assert.fail())).id, h.id);
+  assert.ok(h.events().every((e) => e === 'initialize' || e === 'session/list'));
 });

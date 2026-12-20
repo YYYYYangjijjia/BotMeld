@@ -7,6 +7,7 @@ export type Link = {
   key: string;
   projectId: string;
   thread: NativeThread;
+  origin?: { target: string; pin: string; name: string };
   epoch: number;
   writable: boolean;
   allowedBots: string[];
@@ -28,7 +29,8 @@ export function sameBinding(a: NativeThread, b: NativeThread) {
     a.engine === b.engine &&
     a.cwd === b.cwd &&
     a.account === b.account &&
-    a.profile === b.profile
+    a.profile === b.profile &&
+    (!a.fileIdentity || a.fileIdentity === b.fileIdentity)
   );
 }
 export const bindingKey = (projectId: string, t: Pick<NativeThread, 'engine' | 'id'>) =>
@@ -43,6 +45,8 @@ export const version = (link: Link) =>
     link.thread.account,
     link.thread.profile,
     link.invalid,
+    ...(link.origin ? [link.origin] : []),
+    ...(link.thread.readLocation ? [link.thread.readLocation.pin] : []),
   ]);
 
 // The engine owns all transcript data. Durable rows carry only references,

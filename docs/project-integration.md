@@ -40,6 +40,12 @@ Git 状态通过临时索引副本和隔离配置核对，不运行项目过滤�
 
 本次接入主参考 T3 Code 的目录身份和并发去重。Agentix 的项目规则与工作树分工适合运行时，无法直接代替设备授权。OpenMausBot 的 [仓库定位](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/server/github/git-repos.ts) 和 [工作副本检查](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/server/git/working-copy-state.ts) 提供只读保护思路。BotMeld 自行实现预览确认、受管目录绑定和文件变更记录，不复用上游服务或脚本。
 
+### 0.3.15 已有成员感知目录变化
+
+Server 在受管项目 Bot 或 Worker 下一次独立输入时，按该成员和实际负责人的有效权限补充目录变化。多次变更合并为当前结果，只有目录别名、简短名称和读写模式。变更过多时提示通过 `directory_files({})` 获取实时列表。没有变化就不重复发，也不会单独唤醒成员或调用额外模型。
+
+回执按逻辑会话、引擎和原生线程身份隔离。确认引擎已接收输入后才记录本次快照。失败重试、切换引擎、运行途中修改授权或重启服务时，尚未送达的变化仍会补充。实际文件操作即时复核权限。外部原生直连不接收这类提示。
+
 ## 1. 一个已进行到一半的项目
 
 以「星图光谱分析」为例。项目已有 `AGENTS.md`、`CLAUDE.md`、路线图、两处未提交修改。Codex 正在核对校准误差。你想让 Claude Code 驱动的 Alice 接着统筹。

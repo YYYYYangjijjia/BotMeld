@@ -45,6 +45,7 @@ export type NativeRow = {
   // Native access is a distinct grant, never inferred from team membership.
   writable: boolean;
   canBindReadOnly?: boolean;
+  readOnlySource?: string;
   allowedBots: string[];
   following: boolean;
   followers: string[];
@@ -62,9 +63,11 @@ export type NativePage = {
 
 export type NativeCommand = { projectId: string } & (
   | { kind: 'list' }
+  | { kind: 'locate'; engine: NativeEngine; id: string }
   | { kind: 'read' | 'status'; key: string; before?: string }
   | ({ key: string; version: string; commandId: string } & (
-      | { kind: 'link' | 'claim' | 'release' | 'review' }
+      | { kind: 'link'; confirm?: true }
+      | { kind: 'claim' | 'release' | 'review' }
       | { kind: 'bindReadOnly'; botId: string; confirm: true; proposalId?: string }
       | { kind: 'unlink'; abandon?: true }
       | { kind: 'follow'; enabled: boolean; botId?: string }

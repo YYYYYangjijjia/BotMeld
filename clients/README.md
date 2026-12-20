@@ -1,5 +1,9 @@
 # BotMeld 共享客户端
 
+## 0.3.15 · 原生会话只读关联
+
+Windows 和 iOS 在「项目 → 外部会话」批量关联同目录会话，或粘贴原生链接并按 ID 查找其他目录中的会话。确认前可核对来源和目标 Bot。原生端已打开时仍可只读关联。[使用范围和限制](../docs/desktop-native-sessions.md)与[成员自动感知工作目录](../docs/project-integration.md)需要配套 Server。
+
 ## 0.3.14 · 工作目录和项目管理
 
 Windows 和 iPhone 均支持先创建项目后绑定主目录、更换现有目录、添加附加目录和单独切换读写权限。打开「项目设置 → 工作目录与 Git」开始。可从项目设置移除项目，再从「接入 → 已移除项目」恢复。需要配套 Server。[操作步骤与权限边界](../docs/project-integration.md#0314-管理已创建项目)

@@ -8,6 +8,7 @@ import { Access, changed, denied, missing, sourceOf, unavailable } from './acces
 import { bindingKey, NativeJournal, sameBinding, version, type Link } from './journal.ts';
 import { NativeRuns } from './runs.ts';
 import { ManagedHandover } from './managed.ts';
+import { nativeId } from './personal.ts';
 
 const busy = () => new Fault('native_busy', 409);
 const unsupported = () => new Fault('native_unsupported', 409);
@@ -26,6 +27,22 @@ const empty = (projectId: string, thread: NativeThread): Link => ({
   followers: [],
 });
 const controls = ['interrupt', 'pause', 'resume', 'approval'];
+const limited = (link: Link) => !!(link.origin || link.thread.readLocation);
+function restrict(thread: NativeThread): NativeThread {
+  return {
+    ...thread,
+    externalTurn: undefined,
+    features: {
+      read: thread.features.read,
+      observe: thread.features.observe,
+      send: false,
+      takeover: false,
+      pause: false,
+      interrupt: false,
+      convert: false,
+    },
+  };
+}
 
 export class NativeSessions {
   readonly journal: NativeJournal;
@@ -37,6 +54,7 @@ export class NativeSessions {
   private readonly wake: () => void;
   private readonly providers = new Map<NativeEngine, NativeProvider>();
   private readonly candidates = new Map<string, Link>();
+  private readonly previews = new Map<string, { link: Link; expires: number }>();
   private readonly scans = new Map<
     string,
     Promise<{ threads: NativeThread[]; issues: NonNullable<NativePage['issues']> }>
@@ -101,6 +119,15 @@ export class NativeSessions {
     return saved;
   }
   private row(link: Link, peer: Peer, linked = true): NativeRow {
+    const revision = version(link);
+    let readOnlySource: string | undefined;
+    if (limited(link) && !link.invalid) {
+      try {
+        readOnlySource = this.access.location(link);
+      } catch {
+        link = { ...link, invalid: 'native_changed' };
+      }
+    }
     const { thread, key } = link;
     const run = linked ? this.runs.latest(key) : undefined;
     const active = this.runs.busy(key);
@@ -119,9 +146,10 @@ export class NativeSessions {
       model: thread.model,
       updatedAt: thread.updatedAt,
       state: active ? 'busy' : link.invalid ? 'unknown' : thread.state,
-      version: version(link),
+      version: revision,
       reason,
       linked,
+      readOnlySource,
       controller: !link.controller ? 'none' : link.controller === peer.id ? 'mine' : 'other',
       writable: link.writable && writable && !link.invalid,
       canBindReadOnly: !link.writable && !link.invalid && !link.controller && !active && thread.features.read,
@@ -138,12 +166,17 @@ export class NativeSessions {
       run: run?.id === link.reviewed ? undefined : run,
     };
   }
-  private bound(thread: NativeThread) {
+  private bound(thread: Pick<NativeThread, 'engine' | 'id'>) {
     return (
-      !!this.app.store.db.prepare('SELECT 1 FROM managed_threads WHERE engine=? AND native=?')
-        .get(thread.engine,thread.id) ||
-      !!this.app.store.db.prepare(`SELECT 1 FROM sessions WHERE json_extract(state,?)=?`)
-        .get(thread.engine === 'codex' ? '$.binding.nativeId' : '$.chatBindings.'+thread.engine+'.nativeId', thread.id)
+      !!this.app.store.db
+        .prepare('SELECT 1 FROM managed_threads WHERE engine=? AND native=?')
+        .get(thread.engine, thread.id) ||
+      !!this.app.store.db
+        .prepare(`SELECT 1 FROM sessions WHERE json_extract(state,?)=?`)
+        .get(
+          thread.engine === 'codex' ? '$.binding.nativeId' : '$.chatBindings.' + thread.engine + '.nativeId',
+          thread.id,
+        )
     );
   }
   private async scan(cwd: string) {
@@ -169,6 +202,39 @@ export class NativeSessions {
     this.scans.set(cwd, job);
     return job;
   }
+  // Only an explicit paste by a management device can create a cross-project
+  // preview. No paths, credentials or host names are accepted from the client.
+  private async locate(peer: Peer, projectId: string, cwd: string, input: Dict): Promise<NativePage> {
+    fields(input, ['kind', 'projectId', 'engine', 'id']);
+    const provider = this.providers.get(input.engine as NativeEngine);
+    if (!provider?.locate || typeof input.id !== 'string' || !nativeId.test(input.id)) throw missing();
+    const id = input.id.toLowerCase();
+    const key = bindingKey(projectId, { engine: provider.engine, id });
+    if (this.journal.get(key) || this.bound({ engine: provider.engine, id })) throw missing();
+    const thread = await provider.locate(cwd, id, (path) => {
+      if (path !== cwd) this.access.source(path);
+    });
+    this.access.device(peer);
+    if (
+      this.closing ||
+      this.access.directory(projectId) !== cwd ||
+      this.journal.get(key) ||
+      this.bound(thread) ||
+      thread.engine !== provider.engine ||
+      thread.id !== id ||
+      !thread.features.read ||
+      thread.readLocation
+    )
+      throw missing();
+    const link = empty(projectId, restrict(thread));
+    if (thread.cwd !== cwd) {
+      const source = this.access.source(thread.cwd);
+      link.origin = { target: cwd, pin: source.pin, name: source.name };
+    }
+    this.previews.set(digest([peer.id, key, version(link)]), { link, expires: this.clock() + 300000 });
+    while (this.previews.size > 100) this.previews.delete(this.previews.keys().next().value!);
+    return { items: [this.row(link, peer, false)] };
+  }
   private async list(peer: Peer, projectId: string): Promise<NativePage> {
     const cwd = this.access.directory(projectId);
     const prior = new Map(this.journal.list(projectId).map((l) => [l.key, version(l)]));
@@ -185,13 +251,13 @@ export class NativeSessions {
       if (!saved) {
         this.candidates.set(key, candidate);
         seen.set(key, this.row(candidate, peer, false));
-      } else if (prior.get(key) === version(saved) && !this.runs.busy(key)) {
+      } else if (!saved.origin && prior.get(key) === version(saved) && !this.runs.busy(key)) {
         this.observe(saved, thread);
       }
     }
     while (this.candidates.size > 1000) this.candidates.delete(this.candidates.keys().next().value!);
     for (const l of this.journal.list(projectId)) {
-      if (l.thread.cwd !== cwd || this.bound(l.thread)) continue;
+      if (!this.access.matches(l, cwd) || this.bound(l.thread)) continue;
       seen.set(l.key, this.row(l, peer));
     }
     const items = [...seen.values()].sort(
@@ -202,7 +268,15 @@ export class NativeSessions {
   private observe(l: Link, t: NativeThread) {
     if (l.invalid || this.runs.busy(l.key)) return;
     const updated = l.thread.version !== t.version;
-    if (!sameBinding(l.thread, t)) l.invalid = 'native_changed';
+    if (limited(l)) {
+      try {
+        this.access.location(l);
+      } catch {
+        l.invalid = 'native_changed';
+      }
+      t = restrict({ ...t, readLocation: l.thread.readLocation });
+    }
+    if (l.invalid || !sameBinding(l.thread, t)) l.invalid = 'native_changed';
     else if (!updated && digest(t) === digest(l.thread)) return;
     else l.thread = t;
     this.app.store.transaction(() => {
@@ -211,10 +285,32 @@ export class NativeSessions {
       else if (updated && (l.following || l.followers.length)) this.changed(l.key, 'updated');
     });
   }
-  private async history(l: Link, before?: string) {
+  private async history(l: Link, before?: string, inspectOnly = false): Promise<NativeHistory> {
     try {
-      const h = await this.provider(l).read(l.thread, before);
+      this.access.location(l);
+      const provider = this.provider(l);
+      const h =
+        inspectOnly && provider.inspectReadOnly
+          ? {
+              thread: await provider.inspectReadOnly(l.thread, (cwd) => this.access.pin(l.projectId, cwd)),
+              messages: [],
+            }
+          : await provider.read(l.thread, before);
       if (!sameBinding(l.thread, h.thread)) throw changed();
+      if (
+        h.thread.readLocation?.pin !== l.thread.readLocation?.pin &&
+        !(
+          inspectOnly &&
+          !l.epoch &&
+          !l.origin &&
+          !l.thread.readLocation &&
+          h.thread.engine === 'codex' &&
+          h.thread.readLocation
+        )
+      )
+        throw changed();
+      this.access.location({ ...l, thread: h.thread });
+      if (l.origin || h.thread.readLocation) h.thread = restrict(h.thread);
       return h;
     } catch (e) {
       // A missing page cursor is not evidence of an account or thread change.
@@ -240,7 +336,7 @@ export class NativeSessions {
     }
   }
   private async read(l: Link, before?: string, check?: () => void): Promise<NativeHistory> {
-    if (l.invalid || this.bound(l.thread) || this.access.directory(l.projectId) !== l.thread.cwd)
+    if (l.invalid || this.bound(l.thread) || !this.access.matches(l, this.access.directory(l.projectId)))
       throw changed();
     if (!l.thread.features.read) throw unsupported();
     const active = this.runs.latest(l.key)?.id;
@@ -248,7 +344,7 @@ export class NativeSessions {
     check?.();
     if (
       this.closing ||
-      this.access.directory(l.projectId) !== l.thread.cwd ||
+      !this.access.matches(l, this.access.directory(l.projectId)) ||
       !sameBinding(l.thread, h.thread)
     )
       throw changed();
@@ -325,8 +421,10 @@ export class NativeSessions {
         case 'bindReadOnly': {
           check('botId', 'confirm', 'proposalId');
           requireIdle();
-          if (data.confirm !== true || link.controller || link.writable || !thread.features.read) throw denied();
+          if (data.confirm !== true || link.controller || link.writable || !thread.features.read)
+            throw denied();
           const id = safeId(data.botId);
+          this.access.location(link, id);
           const grant = this.access.epoch(projectId, id);
           if (link.epoch === 1) {
             if (this.journal.get(key)) throw changed();
@@ -344,7 +442,8 @@ export class NativeSessions {
           break;
         }
         case 'link':
-          check();
+          check('confirm');
+          if (link.origin && data.confirm !== true) throw denied();
           if (link.epoch !== 1 || this.journal.get(key)) throw changed();
           link.authority = hash;
           link.generation = hash;
@@ -363,6 +462,8 @@ export class NativeSessions {
           check('writable', 'allowedBots');
           const writable = flag(data.writable);
           const ids = identifiers(data.allowedBots, 48);
+          if (limited(link) && writable) throw denied();
+          for (const id of ids) this.access.location(link, id);
           if (writable) {
             this.access.write(projectId);
             if (
@@ -515,6 +616,7 @@ export class NativeSessions {
       fields(input, ['kind', 'projectId']);
       return this.list(peer, projectId);
     }
+    if (input.kind === 'locate') return this.locate(peer, projectId, cwd, input);
     const key = safeId(input.key);
     if (input.kind === 'read' || input.kind === 'status') {
       fields(input, ['projectId', 'key', 'kind', 'before']);
@@ -524,7 +626,7 @@ export class NativeSessions {
         if (managed && input.kind === 'status') return { items: [managed] };
         throw missing();
       }
-      if (l.projectId !== projectId || l.thread.cwd !== cwd) throw missing();
+      if (l.projectId !== projectId || !this.access.matches(l, cwd)) throw missing();
       if (input.kind === 'status') return { items: [this.row(l, peer)] };
       const { messages, more } = await this.read(
         l,
@@ -547,7 +649,7 @@ export class NativeSessions {
       if (
         l &&
         l.projectId === projectId &&
-        l.thread.cwd === cwd &&
+        this.access.matches(l, cwd) &&
         (!actor || this.access.authorized(l, actor))
       )
         return { items: [this.row(l, peer)] };
@@ -556,7 +658,11 @@ export class NativeSessions {
     const done = replay();
     if (done) return done;
     const linking = input.kind === 'link' || (input.kind === 'bindReadOnly' && !this.journal.get(key));
-    const link = linking ? structuredClone(this.candidates.get(key)) : this.journal.get(key);
+    const token = digest([peer.id, key, input.version]);
+    const preview = linking && this.previews.get(token);
+    const link = linking
+      ? structuredClone(preview && preview.expires > this.clock() ? preview.link : this.candidates.get(key))
+      : this.journal.get(key);
     if (!link) {
       if (input.kind !== 'release' && input.kind !== 'claim') throw missing();
       fields(input, ['projectId', 'kind', 'commandId', 'key', 'version']);
@@ -578,13 +684,19 @@ export class NativeSessions {
       this.wake();
       return { items: [updated] };
     }
-    if (link.projectId !== projectId || link.thread.cwd !== cwd || this.bound(link.thread)) throw missing();
+    if (link.projectId !== projectId || !this.access.matches(link, cwd) || this.bound(link.thread))
+      throw missing();
     if (actor && !this.access.authorized(link, actor)) throw denied();
     if (version(link) !== input.version) throw changed();
+    if (limited(link) && !['link', 'bindReadOnly', 'follow', 'unlink', 'grant'].includes(input.kind))
+      throw denied();
+    if (limited(link) && input.kind === 'follow' && input.enabled) this.access.location(link);
     if (['link', 'bindReadOnly', 'convert', 'review', 'claim'].includes(input.kind)) {
       if (input.kind === 'convert' && input.confirm !== true) throw denied();
       if (this.runs.busy(key)) throw busy();
-      const { thread } = await this.history(link);
+      const readOnly = input.kind === 'link' || input.kind === 'bindReadOnly';
+      const { thread } = await this.history(link, undefined, readOnly);
+      if (readOnly && !thread.features.read) throw unsupported();
       this.access.device(peer);
       if (
         this.closing ||
@@ -599,6 +711,7 @@ export class NativeSessions {
       const external = input.kind === 'claim' && !!thread.externalTurn && thread.features.takeover;
       if (
         input.kind !== 'review' &&
+        !readOnly &&
         (thread.externalTurn !== link.thread.externalTurn || thread.version !== link.thread.version)
       )
         throw changed();
@@ -606,6 +719,7 @@ export class NativeSessions {
       link.thread = thread;
     }
     const result = this.app.store.transaction(() => this.edit(peer, link, input, commandId, hash));
+    if (preview) this.previews.delete(token);
     if (linking) this.candidates.delete(key);
     return result;
   }
@@ -614,7 +728,7 @@ export class NativeSessions {
     const cwd = this.access.directory(projectId);
     return this.journal
       .list(projectId)
-      .filter((l) => l.thread.cwd === cwd && this.access.authorized(l, id))
+      .filter((l) => this.access.matches(l, cwd) && this.access.authorized(l, id) && !this.bound(l.thread))
       .map((l) => {
         const run = this.runs.latest(l.key);
         return {
@@ -687,7 +801,20 @@ export class NativeSessions {
     const watched = new Map<string, Link[]>();
     for (const l of links) {
       if (this.runs.busy(l.key)) continue;
-      const k = digest([l.projectId, l.thread.engine]);
+      // An exact link need not appear on the first page of a directory
+      // scan. Check its own metadata without opening any other history.
+      if (limited(l) && this.providers.get(l.thread.engine)?.inspectReadOnly) {
+        if (this.closing) return;
+        try {
+          if (!this.access.matches(l, this.access.directory(l.projectId))) continue;
+          const { thread } = await this.history(l, undefined, true);
+          if (!this.closing && !this.bound(thread)) this.observe(this.current(l), thread);
+        } catch {
+          this.due = Math.max(this.due, this.clock() + 60000);
+        }
+        continue;
+      }
+      const k = digest([l.projectId, l.thread.engine, l.thread.cwd]);
       if (!watched.has(k)) watched.set(k, []);
       watched.get(k)!.push(l);
     }
@@ -695,10 +822,12 @@ export class NativeSessions {
       if (this.closing) return;
       const first = group[0]!;
       try {
-        const cwd = this.access.directory(first.projectId);
-        if (cwd !== first.thread.cwd) continue;
+        const target = this.access.directory(first.projectId);
+        const cwd = first.thread.cwd;
+        if (!this.access.matches(first, target)) continue;
+        this.access.location(first);
         const found = await this.provider(first).scan(cwd);
-        if (this.closing || this.access.directory(first.projectId) !== cwd) continue;
+        if (this.closing || this.access.directory(first.projectId) !== target) continue;
         for (const l of group) {
           const t = found.find((t) => t.id === l.thread.id && t.engine === l.thread.engine && t.cwd === cwd);
           const current = this.journal.get(l.key);

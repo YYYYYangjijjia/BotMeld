@@ -305,7 +305,14 @@ async function journal(c: Context, id: string, scan?: ReturnType<typeof registra
   const account = digest([c.account, owner]),
     profile = c.profile;
   const version = digest([account, profile, id, file.stamp]);
-  if (digest(stamp(path, true)) !== digest(file.stamp)) throw changed();
+  const after = stamp(path, true)!;
+  if (digest(after) !== digest(file.stamp)) {
+    // A writer may have appended after our fixed-length metadata snapshot.
+    // Full reads retry later, and a replaced/truncated file always fails.
+    if (after[0] !== file.stamp![0] || after[1] !== file.stamp![1] || Number(after[2]) <= file.size)
+      throw changed();
+    if (!metadata) throw busy();
+  }
   const state = scan ? scan(id) : active(c, id, ownPid);
   const send =
     /^2\.1\.\d+$/.test(c.version) &&
@@ -322,6 +329,7 @@ async function journal(c: Context, id: string, scan?: ReturnType<typeof registra
     cwd: c.cwd,
     account,
     profile,
+    fileIdentity: digest(file.stamp!.slice(0, 2)),
     title: title.trim().slice(0, 120) || 'Claude Code',
     updatedAt: Math.trunc(file.updatedAt),
     model,
@@ -683,6 +691,47 @@ async function run(c: Context, input: NativeExecution): Promise<NativeResult> {
 export function createClaudeProvider(options: PersonalCLI = {}): NativeProvider {
   return {
     engine,
+    async locate(cwd, id, allow) {
+      if (!nativeId.test(id)) throw missing();
+      const c = await identify(cwd, options);
+      const paths = readdirSync(c.projects, { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => join(c.projects, e.name, id + '.jsonl'))
+        .filter((p) => lstatSync(p, { throwIfNoEntry: false })?.isFile());
+      if (paths.length !== 1) throw missing();
+      const path = paths[0]!;
+      directory(dirname(path));
+      const file = nativeFile(path);
+      const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const bytes = Buffer.alloc(Math.min(file.size, 128 * 1024));
+      try {
+        if (!fstatSync(fd).isFile()) throw missing();
+        readSync(fd, bytes);
+      } finally {
+        closeSync(fd);
+      }
+      for (const line of bytes.toString().split('\n')) {
+        if (!line.includes('"cwd"')) continue;
+        let record;
+        try {
+          record = object(JSON.parse(line));
+        } catch {
+          continue;
+        }
+        if (record.sessionId !== id || typeof record.cwd !== 'string' || record.isSidechain) continue;
+        allow(record.cwd);
+        const origin = await identify(record.cwd, options);
+        if (folder(origin) !== dirname(path) || origin.account !== c.account) throw changed();
+        return (await journal(origin, id, registrationIndex(origin))).thread;
+      }
+      throw missing();
+    },
+    async inspectReadOnly(key) {
+      const c = await identify(key.cwd, options);
+      const { thread } = await journal(c, key.id, registrationIndex(c));
+      bound(key, thread);
+      return thread;
+    },
     async scan(cwd) {
       const c = await identify(cwd, options);
       const dir = folder(c);

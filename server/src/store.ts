@@ -55,6 +55,7 @@ export type State = {
   // sending event. Never expose the provider's session or turn identifiers.
   flight?: {
     handoff?: string;
+    folders?: { target: string; snapshot: string };
     profileHash?: string;
     core?: string;
     discovery?: {summary:string;known:string[];suggested:string[]};

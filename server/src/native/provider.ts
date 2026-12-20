@@ -8,6 +8,9 @@ export type NativeIdentity = {
   // Digests, never credentials, account names or raw configuration.
   account: string;
   profile: string;
+  fileIdentity?: string;
+  // Server-only. A verified alternate cwd permits history reads only.
+  readLocation?: { cwd: string; pin: string };
 };
 export type NativeFeatures = {
   read: boolean;
@@ -74,6 +77,8 @@ export type NativeProvider = {
   engine: NativeEngine;
   // Identify a managed session by exact binding. Never expose it as a candidate.
   inspectManaged?(cwd: string, id: string): Promise<NativeThread>;
+  inspectReadOnly?(key: NativeThread, pin: (cwd: string) => string): Promise<NativeThread>;
+  locate?(cwd: string, id: string, allow: (cwd: string) => void): Promise<NativeThread>;
   scan(cwd: string): Promise<NativeThread[]>;
   read(key: NativeIdentity, before?: string): Promise<NativeHistory>;
   takeover?(input: NativeExecution): Promise<NativeResult>;

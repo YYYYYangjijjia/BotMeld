@@ -69,7 +69,8 @@ export function bound(key: NativeIdentity, t: NativeThread) {
     key.cwd !== t.cwd ||
     key.id !== t.id ||
     key.account !== t.account ||
-    key.profile !== t.profile
+    key.profile !== t.profile ||
+    (key.fileIdentity && key.fileIdentity !== t.fileIdentity)
   )
     throw new Fault('native_changed', 409);
 }

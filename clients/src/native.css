@@ -276,3 +276,13 @@
     flex-wrap: nowrap;
   }
 }
+
+.native-batch {
+  flex-wrap: wrap;
+}
+.native-batch .primary {
+  margin-inline-start: auto;
+}
+.native-entry[aria-pressed="true"] > svg:first-child {
+  color: var(--accent);
+}

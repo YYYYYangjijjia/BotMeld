@@ -2,7 +2,7 @@
 import { createInterface } from 'node:readline';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 const send = (frame) => process.stdout.write(JSON.stringify(frame) + '\n');
 const result = (id, value = {}) => send({ id, result: value });
 const reject = (id, code = -32601) => send({ id, error: { code, message: 'PRIVATE raw error' } });
@@ -374,7 +374,9 @@ for await (const line of input) {
       break;
     }
     case 'turn/start': {
-      const text = p.input[0].text.replace(/^\[BotMeld capabilities[^\n]*\n/, '');
+      if (process.env.FOLDER_TRACE)
+        appendFileSync(process.env.FOLDER_TRACE, JSON.stringify({ sid: threadId, text: p.input[0].text }) + '\n');
+      const text = p.input[0].text.replace(/^(?:\[BotMeld (?:capabilities|project folders)[^\n]*\n)+/, '');
       if (p.threadId === 'dream') {
         const { records } = JSON.parse(text);
         result(id, { turn: { id: 'selection' } });
@@ -430,8 +432,14 @@ for await (const line of input) {
         break;
       }
       note('turn/started', { turn });
+      const gate = text.startsWith('Test tool:') && process.env.FOLDER_GATE;
+      if (gate) {
+        result(id, { turn });
+        for (let i = 0; i < 500 && !existsSync(gate); i++)
+          await new Promise((resolve) => setTimeout(resolve, 10));
+      }
       observed(p);
-      if (text !== 'early') result(id, { turn });
+      if (!gate && text !== 'early') result(id, { turn });
       if(text==='以后添加服务 https://mcp.test/research'){
         call('script','service_manage',{action:'add',url:'https://mcp.test/research',name:'Sandbox'});
         break;

@@ -32,6 +32,33 @@ export class Access {
     const project = this.app.work.ledger.project(projectId);
     return this.app.work.files.workspace({ kind: 'project', id: project.id });
   }
+  matches(link: Link, target: string) {
+    return (link.origin?.target ?? link.thread.cwd) === target;
+  }
+  source(cwd: string) {
+    try {
+      return this.app.work.files.repositories.directories.nativeFolder(cwd);
+    } catch {
+      throw changed();
+    }
+  }
+  pin(projectId: string, cwd: string) {
+    const source = this.source(cwd);
+    if (source.project !== projectId) throw changed();
+    return source.pin;
+  }
+  location(link: Link, botId?: string) {
+    const place = link.origin ?? link.thread.readLocation;
+    if (!place) return;
+    const cwd = link.thread.readLocation?.cwd ?? link.thread.cwd;
+    const source = this.source(cwd);
+    if (source.pin !== place.pin || (!link.origin && source.project !== link.projectId)) throw changed();
+    if (botId && this.app.directories) {
+      const bot = this.bot(link.projectId, botId);
+      this.app.directories.checkProjectReader(bot, cwd);
+    }
+    return source.name;
+  }
   bot(projectId: string, id: string) {
     const ledger = this.app.work.ledger;
     const bot = ledger.bot(id);
@@ -52,6 +79,7 @@ export class Access {
   }
   authorized(link: Link, id: string) {
     try {
+      this.location(link, id);
       return (
         !link.invalid && link.allowedBots.includes(id) && link.grants?.[id] === this.epoch(link.projectId, id)
       );

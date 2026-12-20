@@ -49,9 +49,10 @@ function threadInfo(
   account: string,
   config: string,
   allowManaged = false,
+  readLocation?: NativeIdentity['readLocation'],
 ) {
   if (
-    t.cwd !== cwd ||
+    t.cwd !== (readLocation?.cwd ?? cwd) ||
     !usable.has(String(t.source)) ||
     t.ephemeral ||
     t.parentThreadId ||
@@ -194,14 +195,15 @@ export function createCodexProvider(controlSocket?: string): NativeProvider {
     const config = digest(
       scope(object(await wire.request('config/read', { cwd, includeLayers: false })).config),
     );
-    return (t: Dict, managed = false) => threadInfo(t, cwd, home, account, config, managed);
+    return (t: Dict, managed = false, location?: NativeIdentity['readLocation']) =>
+      threadInfo(t, cwd, home, account, config, managed, location);
   }
   async function use<T>(
     cwd: string,
     fn: (ctx: {
       wire: Wire;
       host: Host;
-      lookup: (id: string, managed?: boolean) => Promise<Entry>;
+      lookup: (id: string, managed?: boolean, pin?: (cwd: string) => string) => Promise<Entry>;
       parse: (raw: Dict) => Entry | undefined;
       handle: (cb: Handler, failed: () => void) => void;
     }) => Promise<T>,
@@ -225,11 +227,30 @@ export function createCodexProvider(controlSocket?: string): NativeProvider {
       });
       wire.notify('initialized');
       const parse = await context(wire, cwd);
-      async function lookup(id: string, managed = false) {
-        const info = object(await wire.request('thread/read', { threadId: id }));
-        const entry = parse(object(info.thread), managed);
+      async function lookup(id: string, managed = false, pin?: (cwd: string) => string) {
+        const info = object(await wire.request('thread/read', { threadId: id, includeTurns: false }));
+        const raw = object(info.thread);
+        // Only a read-only caller can supply a resolver. The scan's account,
+        // origin, rollout inode, profile and native ID are still verified.
+        const location =
+          pin && !managed && raw.cwd !== cwd && typeof raw.cwd === 'string'
+            ? { cwd: raw.cwd, pin: pin(raw.cwd) }
+            : undefined;
+        const entry = parse(raw, managed, location);
         if (!entry || entry.thread.id !== id) throw new Fault('native_not_found', 404);
         applyOwnership([entry], host.child.pid);
+        if (location) {
+          entry.thread.readLocation = location;
+          entry.thread.features = {
+            read: true,
+            observe: true,
+            send: false,
+            takeover: false,
+            pause: false,
+            interrupt: false,
+            convert: false,
+          };
+        }
         return entry;
       }
       return await fn({
@@ -343,7 +364,24 @@ export function createCodexProvider(controlSocket?: string): NativeProvider {
   }
   return {
     engine: 'codex',
+    async locate(cwd, id, allow) {
+      const source = await use(cwd, async ({ wire }) => {
+        const data = object(await wire.request('thread/read', { threadId: id, includeTurns: false }));
+        const t = object(data.thread);
+        if (t.id !== id || typeof t.cwd !== 'string' || t.archived) throw new Fault('native_not_found', 404);
+        return t.cwd;
+      });
+      allow(source);
+      return use(source, async ({ lookup }) => (await lookup(id)).thread);
+    },
     inspectManaged: (cwd, id) => use(cwd, async ({ lookup }) => (await lookup(id, true)).thread),
+    inspectReadOnly: (key, pin) =>
+      use(key.cwd, async ({ lookup }) => {
+        const entry = await lookup(key.id, false, pin);
+        verified(entry.thread, key);
+        if (!entry.thread.readLocation && key.externalTurn) await observe([entry]);
+        return entry.thread;
+      }),
     scan: (cwd) =>
       use(cwd, async ({ wire, parse }) => {
         const items: Entry[] = [];
@@ -372,14 +410,19 @@ export function createCodexProvider(controlSocket?: string): NativeProvider {
       }),
     read: (key, before) =>
       use(key.cwd, async ({ wire, lookup }) => {
-        const entry = await lookup(key.id);
+        const entry = await lookup(key.id, false, (cwd) => {
+          if (key.readLocation?.cwd !== cwd) throw changed();
+          return key.readLocation.pin;
+        });
+        if (entry.thread.readLocation?.pin !== key.readLocation?.pin) throw changed();
         verified(entry.thread, key);
-        await observe([entry]);
+        if (!key.readLocation) await observe([entry]);
         return { thread: entry.thread, ...(await history(wire, key.id, before)) };
       }),
     run: (input) =>
       use(input.thread.cwd, async ({ wire, host, lookup, handle }) => {
         const key = input.thread;
+        if (key.readLocation) throw changed();
         const { thread, path } = await lookup(key.id);
         verified(thread, key);
         if (!thread.features.send) throw new Fault(thread.reason ?? 'native_unverified', 409);
@@ -408,7 +451,14 @@ export function createCodexProvider(controlSocket?: string): NativeProvider {
       ? async (input) => {
           const key = input.thread;
           const id = key.externalTurn;
-          if (!key.features.takeover || !id || key.state !== 'busy' || input.text || input.images?.length)
+          if (
+            key.readLocation ||
+            !key.features.takeover ||
+            !id ||
+            key.state !== 'busy' ||
+            input.text ||
+            input.images?.length
+          )
             throw changed();
           const detached = { status: 'uncertain', reason: 'native_detached' } as const;
           try {

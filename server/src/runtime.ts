@@ -157,6 +157,7 @@ function managedProfile(member?: Member) {
 
 export class Runtime {
   directories?: import('./directory-access.ts').DirectoryAccess;
+  private projectOnly?: DirectoryAccess;
   readonly store: Store;
   readonly messages: Messages;
   readonly threads: Threads;
@@ -1583,6 +1584,11 @@ export class Runtime {
       const base = this.options.launch;
       const cwd = member ? this.work.files.workspace(member.scope) : base.cwd;
       const policy = member ? this.harness?.effective(member) : undefined;
+      // Keep the project tool stable even while its list is empty. Adding a
+      // folder during an existing turn must not require replacing its host.
+      const projectAccess = member?.scope.kind === 'project' && !member.quick
+        ? this.directories ?? (this.projectOnly ??= new DirectoryAccess(this, serverFolders('', [])))
+        : undefined;
       if (member && work.taskId && work.managed && member.role === 'worker' &&
           this.work.ledger.task(work.taskId).routine?.needsWeb && (!policy?.web || provider==='antigravity'))
         throw new Fault('web_unavailable',409);
@@ -1643,12 +1649,8 @@ export class Runtime {
         }
         if (member && !member.quick) {
           if (this.directories) managedTools.push(...this.directories.tools(state));
-          else if (this.work.files.repositories.directories.catalog(member.scope).length)
-            managedTools.push(
-              ...new DirectoryAccess(this, serverFolders('', []))
-                .tools(state)
-                .filter((t) => t.name === 'directory_files'),
-            );
+          else if (projectAccess)
+            managedTools.push(...projectAccess.tools(state).filter((t) => t.name === 'directory_files'));
         }
         if (this.native && member?.role === 'bot' && !member.quick && member.scope.kind === 'project')
           managedTools.push(...nativeTools(this.native, member, state));
@@ -1707,7 +1709,9 @@ export class Runtime {
           policy &&
             (policy.write
               ? 'Work only inside this workspace. Confirm destructive or external actions with the user unless already authorized. Respect project rules. Never expose credentials.'
-              : 'Read-only session. Do not modify files, use side-effecting services or seek elevation.'),
+              : projectAccess
+                ? 'The main workspace is read-only. Only directory_files may edit explicitly writable extra folders. Do not use side-effecting services or seek elevation.'
+                : 'Read-only session. Do not modify files, use side-effecting services or seek elevation.'),
           projectInstructions,
           this.directories && member && !member.quick &&
             'For user-requested server directories outside this workspace use only directory_files with catalog paths. For ask access call directory_request for the narrowest exact directory. Never use a shell or other tools to bypass this policy. A grant is limited to these tools and does not change your workspace.',
@@ -1858,7 +1862,11 @@ export class Runtime {
               shared: !!s.host?.sharing,
               taskId: work.taskId,
             };
-            if (member && !member.quick) context = this.continuity.prepare(member, state, cwd, expired || replacedMissing || !!rotation, !work.managed);
+            if (member && !member.quick)
+              context = this.continuity.prepare(
+                member, state, cwd, expired || replacedMissing || !!rotation, !work.managed,
+                projectAccess ? { access: projectAccess, write: !!policy?.write } : undefined,
+              );
             // A resumed CLI can retain the old system prompt. Acknowledge the
             // correction only with this input. A failed dispatch must not consume it.
             if (provider && profile && state.chatBindings?.[provider]?.profileHash !== profileHash) {

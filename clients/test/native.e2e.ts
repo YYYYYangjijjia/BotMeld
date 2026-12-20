@@ -542,3 +542,90 @@ test(
     assert.deepEqual(fixture.sent, []);
   },
 );
+
+test(
+  'multi-select links readable busy sessions independently and leaves failed candidates selected',
+  { timeout: 35000 },
+  async (t) => {
+    const { panel, fixture, button, entry, app, sheet } = await launch(t);
+    const original = fixture.provider.scan;
+    fixture.provider.scan = async (cwd) => {
+      const first = (await original(cwd))[0]!;
+      return [first, { ...first, id: 'parallel', title: '校验副本', state: 'busy', reason: 'native_busy' }];
+    };
+    let transient = true;
+    fixture.provider.inspectReadOnly = async (key) => {
+      if (key.id === 'parallel' && transient) throw new Fault('native_unavailable', 409);
+      return { ...key, version: 'latest' };
+    };
+    await panel();
+    await button('批量只读关联').click();
+    await button('全选').click();
+    await button('只读关联 (2)').click();
+    await button('确认关联 2 条').click();
+    await button('只读关联 (1)').waitFor();
+    await sheet.getByText('已关联', { exact: true }).waitFor();
+    assert.equal(await entry('校验副本').getAttribute('aria-pressed'), 'true');
+    assert.equal(app.native!.journal.list('sample').length, 1);
+    transient = false;
+    await button('只读关联 (1)').click();
+    await button('确认关联 1 条').click();
+    await button('只读关联 (1)').waitFor({ state: 'hidden' });
+    const results = app.native!.journal.list('sample');
+    assert.equal(results.length, 2);
+    assert.ok(results.every((r) => !r.writable && !r.controller && !r.allowedBots.length));
+    assert.deepEqual([fixture.sent, fixture.reads], [[], []]);
+  },
+);
+
+test(
+  'pasting an external link previews just its origin and confirms a read-only grant to the selected Bot',
+  { timeout: 35000 },
+  async (t) => {
+    const { mkdtempSync, mkdirSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { randomUUID } = await import('node:crypto');
+    const id = randomUUID();
+    const root = mkdtempSync(join(tmpdir(), 'bm-lookup-'));
+    const dir = join(root, 'history');
+    mkdirSync(dir);
+    const old = process.env.BOTMELD_PROJECT_ROOTS;
+    process.env.BOTMELD_PROJECT_ROOTS = root;
+    t.after(() => {
+      if (old === undefined) delete process.env.BOTMELD_PROJECT_ROOTS;
+      else process.env.BOTMELD_PROJECT_ROOTS = old;
+      rmSync(root, { recursive: true, force: true });
+    });
+    const { panel, fixture, button, entry, app, sheet } = await launch(t);
+    let probes = 0;
+    fixture.provider.locate = async (_cwd, key, allow) => {
+      probes++;
+      assert.equal(key, id);
+      allow(dir);
+      return { ...(await fixture.provider.scan(dir))[0]!, id, title: '另一份资料' };
+    };
+    fixture.provider.inspectReadOnly = async (key) => key;
+    await panel();
+    await entry().waitFor();
+    await sheet.locator('.native-label select').selectOption({ index: 1 });
+    await sheet.getByLabel('粘贴会话链接或 ID').fill('[Notes](codex://threads/' + id + '?hostId=example)');
+    const locate = button('在服务器其他目录查找此会话');
+    await locate.waitFor();
+    assert.equal(probes, 0);
+    await locate.click();
+    await entry('另一份资料').click();
+    await sheet
+      .getByText(/只读来源 · history/)
+      .first()
+      .waitFor();
+    assert.deepEqual(app.native!.journal.list('sample'), []);
+    await button('确认只读绑定').click();
+    await button('确认只读绑定').waitFor({ state: 'hidden' });
+    const link = app.native!.journal.list('sample')[0]!;
+    assert.equal(link.origin?.name, 'history');
+    assert.equal(link.allowedBots.length, 1);
+    assert.equal(link.thread.features.send, false);
+    assert.deepEqual([fixture.sent, fixture.reads], [[], []]);
+  },
+);

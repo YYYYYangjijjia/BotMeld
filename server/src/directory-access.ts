@@ -21,6 +21,7 @@ import type { LocalTool } from './codex/requests.ts';
 
 type Mode = 'none' | 'read' | 'write' | 'ask';
 type Rule = { path: string; mode: Mode; pin: string };
+type ProjectReader = { bot: Member; member: Member; settings: { global: Rule[]; own: Rule[] } };
 type Roots = ReturnType<typeof serverFolders>;
 const blocked = () => new Fault('directory_denied', 403);
 const within = (p: string, base: string) => p === base || p.startsWith(base + '/');
@@ -336,7 +337,7 @@ export class DirectoryAccess {
   }
   // Resolve opaque project aliases at call time. A previous alias cannot be
   // reused in a different project or after a folder was unlinked and re-added.
-  private attached(ctx: ReturnType<DirectoryAccess['context']>, id: string, rest: string[]) {
+  private attached(ctx: ProjectReader, id: string, rest: string[]) {
     const { bot, member, settings } = ctx;
     const root = this.app.work.files.repositories.directories.extra(bot.scope, id);
     let write =
@@ -344,15 +345,44 @@ export class DirectoryAccess {
       !!this.app.harness?.additionalWrite(member) &&
       (member.id === bot.id || this.app.harness.additionalWrite(bot));
     const abs = join(root.path, ...rest);
+    if (this.allowedReadOnly(settings, abs)) write = false;
+    return { ...root, write };
+  }
+  private allowedReadOnly(settings: ProjectReader['settings'], abs: string) {
+    let readOnly = false;
     // A second alias must not bypass explicit member or global restrictions.
     for (const [key, base] of this.roots.folders) {
       if (!within(abs, base.root)) continue;
       const rule = match([...settings.own, ...settings.global], key + abs.slice(base.root.length));
       if (!rule) continue;
       if (rule.mode === 'none' || rule.mode === 'ask' || this.pin(rule.path) !== rule.pin) throw blocked();
-      if (rule.mode === 'read') write = false;
+      if (rule.mode === 'read') readOnly = true;
     }
-    return { ...root, write };
+    return readOnly;
+  }
+  checkProjectReader(bot: Member, cwd: string) {
+    this.allowedReadOnly(this.settings(bot), cwd);
+  }
+  // Use the same owner, pinned root and permissions for the next input as
+  // for directory_files. The turn is still starting, so it cannot run a tool.
+  projectFolders(member: Member) {
+    const entries = this.app.work.files.repositories.directories.catalog(member.scope);
+    if (!entries.length) return [];
+    const bot = member.role === 'worker'
+      ? this.ledger.bot(this.ledger.current(member.id)?.ownerId ?? member.creatorId!)
+      : member;
+    if (bot.archived || !sameScope(member.scope, bot.scope)) return [];
+    return this.visibleFolders({ bot, member, settings: this.settings(bot) }, entries);
+  }
+  private visibleFolders(ctx: ProjectReader, entries = this.app.work.files.repositories.directories.catalog(ctx.bot.scope)) {
+    return entries.flatMap((e) => {
+      try {
+        const { write } = this.attached(ctx, e.id, []);
+        return [{ path: e.id, name: e.name, mode: write ? 'write' : 'read', canWrite: write }];
+      } catch {
+        return [];
+      }
+    });
   }
   private async projectFile(
     state: State,
@@ -463,18 +493,8 @@ export class DirectoryAccess {
               ...this.roots.folders.keys(),
               ...[...ctx.settings.global, ...ctx.settings.own, ...ctx.grants].map((r) => r.path),
             ]);
-            const extras = this.app.work.files.repositories.directories
-              .catalog(ctx.bot.scope)
-              .flatMap((e) => {
-                try {
-                  const { write } = this.attached(ctx, e.id, []);
-                  return [{ path: e.id, name: e.name, mode: write ? 'write' : 'read', canWrite: write }];
-                } catch {
-                  return [];
-                }
-              });
             return JSON.stringify([
-              ...extras,
+              ...this.visibleFolders(ctx),
               ...[...paths].flatMap((path) => {
                 try {
                   const { mode, canWrite } = this.policy(ctx, path);

@@ -1,11 +1,13 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { NativeExecution, NativeProvider, NativeResult, NativeThread } from '../src/native/provider.ts';
 import type { NativePage, NativeRow } from '../src/native/contracts.ts';
 import { NativeJournal } from '../src/native/journal.ts';
+import { randomUUID } from 'node:crypto';
+import { administrator } from '../src/devices.ts';
 import { Store } from '../src/store.ts';
 import { Fault, type Dict } from '../src/common.ts';
 import { connected, request } from './connected.ts';
@@ -128,6 +130,7 @@ async function suite(t: TestContext) {
   };
   return {
     ...s,
+    provider,
     a,
     b,
     guest,
@@ -628,4 +631,123 @@ test('resident Bot proposals need a human decision, native binding is independen
     request(a, '/work', { ...proposal, id: 'late', proposalId: refused.id }),
     /stale_bot_proposal/,
   );
+});
+
+test('external activity can advance during a read-only link but cannot replace the identity', async (t) => {
+  const { snapshots, page, link, edit, read, alice, calls, stops } = await suite(t);
+  const current = snapshots.get('one')!;
+  current.state = 'busy';
+  current.version = 'more-output';
+  current.externalTurn = 'external';
+  current.features.send = false;
+  const linked = await link();
+  assert.ok(linked.canBindReadOnly);
+  current.version = 'next-output';
+  const bound = await edit(linked, 'bindReadOnly', { botId: alice.memberId, confirm: true });
+  assert.equal(bound.state, 'busy');
+  assert.ok((await read(bound)).messages?.length);
+  assert.deepEqual(bound.allowedBots, [alice.memberId]);
+  snapshots.get('two')!.profile = 'another-profile';
+  await assert.rejects(edit(page.items[1]!, 'link'), /native_changed/);
+  assert.deepEqual([calls, stops], [[], []]);
+});
+
+async function sources(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'bm-native-locations-'));
+  const previous = process.env.BOTMELD_PROJECT_ROOTS;
+  process.env.BOTMELD_PROJECT_ROOTS = root;
+  t.after(() => {
+    if (previous === undefined) delete process.env.BOTMELD_PROJECT_ROOTS;
+    else process.env.BOTMELD_PROJECT_ROOTS = previous;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const s = await suite(t);
+  const repos = s.app.work.files.repositories;
+  const command = (args: Dict) => repos.command(args, () => administrator);
+  const change = (projectId: string, args: Dict) =>
+    command({
+      projectId,
+      confirmed: true,
+      revision: repos.directories.locations(projectId, administrator).revision,
+      ...args,
+    });
+  const attach = async (projectId: string, name: string) => {
+    const path = join(root, name);
+    mkdirSync(path);
+    const list = await command({ kind: 'list' });
+    assert.equal(list.kind, 'list');
+    const ticket = await command({ kind: 'scan', key: list.items.find((i) => i.name === name)!.key });
+    assert.equal(ticket.kind, 'preview');
+    await change(projectId, { kind: 'bind', token: ticket.token, role: 'extra', writable: false });
+    const id = repos.directories.catalog({ kind: 'project', id: projectId })[0]!.id;
+    return { path, remove: () => change(projectId, { kind: 'extra', id, action: 'remove' }) };
+  };
+  return { ...s, root, attach };
+}
+
+test('an indexed main thread may be read from a pinned attached subdirectory, never promoted by a rescan', async (t) => {
+  const { attach, provider, snapshots, page, edit, list, read, alice, app, calls } = await sources(t);
+  const { path, remove } = await attach(projectId, 'attached');
+  let cwd = join(path, 'nested');
+  mkdirSync(cwd);
+  provider.inspectReadOnly = async (key, pin) => ({ ...key, readLocation: { cwd, pin: pin(cwd) } });
+  const original = provider.read;
+  provider.read = async (key) => {
+    const h = await original(key);
+    h.thread.readLocation = key.readLocation;
+    return h;
+  };
+  const bound = await edit(page.items[0]!, 'bindReadOnly', { botId: alice.memberId, confirm: true });
+  assert.equal(bound.features.send, false);
+  assert.equal(bound.features.convert, false);
+  snapshots.get('one')!.version = 'appended';
+  const updated = (await list()).items.find((r) => r.key === bound.key)!;
+  assert.equal(updated.features.send, false);
+  assert.equal(updated.features.takeover, false);
+  assert.ok((await read(updated)).messages?.length);
+  await assert.rejects(edit(updated, 'grant', { writable: true, allowedBots: [] }), /native_denied/);
+  assert.equal(app.native!.forBot(projectId, alice.memberId!).length, 1);
+  await remove();
+  assert.equal(app.native!.forBot(projectId, alice.memberId!).length, 0);
+  await assert.rejects(read(updated), /native_changed/);
+  cwd = tmpdir();
+  await assert.rejects(edit(page.items[1]!, 'link'), /native_changed/);
+  assert.equal(calls.length, 0);
+});
+
+test('an exact external preview is per-device, scoped and grants one read-only history after confirmation', async (t) => {
+  const { cmd, attach, provider, snapshots, api, list, read, edit, alice, guest, b, calls, app } =
+    await sources(t);
+  cmd('admin', 'project', { projectId: 'second', name: 'Other project' });
+  const { path, remove } = await attach('second', 'external');
+  const id = randomUUID();
+  const source = thread(id, path);
+  source.state = 'busy';
+  snapshots.set(id, source);
+  provider.locate = async (_cwd, requested, allow) => {
+    assert.equal(requested, id);
+    allow(path);
+    return structuredClone(source);
+  };
+  const query = { kind: 'locate', engine: 'codex', id };
+  await assert.rejects(api(query, guest), /native_denied/);
+  await assert.rejects(api({ ...query, id: 'bad' }), /native_not_found/);
+  await assert.rejects(api({ ...query, path }), /unknown_field/);
+  const candidate = (await api(query)).items[0]!;
+  assert.equal(candidate.readOnlySource, 'Other project');
+  assert.ok(!JSON.stringify(candidate).includes(path));
+  assert.ok(!(await list()).items.some((i) => i.key === candidate.key));
+  await assert.rejects(edit(candidate, 'link', { confirm: true }, b.c), /native_not_found/);
+  await assert.rejects(edit(candidate, 'link'), /native_denied/);
+  await assert.rejects(read(candidate), /native_not_found/);
+  const linked = await edit(candidate, 'bindReadOnly', { botId: alice.memberId, confirm: true });
+  assert.equal(linked.features.send, false);
+  assert.ok((await read(linked)).messages?.length);
+  assert.ok((await list()).items.find((i) => i.key === linked.key)?.linked);
+  assert.equal(app.native!.forBot(projectId, alice.memberId!).length, 1);
+  await assert.rejects(edit(linked, 'grant', { writable: true, allowedBots: [] }), /native_denied/);
+  await assert.rejects(edit(linked, 'convert', { name: 'Bad', confirm: true }), /native_denied/);
+  await remove();
+  await assert.rejects(read(linked), /native_changed/);
+  assert.equal(calls.length, 0);
 });

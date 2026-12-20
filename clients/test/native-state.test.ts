@@ -180,3 +180,13 @@ test('native links resolve offline to project and engine scoped directory keys',
     assert.equal(nativeKeys('project', link)?.size, 0);
   assert.equal(nativeKeys('project', ' '), undefined);
 });
+
+test('an explicit native link lookup only sends one engine and one ID, including a copied Markdown link', async () => {
+  const { nativeReference } = await import('../src/native-link.ts');
+  const { randomUUID } = await import('node:crypto');
+  const id = randomUUID();
+  const uri = 'codex://threads/' + id + '?hostId=remote-ssh-discovered%3Atest';
+  assert.deepEqual(nativeReference('[Example · office](' + uri + ')'), { id, engine: 'codex' });
+  assert.equal(nativeReference(uri + ' ' + uri), undefined);
+  assert.equal(nativeReference(uri + '&threadId=' + randomUUID()), undefined);
+});

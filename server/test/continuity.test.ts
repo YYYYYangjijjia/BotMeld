@@ -2,7 +2,8 @@ import { deferredCodex } from '../src/codex/host.ts';
 import { workspaceKey } from '../src/runtime.ts';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { administrator } from '../src/devices.ts';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store } from '../src/store.ts';
@@ -57,6 +58,115 @@ function scenario(t: TestContext, onlyClaude = false, env: Record<string, string
     },
   };
 }
+
+function folderScenario(t: TestContext, wait = false) {
+  const root = mkdtempSync(join(tmpdir(), 'bm-project-folders-'));
+  const trace = join(root, 'codex-inputs');
+  const gate = join(root, 'release');
+  const x = scenario(t, false, { FOLDER_TRACE: trace, ...(wait && { FOLDER_GATE: gate }) });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [key, value] of [['BOTMELD_PROJECT_ROOTS', root], ['BOTMELD_PROJECT_WRITE', '1']] as const) {
+    const prior = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (prior === undefined) delete process.env[key];
+      else process.env[key] = prior;
+    });
+  }
+  const projectId = 'paper';
+  const sid = x.cmd('home', 'project', { projectId, name: 'Paper' }).sessionId;
+  const command = (args: unknown) => x.app.work.files.repositories.command(args, () => administrator);
+  const change = async (kind: string, options: Record<string, unknown>) => {
+    const { revision } = x.app.work.files.repositories.directories.locations(projectId, administrator);
+    await command({ kind, projectId, confirmed: true, revision, ...options });
+  };
+  const bind = async (name: string, writable = false, role = 'extra') => {
+    mkdirSync(join(root, name));
+    const list = await command({ kind: 'list' });
+    assert.equal(list.kind, 'list');
+    const ticket = await command({ kind: 'scan', key: list.items.find((f) => f.name === name)!.key });
+    assert.equal(ticket.kind, 'preview');
+    await change('bind', { token: ticket.token, writable, role });
+    return x.app.work.files.repositories.directories.catalog({ kind: 'project', id: projectId }).at(-1)?.id;
+  };
+  const codex = () => readFileSync(trace, 'utf8').trim().split('\n').map((s) => JSON.parse(s).text as string);
+  return { x, root, sid, bind, change, codex, gate };
+}
+
+test('project inputs coalesce effective changes separately for existing Bot and Worker, across restart', async (t) => {
+  const { x, sid, root, bind, change, codex } = folderScenario(t);
+  const worker = x.cmd(sid, 'worker', { name: 'Reader' }).sessionId;
+  await x.send(sid, 'first');
+  await x.send(worker, 'second');
+  const id = await bind('实验数据');
+  await change('extra', { id, action: 'write' });
+  const tmp = await bind('temporary');
+  await change('extra', { id: tmp, action: 'remove' });
+  assert.deepEqual(codex(), ['first', 'second']);
+  await x.send(sid, 'continue');
+  const note = codex().at(-1)!;
+  assert.match(note, /project folders.*added.*实验数据.*read-write/);
+  assert.doesNotMatch(note, /temporary|read-only|bm-project-folders/);
+  assert.ok(!note.includes(root));
+  await x.restart();
+  await x.send(sid, 'again');
+  assert.equal(codex().at(-1), 'again');
+  await x.send(worker, 'still here');
+  assert.match(codex().at(-1)!, /added.*实验数据.*read-write/);
+  await change('extra', { id, action: 'read' });
+  await x.send(worker, 'check');
+  assert.match(codex().at(-1)!, /updated.*实验数据.*read-only/);
+  await change('extra', { id, action: 'remove' });
+  await x.send(sid, 'next');
+  assert.match(codex().at(-1)!, /unavailable.*实验数据/);
+  await x.send(sid, 'done');
+  assert.equal(codex().at(-1), 'done');
+  assert.doesNotMatch(JSON.stringify(x.app.messages.page(sid)), /project folders|实验数据/);
+});
+
+test('changing access during a Worker input denies its pending write and preserves the newer change', async (t) => {
+  const { x, sid, root, bind, change, codex, gate } = folderScenario(t, true);
+  const worker = x.cmd(sid, 'worker', { name: 'Analyst' }).sessionId;
+  const id = await bind('Output', true);
+  const writing = x.send(worker, 'Test tool:' + JSON.stringify({
+    tool: 'directory_files', args: { path: id + '/late.txt', content: 'late' },
+  }));
+  await until(() => x.app.work.ledger.state(worker)?.active?.phase === 'running');
+  assert.match(codex().at(-1)!, /Output.*read-write/);
+  await change('extra', { id, action: 'read' });
+  writeFileSync(gate, 'ok');
+  await writing;
+  assert.equal(existsSync(join(root, 'Output', 'late.txt')), false);
+  assert.match(x.app.messages.page(worker).messages.at(-1)!.text, /denied/);
+  await x.send(worker, 'next');
+  assert.match(codex().at(-1)!, /updated.*Output.*read-only/);
+});
+
+test('project folder knowledge follows each native thread and respects main permissions', async (t) => {
+  const { x, sid, bind, change, codex } = folderScenario(t);
+  await bind('Study', false, 'main');
+  await x.send(sid, 'start');
+  assert.match(codex().at(-1)!, /main.*Study.*read-only/);
+  await x.app.inspect('claude');
+  x.cmd(sid, 'model', { provider: 'claude', model: 'sonnet' });
+  await x.send(sid, 'switch');
+  assert.match(x.inputs().at(-1)!.text, /main.*Study.*read-only/);
+  await change('permission', { writable: true });
+  await x.send(sid, 'now');
+  assert.match(x.inputs().at(-1)!.text, /main.*Study.*read-write/);
+  await x.send(sid, 'quiet');
+  assert.equal(x.inputs().at(-1)!.text, 'quiet');
+  await x.app.inspect('antigravity');
+  x.cmd(sid, 'model', { provider: 'antigravity', model: 'gem' });
+  await x.send(sid, 'third');
+  assert.match(x.inputs().at(-1)!.text, /main.*Study.*read-write/);
+  x.cmd(sid, 'model', { provider: 'codex', model: null });
+  await x.send(sid, 'return');
+  assert.match(codex().at(-1)!, /main.*Study.*read-write/);
+  await bind('Next', false, 'main');
+  await x.send(sid, 'new workspace');
+  assert.match(codex().at(-1)!, /main.*Next.*read-only/);
+});
 
 test('Claude → Codex → restart → Claude receives live B once, in the original thread, without withdrawn bodies', async (t) => {
   const x = scenario(t);
@@ -383,4 +493,20 @@ test('resumed Claude receives an updated profile once on the original thread, al
  assert.match(x.inputs().at(-1)!.text,/Remember Violet/);
  await x.send('helper','another');
  assert.equal(x.inputs().at(-1)!.text,'another');
+});
+
+test('a rejected input never acknowledges a project folder notice', async (t) => {
+  const {x,sid,bind,codex} = folderScenario(t);
+  await bind('notes');
+  await x.app.command({id:'bad',sessionId:sid,kind:'message',text:'reject'});
+  const state = () => x.app.work.ledger.state(sid);
+  await until(()=>state()?.recovery?.status==='failed');
+  const recoveryId=state()!.recovery!.id;
+  assert.equal(x.app.store.db.prepare('SELECT 1 FROM project_folder_receipts WHERE session=?').get(sid), undefined);
+  await x.app.command({sessionId:sid,kind:'edit',id:'fixed',messageId:'bad',version:1,text:'ok'});
+  await x.app.command({sessionId:sid,kind:'retry',id:'manual',recoveryId});
+  await until(()=>codex().length===2 && !state()?.active);
+  assert.match(codex()[1]!, /notes/);
+  await x.send(sid,'normal');
+  assert.equal(codex()[2],'normal');
 });

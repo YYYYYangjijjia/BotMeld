@@ -5,7 +5,7 @@ import type { Peer } from '../devices.ts';
 import type { WorkService } from '../work/service.ts';
 import { fields, type Scope } from '../work/model.ts';
 import { locate } from './git.ts';
-import { changed, unsafe, validate } from './paths.ts';
+import { changed, unsafe, validate, within } from './paths.ts';
 import type { Location, RepositoryBrowser } from './browser.ts';
 
 export type Link = Location & { project: string; family: string; git: string; writable: number };
@@ -153,6 +153,38 @@ export class ProjectDirectories {
     const e = this.extras(scope.id).find((item) => item.id === id);
     if (!e) throw restricted();
     return { ...this.check(e, !!e.personal), writable: !!e.writable && canWrite() };
+  }
+  // A native index can refer to the primary workspace while its current cwd
+  // is inside an attached folder. Pin both the grant and the physical cwd.
+  nativeFolder(cwd: string) {
+    const locations = this.db
+      .prepare('SELECT project,path FROM project_locations')
+      .all()
+      .filter((item) => within(cwd, String(item.path)))
+      .sort((a, b) => String(b.path).length - String(a.path).length);
+    const owner = locations[0];
+    if (!owner) {
+      // Exact links may also point into an operator-approved root before
+      // its folder has been registered as a project. Never accept a client path.
+      const identity = validate(cwd, this.state, this.browser.shared());
+      return { pin: digest([cwd, identity]), name: basename(cwd) };
+    }
+    const project = String(owner.project);
+    const name = this.work.ledger.project(project).name;
+    const extra = this.extras(project).find((item) => item.path === owner.path);
+    const main = this.main(project);
+    const root = extra
+      ? this.extra({ kind: 'project', id: project }, extra.id)
+      : main && this.check(main, this.browser.selected(project));
+    if (!root || root.path !== owner.path) throw changed();
+    const identity = cwd === root.path ? root.identity : validate(cwd, this.state, [root.path]);
+    return {
+      project,
+      name,
+      id: extra?.id,
+      root: root.path,
+      pin: digest([project, extra?.id, root.identity, cwd, identity]),
+    };
   }
   ensureFree(location: Location, family: string) {
     if (
