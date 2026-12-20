@@ -115,3 +115,17 @@ https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/main/docs/install-agent
 [许可全文](LICENSE) · 个人自用、非商业用途和企业内部业务可免费使用及修改。再分发须免费且非商业，保留许可和声明并标明修改。收费托管、换牌销售和商业再分发需[另行授权](COMMERCIAL.md)。[第三方声明](docs/third-party.md)
 
 </details>
+
+---
+
+<p align="center">
+  <img src="docs/images/worker.svg" width="32" height="32" alt=""><br>
+  <strong>设计参考与致谢</strong><br>
+  <sub>感谢这些项目的作者与贡献者为 BotMeld 带来的启发。</sub>
+</p>
+<p align="center">
+  <a href="https://github.com/wbopan/antigravity-swarm-app">Agentix</a> · 共享板与任务委派<br>
+  <a href="https://github.com/pingdotgg/t3code">T3 Code</a> · 执行进度与引擎切换<br>
+  <a href="https://github.com/milind-soni/OpenMausBot">OpenMausBot</a> · 常驻助手与设备配对<br>
+  <a href="https://github.com/matrix-org/matrix-rust-sdk">Matrix Rust SDK</a> · 跨端同步与断线恢复
+</p>

@@ -117,3 +117,17 @@ Conversations and tasks live on your server. Model providers may receive message
 [Full license](LICENSE) · Personal, noncommercial and internal business use and modification are free. Redistribution must be free and noncommercial, retain the license and notices, and clearly mark changes. Paid hosting, rebranding for sale and commercial redistribution require a [commercial license](COMMERCIAL.md). [Third-party notices](docs/third-party.md)
 
 </details>
+
+---
+
+<p align="center">
+  <img src="docs/images/worker.svg" width="32" height="32" alt=""><br>
+  <strong>Design credits</strong><br>
+  <sub>Thank you to the creators and contributors whose work inspired BotMeld.</sub>
+</p>
+<p align="center">
+  <a href="https://github.com/wbopan/antigravity-swarm-app">Agentix</a> · Shared boards and delegation<br>
+  <a href="https://github.com/pingdotgg/t3code">T3 Code</a> · Progress and engine switching<br>
+  <a href="https://github.com/milind-soni/OpenMausBot">OpenMausBot</a> · Bots and device pairing<br>
+  <a href="https://github.com/matrix-org/matrix-rust-sdk">Matrix Rust SDK</a> · Sync and recovery
+</p>
