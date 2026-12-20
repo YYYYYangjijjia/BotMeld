@@ -140,6 +140,7 @@ const errors: Record<string, string> = translated({
   attachment_checksum: '附件校验未通过，请重新发送。',
   attachment_changed: '附件内容发生变化，已停止读取。',
   file_exists: '此处已有同名文件，请换个名称保存。',
+  photo_denied: '请允许 BotMeld 向相册添加照片。',
   save_failed: '保存失败，请检查文件夹和剩余空间。',
   file_unavailable: '无法读取本地文件，请重新选择。',
   text_only_engine: '此引擎暂不支持上传附件，请切换到 Codex。',

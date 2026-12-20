@@ -6,7 +6,9 @@ import { ExternalLink, FileText, Globe } from 'lucide-react';
 import { address, isLocal } from './browser.ts';
 import { CopyButton } from './shared.tsx';
 import { useUI } from './context.ts';
-import { value } from './api.ts';
+import { value, type Member } from './api.ts';
+import { fileLinks, type LinkTarget } from './file-links.ts';
+import { LinkedMedia, ReportSpeaker } from './LinkedMedia.tsx';
 
 // Only the exact report in the current authorized task list is actionable.
 // Never turn a file path from Markdown into a filesystem or shell operation.
@@ -54,6 +56,15 @@ function External({ href, children }: { href?: string; children?: ReactNode }) {
 }
 const components: Components = {
   a: External,
+  span: ({ node, children }) => {
+    const raw = node?.properties['data-bm-files'] ?? node?.properties.dataBmFiles;
+    if (typeof raw !== 'string') return <span>{children}</span>;
+    const group: LinkTarget[] = JSON.parse(raw);
+    const target = group[0];
+    const media = <LinkedMedia files={group} />;
+    return target.path.endsWith('.md')
+      ? <ReportLink name={target.path.split('/').at(-1)!} fallback={media} /> : media;
+  },
   code: ({ children }) =>
     typeof children === 'string' && children.endsWith('.md') ? (
       <ReportLink name={children.split('/').at(-1)!} fallback={<code>{children}</code>} />
@@ -82,12 +93,15 @@ const components: Components = {
   },
 };
 const plugins = [remarkGfm];
-export const Rich = memo(function Rich({ text }: { text: string }) {
+const withFiles = [remarkGfm, fileLinks];
+export const Rich = memo(function Rich({ text, links = false, speaker }: { text: string; links?: boolean; speaker?: Member }) {
   return (
     <div className="rich">
-      <Markdown components={components} remarkPlugins={plugins} skipHtml>
-        {text}
-      </Markdown>
+      <ReportSpeaker value={speaker}>
+        <Markdown components={components} remarkPlugins={links ? withFiles : plugins} skipHtml>
+          {text}
+        </Markdown>
+      </ReportSpeaker>
     </div>
   );
 });

@@ -1,0 +1,224 @@
+.picture-preview {
+  display: block;
+  width: 100%;
+  padding: 0;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.picture-preview img {
+  pointer-events: none;
+}
+.chat-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  vertical-align: middle;
+  padding: 7px 11px;
+  margin-block: 3px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--accent);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.chat-file svg {
+  flex: none;
+}
+.chat-file small {
+  display: block;
+  font-size: 12px;
+  color: var(--dim);
+}
+.chat-file:hover,
+.chat-thumb:hover {
+  background: var(--tint);
+}
+.bubble:has(.chat-images) {
+  width: min(100%, 532px);
+  max-width: 100%;
+}
+.bubble:has(.chat-images.solo):not(:has(.chat-images:not(.solo))) {
+  width: min(100%, 384px);
+}
+.chat-images {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-block: 6px;
+  width: 100%;
+}
+.chat-images.solo {
+  grid-template-columns: minmax(0, 1fr);
+}
+.chat-images.pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.chat-thumb {
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  font-size: 12px;
+  text-align: left;
+}
+.chat-thumb span:first-child {
+  min-width: 0;
+  aspect-ratio: 4/3;
+  background: var(--soft);
+  display: grid;
+  place-items: center;
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--line2);
+  overflow: hidden;
+}
+.chat-thumb img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+  pointer-events: none;
+}
+.chat-thumb span:last-child {
+  padding-inline: 3px;
+  color: var(--dim);
+}
+.chat-images.solo .chat-thumb span:first-child {
+  aspect-ratio: 16/10;
+}
+.media-modal {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+  border: none;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.media-modal::backdrop {
+  background: rgb(8 11 19 / 52%);
+}
+.media-menu {
+  display: grid;
+  gap: 4px;
+  width: min(90vw, 310px);
+  padding: 14px;
+  background: var(--card);
+  border-radius: 20px;
+  text-align: center;
+}
+.media-menu strong {
+  font-size: 14px;
+  padding: 6px 8px 12px;
+}
+.media-menu button {
+  border-radius: 10px;
+  padding: 13px;
+  background: var(--soft);
+}
+.media-menu button:hover {
+  background: var(--tint);
+}
+.media-menu button:last-child {
+  color: var(--dim);
+  background: transparent;
+}
+.photo-view {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  color: white;
+  background: #0b0e15;
+  width: 100vw;
+  height: 100dvh;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.photo-view header,
+.photo-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  font-size: 14px;
+}
+.photo-view header strong {
+  flex: 1;
+}
+.photo-view button {
+  color: white;
+  background: rgb(255 255 255 / 10%);
+  min-width: 42px;
+  min-height: 42px;
+  border-radius: 28px;
+  display: grid;
+  place-items: center;
+  padding-inline: 10px;
+}
+.photo-view button:hover {
+  background: rgb(255 255 255 / 20%);
+}
+.photo-view button svg {
+  width: 20px;
+}
+.photo-view progress,
+.photo-error {
+  place-self: center;
+}
+.photo-error {
+  display: grid;
+  gap: 10px;
+  padding: 24px;
+}
+.photo-tools {
+  justify-content: center;
+}
+.photo-stage {
+  min-height: 0;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+}
+.photo-stage img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+  pointer-events: none;
+}
+.photo-view :is(.photo-prev, .photo-next) {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  background: rgb(12 14 23 / 60%);
+}
+.photo-view .photo-next {
+  left: auto;
+  right: 10px;
+}
+@media (max-width: 540px) {
+  .photo-view :is(.photo-prev, .photo-next) {
+    top: auto;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    transform: none;
+  }
+  .photo-tools {
+    gap: 5px;
+  }
+}

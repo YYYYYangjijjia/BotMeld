@@ -74,3 +74,38 @@
 .project-file progress {
   width: 100%;
 }
+.media-player {
+  width: 100%;
+  display: block;
+  max-height: 65dvh;
+  border-radius: 12px;
+}
+.office-nav {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 36px;
+  gap: 6px;
+}
+.office-nav select {
+  width: 100%;
+  min-width: 0;
+  text-align: center;
+}
+.office-nav button {
+  font-size: 20px;
+  border-radius: 9px;
+  background: var(--soft);
+}
+.office-preview article {
+  border: 1px solid var(--line);
+  padding: 14px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.office-preview article img {
+  display: block;
+  max-width: 100%;
+  max-height: 50dvh;
+  margin: 10px auto 0;
+}

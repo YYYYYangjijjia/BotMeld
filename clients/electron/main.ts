@@ -138,7 +138,7 @@ async function launch() {
         .slice(0, 180) || tr('附件');
     if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(safe)) safe = '_' + safe;
     if (
-      !/\.(jpe?g|png|gif|webp|bmp|tiff?|heic|md|txt|pdf|docx?|xlsx?|pptx?|csv|tsv|json|mp4|mp3|wav|aac|zip)$/i.test(
+      !/\.(jpe?g|png|gif|webp|avif|bmp|tiff?|heic|md|txt|pdf|docx?|xlsx?|pptx?|csv|tsv|json|mp4|mov|m4v|webm|ogv|mkv|weba|mp3|wav|aac|flac|ogg|oga|m4a|opus|zip|7z|rar|tar|gz|log|jsonl|yml|yaml|xml|rtf|odt|ods|odp)$/i.test(
         safe,
       )
     )

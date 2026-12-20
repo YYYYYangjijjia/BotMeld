@@ -38,3 +38,16 @@ test('binary or invalid input never becomes text and SVG stays source-only', () 
   const beginning = 's'.repeat(textLimit - 1);
   assert.equal(decodeText(new TextEncoder().encode(beginning + '界')), beginning);
 });
+
+test('workspace paths are local to the speaker and never auto-load external or hidden files',async()=>{
+  const {workspacePath}=await import('../src/file-links.ts');
+  assert.equal(workspacePath('file:///a/b%20c.png'),'/a/b c.png');
+  assert.equal(workspacePath('./表格.xlsx#sheet'),'表格.xlsx');
+  for(const url of ['https://example.invalid/a.png','//host/abc','file://external/x.png','.%2e/key.png',
+    '.secret/test.jpg','data:text/plain,hi.txt','%2F%2Fexample.com/a.png','/a/%00.png','bad%23%zz.png'])
+    assert.equal(workspacePath(url),undefined);
+  assert.equal(mime('a.MOV'),'video/quicktime');
+  assert.equal(mime('a.mp4'),'video/mp4');
+  assert.equal(mime('a.WAV'),'audio/wav');
+  assert.match(mime('b.xlsx')!,/spreadsheet/);
+});

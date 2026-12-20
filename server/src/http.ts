@@ -236,7 +236,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         );
       if (pathname === '/v1/snapshot') return json(response, 200, app.snapshot());
       if (pathname === '/v1/workspace') return json(response, 200, {
-        ...workspace(app, peer.id), serviceMonitors:true, connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, serverFolders: peer.manage && !!config.folders?.enabled,
+        ...workspace(app, peer.id), serviceMonitors:true, connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, fileLinks: true, serverFolders: peer.manage && !!config.folders?.enabled,
       });
       if (pathname === '/v1/attachments')
         return json(
@@ -273,6 +273,20 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       const data = await body(request);
       // A revoke may race a slow upload. Do not trust the check before await.
       recheck();
+      if (pathname === '/v1/file-link') {
+        if (!record(data) || typeof data.path !== 'string' || typeof data.preview !== 'boolean' ||
+            Object.keys(data).some(k => !['path', 'memberId', 'preview'].includes(k)))
+          throw new Fault('invalid_query', 400);
+        const m = app.work.ledger.member(safeId(data.memberId));
+        const visible = () => {
+          if (m.quick || app.work.ledger.removedScope(m.scope)) throw new Fault('member_not_found', 404);
+        };
+        visible();
+        const result = await app.work.files.link(m.scope, data.path, data.preview);
+        visible();
+        recheck();
+        return json(response, 200, result);
+      }
       if (pathname === '/v1/native') {
         if (!app.native) throw new Fault('native_unavailable', 409);
         const result = await app.native.command(peer, data);

@@ -1,10 +1,12 @@
 import { tr } from './locale.ts';
 import { createElement, lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Empty, Loading } from './shared.tsx';
+import { PicturePreview } from './LinkedMedia.tsx';
 import { Rich } from './Rich.tsx';
 import { decodeText, formatJson, mime, tablePreview, textLimit } from './file-types.ts';
 import './file-preview.css';
 
+const OfficePreview = lazy(() => import('./OfficePreview.tsx'));
 const PdfPreview = lazy(() => import('./PdfPreview.tsx'));
 
 export function useUrl(source?: Blob) {
@@ -143,13 +145,22 @@ function TextPreview({ name, text, clipped }: { name: string; text: string; clip
 
 export function FilePreview({ name, bytes }: { name: string; bytes: Uint8Array<ArrayBuffer> }) {
   const type = mime(name);
+  const file=useMemo(()=>({name,bytes}),[name,bytes]);
   const image = useMemo(
-    () => (type?.startsWith('image/') ? new Blob([bytes], { type }) : undefined),
+    () => (type && /^(image|video|audio)\//.test(type) ? new Blob([bytes], { type }) : undefined),
     [type, bytes],
   );
   const url = useUrl(image);
   const [broken, fail] = useState(false);
-  if (image && !broken) return <img className="file-view" src={url} alt={name} onError={() => fail(true)} />;
+  if (/\.(xlsx|docx|pptx|zip)$/i.test(name))
+    return <Suspense fallback={<Loading />}><OfficePreview key={name} name={name} bytes={bytes}/></Suspense>;
+  if (image && type && !type.startsWith('image/')) {
+    if (broken) return <Empty>{tr('当前设备无法播放此格式，可保存原件后打开。')}</Empty>;
+    const Player = type.startsWith('video/') ? 'video' : 'audio';
+    return <Player className="media-player" controls playsInline preload="metadata" src={url}
+      aria-label={name} onError={()=>fail(true)} />;
+  }
+  if (image && !broken) return <PicturePreview file={file} src={url} fail={()=>fail(true)} />;
   if (type === 'application/pdf')
     return (
       <Suspense fallback={<Loading />}>

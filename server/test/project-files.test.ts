@@ -113,3 +113,43 @@ test('server directories are pinned, read-only and only visible on a managing de
   mkdirSync(library, { mode: 0o700 });
   await assert.rejects(request(owner, endpoint + 'Library'), /repository_changed/);
 });
+test('paired devices resolve inline files against the speaker, bound originals and isolated thumbnails', async t => {
+  const { app, cmd, server, pair } = await connected(t);
+  t.after(() => server.close());
+  const { c } = await pair('ios');
+  cmd('home', 'project', { projectId: 'papers', name: 'Papers' });
+  cmd('personal', 'bot', { name: 'Other' });
+  const root = app.work.files.workspace({ kind: 'project', id: 'papers' });
+  const { default: sharp } = await import('sharp');
+  const original = await sharp({ create: { width: 1200, height: 900, channels: 3, background: '#287890' } })
+    .png().toBuffer();
+  const name = '样本 A.png';
+  const path = join(root, name);
+  writeFileSync(path, original, { mode: 0o600 });
+  writeFileSync(join(root, 'test.xlsx'), 'sample');
+  writeFileSync(join(root, 'fake.png'), '<svg/>');
+  symlinkSync(path, join(root, 'alias.png'));
+  const link = (file: string, preview = true, memberId = app.work.ledger.project('papers').coordinatorId) =>
+    request<Awaited<ReturnType<typeof app.work.files.link>>>(c, '/file-link', { memberId, path: file, preview });
+  const picture = await link(name);
+  assert.ok(picture.thumbnail);
+  const meta = await sharp(Buffer.from(picture.thumbnail, 'base64')).metadata();
+  assert.equal(meta.format, 'webp');
+  assert.equal(meta.width, 416);
+  assert.equal(meta.height, 312);
+  assert.equal(picture.item.bytes, original.length);
+  assert.deepEqual((await link(path, false)).item, picture.item);
+  assert.equal((await link('test.xlsx', false)).item.name, 'test.xlsx');
+  assert.equal((await link('fake.png')).thumbnail, undefined);
+  for (const invalid of ['alias.png', '../outside.png', '.hidden.png', '/etc/passwd', 'dir_012345678901234567/p.png'])
+    await assert.rejects(link(invalid));
+  await assert.rejects(link(path, true, 'personal'));
+  await assert.rejects(request(c, '/file-link', {memberId: 'home', path: name, preview: true, server:'1'}));
+  const originalUrl = '/project-files?projectId=papers&path=' + encodeURIComponent(name) +
+    '&offset=0&revision=' + picture.item.revision;
+  assert.deepEqual(Buffer.from((await request<{content:string}>(c, originalUrl)).content,'base64'),original);
+  writeFileSync(path, 'new');
+  await assert.rejects(request(c, originalUrl), /project_file_changed/);
+  linkSync(path, join(root, 'another.png'));
+  await assert.rejects(link(name));
+});

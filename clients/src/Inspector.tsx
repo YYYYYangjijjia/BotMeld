@@ -605,7 +605,7 @@ export function Inspector({
   setFull: (value: boolean) => void;
   fallback: ReactNode;
 }) {
-  const { panel, show, project, bot, tasks, current, open, api, data } = useUI();
+  const { panel, show, project, bot, tasks, current, open, api, data, linkedFile } = useUI();
   const [file, select] = useState<{ taskId: string; version: number }>();
   const options: Panel[] = !bot
     ? ['overview', 'files']
@@ -619,6 +619,7 @@ export function Inspector({
   useLayoutEffect(() => {
     if (!web) previous.current = tab;
   }, [tab, web]);
+  useLayoutEffect(() => { if (linkedFile) select(undefined); }, [linkedFile]);
   const half = phone && !full && !!bot && !project;
   const reports = tasks.filter((t) => t.report);
   const read = (t: Task) => {
@@ -707,7 +708,7 @@ export function Inspector({
             </>
           )}
           <Page offsets={offsets} visible={tab === 'files'}>
-            {bot && file && reports.some((t) => t.taskId === file.taskId) ? (
+            {bot && file && !linkedFile && reports.some((t) => t.taskId === file.taskId) ? (
               <>
                 <button className="link" onClick={() => select(undefined)}>
                   <ArrowLeft size={15} />
@@ -716,7 +717,7 @@ export function Inspector({
                 <ReportView key={file.taskId + file.version} {...file} botId={bot.id} />
               </>
             ) : (tab === 'files' || (web && previous.current === 'files')) && (
-              <ProjectFiles key={[project?.id ?? current?.sessionId, data.scopeVersion, data.directoryRevision].join(':')} projectId={project?.id}>
+              <ProjectFiles key={[project?.id ?? current?.sessionId, data.scopeVersion, data.directoryRevision, linkedFile?.memberId, linkedFile?.serial].join(':')} projectId={project?.id}>
                 <Attachments />
                 {bot && (
                   <Group name={tr("成果文件")}>

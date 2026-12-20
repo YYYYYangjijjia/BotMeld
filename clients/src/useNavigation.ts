@@ -42,6 +42,7 @@ export function useNavigation(
   const [audience, setAudience] = useState<Audience>(empty);
   const [jumpTo, target] = useState<string>();
   const history = useRef<Frame[]>([]);
+  const fileSerial = useRef(0);
   const member = (id?: string) => home.members.find((m) => m.sessionId === id);
   const valid = (r: PanelRoute) =>
     r.kind === 'project' ? home.projects.some((p) => p.id === r.id) : home.members.some((m) => m.id === r.id);
@@ -123,7 +124,7 @@ export function useNavigation(
     // A creation receipt can arrive before the workspace's member projection.
     request(created && tab && !next ? { sid, tab } : undefined);
     const nextTab = tab ?? (!phone && panel?.tab === 'web' ? 'web' : undefined);
-    setRoute(nextTab && next ? panelFor(next, home, nextTab) : keep ? panel : undefined);
+    setRoute(nextTab && next ? panelFor(next, home, nextTab) : keep ? { ...panel, linkedFile: undefined } : undefined);
     void client.select(sid, created).catch(client.warn);
     if (tab) panes.reveal();
     else if (!narrow) focus();
@@ -193,6 +194,10 @@ export function useNavigation(
     bindings: {
       panel: panel?.tab ?? 'overview',
       show,
+      showFile: (speaker: Member, path: string) => {
+        close();
+        view({ ...panelFor(speaker, home, 'files'), linkedFile: { memberId: speaker.id, path, serial: ++fileSerial.current } });
+      },
       showProject,
       showBot,
       navigateBack,

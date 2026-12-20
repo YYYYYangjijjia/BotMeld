@@ -28,6 +28,7 @@ export const routes = {
   operations: 'device-actions',
   postMessage: 'messages',
   projectFiles: 'project-files',
+  fileLink: 'file-link',
   repositories: 'repositories',
   memory: 'memory',
   monitors: 'monitors',
@@ -136,6 +137,7 @@ export interface Platform {
   readDrafts(): Promise<Reply<string>>;
   saveDrafts(deviceId: string, value: string): Promise<Reply<null>>;
   copyText?(text: string): Promise<Reply<null>>;
+  savePhoto?(name: string, bytes: Uint8Array): Promise<Reply<boolean>>;
   saveFile?(name: string, bytes: Uint8Array): Promise<Reply<boolean>>;
   notify(item: string, title: string, body: string): Promise<boolean>;
   testNotification?(): Promise<Reply<boolean>>;

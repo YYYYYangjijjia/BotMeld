@@ -1,3 +1,4 @@
+import { encode } from './files.ts';
 import { registerPlugin } from '@capacitor/core';
 import {
   parseInvite,
@@ -194,6 +195,8 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'))
   return {
     kind: 'ios',
     voice,
+    savePhoto: (name, bytes) => call('savePhoto', { name, content: encode(bytes) }),
+    saveFile: (name, bytes) => call('saveFile', { name, content: encode(bytes) }),
     iosCatalog: () => call('iosCatalog'),
     haptic: () => { void call('haptic'); },
     restore: () => call('restore'),

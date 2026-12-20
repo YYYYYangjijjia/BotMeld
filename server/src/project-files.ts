@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { constants, type Stats } from 'node:fs';
 import { open, opendir, lstat, type FileHandle } from 'node:fs/promises';
+import { thumbnail } from './thumbnail.ts';
 import { basename, join } from 'node:path';
 import { digest, Fault } from './common.ts';
 import {
@@ -18,6 +19,7 @@ const maxBytes = 256 * 1024;
 const maxDownload = 32 * 1024 * 1024;
 const directory = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 type Child = { name: string; folder: boolean; bytes: number; updatedAt: number; revision?: string };
+export type FileDetail = { item: Child; thumbnail?: string };
 export type ReadChunk = { offset: number; revision: string };
 type Result =
   | { items: Child[]; limited: boolean }
@@ -137,6 +139,14 @@ export function serverFolders(input: string, reserved: string[], writeRoots = ''
 // Linux Server only. Resolve each child relative to an open directory,
 // including the generated project path, so renaming an ancestor cannot
 // redirect a preview outside the workspace. No caller-selected base path.
+export function projectFiles(
+  root: string, projectId: string, path: string, externalId?: string, chunk?: ReadChunk,
+  group?: 'projects' | 'bots', pins?: ReadonlyMap<string, string>,
+): Promise<Result>;
+export function projectFiles(
+  root: string, projectId: string, path: string, externalId: string | undefined, chunk: undefined,
+  group: 'projects' | 'bots', pins: ReadonlyMap<string, string> | undefined, detail: 'file' | 'thumbnail',
+): Promise<FileDetail>;
 export async function projectFiles(
   root: string,
   projectId: string,
@@ -145,10 +155,11 @@ export async function projectFiles(
   chunk?: ReadChunk,
   group: 'projects' | 'bots' = 'projects',
   pins?: ReadonlyMap<string, string>,
-): Promise<Result> {
+  detail?: 'file' | 'thumbnail',
+): Promise<Result | FileDetail> {
   const parts = path ? path.split('/') : [];
   if (
-    path.length > 1300 ||
+    (detail && !path) || path.length > 1300 ||
     parts.length > 18 ||
     (!externalId && parts[0] === 'reports') ||
     parts.some((n) => !displayable(n)) ||
@@ -184,11 +195,18 @@ export async function projectFiles(
       if (externalId ? !trusted(info) : info.uid !== owner || info.mode & 0o022)
         throw new Fault('project_file_unavailable', 404);
       if (info.isDirectory()) {
+        if (last && detail) throw new Fault('project_file_unavailable', 404);
         if (last && chunk) throw new Fault('project_file_changed', 409);
         dir = child;
         continue;
       }
       if (!last || !info.isFile() || info.nlink !== 1) throw new Fault('project_file_unavailable', 404);
+      if (detail) {
+        const item = { name, folder: false, bytes: info.size, updatedAt: Math.floor(info.mtimeMs), revision: revision(info) };
+        const thumb = detail === 'thumbnail' ? await thumbnail(child, name, info.size) : undefined;
+        if (revision(await child.stat()) !== item.revision) throw new Fault('project_file_changed', 409);
+        return { item, thumbnail: thumb };
+      }
       // Open and authorize each chunk independently. A rename or in-place edit
       // must invalidate the reader, including one racing this individual read.
       if (chunk) {

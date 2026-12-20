@@ -2187,3 +2187,98 @@ test('project command approval from a paired management device is reused in that
   const second = task(sid,'next','approval:npm test');
   await until(()=>l.task(second).status==='submitted');
 });
+
+test('workspace media opens grouped pictures and Office files from the original chat on wide and phone layouts', {timeout: 55000}, async t=>{
+  const {app,p,send,button,composer,shot,size,instance}=await open(t);
+  const {zipSync,strToU8}=await import('fflate');
+  const {createRequire}=await import('node:module');
+  const sharp=createRequire(new URL('../../server/package.json',import.meta.url))('sharp');
+  const root=app.work.files.workspace({kind:'project',id:'sample'});
+  const dir=join(root,'样例');
+  mkdirSync(dir);
+  const image=await sharp({create:{width:780,height:440,channels:3,background:'#128078'}}).png().toBuffer();
+  writeFileSync(join(dir,'原 图.png'),image);
+  writeFileSync(join(dir,'second.png'),image);
+  function pack(name:string,files:Record<string,string|Buffer>){
+    writeFileSync(join(dir,name),zipSync(Object.fromEntries(Object.entries(files).map(([key,v])=>
+      [key,typeof v==='string'?strToU8(v):v]))));
+  }
+  pack('table.xlsx',{
+    'xl/workbook.xml':'<workbook xmlns:r="urn:rel"><sheets><sheet name="总览" r:id="a"/><sheet name="详情" r:id="b"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels':'<Relationships><Relationship Id="b" Target="worksheets/sheet1.xml"/><Relationship Id="a" Target="worksheets/sheet2.xml"/></Relationships>',
+    'xl/sharedStrings.xml':'<sst><si><t>记录数</t></si></sst>',
+    'xl/worksheets/sheet2.xml':'<sheetData><row><c r="A1" t="s"><v>0</v></c><c r="C1"><v>53</v></c></row></sheetData>',
+    'xl/worksheets/sheet1.xml':'<sheetData><row><c r="A1" t="inlineStr"><is><t>第二张表</t></is></c></row></sheetData>',
+  });
+  pack('slides.pptx',{
+    'ppt/presentation.xml':'<presentation xmlns:r="urn:rel"><sldId id="123" r:id="a"/><sldId id="456" r:id="b"/></presentation>',
+    'ppt/_rels/presentation.xml.rels':'<Relationships><Relationship Id="a" Target="slides/slide1.xml"/><Relationship Id="b" Target="slides/slide2.xml"/></Relationships>',
+    'ppt/slides/slide1.xml':'<slide xmlns:r="urn:rel"><p><t>实验目标</t></p><blip r:embed="pic"/></slide>',
+    'ppt/slides/_rels/slide1.xml.rels':'<Relationships><Relationship Id="pic" Target="../media/image1.png"/></Relationships>',
+    'ppt/media/image1.png':image,
+    'ppt/slides/slide2.xml':'<slide><p><t>实验结论</t></p></slide>',
+  });
+  pack('note.docx',{'word/document.xml':'<document><p><t>文件摘要</t></p></document>'});
+  pack('bundle.zip',{'目录/内部.txt':'not rendered'});
+  const wav=Buffer.alloc(8044,128);
+  wav.write('RIFF');wav.writeUInt32LE(8036,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);
+  wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);wav.writeUInt32LE(8000,28);
+  wav.writeUInt16LE(1,32);wav.writeUInt16LE(8,34);wav.write('data',36);wav.writeUInt32LE(8000,40);
+  writeFileSync(join(dir,'tone.wav'),wav);
+  // Two 16px solid-color frames recorded from a test canvas (VP8).
+  writeFileSync(join(dir,'clip.webm'),Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAGnEU2bdLlNu4tTq4QVSalmU6yBbk27i1OrhBZUrmtTrIGTTbuLU6uEH0O2dVOsgdRNu4xTq4QcU7trU6yCAZXsrgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBEiYRDA6tETYCGQ2hyb21lV0GGQ2hyb21lFlSua7yuuteBAXPFh3NMiYopKbiDgQFV7oEBhoVWX1ZQOOCdsIEQuoEQU8CBAVWwkFWxgQFVuYECVbqBDVW7gQEfQ7Z1AQAAAAAAALXngQCg5aG6gQAAAPACAJ0BKhAAEAAABwiFhYiZhIgBJBATrVAfwB/AEGptsP799UH/0mjVPx9pb/774Zb3b/zFAHWhpqak7oEBpZ8QAgCdASoQABAAAAcIhYWImYSIASQQAGBrAP7/uoMAoMmhqIEAgwCxAQAAEAkgAMABgf+gYAYQ/vKpf/0mjVPx9pb/7/VeL+B/64B1oZmml+6BAaWS0QEAABAJIADAAMLBf6AAQAAA+4EAHFO7a427i7OBALeG94EB8YHU','base64'));
+  await send('[母图](样例/原%20图.png) · ![第二张](样例/second.png)\n\n[表格](样例/table.xlsx) [幻灯](样例/slides.pptx) [文档](样例/note.docx) [目录](样例/bundle.zip) [声音](样例/tone.wav) [视频](样例/clip.webm)');
+  const thumbs=p.locator('main .chat-thumb');
+  const link=(name:string)=>p.locator('main .chat-file').filter({hasText:name}).click();
+  try{
+    await thumbs.nth(1).locator('img').waitFor();
+    assert.equal(await thumbs.count(),2);
+    await composer.fill('草稿保留');
+    await thumbs.first().click();
+    await p.locator('.photo-stage img').waitFor();
+    await button('放大图片').click();
+    await button('下一张图片').click();
+    await p.locator('.photo-stage img[alt="second.png"]').waitFor();
+    await p.locator('.photo-stage').click({button:'right'});
+    await button('另存为').waitFor();
+    await p.keyboard.press('Escape');
+    await button('关闭图片').click();
+    const saved=join(dir,'saved.png');
+    await instance.evaluate(({dialog,BrowserWindow},path)=>{
+      BrowserWindow.getAllWindows()[0].focus();
+      dialog.showSaveDialog=async()=>({canceled:false,filePath:path});
+    },saved);
+    await thumbs.first().click({button:'right'});
+    await button('另存为').click();
+    await until(()=>existsSync(saved)&&readFileSync(saved).length===image.length);
+    assert.deepEqual(readFileSync(saved),image);
+    await link('表格');
+    await p.locator('.preview-table').getByText('记录数').waitFor();
+    assert.equal(await p.locator('.preview-table td').count(),3);
+    await p.getByLabel('工作表选择').selectOption('1');
+    await p.locator('.preview-table').getByText('第二张表').waitFor();
+    await link('幻灯');
+    await p.locator('.office-preview article img').waitFor();
+    await shot('workspace-media');
+    await button('下一页').click();
+    await p.locator('.office-preview').getByText('实验结论').waitFor();
+    await link('文档');
+    await p.locator('.office-preview').getByText('文件摘要').waitFor();
+    await link('目录');
+    await p.locator('.preview-table').getByText('目录/内部.txt').waitFor();
+    await link('视频');
+    await p.waitForFunction(()=>document.querySelector<HTMLVideoElement>('video.media-player')?.videoWidth===16);
+    assert.equal(await p.locator('video.media-player').evaluate(n=>(n as HTMLVideoElement).paused),true);
+    await link('声音');
+    await p.waitForFunction(()=>document.querySelector('audio.media-player')?.getAttribute('src')?.startsWith('blob:'));
+    await p.waitForFunction(()=>document.querySelector<HTMLAudioElement>('audio.media-player')?.duration===1);
+    assert.equal(await composer.inputValue(),'草稿保留');
+    await size(390,830);
+    await thumbs.first().dispatchEvent('pointerdown',{pointerType:'touch',isPrimary:true,button:0});
+    await button('另存为').waitFor();
+    await p.keyboard.press('Escape');
+    await link('表格');
+    await p.locator('.preview-table').getByText('记录数').waitFor();
+    await shot('phone-media');
+  }catch(e){await shot('failed-media');throw e;}
+});

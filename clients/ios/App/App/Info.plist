@@ -10,6 +10,8 @@
     <string>用麦克风听写消息，音频经已配对的服务器发送给配置的语音识别服务。</string>
     <key>NSCameraUsageDescription</key>
     <string>扫描另一台设备上的 BotMeld 配对码或拍摄附件。</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>将你选择的原图保存到相册。</string>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>选择要添加到对话中的照片或配对二维码截图。</string>
     <key>NSLocalNetworkUsageDescription</key>

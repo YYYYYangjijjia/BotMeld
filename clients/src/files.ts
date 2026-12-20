@@ -11,7 +11,7 @@ export function sizeLabel(n: number) {
   if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KiB';
   return (n / 1024 / 1024).toFixed(1) + ' MiB';
 }
-function encode(bytes: Uint8Array) {
+export function encode(bytes: Uint8Array) {
   let binary = '';
   for (let n = 0; n < bytes.length; n += 8192) binary += String.fromCharCode(...bytes.subarray(n, n + 8192));
   return btoa(binary);

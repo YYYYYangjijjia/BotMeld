@@ -26,6 +26,7 @@
     "smoke:controls": "node scripts/controls.ts"
   },
   "dependencies": {
+    "sharp": "0.35.5",
     "smol-toml": "1.9.1",
     "ws": "8.23.3"
   },

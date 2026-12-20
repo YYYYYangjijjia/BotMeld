@@ -148,6 +148,10 @@ export class ProjectDirectories {
       writable: !!e.writable && canWrite(),
     }));
   }
+  folderFor(scope: Scope, path: string) {
+    if (scope.kind !== 'project') return;
+    return this.extras(scope.id).find(e => within(path, e.path))?.id;
+  }
   extra(scope: Scope, id: string) {
     if (scope.kind !== 'project' || this.work.ledger.removed(scope.id)) throw restricted();
     const e = this.extras(scope.id).find((item) => item.id === id);

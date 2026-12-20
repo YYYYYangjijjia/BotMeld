@@ -92,13 +92,28 @@ function Document({ source }: { source: Source }) {
 }
 
 export function ProjectFiles({ projectId, children }: { projectId?: string; children: ReactNode }) {
-  const { api, data, current, home, open } = useUI();
+  const { api, data, current, home, open, linkedFile } = useUI();
   const [path, set] = useState('');
   const [source, choose] = useState<Source>();
   const [folder, setFolder] = useState('');
   const scope = projectId ?? (current?.scope.kind==='project' ? current.scope.id : undefined);
   const folders = scope ? home.projectFolders?.[scope] : undefined;
   const [remote, switchTo] = useState(false);
+  const [follow, setFollow] = useState(!!linkedFile);
+  const speaker = home.members.find(m => m.id === linkedFile?.memberId);
+  const same = speaker && (scope ? speaker.scope.kind === 'project' && speaker.scope.id === scope
+    : speaker.scope.kind === 'private' && speaker.scope.id === current?.scope.id);
+  const link = useRead('file-link:' + JSON.stringify(linkedFile),
+    () => api.call('fileLink', { memberId: linkedFile!.memberId, path: linkedFile!.path, preview: false }), false, follow && !!same);
+  useEffect(() => {
+    if (!follow || !link.value || !same) return;
+    const { folder, path, item } = link.value;
+    const location = scope ? { projectId:scope, folder } : { memberId: speaker.id };
+    setFolder(folder ?? '');
+    set(path.split('/').slice(0,-1).join('/'));
+    choose({ location, path, item });
+    setFollow(false);
+  }, [follow, link.value, same, scope, speaker]);
   const admin = home.serverFolders && data.account?.manage;
   const work: FileLocation | undefined = scope
     ? { projectId:scope, ...(folder && { folder }) }
@@ -111,10 +126,15 @@ export function ProjectFiles({ projectId, children }: { projectId?: string; chil
     'files:' + JSON.stringify(location) + ':' + path,
     () => api.call('projectFiles', { ...location, path }),
     false,
-    !!location && !source,
+    !!location && !source && !follow,
   );
   const v = result.value;
   const heading = source?.path || path;
+  if (follow) return <section className="group">
+    <button className="link" onClick={() => setFollow(false)}><ArrowLeft size={15} />{tr('返回文件列表')}</button>
+    <h3>{linkedFile?.path.split('/').at(-1)}</h3>
+    {same ? <Loading error={link.error} retry={link.retry} /> : <Empty>{tr('来源已不可用')}</Empty>}
+  </section>;
   return (
     <>
       {location && (

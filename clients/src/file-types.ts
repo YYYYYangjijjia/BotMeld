@@ -1,11 +1,34 @@
+const types: Record<string, string> = {
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  zip: 'application/zip',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  mov: 'video/quicktime',
+  ogv: 'video/ogg',
+  mkv: 'video/x-matroska',
+  webm: 'video/webm',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  flac: 'audio/flac',
+  aac: 'audio/aac',
+  m4a: 'audio/mp4',
+  oga: 'audio/ogg',
+  ogg: 'audio/ogg',
+  opus: 'audio/ogg',
+  weba: 'audio/webm',
+};
+
 // Preview only. The original bytes always go to the user's save dialog.
 export function mime(name: string) {
   const extension = name.split('.').at(-1)?.toLowerCase() ?? '';
   if (['png', 'gif', 'webp', 'bmp', 'avif'].includes(extension)) return 'image/' + extension;
   if (extension === 'jpg' || extension === 'jpeg') return 'image/jpeg';
+  if (Object.hasOwn(types, extension)) return types[extension];
   if (extension === 'pdf') return 'application/pdf';
   if (
-    /\.(md|markdown|mdx|txt|log|csv|tsv|json[cl]?|ya?ml|toml|tsx?|[mc]?jsx?|py|rs|c|cpp|h|css|html?|xml|svg|sql|sh|java|go|rb|ini|diff|patch|r|swift|kt|dart|tex|bib|rst|vue|srt)$/i.test(
+    /\.(md|markdown|mdx|txt|log|csv|tsv|json[cl]?|ya?ml|toml|tsx?|[mc]?jsx?|py|rs|c|cpp|h|css|html?|xml|svg|sql|sh|java|go|rb|ini|diff|patch|r|swift|kt|dart|tex|bib|rst|vue|srt|vtt|ps1|conf|lua|gradle|php|ipynb|ndjson|ics|cs|scala|properties|env|m|jl|sass|scss|ass)$/i.test(
       name,
     )
   )

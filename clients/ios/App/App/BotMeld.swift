@@ -1,4 +1,5 @@
 import UIKit
+import Photos
 import Foundation
 import Security
 import UserNotifications
@@ -334,6 +335,45 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
         }
         guard let pair = account else { throw Failure("not_paired") }
         switch action {
+        case "savePhoto", "saveFile":
+            let name = text("name"), content = text("content")
+            guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains("\\"),
+                  name.utf8.count <= 255, name.rangeOfCharacter(from: .controlCharacters) == nil,
+                  content.utf8.count <= 44739244, let bytes = Data(base64Encoded: content),
+                  bytes.count <= 33554432, UIApplication.shared.applicationState == .active
+            else { throw Failure("save_failed") }
+            if action == "savePhoto" {
+                let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+                guard access == .authorized || access == .limited else { throw Failure("photo_denied") }
+                guard generation == epoch else { throw Failure("not_paired") }
+                do {
+                    try await PHPhotoLibrary.shared().performChanges {
+                        let options = PHAssetResourceCreationOptions()
+                        options.originalFilename = name
+                        PHAssetCreationRequest.forAsset().addResource(with: .photo, data: bytes, options: options)
+                    }
+                } catch { throw Failure("save_failed") }
+                return true
+            }
+            guard let controller = bridge?.viewController, controller.presentedViewController == nil
+            else { throw Failure("save_failed") }
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let file = folder.appendingPathComponent(name)
+            try bytes.write(to: file, options: [.atomic, .completeFileProtection])
+            let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+            if let popover = share.popoverPresentationController {
+                popover.sourceView = controller.view
+                popover.sourceRect = CGRect(x: controller.view.bounds.midX, y: controller.view.bounds.midY, width: 1, height: 1)
+            }
+            return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, Error>) in
+                share.completionWithItemsHandler = { _, completed, _, error in
+                    if error != nil { continuation.resume(throwing: Failure("save_failed")) }
+                    else { continuation.resume(returning: completed) }
+                }
+                controller.present(share, animated: true)
+            }
         case "drafts":
             let file = try pair.draftURL()
             if let data = call.getString("contents") {

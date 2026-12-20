@@ -275,7 +275,7 @@ function Bubble({ m }: { m: Message }) {
             )}
           </div>
         ) : (
-          <Rich text={m.text} />
+          <Rich text={m.text} links={!!ui.home.fileLinks && m.direction === 'out' && m.status === 'complete' && !!who && !who.direct && !who.quick} />
         )}
         {!m.withdrawn && <Chips files={m.attachments} />}
         {m.status === 'streaming' && <span className="pulse" aria-label={tr("正在输入")} />}

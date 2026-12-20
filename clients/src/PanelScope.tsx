@@ -55,7 +55,7 @@ export function PanelScope({ route, setRoute, visible, open, children, ...contro
       : desk;
   const session = home.sessions.find((s) => s.id === current.sessionId);
   const activeBoard = sameProject ? data.board : board.value;
-  const changeTab = (tab: PanelRoute['tab']) => setRoute({ ...route, tab, full: true });
+  const changeTab = (tab: PanelRoute['tab']) => setRoute({ ...route, tab, full: true, linkedFile: undefined });
   const error = route.tab === 'board' ? board : remote;
   return (
     <Context
@@ -67,6 +67,7 @@ export function PanelScope({ route, setRoute, visible, open, children, ...contro
         session,
         open,
         panel: route.tab,
+        linkedFile: route.linkedFile,
         show: changeTab,
         data: { ...data, desk: scoped, board: activeBoard },
         tasks: [...(scoped?.current ?? []), ...(scoped?.history ?? [])],

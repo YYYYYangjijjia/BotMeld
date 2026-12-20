@@ -66,6 +66,7 @@ export type Home = Snapshot & {
   connections?: boolean;
   library?:boolean;
   memberFiles?: boolean;
+  fileLinks?: boolean;
   serverFolders?: boolean;
   directoryAccess?: boolean;
   memoryTools?: boolean;
@@ -127,6 +128,7 @@ export type Results = {
   requests: ReturnType<Runtime['decisions']['list']>;
   operations: ReturnType<Runtime['deviceActions']['page']>;
   postMessage: Receipt;
+  fileLink: Awaited<ReturnType<Work['files']['link']>>;
   projectFiles: Awaited<ReturnType<Work['files']['browse']>>;
   repositories: Awaited<ReturnType<Work['files']['repositories']['command']>>;
   memory: ReturnType<Runtime['notes']['list']>;

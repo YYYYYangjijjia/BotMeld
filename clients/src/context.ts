@@ -23,6 +23,7 @@ export type PanelRoute = {
   kind: 'project' | 'bot' | 'session';
   id: string;
   tab: Panel;
+  linkedFile?: { memberId: string; path: string; serial: number };
   full: boolean;
 };
 export type HomePage = 'messages' | 'projects' | 'me';
@@ -102,6 +103,8 @@ type Workspace = {
   online: boolean;
   panel: Panel;
   show: (panel: Panel) => void;
+  linkedFile?: PanelRoute['linkedFile'];
+  showFile: (member: Member, path: string) => void;
   showProject: (project: Project, tab?: Panel) => void;
   showBot: (member: Member, tab?: Panel) => void;
   navigateBack: () => void;

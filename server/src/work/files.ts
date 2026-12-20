@@ -48,6 +48,26 @@ export class WorkFiles {
     if (scope.kind === 'project') return this.browse(scope.id, path, chunk);
     return projectFiles(this.root, safeId(scope.id), path, undefined, chunk, 'bots');
   }
+  // Resolve links in the originating workspace, never in the currently open
+  // sidebar, the Server process cwd or the device's filesystem.
+  async link(scope: Scope, href: string, preview: boolean) {
+    const invalid = () => new Fault('invalid_project_path', 400);
+    if (!href || href.length > 2048 || /[\\\0]/.test(href) ||
+        href.replace(/^\//, '').split('/').some(n => !n || n === '.' || n === '..')) throw invalid();
+    const folders = this.repositories.directories;
+    const absolute = href.startsWith('/');
+    const folder = absolute ? folders.folderFor(scope, href) : /^(dir_[0-9a-f]{18})\//.exec(href)?.[1];
+    const current = () => folder ? folders.extra(scope, folder) : this.repositories.resolve(scope);
+    const link = current();
+    const base = absolute && (link?.path ?? this.directory(scope, false));
+    if (base && !href.startsWith(base + '/')) throw invalid();
+    const path = base ? href.slice(base.length + 1) : folder ? href.slice(folder.length + 1) : href;
+    const group = scope.kind === 'project' ? 'projects' : 'bots';
+    const result = await projectFiles(link?.path ?? this.root, scope.id, path, link?.identity, undefined,
+      group, undefined, preview ? 'thumbnail' : 'file');
+    if (current()?.identity !== link?.identity) throw new Fault('project_file_changed', 409);
+    return { ...result, path, folder };
+  }
   external(scope: Scope) {
     return this.linked?.external(scope) ?? false;
   }

@@ -549,7 +549,7 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
 }
 
 export function ReportView({ taskId, version, botId }: { taskId: string; version: number; botId: string }) {
-  const { api, online, tasks, say } = useUI();
+  const { api, online, tasks, say, home } = useUI();
   const { busy, run } = useAction();
   const save = api.platform.saveFile;
   const { value, error, retry } = useRead(
@@ -558,7 +558,10 @@ export function ReportView({ taskId, version, botId }: { taskId: string; version
     true,
   );
   if (!online || !value) return <Loading error={error} retry={retry} />;
-  const title = tasks.find((t) => t.taskId === taskId)?.title ?? tr('成果报告');
+  const task = tasks.find((t) => t.taskId === taskId);
+  const title = task?.title ?? tr('成果报告');
+  const speaker = task && home.members.find(m => (m.id === task.executor?.id || m.id === task.ownerId)
+    && m.scope.id === task.scope.id && m.scope.kind === task.scope.kind);
   return (
     <article className="report">
       <div className="row">
@@ -585,7 +588,7 @@ export function ReportView({ taskId, version, botId }: { taskId: string; version
         )}
         <CopyButton label={tr("复制报告")} text={value.markdown} />
       </div>
-      <Rich text={value.markdown} />
+      <Rich text={value.markdown} links={!!speaker && !!home.fileLinks} speaker={speaker} />
     </article>
   );
 }
