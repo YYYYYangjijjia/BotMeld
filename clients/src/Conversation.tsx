@@ -775,7 +775,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
       <div className="composer-buttons row">
         {phone ? (
           <PhoneActions
-            key={key}
+            key={'actions:' + key}
             disabled={voice.active || busy || progress !== undefined}
             files={supports ? add : undefined}
             {...{ paste, delegate, remind, mention }}

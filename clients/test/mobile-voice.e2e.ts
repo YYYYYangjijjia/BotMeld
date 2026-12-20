@@ -103,6 +103,33 @@ test(
       await field.press('Enter');
       await p.locator('main .theirs').first().waitFor();
       await size(375, 667);
+      const scope = p.locator('main .phone-target .scope');
+      const toolbar = p.locator('main .composer-buttons');
+      await field.fill('仅 Alice 的草稿');
+      // The actions and voice controls are keyed siblings. Neither may outlive a draft switch.
+      const switchAudience = async (team: boolean, draft: string) => {
+        await scope.click();
+        assert.equal(await scope.getAttribute('aria-pressed'), String(team));
+        assert.equal(await toolbar.locator('.phone-plus').count(), 1);
+        assert.equal(await toolbar.locator('input[type=file]').count(), team ? 0 : 3);
+        assert.equal(await pad.count(), 1);
+        assert.equal(await toolbar.locator('.send').count(), 1);
+        assert.equal(await field.inputValue(), draft);
+      };
+      await switchAudience(true, '');
+      await field.fill('共享板的草稿');
+      await button('消息操作').click();
+      await p.locator('.phone-actions').getByRole('button', { name: '提及成员' }).waitFor();
+      assert.equal(await p.locator('.phone-actions').getByText('拍照').count(), 0);
+      await p.locator('.phone-actions').getByText('取消').click();
+      for (let i = 0; i < 5; i++) {
+        await switchAudience(false, '仅 Alice 的草稿');
+        await switchAudience(true, '共享板的草稿');
+      }
+      await field.clear();
+      await switchAudience(false, '仅 Alice 的草稿');
+      await field.clear();
+      await shot('phone-voice-scope');
       await button('消息操作').click();
       for (const title of ['拍照', '相册', '文件', '粘贴', '派工', '定时提醒'])
         await p.locator('.phone-actions').getByRole('button', { name: title }).waitFor();
