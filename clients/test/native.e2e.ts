@@ -514,6 +514,43 @@ for (const change of ['rebind', 'disappear'] as const)
     },
   );
 
+test('team proposals follow the matching reply on phone and desktop and retain individual decisions', { timeout: 45000 }, async t => {
+  const { p, size, shot, app, sid } = await launch(t);
+  const composer = p.getByRole('textbox', { name: '消息', exact: true });
+  await composer.fill('请提议组建研究团队');
+  await composer.press('Enter');
+  const reply = p.locator('main .theirs').filter({ hasText: '等待你确认创建后' });
+  await reply.waitFor();
+  const group = p.locator('main .bot-proposals');
+  await group.getByText('5 项待确认').waitFor();
+  assert.equal(await group.count(), 1);
+  assert.equal(await p.locator('.mine .bot-proposal').count(), 0);
+  const rows = group.locator('.bot-proposal');
+  assert.deepEqual(await rows.locator('summary b').allTextContents(), ['Sophia', 'Nova', 'Iris', 'Atlas', 'Athena']);
+  for (const width of [1440, 375]) {
+    await size(width, 800);
+    const box = (await group.boundingBox())!;
+    const answer = (await reply.boundingBox())!;
+    assert.ok(box.y >= answer.y + answer.height && box.y < answer.y + answer.height + 25);
+    assert.equal(box.x, answer.x);
+    assert.ok(await group.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await shot('team-proposals-' + width);
+  }
+  await rows.nth(2).locator('summary').click();
+  await rows.nth(2).getByRole('button', { name: '放弃提案' }).click();
+  await group.getByText('4 项待确认').waitFor();
+  await rows.nth(2).getByText('已放弃提案').waitFor();
+  await size(1440, 900);
+  await composer.fill('下一条消息');
+  await composer.press('Enter');
+  await p.locator('main .theirs').nth(1).waitFor();
+  assert.equal(await rows.count(), 5);
+  assert.ok((await group.boundingBox())!.y < (await p.locator('main .mine').last().boundingBox())!.y);
+  const source = app.messages.page(sid).messages[0]!;
+  await app.command({ kind: 'withdraw', id: 'withdrawTeam', sessionId: sid, messageId: source.id, version: source.version });
+  await group.waitFor({ state: 'detached' });
+});
+
 test(
   'resident Bot creation and linking to a personal native session have separate human confirmations',
   { timeout: 45000 },

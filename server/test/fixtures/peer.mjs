@@ -47,6 +47,14 @@ let assignment;
 let selected;
 const lengths = [];
 const callbacks = new Map();
+const teamNames = ['Sophia', 'Nova', 'Iris', 'Atlas', 'Athena'];
+function proposeMember(i) {
+  call('member-' + i, 'bot_propose', {
+    name: teamNames[i],
+    title: ['首席科研合作者', '独立科研审查员', '实验设计与科学验证研究员', '主代码与实验负责人', '文献研究与知识管理负责人'][i],
+    instructions: '独立完成分配的研究工作并提交报告。',
+  });
+}
 function assigned(text) {
   if (text.startsWith('[BotMeld handoff:')) text = text.split('[Current input]\n').at(-1);
   const brief = text.startsWith('Execute the following assigned work.');
@@ -183,6 +191,13 @@ input.on('close', () => {
 for await (const line of input) {
   const { id, method, params: p, result: value, error } = JSON.parse(line);
   if (!method) {
+    if (typeof id === 'string' && id.startsWith('member-')) {
+      const next = Number(id.slice(7)) + 1;
+      if (!value?.success) answer('Proposal failed');
+      else if (next < teamNames.length) proposeMember(next);
+      else answer('等待你确认创建后，我再核验团队成员并组织项目初始化。');
+      continue;
+    }
     if (id === 'native-owner-list' && value?.success) {
       const { items } = JSON.parse(value.contentItems[0].text);
       call('native-owner-decision','native_session',{operation:'decide', requestId:assignment.requestId,keys:[items[0].key]});
@@ -590,6 +605,10 @@ for await (const line of input) {
       }
       if (text === 'Test folder request') {
         call('folder-grant','directory_request',{path:'Data/Study',mode:'read',reason:'Read notes'});
+        break;
+      }
+      if (text === '请提议组建研究团队') {
+        proposeMember(0);
         break;
       }
       if (text.startsWith('Test tool:')) {

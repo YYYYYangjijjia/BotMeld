@@ -1,5 +1,6 @@
 import { tr, translated, locale } from './locale.ts';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { feedbackAnchors } from './timeline.ts';
 import { Chips } from './Attachments.tsx';
 import { MonitorProposals } from './Monitors.tsx';
 import { relayFrom } from './native-state.ts';
@@ -16,6 +17,7 @@ import {
   Pencil,
   RefreshCw,
   SquareTerminal,
+  UsersRound,
   Undo2,
   X,
 } from 'lucide-react';
@@ -278,8 +280,6 @@ function Bubble({ m }: { m: Message }) {
         {!m.withdrawn && <Chips files={m.attachments} />}
         {m.status === 'streaming' && <span className="pulse" aria-label={tr("正在输入")} />}
       </div>
-      {mine && !m.withdrawn && <><BotProposals message={m} /><Agreement message={m} /><ExtensionFeedback message={m} /></>}
-      {mine && !m.withdrawn && <MonitorProposals message={m} />}
       {source && !m.withdrawn && (
         <button
           className="chip provenance"
@@ -513,6 +513,7 @@ export function Messages() {
   const pending = data.outbox.filter(
     (i) => i.sessionId === selected && !timeline?.messages.some((m) => m.id === i.id),
   );
+  const feedback = useMemo(() => feedbackAnchors(timeline?.messages ?? []), [timeline?.messages]);
   const items = useMemo(() => {
     if (!timeline) return [];
     const all: Block[] = [
@@ -620,8 +621,8 @@ export function Messages() {
               )}
               {timeline.limited && <small>{tr("操作记录仅显示最近一部分")}</small>}
               {!items.length && !pending.length && !active && <Greeting />}
-              {items.map((b, i) => (
-                <div key={b.message?.id ?? 'step' + b.seq}>
+              {items.flatMap((b, i) => [
+                <div key={b.message ? 'message:' + b.message.id : 'step:' + b.seq}>
                   {(!i || day(b.at) !== day(items[i - 1].at)) && <div className="day">{day(b.at)}</div>}
                   {b.message ? (
                     <Bubble m={b.message} />
@@ -630,8 +631,16 @@ export function Messages() {
                   ) : (
                     <Tools items={b.items!} />
                   )}
-                </div>
-              ))}
+                </div>,
+                ...((b.message && feedback.get(b.message.id)) ?? []).map((source) => (
+                  <Fragment key={'feedback:' + source.id}>
+                    <BotProposals message={source} />
+                    <Agreement message={source} />
+                    <ExtensionFeedback message={source} />
+                    <MonitorProposals message={source} />
+                  </Fragment>
+                )),
+              ])}
             </>
           )}
           {pending.map((m) => (
@@ -680,7 +689,24 @@ function BotProposals({ message }: { message: Message }) {
     (p) => p.messageId === message.id && p.sourceVersion === message.version,
   );
   if (!proposals?.length) return null;
-  return proposals.map((p) => {
+  const pending = proposals.filter((p) => p.status === 'pending' && !p.boundAt).length;
+  const heading = proposals.every((p) => p.profile)
+    ? tr('提议创建常驻助手')
+    : proposals.every((p) => !p.profile)
+      ? tr('提议绑定原生会话')
+      : tr('成员与会话提议');
+  return (
+    <section className="bot-proposals" aria-label={heading}>
+      <div className="proposal-heading">
+        <UsersRound size={16} aria-hidden />
+        <strong>{memberName(home, proposals[0].author)} · {heading}</strong>
+        {!!pending && <span>{tr('{0} 项待确认', String(pending))}</span>}
+      </div>
+      {proposals.map(renderProposal)}
+    </section>
+  );
+
+  function renderProposal(p: NonNullable<Timeline['botProposals']>[number]) {
     const { profile } = p;
     const scope = p.projectId ? home.projects.find((v) => v.id === p.projectId)?.name : tr('全局助手');
     const created = home.members.find((m) => m.id === p.memberId);
@@ -719,10 +745,12 @@ function BotProposals({ message }: { message: Message }) {
       ));
     if (!profile)
       return (
-        <div className="agreement bot-proposal" key={p.id}>
+        <div className="bot-proposal" key={p.id}>
           <details open={!p.boundAt && p.status === 'pending'}>
             <summary>
-              {p.status === 'dismissed' ? tr('已放弃提案') : tr('提议绑定原生会话')} · {scope}
+              <b>{scope}</b>
+              <small>{p.boundAt ? tr('已绑定') : p.status === 'dismissed' ? tr('已放弃提案') : tr('绑定原生会话')}</small>
+              <ChevronRight size={16} aria-hidden />
             </summary>
             <div className="plain">{p.hint}</div>
             {bind}
@@ -735,16 +763,14 @@ function BotProposals({ message }: { message: Message }) {
         </div>
       );
     return (
-      <div className="agreement bot-proposal" key={p.id}>
-        <details>
+      <div className="bot-proposal" key={p.id}>
+        <details onToggle={(e) => {
+          if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' });
+        }}>
           <summary>
-            {p.status === 'pending'
-              ? tr('提议创建常驻助手')
-              : p.status === 'created'
-                ? tr('已创建 ')
-                : tr('已放弃提案')}
-            {' · '}
-            <b>{profile.name}</b> · {profile.title}
+            <span><b>{profile.name}</b><small>{profile.title}</small></span>
+            <small>{p.status === 'pending' ? tr('查看提议') : p.status === 'created' ? tr('已创建 ') : tr('已放弃提案')}</small>
+            <ChevronRight size={16} aria-hidden />
           </summary>
           <small>
             {scope} · {providerName(profile.provider)} · {profile.model ?? tr('默认模型')} ·{' '}
@@ -783,7 +809,7 @@ function BotProposals({ message }: { message: Message }) {
         </details>
       </div>
     );
-  });
+  }
 }
 
 function Agreement({ message }: { message: Message }) {

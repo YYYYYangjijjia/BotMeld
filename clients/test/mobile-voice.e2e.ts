@@ -102,6 +102,17 @@ test(
       await field.fill('请参考这篇论文。');
       await field.press('Enter');
       await p.locator('main .theirs').first().waitFor();
+      const desktop = p.locator('main .composer-buttons');
+      await field.fill('私聊草稿');
+      for (let n = 0; n < 12; n++) {
+        const team = n % 2 === 0;
+        await desktop.locator('.scope').click();
+        assert.equal(await desktop.locator('.scope').getAttribute('aria-pressed'), String(team));
+        assert.equal(await desktop.locator('input[type=file]').count(), team ? 0 : 1);
+        assert.equal(await desktop.locator('.send').count(), 1);
+        assert.equal(await desktop.getByRole('button', { name: '提及成员' }).count(), team ? 1 : 0);
+        assert.equal(await field.inputValue(), team ? '' : '私聊草稿');
+      }
       await size(375, 667);
       const scope = p.locator('main .phone-target .scope');
       const toolbar = p.locator('main .composer-buttons');

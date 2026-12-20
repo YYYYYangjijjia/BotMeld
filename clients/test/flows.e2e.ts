@@ -1915,6 +1915,44 @@ test(
   },
 );
 
+test('service monitor drops resolved failures from connections with identical tool names', { timeout: 35000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'bm-monitor-tools-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  const { app, button, sheet, size } = await open(t, [
+    { id: 'social', kind: 'service', name: 'TikHub', provider: 'tikhub' },
+  ], false, undefined, { root });
+  const service = app.work.connections!;
+  const at = Date.now();
+  let tools = ['lookup', 'lookup'];
+  service.probe = async provider => ({kind: 'service', provider, state: 'verified'});
+  service.observations = r => ({
+    ...r, state: 'partial', failures: tools.map(tool => ({tool, problem: 'denied', at, httpStatus: 403})),
+  });
+  const peer = { id: 'server', manage: true };
+  const item = app.monitors.page(peer).items.find(x => x.id === 'social')!;
+  app.monitors.command(peer, {
+    id: 'enableSocial', kind: 'save', target: item.id, revision: item.revision,
+    interval: 300, notify: false, paused: false,
+  });
+  await button('设置').click();
+  await sheet.getByRole('button', {name: /服务与状态/}).click();
+  await button('查看监控详情 · TikHub').click();
+  const failures = sheet.locator('small.caution').filter({hasText: '403'});
+  await failures.nth(1).waitFor();
+  assert.equal(await failures.count(), 2);
+  for (const width of [1440, 375]) {
+    await size(width, 800);
+    tools = ['search'];
+    await button('同步最新状态').click();
+    await failures.filter({hasText: 'search'}).waitFor();
+    assert.equal(await failures.count(), 1);
+    tools = ['lookup', 'lookup'];
+    await button('同步最新状态').click();
+    await failures.filter({hasText: 'lookup'}).nth(1).waitFor();
+    assert.equal(await failures.count(), 2);
+  }
+});
+
 test(
   'Windows owner changes device permissions without losing the other client draft',
   { timeout: 45000 },

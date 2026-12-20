@@ -5,7 +5,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { connected, request } from '../../server/test/connected.ts';
 import { timeline, workspace } from '../../server/src/workspace.ts';
-import { projectEvents } from '../src/timeline.ts';
+import { feedbackAnchors, projectEvents } from '../src/timeline.ts';
 import { until } from '../../server/test/util.ts';
 import { Client } from '../src/client.ts';
 import { inviteText, parseInvite, type Frame, type Platform, type Route } from '../src/platform.ts';
@@ -269,6 +269,23 @@ test('streamed output appears before completion and an interrupted stream stays 
   hold.resolve();
   await until(() => client.snapshot().refresh > before);
   check();
+});
+
+test('proposal anchors match the source version and reply turn, including silent and multi-output turns', async (t) => {
+  const { w, app, chat } = await setup(t);
+  w.register('alice');
+  await chat('alice', 'initial');
+  const messages = () => timeline(app, 'alice', 0, 50).messages;
+  await until(() => messages().some(m => m.direction === 'out' && m.status === 'complete'));
+  const [source, reply] = messages();
+  assert.ok(source.turnId && reply.turnId === source.turnId);
+  assert.deepEqual(feedbackAnchors([source]).get(source.id), [source]);
+  const final = { ...reply, id: 'final', seq: reply.seq + 1 };
+  const unrelated = { ...reply, id: 'other', turnId: 'other', seq: final.seq + 1 };
+  assert.deepEqual([...feedbackAnchors([source, reply, final, unrelated])], [[final.id, [source]]]);
+  const edited = { ...source, version: source.version + 1 };
+  assert.deepEqual([...feedbackAnchors([edited, reply])], [[source.id, [edited]]]);
+  assert.equal(feedbackAnchors([{ ...source, withdrawn: true }, reply]).size, 0);
 });
 
 test('live human edits and withdrawals keep their place, invalidate quotes and exclude internal inputs', async (t) => {

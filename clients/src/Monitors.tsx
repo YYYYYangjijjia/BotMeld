@@ -352,8 +352,9 @@ function Measurements({ m }: { m: Monitor }) {
         {!!r.failures?.length && (
           <>
             <b>{tr('近 24 小时仍未恢复的调用')}</b>
-            {r.failures.map((f) => (
-              <div key={f.tool}>
+            {/* Multiple connections can report the same tool at the same time. These rows have no local state. */}
+            {r.failures.map((f, index) => (
+              <div key={index}>
                 <small className="caution">
                   {f.tool} · {health[f.problem]} {f.httpStatus}
                 </small>{' '}

@@ -1,5 +1,31 @@
 import type { Entry, Timeline, Message, Tool, Member, Ref } from './api.ts';
 
+// Feedback belongs to the original instruction for authorization, but is presented
+// after its Bot's last reply. A silent turn still needs a visible place to act.
+export function feedbackAnchors(messages: Message[]) {
+  const sources = new Map<string, Message>();
+  const replies = new Map<string, Message>();
+  for (const m of messages) {
+    if (m.withdrawn) continue;
+    if (m.direction === 'in' && m.source === 'user') sources.set(m.id, m);
+    if (m.direction !== 'out' || m.source !== 'bot') continue;
+    for (const ref of m.references) {
+      const source = sources.get(ref.messageId);
+      if (!ref.valid || !source || source.version !== ref.version || source.sessionId !== m.sessionId) continue;
+      if (source.turnId && m.turnId !== source.turnId) continue;
+      replies.set(source.id, m);
+    }
+  }
+  const groups = new Map<string, Message[]>();
+  for (const source of sources.values()) {
+    const id = replies.get(source.id)?.id ?? source.id;
+    const group = groups.get(id);
+    if (group) group.push(source);
+    else groups.set(id, [source]);
+  }
+  return groups;
+}
+
 // The stream can overtake both the HTTP receipt and the next history page.
 // Project only visible human inputs. Internal wakeups share the event name.
 function inputMessage({ event: e, sessionId, source, seq, at }: Entry, old?: Message): Message | undefined {

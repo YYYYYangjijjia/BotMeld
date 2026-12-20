@@ -263,6 +263,7 @@
   width: auto;
 }
 .mon-proposal {
+  margin-bottom: 15px;
   max-width: 100%;
   width: 392px;
   background: var(--card);
