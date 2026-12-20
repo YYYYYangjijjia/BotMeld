@@ -1,17 +1,27 @@
 {
   "name": "BotMeld",
   "identifier": "app.botmeld.mobile.source",
-  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.20/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.21/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   "website": "https://github.com/YYYYYangjijjia/BotMeld",
   "apps": [
     {
       "name": "BotMeld",
       "bundleIdentifier": "app.botmeld.mobile",
       "developerName": "YYYYYangjijjia",
-      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.20/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.21/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "subtitle": "个人助手、团队与项目",
       "localizedDescription": "连接你自己的 BotMeld Server，查看消息、跟进任务和处理请求。",
       "versions": [
+        {
+          "version": "0.3.21",
+          "buildVersion": "16",
+          "minOSVersion": "15.0",
+          "date": "2026-12-20T09:45:29Z",
+          "localizedDescription": "消息按项目折叠，点协调者旁的箭头查看其他成员对话。项目命令可在审批卡或工作能力设置中持续授权并随时撤销。任务详情显示负责人核查、异常原因和手动干预入口。配套新版 Server 支持派工 Bot 代批、验收、直接处理委托和防止重复唤醒，修复 Antigravity 偶发漏交报告与等待审批超时。",
+          "downloadURL": "https://github.com/YYYYYangjijjia/BotMeld/releases/download/ios-v0.3.21/BotMeld-0.3.21-16-iphoneos-unsigned.ipa",
+          "size": 1419786,
+          "sha256": "f2b74efee9161a1141b9d4f54e42b52ca3db1cb9dd794346a9ae2267814ea39a"
+        },
         {
           "version": "0.3.20",
           "buildVersion": "15",
