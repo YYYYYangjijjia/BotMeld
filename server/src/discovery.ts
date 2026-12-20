@@ -22,6 +22,7 @@ const purposes: Record<string, string> = {
   work_remind: '定时提醒 reminder',
   board_read: '项目共享板 project board',
   memory_read: '长期记忆 recall memory',
+  memory_write: '写入项目记忆 保存项目决定 save project memory',
   directory_files: '服务器文件目录 server files',
   attachment_read: '阅读附件 图片 提取 PDF 文本 extract document image',
   attachment_search: '查找附件 以前的文件 find earlier attachments',

@@ -254,7 +254,7 @@ test('an overdue recurring follow-up waits behind active chat without taking its
   assert.equal(s.b.inbox('papers').items[0]?.state, 'pending');
   assert.equal(s.l.state('papers')?.queue.length, 0);
   await s.chat('papers', 'answer now', 'next');
-  await until(() => s.replies('papers').length === 2);
+  await until(() => s.replies('papers').length === 2 && s.replies('papers')[1]?.status === 'complete');
   assert.equal(s.replies('papers')[0]?.text, 'answer now');
   assert.match(s.replies('papers')[1]!.text, /Scheduled check for this Bot/);
 });

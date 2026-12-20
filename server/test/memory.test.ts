@@ -110,6 +110,109 @@ test('project memory is independent of private profiles, external grants and joi
   await assert.rejects(tools(app, shadow.sessionId).index(), /memory_unavailable/);
 });
 
+test('project Bot saves only requested notes for the team and revokes untouched notes with their source', async (t) => {
+  const { app, cmd, server, pair, l, replies } = await connected(t);
+  t.after(() => server.close());
+  const { c } = await pair('windows');
+  const { c: mobile } = await pair('ios');
+  const { sessionId } = cmd('home', 'project', { ...project, name: 'Study' });
+  const other = cmd(sessionId, 'bot', { ...project, name: 'Reader' });
+  const foreign = cmd('home', 'project', { projectId: 'other', name: 'Other' });
+  const page = () => request<Page>(mobile, '/memory?projectId=p');
+  const send = async (id: string, text: string) => {
+    const before = replies(sessionId).length;
+    await request(c, '/messages', { sessionId, id, text });
+    await until(() => !l.state(sessionId)?.active && replies(sessionId).length > before);
+    return app.messages.page(sessionId).messages.find((m) => m.text === text && m.direction === 'in')!.id;
+  };
+  const withdraw = (messageId: string) =>
+    request(c, '/messages', {
+      sessionId,
+      messageId,
+      kind: 'withdraw',
+      id: 'withdraw-' + messageId,
+      version: 1,
+    });
+  await send('question', '可以写入项目记忆吗？');
+  await send('secret', '写入项目记忆：密码：example');
+  assert.equal((await page()).items.length, 0);
+  const source = await send('save', '写入项目记忆：周三复核样本');
+  const [note] = (await page()).items;
+  assert.equal(note?.text, '周三复核样本');
+  assert.equal(note.core, false);
+  assert.equal(note.visibility, 'scope');
+  const reader = tools(app, other.sessionId);
+  const [hit] = await reader.index();
+  assert.equal(await reader.read(hit!.handle), note.text);
+  assert.deepEqual(await tools(app, foreign.sessionId).index(), []);
+  await withdraw(source);
+  await assert.rejects(reader.read(hit!.handle), /stale_memory/);
+  assert.equal((await page()).items.length, 0);
+  const edited = await send('old', '写入项目记忆：下周一开会');
+  const beforeEdit = replies(sessionId).length;
+  await request(c, '/messages', {
+    sessionId,
+    id: 'correct',
+    kind: 'edit',
+    messageId: edited,
+    version: 1,
+    text: '写入项目记忆：下周二开会',
+  });
+  await until(() => !l.state(sessionId)?.active && replies(sessionId).length > beforeEdit);
+  assert.deepEqual(
+    (await page()).items.map((note) => note.text),
+    ['下周二开会'],
+  );
+  await request(c, '/messages', {
+    sessionId,
+    messageId: edited,
+    id: 'undo-edit',
+    kind: 'withdraw',
+    version: 2,
+  });
+  assert.equal((await page()).items.length, 0);
+  const second = await send('natural', '以后请把双盲评审要求写入项目记忆');
+  const [saved] = (await page()).items;
+  assert.equal(saved?.text, '评审采用双盲');
+  app.notes.save({ ...project, memoryId: saved.id, text: '人工更新', version: 1 });
+  await withdraw(second);
+  assert.equal((await page()).items[0]?.text, '人工更新');
+});
+
+test('project memory writes bind one instruction to one note and recheck the source after review', async (t) => {
+  const { cmd, app } = team(t);
+  const { sessionId } = cmd('home', 'project', { ...project, name: 'Study' });
+  const state = tools(app, sessionId).state;
+  const ref = { sessionId, messageId: 'm', version: 1 };
+  const text = '使用双盲';
+  const direct = () => ({
+    ref: { ...ref },
+    device: 'desktop',
+    indirect: false,
+    turnId: 'turn1',
+    text: '写入项目记忆：' + text,
+  });
+  const signal = new AbortController().signal;
+  const writer = app.notes.writer(state, direct);
+  await assert.rejects(writer.run({ text: '替换内容' }, signal), /explicit_intent_required/);
+  const saved = await writer.run({ text }, signal);
+  assert.equal(await writer.run({ text }, signal), saved);
+  assert.equal(app.notes.list(project).items.length, 1);
+  app.notes.save({ ...project, memoryId: JSON.parse(saved).memoryId, version: 1, remove: true });
+  await assert.rejects(writer.run({ text }, signal), /stale_memory/);
+  const stale = app.notes.writer(state, direct, async () => {
+    ref.version++;
+    return { allow: true };
+  });
+  await assert.rejects(stale.run({ text: 'updated' }, signal), /stale_turn/);
+  const worker = cmd(sessionId, 'worker', { name: 'Worker' });
+  await assert.rejects(
+    app.notes.writer(tools(app, worker.sessionId).state, direct).run({ text }, signal),
+    /stale_turn/,
+  );
+  assert.equal(app.notes.list(project).items.length, 0);
+});
+
 test('paired devices review one bounded human selection, dismiss, adopt, undo and reject a stale concurrent write', async (t) => {
   const { app, admin, cmd, server, pair, l, replies } = await connected(t);
   t.after(() => server.close());

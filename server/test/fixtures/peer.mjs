@@ -571,6 +571,15 @@ for await (const line of input) {
         call('bad_transfer', 'quick_search', {});
         break;
       }
+      const saveNote = text.replace(/^\[更正 [^\n]+\]\n/, '');
+      if (saveNote.startsWith('写入项目记忆：')) {
+        call('script', 'memory_write', { text: saveNote.slice('写入项目记忆：'.length) });
+        break;
+      }
+      if (text === '以后请把双盲评审要求写入项目记忆' || text === '可以写入项目记忆吗？') {
+        call('script', 'memory_write', { text: '评审采用双盲' });
+        break;
+      }
       if (text === 'Test memory retrieval') {
         call('memory-preview', 'memory_index', { query: '列表' });
         break;
