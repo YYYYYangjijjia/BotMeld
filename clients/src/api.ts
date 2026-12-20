@@ -51,6 +51,7 @@ export type Member = {
   deviceDraft?: boolean;
   taskStatus?: Task['status'];
   checkingResult?: boolean;
+  waitingForJob?: boolean;
   recent?: { text: string; at: number; seq: number; direction: 'in' | 'out' };
 };
 export type Home = Snapshot & {

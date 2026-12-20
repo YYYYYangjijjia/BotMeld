@@ -322,7 +322,7 @@ export function collectionCommand(ssh?: string) {
       '-oPermitLocalCommand=no',
       '-oForwardX11=no',
       '-oControlPath=none',
-      '-oConnectTimeout=6',
+      '-oConnectTimeout=10',
       '--',
       ssh,
       ...py,
@@ -344,7 +344,7 @@ export async function collect(ssh: string | undefined, disk: string, signal: Abo
   const { bin, args } = collectionCommand(ssh);
   const result = promisify(execFile)(bin, args, {
     signal,
-    timeout: 13_000,
+    timeout: 19_000,
     killSignal: 'SIGKILL',
     maxBuffer: 262144,
     encoding: 'utf8',

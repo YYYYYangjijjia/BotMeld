@@ -28,7 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { providerName, type Member, type Task } from './api.ts';
-import { caption, memberName, openTask, status, taskLabels, teamBots, type Panel, useUI } from './context.ts';
+import { caption, memberName, openTask, status, taskStatusLabel, teamBots, type Panel, useUI } from './context.ts';
 import { Avatar, Badge, Empty, Icon, ProjectIcon, Row, Time } from './shared.tsx';
 import { IssueRow } from './Questions.tsx';
 import { BoardPanel } from './Board.tsx';
@@ -103,7 +103,7 @@ export function Job({ t }: { t: Task }) {
           {t.executor?.name ?? memberName(home, t.ownerId)} · <Time at={t.updatedAt} />
         </>
       }
-      tail={<span className={'job-status ' + t.status}>{t.stale ? tr('依据变更') : t.dispatchIssue ? tr('等待引擎重试') : taskLabels[t.status]}</span>}
+      tail={<span className={'job-status ' + t.status}>{t.stale ? tr('依据变更') : t.dispatchIssue ? tr('等待引擎重试') : taskStatusLabel(t)}</span>}
       onClick={() => openTask(ui, t)}
     />
   );
@@ -249,7 +249,7 @@ function Overview({ read }: { read: (t: Task) => void }) {
               <button key={t.taskId} onClick={() => openTask(ui, t)}>
                 <span>
                   <b className="clip">
-                    {t.executor?.name ?? memberName(home, t.ownerId)} · {taskLabels[t.status]}
+                    {t.executor?.name ?? memberName(home, t.ownerId)} · {taskStatusLabel(t)}
                   </b>
                   <Time at={t.updatedAt} />
                 </span>

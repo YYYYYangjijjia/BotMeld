@@ -251,6 +251,7 @@ export class Ledger {
       busy: !!(job || state?.active || state?.queue.length),
       taskId: job?.id,
       taskStatus: job?.status,
+      ...(job?.status === 'waiting' && job.jobId && !job.pendingQuestions.length && { waitingForJob: true }),
       checkingResult: job?.status === 'needs_check' && job.audit?.status === 'checking',
     };
   }

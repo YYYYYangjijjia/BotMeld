@@ -362,7 +362,7 @@ export class Monitors {
   private async sample(t: Target, check: Check, settings: Preferences) {
     const signal = AbortSignal.any([
       check.pending!.signal,
-      AbortSignal.timeout(t.kind === 'service' ? 24000 : t.kind === 'gpu' ? 14_000 : 5000),
+      AbortSignal.timeout(t.kind === 'service' ? 24000 : t.kind === 'gpu' ? 20_000 : 5000),
     ]);
     let reading: Reading | undefined, issue: Check['issue'];
     try {

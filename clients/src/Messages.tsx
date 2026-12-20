@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import type { Message, Tool, Timeline } from './api.ts';
 import { providerName } from './api.ts';
-import { useAction, useUI, memberName, openTask, ref, taskLabels } from './context.ts';
+import { useAction, useUI, memberName, openTask, ref, taskStatusLabel } from './context.ts';
 import { Avatar, CopyButton, Icon, Loading, Row, Time, day } from './shared.tsx';
 import { copyText } from './platform.ts';
 import { Rich } from './Rich.tsx';
@@ -435,7 +435,7 @@ function Milestone({ event: e }: { event: Moment }) {
             {person ? ' · ' + person.name : ''} · <Time at={e.at} />
           </small>
         </span>
-        {requested && <span className={'job-status ' + t.status}>{taskLabels[t.status]}</span>}
+        {requested && <span className={'job-status ' + t.status}>{taskStatusLabel(t)}</span>}
         <ChevronRight size={14} />
       </button>
       {completed && t.report && !t.stale && t.report.version === e.version && ui.bot && (

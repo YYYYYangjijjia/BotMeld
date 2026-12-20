@@ -80,7 +80,7 @@ export function linuxRunner(root?: string): Runner {
           '-o',
           'StrictHostKeyChecking=yes',
           '-o',
-          'ConnectTimeout=5',
+          'ConnectTimeout=10',
           host,
           'python3 -I -B -',
         ]
@@ -99,7 +99,7 @@ export function linuxRunner(root?: string): Runner {
           SSH_AUTH_SOCK,
           XDG_RUNTIME_DIR: XDG_RUNTIME_DIR ?? '/run/user/' + process.getuid?.(),
         },
-        timeout: 12000,
+        timeout: 19000,
         killSignal: 'SIGKILL',
         stdio: ['pipe', 'pipe', 'ignore'],
       });

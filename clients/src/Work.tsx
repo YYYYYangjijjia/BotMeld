@@ -5,7 +5,7 @@ import { ChevronRight, FileText, MessageSquare, RefreshCw, Send } from 'lucide-r
 import type { Choice } from './presets.ts';
 import { ChatChoice } from './Preferences.tsx';
 import { providerName, type Member } from './api.ts';
-import { actions, memberName, phases, taskLabels, type Sheet, useAction, useRead, useUI } from './context.ts';
+import { actions, memberName, phases, taskStatusLabel, type Sheet, useAction, useRead, useUI } from './context.ts';
 import { Avatar, CopyButton, Field, Footer, Loading, Row, Time } from './shared.tsx';
 import { IssueRow } from './Questions.tsx';
 import { Rich } from './Rich.tsx';
@@ -327,7 +327,7 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
   return (
     <div className="form task-details">
       <div className="row caption">
-        T-{t.number} · v{t.version} · {taskLabels[t.status]}
+        T-{t.number} · v{t.version} · {taskStatusLabel(t)}
         <span className="fill" />
         <Time at={t.updatedAt} />
       </div>
@@ -620,6 +620,7 @@ function JobDetails({job:j}:{job:NonNullable<import('./api.ts').Task['background
     <div className="row"><strong>{label(j.status)}</strong><span className="fill"/>
       {j.wakeAt?<Time at={j.wakeAt}/>:<small>{j.host}{j.pid?' · PID '+j.pid:''}</small>}
     </div>
+    {j.started && <small>{tr('作业启动')} · <Time at={j.started} full/>{j.finished && <> · {tr('耗时 {0} 秒',Math.max(0,Math.round((j.finished-j.started)/1000)))}</>}</small>}
     {j.total && <div className="row"><progress max={j.total} value={j.completed}/> {j.completed} / {j.total}</div>}
     {j.phase && active && <small>{jobPhase[j.phase]}</small>}
     {j.lastProgressAt && <small>{tr('最近作业进展')} · <Time at={j.lastProgressAt}/></small>}

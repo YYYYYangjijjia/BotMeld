@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node src/main.ts",
     "desktop": "node src/main.ts --desktop",
+    "upgrade:check": "node scripts/upgrade-check.ts",
     "check": "tsc --noEmit",
     "test": "node --test --test-concurrency=1 test/*.test.ts",
     "verify": "npm run check && npm test",

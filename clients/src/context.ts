@@ -236,6 +236,11 @@ export function caption(m: Member) {
             : tr('全局助手'))
   );
 }
+export function taskStatusLabel(t: Task) {
+  if (t.status === 'waiting' && !t.attention && t.backgroundJob)
+    return t.backgroundJob.wakeAt ? tr('定时等待') : tr('等待后台结果');
+  return taskLabels[t.status];
+}
 export function status(m: Member, s?: Session) {
   if (m.archived) return tr('已归档');
   if (m.nativeAway) return tr('已交给原生端');
@@ -244,6 +249,7 @@ export function status(m: Member, s?: Session) {
   const notice = s && recoveryNotice(s);
   if (notice) return notice.short;
   if (m.needsHuman) return tr('等你回复');
+  if (m.waitingForJob) return tr('等待后台结果');
   if (m.taskStatus && m.taskStatus !== 'running') return taskLabels[m.taskStatus];
   if (s?.paused) return tr('已暂停');
   if (s?.waiting) return tr('排队中');

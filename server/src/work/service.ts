@@ -1511,6 +1511,8 @@ export class WorkService {
       case 'exception':
         if (d.reason === 'command_review') return !!d.requestId && d.version === t.version &&
           !!this.decisions.commandFor(d.requestId, d.sessionId);
+        if (d.reason === 'job_unknown') return t.status==='waiting' && t.jobId===d.requestId &&
+          d.targetId===t.ownerId && d.version===t.version && this.jobs?.summary(t)?.status==='unknown';
         if (d.reason === 'audit') return t.status === 'needs_check' && t.audit?.key === d.requestId &&
           t.audit?.status === 'checking' && d.version === t.version;
         return t.status === 'needs_check' || (!!t.dispatchIssue && t.dispatchIssue === d.reason &&
@@ -1619,6 +1621,9 @@ export class WorkService {
             : 'Project-local only. Ask for external effects or out-of-scope access. ') +
           'Use deny_command for unnecessary work or ask_user for ambiguity, exposure of secrets, destructive, privileged or security-related changes. Never execute the command yourself. ' +
           JSON.stringify({...notice, brief:t.brief, ...this.decisions.commandFor(d.requestId!,d.sessionId)}));
+        if (d.reason === 'job_unknown') return (
+          'Background job telemetry is unavailable after repeated checks. The job may still be running. Inspect available evidence read-only. Do not relaunch, cancel, or poll. Use work_silent if no human decision is required. ' +
+          JSON.stringify({...notice,job:this.jobs?.summary(t)}));
         if (d.reason === 'audit') return (
           'Check this interrupted Worker assignment yourself. Read work_read, the activity and existing artifacts read-only. Never rerun or repeat side effects. ' +
           'If the required result and effects are independently proven, call work_control action verified with taskId, version, key and text documenting concrete evidence and outcome. ' +

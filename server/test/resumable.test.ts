@@ -4,6 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
+import { inspectUpgrade } from '../scripts/upgrade-check.ts';
+import { chmodSync } from 'node:fs';
 import { Runtime } from '../src/runtime.ts';
 import { Store } from '../src/store.ts';
 import { linuxRunner, jobProfiles, type Operation } from '../src/work/job-runner.ts';
@@ -262,4 +264,113 @@ test('board change wakes a parked Worker only in its own project and only once',
   await until(() => l.task(id).reports.length);
   await app.sweep();
   assert.equal(l.task(id).run, 2);
+});
+
+test('read-only upgrade check identifies active tasks and will not create or migrate a database', async (t) => {
+  const { app, task, cmd, l, root } = team(t);
+  const file = join(root, 'server.sqlite');
+  assert.throws(() => inspectUpgrade(root));
+  const sid = cmd('entry', 'project', project).sessionId!;
+  const id = task(sid, 'private project task');
+  await until(() => l.task(id).progress);
+  app.store.db.prepare('VACUUM INTO ?').run(file);
+  chmodSync(file, 0o600);
+  const before = readFileSync(file);
+  const result = inspectUpgrade(root);
+  assert.equal(result.blocked, true);
+  assert.equal(result.foreground, 1);
+  assert.equal(result.tasks[0]?.number, l.task(id).number);
+  assert.doesNotMatch(JSON.stringify(result), /private project task/);
+  assert.deepEqual(readFileSync(file), before);
+  chmodSync(file, 0o644);
+  assert.throws(() => inspectUpgrade(root), /private_database/);
+});
+
+test(
+  'an actual local process outlives Server shutdown, then its receipt wakes just the original Worker',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'bm-resume-host-'));
+    let now = Date.now();
+    const profileLocal = {
+      ...profile,
+      host: 'local',
+      cwd: root,
+      argv: [
+        '/usr/bin/python3',
+        '-c',
+        'import time;open("runs","a").write("1");time.sleep(1);open("finished","w").write("ok")',
+      ],
+    };
+    const open = () =>
+      new Runtime(new Store(join(root, 'state.db'), 'testing'), {
+        clock: () => now,
+        launch: { ...fixture, cwd: root },
+        autoRegister: true,
+        harness: {},
+        jobs: { profiles: [profileLocal], runner: linuxRunner(join(root, 'jobdir')) },
+      });
+    let app = open();
+    const close = async () => {
+      await app.shutdown();
+      app.store.close();
+    };
+    t.after(async () => {
+      await close();
+      rmSync(root, { recursive: true, force: true });
+    });
+    const sid = app.work.command({
+      kind: 'project',
+      id: 'project',
+      sessionId: 'entry',
+      ...project,
+    }).sessionId!;
+    const id = app.work.command({
+      kind: 'delegate',
+      id: 'delegate',
+      sessionId: sid,
+      title: 'Study',
+      brief: 'test-job',
+    }).taskId!;
+    const task = () => app.work.ledger.task(id);
+    const worker = task().executorId;
+    await until(() => task().status === 'waiting' && !!app.work.jobs?.bindings('study').length);
+    await close();
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(readFileSync(join(root, 'finished'), 'utf8'), 'ok');
+    app = open();
+    now += 30_000;
+    await app.sweep();
+    await until(() => task().reports.length);
+    assert.equal(task().executorId, worker);
+    assert.equal(task().run, 2);
+    assert.equal(app.work.jobs?.summary(task())?.exitCode, 0);
+    assert.equal(readFileSync(join(root, 'runs'), 'utf8'), '1');
+  },
+);
+
+test('extended lost telemetry alerts the owner once, never assumes failure or restarts', async (t) => {
+  let now = Date.now();
+  const { app, l, cmd, task } = team(t, {
+    clock: () => now,
+    harness: {},
+    jobs: { profiles: [profile], runner: async () => undefined },
+  });
+  const sid = cmd('entry', 'project', project).sessionId!;
+  const id = task(sid, 'study', 'test-job');
+  await until(() => l.task(id).status === 'waiting');
+  for (let i = 0; i < 9; i++) {
+    now += 360000;
+    await app.sweep();
+    await until(() => !app.work.jobs?.inFlight);
+  }
+  const rows = l.db
+    .prepare("SELECT session FROM dispatches WHERE task=? AND json_extract(data,'$.reason')='job_unknown'")
+    .all(id);
+  assert.deepEqual(
+    rows.map((r) => r.session),
+    [sid],
+  );
+  assert.equal(l.task(id).run, 1);
+  assert.equal(l.task(id).status, 'waiting');
 });

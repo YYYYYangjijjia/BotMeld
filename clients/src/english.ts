@@ -1,5 +1,7 @@
 // Only UI copy is translated. Runtime names, prompts and messages keep their original text.
 export const english = {
+  '作业启动': 'Job started',
+  '耗时 {0} 秒': 'Duration {0} s',
   '等待启动回执': 'Waiting for launch receipt',
   '正在核实作业状态': 'Checking job status',
   '进程已正常退出': 'Process exited successfully',

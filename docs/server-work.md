@@ -158,3 +158,52 @@ Worker 先按已有指令和项目决定工作。仅 `botmeld_consult` 的单题
 | `npm run smoke:requests -- --decline` | 真实 Worker 申请运行 `node --version`。从 Alice 显式选择该次原生请求允许的 `cancel`，重复提交只受理一次。未批准命令，没有成功执行事件 |
 
 常规 `npm run verify` 使用本地模拟引擎。见[多级请求与改派](../server/test/requests.test.ts)、[工作与干预](../server/test/work.test.ts)、[共享板与订阅](../server/test/board.test.ts)。真实脚本使用测试信号控制材料何时可读，因此能排除 Worker 已经结束后 Alice 才回答的情况。原生子代理状态、跨引擎切换和四设备操作分别按模拟范围验收。
+
+## 任务恢复与后台作业
+
+同一任务保留原委托、负责人、Worker、任务 ID、工作目录、历史和最近恢复点。恢复时优先使用原有可用的引擎线程。任务的执行编号会前进，旧轮次不能提交新的结果。恢复点包含已报告的进度、时间、当时的任务版本和建议的下一步。后续补充要求仍按最新版本交付。模型应先读工作状态、核对现有产物和外部副作用，不能按旧提示重跑全部命令。
+
+| 情况 | 处理 |
+| --- | --- |
+| 用户主动暂停 | 保留最近进度，等待引擎确认中断。重启后继续保持暂停，用户恢复才接续。前台命令可能随轮次结束 |
+| Server 准备维护 | 暂停派发新轮次。Worker 在安全节点通过 `work_progress` 记录 `text` 和 `next`，收到维护标记后可带新操作键及 `park: true` 停靠。只有工具回执要求结束且本轮正常结束才保存续做委派。取消维护或服务再启动后按原任务继续 |
+| 进程异常退出 | 已入队且可确认未发送的输入按现有规则恢复。可能已经执行的轮次沿用原生回执和负责人核查，不自动重发命令 |
+| 独立作业或定时等待 | 原 Worker 正常结束推理轮次，释放空闲引擎。停服期间作业可继续。恢复服务后读取已有回执，完成时只唤醒一次。手动暂停的任务要等到恢复才唤醒 |
+| 外部命令已在跑 | 未登记的前台任务无法安全分离，先检查进程及产物。原生会话可以继续讨论，操作系统中的命令能否接续取决于该程序自身 |
+
+### 给项目 Worker 的接口
+
+受管项目 Worker 使用 `work_job`。不开放给独立对话、原生直连或周期任务。每次启动或等待都需要当前任务的 `taskId`、已送达的 `version`、任务内唯一的稳定 `key` 和简短的 `next`。新要求到达时仍可继续补充。进入等待的判据是 `finishTurn`，Worker 收到后结束本轮，无需轮询或调用 `work_submit`。收到退出记录后核实实际成果，再按原流程提交和验收。
+
+- `list`、`status` 返回获准使用的预设和当前作业摘要。单个任务同时只占一个等待位置。服务器最多保留 16 个待处理位置。
+- `wait` 接受 30 至 86400 秒的一次性等待。可带 `boardAfter` 使用上次读取项目共享板的游标，项目有新有效帖子时提前唤醒。等待已由 Server 计时，无需持续占用模型。
+- `start` 可选择一个固定的 `profileId`。本地也可用 `command` 启动已获得项目长期命令授权且通过本地脚本规则检查的命令。两个选项互斥。检查派工者和执行者权限，手动审批模式、明确禁用和只读范围不自动启动。单次前台授权不能复用。
+- 作业先登记再启动。稳定键去重，同一目录下的作业标识只允许首次启动。断线后仅查询状态。SSH 暂时不可用、启动回执缺失、主机重启或 PID 与启动时刻不匹配时显示待核实并退避，禁止盲目再启动。恢复时校验任务、执行者、负责人、执行编号、项目范围及有效状态，记录和唤醒在同一事务完成。
+- 暂停 Worker 时已登记的独立作业继续运行。取消任务会请求监督进程结束其自己启动的进程组。断线期间请求可能延迟生效。取消不删除产物，服务器不会远程按裸 PID 杀进程。正常退出也不代表实验已通过验收。
+
+### 运维配置
+
+在工作区外放置仅服务账户或管理员可修改的私有 JSON 文件，建议权限 0600。通过 `BOTMELD_JOBS_FILE` 指定绝对路径。每项预设直接授予指定项目固定程序和参数的执行能力，只配置可信脚本，保护脚本及其依赖。请勿把密码、密钥、敏感参数或真实主机配置写到仓库。
+
+```json
+[
+  {
+    "id": "evaluate",
+    "name": "运行固定评测",
+    "projectId": "example",
+    "host": "research-node",
+    "cwd": "/srv/research/example",
+    "argv": ["/usr/bin/python3", "/opt/research/evaluate.py"]
+  }
+]
+```
+
+`host` 使用 `local` 或已校验主机密钥的 OpenSSH 别名。节点需要 Linux、Python 3 和可写的私有状态目录。通过标准输入发送固定的监督程序。服务运行在 systemd 服务组时，本地启动还需要可用的用户 scope。计算节点需允许非交互登录结束后继续执行作业。每个作业只启动一个短期监督进程，无需部署常驻服务。进度文件由子进程从环境变量 `BOTMELD_PROGRESS_FILE` 取得，写入小于 1 KiB 的 JSON，可包含 `completed`、`total` 和 `phase`。阶段接受 `waiting`、`initializing`、`computing` 和 `transition`。任务自报的阶段与实际 GPU 采样分别展示。
+
+作业宿主在 `~/.local/state/botmeld-jobs` 下保留状态、进度和最多 1 MiB 的合并输出。原始日志不会自动传回客户端或模型。作业目录不要在执行中清理。监控与命令授权分开设置，关联方式见[计算资源](monitoring.md#项目计算资源)。
+
+### 设计依据与验证
+
+主要参考 T3 Code 的 `ProviderRuntimeRecoveryService.ts` 和 `ScheduledTaskService.ts` 对未确认停止与执行结果的区分。Agentix 的 `swarmd/src/board.ts` 和 `runner/runner.py` 提供了主动停止、恢复上限和排队去重的参考。OpenMausBot 的 `server/runtime-coordinator.ts` 有等待与继续处理的先例。共享界面参考 Matrix Rust SDK 的 `sync_service.rs`，从同一份服务端状态恢复展示。沿用 BotMeld 的 SQLite 任务账本、审批、回执、共享板和派工机制。不同节点的进程身份校验、落盘作业回执和升级检查需要单独实现。
+
+回归测试位于 `server/test/resumable.test.ts`、`server/test/recovery.test.ts` 和 `clients/test/flows.e2e.ts`。扩展阅读包括[追加要求与引擎回执](engine-steering.md)、[引擎用量](engine-usage.md)和[升级已有服务](../server/README.md#升级已有服务)。

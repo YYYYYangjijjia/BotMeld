@@ -35,6 +35,7 @@ type Job = Observation & {
   wakeAt?: number;
   boardAfter?: number;
   misses?: number;
+  notified?: boolean;
   events: { at: number; status: Status }[];
 };
 const done = (j: Observation) => ['failed', 'cancelled', 'succeeded'].includes(j.status);
@@ -133,7 +134,7 @@ export class BackgroundJobs {
   }
   summary(t: Task) {
     const job = this.get(t.jobId);
-    if (!job || job.taskId !== t.id || t.stale) return;
+    if (!job || job.taskId !== t.id || job.worker !== t.executorId || t.stale) return;
     const {
       id,
       status,
@@ -397,6 +398,10 @@ export class BackgroundJobs {
     const l = this.work.ledger;
     l.store.transaction(() => {
       const t = this.valid(j);
+      if (t?.status === 'waiting' && !t.pendingQuestions.length && !j.notified && (j.misses ?? 0) >= 6) {
+        j.notified = true;
+        l.post(t, 'exception', t.ownerId, j.worker, { reason: 'job_unknown', requestId: j.id });
+      }
       this.save(j, !!t || !done(j));
       if (t && (previous !== j.status || progress))
         l.record(t, 'job_status', { jobId: j.id, status: j.status });
