@@ -344,6 +344,13 @@ function QuickRow({ member: m }: { member: Member }) {
   );
 }
 
+// The trailing time/indicator area of an independent conversation keeps its
+// row actions. A drag starting over its title or avatar belongs to the page.
+function rowGesture(row: Element, x: number) {
+  return !!row.closest('.mobile-contact.revealed') ||
+    (row.hasAttribute('data-quick') && row.getBoundingClientRect().right - x <= 64);
+}
+
 function MobileContact({ member: m }: { member: Member }) {
   const { home, go, open, data } = useUI();
   const { update, busy } = useQuickActions();
@@ -355,7 +362,7 @@ function MobileContact({ member: m }: { member: Member }) {
     : m.recent?.text;
   const project = m.scope.kind === 'project' && home.projects.find((p) => p.id === m.scope.id);
   const [revealed, reveal] = useState(false);
-  const touch = useRef<{ id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> }>(undefined);
+  const touch = useRef<{ id: number; x: number; y: number; row: boolean; timer: ReturnType<typeof setTimeout> }>(undefined);
   const ignoreClick = useRef(false);
   const cancel = () => {
     clearTimeout(touch.current?.timer);
@@ -365,7 +372,7 @@ function MobileContact({ member: m }: { member: Member }) {
   const menu = () => {
     cancel();
     ignoreClick.current = true;
-    open({ kind: 'quick', sessionId: sid });
+    open({ kind: m.quick ? 'quick' : 'contact', sessionId: sid });
     reveal(false);
   };
   return (
@@ -396,22 +403,24 @@ function MobileContact({ member: m }: { member: Member }) {
       )}
       <button
         className="mobile-record"
+        data-quick={m.quick || undefined}
         onClick={(e) => {
           if (ignoreClick.current && e.detail) return;
           if (revealed) reveal(false);
           else go(sid);
         }}
         onContextMenu={(e) => {
-          if (!m.quick) return;
+          if (!m.quick && !home.conversationPins) return;
           e.preventDefault();
           if (!ignoreClick.current) menu();
         }}
         onPointerDown={(e) => {
-          if (!m.quick || !e.isPrimary) return;
+          if ((!m.quick && !home.conversationPins) || !e.isPrimary) return;
           ignoreClick.current = false;
           if (e.button !== 0) return;
           e.currentTarget.setPointerCapture(e.pointerId);
-          touch.current = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: setTimeout(menu, 450) };
+          touch.current = { id: e.pointerId, x: e.clientX, y: e.clientY,
+            row: !!m.quick && rowGesture(e.currentTarget, e.clientX), timer: setTimeout(menu, 450) };
         }}
         onPointerMove={(e) => {
           const start = touch.current;
@@ -421,7 +430,7 @@ function MobileContact({ member: m }: { member: Member }) {
           if (Math.max(Math.abs(dx), Math.abs(dy)) <= 8) return;
           clearTimeout(start.timer);
           ignoreClick.current = true;
-          if (Math.abs(dy) > Math.abs(dx)) {
+          if (!start.row || Math.abs(dy) > Math.abs(dx)) {
             cancel();
             return;
           }
@@ -440,11 +449,13 @@ function MobileContact({ member: m }: { member: Member }) {
           if (!start || e.pointerId !== start.id) return;
           const dx = start.x - e.clientX;
           cancel();
-          if (dx > node.clientWidth * 0.55 && !m.archivePending) {
+          if (!start.row) return;
+          if (e.pointerType === 'mouse' && dx > node.clientWidth * 0.55 && !m.archivePending) {
             update('archive', [m]);
             reveal(false);
           } else if (Math.abs(dx) > 30) reveal(dx > 0);
         }}
+        onPointerCancel={cancel}
         onLostPointerCapture={(e) => {
           cancel();
           e.currentTarget.style.removeProperty('transition');
@@ -484,12 +495,25 @@ const pages = {
   me: { get name(){return tr('我的');}, icon: UserRound },
 };
 
-export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (p: HomePage) => void }) {
+const pageOrder = Object.keys(pages) as HomePage[];
+export function MobileHome({ page, selectPage, openNavigation }: {
+  page: HomePage; selectPage: (p: HomePage) => void; openNavigation: () => void;
+}) {
   const { members, home, data, open, go, showProject, dark, setDark, online } = useUI();
   const [directory, setDirectory] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const positions = useRef(new Map<string, number>());
   const view = page === 'messages' && directory ? 'directory' : page;
+  const swipe = useRef<{ id: number; x: number; y: number; page: HomePage; edge: boolean }>(undefined);
+  const swiped = useRef(false);
+  const navigate = (id: HomePage) => {
+    setDirectory(false);
+    selectPage(id);
+  };
+  const resetSwipe = () => {
+    swipe.current = undefined;
+    list.current?.style.removeProperty('translate');
+  };
   useLayoutEffect(() => {
     const el = list.current!;
     el.scrollTop = positions.current.get(view) ?? 0;
@@ -497,7 +521,46 @@ export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (
   const recent = recentConversations(members, data.showQuick);
   const unread = unseen(data.inbox);
   return (
-    <div className="mobile-home" data-page={view}>
+    <div className="mobile-home" data-page={view}
+      onPointerDownCapture={e => {
+        resetSwipe();
+        swiped.current = false;
+        const el = e.target as Element;
+        if (!e.isPrimary || e.button !== 0 || el.closest('input,textarea,select,.swipe-buttons,.mobile-tabs,[role="slider"]')) return;
+        const row = el.closest('.mobile-record');
+        if (row && rowGesture(row, e.clientX)) return;
+        swipe.current = { id:e.pointerId, x:e.clientX, y:e.clientY, page,
+          edge:e.clientX - e.currentTarget.getBoundingClientRect().left <= 36 };
+      }}
+      onPointerMoveCapture={e => {
+        const s = swipe.current;
+        if (!s || s.id !== e.pointerId) return;
+        const dx=e.clientX-s.x, dy=e.clientY-s.y;
+        if (Math.max(Math.abs(dx),Math.abs(dy)) <= 10) return;
+        if (Math.abs(dx) <= Math.abs(dy)*1.35) return resetSwipe();
+        swiped.current = true;
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.setPointerCapture(e.pointerId);
+        if (list.current && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+          list.current.style.translate = Math.max(-30,Math.min(30,dx*0.2)) + 'px';
+      }}
+      onPointerUpCapture={e => {
+        const s = swipe.current;
+        resetSwipe();
+        if (!s || s.id !== e.pointerId || s.page !== page || !swiped.current || document.querySelector('dialog[open]')) return;
+        const dx = e.clientX-s.x;
+        if (Math.abs(dx) < Math.max(48, Math.abs(e.clientY-s.y)*1.35)) return;
+        if (page === 'messages' && dx > 0 && s.edge) return openNavigation();
+        const next = pageOrder[pageOrder.indexOf(page)+(dx<0?1:-1)];
+        if (next) navigate(next);
+      }}
+      onPointerCancelCapture={resetSwipe}
+      onClickCapture={e => {
+        if (swiped.current && e.detail) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+    >
       <header className="row">
         <h1>{pages[page].name}</h1>
         {view === 'messages' && <QuickEye mobile />}
@@ -678,7 +741,7 @@ export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (
       )}
       {page === 'messages' && <ArchiveUndo />}
       <div role="navigation" aria-label={tr('主页面')} className="mobile-tabs">
-        {(Object.keys(pages) as HomePage[]).map((id) => {
+        {pageOrder.map((id) => {
           const { name, icon: Glyph } = pages[id];
           return (
             <button
@@ -687,10 +750,7 @@ export function MobileHome({ page, selectPage }: { page: HomePage; selectPage: (
               aria-description={id === 'messages' && unread + home.counts.total > 0
                 ? unread + tr(' 条未读') + ' · ' + home.counts.total + tr(' 项待处理') : undefined}
               aria-current={id === page ? 'page' : undefined}
-              onClick={() => {
-                setDirectory(false);
-                selectPage(id);
-              }}
+              onClick={() => navigate(id)}
             >
               <span className="tab-mark">
                 <Glyph size={21} />

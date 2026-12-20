@@ -97,6 +97,26 @@ export function ArchiveUndo() {
   );
 }
 
+export function ContactMenu({ member: m }: { member: Member }) {
+  const { api, back, online } = useUI();
+  const { busy, run } = useAction();
+  return (
+    <section className="form">
+      <h3 className="clip">{m.name}</h3>
+      <Row
+        icon={m.pinned ? PinOff : Pin}
+        titleText={m.pinned ? tr('取消置顶') : tr('置顶')}
+        disabled={!online || busy}
+        tail={null}
+        onClick={() => void run(async () => {
+          await api.post('work', { kind: 'pinConversation', sessionId: m.sessionId, pinned: !m.pinned });
+          back();
+        })}
+      />
+    </section>
+  );
+}
+
 export function QuickMenu({ member: m }: { member: Member }) {
   const { open, back } = useUI();
   const { busy, update } = useQuickActions();

@@ -63,6 +63,7 @@ export function workspace(app: Runtime, device = 'server') {
     attachmentLimits: app.uploads.limits,
     attachmentSave: true,
     nativeSessions: !!app.native,
+    conversationPins: true,
     serverPresets: true,
     presetsVersion: app.presets.version,
     sourceLinks: app.independent.links(),
@@ -165,6 +166,8 @@ export function timeline(app: Runtime, sessionId: string, before: number, limit:
     ...page,
     skillChanges:app.work.library?.feedback(sessionId,page.messages.map(m=>m.id)),
     serviceChanges:app.work.connections?.feedback(sessionId,page.messages.map(m=>m.id)),
+    botProposals: app.work.proposals.page(sessionId,page.messages) as
+      ReturnType<typeof app.work.proposals.page> | undefined,
     profileChanges: app.work.preferences.page(sessionId,page.messages) as
       ReturnType<typeof app.work.preferences.page> | undefined,
     tools: [...tools.values()],

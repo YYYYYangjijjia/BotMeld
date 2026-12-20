@@ -895,5 +895,15 @@
   line-height: 1.7;
 }
 .agreement summary { cursor: pointer; }
+.bot-proposal details {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px 12px;
+  text-align: start;
+  min-width: 0;
+}
+.bot-proposal details[open] { font-size: 13px; }
+.bot-proposal .plain { white-space: pre-wrap; margin: 2px 0 8px; }
+.bot-proposal .actions { margin-top: 10px; }
 .agreement details[open] { flex-basis: 100%; }
 .agreement del, .agreement small { display: block; opacity: .75; }

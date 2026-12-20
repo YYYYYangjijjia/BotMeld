@@ -1,5 +1,7 @@
 import { tr, translated } from './locale.ts';
 const errors: Record<string, string> = translated({
+  stale_bot_proposal: '提案已处理、来源已更改或成员权限已失效。',
+  proposal_conflict: '当前范围已有同名助手或提案，请核对成员列表。',
   oauth_failed:'授权失败或已过期，请重新申请设备码。',
   mcp_already_attempted: '本轮已请求过此操作，请先检查结果。',
   connection_not_ready: '请先测试连接并授权所需工具。',
@@ -207,6 +209,12 @@ const errors: Record<string, string> = translated({
   invalid_monitor_settings: '请检查监控目标和采样间隔。',
   unknown_monitor: '该监控目标已移除。',
   device_admin_required: '请在有设备管理权限的终端操作。',
+  device_owner_required: '请在拥有最高权限的 Windows 设备上操作。',
+  device_self_permission: '请通过另一台拥有最高权限的设备更改本机权限。',
+  stale_device_permission: '设备权限已变更。请返回设备列表重新确认。',
+  device_not_found: '设备已移除，请刷新列表。',
+  invalid_permission: '此设备不支持所选权限。',
+  windows_invite_only: '此配对码仅适用于 Windows 电脑。',
   invalid_text: '内容为空或过长。',
   invalid_answer: '请检查回答和可用选项。',
   stale_post: '此消息已修改或撤回。',

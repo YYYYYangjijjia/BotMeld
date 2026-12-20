@@ -4,8 +4,14 @@ import type { Store } from './store.ts';
 import { fields, label, oneOf } from './work/model.ts';
 
 const platforms = ['windows', 'android', 'ios'] as const;
-export type Peer = { id: string; manage: boolean };
-export const administrator: Peer = { id: 'server', manage: true };
+const levels = ['standard', 'manager', 'owner'] as const;
+export type DeviceLevel = (typeof levels)[number];
+export type Peer = { id: string; manage: boolean; owner?: boolean; permissionRevision?: number };
+export const administrator: Peer = { id: 'server', manage: true, owner: true };
+const levelOf = (peer: Peer): DeviceLevel => (peer.owner ? 'owner' : peer.manage ? 'manager' : 'standard');
+// Ordinary and management invitations keep their v1 values. A Windows-only
+// grant must be explicitly issued by an owner, never requested by the joiner.
+const windowsGrant = 2;
 const random = (n: number) => randomBytes(n).toString('base64url');
 export type Device = Peer & {
   name: string;
@@ -39,6 +45,8 @@ const publicDevice = (r: Row): Device => ({
   name: String(r.name),
   platform: r.platform as Device['platform'],
   manage: !!r.manage,
+  owner: !!r.owner,
+  permissionRevision: Number(r.permission_revision),
   createdAt: Number(r.created),
   revokedAt: r.revoked === null ? undefined : Number(r.revoked),
   cursor: Number(r.cursor),
@@ -52,6 +60,7 @@ export class Devices {
   readonly clock: () => number;
   private readonly streams = new Map<string, number>();
   private readonly observers = new Set<(deviceId: string) => void>();
+  private readonly permissions = new Set<(device: Device) => void>();
   constructor(store: Store, clock: () => number) {
     this.store = store;
     this.clock = clock;
@@ -68,6 +77,19 @@ export class Devices {
         expires INTEGER NOT NULL,remaining INTEGER NOT NULL
       ) STRICT;
     `);
+    // Never infer new privileges from an existing device's self-reported platform.
+    store.transaction(() => {
+      const columns = store.db
+        .prepare('PRAGMA table_info(devices)')
+        .all()
+        .map((c) => c.name);
+      if (!columns.includes('owner'))
+        store.db.exec(
+          "ALTER TABLE devices ADD COLUMN owner INTEGER NOT NULL DEFAULT 0 CHECK (owner = 0 OR (owner = 1 AND manage = 1 AND platform = 'windows'))",
+        );
+      if (!columns.includes('permission_revision'))
+        store.db.exec('ALTER TABLE devices ADD COLUMN permission_revision INTEGER NOT NULL DEFAULT 0');
+    });
     store.db.prepare("INSERT OR IGNORE INTO meta VALUES('instance',?)").run(random(16));
     this.identity = {
       instanceId: String(store.db.prepare("SELECT value FROM meta WHERE key='instance'").get()!.value),
@@ -80,11 +102,18 @@ export class Devices {
   authenticate(header: string): Peer {
     if (!/^Bearer [A-Za-z0-9_-]{43}$/.test(header)) throw new Fault('unauthorized', 401);
     const row = this.db
-      .prepare('SELECT id,manage FROM devices WHERE credential=? AND revoked IS NULL')
+      .prepare(
+        'SELECT id,manage,owner,permission_revision FROM devices WHERE credential=? AND revoked IS NULL',
+      )
       .get(digest(header.slice(7)));
     if (!row) throw new Fault('unauthorized', 401);
     this.touch(String(row.id));
-    return { id: String(row.id), manage: !!row.manage };
+    return {
+      id: String(row.id),
+      manage: !!row.manage,
+      owner: !!row.owner,
+      permissionRevision: Number(row.permission_revision),
+    };
   }
   // Presence is a live transport property. A stale registration must not
   // survive a process restart or the last socket closing.
@@ -140,8 +169,21 @@ export class Devices {
       .all()
       .map(publicDevice);
   }
-  private invite(peer: Peer, manage: boolean) {
+  current(peer: Peer) {
+    if (peer.id === administrator.id) return true;
+    const row = this.db
+      .prepare('SELECT manage,owner,permission_revision FROM devices WHERE id=? AND revoked IS NULL')
+      .get(peer.id);
+    return (
+      !!row &&
+      !!row.manage === peer.manage &&
+      !!row.owner === !!peer.owner &&
+      Number(row.permission_revision) === (peer.permissionRevision ?? 0)
+    );
+  }
+  private invite(peer: Peer, manage: boolean, windowsOnly: boolean) {
     if (!peer.manage) throw new Fault('device_admin_required', 403);
+    if (windowsOnly && (!peer.owner || !manage)) throw new Fault('device_owner_required', 403);
     const now = this.clock();
     this.db.prepare('DELETE FROM invitations WHERE expires<=? OR remaining<=0').run(now);
     if (Number(this.db.prepare('SELECT count(*) n FROM invitations').get()!.n) >= 12)
@@ -151,7 +193,13 @@ export class Devices {
       expiresAt = now + 180_000;
     this.db
       .prepare('INSERT INTO invitations VALUES(?,?,?,?,?,5)')
-      .run(inviteId, digest([inviteId, code]), peer.id, Number(manage), expiresAt);
+      .run(
+        inviteId,
+        digest([inviteId, code]),
+        peer.id,
+        windowsOnly ? windowsGrant : Number(manage),
+        expiresAt,
+      );
     return { ...this.identity, inviteId, code, expiresAt, manage };
   }
   pair(input: unknown) {
@@ -174,12 +222,21 @@ export class Devices {
         this.db.prepare('UPDATE invitations SET remaining=remaining-1 WHERE id=?').run(inviteId);
         return;
       }
+      const grant = Number(row.manage);
+      if (grant === windowsGrant && platform !== 'windows') throw new Fault('windows_invite_only', 400);
+      // A management invitation from the private Server console/SSH is
+      // already a bootstrap grant. A regular manager cannot mint an owner.
+      const owner =
+        platform === 'windows' &&
+        (grant === windowsGrant || (row.issuer === administrator.id && grant === 1));
       this.db.prepare('DELETE FROM invitations WHERE id=?').run(inviteId);
       const token = random(32),
         id = 'device_' + random(15);
       this.db
-        .prepare('INSERT INTO devices(id,name,platform,manage,credential,created) VALUES(?,?,?,?,?,?)')
-        .run(id, name, platform, Number(row.manage), digest(token), now);
+        .prepare(
+          'INSERT INTO devices(id,name,platform,manage,credential,created,owner) VALUES(?,?,?,?,?,?,?)',
+        )
+        .run(id, name, platform, Number(grant !== 0), digest(token), now, Number(owner));
       this.store.append('server', { type: 'device.paired', deviceId: id, platform }, 'user');
       return { instanceId, protocol, token, device: this.device(id) };
     });
@@ -190,14 +247,55 @@ export class Devices {
     this.observers.add(listener);
     return () => this.observers.delete(listener);
   }
+  onPermission(listener: (device: Device) => void) {
+    this.permissions.add(listener);
+    return () => this.permissions.delete(listener);
+  }
+  private changePermission(peer: Peer, input: Record<string, unknown>) {
+    fields(input, ['kind', 'deviceId', 'level', 'revision']);
+    if (!peer.owner) throw new Fault('device_owner_required', 403);
+    const id = safeId(input.deviceId);
+    if (id === peer.id) throw new Fault('device_self_permission', 403);
+    const level = oneOf(input.level, levels);
+    const before = this.device(id);
+    if (level === 'owner' && before.platform !== 'windows') throw new Fault('invalid_permission', 400);
+    if (before.permissionRevision !== input.revision) throw new Fault('stale_device_permission', 409);
+    if (levelOf(before) === level) return before;
+    const device = this.store.transaction(() => {
+      this.db
+        .prepare('UPDATE devices SET manage=?,owner=?,permission_revision=permission_revision+1 WHERE id=?')
+        .run(Number(level !== 'standard'), Number(level === 'owner'), id);
+      this.db.prepare('DELETE FROM invitations WHERE issuer=?').run(id);
+      const next = this.device(id);
+      this.store.append(
+        'server',
+        {
+          type: 'device.permission',
+          deviceId: id,
+          actor: peer.id,
+          previous: levelOf(before),
+          level,
+          revision: next.permissionRevision,
+        },
+        'user',
+      );
+      return next;
+    });
+    for (const listener of this.permissions) listener(device);
+    return device;
+  }
   command(peer: Peer, input: unknown) {
     if (!record(input)) throw new Fault('invalid_device_command', 400);
     if (!this.active(peer.id)) throw new Fault('device_revoked', 403);
+    if (!this.current(peer)) throw new Fault('stale_device_permission', 409);
     switch (input.kind) {
+      case 'permission':
+        return this.changePermission(peer, input);
       case 'rename': {
         fields(input, ['kind', 'deviceId', 'name']);
         const id = safeId(input.deviceId);
         if (id !== peer.id && !peer.manage) throw new Fault('device_admin_required', 403);
+        if (this.device(id).owner && !peer.owner) throw new Fault('device_owner_required', 403);
         const name = deviceName(input.name);
         return this.store.transaction(() => {
           if (this.device(id).name !== name) {
@@ -244,16 +342,20 @@ export class Devices {
         });
       }
       case 'invite':
-        fields(input, ['kind', 'manage']);
+        fields(input, ['kind', 'manage', 'windowsOnly']);
         if (input.manage !== undefined && typeof input.manage !== 'boolean')
           throw new Fault('invalid_permission', 400);
-        return this.invite(peer, input.manage === true);
+        if (input.windowsOnly !== undefined && typeof input.windowsOnly !== 'boolean')
+          throw new Fault('invalid_permission', 400);
+        return this.invite(peer, input.manage === true, input.windowsOnly === true);
       case 'revoke': {
         fields(input, ['kind', 'deviceId']);
         const id = safeId(input.deviceId);
         if (!peer.manage && peer.id !== id) throw new Fault('device_admin_required', 403);
-        const row = this.db.prepare('SELECT revoked FROM devices WHERE id=?').get(id);
+        const row = this.db.prepare('SELECT revoked,owner FROM devices WHERE id=?').get(id);
         if (!row) throw new Fault('device_not_found', 404);
+        if (row.owner && !peer.owner) throw new Fault('device_owner_required', 403);
+        if (row.owner && id === peer.id) throw new Fault('device_self_permission', 403);
         if (row.revoked === null) {
           this.store.transaction(() => {
             this.db.prepare('UPDATE devices SET revoked=?,credential=NULL WHERE id=?').run(this.clock(), id);

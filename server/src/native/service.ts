@@ -65,7 +65,7 @@ export class NativeSessions {
         this.access.authorized(link, n.memberId)
       );
     };
-    app.devices.onRevoke((id) => {
+    const releaseControl = (id: string) => {
       this.runs.revokeDevice(id);
       for (const link of this.journal.list())
         if (link.controller === id) {
@@ -76,6 +76,10 @@ export class NativeSessions {
             this.journal.touch(link.key);
           });
         }
+    };
+    app.devices.onRevoke(releaseControl);
+    app.devices.onPermission((device) => {
+      if (!device.manage) releaseControl(device.id);
     });
   }
   away(sid: string) {
@@ -120,6 +124,7 @@ export class NativeSessions {
       linked,
       controller: !link.controller ? 'none' : link.controller === peer.id ? 'mine' : 'other',
       writable: link.writable && writable && !link.invalid,
+      canBindReadOnly: !link.writable && !link.invalid && !link.controller && !active && thread.features.read,
       allowedBots,
       following: link.following,
       followers: link.followers.filter((id) => allowedBots.includes(id)),
@@ -317,6 +322,27 @@ export class NativeSessions {
       link.epoch++;
       link.revision = hash;
       switch (data.kind) {
+        case 'bindReadOnly': {
+          check('botId', 'confirm', 'proposalId');
+          requireIdle();
+          if (data.confirm !== true || link.controller || link.writable || !thread.features.read) throw denied();
+          const id = safeId(data.botId);
+          const grant = this.access.epoch(projectId, id);
+          if (link.epoch === 1) {
+            if (this.journal.get(key)) throw changed();
+            link.authority = hash;
+            link.generation = hash;
+          }
+          if (!link.allowedBots.includes(id)) {
+            if (link.allowedBots.length >= 48) throw denied();
+            link.allowedBots.push(id);
+          }
+          link.grants ??= {};
+          link.grants[id] = grant;
+          if (data.proposalId !== undefined)
+            this.app.work.proposals.bind(projectId, safeId(data.proposalId), id);
+          break;
+        }
         case 'link':
           check();
           if (link.epoch !== 1 || this.journal.get(key)) throw changed();
@@ -529,7 +555,8 @@ export class NativeSessions {
     };
     const done = replay();
     if (done) return done;
-    const link = input.kind === 'link' ? this.candidates.get(key) : this.journal.get(key);
+    const linking = input.kind === 'link' || (input.kind === 'bindReadOnly' && !this.journal.get(key));
+    const link = linking ? structuredClone(this.candidates.get(key)) : this.journal.get(key);
     if (!link) {
       if (input.kind !== 'release' && input.kind !== 'claim') throw missing();
       fields(input, ['projectId', 'kind', 'commandId', 'key', 'version']);
@@ -554,7 +581,7 @@ export class NativeSessions {
     if (link.projectId !== projectId || link.thread.cwd !== cwd || this.bound(link.thread)) throw missing();
     if (actor && !this.access.authorized(link, actor)) throw denied();
     if (version(link) !== input.version) throw changed();
-    if (['link', 'convert', 'review', 'claim'].includes(input.kind)) {
+    if (['link', 'bindReadOnly', 'convert', 'review', 'claim'].includes(input.kind)) {
       if (input.kind === 'convert' && input.confirm !== true) throw denied();
       if (this.runs.busy(key)) throw busy();
       const { thread } = await this.history(link);
@@ -568,18 +595,18 @@ export class NativeSessions {
         throw changed();
       const duplicate = replay();
       if (duplicate) return duplicate;
-      if (input.kind !== 'link') this.current(link);
+      if (!linking) this.current(link);
       const external = input.kind === 'claim' && !!thread.externalTurn && thread.features.takeover;
       if (
         input.kind !== 'review' &&
         (thread.externalTurn !== link.thread.externalTurn || thread.version !== link.thread.version)
       )
         throw changed();
-      if (input.kind !== 'link' && !external && thread.state !== 'idle') throw busy();
+      if (!linking && input.kind !== 'bindReadOnly' && !external && thread.state !== 'idle') throw busy();
       link.thread = thread;
     }
     const result = this.app.store.transaction(() => this.edit(peer, link, input, commandId, hash));
-    if (input.kind === 'link') this.candidates.delete(key);
+    if (linking) this.candidates.delete(key);
     return result;
   }
   forBot(projectId: string, id: string) {

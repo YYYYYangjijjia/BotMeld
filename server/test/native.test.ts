@@ -534,3 +534,98 @@ test('external turn authority is tied to its turn, release and revocation detach
   assert.deepEqual(stops, ['explicit']);
   assert.equal((await api({ kind: 'status', key: r.key })).items[0]?.run?.phase, 'interrupted');
 });
+
+test('resident Bot proposals need a human decision, native binding is independently scoped and read-only', async (t) => {
+  const { a, b, app, l, alice, page, edit, guest, replies, calls, api, waitInspect } = await suite(t);
+  const { sessionId } = alice;
+  async function ask(id: string, tool: string, args: Dict) {
+    const start = replies(sessionId).length;
+    await request(a, '/messages', { id, sessionId, text: 'Test tool:' + JSON.stringify({ tool, args }) });
+    await until(
+      () =>
+        replies(sessionId).length > start &&
+        replies(sessionId).at(-1)?.status === 'complete' &&
+        app.work.proposals
+          .page(sessionId, app.messages.page(sessionId).messages)
+          .some((p) => p.messageId === id),
+    );
+    const p = app.work.proposals
+      .page(sessionId, app.messages.page(sessionId).messages)
+      .find((p) => p.messageId === id);
+    assert.ok(p, replies(sessionId).at(-1)?.text);
+    return p;
+  }
+  const profile = { name: 'Vera', title: 'Reviewer', instructions: 'Review papers independently.' };
+  const p = await ask('newbot', 'bot_propose', profile);
+  assert.equal(p.status, 'pending');
+  assert.equal(p.projectId, projectId);
+  const proposal = { kind: 'botProposal', sessionId, proposalId: p.id, action: 'approve' };
+  const names = () =>
+    app.store.db.prepare("SELECT id FROM members WHERE json_extract(data,'$.name')='Vera'").all();
+  assert.equal(names().length, 0);
+  assert.throws(
+    () =>
+      app.work.command(
+        { ...proposal, id: 'bad' },
+        { turnId: 'bogus', member: l.actor(sessionId)!, basedOn: [] },
+      ),
+    /not_allowed/,
+  );
+  await assert.rejects(request(a, '/work', { ...proposal, id: 'extra', name: 'tampered' }));
+  const [accepted, again] = await Promise.all(
+    [a, b.c].map((device, i) =>
+      request<{ memberId: string }>(device, '/work', { ...proposal, id: 'approve' + i }),
+    ),
+  );
+  assert.ok(accepted && again);
+  assert.equal(accepted.memberId, again.memberId);
+  assert.equal(names().length, 1);
+  const bot = l.bot(accepted.memberId);
+  assert.deepEqual(bot.scope, { kind: 'project', id: projectId });
+  assert.equal(bot.instructions, profile.instructions);
+  assert.equal(app.native!.forBot(projectId, bot.id).length, 0);
+  const grant = { botId: bot.id, proposalId: p.id, confirm: true };
+  const row = page.items[0]!;
+  await assert.rejects(edit(row, 'bindReadOnly', grant, guest), /native_denied/);
+  await assert.rejects(edit(row, 'bindReadOnly', { ...grant, confirm: false }), /native_denied/);
+  await assert.rejects(edit(row, 'bindReadOnly', { ...grant, botId: alice.memberId }), /stale_bot_proposal/);
+  const cmd = { kind: 'bindReadOnly', commandId: 'unique', key: row.key, version: row.version, ...grant };
+  const linked = (await api(cmd)).items[0]!;
+  assert.equal(linked.linked, true);
+  assert.equal(linked.writable, false);
+  assert.deepEqual(linked.allowedBots, [bot.id]);
+  assert.equal((await api(cmd)).items[0]!.version, linked.version);
+  assert.equal(app.native!.forBot(projectId, bot.id).length, 1);
+  assert.equal(app.native!.forBot(projectId, alice.memberId!).length, 0);
+  await assert.rejects(edit(page.items[1]!, 'bindReadOnly', grant), /stale_bot_proposal/);
+  await assert.rejects(edit(linked, 'send', { text: 'no write' }), /native_denied/);
+  const bind = await ask('suggest', 'native_binding_propose', { hint: 'Follow this report.' });
+  assert.ok(!bind.profile);
+  const linkedAgain = await edit(linked, 'bindReadOnly', {
+    botId: alice.memberId,
+    proposalId: bind.id,
+    confirm: true,
+  });
+  assert.deepEqual(linkedAgain.allowedBots, [bot.id, alice.memberId]);
+  assert.equal(linkedAgain.writable, false);
+  const late = await ask('revocable', 'native_binding_propose', { hint: 'Propose the other thread.' });
+  const deferred = Promise.withResolvers<void>();
+  waitInspect(deferred.promise);
+  const pending = edit(page.items[1]!, 'bindReadOnly', { ...grant, proposalId: late.id });
+  await request(a, '/messages', {
+    kind: 'withdraw',
+    sessionId,
+    id: 'withdrawBinding',
+    messageId: 'revocable',
+    version: 1,
+  });
+  deferred.resolve();
+  await assert.rejects(pending, /stale_bot_proposal/);
+  assert.equal(calls.length, 0);
+  const refused = await ask('another', 'bot_propose', { ...profile, name: 'Other' });
+  await request(a, '/work', { ...proposal, id: 'drop', proposalId: refused.id, action: 'dismiss' });
+  await assert.rejects(
+    request(a, '/work', { ...proposal, id: 'late', proposalId: refused.id }),
+    /stale_bot_proposal/,
+  );
+});

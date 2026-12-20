@@ -152,3 +152,31 @@ test('acknowledgments never consume a different draft or retry an uncertain nati
   });
   assert.equal(reconcile(draft, { items: [idle], receipts: [{ ...run, phase: 'completed' }] }), undefined);
 });
+
+test('native links resolve offline to project and engine scoped directory keys', async () => {
+  const { nativeKeys } = await import('../src/native-link.ts');
+  const { bindingKey } = await import('../../server/src/native/journal.ts');
+  const { randomUUID } = await import('node:crypto');
+  const id = randomUUID();
+  for (const [engine, link] of [
+    ['codex', 'codex://threads/' + id + '?utm_medium=app'],
+    ['claude', 'https://claude.ai/code/' + id],
+    ['antigravity', 'antigravity://conversation/' + id],
+    ['claude', 'claude-code://open?sessionId=' + id],
+    ['antigravity', 'agy://open?conversationId=' + id],
+  ] as const) {
+    const key = bindingKey('project', { id, engine });
+    assert.deepEqual([...nativeKeys('project', link)!], [key]);
+    assert.ok(nativeKeys('project', id)!.has(key));
+    assert.ok(!nativeKeys('other', link)!.has(key));
+  }
+  for (const link of [
+    'https://claude.ai/code/session_remote',
+    'https://foreign.invalid/' + id,
+    'codex://threads/' + id + '?sessionId=' + randomUUID(),
+    'file:///tmp/' + id,
+    'https://user@claude.ai/code/' + id,
+  ])
+    assert.equal(nativeKeys('project', link)?.size, 0);
+  assert.equal(nativeKeys('project', ' '), undefined);
+});

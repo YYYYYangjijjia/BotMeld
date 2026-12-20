@@ -36,6 +36,21 @@
 .device .block {
   line-height: 1.7;
 }
+.device-role {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 13px;
+  margin-top: 5px;
+}
+.device-role select.device-permission {
+  width: auto;
+  max-width: 100%;
+  border-radius: 9px;
+  padding: 5px 8px;
+  font-size: inherit;
+}
 .rename-device {
   margin: 8px 0;
   flex-wrap: wrap;

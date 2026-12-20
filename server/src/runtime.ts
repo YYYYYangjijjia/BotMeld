@@ -297,6 +297,7 @@ export class Runtime {
       this.quick.project(entry);
       this.independent.project(entry);
       this.work.preferences.project(entry);
+      this.work.proposals.project(entry);
       this.continuity.history.project(entry);
       if (['host.ready','turn.completed','usage.updated','tool.completed'].includes(entry.event.type)) {
         const m=this.work.ledger.actor(state.id);
@@ -1629,7 +1630,9 @@ export class Runtime {
             const result=await checkChange(data,signal,extensionPolicy);
             return Object.keys(result).length===1 && result.allow===true;
           };
-          if(member.role==='bot') managedTools.push(this.deviceActions.tool(state.id,direct));
+          if(member.role==='bot') managedTools.push(this.deviceActions.tool(state.id,direct), this.work.proposals.tool(state,direct));
+          if (this.native && member.role === 'bot' && member.scope.kind === 'project')
+            managedTools.push(this.work.proposals.bindingTool(state, direct));
           if(this.work.library)managedTools.push(...this.work.library.tools(state,direct,verify));
           if(this.work.connections)managedTools.push(...this.work.connections.tools(state,direct,verify));
         }

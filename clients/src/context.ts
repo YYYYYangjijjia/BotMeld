@@ -51,6 +51,7 @@ export type Sheet =
   | { kind: 'routines'; member: Member }
   | { kind: 'routineEdit'; member: Member; routine?: import('./api.ts').Desk['routines'][number] }
   | { kind: 'quick'; sessionId: string }
+  | { kind: 'contact'; sessionId: string }
   | { kind: 'quickRename'; sessionId: string }
   | { kind: 'handoff'; sessionId: string }
   | { kind: 'project'; project: Project }

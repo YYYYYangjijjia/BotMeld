@@ -1904,3 +1904,39 @@ test(
     assert.equal(await sheet.getByText(/HTTP 200/).count(), 0);
   },
 );
+
+test(
+  'Windows owner changes device permissions without losing the other client draft',
+  { timeout: 45000 },
+  async (t) => {
+    const { app, button, sheet, server, invite, admin, pair: pairPhone } = await open(t);
+    const other = await desktop();
+    t.after(other.close);
+    await other.size(1220, 840);
+    await pair(other.page, server.port, await invite(admin));
+    const device = app.devices.list().find((d) => !d.manage)!;
+    const draft = other.page.getByRole('textbox', { name: '消息', exact: true });
+    const connect = other.page.getByRole('button', { name: '接入已有项目' });
+    await draft.fill('未发送草稿');
+    assert.equal(await connect.count(), 0);
+    await pairPhone('ios');
+    await button('设置').click();
+    await sheet.getByText('服务器与设备', { exact: true }).click();
+    const selectors = sheet.locator('.device-role select');
+    await selectors.nth(1).waitFor();
+    assert.equal(await selectors.nth(1).locator('option[value="owner"]').count(), 0);
+    const role = selectors.first();
+    await role.selectOption('manager');
+    await sheet.getByRole('button', { name: '返回', exact: true }).click();
+    assert.equal(await role.inputValue(), 'standard');
+    for (const level of ['manager', 'standard']) {
+      await role.selectOption(level);
+      await sheet.getByRole('button', { name: '确认更改权限' }).click();
+      await until(() => app.devices.device(device.id).manage === (level === 'manager'));
+      await connect.waitFor({ state: level === 'manager' ? 'visible' : 'hidden', timeout: 10000 });
+      assert.equal(await role.inputValue(), level);
+      assert.equal(await draft.inputValue(), '未发送草稿');
+    }
+    assert.equal(app.devices.list().length, 3);
+  },
+);

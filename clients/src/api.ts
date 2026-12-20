@@ -69,6 +69,7 @@ export type Home = Snapshot & {
   directoryAccess?: boolean;
   memoryTools?: boolean;
   nativeSessions?: boolean;
+  conversationPins?: boolean;
   petAccessories?: boolean;
   serverPresets?: boolean;
   presetsVersion?: number;

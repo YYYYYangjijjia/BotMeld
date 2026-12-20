@@ -6,6 +6,77 @@ import { tr, translated } from './locale.ts';
 import { Field, Icon, Time, Loading } from './shared.tsx';
 import type { Device } from './api.ts';
 import './device.css';
+import type { DeviceLevel } from '../../server/src/devices.ts';
+
+const levels = translated({
+  standard: '普通设备',
+  manager: '管理设备',
+  owner: '最高权限',
+} satisfies Record<DeviceLevel, Parameters<typeof tr>[0]>);
+
+export function DevicePermission({
+  device,
+  editable,
+  retry,
+}: {
+  device: Device;
+  editable: boolean;
+  retry: () => void;
+}) {
+  const { api, online, open, say } = useUI();
+  const level = device.owner ? 'owner' : device.manage ? 'manager' : 'standard';
+  if (!editable || device.permissionRevision === undefined)
+    return <span className={device.owner ? 'accent' : ''}>{levels[level]}</span>;
+  function change(next: DeviceLevel) {
+    if (next === level) return;
+    const effect =
+      next === 'owner'
+        ? tr('可更改其他设备的权限、接入项目和管理服务。仅授予你信任的 Windows 电脑。')
+        : next === 'manager'
+          ? tr('可接入项目、管理服务和配对设备。更改设备权限仍需最高权限。')
+          : tr('仍可聊天和使用已接入的项目。将失去项目接入和服务管理权限。');
+    open({
+      kind: 'confirm',
+      title: tr('更改「{0}」的权限', device.name),
+      description:
+        levels[level] +
+        ' → ' +
+        levels[next] +
+        '\n' +
+        effect +
+        '\n' +
+        tr('该设备将自动重连，保留配对和草稿。它之前生成的配对码将失效。'),
+      action: tr('确认更改权限'),
+      danger: next === 'owner' || next === 'standard' || level === 'owner',
+      onConfirm: async () => {
+        try {
+          await api.call('device', {
+            kind: 'permission',
+            deviceId: device.id,
+            level: next,
+            revision: device.permissionRevision,
+          });
+          say(tr('已将「{0}」设为{1}', device.name, levels[next]));
+        } finally {
+          retry();
+        }
+      },
+    });
+  }
+  return (
+    <select
+      className="device-permission"
+      aria-label={tr('设备权限 · {0}', device.name)}
+      disabled={!online}
+      value={level}
+      onChange={(e) => change(e.target.value as DeviceLevel)}
+    >
+      <option value="standard">{levels.standard}</option>
+      <option value="manager">{levels.manager}</option>
+      {device.platform === 'windows' && <option value="owner">{levels.owner}</option>}
+    </select>
+  );
+}
 
 export function NotificationControl() {
   const { data, client, say, api } = useUI();

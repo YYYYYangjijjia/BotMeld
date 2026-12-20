@@ -1,6 +1,8 @@
 import { useLayoutEffect, useState, useRef } from 'react';
 import { ArrowLeft, ArrowUp, ChevronRight, Eye, Link2, RefreshCw, SquareTerminal } from 'lucide-react';
 import type { Member, NativePage, NativeRow, NativeRun } from './api.ts';
+import { operationId } from './api.ts';
+import { nativeKeys } from './native-link.ts';
 import { teamBots, useUI, useRead } from './context.ts';
 import { tr, translated } from './locale.ts';
 import { Icon, Loading, Row, Empty, Time } from './shared.tsx';
@@ -68,13 +70,58 @@ function Directory({
   select: (row: NativeRow) => void;
   bots: Member[];
 }) {
-  const { api, home, online, data } = useUI();
+  const { api, home, online, data, open, say, client } = useUI();
   const project = home.projects.find((p) => p.id === page.projectId)!;
   const list = useRead('native:' + page.projectId, () =>
     api.call('native', { kind: 'list', projectId: page.projectId }),
   );
   const name = bots.find((b) => b.id === page.relay?.botId)?.name;
-  const rows = list.value?.items.filter((r) => !page.relay || !r.managed) ?? [];
+  const [filter, filterBy] = useState('');
+  const [target, setTarget] = useState(page.binding?.memberId ?? '');
+  const [complete, finish] = useState(false);
+  const keys = nativeKeys(page.projectId, filter);
+  const binding = !!page.binding || !!target;
+  const bot = bots.find((b) => b.id === target);
+  const rows =
+    list.value?.items.filter((r) => (!keys || keys.has(r.key)) && (!(page.relay || binding) || !r.managed)) ??
+    [];
+  const pick = (row: NativeRow) => {
+    if (!binding) return select(row);
+    if (!bot || !online || !row.canBindReadOnly || complete) return;
+    const commandId = operationId();
+    open({
+      kind: 'confirm',
+      title: tr('确认只读绑定'),
+      description: [
+        project.name,
+        engines[row.engine],
+        row.title,
+        '→ ' + bot.name,
+        tr('允许该助手查阅并跟进此会话。不会授予代发权限或转为受管会话。'),
+      ].join('\n'),
+      action: tr('确认只读绑定'),
+      onConfirm: async () => {
+        try {
+          await api.call('native', {
+            kind: 'bindReadOnly',
+            projectId: project.id,
+            key: row.key,
+            commandId,
+            version: row.version,
+            botId: bot.id,
+            confirm: true,
+            ...(page.binding && { proposalId: page.binding.proposalId }),
+          });
+          if (page.binding) finish(true);
+          else setTarget('');
+          say(tr('已为「{0}」完成只读绑定', bot.name));
+        } finally {
+          list.retry();
+          client.schedule(0);
+        }
+      },
+    });
+  };
   const drafts = Object.keys(data.nativeDrafts);
   const groups = [
     [tr('已关联'), rows.filter((r) => r.linked && !r.managed)],
@@ -87,10 +134,41 @@ function Directory({
         <strong className="clip fill">{project.name}</strong>
         <Icon label={tr('刷新原生会话')} icon={RefreshCw} disabled={!online} onClick={list.retry} />
       </div>
+      <input
+        type="search"
+        autoComplete="off"
+        spellCheck={false}
+        value={filter}
+        onChange={(e) => filterBy(e.target.value)}
+        aria-label={tr('粘贴会话链接或 ID')}
+        placeholder={tr('粘贴会话链接或 ID')}
+      />
+      {!page.relay && (page.binding || list.value?.items.some((r) => r.canBindReadOnly !== undefined)) && (
+        <label className="native-label">
+          {tr('绑定到 Bot')}
+          <select
+            value={target}
+            disabled={!!page.binding?.memberId || complete}
+            onChange={(e) => setTarget(e.target.value)}
+          >
+            <option value="">{page.binding ? tr('请选择项目助手') : tr('仅浏览会话')}</option>
+            {bots.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+                {b.title ? ' · ' + b.title : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <small>
-        {name
-          ? tr('选择目标，编辑后由 {0} 代发。', name)
-          : tr('关联后可按需查阅。原生历史保留在原引擎，不自动加入团队。')}
+        {complete
+          ? tr('绑定已完成，可关闭此窗口。')
+          : binding
+            ? tr('选定助手后，点击下方会话确认只读绑定。已开放写入的会话请在访问权限中单独管理。')
+            : name
+              ? tr('选择目标，编辑后由 {0} 代发。', name)
+              : tr('关联后可按需查阅。原生历史保留在原引擎，不自动加入团队。')}
       </small>
       {!list.value ? (
         <Loading error={list.error} retry={list.retry} />
@@ -123,17 +201,29 @@ function Directory({
                           {drafts.some((id) => id.startsWith(draftPrefix(page.projectId, row.key))) && (
                             <small>{tr('草稿')}</small>
                           )}
+                          {binding && !row.canBindReadOnly && (
+                            <small>{row.writable ? tr('已开放写入') : tr('暂不可绑定')}</small>
+                          )}
                           {row.following && <small className="accent">{tr('跟进中')}</small>}
                           <ChevronRight size={15} />
                         </>
                       }
-                      onClick={() => select(row)}
+                      disabled={binding && (!bot || !online || !row.canBindReadOnly || complete)}
+                      onClick={() => pick(row)}
                     />
                   ))}
                 </section>
               ),
           )}
-          {!rows.length && <Empty>{tr('没有找到可用的原生会话。')}</Empty>}
+          {!rows.length && (
+            <Empty>
+              {keys && !keys.size
+                ? tr('链接中没有唯一的本地会话 ID。云端分享链接请改用本地 ID 或从列表选择。')
+                : keys
+                  ? tr('当前项目没有匹配的原生会话。请检查目录和所用引擎。')
+                  : tr('没有找到可用的原生会话。')}
+            </Empty>
+          )}
           {list.value.issues?.map((i) => (
             <small key={i.engine} className="block">
               {engines[i.engine]} · {explain(i.reason)}

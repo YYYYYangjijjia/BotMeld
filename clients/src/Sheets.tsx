@@ -26,7 +26,7 @@ import {
   Row,
   Time,
 } from './shared.tsx';
-import { Handoff, HistoryList, QuickMenu, RenameQuick } from './QuickChats.tsx';
+import { ContactMenu, Handoff, HistoryList, QuickMenu, RenameQuick } from './QuickChats.tsx';
 import { DirectoryPanel } from './DirectoryPanel.tsx';
 import { HarnessPanel } from './Harness.tsx';
 import { ConnectionsPanel } from './Connections.tsx';
@@ -72,6 +72,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   routineEdit: '新建周期任务',
   history: '独立对话与归档',
   quick: '管理独立对话',
+  contact: '更多会话操作',
   quickRename: '重命名',
   handoff: '交给 Bot 跟进',
   subscribe: '订阅与唤醒',
@@ -442,6 +443,10 @@ function View({ page }: { page: Sheet }) {
   switch (page.kind) {
     case 'native':
       return <NativeSessions page={page} />;
+    case 'contact': {
+      const member = home.members.find(m => !m.quick && m.role === 'bot' && !m.archived && m.sessionId === page.sessionId);
+      return member ? <ContactMenu member={member} /> : null;
+    }
     case 'quick':
     case 'quickRename':
     case 'handoff': {

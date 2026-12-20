@@ -1,4 +1,4 @@
-import {NotificationControl,DeviceNotifications,DeviceOperations,InviteQR,DeviceName} from './DevicePreferences.tsx';
+import {NotificationControl,DeviceNotifications,DeviceOperations,InviteQR,DeviceName,DevicePermission} from './DevicePreferences.tsx';
 import { TransportSwitch } from './Connect.tsx';
 import { Language } from './Language.tsx';
 import { sharedInfo } from './recovery.ts';
@@ -153,8 +153,13 @@ export function Devices() {
   const { api, client, open, data, say } = useUI(),
     { run, busy } = useAction();
   const { value: info, error, retry } = useRead('devices', () => api.call('devices'), true);
-  const [invite, set] = useState(''),
-    [manage, setManage] = useState(false);
+  const [invite, set] = useState('');
+  const [grant, setGrant] = useState('standard');
+  const owner = !!info?.self?.owner;
+  useEffect(() => {
+    set('');
+    setGrant('standard');
+  }, [info?.self?.permissionRevision]);
   useEffect(() => {
     if (invite) {
       const t = setTimeout(() => set(''), 180000);
@@ -195,7 +200,7 @@ export function Devices() {
             {d.platform === 'windows' ? <Monitor size={18} /> : <Smartphone size={18} />}
             <div className="fill">
               <strong>{d.name}</strong>
-              <DeviceName device={d} retry={retry}/>
+              {(!d.owner || owner) && <DeviceName device={d} retry={retry}/>}
               {self.deviceId === d.id && <small> {tr("· 当前设备")}</small>}
               <small className="block">
                 {d.platform==='ios'?'iOS':d.platform==='windows'?'Windows':'Android'} {d.client} · {d.online===undefined?'':d.online?tr('在线'):tr('离线')}
@@ -204,11 +209,12 @@ export function Devices() {
               {d.offers?.map(o=><small key={o.capability} className="block">
                 {o.capability==='notification.show'?tr('系统通知'):o.capability} · {o.implementation==='native'?tr('原生'):tr('模拟')} · {o.system==='granted'?tr('可用'):o.system==='ask'?tr('等待系统授权'):tr('系统不可用或已拒绝')}
               </small>)}
-              <small className="block">
-                {d.manage ? tr('管理设备') : tr('普通设备')} {tr("· 配对于")} <Time at={d.createdAt} />
-              </small>
+              <div className="device-role">
+                <DevicePermission device={d} editable={owner && self.deviceId !== d.id} retry={retry} />
+                <small>{tr("· 配对于")} <Time at={d.createdAt} /></small>
+              </div>
             </div>
-            {self.manage && self.deviceId !== d.id && (
+            {self.manage && self.deviceId !== d.id && (!d.owner || owner) && (
               <button
                 type="button"
                 className="link danger"
@@ -237,17 +243,19 @@ export function Devices() {
       {self.manage && (
         <section className="form">
           <h3>{tr("配对另一台设备")}</h3>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={manage}
-              onChange={(e) => {
-                set('');
-                setManage(e.target.checked);
-              }}
-            />
-            {tr("允许新设备管理其他设备")}
-          </label>
+          <Field label={tr('新设备权限')}>
+            <select value={grant} disabled={busy || !info}
+              onChange={e => { set(''); setGrant(e.target.value); }}>
+              <option value="standard">{tr('普通设备')}</option>
+              <option value="manager">{tr('管理设备')}</option>
+              {owner && <option value="windows">{tr('Windows 电脑 · 最高权限')}</option>}
+            </select>
+          </Field>
+          <small>{grant === 'windows'
+            ? tr('仅限受信任的 Windows 电脑，可更改其他设备的权限。')
+            : grant === 'manager'
+              ? tr('可接入项目、管理服务和配对设备。更改设备权限仍需最高权限。')
+              : tr('可聊天和使用已接入的项目。')}</small>
           {invite ? (
             <>
               <InviteQR origin={self.origin.startsWith('https://')?self.origin:info?.publicOrigin??''} invitation={invite}/>
@@ -279,7 +287,9 @@ export function Devices() {
             disabled={busy || !info}
             onClick={() =>
               void run(async () => {
-                set(inviteText(await api.call('device', { kind: 'invite', manage })));
+                set(inviteText(await api.call('device', {
+                  kind: 'invite', manage: grant !== 'standard', ...(grant === 'windows' && { windowsOnly: true }),
+                })));
               })
             }
           >

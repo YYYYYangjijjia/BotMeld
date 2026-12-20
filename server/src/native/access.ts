@@ -26,7 +26,7 @@ export class Access {
     this.app = app;
   }
   device(peer: Peer) {
-    if (!peer.manage || !this.app.devices.active(peer.id)) throw denied();
+    if (!peer.manage || !this.app.devices.current(peer)) throw denied();
   }
   directory(projectId: string) {
     const project = this.app.work.ledger.project(projectId);

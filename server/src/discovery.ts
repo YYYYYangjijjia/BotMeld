@@ -15,6 +15,8 @@ const purposes: Record<string, string> = {
   history_read: '查找以前讨论 search previous conversation',
   work_delegate: '团队协作 委派成员 多引擎独立复核 delegate review worker',
   work_list: '任务进度 成员目录 team status',
+  bot_propose: '创建常驻助手 增加团队成员 新建 Bot propose permanent team member',
+  native_binding_propose: '关联 绑定已有原生会话 link existing native thread',
   work_routine: '定期任务 周报 schedule recurring',
   device_notify: '设备 系统通知 手机 电脑 send local system notification',
   work_remind: '定时提醒 reminder',

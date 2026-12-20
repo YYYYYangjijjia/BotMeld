@@ -9,6 +9,7 @@ import { WorkFiles } from './files.ts';
 import { Ledger, type RuntimeState } from './ledger.ts';
 import { TaskLinks } from './links.ts';
 import { Preferences } from './preferences.ts';
+import { BotProposals } from './proposals.ts';
 import { Board } from './board.ts';
 import { Decisions } from './decisions.ts';
 import {
@@ -94,6 +95,7 @@ export class WorkService {
   readonly chatModels = new Map<string, typeof this.models>();
   readonly ledger: Ledger;
   readonly preferences: Preferences;
+  readonly proposals: BotProposals;
   library?: import('../library.ts').Library;
   connections?: import('../connections.ts').Connections;
   readonly links: TaskLinks;
@@ -115,6 +117,7 @@ export class WorkService {
     this.managedEngines = managedEngines;
     this.ledger = new Ledger(store, state);
     this.preferences = new Preferences(this.ledger, clock);
+    this.proposals = new BotProposals(this, clock);
     this.links = new TaskLinks(this.ledger);
     this.files = new WorkFiles(root, this);
     this.messages = messages;
@@ -605,6 +608,32 @@ export class WorkService {
             if (c.tool !== undefined) w.tool = oneOf(c.tool, tools);
             l.putMember(w);
             Object.assign(receipt, { memberId: w.id, workerId: w.id, sessionId: w.sessionId });
+            break;
+          }
+          case 'pinConversation': {
+            check('pinned');
+            if (m.role !== 'bot' || m.archived || m.departure || typeof c.pinned !== 'boolean')
+              throw new Fault('invalid_member', 400);
+            membership(l, m);
+            if (m.pinned !== c.pinned) {
+              m.pinned = c.pinned;
+              l.putMember(m);
+            }
+            receipt.memberId = m.id;
+            break;
+          }
+          case 'botProposal': {
+            check('proposalId', 'action');
+            receipt.memberId = this.proposals.resolve(m, c, (p) => {
+              const id = localId('member', p.id);
+              const bot = p.projectId
+                ? this.newBot(id, p.profile.name, { kind: 'project', id: l.project(p.projectId).id })
+                : this.register(id, p.profile.name);
+              customize(bot, p.profile);
+              this.selectModel(bot, p.profile);
+              l.putMember(bot);
+              return bot;
+            });
             break;
           }
           case 'profileChange': {

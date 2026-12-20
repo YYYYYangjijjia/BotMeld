@@ -113,6 +113,12 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
     if (pathname === '/v1/pair' && request.method === 'POST')
       return json(response, 200, { ...app.devices.pair(await body(request)), publicOrigin: config.publicOrigin });
     const peer = authenticate(request);
+    // A permission change can race body reads, remote calls or a directory preview.
+    const recheck = () => {
+      const current = authenticate(request);
+      if (peer.permissionRevision !== current.permissionRevision) throw new Fault('stale_device_permission', 409);
+      return current;
+    };
     if ((pathname === '/v1/connections'||pathname==='/v1/library'||pathname === '/v1/directories' || pathname === '/v1/harness' || pathname === '/v1/skills') && !peer.manage)
       throw new Fault('device_admin_required', 403);
     if (request.method === 'GET') {
@@ -123,7 +129,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         return json(response, 200, app.harness.read(Object.fromEntries(searchParams)));
       if (pathname === '/v1/skills') {
         const result = await app.skills(Object.fromEntries(searchParams));
-        authenticate(request);
+        recheck();
         return json(response, 200, result);
       }
       if (pathname === '/v1/monitors') return json(response, 200, app.monitors.page(peer,searchParams.get('services')==='1'));
@@ -205,12 +211,12 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
           const project = app.work.ledger.project(safeId(searchParams.get('projectId')));
           page = await app.work.files.browse(project.id, path, chunk);
         }
-        authenticate(request);
+        recheck();
         return json(response, 200, page);
       }
       if (pathname === '/v1/engine') {
         const result = await app.inspect(searchParams.get('provider') ?? 'codex');
-        authenticate(request);
+        recheck();
         return json(response, 200, result);
       }
       if (pathname === '/v1/messages')
@@ -261,16 +267,16 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
     if (request.method === 'POST') {
       const data = await body(request);
       // A revoke may race a slow upload. Do not trust the check before await.
-      authenticate(request);
+      recheck();
       if (pathname === '/v1/native') {
         if (!app.native) throw new Fault('native_unavailable', 409);
         const result = await app.native.command(peer, data);
-        authenticate(request);
+        recheck();
         return json(response, 200, result);
       }
       if(pathname==='/v1/connections'&&app.work.connections){
-        const result=await app.work.connections.command(data,()=>authenticate(request),peer.id);
-        authenticate(request);
+        const result=await app.work.connections.command(data,recheck,peer.id);
+        recheck();
         return json(response,200,result);
       }
       if(pathname==='/v1/library'&&app.work.library&&record(data)){
@@ -278,8 +284,8 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         return json(response,200,app.work.library.request(args));
       }
       if (pathname === '/v1/repositories') {
-        const result = await app.work.files.repositories.command(data, () => authenticate(request));
-        authenticate(request);
+        const result = await app.work.files.repositories.command(data, recheck);
+        recheck();
         return json(response, 200, result);
       }
       const result = await app.store.fromDevice(peer.id, () => {
@@ -387,6 +393,11 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         const unbind = app.devices.onRevoke((id) => {
           if (id === peer.id) ws.terminate();
         });
+        // Reconnect with the same credential so existing mobile builds reload
+        // the server's role without clearing their pairing or local drafts.
+        const unbindPermission = app.devices.onPermission((device) => {
+          if (device.id === peer.id) ws.close(1012, 'permissions changed');
+        });
         const unwatch = watch ? app.watch(watch) : undefined;
         let writing = false;
         let timer: NodeJS.Timeout | undefined;
@@ -427,6 +438,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
           clearInterval(heartbeat);
           disconnect();
           unbind();
+          unbindPermission();
           unsubscribe();
           unwatch?.();
         });

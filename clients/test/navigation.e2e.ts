@@ -202,3 +202,93 @@ test('phone message actions, WebKit viewport and background navigation', { timeo
   assert.equal(await composer.inputValue(), '保存我的草稿');
   await shot('phone-large');
 });
+
+test(
+  'phone long press pins and unpins project and global conversations without opening them',
+  { timeout: 42000 },
+  async (t) => {
+    const s = await connected(t);
+    t.after(() => s.server.close());
+    s.w.register('anna', 'Anna');
+    const alice = s.cmd('home', 'project', { projectId: 'group', name: 'Study', coordinatorName: 'Alice' });
+    await s.chat('anna', 'First');
+    await s.chat(alice.sessionId, 'Second');
+    const { page: p, size, close } = await desktop();
+    t.after(close);
+    await pair(p, s.server.port, await s.invite(s.admin, true));
+    await size(390, 844);
+    await p.reload();
+    const rows = p.locator('.mobile-home .mobile-record');
+    const first = (name: string) => rows.first().filter({ hasText: name }).waitFor();
+    const press = async (name: string, action: string) => {
+      const row = rows.filter({ hasText: name });
+      await row.hover();
+      await p.mouse.down();
+      const item = p
+        .locator('dialog .sheet-body:not([hidden])')
+        .getByRole('button', { name: action, exact: true });
+      await item.waitFor();
+      await p.mouse.up();
+      await item.click();
+      await p.locator('dialog').waitFor({ state: 'hidden' });
+    };
+    await first('Alice');
+    await press('Anna', '置顶');
+    await first('Anna');
+    await p.reload();
+    await first('Anna');
+    await press('Anna', '取消置顶');
+    await first('Alice');
+    await press('Alice', '置顶');
+    await rows.first().locator('.nav-title .accent').waitFor();
+    await press('Alice', '取消置顶');
+    await rows.first().locator('.nav-title .accent').waitFor({ state: 'hidden' });
+    assert.equal(s.l.actor(alice.sessionId)?.pinned, false);
+  },
+);
+
+test(
+  'phone swipes across three tabs, left edge opens the existing drawer without activating a row',
+  { timeout: 40000 },
+  async (t) => {
+    const s = await connected(t);
+    t.after(() => s.server.close());
+    s.w.register('a', 'Anna');
+    await s.chat('a', 'First');
+    const { page: p, size, close } = await desktop();
+    t.after(close);
+    await pair(p, s.server.port, await s.invite(s.admin, true));
+    await size(390, 844);
+    await p.reload();
+    const row = p.locator('.mobile-record').filter({ hasText: 'Anna' });
+    await row.waitFor();
+    const y = (await row.boundingBox())!.y + 24;
+    const drag = async (from: number, to: number, end = y) => {
+      await p.mouse.move(from, y);
+      await p.mouse.down();
+      await p.mouse.move(to, end, { steps: 12 });
+      await p.mouse.up();
+    };
+    const on = (id: string) => p.locator('.mobile-home[data-page="' + id + '"]:visible').waitFor();
+    const drawer = p.locator('nav.left');
+    assert.equal(await p.locator('.mobile-tabs button').count(), 3);
+    await drag(120, 139, y + 100);
+    await on('messages');
+    await drag(130, 260);
+    assert.equal(await drawer.isVisible(), false);
+    await drag(12, 172);
+    await drawer.waitFor();
+    await p.getByRole('button', { name: '关闭导航' }).click();
+    await on('messages');
+    await drag(242, 80);
+    await on('projects');
+    await drag(263, 74);
+    await on('me');
+    await drag(76, 267);
+    await on('projects');
+    await drag(15, 210);
+    await on('messages');
+    assert.equal(await drawer.isVisible(), false);
+    assert.equal(await p.locator('dialog[open]').count(), 0);
+  },
+);

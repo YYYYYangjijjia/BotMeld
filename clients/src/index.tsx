@@ -291,7 +291,7 @@ function Workspace(props: Props) {
         >
           {phone && (
             <div className="home-layer" hidden={!onHome} inert={!!panes.drawer}>
-              <MobileHome page={lastPage} selectPage={selectPage} />
+              <MobileHome page={lastPage} selectPage={selectPage} openNavigation={toggleLeft} />
             </div>
           )}
           {panes.drawer && (

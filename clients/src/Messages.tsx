@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Message, Tool, Timeline } from './api.ts';
+import { providerName } from './api.ts';
 import { useAction, useUI, memberName, openTask, ref, taskLabels } from './context.ts';
 import { Avatar, CopyButton, Icon, Loading, Row, Time, day } from './shared.tsx';
 import { copyText } from './platform.ts';
@@ -45,6 +46,8 @@ function receipt(m: Message) {
   return m.delivery ? states[m.delivery] : null;
 }
 const tools: Record<string, string> = translated({
+  bot_propose: '提议创建常驻助手',
+  native_binding_propose: '提议绑定原生会话',
   profile_update:'更新工作约定',
   profile_read:'查看工作约定',
   work_capabilities:'查看可用引擎',
@@ -275,7 +278,7 @@ function Bubble({ m }: { m: Message }) {
         {!m.withdrawn && <Chips files={m.attachments} />}
         {m.status === 'streaming' && <span className="pulse" aria-label={tr("正在输入")} />}
       </div>
-      {mine && !m.withdrawn && <><Agreement message={m} /><ExtensionFeedback message={m} /></>}
+      {mine && !m.withdrawn && <><BotProposals message={m} /><Agreement message={m} /><ExtensionFeedback message={m} /></>}
       {mine && !m.withdrawn && <MonitorProposals message={m} />}
       {source && !m.withdrawn && (
         <button
@@ -668,6 +671,119 @@ export function Messages() {
       )}
     </div>
   );
+}
+
+function BotProposals({ message }: { message: Message }) {
+  const { data, home, api, online, go, open } = useUI();
+  const { busy, run } = useAction();
+  const proposals = data.timeline?.botProposals?.filter(
+    (p) => p.messageId === message.id && p.sourceVersion === message.version,
+  );
+  if (!proposals?.length) return null;
+  return proposals.map((p) => {
+    const { profile } = p;
+    const scope = p.projectId ? home.projects.find((v) => v.id === p.projectId)?.name : tr('全局助手');
+    const created = home.members.find((m) => m.id === p.memberId);
+    const resolve = (action: 'approve' | 'dismiss') =>
+      void run(async () => {
+        if (profile && action === 'approve' && (profile.model || profile.provider !== 'codex'))
+          await api.call('engine', { provider: profile.provider });
+        await api.post('work', {
+          kind: 'botProposal',
+          sessionId: message.sessionId,
+          proposalId: p.id,
+          action,
+        });
+      });
+    const projectId = p.projectId;
+    const bind =
+      projectId &&
+      home.nativeSessions &&
+      p.status !== 'dismissed' &&
+      (p.boundAt ? (
+        <small>
+          {tr('已为「{0}」完成只读绑定', memberName(home, p.boundBot))} · <Time at={p.boundAt} full />
+        </small>
+      ) : !data.account?.manage ? (
+        <small>{tr('请在管理设备上绑定原生会话。')}</small>
+      ) : (
+        <button
+          className="link"
+          disabled={busy || !online}
+          onClick={() =>
+            open({ kind: 'native', projectId, binding: { proposalId: p.id, memberId: p.memberId } })
+          }
+        >
+          {tr('绑定原生会话')}
+        </button>
+      ));
+    if (!profile)
+      return (
+        <div className="agreement bot-proposal" key={p.id}>
+          <details open={!p.boundAt && p.status === 'pending'}>
+            <summary>
+              {p.status === 'dismissed' ? tr('已放弃提案') : tr('提议绑定原生会话')} · {scope}
+            </summary>
+            <div className="plain">{p.hint}</div>
+            {bind}
+            {!p.boundAt && p.status === 'pending' && (
+              <button className="link" disabled={busy || !online} onClick={() => resolve('dismiss')}>
+                {tr('放弃提案')}
+              </button>
+            )}
+          </details>
+        </div>
+      );
+    return (
+      <div className="agreement bot-proposal" key={p.id}>
+        <details>
+          <summary>
+            {p.status === 'pending'
+              ? tr('提议创建常驻助手')
+              : p.status === 'created'
+                ? tr('已创建 ')
+                : tr('已放弃提案')}
+            {' · '}
+            <b>{profile.name}</b> · {profile.title}
+          </summary>
+          <small>
+            {scope} · {providerName(profile.provider)} · {profile.model ?? tr('默认模型')} ·{' '}
+            <Time at={p.resolvedAt ?? p.at} full />
+          </small>
+          <strong>{tr('工作指令')}</strong>
+          <div className="plain">{profile.instructions}</div>
+          {profile.delegation && (
+            <>
+              <strong>{tr('派工偏好')}</strong>
+              <div className="plain">{profile.delegation}</div>
+            </>
+          )}
+          {p.status === 'pending' && (
+            <div className="actions">
+              <button className="secondary" disabled={busy || !online} onClick={() => resolve('dismiss')}>
+                {tr('放弃提案')}
+              </button>
+              <button
+                className="primary"
+                disabled={busy || !online || !scope}
+                onClick={() => resolve('approve')}
+              >
+                {tr('确认创建')}
+              </button>
+            </div>
+          )}
+          {created && (
+            <div className="actions">
+              {bind}
+              <button className="link" onClick={() => go(created.sessionId)}>
+                {tr('打开对话')}
+              </button>
+            </div>
+          )}
+        </details>
+      </div>
+    );
+  });
 }
 
 function Agreement({ message }: { message: Message }) {

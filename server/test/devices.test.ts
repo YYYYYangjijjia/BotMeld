@@ -287,3 +287,131 @@ test('a reply drafted offline never binds to a different question, and cannot ap
     await server.close();
   }
 });
+
+test('an owner can change a paired phone in place. Existing credentials, notification choices and other streams survive', async (t) => {
+  const { app, admin, server, pair, invite } = await connected(t);
+  t.after(() => server.close());
+  const pc = await pair('windows', true);
+  const phone = await pair('ios');
+  const other = await pair('android');
+  const device = () => app.devices.device(phone.id);
+  const role = (level: string, revision: number, deviceId = phone.id) => ({
+    kind: 'permission',
+    deviceId,
+    level,
+    revision,
+  });
+  const before = device();
+  assert.ok(app.devices.device(pc.id).owner);
+  assert.equal(before.manage, false);
+  const settings = { enabled: true, defaultEnabled: false, bots: {} };
+  await request(phone.c, '/devices', { kind: 'notifications', ...settings });
+  await assert.rejects(request(phone.c, '/devices', role('manager', 0)), /device_owner_required/);
+  await assert.rejects(request(pc.c, '/devices', role('owner', 0)), /invalid_permission/);
+  await assert.rejects(request(pc.c, '/devices', role('standard', 0, pc.id)), /device_self_permission/);
+  const stream = await phone.c.stream();
+  const watching = await other.c.stream();
+  const closed = once(stream.ws, 'close');
+  await request(pc.c, '/devices', role('manager', 0));
+  await closed;
+  assert.equal(device().manage, true);
+  assert.equal((await phone.c.device()).self.id, before.id);
+  assert.equal(device().createdAt, before.createdAt);
+  assert.equal(device().cursor, before.cursor);
+  assert.deepEqual(app.devices.notifications(phone.id), settings);
+  assert.equal((await request<{ self: Device }>(phone.c, '/devices')).self.manage, true);
+  await until(() => watching.rows.some((e) => e.event.type === 'device.permission'));
+  assert.equal(watching.ws.readyState, 1);
+  const manager = device();
+  await assert.rejects(request(phone.c, '/devices', role('manager', 0, other.id)), /device_owner_required/);
+  await assert.rejects(
+    request(phone.c, '/devices', { kind: 'revoke', deviceId: pc.id }),
+    /device_owner_required/,
+  );
+  await assert.rejects(
+    request(phone.c, '/devices', { kind: 'invite', manage: true, windowsOnly: true }),
+    /device_owner_required/,
+  );
+  const { inviteId, code, instanceId, protocol } = await invite(phone.c, true);
+  await request(pc.c, '/devices', role('standard', 1));
+  await assert.rejects(invite(phone.c, true), /device_admin_required/);
+  await assert.rejects(
+    request(admin, '/pair', { inviteId, code, instanceId, protocol, name: 'old', platform: 'windows' }, true),
+    /invalid_invitation/,
+  );
+  assert.throws(() => app.devices.command(manager, { kind: 'invite' }), /stale_device_permission/);
+  assert.equal((await request<{ self: Device }>(phone.c, '/devices')).self.manage, false);
+  assert.deepEqual(app.devices.notifications(phone.id), settings);
+  const races = await Promise.allSettled([
+    request(pc.c, '/devices', role('manager', 2)),
+    request(pc.c, '/devices', role('manager', 2)),
+  ]);
+  assert.equal(races.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(device().permissionRevision, 3);
+  assert.ok(!app.devices.current(manager));
+  await assert.rejects(request(pc.c, '/devices', role('standard', 1)), /stale_device_permission/);
+  await request(pc.c, '/devices', { kind: 'revoke', deviceId: phone.id });
+  await assert.rejects(request(pc.c, '/devices', role('standard', 3)), /device_not_found/);
+  await watching.close();
+});
+
+test('Windows trust comes from the issuing authority, never a client platform claim', async (t) => {
+  const { app, admin, server, pair } = await connected(t);
+  t.after(() => server.close());
+  const pc = await pair('windows', true);
+  const mobile = await pair('ios', true, pc.c);
+  const guest = await pair('windows', false, pc.c);
+  const delegated = await pair('windows', true, mobile.c);
+  assert.equal(app.devices.device(mobile.id).owner, false);
+  assert.equal(app.devices.device(guest.id).manage, false);
+  assert.equal(app.devices.device(delegated.id).owner, false);
+  await assert.rejects(
+    request(delegated.c, '/devices', { kind: 'revoke', deviceId: pc.id }),
+    /device_owner_required/,
+  );
+  const { inviteId, instanceId, protocol, code } = await request<{
+    inviteId: string;
+    instanceId: string;
+    protocol: number;
+    code: string;
+  }>(pc.c, '/devices', { kind: 'invite', manage: true, windowsOnly: true });
+  const claim = (platform: string) =>
+    request<{ device: Device }>(
+      admin,
+      '/pair',
+      { inviteId, instanceId, protocol, code, platform, name: 'workstation' },
+      true,
+    );
+  await assert.rejects(claim('ios'), /windows_invite_only/);
+  const second = (await claim('windows')).device;
+  assert.ok(second.owner && second.manage);
+  await request(pc.c, '/devices', { kind: 'permission', deviceId: second.id, revision: 0, level: 'manager' });
+  assert.equal(app.devices.device(second.id).owner, false);
+  assert.equal(app.devices.device(second.id).manage, true);
+});
+
+test('legacy Windows manager preserves its credential and cursor through migration and explicit promotion', async () => {
+  const { Store } = await import('../src/store.ts');
+  const { Devices, administrator } = await import('../src/devices.ts');
+  const { digest } = await import('../src/common.ts');
+  const store = new Store(':memory:', 'old-db');
+  try {
+    const token = 'x'.repeat(43);
+    store.db.exec(`CREATE TABLE devices(
+      id TEXT PRIMARY KEY,name TEXT NOT NULL,platform TEXT NOT NULL,manage INTEGER NOT NULL,
+      credential TEXT UNIQUE,created INTEGER NOT NULL,revoked INTEGER,cursor INTEGER NOT NULL DEFAULT 0
+    ) STRICT`);
+    store.db.prepare("INSERT INTO devices VALUES('old','My PC','windows',1,?,1,NULL,42)").run(digest(token));
+    const d = new Devices(store, Date.now);
+    const peer = d.authenticate('Bearer ' + token);
+    assert.equal(peer.owner, false);
+    assert.equal(peer.manage, true);
+    d.command(administrator, { kind: 'permission', deviceId: peer.id, revision: 0, level: 'owner' });
+    assert.equal(d.current(peer), false);
+    const restored = new Devices(store, Date.now);
+    assert.ok(restored.authenticate('Bearer ' + token).owner);
+    assert.equal(restored.device(peer.id).cursor, 42);
+  } finally {
+    store.close();
+  }
+});

@@ -22,7 +22,7 @@ export type NativeDraft = {
   selected?: string[];
   pending?: string;
 };
-export type NativePanel = { kind: 'native'; projectId: string; key?: string; relay?: NativeRelay };
+export type NativePanel = { kind: 'native'; projectId: string; key?: string; relay?: NativeRelay; binding?: { proposalId: string; memberId?: string } };
 type Edit = Extract<NativeCommand, { commandId: string }>;
 type Payload<T> = T extends Edit ? Omit<T, 'projectId' | 'key' | 'version' | 'commandId'> : never;
 export type NativeEdit = Payload<Edit>;

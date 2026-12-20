@@ -513,3 +513,32 @@ for (const change of ['rebind', 'disappear'] as const)
       assert.equal(fixture.sent.length, 1);
     },
   );
+
+test(
+  'resident Bot creation and linking to a personal native session have separate human confirmations',
+  { timeout: 45000 },
+  async (t) => {
+    const { p, sheet, button, entry, fixture, app, sid, l } = await launch(t);
+    const composer = p.getByRole('textbox', { name: '消息', exact: true });
+    const args = { name: 'Vera', title: '文献审阅', instructions: '独立复核文献表。' };
+    await composer.fill('Test tool:' + JSON.stringify({ tool: 'bot_propose', args }));
+    await composer.press('Enter');
+    const card = p.locator('.bot-proposal');
+    await card.locator('summary').click();
+    await card.getByText(args.instructions, { exact: true }).waitFor();
+    assert.equal(app.store.db.prepare('SELECT count(*) n FROM members').get()!.n, 2);
+    await card.getByRole('button', { name: '确认创建' }).click();
+    await card.getByRole('button', { name: '绑定原生会话' }).click();
+    const bot = l.actor(sid)!;
+    assert.equal(app.native!.forBot('sample', bot.id).length, 0);
+    assert.deepEqual(fixture.reads, []);
+    await entry().click();
+    assert.deepEqual(fixture.reads, []);
+    await button('确认只读绑定').click();
+    await sheet.getByText('绑定已完成，可关闭此窗口。').waitFor();
+    const linked = app.native!.journal.list('sample')[0]!;
+    assert.equal(linked.writable, false);
+    assert.equal(l.bot(linked.allowedBots[0]!).name, 'Vera');
+    assert.deepEqual(fixture.sent, []);
+  },
+);
