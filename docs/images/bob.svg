@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="companion pet-idle" style="--pet-delay:-2.70s;--pet-hue:#82B89D" aria-label="bob" role="img" width="100" height="100" viewBox="-2 -2 104 104">
+
+<!-- BotMeld companion from clients/src/portraits.ts and pet-motion.css -->
+<style>
+@media (prefers-reduced-motion: no-preference) {
+.pet-body {transform-origin:50px 86px;animation:petIdle 4s ease-in-out infinite}
+.pet-eyes {transform-origin:50px 54px;animation:petBlink 5.3s infinite}
+.pet-body,.pet-eyes {animation-delay:var(--pet-delay)}
+@keyframes petIdle {
+  50% {
+    transform: scale(0.98, 1.035) translateY(-1px);
+  }
+}
+@keyframes petBlink {
+  0%,
+  88%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  90% {
+    transform: scaleY(0.06);
+  }
+}
+}
+</style>
+<defs><radialGradient id="pet" cx=".34" cy=".2" r=".86"><stop stop-color="white" stop-opacity=".58"/><stop offset=".52" stop-color="#82B89D"/><stop offset="1" stop-color="#22112c" stop-opacity=".3"/></radialGradient><linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="white" stop-opacity=".48"/><stop offset="45%" stop-color="white" stop-opacity="0"/><stop offset="100%" stop-color="#1e1b4b" stop-opacity=".14"/></linearGradient></defs>
+        <ellipse cx="50" cy="94" rx="33" ry="4" fill="#273455" opacity=".14"/>
+        <g class="pet-body" fill="#82B89D"><path d="M17 45 A15 15 0 1 1 39 30Z"/><path d="M17 45 A15 15 0 1 1 39 30Z" fill="url(#pet)" stroke="#23203d" stroke-opacity=".14" stroke-width="1.3"/><path transform="translate(11 11) scale(.58)" d="M17 45 A15 15 0 1 1 39 30Z" fill="#ffcdc1"/><g transform="translate(100 0) scale(-1 1)"><path d="M17 45 A15 15 0 1 1 39 30Z"/><path d="M17 45 A15 15 0 1 1 39 30Z" fill="url(#pet)" stroke="#23203d" stroke-opacity=".14" stroke-width="1.3"/><path transform="translate(11 11) scale(.58)" d="M17 45 A15 15 0 1 1 39 30Z" fill="#ffcdc1"/></g>
+        <rect x="12" y="21" width="76" height="69" rx="33"/><rect x="12" y="21" width="76" height="69" rx="33" fill="url(#pet)"/><rect x="13" y="22" width="74" height="67" rx="32" fill="none" stroke="url(#rim)" stroke-width="2"/>
+        <path d="M20 57 C20 36 40 34 50 42 C60 34 80 36 80 57 Q80 77 50 77 Q20 77 20 57" fill="#fff9ef"/>
+        <ellipse cx="26" cy="63" rx="5.5" ry="3.2" fill="#ffa79a" opacity=".74"/><g transform="translate(100 0) scale(-1 1)"><ellipse cx="26" cy="63" rx="5.5" ry="3.2" fill="#ffa79a" opacity=".74"/></g>
+        <g class="pet-eyes"><ellipse cx="35" cy="54" rx="4.8" ry="6.5" fill="#23203d"/><circle cx="36.6" cy="51.4" r="1.7" fill="white"/><g transform="translate(100 0) scale(-1 1)"><ellipse cx="35" cy="54" rx="4.8" ry="6.5" fill="#23203d"/><circle cx="36.6" cy="51.4" r="1.7" fill="white"/></g></g>
+        <path d="M44 62Q47 67 50 62Q53 67 56 62" fill="none" stroke="#23203d" stroke-linecap="round" stroke-width="2.3"/>
+
+        <ellipse cx="33" cy="85" rx="11" ry="8" stroke="#222139" stroke-opacity=".13"/><ellipse cx="33" cy="82" rx="6" ry="3" fill="white" opacity=".32"/><g transform="translate(100 0) scale(-1 1)"><ellipse cx="33" cy="85" rx="11" ry="8" stroke="#222139" stroke-opacity=".13"/><ellipse cx="33" cy="82" rx="6" ry="3" fill="white" opacity=".32"/></g>
+        <circle cx="35" cy="55" r="12.8" fill="white" fill-opacity=".16" stroke="#23203d" stroke-width="2.5"/><path d="M47 55H51" stroke="#23203d" stroke-width="2.5"/><g transform="translate(100 0) scale(-1 1)"><circle cx="35" cy="55" r="12.8" fill="white" fill-opacity=".16" stroke="#23203d" stroke-width="2.5"/><path d="M47 55H51" stroke="#23203d" stroke-width="2.5"/></g></g><g class="pet-prop"></g></svg>

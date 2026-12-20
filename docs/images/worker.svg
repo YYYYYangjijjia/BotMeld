@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="companion worker-orb pet-working" data-tool="pencil" style="--pet-delay:-2.34s;--pet-hue:#EF915E"
+          role="img" aria-label="worker" width="100" height="100"
+          viewBox="-4 -4 108 108">
+
+<!-- BotMeld companion from clients/src/portraits.ts and pet-motion.css -->
+<style>
+@media (prefers-reduced-motion: no-preference) {
+.pet-body {transform-origin:50px 86px;animation:orbWorkSquish 1.65s ease-in-out infinite}
+.pet-eyes {transform-origin:50px 54px;animation:orbBlink 4.6s ease-in-out infinite}
+.orb-pupils {transform-origin:50px 48px;animation:orbGlanceWork 2.8s ease-in-out infinite}
+.orb-tool {transform-origin:80px 80px;animation:orbInspect 2.1s ease-in-out infinite}
+.pet-body,.pet-eyes {animation-delay:var(--pet-delay)}
+@keyframes orbWorkSquish {
+  0%,
+  100% {
+    transform: scale(1, 1) translateY(0) rotate(0deg);
+  }
+  30% {
+    transform: scale(1.04, 0.955) translateY(1.2px) rotate(-2deg);
+  }
+  65% {
+    transform: scale(0.98, 1.028) translateY(-1px) rotate(2.5deg);
+  }
+}
+@keyframes orbBlink {
+  0%,
+  86%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  89% {
+    transform: scaleY(0.06);
+  }
+}
+@keyframes orbGlanceWork {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  35%,
+  65% {
+    transform: translate(2.6px, 2px);
+  }
+  80% {
+    transform: translate(-1px, 0.5px);
+  }
+}
+@keyframes orbInspect {
+  0%,
+  100% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  42%,
+  58% {
+    transform: translate(-2.8px, -2.6px) rotate(-11deg);
+  }
+}
+}
+</style>
+<defs>
+          <radialGradient id="orbg" cx=".34" cy=".24" r=".78">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity=".56"/>
+            <stop offset="46%" stop-color="#EF915E" stop-opacity=".08"/>
+            <stop offset="86%" stop-color="#191330" stop-opacity=".18"/>
+            <stop offset="100%" stop-color="#191330" stop-opacity=".30"/>
+          </radialGradient>
+          <linearGradient id="orbr" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity=".52"/>
+            <stop offset="42%" stop-color="#ffffff" stop-opacity="0"/>
+            <stop offset="100%" stop-color="#ffffff" stop-opacity=".16"/>
+          </linearGradient>
+        </defs><ellipse cx="50" cy="94" rx="31" ry="4" fill="#232c48" opacity=".13"/>
+          <g class="pet-body" fill="#EF915E"><g transform="rotate(4 50 53)">
+            <path d="M12 45Q7 8 17 11Q31 15 40 31Z" stroke="#221d38" stroke-opacity=".11" stroke-width="1.6"/><path d="M18 33 16 18 31 28Z" fill="#ffd8bd" opacity=".9"/><g transform="translate(100,0) scale(-1,1)"><path d="M12 45Q7 8 17 11Q31 15 40 31Z" stroke="#221d38" stroke-opacity=".11" stroke-width="1.6"/><path d="M18 33 16 18 31 28Z" fill="#ffd8bd" opacity=".9"/></g><path d="M9 57C8 33 25 18 50 18C75 18 92 33 91 57C90 82 72 91 50 91C28 91 10 82 9 57Z"/><path d="M9 57C8 33 25 18 50 18C75 18 92 33 91 57C90 82 72 91 50 91C28 91 10 82 9 57Z" fill="url(#orbg)" stroke="#221d38" stroke-opacity=".10" stroke-width="1.6"/>
+            <path d="M9 57C8 33 25 18 50 18C75 18 92 33 91 57C90 82 72 91 50 91C28 91 10 82 9 57Z" fill="url(#orbr)" opacity=".62"/>
+            <ellipse cx="36" cy="26" rx="11" ry="3.4" transform="rotate(-17 36 26)" fill="#ffffff" fill-opacity=".50"/>
+            <g transform="translate(0 -4)"><path d="M50 26Q46 5 67 5Q70 20 50 23Q30 20 33 10Q49 9 50 26" fill="#5CA45E"/><path d="M52 19L63 10" stroke="#c3ee93" stroke-width="2"/></g><ellipse cx="22" cy="66" rx="6.2" ry="3.0" fill="#ff9f92" opacity=".78"/><g transform="translate(100,0) scale(-1,1)"><ellipse cx="22" cy="66" rx="6.2" ry="3.0" fill="#ff9f92" opacity=".78"/></g><g class="pet-eyes"><circle cx="33" cy="50.8" r="18" fill="#1f1530" opacity=".14"/>
+            <circle cx="33" cy="49" r="17.4" fill="#fffefb"/>
+            <g class="orb-pupils">
+              <circle cx="38.2" cy="52.2" r="8.1" fill="#221d38"/>
+              <circle cx="35.6" cy="49.400000000000006" r="2.8" fill="#ffffff"/>
+              <circle cx="41" cy="54.800000000000004" r="1.35" fill="#ffffff" opacity=".72"/>
+            </g><circle cx="66" cy="48.8" r="16.2" fill="#1f1530" opacity=".14"/>
+            <circle cx="66" cy="47" r="15.6" fill="#fffefb"/>
+            <g class="orb-pupils">
+              <circle cx="69.2" cy="50.2" r="8.1" fill="#221d38"/>
+              <circle cx="66.60000000000001" cy="47.400000000000006" r="2.8" fill="#ffffff"/>
+              <circle cx="72" cy="52.800000000000004" r="1.35" fill="#ffffff" opacity=".72"/>
+            </g></g></g>
+
+            <g class="orb-tool"><g transform="translate(0 0) scale(.96)"><g transform="rotate(38 82 78)" paint-order="stroke" stroke="#ffffff" stroke-opacity=".92" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.6"><rect x="76" y="54" width="12" height="36" rx="2.5" fill="#ffd154" stroke="#8a4e26" stroke-width="2.6"/><rect x="76" y="54" width="12" height="8.5" rx="2.2" fill="#f0757e"/><rect x="75.5" y="61.5" width="13" height="4.2" fill="#f0f2fa"/><path d="M76 90 82 101 88 90Z" fill="#ffe0b5" stroke="#8a4e26" stroke-width="2.2"/><path d="M78.5 96 82 102 85.5 96Z" fill="#2c2b42"/></g></g></g>
+          </g></svg>
