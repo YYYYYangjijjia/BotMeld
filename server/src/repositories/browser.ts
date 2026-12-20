@@ -104,6 +104,18 @@ export class RepositoryBrowser {
     return item;
   }
 
+  // A project preview key is not itself permission to share files. Recheck
+  // the current device, shared locations and directory identity at commit.
+  fileLocation(key: string, peer: Peer) {
+    if (!peer.manage) throw unavailable();
+    const { path, identity: pin } = this.pick(key, peer);
+    const shared = this.shared();
+    if (!this.allowed(path, peer, shared) || !this.selectable(path) ||
+      (!peer.owner && !shared.some(base => path !== base && within(path, base)))) throw unavailable();
+    if (directory(path) !== pin) throw changed();
+    return { root: path, identity: pin };
+  }
+
   private allowed(path: string, peer: Peer, shared: string[]) {
     return (
       !system.test(path) &&

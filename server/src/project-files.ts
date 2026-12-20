@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite';
 import { constants, type Stats } from 'node:fs';
 import { open, opendir, lstat, type FileHandle } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -17,7 +18,17 @@ const revision = (s: Stats) => digest([identity(s), s.size, s.mtimeMs, s.ctimeMs
 
 // The browser remains manager-only. The agent broker separately checks grants
 // against this same set of pinned roots on every call.
-export function serverFolders(input: string, reserved: string[], writeRoots = '') {
+export function serverFolders(input: string, reserved: string[], writeRoots = '', db?: DatabaseSync) {
+  // A null root suppresses a startup default even if its old disk is gone.
+  // Never re-pin a managed path to an unrelated replacement on restart.
+  function overrides(store: DatabaseSync) {
+    store.exec(`CREATE TABLE IF NOT EXISTS directory_roots(
+      name TEXT PRIMARY KEY, root TEXT, identity TEXT, writable INTEGER NOT NULL) STRICT`);
+    return store.prepare('SELECT * FROM directory_roots ORDER BY name').all();
+  }
+  const saved = db ? overrides(db) : [];
+  const hidden = new Set(saved.map((r) => r.name));
+
   const folders = new Map<string, { root: string; identity: string }>();
   for (const root of roots(input)) {
     const name = basename(root);
@@ -31,14 +42,35 @@ export function serverFolders(input: string, reserved: string[], writeRoots = ''
       reserved.some((p) => p === root || p.startsWith(root + '/') || root.startsWith(p + '/'))
     )
       throw new Fault('repository_configuration', 409);
-    folders.set(name, { root, identity: pin(root) });
+    if (!hidden.has(name)) folders.set(name, { root, identity: pin(root) });
   }
-  const writable = new Set(roots(writeRoots));
+  const writable = new Set(roots(writeRoots).filter((path) => !hidden.has(basename(path))));
   for (const path of writable)
     if (folders.get(basename(path))?.root !== path) throw new Fault('repository_configuration', 409);
+  function restore(store: DatabaseSync) {
+    for (const row of db === store ? saved : overrides(store)) {
+      const name = String(row.name);
+      const prior = folders.get(name);
+      if (prior) writable.delete(prior.root);
+      folders.delete(name);
+      if (row.root === null) continue;
+      const root = String(row.root);
+      if (
+        basename(root) !== name ||
+        reserved.some((p) => p === root || p.startsWith(root + '/') || root.startsWith(p + '/'))
+      )
+        continue;
+      folders.set(name, { root, identity: String(row.identity) });
+      if (row.writable) writable.add(root);
+    }
+  }
   return {
-    folders, writable,
-    enabled: folders.size > 0,
+    folders,
+    writable,
+    restore,
+    get enabled() {
+      return folders.size > 0;
+    },
     async browse(path: string, chunk?: ReadChunk): Promise<Result> {
       if (!path && !chunk)
         return {
@@ -48,7 +80,9 @@ export function serverFolders(input: string, reserved: string[], writeRoots = ''
       const [name, ...parts] = path.split('/');
       const folder = folders.get(name!);
       if (!folder || parts.includes('')) throw new Fault('invalid_project_path', 400);
-      return projectFiles(folder.root, '', parts.join('/'), folder.identity, chunk);
+      const result = await projectFiles(folder.root, '', parts.join('/'), folder.identity, chunk);
+      if (folders.get(name!) !== folder) throw new Fault('project_file_changed', 409);
+      return result;
     },
   };
 }

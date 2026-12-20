@@ -69,6 +69,7 @@ export type Data = {
   scopeVersion: number;
   monitorRevision?: number;
   connectionRevision?: number;
+  directoryRevision?: number;
   notify: boolean;
   notificationSettings?: NotificationSettings;
   systemPermission?: SystemPermission;
@@ -450,6 +451,7 @@ export class Client {
       this.cursor = entry.seq;
       const e = entry.event;
       if (e.type === 'device.operation') this.checkActions();
+      if (e.type === 'session.directories') this.patch({ directoryRevision: entry.seq });
       if (e.type === 'session.connection') this.patch({ connectionRevision: entry.seq });
       if (e.type === 'session.monitor' || e.type === 'inbox.monitor')
         this.patch({ monitorRevision: entry.seq });

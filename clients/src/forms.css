@@ -570,3 +570,7 @@ kbd {
 .native-skills .setting {
   min-height: 26px;
 }
+
+.form .directory-entry { gap: 6px; min-width: 0; }
+.form .directory-entry .item { min-width: 0; }
+.form .directory-entry select { flex: none; width: min(40%, 9rem); }

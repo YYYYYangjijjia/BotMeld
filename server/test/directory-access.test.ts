@@ -228,3 +228,168 @@ test('a preview cannot authorize a replacement folder or a write outside the ser
     /denied/,
   );
 });
+
+test('management devices can add the first file root, grant writes, replace and remove it without deleting files', async (t) => {
+  const temp = mkdtempSync(join(tmpdir(), 'bm-root-'));
+  const original = process.env.BOTMELD_PROJECT_ROOTS;
+  process.env.BOTMELD_PROJECT_ROOTS = temp;
+  t.after(() => {
+    if (original === undefined) delete process.env.BOTMELD_PROJECT_ROOTS;
+    else process.env.BOTMELD_PROJECT_ROOTS = original;
+    rmSync(temp, { recursive: true, force: true });
+  });
+  const one = join(temp, '资料');
+  const two = join(temp, '其他');
+  mkdirSync(join(one, 'Study'), { recursive: true });
+  mkdirSync(two);
+  const roots = serverFolders('', []);
+  const { pair, admin, app, w, server, script } = await connected(
+    t,
+    Date.now,
+    [],
+    undefined,
+    { harness: {} },
+    roots,
+  );
+  t.after(() => server.close());
+  const phone = (await pair('ios', true)).c;
+  const guest = (await pair('ios')).c;
+  const bot = w.register('alice', 'Alice');
+  const dir = app.directories!;
+  const pick = async (path: string) =>
+    (await request<{ folder: { key: string } }>(phone, '/repositories', { kind: 'browse', path })).folder.key;
+  const first = {
+    kind: 'root',
+    action: 'add',
+    key: await pick(one),
+    confirmed: true,
+    mode: 'read',
+    writable: false,
+    version: dir.read().version,
+  };
+  await assert.rejects(request(guest, '/directories', first), /device_admin_required/);
+  await assert.rejects(request(phone, '/directories', { ...first, confirmed: false }), /denied/);
+  assert.equal(roots.enabled, false);
+  await request(phone, '/directories', first);
+  assert.equal(roots.enabled, true);
+  assert.equal(dir.read().items[0]?.root?.location, one);
+  await assert.rejects(request(admin, '/directories', first), /stale_settings/);
+  await assert.rejects(
+    request(admin, '/directories', {
+      ...first,
+      key: await pick(join(one, 'Study')),
+      version: dir.read().version,
+    }),
+    /directory_overlap/,
+  );
+  const write = () => script('alice', 'directory_files', { path: '资料/result.md', content: 'saved text' });
+  assert.match(await write(), /denied/);
+  const ownWrite = {
+    path: '资料/Study',
+    memberId: bot.id,
+    mode: 'write',
+    enableWrites: true,
+    version: dir.read(bot.id, '资料/Study').version,
+  };
+  await assert.rejects(request(guest, '/directories', ownWrite), /device_admin_required/);
+  await request(phone, '/directories', ownWrite);
+  assert.equal(dir.read().items[0]?.mode, 'read');
+  assert.match(
+    await script('alice', 'directory_files', { path: '资料/Study/work.md', content: 'work' }),
+    /saved/,
+  );
+  assert.match(await write(), /denied/);
+  const allow = {
+    kind: 'root',
+    action: 'access',
+    path: '资料',
+    confirmed: true,
+    mode: 'write',
+    writable: true,
+    version: dir.read(undefined, '资料').version,
+  };
+  await request(admin, '/directories', allow);
+  assert.match(await write(), /saved/);
+  const endpoint = '/project-files?server=1&path=' + encodeURIComponent('资料/result.md');
+  assert.equal((await request<{ text: string }>(phone, endpoint)).text, 'saved text');
+  dir.save({
+    memberId: bot.id,
+    path: '资料/Study',
+    version: dir.read(bot.id, '资料/Study').version,
+    mode: 'write',
+  });
+  await request(phone, '/directories', {
+    ...allow,
+    mode: 'read',
+    writable: false,
+    version: dir.read(undefined, '资料').version,
+  });
+  assert.match(
+    await script('alice', 'directory_files', { path: '资料/Study/no.md', content: 'x' }),
+    /denied/,
+  );
+  const restart = serverFolders('', [], undefined, app.store.db);
+  restart.restore(app.store.db);
+  assert.equal(restart.folders.get('资料')?.root, one);
+  assert.equal(restart.writable.size, 0);
+  const replace = {
+    ...allow,
+    action: 'replace',
+    key: await pick(two),
+    version: dir.read(undefined, '资料').version,
+    mode: 'read',
+    writable: false,
+  };
+  renameSync(two, two + '-old');
+  mkdirSync(two);
+  await assert.rejects(request(phone, '/directories', replace), /repository_changed/);
+  await request(phone, '/directories', { ...replace, key: await pick(two) });
+  assert.deepEqual(
+    dir.read(bot.id).items.map((i) => i.path),
+    ['其他'],
+  );
+  await assert.rejects(request(admin, endpoint), /invalid_project_path/);
+  await request(phone, '/directories', {
+    kind: 'root',
+    action: 'remove',
+    path: '其他',
+    confirmed: true,
+    version: dir.read(undefined, '其他').version,
+  });
+  assert.equal(roots.enabled, false);
+  assert.equal(readFileSync(join(one, 'result.md'), 'utf8'), 'saved text');
+  assert.equal(dir.read().items.length, 0);
+});
+
+test('startup roots respect live write settings, removed startup paths stay removed and manager scope is checked again', async (t) => {
+  const { admin, app, dir, root, pair } = await suite(t);
+  const phone = (await pair('ios', true)).c;
+  const key = (
+    await request<{ folder: { key: string } }>(admin, '/repositories', { kind: 'browse', path: root })
+  ).folder.key;
+  const command = {
+    kind: 'root',
+    action: 'remove',
+    path: 'Data',
+    confirmed: true,
+    version: dir.read(undefined, 'Data').version,
+  };
+  await request(admin, '/directories', command);
+  await assert.rejects(
+    request(phone, '/directories', {
+      kind: 'root',
+      action: 'add',
+      confirmed: true,
+      version: dir.read().version,
+      key,
+      mode: 'read',
+      writable: false,
+    }),
+    /repository_directory_denied/,
+  );
+  renameSync(root, root + '-moved');
+  const restored = serverFolders(root, [], root, app.store.db);
+  restored.restore(app.store.db);
+  assert.equal(restored.enabled, false);
+  assert.equal(restored.writable.size, 0);
+});

@@ -75,7 +75,8 @@ async function main() {
   )
     throw new Fault('invalid_shared_host');
   const file = stateFile(cwd);
-  const folders = serverFolders(process.env.BOTMELD_FILE_ROOTS ?? '', [cwd, dirname(file)], process.env.BOTMELD_FILE_WRITE_ROOTS);
+  const fileRoots = process.env.BOTMELD_FILE_ROOTS ?? '';
+  const writeRoots = process.env.BOTMELD_FILE_WRITE_ROOTS;
   delete process.env.BOTMELD_FILE_WRITE_ROOTS;
   delete process.env.BOTMELD_FILE_ROOTS;
   const options = {
@@ -119,6 +120,7 @@ async function main() {
   );
   let stopPairing: (() => void) | undefined;
   try {
+    const folders = serverFolders(fileRoots, [cwd, dirname(file)], writeRoots, store.db);
     const runtime = new Runtime(store, options);
     if (process.env.BOTMELD_SSH_PAIRING_URL) {
       stopPairing = await listenForPairing(

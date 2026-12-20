@@ -2081,3 +2081,48 @@ test(
     assert.equal(readFileSync(records, 'utf8'), 'This remains too');
   },
 );
+
+test('server folder manager chooses, edits, replaces and removes a pinned folder on wide and phone layouts',{timeout:45000},async t=>{
+  const temp=mkdtempSync(join(tmpdir(),'bm-folder-picker-'));
+  t.after(()=>rmSync(temp,{recursive:true,force:true}));
+  const one=join(temp,'One');
+  const two=join(temp,'Two');
+  for (const path of [one,two]) mkdirSync(path);
+  writeFileSync(join(one,'file.txt'),'retained');
+  const {sheet,app,button,size} = await open(t,[],true,one);
+  await button('设置').click();
+  await sheet.getByText('全局默认权限与 Skills').click();
+  await sheet.getByText('服务器目录权限').click();
+  await sheet.getByLabel('设置 One 的权限').selectOption('write');
+  const save = button('保存目录权限');
+  assert.ok(await save.isDisabled());
+  await sheet.getByLabel('确认允许修改此目录中的文件').check();
+  await save.click();
+  await sheet.getByLabel('设置 One 的权限').waitFor();
+  await until(()=>app.directories!.read().items[0]?.mode==='write');
+  const choose=async(path:string)=>{
+    const address = sheet.getByLabel('服务器绝对路径');
+    await address.fill(path);
+    await address.press('Enter');
+    await button('选择此目录').click();
+    await sheet.locator('code').filter({hasText:path}).first().waitFor();
+  };
+  await sheet.getByText('One',{exact:true}).click();
+  await button('更换目录').click();
+  await choose(two);
+  await save.click();
+  await sheet.getByLabel('设置 Two 的权限').waitFor();
+  assert.equal(app.directories!.read().items[0]?.mode,'read');
+  await size(390,820);
+  await button('添加目录').click();
+  await choose(one);
+  await save.click();
+  await sheet.getByLabel('设置 One 的权限').waitFor();
+  assert.ok(await sheet.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await sheet.getByText('Two',{exact:true}).click();
+  await button('移除目录').click();
+  await button('确认移除目录').click();
+  await button('添加目录').waitFor();
+  assert.deepEqual(app.directories!.read().items.map(i=>i.path),['One']);
+  assert.equal(readFileSync(join(one,'file.txt'),'utf8'),'retained');
+});

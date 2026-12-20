@@ -2,7 +2,7 @@
 
 这是 BotMeld 的单用户本机服务。用户可以连续给常驻 Bot 发消息。Worker 共用引擎适配和消息存储，各有独立执行会话。Server 管理通用派工、项目共享板、原委托对话中的提问与审批、设备配对及重连。先读[协作协议与联调边界](../docs/server-work.md)和[开发计划](../docs/v0.1-plan.md#第一阶段开发与验收)。受管成员可通过 [Codex、Claude Code 或 Antigravity 执行任务](../docs/desktop-v0.3.4.md)。独立对话中的 Claude Code 与 Antigravity 仍仅支持文字。另有[原生会话直连](../docs/desktop-native-sessions.md)，支持 Codex、Claude Code 和只读的 Antigravity。
 
-管理设备的[服务器文件浏览](../docs/file-previews.md)可通过 `BOTMELD_FILE_ROOTS` 配置额外的只读目录。[Bot 目录权限](../docs/file-previews.md#bot-和-worker-的目录访问)可单独设置，全局默认按需询问。只有列入 `BOTMELD_FILE_WRITE_ROOTS` 的根目录才能授权 BotMeld 文件工具写入。两项服务器配置均默认关闭。
+0.3.17 起管理设备可在客户端[管理服务器目录](../docs/file-previews.md)，设置全局默认与单个 Bot 的目录权限，无需编辑启动参数。可用 `BOTMELD_FILE_ROOTS` 和 `BOTMELD_FILE_WRITE_ROOTS` 预置目录和写入范围。未设置时初始列表为空。升级保留已有规则，管理设备可以明确确认后开放写入。
 
 ## 受管能力与备份
 

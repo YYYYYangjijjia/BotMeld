@@ -716,7 +716,7 @@ export function Inspector({
                 <ReportView key={file.taskId + file.version} {...file} botId={bot.id} />
               </>
             ) : (tab === 'files' || (web && previous.current === 'files')) && (
-              <ProjectFiles key={(project?.id ?? current?.sessionId) + ':' + data.scopeVersion} projectId={project?.id}>
+              <ProjectFiles key={[project?.id ?? current?.sessionId, data.scopeVersion, data.directoryRevision].join(':')} projectId={project?.id}>
                 <Attachments />
                 {bot && (
                   <Group name={tr("成果文件")}>

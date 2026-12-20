@@ -79,7 +79,10 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
   const port = config.port ?? 0;
   if (!Number.isInteger(port) || (port !== 0 && (port < 1024 || port > 65535 || port === 8443)))
     throw new Fault('invalid_port', 400);
-  if(config.folders?.enabled) app.directories=new DirectoryAccess(app,config.folders);
+  if (config.folders) {
+    config.folders.restore(app.store.db);
+    app.directories = new DirectoryAccess(app, config.folders);
+  }
   const speech = new SpeechService(app.devices, app.work.ledger, config.speech);
   app.monitors.speechProbe=signal=>speech.probe(signal);
   const expected = Buffer.from('Bearer ' + config.token);
@@ -291,7 +294,9 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         return json(response, 200, result);
       }
       const result = await app.store.fromDevice(peer.id, () => {
-        if (pathname === '/v1/directories' && app.directories) return app.directories.save(data);
+        if (pathname === '/v1/directories' && app.directories) return record(data) && data.kind === 'root'
+          ? app.directories.manage(data, peer)
+          : app.directories.save(data, peer);
         if (pathname === '/v1/presets') return app.presets.save(data,peer.id);
         if (pathname === '/v1/harness' && app.harness) {
           const saved=app.harness.save(data);

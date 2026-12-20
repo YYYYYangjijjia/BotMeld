@@ -147,6 +147,10 @@ export class Repositories {
     return main + '\nUse directory_files without a path to discover extra project folders. Access them only via that tool.';
   }
 
+  fileLocation(key: string, peer: Peer) {
+    return this.browser.fileLocation(key, peer);
+  }
+
   private list(): RepositoryList {
     const items: Candidate[] = [];
     const approved = roots();

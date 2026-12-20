@@ -10,7 +10,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { join, resolve } from 'node:path';
+import type { Peer } from './devices.ts';
+import { basename, join, resolve } from 'node:path';
 import { digest, Fault, inputText, safeId, type Dict } from './common.ts';
 import type { Runtime } from './runtime.ts';
 import type { State } from './store.ts';
@@ -111,6 +112,17 @@ export class DirectoryAccess {
       )
     )
       throw blocked();
+    const { linked, allowedWrite } = this.projectAccess(abs);
+    return {
+      abs,
+      root,
+      rest,
+      linked,
+      write: this.roots.writable.has(root.root) && allowedWrite,
+      allowedWrite,
+    };
+  }
+  private projectAccess(abs: string) {
     const linked = this.db
       .prepare(
         "SELECT project,path,identity,writable FROM project_locations WHERE path=? OR instr(?,path||'/')=1 ORDER BY length(path) DESC LIMIT 1",
@@ -122,13 +134,8 @@ export class DirectoryAccess {
     )
       throw blocked();
     return {
-      abs,
-      root,
-      rest,
       linked,
-      write:
-        this.roots.writable.has(root.root) &&
-        (!linked || (!!linked.writable && process.env.BOTMELD_PROJECT_WRITE === '1')),
+      allowedWrite: !linked || (!!linked.writable && process.env.BOTMELD_PROJECT_WRITE === '1'),
     };
   }
   // Walk from an open root. Never resolve writes through a mutable absolute
@@ -177,14 +184,17 @@ export class DirectoryAccess {
   }
   // Bind the editor to the directory actually previewed, even if its name is
   // reused while the dialog is open. A missing binding can still be removed.
-  private editVersion(version: string, path: string) {
+  private revision(version: string, path: string) {
     try {
       const { linked, write } = this.locate(path);
-      return digest([version, path, this.pin(path), linked?.project, write]);
+      return { version: digest([version, path, this.pin(path), linked?.project, write]), valid: true };
     } catch (error) {
       if (!(error instanceof Fault)) throw error;
-      return digest([version, path, null]);
+      return { version: digest([version, path, null]), valid: false };
     }
+  }
+  private editVersion(version: string, path: string) {
+    return this.revision(version, path).version;
   }
   read(id?: unknown, selected?: string) {
     const bot = id === undefined ? undefined : this.ledger.bot(safeId(id));
@@ -196,29 +206,50 @@ export class DirectoryAccess {
     }
     const writable = !bot || !!this.app.harness?.effective(bot).write;
     const items = [...paths].sort().map((path) => {
+      const { version: revision, valid } = this.revision(version, path);
+      const folder = !bot && this.roots.folders.get(path);
+      const root = folder
+        ? { location: folder.root, writable: this.roots.writable.has(folder.root) }
+        : undefined;
       const custom = (bot ? own : global).find((r) => r.path === path)?.mode;
       try {
+        if (!valid) throw blocked();
         const p = this.policy({ settings: { own, global }, writable, grants: [] }, path);
         return {
           path,
           custom,
+          revision,
+          root,
+          canEnable: writable && this.locate(path).allowedWrite,
           mode: p.mode,
           writable: p.canWrite,
           valid: true,
         };
       } catch {
-        return { path, custom, mode: 'none', writable: false, valid: false };
+        return {
+          path,
+          custom,
+          revision,
+          root,
+          canEnable: false,
+          mode: 'none',
+          writable: false,
+          valid: false,
+        };
       }
     });
-    return { items, version: selected ? this.editVersion(version, selected) : version };
+    return { items, management: !bot, version: selected ? this.editVersion(version, selected) : version };
   }
-  save(input: unknown) {
-    fields(input, ['memberId', 'version', 'path', 'mode']);
+  save(input: unknown, peer?: Peer) {
+    fields(input, ['memberId', 'version', 'path', 'mode', 'enableWrites']);
     const bot = input.memberId === undefined ? undefined : this.ledger.bot(safeId(input.memberId));
     const path = parts(input.path).join('/');
     const scope = bot ? 'bot:' + bot.id : 'global';
     const mode = oneOf(input.mode, ['none', 'read', 'write', 'ask', 'inherit'] as const);
-    return this.app.store.transaction(() => {
+    const enable = input.enableWrites === true;
+    if (enable && (!peer?.manage || mode !== 'write')) throw blocked();
+    const base = enable ? this.locate(path) : undefined;
+    this.app.store.transaction(() => {
       const { own, global, version } = this.settings(bot);
       if (input.version !== this.editVersion(version, path)) throw new Fault('stale_settings', 409);
       if (mode === 'inherit')
@@ -226,7 +257,8 @@ export class DirectoryAccess {
       else {
         if (
           mode === 'write' &&
-          (!this.locate(path).write || (bot && !this.app.harness?.effective(bot).write))
+          (!(base?.allowedWrite ?? this.locate(path).write) ||
+            (bot && !this.app.harness?.effective(bot).write))
         )
           throw blocked();
         const rows = bot ? own : global;
@@ -235,14 +267,106 @@ export class DirectoryAccess {
           .prepare('INSERT OR REPLACE INTO directory_rules VALUES(?,?,?,?)')
           .run(scope, path, mode, this.pin(path));
       }
+      if (base)
+        this.db
+          .prepare('INSERT OR REPLACE INTO directory_roots VALUES(?,?,?,1)')
+          .run(basename(base.root.root), base.root.root, base.root.identity);
       const { seq } = this.app.store.append('server', {
         type: 'session.directories',
         memberId: bot?.id,
         mode,
       });
       this.db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run('dir:' + scope, String(seq));
-      return this.read(bot?.id);
+      if (base) this.db.prepare("INSERT OR REPLACE INTO meta VALUES('dir:global',?)").run(String(seq));
     });
+    if (base) this.roots.writable.add(base.root.root);
+    return this.read(bot?.id);
+  }
+
+  // Root changes and their default grant are committed together. No engine
+  // command can issue these mutations or provide an absolute path.
+  manage(input: unknown, peer: Peer) {
+    if (!peer.manage) throw new Fault('device_admin_required', 403);
+    fields(input, ['kind', 'action', 'path', 'key', 'mode', 'writable', 'version', 'confirmed']);
+    if (input.kind !== 'root' || input.confirmed !== true) throw blocked();
+    const action = oneOf(input.action, ['add', 'replace', 'remove', 'access'] as const);
+    const old = action === 'add' ? '' : parts(input.path).join('/');
+    const prior = this.roots.folders.get(old);
+    const { version, global } = this.settings();
+    if ((old && !prior) || input.version !== (old ? this.editVersion(version, old) : version))
+      throw new Fault('stale_settings', 409);
+    const pick = action === 'add' || action === 'replace';
+    const next = pick
+      ? this.app.work.files.repositories.fileLocation(safeId(input.key), peer)
+      : action === 'access'
+        ? prior
+        : undefined;
+    const name = next ? basename(next.root) : old;
+    const mode = next ? oneOf(input.mode, ['none', 'ask', 'read', 'write', 'inherit'] as const) : 'inherit';
+    const writable = !!next && input.writable === true;
+    if (next && typeof input.writable !== 'boolean') throw blocked();
+    if (next && pick) {
+      if (action === 'add' && this.roots.folders.size >= 100) throw new Fault('directory_limit', 409);
+      if (
+        /^dir_[0-9a-f]{18}$/.test(name) ||
+        (prior?.root === next.root && prior.identity === next.identity) ||
+        [...this.roots.folders].some(
+          ([key, r]) =>
+            key !== old && (key === name || within(r.root, next.root) || within(next.root, r.root)),
+        )
+      )
+        throw new Fault('directory_overlap', 409);
+    }
+    if (next) {
+      if (directory(next.root) !== next.identity) throw new Fault('repository_changed', 409);
+      if (mode === 'write' && (!writable || !this.projectAccess(next.root).allowedWrite)) throw blocked();
+      if (
+        mode !== 'inherit' &&
+        global.filter((r) => (action === 'access' ? r.path !== old : !old || !within(r.path, old))).length >=
+          100
+      )
+        throw new Fault('directory_limit', 409);
+    }
+    this.app.store.transaction(() => {
+      const put = this.db.prepare(
+        'INSERT OR REPLACE INTO directory_roots(name,root,identity,writable) VALUES(?,?,?,?)',
+      );
+      // Binding is by directory identity. A new target never inherits the
+      // previous occupant's per-Bot overrides or nested grants.
+      if (action !== 'access') {
+        for (const alias of new Set([old, name]))
+          if (alias)
+            this.db
+              .prepare("DELETE FROM directory_rules WHERE path=? OR instr(path,?||'/')=1")
+              .run(alias, alias);
+        if (old && (old !== name || !next)) put.run(old, null, null, 0);
+      }
+      if (next) {
+        put.run(name, next.root, next.identity, Number(writable));
+        if (mode === 'inherit')
+          this.db.prepare("DELETE FROM directory_rules WHERE scope='global' AND path=?").run(name);
+        else
+          this.db
+            .prepare("INSERT OR REPLACE INTO directory_rules VALUES('global',?,?,?)")
+            .run(name, mode, digest([next.root, next.identity, next.identity]));
+      }
+      const { seq } = this.app.store.append('server', {
+        type: 'session.directories',
+        action,
+        mode,
+        writable,
+      });
+      this.db.prepare("INSERT OR REPLACE INTO meta VALUES('dir:global',?)").run(String(seq));
+    });
+    if (prior) {
+      this.roots.folders.delete(old);
+      this.roots.writable.delete(prior.root);
+    }
+    if (next) {
+      this.roots.folders.set(name, next);
+      if (writable) this.roots.writable.add(next.root);
+    }
+    return this.read();
   }
 
   private context(state: State) {
@@ -368,13 +492,17 @@ export class DirectoryAccess {
   projectFolders(member: Member) {
     const entries = this.app.work.files.repositories.directories.catalog(member.scope);
     if (!entries.length) return [];
-    const bot = member.role === 'worker'
-      ? this.ledger.bot(this.ledger.current(member.id)?.ownerId ?? member.creatorId!)
-      : member;
+    const bot =
+      member.role === 'worker'
+        ? this.ledger.bot(this.ledger.current(member.id)?.ownerId ?? member.creatorId!)
+        : member;
     if (bot.archived || !sameScope(member.scope, bot.scope)) return [];
     return this.visibleFolders({ bot, member, settings: this.settings(bot) }, entries);
   }
-  private visibleFolders(ctx: ProjectReader, entries = this.app.work.files.repositories.directories.catalog(ctx.bot.scope)) {
+  private visibleFolders(
+    ctx: ProjectReader,
+    entries = this.app.work.files.repositories.directories.catalog(ctx.bot.scope),
+  ) {
     return entries.flatMap((e) => {
       try {
         const { write } = this.attached(ctx, e.id, []);

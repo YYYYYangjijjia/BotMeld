@@ -18,7 +18,7 @@ export type FolderBinding = {
   refresh: () => void;
 };
 
-function DirectoryPicker({ binding }: { binding?: FolderBinding }) {
+export function DirectoryPicker({ binding, onFolder }: { binding?: FolderBinding; onFolder?: (folder: {key:string; path:string}) => void }) {
   const { api, open, online, home } = useUI();
   const [preview, select] = useState<string>();
   const { run, busy } = useAction();
@@ -76,7 +76,7 @@ function DirectoryPicker({ binding }: { binding?: FolderBinding }) {
         <h3 className="fill clip">{binding?.project.name ?? tr('服务器目录')}</h3>
         <Icon icon={RefreshCw} label={tr('刷新目录状态')} onClick={read.retry} disabled={locked} />
       </div>
-      {!binding && home.projectDirectories && <RemovedProjects />}
+      {!binding && !onFolder && home.projectDirectories && <RemovedProjects />}
       <section className="repo-toolbar">
         <div className="row">
           <select
@@ -160,17 +160,17 @@ function DirectoryPicker({ binding }: { binding?: FolderBinding }) {
         {folder && editing !== undefined && editing !== path && (
           <small className="repo-location">{tr('当前目录为 {0}', path)}</small>
         )}
-        {folder && !folder.key && <small>{tr('此位置仅供浏览，请进入项目所在的子目录。')}</small>}
+        {folder && !folder.key && <small>{onFolder ? tr('此位置仅供浏览，请进入下级目录。') : tr('此位置仅供浏览，请进入项目所在的子目录。')}</small>}
         {folder?.key && (
           <div className="row repo-actions">
             <button
               className="primary"
               disabled={locked || current !== path}
-              onClick={() => binding ? select(folder.key) : open({ kind: 'repositories', folderKey: folder.key })}
+              onClick={() => onFolder ? onFolder({key: folder.key!,path}) : binding ? select(folder.key) : open({ kind: 'repositories', folderKey: folder.key })}
             >
-              {!binding && folder.existing ? tr('打开已有项目') : tr('只读预览此目录')}
+              {onFolder ? tr('选择此目录') : !binding && folder.existing ? tr('打开已有项目') : tr('只读预览此目录')}
             </button>
-            {folder.share && (
+            {!onFolder && folder.share && (
               <button className="link" disabled={locked || current !== path} onClick={share}>
                 {folder.share === 'add' ? tr('开放给管理设备') : tr('取消开放')}
               </button>

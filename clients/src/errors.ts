@@ -31,6 +31,7 @@ const errors: Record<string, string> = translated({
   skill_not_found: '未找到技能，或无权访问。',
   stale_skill: '技能已变更，请刷新后重新核对。',
   stale_profile:'工作约定已变更，请重新打开设置核对。',
+  directory_overlap: '此目录与现有位置重名或重叠。请直接设置已有目录或其子目录。',
   directory_denied: '无法使用该目录，请检查路径及服务器权限。',
   directory_limit: '目录规则已达上限，请先移除不再使用的设置。',
   speech_not_configured: '请先配置豆包语音识别密钥。',
