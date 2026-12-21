@@ -1,17 +1,27 @@
 {
   "name": "BotMeld",
   "identifier": "app.botmeld.mobile.source",
-  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.24/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.25/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   "website": "https://github.com/YYYYYangjijjia/BotMeld",
   "apps": [
     {
       "name": "BotMeld",
       "bundleIdentifier": "app.botmeld.mobile",
       "developerName": "YYYYYangjijjia",
-      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.24/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.25/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "subtitle": "个人助手、团队与项目",
       "localizedDescription": "连接你自己的 BotMeld Server，查看消息、跟进任务和处理请求。",
       "versions": [
+        {
+          "version": "0.3.25",
+          "buildVersion": "20",
+          "minOSVersion": "15.0",
+          "date": "2026-12-21T02:54:17Z",
+          "localizedDescription": "暂停 Worker 时保留独立后台实验，支持单独停止实验、恢复核实与 GPU 进度展示。新增单个 Bot 的服务器账号授权，修复对话中部分图片与文件无法预览的问题。相关功能需要新版 Server。 通过已有应用源获取，由原签名工具完成签名和覆盖安装。",
+          "downloadURL": "https://github.com/YYYYYangjijjia/BotMeld/releases/download/ios-v0.3.25/BotMeld-0.3.25-20-iphoneos-unsigned.ipa",
+          "size": 1446478,
+          "sha256": "0ee2714ca4da3e5ab53790dbcb7d52b04acefbcfaa51fca524fc16c24170ed5c"
+        },
         {
           "version": "0.3.24",
           "buildVersion": "19",
