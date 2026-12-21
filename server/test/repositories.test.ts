@@ -126,6 +126,28 @@ test('only a manager may choose one safe direct child, scan it and confirm on th
   await assert.rejects(s.list(), /repository_configuration/);
 });
 
+test('plain project still resumes after sandbox mount points appear, but rejects Git changes', async t => {
+  const s = await setup(t);
+  const { sessionId, projectId } = await s.attach(await s.scan());
+  const scope = s.l.actor(sessionId)!.scope;
+  const dot = join(s.repo, '.git');
+  for (const name of ['.agents', '.codex', '.git']) mkdirSync(join(s.repo, name));
+  const reopened = new Repositories(s.w, s.root);
+  assert.equal(reopened.resolve(scope)?.path, s.repo);
+  assert.equal((await s.inspect(projectId)).git.state, 'none');
+  assert.equal((await s.scan()).existing?.projectId, projectId);
+  assert.deepEqual(readdirSync(dot), []);
+  chmodSync(dot, 0o777);
+  assert.throws(() => reopened.resolve(scope), /repository_unavailable/);
+  chmodSync(dot, 0o755);
+  renameSync(dot, join(s.base, 'Empty'));
+  symlinkSync(join(s.base, 'Empty'), dot);
+  assert.throws(() => reopened.resolve(scope), /repository_unavailable/);
+  unlinkSync(dot);
+  s.start();
+  assert.throws(() => reopened.resolve(scope), /repository_changed/);
+});
+
 test('read-only Git view sees tracked and untracked changes without invoking project scripts or mutating the index', async (t) => {
   const s = await setup(t);
   s.start();

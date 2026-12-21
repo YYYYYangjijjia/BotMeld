@@ -60,7 +60,7 @@ export class ProjectDirectories {
     try {
       const approved = this.browser.shared();
       if (validate(link.path, this.state, approved, personal) !== link.identity) throw changed();
-      const git = locate(link.path, this.state, approved);
+      const git = locate(link.path, this.state, approved, link.git);
       if ((git?.id ?? '') !== link.git || (git?.family ?? link.identity) !== link.family) throw changed();
       return { path: link.path, identity: link.identity };
     } catch (error) {

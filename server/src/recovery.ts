@@ -48,6 +48,8 @@ const categories = {
   quota: ['quota_exhausted', 'rate_limited'],
   configuration: [
     'invalid_config',
+    'repository_changed',
+    'repository_unavailable',
     'native_unsupported',
     'unknown_model',
     'unsupported_effort',

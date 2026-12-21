@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, opendirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { directory, displayable, readSmall, unsafe, validate } from './paths.ts';
+import { directory, displayable, readSmall, unsafe, validate, withDirectory } from './paths.ts';
 
 type Git = { common: string; local: string; family: string; id: string };
 export type GitState = {
@@ -23,17 +23,26 @@ function line(file: string) {
 
 // A linked worktree is accepted only when its primary checkout is also
 // approved and both pointers agree. No arbitrary gitdir or bare repository.
-export function locate(path: string, state: string[], approved?: string[]): Git | undefined {
+export function locate(path: string, state: string[], approved?: string[], pinnedGit?: string): Git | undefined {
   const dot = join(path, '.git');
   const info = lstatSync(dot, { throwIfNoEntry: false });
-  if (!info) {
+  if (!info || info.isDirectory()) {
+    if (info) {
+      // A sandbox can create an empty .git mount point in a plain folder.
+      // Keep previously pinned identities and never follow an untrusted entry.
+      const id = directory(dot);
+      if (id === pinnedGit || withDirectory(dot, id, root => {
+        const dir = opendirSync(root, { bufferSize: 1 });
+        try {
+          return dir.readSync() !== null;
+        } finally {
+          dir.closeSync();
+        }
+      })) return { common: dot, local: dot, family: id, id };
+    }
     if (['HEAD', 'objects', 'refs'].every((key) => lstatSync(join(path, key), { throwIfNoEntry: false })))
       throw unsafe();
     return;
-  }
-  if (info.isDirectory()) {
-    const id = directory(dot);
-    return { common: dot, local: dot, family: id, id };
   }
   const pointer = line(dot)?.match(/^gitdir: (.+)$/u)?.[1];
   if (!pointer) throw unsafe();

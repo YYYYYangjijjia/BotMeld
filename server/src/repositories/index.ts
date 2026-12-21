@@ -202,7 +202,7 @@ export class Repositories {
     if (external ? validate(path, this.state, approved, personal) !== id : directory(path) !== id)
       throw changed();
     if (projectId && external) this.resolve({ kind: 'project', id: projectId });
-    const git = locate(path, this.state, approved);
+    const git = locate(path, this.state, approved, projectId ? this.link(projectId)?.git : undefined);
     const family = git?.family ?? id;
     const data = withDirectory(path, id, (root) => survey(root, this.plan(projectId)));
     const version = digest([id, family, git?.id, data, canWrite()]);
