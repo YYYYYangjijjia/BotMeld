@@ -374,3 +374,13 @@ test('extended lost telemetry alerts the owner once, never assumes failure or re
   assert.equal(l.task(id).run, 1);
   assert.equal(l.task(id).status, 'waiting');
 });
+
+test('maintenance counts live work, not a final reply on an already completed turn', async t => {
+  const {app,cmd,chat,replies,state}=team(t);
+  cmd('bot','bot',{name:'Helper'});
+  await chat('bot','hello');
+  await until(()=>!!replies('bot').length && !state('bot')?.active);
+  await until(()=>app.maintenance().other===0);
+  assert.equal(app.maintenance(true).active,0);
+  assert.equal(app.maintenance().ready,true);
+});

@@ -118,7 +118,7 @@ export async function readFile(
 }
 
 export type ProjectEntry = Extract<Results['projectFiles'], { items: unknown }>['items'][number];
-export type FileLocation = {projectId: string; folder?: string} | {memberId: string} | {server: '1'};
+export type FileLocation = {projectId: string; folder?: string} | {memberId: string; generated?: string} | {server: '1'};
 export async function readProjectFile(
   api: Api,
   location: FileLocation,

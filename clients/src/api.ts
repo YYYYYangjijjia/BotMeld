@@ -69,6 +69,7 @@ export type Home = Snapshot & {
   library?:boolean;
   memberFiles?: boolean;
   fileLinks?: boolean;
+  generatedImages?: boolean;
   serverFolders?: boolean;
   directoryAccess?: boolean;
   memoryTools?: boolean;

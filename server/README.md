@@ -149,6 +149,7 @@ npm start
 | `BOTMELD_DEFAULT_CODEX_EFFORT`、`BOTMELD_DEFAULT_CLAUDE_EFFORT` | 可选，仅为上述对应模型补齐未设置的推理强度。请使用该模型支持的值。Antigravity 直接选择含强度的模型 ID。个人偏好保存在部署环境中 |
 | `BOTMELD_APPROVAL_POLICY` | 未设置时，普通可写 Codex 会话默认使用自动审批，可在管理设备修改。显式指定 `never`、`untrusted` 或 `on-request` 时锁定策略。只读及共用原生进程的受管会话强制 `never` |
 | `BOTMELD_WORKSPACE_WRITE`、`BOTMELD_WEB_SEARCH`、`BOTMELD_NATIVE_MEMORY`、`BOTMELD_NATIVE_SUBAGENTS` | 默认允许，设为 `0` 全局禁用相应能力 |
+| `BOTMELD_COMMAND_NETWORK` | 受管 Codex 的命令联网。设为 `1` 时常驻 Bot 和受管 Worker 默认开启，`0` 锁定关闭。未设置时沿用原默认值，管理设备可在全局开启。联网涵盖服务器可达的内网，共用线程可能保留最近一轮的设置。详见[工作能力](../docs/native-harness.md) |
 | `BOTMELD_NATIVE_APPS`、`BOTMELD_NATIVE_EXTENSIONS` | 应用、MCP、插件默认未授权，管理设备在全局设置逐项启用。设为 `0` 禁止启用 |
 
 SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按私人数据保护。请自行备份并限制访问。首次启动新版须沿用旧工作目录、账户目录及启动配置，通过原有绑定校验后，能力开关调整不会再使整个库失效。切换引擎账号时仍核对原生会话身份。回退旧版前还原升级前的数据库备份。

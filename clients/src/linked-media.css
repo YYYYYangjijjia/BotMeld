@@ -42,6 +42,12 @@
 .bubble:has(.chat-images.solo):not(:has(.chat-images:not(.solo))) {
   width: min(100%, 384px);
 }
+.generated-images {
+  width: min(100%, 532px);
+}
+.generated-images:has(.solo) {
+  max-width: 384px;
+}
 .chat-images {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

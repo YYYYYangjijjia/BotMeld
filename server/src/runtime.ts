@@ -442,8 +442,10 @@ export class Runtime {
       this.schedule();
     }
     const slots=[...this.slots.values()];
+    // finalizing identifies the turn that no longer accepts steering. Its ID
+    // may outlive the turn, so it cannot independently indicate live work.
     const active=slots.filter(s=>s.opening || s.jobs || s.state.active || s.state.flight ||
-      s.state.background || s.host?.busy || s.finalizing).length;
+      s.state.background || s.host?.busy).length;
     const other=this.pending.size+this.probes.size+this.stopping.size+Number(!!this.inspection)+Number(!!this.claudeIntent)+
       Number(!!this.discovery)+Number(this.notes.dreams.busy)+(this.work.jobs?.inFlight??0)+
       (this.native?.busy??0)+(this.work.connections?.running??0);
@@ -1638,7 +1640,7 @@ export class Runtime {
       member.role !== 'bot' ||
       member.quick ||
       !this.work.files.writable(member.scope) ||
-      !this.harness.permitsOriginal(member.scope.id, member)
+      !this.harness.permitsOriginal(member.scope.id, member, true)
     )
       return;
     return grant.socket;
@@ -1883,6 +1885,7 @@ export class Runtime {
               ...(policy
                 ? {
                     sandbox: policy.write ? 'workspace-write' : 'read-only',
+                    networkAccess: policy.network === true,
                     ...approval,
                   }
                 : {}),

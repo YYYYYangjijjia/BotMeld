@@ -21,7 +21,7 @@ export function HarnessLink(target: Target) {
 
 const labels = (): Record<string, [string, string]> => ({
   write: [tr('工作区写入'), tr('允许在当前工作目录创建和修改文件')],
-  web: [tr('网上搜索'), tr('使用 Codex 原生搜索，命令行网络仍受限')],
+  web: [tr('网上搜索'), tr('允许引擎使用原生搜索工具')],
   memory: [tr('继承个人记忆'), tr('使用原生记忆，关闭本会话的自动沉淀')],
   subagents: [tr('原生子代理'), tr('由 Codex 管理，活动归入当前任务')],
   apps: [tr('Codex 应用'), tr('允许使用已连接的外部服务')],
@@ -84,6 +84,7 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
   );
   const global = !memberId && !projectId;
   const [review, setReview] = useState(view.review);
+  const [network, setNetwork] = useState<boolean | null>();
   const write = view.items[0];
   const canWrite = write.allowed && (flags.write ?? write.inherited);
   function restriction(reason?: string) {
@@ -96,7 +97,7 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
     return tr('服务器限制了此能力');
   }
   const parents = new Set(
-    [...view.items, ...view.extensions]
+    [...view.items, ...view.extensions, ...(view.network ? [view.network] : [])]
       .map((i) => i.blockedBy)
       .filter(
         (scope): scope is string => !!scope && (scope === 'global' || /^(member|project):/.test(scope)),
@@ -117,9 +118,12 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
           role="switch"
           type="checkbox"
           disabled={busy || blocked}
-          checked={!blocked && (flags[item.key] ?? item.inherited)}
+          checked={!blocked && (item === view.network
+            ? network === null ? item.inherited : network ?? item.enabled
+            : flags[item.key] ?? item.inherited)}
           aria-label={label}
           onChange={(e) => {
+            if (item === view.network) return setNetwork(e.target.checked);
             const next = { ...flags, [item.key]: e.target.checked };
             if (item.key === 'write' && !e.target.checked)
               for (const ext of [view.items[4], ...view.extensions]) if (next[ext.key]) delete next[ext.key];
@@ -139,6 +143,7 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
             ...target,
             version: view.version,
             flags,
+            ...(view.network && network !== undefined && { network }),
             review: global && !view.reviewLocked ? review : undefined,
           });
           back();
@@ -189,7 +194,10 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
             </small>
           </>
         )}
-        {view.items.slice(0, 4).map((i) => line(i, ...labels()[i.key]))}
+        {view.items.slice(0, 2).map((i) => line(i, ...labels()[i.key]))}
+        {view.network && line(view.network, tr('命令联网'),
+          tr('允许 Codex 中的 curl、Python 等访问互联网及服务器可达的内网。共用同一原生会话的窗口也会受影响。'))}
+        {view.items.slice(2, 4).map((i) => line(i, ...labels()[i.key]))}
       </section>
       {home.directoryAccess && !projectId && (!memberId || home.members.some(m=>m.id===memberId && m.role==='bot' && !m.quick)) && (
         <Row icon={FolderLock} titleText={tr('服务器目录权限')}
@@ -244,6 +252,7 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
           disabled={busy}
           onClick={() => {
             setFlags({});
+            setNetwork(null);
             if (!view.reviewLocked) setReview('auto');
           }}
         >

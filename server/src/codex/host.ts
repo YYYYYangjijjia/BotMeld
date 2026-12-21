@@ -17,6 +17,7 @@ export type Launch = {
 export type NativePolicy = {
   write: boolean;
   web: boolean;
+  network?: boolean;
   memory: boolean;
   subagents: boolean;
   apps: boolean;
@@ -96,7 +97,7 @@ export function localCodex(cwd: string, nativeSubagents = false, policy?: Native
     Object.assign(settings, {
       'memories.use_memories': policy.memory,
       'memories.generate_memories': false,
-      'sandbox_workspace_write.network_access': false,
+      'sandbox_workspace_write.network_access': policy.network === true,
       'sandbox_workspace_write.exclude_slash_tmp': true,
       'sandbox_workspace_write.exclude_tmpdir_env_var': true,
       'sandbox_workspace_write.writable_roots': [],

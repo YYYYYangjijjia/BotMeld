@@ -80,6 +80,8 @@ test('Claude Worker receives a new version on the running task and submits once'
   assert.equal(instruction?.delivery, 'delivered');
   assert.equal(instruction?.route, 'steer');
   assert.equal(instruction?.taskVersion, note.version);
+  // The MCP submission and the assistant's subsequent reply are separate frames.
+  await until(() => app.messages.page(sid).messages.some(m => m.direction === 'out'));
   assert.equal(app.messages.page(sid).messages.find(m => m.direction === 'out')?.turnId, turn);
 });
 

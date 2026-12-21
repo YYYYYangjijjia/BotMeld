@@ -344,6 +344,7 @@ function Thumb({
             const result = await api.call('fileLink', {
               memberId: speaker.id,
               path: target.path,
+              generated: target.generated,
               preview: true,
             });
             if (active) {
@@ -429,12 +430,15 @@ function Gallery({
       const { path, item, folder } = await api.call('fileLink', {
         memberId: speaker.id,
         path: target.path,
+        generated: target.generated,
         preview: false,
       });
       const revision = revisions.get(target.path);
       if (revision && revision !== item.revision) throw new Error('project_file_changed');
       const location =
-        speaker.scope.kind === 'project' ? { projectId: speaker.scope.id, folder } : { memberId: speaker.id };
+        speaker.scope.kind === 'project' && !target.generated
+          ? { projectId: speaker.scope.id, folder }
+          : { memberId: speaker.id, generated: target.generated };
       const bytes = await readProjectFile(api, location, path, item, valid, (n) =>
         report(n / Math.max(1, item.bytes)),
       );
@@ -533,7 +537,7 @@ export function LinkedMedia({ files }: { files: LinkTarget[] }) {
     );
   return (
     <ImageGroup
-      key={JSON.stringify([current.id, data.scopeVersion, data.directoryRevision, files])}
+      key={JSON.stringify([current.id, data.scopeVersion, data.directoryRevision, one.generated ?? files])}
       files={files}
       current={current}
     />

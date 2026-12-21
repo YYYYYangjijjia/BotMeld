@@ -1,7 +1,7 @@
 import type { Root, RootContent } from 'mdast';
 import { mime } from './file-types.ts';
 
-export type LinkTarget = { path: string; label: string };
+export type LinkTarget = { path: string; label: string; generated?: string };
 export function workspacePath(raw: string) {
   if (!raw || raw.length > 4096 || /^(?!file:\/\/\/|sandbox:\/)[a-z][a-z0-9+.-]*:/i.test(raw)) return;
   let path: string;

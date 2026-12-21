@@ -78,6 +78,7 @@ test('harness settings obey project and operator ceilings and isolate independen
   assert.deepEqual(h.effective(m), {
     write: false,
     web: false,
+    network: false,
     subagents: false,
     memory: true,
     extensions: [],
@@ -90,6 +91,46 @@ test('harness settings obey project and operator ceilings and isolate independen
   cmd('short', 'chat', { name: 'Task' });
   assert.equal(h.effective(l.actor('short')!).memory, false);
   assert.throws(() => nativeLimits({ BOTMELD_WORKSPACE_WRITE: 'all' }), /invalid_harness_limit/);
+});
+
+test('command network is scoped, inherited, independent of search and survives legacy saves', async t => {
+  const { app, cmd, l, chat, replies } = team(t, { harness: nativeLimits({BOTMELD_COMMAND_NETWORK:'1'}) });
+  const h = app.harness!;
+  cmd('solo','bot',{name:'Helper'});
+  cmd('short','chat',{name:'Quick'});
+  const owner = l.actor('solo')!;
+  const bot = { memberId: owner.id };
+  const worker = l.member(cmd('solo','worker',{name:'Assistant'}).workerId!);
+  assert.equal(h.effective(worker).network,true);
+  assert.equal(h.read({memberId:l.actor('short')!.id}).network,undefined);
+  assert.equal(h.effective(l.actor('short')!).network,false);
+  const previous = h.read(bot);
+  h.save({...bot,version:previous.version,flags:{web:false,write:false}});
+  assert.equal(h.effective(owner).web,false);
+  assert.equal(h.effective(owner).network,true);
+  await chat('solo','probe-policy');
+  await until(()=>replies('solo').length>0 && !l.state('solo')?.active);
+  assert.deepEqual(JSON.parse(replies('solo')[0]!.text)[0], {type:'readOnly', networkAccess:true});
+  h.save({...bot,version:h.read(bot).version,flags:{},network:false});
+  assert.equal(h.effective(worker).network,false);
+  h.save({...bot,version:h.read(bot).version,flags:{web:true}});
+  assert.equal(h.effective(owner).network,false);
+  assert.equal(h.permitsOriginal('',owner),false);
+  assert.equal(h.permitsOriginal('',owner,true),true);
+  h.save({...bot,version:h.read(bot).version,flags:{},network:null});
+  assert.equal(h.effective(worker).network,true);
+  const projectId='network';
+  const {memberId,sessionId}=cmd('solo','project',{projectId,name:'Network'});
+  const child=l.member(cmd(sessionId,'worker',{name:'Worker'}).workerId!);
+  assert.equal(h.effective(child).network,true);
+  h.save({memberId,version:h.read({memberId}).version,flags:{},network:false});
+  assert.equal(h.effective(child).network,false);
+  h.save({projectId,version:h.read({projectId}).version,flags:{},network:false});
+  assert.throws(()=>h.save({memberId,version:h.read({memberId}).version,flags:{},network:true}),/native_capability_denied/);
+  assert.throws(()=>nativeLimits({BOTMELD_COMMAND_NETWORK:'yes'}),/invalid_harness_limit/);
+  const locked=new Harness(app.work,nativeLimits({BOTMELD_COMMAND_NETWORK:'0'}),()=>true);
+  assert.throws(()=>locked.save({version:locked.read({}).version,flags:{},network:true}),/native_capability_denied/);
+  assert.throws(()=>h.save({version:h.read({}).version,flags:{},network:'true'}),/native_capability_denied/);
 });
 
 test('only administrators see native registrations and scoped skill summaries', async (t) => {
@@ -177,6 +218,10 @@ test('registration changes invalidate grants without exposing credentials, legac
   assert.equal(config['features.multi_agent'], true);
   assert.equal(config.web_search, 'live');
   assert.equal(config['sandbox_workspace_write.network_access'], false);
+  const online = localCodex(root,false,{...enabled,network:true,web:false});
+  assert.equal(online.threadConfig!['sandbox_workspace_write.network_access'],true);
+  assert.equal(online.threadConfig!.web_search,'disabled');
+  assert.ok(online.args.includes('sandbox_workspace_write.network_access=true'));
   assert.deepEqual(config['sandbox_workspace_write.writable_roots'], []);
   assert.ok(!JSON.stringify(config).includes('PRIVATE'));
   assert.deepEqual(

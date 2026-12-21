@@ -29,6 +29,7 @@ export type SessionOptions = {
   reviewer?: 'user' | 'auto_review';
   approvalPolicy?: 'never' | 'on-request' | 'untrusted';
   sandbox?: 'read-only' | 'workspace-write';
+  networkAccess?: boolean;
   accountKey?: string;
   tools?: LocalTool[];
 };
@@ -371,6 +372,10 @@ export class CodexSession {
           options.sandbox === 'workspace-write' &&
           (!inheritedReadOnly || options.sharedWorkspaceWrite === true);
         session.readOnly = !write;
+        const networkAccess = options.networkAccess === true;
+        // readOnly starts offline. A loaded desktop thread can still carry the
+        // previous turn's value. Always send the current value on turn/start.
+        const hot = session.shared && !cold;
         const roots = reply.runtimeWorkspaceRoots;
         if (
           reply.cwd !== launch.cwd ||
@@ -380,7 +385,8 @@ export class CodexSession {
           roots.length !== 1 ||
           roots[0] !== launch.cwd ||
           policy.type !== (write && !inheritedReadOnly ? 'workspaceWrite' : 'readOnly') ||
-          policy.networkAccess !== false ||
+          typeof policy.networkAccess !== 'boolean' ||
+          (!hot && policy.networkAccess !== (policy.type === 'workspaceWrite' && networkAccess)) ||
           (write &&
             !inheritedReadOnly &&
             (policy.excludeTmpdirEnvVar !== true ||
@@ -398,11 +404,11 @@ export class CodexSession {
             ? {
                 type: 'workspaceWrite',
                 writableRoots: [],
-                networkAccess: false,
+                networkAccess,
                 excludeTmpdirEnvVar: true,
                 excludeSlashTmp: true,
               }
-            : { type: 'readOnly', networkAccess: false },
+            : { type: 'readOnly', networkAccess },
         };
       }
       session.current = string(thread.id);

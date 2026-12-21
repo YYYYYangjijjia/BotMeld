@@ -8,6 +8,7 @@ import { DirectoryAccess } from './directory-access.ts';
 import type { serverFolders } from './project-files.ts';
 import { administrator } from './devices.ts';
 import { workspace, timeline, search } from './workspace.ts';
+import { generatedImage } from './codex/generated.ts';
 
 const maxBody = 512 * 1024;
 const queries = new Map<string, string[]>([
@@ -19,7 +20,7 @@ const queries = new Map<string, string[]>([
   ['/v1/harness', ['memberId', 'projectId']],
   ['/v1/skills', ['memberId', 'projectId']],
   ['/v1/memory', ['botId', 'projectId', 'details', 'sharedProject']],
-  ['/v1/project-files', ['projectId', 'memberId', 'server', 'folder', 'path', 'offset', 'revision']],
+  ['/v1/project-files', ['projectId', 'memberId', 'server', 'folder', 'path', 'offset', 'revision', 'generated']],
   ['/v1/events', ['after', 'limit', 'watch']],
   ['/v1/messages', ['after', 'limit', 'sessionId']],
   ['/v1/timeline', ['before', 'limit', 'sessionId']],
@@ -217,7 +218,11 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
           ? { offset: number(searchParams.get('offset'), -1), revision: searchParams.get('revision') ?? '' }
           : undefined;
         let page;
-        if (searchParams.has('server')) {
+        if (searchParams.has('generated')) {
+          if (!chunk || !searchParams.has('memberId')) throw new Fault('invalid_query', 400);
+          page = await generatedImage(app.work.ledger, safeId(searchParams.get('memberId')),
+            searchParams.get('generated'), path, chunk);
+        } else if (searchParams.has('server')) {
           if (!peer.manage) throw new Fault('device_admin_required', 403);
           if (searchParams.get('server') !== '1' || !config.folders?.enabled)
             throw new Fault('invalid_project_path', 400);
@@ -251,7 +256,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       if (pathname === '/v1/snapshot') return json(response, 200, app.snapshot());
       if (pathname === '/v1/workspace') return json(response, 200, {
         usageStats: peer.manage,
-        ...workspace(app, peer.id), serviceMonitors:true, connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, fileLinks: true, serverFolders: peer.manage && !!config.folders?.enabled,
+        ...workspace(app, peer.id), serviceMonitors:true, connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, fileLinks: true, generatedImages: true, serverFolders: peer.manage && !!config.folders?.enabled,
       });
       if (pathname === '/v1/attachments')
         return json(
@@ -290,9 +295,15 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       recheck();
       if (pathname === '/v1/file-link') {
         if (!record(data) || typeof data.path !== 'string' || typeof data.preview !== 'boolean' ||
-            Object.keys(data).some(k => !['path', 'memberId', 'preview'].includes(k)))
+            Object.keys(data).some(k => !['path', 'memberId', 'preview', 'generated'].includes(k)))
           throw new Fault('invalid_query', 400);
         const m = app.work.ledger.member(safeId(data.memberId));
+        if (data.generated !== undefined) {
+          const result = await generatedImage(app.work.ledger, m.id, data.generated, data.path,
+            data.preview ? 'thumbnail' : 'file');
+          recheck();
+          return json(response, 200, result);
+        }
         const visible = () => {
           if (m.quick || app.work.ledger.removedScope(m.scope)) throw new Fault('member_not_found', 404);
         };

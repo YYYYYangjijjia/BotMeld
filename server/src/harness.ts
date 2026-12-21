@@ -6,10 +6,10 @@ import { ordinaryAccess, projectRun, needsHuman, type Approval } from './work/ap
 import { administrator, type Devices } from './devices.ts';
 
 const defaults = { write: true, web: true, memory: true, subagents: true, apps: false };
-export type NativeLimits = Partial<Record<keyof typeof defaults | 'extensions', boolean>>;
+export type NativeLimits = Partial<Record<keyof typeof defaults | 'extensions' | 'network', boolean>>;
 type Review = 'auto' | 'manual' | 'sandbox';
 type Flags = Record<string, boolean>;
-type Target = { path: string[]; session: string; scope?: Scope; quick?: true };
+type Target = { path: string[]; session: string; scope?: Scope; quick?: true; worker?: string };
 
 export function nativeLimits(env: NodeJS.ProcessEnv): NativeLimits {
   const enabled = (key: string) => {
@@ -19,6 +19,8 @@ export function nativeLimits(env: NodeJS.ProcessEnv): NativeLimits {
   return {
     write: enabled('BOTMELD_WORKSPACE_WRITE'),
     web: enabled('BOTMELD_WEB_SEARCH'),
+    // Unconfigured installations keep their existing default until an administrator opts in.
+    ...(env.BOTMELD_COMMAND_NETWORK !== undefined && { network: enabled('BOTMELD_COMMAND_NETWORK') }),
     memory: enabled('BOTMELD_NATIVE_MEMORY'),
     subagents: enabled('BOTMELD_NATIVE_SUBAGENTS'),
     apps: enabled('BOTMELD_NATIVE_APPS'),
@@ -31,7 +33,8 @@ function target(m: Member): Target {
   if (m.scope.kind === 'project') path.push('project:' + m.scope.id);
   else if (m.scope.id !== m.id) path.push('member:' + m.scope.id);
   path.push('member:' + m.id);
-  return { path, session: m.sessionId, scope: m.scope, quick: m.quick };
+  return { path, session: m.sessionId, scope: m.scope, quick: m.quick,
+    worker: m.role === 'worker' && m.scope.kind === 'project' ? m.id : undefined };
 }
 
 // Server policy can only be narrowed further down the tree. The private
@@ -94,21 +97,30 @@ export class Harness {
     };
   }
 
+  private networkOwner(t: Target) {
+    if (!t.worker) return;
+    const worker = this.work.ledger.member(t.worker);
+    const owner = this.work.ledger.current(t.worker)?.ownerId ?? worker.managerId ?? worker.creatorId;
+    if (owner && owner !== t.worker) return 'member:' + owner;
+  }
+
   private view(t: Target, includeCodex = true) {
     const { db } = this.work.ledger;
-    const rows = t.path.map((scope) => {
+    const read = (scope: string) => {
       const row = db.prepare('SELECT * FROM native_settings WHERE scope=?').get(scope);
       return {
         scope,
         revision: Number(row?.revision ?? 0),
         flags: (row ? JSON.parse(String(row.flags)) : {}) as Flags,
       };
-    });
+    };
+    const rows = t.path.map(read);
     const current = rows.at(-1)!;
     const allowWrite = !t.scope || this.writable(t.scope);
-    const setting = (key: string, initial: boolean, ceiling: boolean) => {
-      const parent = rows
-        .slice(0, -1)
+    const setting = (key: string, initial: boolean, ceiling: boolean, owner?: string) => {
+      const ancestors = rows.slice(0, -1);
+      if (owner) ancestors.push(read(owner));
+      const parent = ancestors
         .find((row) => !(row.flags[key] ?? (row.scope === 'global' ? initial : true)));
       const allowed = ceiling && !parent;
       const inherited = current.scope === 'global' ? initial : true;
@@ -126,6 +138,9 @@ export class Harness {
     const write = flag('write', allowWrite);
     if (!allowWrite) write.blockedBy = 'directory';
     const external = !t.quick;
+    // Older clients rely on the five fixed positions in items.
+    const network = t.quick ? undefined : setting('network', this.limits.network === true,
+      this.limits.network !== false, this.networkOwner(t));
     const restrict = <T extends typeof write>(item: T) => ({
       ...item,
       enabled: write.enabled && item.enabled,
@@ -148,7 +163,8 @@ export class Harness {
     return {
       review,
       reviewLocked: !!this.fixed,
-      version: digest([rows, items, extensions, review, this.fixed]),
+      version: digest([rows, items, network, extensions, review, this.fixed]),
+      network,
       items,
       extensions,
       custom: Object.keys(current.flags).length > 0,
@@ -158,13 +174,17 @@ export class Harness {
   // Managed defaults are not injected into direct sessions. A manager's
   // explicit denial is still a ceiling. An unmodified personal environment
   // cannot guarantee a restricted tool subset, so refuse it in that case.
-  permitsOriginal(projectId: string, member?: Member) {
-    if (Object.values(this.limits).includes(false)) return false;
+  permitsOriginal(projectId: string, member?: Member, managedTurn = false) {
+    // A verified managed Codex turn explicitly applies its own network boundary.
+    // Direct sessions cannot do this and must still honor every denial.
+    const denied = (flags: Flags) => Object.entries(flags).some(([key, value]) =>
+      value === false && !(managedTurn && key === 'network'));
+    if (denied(this.limits)) return false;
     const path = member ? target(member).path : this.resolve({ projectId }).path;
     const read = this.work.ledger.db.prepare('SELECT flags FROM native_settings WHERE scope=?');
     return path.every((scope) => {
       const row = read.get(scope);
-      return !row || !Object.values(JSON.parse(String(row.flags))).includes(false);
+      return !row || !denied(JSON.parse(String(row.flags)));
     });
   }
 
@@ -175,10 +195,11 @@ export class Harness {
   }
 
   effective(m: Member): NativePolicy {
-    const { items, extensions } = this.view(target(m), !m.provider);
+    const { items, network, extensions } = this.view(target(m), !m.provider);
     return {
       ...defaults,
       ...Object.fromEntries(items.map((i) => [i.key, i.enabled])),
+      network: network?.enabled === true,
       extensions: extensions.filter((x) => x.enabled).map((x) => x.key),
     };
   }
@@ -263,7 +284,7 @@ export class Harness {
       this.setCommandTrust(projectId, input.version, input.commandTrust, device);
       return this.read({ projectId });
     }
-    fields(input, ['memberId', 'projectId', 'version', 'flags', 'review']);
+    fields(input, ['memberId', 'projectId', 'version', 'flags', 'review', 'network']);
     const t = this.resolve(input);
     const view = this.view(t);
     if (input.version !== view.version) throw new Fault('stale_settings', 409);
@@ -295,9 +316,23 @@ export class Harness {
       throw new Fault('native_capability_denied', 403);
     const { store, db } = this.work.ledger;
     const scope = t.path.at(-1)!;
+    // Omission by an older client preserves the override. Null resets inheritance.
+    if (input.network === undefined) {
+      if (view.network?.custom) {
+        const row = db.prepare('SELECT flags FROM native_settings WHERE scope=?').get(scope)!;
+        flags.network = JSON.parse(String(row.flags)).network;
+      }
+    } else if (!view.network) {
+      throw new Fault('native_capability_denied', 403);
+    } else if (input.network !== null) {
+      if (typeof input.network !== 'boolean' || (input.network && !view.network.allowed))
+        throw new Fault('native_capability_denied', 403);
+      if (input.network !== view.network.inherited) flags.network = input.network;
+    }
     for (const row of db.prepare('SELECT data FROM members').iterate()) {
       const m = JSON.parse(String(row.data)) as Member;
-      if (!target(m).path.includes(scope)) continue;
+      const candidate = target(m);
+      if (!candidate.path.includes(scope) && this.networkOwner(candidate) !== scope) continue;
       const state = this.work.ledger.state(m.sessionId);
       if (state?.active || state?.background) throw new Fault('native_settings_pending', 409);
     }

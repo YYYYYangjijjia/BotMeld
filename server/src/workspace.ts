@@ -141,6 +141,13 @@ export function timeline(app: Runtime, sessionId: string, before: number, limit:
     ORDER BY seq DESC LIMIT 256`,
     )
     .all(sessionId, since, before || page.cursor + 1);
+  const limited = rows.length === 256;
+  // Image receipts are visible content, even when command deltas filled the activity window.
+  if (limited) rows.push(...app.store.db.prepare(`SELECT seq,at,payload FROM events
+    WHERE session_id=? AND seq>=? AND seq<? AND source='codex'
+    AND json_extract(payload,'$.type')='tool.completed' AND json_extract(payload,'$.tool')='imageGeneration'
+    AND json_extract(payload,'$.status')='completed' ORDER BY seq DESC LIMIT 128`)
+    .all(sessionId, since, rows.at(-1)!.seq!));
   const tools = new Map<string, Tool & { seq: number; at: number; lastSeq: number }>();
   for (const row of rows.reverse()) {
     const event = JSON.parse(String(row.payload)) as Tool | Extract<EngineEvent, { type: 'tool.delta' }>;
@@ -176,6 +183,6 @@ export function timeline(app: Runtime, sessionId: string, before: number, limit:
       ReturnType<typeof app.work.preferences.page> | undefined,
     tools: [...tools.values()],
     milestones,
-    limited: rows.length === 256 || milestones.length === 100,
+    limited: limited || milestones.length === 100,
   };
 }

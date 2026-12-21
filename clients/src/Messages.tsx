@@ -27,9 +27,11 @@ import { useAction, useUI, memberName, openTask, ref, taskStatusLabel } from './
 import { Avatar, CopyButton, Icon, Loading, Row, Time, day } from './shared.tsx';
 import { copyText } from './platform.ts';
 import { Rich } from './Rich.tsx';
+import { LinkedMedia } from './LinkedMedia.tsx';
 import type { Outgoing } from './client.ts';
 
 const tools: Record<string, string> = translated({
+  imageGeneration: '生成图片',
   bot_propose: '提议创建常驻助手',
   native_binding_propose: '提议绑定原生会话',
   profile_update:'更新工作约定',
@@ -59,12 +61,17 @@ const tools: Record<string, string> = translated({
   botmeld_consult: '征询委派方',
 });
 function Tools({ items }: { items: Tool[] }) {
+  const { home, current } = useUI();
+  const images = home.generatedImages && current && !current.direct
+    ? items.filter(t => t.type === 'tool.completed' && t.tool === 'imageGeneration' && t.status === 'completed')
+    : [];
   const [expanded, set] = useState(false);
   const latest = items.at(-1)!;
   const active = items.some((t) => t.type === 'tool.started');
   const files = items.flatMap((t) => t.files ?? []).length;
   const commands = items.filter((t) => t.command).length;
   return (
+    <>
     <div className="activity">
       <button className="tool-bar" aria-expanded={expanded} onClick={() => set(!expanded)}>
         <SquareTerminal size={15} />
@@ -83,7 +90,7 @@ function Tools({ items }: { items: Tool[] }) {
         items.map((t) => (
           <div className="tool" key={t.itemId}>
             <div className="row caption">
-              <strong>{t.tool}</strong>
+              <strong>{t.tool === 'imageGeneration' ? tools.imageGeneration : t.tool}</strong>
               {t.type === 'tool.started' ? tr('进行中') : (t.status ?? tr('已结束'))}
               {t.exitCode != null && <span>{tr("退出码")} {t.exitCode}</span>}
               <span className="fill" />
@@ -111,6 +118,16 @@ function Tools({ items }: { items: Tool[] }) {
           </div>
         ))}
     </div>
+    {!!images.length && (
+      <div className="generated-images">
+        <LinkedMedia files={images.map((t, n) => ({
+          path: 'image-' + t.itemId + '.png',
+          generated: String(t.lastSeq),
+          label: tr('生成图片') + (images.length > 1 ? ' ' + (n + 1) : ''),
+        }))} />
+      </div>
+    )}
+    </>
   );
 }
 function Bubble({ m }: { m: Message }) {

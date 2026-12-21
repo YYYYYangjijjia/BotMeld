@@ -153,3 +153,35 @@ test('paired devices resolve inline files against the speaker, bound originals a
   linkSync(path, join(root, 'another.png'));
   await assert.rejects(link(name));
 });
+
+test('generated images require the exact Codex receipt, member and native filename on every read', async t => {
+  const {imageReceipts} = await import('./generated-fixture.ts');
+  const {app,cmd,server,admin,l} = await connected(t);
+  t.after(()=>server.close());
+  cmd('test','bot',{name:'A'});
+  cmd('other','bot',{name:'B'});
+  const memberId = l.actor('test')!.id;
+  const other = l.actor('other')!.id;
+  const {path,generated,file,png} = (await imageReceipts(t, app,'test',5))[0]!;
+  const link = {memberId,path,generated,preview:true};
+  const result = await request<{item:{revision:string;name:string};thumbnail:string}>(admin,'/file-link',link);
+  assert.ok(result.thumbnail);
+  assert.equal(result.item.name,path);
+  assert.ok(!JSON.stringify(result).includes('exec-test'));
+  const read = (member:string) => request<{content:string}>(admin,
+    '/project-files?memberId='+member+'&path='+path+'&generated='+generated+'&revision='+result.item.revision+'&offset=0');
+  assert.deepEqual(Buffer.from((await read(memberId)).content,'base64'),png);
+  await assert.rejects(read(other),/project_file_unavailable/);
+  for(const invalid of [{memberId:other},{generated:String(Number(generated)-1)},{path:'../a.png'},{generated:'../test'}])
+    await assert.rejects(request(admin,'/file-link',{...link,...invalid}),/project_file_unavailable/);
+  app.store.transaction(() => {
+    for(let i=0;i<265;i++) app.store.append('test',{type:'tool.delta',turnId:'generated',itemId:'other',text:'a'},'codex');
+  });
+  const loaded=await request<{tools:{tool:string}[]}>(admin,'/timeline?sessionId=test');
+  assert.equal(loaded.tools.filter(e=>e.tool==='imageGeneration').length,5);
+  writeFileSync(file,png.subarray(0,50));
+  await assert.rejects(read(memberId),/project_file_changed/);
+  renameSync(file,file+'.moved');
+  symlinkSync(file+'.moved',file);
+  await assert.rejects(request(admin,'/file-link',link),/project_file_unavailable/);
+});
