@@ -71,6 +71,20 @@
 .engine .model {
   font-size: 12px;
 }
+.rotation-hint {
+  margin: 6px 14px;
+  padding: 10px 14px;
+  background: var(--bm-work-bar);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  max-height: 32vh;
+  overflow: auto;
+}
+.rotation-hint > div { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.rotation-hint .link { font-size: 13px; padding-block: 6px; }
 .chat > .notice {
   margin: 8px 14px 0;
 }

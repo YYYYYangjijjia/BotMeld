@@ -1,3 +1,4 @@
+import { serverVersion } from './version.ts';
 import { visibleMessage as visible } from './messages.ts';
 import { inputText } from './common.ts';
 import type { Runtime } from './runtime.ts';
@@ -76,7 +77,9 @@ export function workspace(app: Runtime, device = 'server') {
     members: [...members.filter((m) => m.departure !== 'left'), ...direct],
     counts,
     speech: true,
+    serverVersion,
     memoryTools: true,
+    dreamPolicy: true,
     reminders: app.work.board.scheduled(),
   };
 }

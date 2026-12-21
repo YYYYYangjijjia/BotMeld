@@ -11,13 +11,13 @@ import { Runtime } from '../src/runtime.ts';
 import { fixture, until } from './util.ts';
 import { engineFixture } from './chat-fixture.ts';
 
-function scenario(t: TestContext, onlyClaude = false, env: Record<string, string> = {}) {
+function scenario(t: TestContext, onlyClaude = false, env: Record<string, string> = {}, clock = Date.now) {
   const root = mkdtempSync(join(tmpdir(), 'bm-continuity-'));
   const trace = join(root, 'inputs');
   const chatEngines = engineFixture(t, trace);
   const launch = { ...fixture, env, cwd: root, ...(onlyClaude && { bin: join(root, 'absent-codex') }) };
   const open = () =>
-    new Runtime(new Store(join(root, 'data.db'), 'isolated'), { launch, chatEngines, autoRegister: true });
+    new Runtime(new Store(join(root, 'data.db'), 'isolated', clock), { launch, chatEngines, autoRegister: true, clock });
   let app = open();
   const close = async () => {
     await app.shutdown();
@@ -58,6 +58,52 @@ function scenario(t: TestContext, onlyClaude = false, env: Record<string, string
     },
   };
 }
+
+test('one followup survives rotation, restart and provider switches without taking foreground history', async (t) => {
+  let now = Date.parse('2026-01-05T00:00Z');
+  const x = scenario(t, false, {}, () => now);
+  const sid = 'papers';
+  x.app.work.register(sid, 'Research');
+  const plan = () => x.app.work.desk(sid).routines[0]!;
+  const command = { sessionId: sid, kind: 'routine', mode: 'followup', text: 'PlanTemplate',
+    time: '00:01', timeZone: 'UTC', weekdays: [1,2,3,4,5,6,7] };
+  const id = x.app.work.board.command({ ...command, id: 'create', action: 'create' }).routine!.id;
+  const revision = () => x.app.snapshot().sessions.find(s => s.id === sid)!.threads!.revision;
+  await x.send(sid, 'first');
+  const before = revision();
+  await x.app.command({ id: 'rotate', kind: 'rotate', sessionId: sid, revision: before });
+  await x.send(sid, 'privateMarker');
+  assert.notEqual(revision(), before);
+  const run = async () => {
+    const due = plan().nextAt!;
+    now = due + 1000;
+    await x.app.sweep();
+    await until(() => plan().lastCheck?.due === due && !x.app.work.ledger.state(sid)?.active);
+    await x.app.sweep();
+    assert.equal(plan().id, id);
+    assert.equal(plan().last?.state, 'delivered');
+    assert.ok(plan().nextAt! > now);
+  };
+  await run();
+  await x.restart();
+  for (const provider of ['claude', 'antigravity', 'codex'] as const) {
+    if (provider !== 'codex') await x.app.inspect(provider);
+    x.cmd(sid, 'model', { provider, model: null });
+    const prior = plan().lastCheck!;
+    await run();
+    if (provider !== 'codex') {
+      const text = x.inputs().at(-1)!.text;
+      assert.match(text, /PlanTemplate/);
+      assert.ok(text.includes(JSON.stringify(prior)));
+      assert.doesNotMatch(text, /privateMarker|BotMeld handoff/);
+      await x.send(sid, 'foreground');
+      assert.match(x.inputs().at(-1)!.text, /Server schedules: 1 active/);
+    }
+  }
+  assert.equal(x.inputs().filter(i => i.text.includes('Scheduled check for this Bot')).length, 2);
+  x.app.work.board.command({ ...command, id: 'edit', action: 'edit', routineId: id, revision: plan().revision });
+  assert.equal(plan().lastCheck, undefined);
+});
 
 function folderScenario(t: TestContext, wait = false) {
   const root = mkdtempSync(join(tmpdir(), 'bm-project-folders-'));
@@ -509,4 +555,28 @@ test('a rejected input never acknowledges a project folder notice', async (t) =>
   assert.match(codex()[1]!, /notes/);
   await x.send(sid,'normal');
   assert.equal(codex()[2],'normal');
+});
+
+test('idle maintenance validates the original thread after restart and cannot loop on a second restart', async t => {
+  let now = Date.now();
+  const x = scenario(t, false, {}, () => now);
+  await x.app.inspect('claude');
+  x.cmd('memory', 'bot', { name:'Research', provider:'claude' });
+  await x.send('memory', 'meter-fixture');
+  const view = () => x.app.snapshot().sessions.find(s => s.id === 'memory')!.threads!;
+  await until(() => !!view().reminder);
+  const revision = view().revision;
+  await x.restart();
+  assert.equal(view().canCompact, true);
+  now += 55 * 60_000;
+  await x.app.sweep();
+  await until(() => !view().compacting);
+  assert.equal(view().recent[0]?.auto, 1);
+  assert.equal(view().revision, revision);
+  await x.restart();
+  now += 86_400_000;
+  await x.app.sweep();
+  assert.equal(view().compacting, false);
+  assert.equal(view().recent[0]?.auto, 1);
+  assert.equal(view().reminder, undefined);
 });

@@ -19,13 +19,13 @@ const queries = new Map<string, string[]>([
   ['/v1/directories', ['memberId','path']],
   ['/v1/harness', ['memberId', 'projectId']],
   ['/v1/skills', ['memberId', 'projectId']],
-  ['/v1/memory', ['botId', 'projectId', 'details', 'sharedProject']],
+  ['/v1/memory', ['botId', 'projectId', 'taskId', 'details', 'sharedProject']],
   ['/v1/project-files', ['projectId', 'memberId', 'server', 'folder', 'path', 'offset', 'revision', 'generated']],
   ['/v1/events', ['after', 'limit', 'watch']],
   ['/v1/messages', ['after', 'limit', 'sessionId']],
   ['/v1/timeline', ['before', 'limit', 'sessionId']],
   ['/v1/attachments', ['sessionId', 'id']],
-  ['/v1/work', ['botId', 'viewing']],
+  ['/v1/work', ['botId', 'viewing', 'routineMode', 'routineProjects', 'workerId']],
   ['/v1/work/task', ['botId', 'taskId', 'after']],
   ['/v1/work/report', ['botId', 'taskId', 'version']],
   ['/v1/work/changes', ['botId', 'after']],
@@ -153,8 +153,11 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         if (!peer.manage) throw new Fault('device_admin_required', 403);
         return json(response, 200, app.usage.page(searchParams.get('provider'), number(searchParams.get('days'), 7)));
       }
-      if (pathname === '/v1/memory')
+      if (pathname === '/v1/memory') {
+        if (searchParams.get('details') === 'policy' && !peer.manage)
+          throw new Fault('device_admin_required', 403);
         return json(response, 200, app.notes.list(Object.fromEntries(searchParams)));
+      }
       if (pathname === '/v1/devices')
         return json(response, 200, {
           ...app.devices.identity,
@@ -204,7 +207,12 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         return json(
           response,
           200,
-          app.work.desk(bot(), searchParams.has('viewing') ? safeId(searchParams.get('viewing')) : undefined),
+          app.work.desk(bot(), searchParams.has('viewing') ? safeId(searchParams.get('viewing')) : undefined,
+            searchParams.has('routineMode') ? {
+              mode: searchParams.get('routineMode')!,
+              projects: searchParams.get('routineProjects')?.split(',').filter(Boolean) ?? [],
+              workerId: searchParams.get('workerId') ?? undefined,
+            } : undefined),
         );
       if (pathname === '/v1/work/task') return json(response, 200, app.work.detail(bot(), task(), after()));
       if (pathname === '/v1/work/changes') return json(response, 200, app.work.changes(bot(), after()));
@@ -354,7 +362,11 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         }
         if (pathname === '/v1/handoff') return app.independent.handoff(data, peer.id);
         if (pathname === '/v1/monitors') return app.monitors.command(peer, data);
-        if (pathname === '/v1/memory') return app.notes.save(data);
+        if (pathname === '/v1/memory') {
+          if (record(data) && (data.action === 'organizer' || data.action === 'batchSchedule') && !recheck().manage)
+            throw new Fault('device_admin_required', 403);
+          return app.notes.save(data);
+        }
         if (pathname === '/v1/devices') return app.devices.command(peer, data);
         if (pathname === '/v1/device-actions') return app.deviceActions.command(peer, data);
         if (pathname === '/v1/inbox') return app.inbox.command(peer.id, data);

@@ -72,7 +72,9 @@ export type Home = Snapshot & {
   generatedImages?: boolean;
   serverFolders?: boolean;
   directoryAccess?: boolean;
+  serverVersion?: string;
   memoryTools?: boolean;
+  dreamPolicy?: boolean;
   nativeSessions?: boolean;
   conversationPins?: boolean;
   repositoryBrowser?: boolean;

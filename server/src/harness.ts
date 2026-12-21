@@ -1,3 +1,4 @@
+import {idleDefaults, policyOverrides, type IdlePolicy} from './context-policy.ts';
 import { digest, Fault, record, safeId, type Dict } from './common.ts';
 import { registrations, type NativePolicy } from './codex/host.ts';
 import { fields, type Member, type Scope } from './work/model.ts';
@@ -101,7 +102,7 @@ export class Harness {
     };
   }
 
-  private networkOwner(t: Target) {
+  private workerOwner(t: Target) {
     if (!t.worker) return;
     const worker = this.work.ledger.member(t.worker);
     const owner = this.work.ledger.current(t.worker)?.ownerId ?? worker.managerId ?? worker.creatorId;
@@ -144,7 +145,7 @@ export class Harness {
     // Older clients rely on the five fixed positions in items.
     const network = t.quick
       ? undefined
-      : setting('network', this.limits.network === true, this.limits.network !== false, this.networkOwner(t));
+      : setting('network', this.limits.network === true, this.limits.network !== false, this.workerOwner(t));
     const restrict = <T extends typeof write>(item: T) => ({
       ...item,
       enabled: write.enabled && item.enabled,
@@ -373,6 +374,25 @@ export class Harness {
     }
   }
 
+  private compaction(t:Target) {
+    const read=this.work.ledger.db.prepare('SELECT flags,revision FROM native_settings WHERE scope=?');
+    // Resolve defaults on read for existing members as well as new ones.
+    // Private Workers already include the owner in their path.
+    const owner = this.workerOwner(t);
+    const path = owner ? [...t.path.slice(0, -1), owner, t.path.at(-1)!] : t.path;
+    const rows=path.map(scope=>read.get('context:'+scope));
+    const inherited={...idleDefaults};
+    for(const row of rows.slice(0,-1)) if(row) Object.assign(inherited,JSON.parse(String(row.flags)));
+    const last=rows.at(-1);
+    const custom:Partial<IdlePolicy>=last ? JSON.parse(String(last.flags)) : {};
+    return {inherited,custom,version:digest([idleDefaults,path,rows.map(r=>r?.revision)])};
+  }
+
+  idlePolicy(member:Member) {
+    const {inherited,custom}=this.compaction(target(member));
+    return {...inherited,...custom};
+  }
+
   read(input: unknown) {
     fields(input, ['memberId', 'projectId']);
     const t = this.resolve(input);
@@ -383,6 +403,7 @@ export class Harness {
       : undefined;
     return {
       ...view,
+      compaction: t.quick ? undefined : this.compaction(t),
       accountAccess,
       accountReview: this.accountReview(),
       commandTrust: grant && { version: grant.version, enabled: grant.enabled },
@@ -390,6 +411,22 @@ export class Harness {
   }
 
   save(input: unknown, device?: string) {
+    if (record(input) && 'compaction' in input) {
+      fields(input,['memberId','projectId','version','compaction']);
+      const t=this.resolve(input);
+      const peer=device==='server'?administrator:device && this.devices?.device(device);
+      if(!peer || !peer.manage || t.quick) throw new Fault('device_admin_required',403);
+      if(input.version!==this.compaction(t).version) throw new Fault('stale_settings',409);
+      const overrides=policyOverrides(input.compaction);
+      const {store,db}=this.work.ledger;
+      const scope='context:'+t.path.at(-1);
+      return store.transaction(()=>{
+        db.prepare('INSERT INTO native_settings VALUES(?,?,1) ON CONFLICT(scope) DO UPDATE SET flags=excluded.flags, revision=revision+1')
+          .run(scope,JSON.stringify(overrides));
+        store.append(t.session,{type:'session.harness',scope,deviceId:peer.id},'user');
+        return this.read({memberId:input.memberId,projectId:input.projectId});
+      });
+    }
     if (record(input) && 'accountAccess' in input) {
       fields(input, ['memberId', 'version', 'accountAccess']);
       const peer = device === 'server' ? administrator : device && this.devices?.device(device);
@@ -470,7 +507,7 @@ export class Harness {
     for (const row of db.prepare('SELECT data FROM members').iterate()) {
       const m = JSON.parse(String(row.data)) as Member;
       const candidate = target(m);
-      if (!candidate.path.includes(scope) && this.networkOwner(candidate) !== scope) continue;
+      if (!candidate.path.includes(scope) && this.workerOwner(candidate) !== scope) continue;
       const state = this.work.ledger.state(m.sessionId);
       if (state?.active || state?.background) throw new Fault('native_settings_pending', 409);
     }

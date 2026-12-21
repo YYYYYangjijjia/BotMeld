@@ -32,6 +32,7 @@ import type { Outgoing } from './client.ts';
 
 const tools: Record<string, string> = translated({
   imageGeneration: '生成图片',
+  contextCompaction: '压缩上下文',
   bot_propose: '提议创建常驻助手',
   native_binding_propose: '提议绑定原生会话',
   profile_update:'更新工作约定',
@@ -91,7 +92,7 @@ function Tools({ items }: { items: Tool[] }) {
         items.map((t) => (
           <div className="tool" key={t.itemId}>
             <div className="row caption">
-              <strong>{t.tool === 'imageGeneration' ? tools.imageGeneration : t.tool}</strong>
+              <strong>{t.tool === 'imageGeneration' || t.tool === 'contextCompaction' ? tools[t.tool] : t.tool}</strong>
               {t.type === 'tool.started' ? tr('进行中') : (t.status ?? tr('已结束'))}
               {t.exitCode != null && <span>{tr("退出码")} {t.exitCode}</span>}
               <span className="fill" />
@@ -599,6 +600,8 @@ export function Messages() {
     return () => observer.disconnect();
   }, []);
   const active = session?.active;
+  const compacting = active && timeline?.tools.some((tool) =>
+    tool.turnId === active.turnId && tool.tool === 'contextCompaction' && tool.type === 'tool.started');
   return (
     <div className="thread">
       <div
@@ -646,7 +649,10 @@ export function Messages() {
           {pending.map((m) => (
             <LocalMessage key={m.id} m={m} />
           ))}
-          {active && !session?.recovery && !session?.review && !timeline?.messages.some((m) => m.status === 'streaming') && (
+          {!active && session?.threads?.compacting && (
+            <div className="thinking" role="status">{tr('正在压缩上下文')}<span className="dots" /></div>
+          )}
+          {active && !session?.recovery && !session?.review && (compacting || !timeline?.messages.some((m) => m.status === 'streaming')) && (
             <div className="thinking" role="status">
               <Avatar member={current} size={25} mood={active.questions.length ? 'asking' : 'working'} />
               {active.phase === 'stopping'
@@ -655,7 +661,7 @@ export function Messages() {
                   ? tr('等待处理')
                   : active.phase === 'starting'
                     ? session?.bound ? tr('正在恢复会话') : tr('正在启动')
-                    : tr('正在处理')}
+                    : compacting ? tr('正在压缩上下文') : tr('正在处理')}
               <span className="dots" />
             </div>
           )}

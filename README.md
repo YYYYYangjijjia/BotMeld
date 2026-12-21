@@ -37,6 +37,8 @@ BotMeld brings **Codex, Claude Code and Antigravity** together in a personal AI 
   <sub>Client with sample data · <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">Try Alice’s chat in the Chinese demo</a></sub>
 </p>
 
+[BotMeld v0.4.0](docs/release-0.4.0.md) · [Server package and desktop release](https://github.com/YYYYYangjijjia/BotMeld/releases/tag/v0.4.0) · [Versioning](docs/versioning.md)
+
 ## One conversation, three teammates
 
 > Tomorrow’s lab meeting is coming up. Three of our 48 records are missing sleep duration. Can you check them and help me plan the first slide?

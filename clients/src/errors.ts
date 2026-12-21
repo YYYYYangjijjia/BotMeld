@@ -113,6 +113,7 @@ const errors: Record<string, string> = translated({
   invalid_routine_schedule: '请检查重复日期、时间和时区。',
   invalid_routine: '请检查任务内容及所选项目。仅提醒模式不能关联项目。',
   stale_routine: '周期任务已变化或失效，请返回后重新查看。',
+  routine_dependency_unavailable: '周期任务缺少所需能力，请检查执行者、Skill 依赖和服务授权。',
   routine_limit: '周期任务已达上限，请先移除不再需要的计划。',
   routine_not_found: '找不到该周期任务，可能已被取消。',
   routine_busy: '本次跟进仍在处理中，请稍后再试。',

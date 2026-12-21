@@ -240,6 +240,11 @@ export class Link {
     this.verifiedTunnel = url;
     return url;
   }
+  previewScope() {
+    const pair = this.credentials ?? this.vault.read();
+    if (!pair) throw new Error('not_paired');
+    return { deviceId: pair.deviceId, instanceId: pair.instanceId };
+  }
   private current() {
     if (!this.credentials) throw new Error('not_paired');
     return this.credentials;

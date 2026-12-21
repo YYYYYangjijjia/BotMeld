@@ -132,3 +132,23 @@ pre.file-view {
   overflow: auto;
   margin: 0;
 }
+.local-cache-path {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--dim);
+  font: 12px/1.5 var(--code);
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.local-previews .cache-entry {
+  cursor: pointer;
+  gap: 12px;
+  padding-block: 10px;
+}
+.local-previews .file-meta small {
+  display: block;
+  color: var(--dim);
+}

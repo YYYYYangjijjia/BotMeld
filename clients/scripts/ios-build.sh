@@ -5,7 +5,7 @@ set -euo pipefail
 test "$(uname -s)" = Darwin
 xcodebuild -version
 xcrun --sdk iphoneos --show-sdk-version
-version=${IOS_VERSION:-$(node -p "require('./package.json').version")}
+version=${IOS_VERSION:-$(node ../scripts/version.mjs --ios)}
 build=$GITHUB_RUN_NUMBER
 [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && "$build" =~ ^[1-9][0-9]*$ ]] ||
   { echo "Expected a stable x.y.z version and positive build number"; exit 1; }

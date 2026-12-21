@@ -122,6 +122,8 @@ export class Continuity {
   private changes(m: Member, targetKey: string, after: number, cwd: string) {
     const l = this.work.ledger;
     const items: Change[] = [];
+    const schedules = this.work.board.routines.overview(m);
+    if (schedules) items.push({ key: 'routines', seq: l.store.latest(), kind: 'constraint', summary: schedules });
     // Keep corrections even when the original exchange no longer fits.
     const revisions = this.history.revisions(m, after, true);
     if (revisions.length > 6) items.push({

@@ -65,6 +65,32 @@ test('member permissions lead to editable global grants and chat engines use sep
   await until(() => l.actor(sid)?.delegation === '写代码优先使用 Codex');
   await button('成员设置').click();
   await sheet.getByText('工作能力与 Skills').click();
+  await sheet.getByText('上下文压缩策略').click();
+  const policyField = (label: string) => sheet.getByLabel(label, {exact:true});
+  for (const engine of ['Antigravity', 'Codex'])
+    assert.match(await policyField(engine).locator('option:checked').innerText(), /关闭闲置压缩/);
+  assert.match(await policyField('Claude Code').locator('option:checked').innerText(), /60 分钟/);
+  assert.match(await policyField('Codex Worker').locator('option:checked').innerText(), /仅频繁压缩且保留量大时/);
+  await policyField('Codex').selectOption('120');
+  await policyField('Codex Worker').selectOption('0');
+  await sheet.getByLabel('Antigravity',{exact:true}).selectOption('30');
+  await sheet.getByLabel('Antigravity 原生自动压缩线').selectOption('400000');
+  await sheet.getByLabel('Claude 原生自动压缩窗口').selectOption('300000');
+  await button('保存').click();
+  await until(() => app.harness!.idlePolicy(l.actor(sid)!).antigravity === 30);
+  assert.equal(app.harness!.idlePolicy(l.actor(sid)!).claudeWindow,300000);
+  assert.equal(app.harness!.idlePolicy(l.actor(sid)!).codex,120);
+  assert.equal(app.harness!.idlePolicy(l.actor(sid)!).codexRotation,0);
+  await sheet.getByText('上下文压缩策略').click();
+  assert.equal(await policyField('Codex').inputValue(),'120');
+  assert.equal(await policyField('Codex Worker').inputValue(),'0');
+  assert.equal(await sheet.getByLabel('Antigravity',{exact:true}).inputValue(),'30');
+  assert.equal(await sheet.getByLabel('Antigravity 原生自动压缩线').inputValue(),'400000');
+  await button('跟随上级').click();
+  await button('保存').click();
+  await until(() => app.harness!.idlePolicy(l.actor(sid)!).antigravity === 0);
+  assert.equal(app.harness!.idlePolicy(l.actor(sid)!).codex,0);
+  assert.equal(app.harness!.idlePolicy(l.actor(sid)!).codexRotation,1);
   const apps = sheet.getByRole('switch', {name:'Codex 应用'});
   assert.ok(await apps.isDisabled());
   await sheet.getByText('管理全局默认权限').click();
@@ -1613,7 +1639,7 @@ test(
 );
 
 test(
-  'scoped memory controls, Dreaming proposals, source validity and reversible adoption',
+  'scoped memory controls, organizer model, source validity and reversible automatic adoption',
   { timeout: 40000 },
   async (t) => {
     const { p, app, button, sid, tab, composer, shot, cmd, contact, mark } = await open(t);
@@ -1621,8 +1647,38 @@ test(
     await p.locator('.project-route').click();
     await tab('记忆').click();
     const notes = p.locator('.notes:visible');
+    await button('批量管理记忆整理').click();
+    const batch = p.locator('.dream-batch');
+    const range = p.getByRole('combobox', {name:'整理范围'});
+    assert.equal(await range.inputValue(), 'sample');
+    await range.selectOption('');
+    await range.selectOption('sample');
+    await batch.getByRole('button', {name:'全选匹配项'}).click();
+    const selected = await batch.locator('.row input:checked').count();
+    assert.ok(selected >= 2);
+    await batch.locator('select').selectOption('off');
+    await button('应用到所选项 (' + selected + ')').click();
+    await until(() => app.notes.list({details:'policy', projectId:'sample'}).dreamPolicy!.rows.every(r => r.mode==='off'));
+    await batch.getByText(/ · 仅手动/).first().waitFor();
+    await batch.getByRole('button', {name:'全选匹配项'}).click();
+    await batch.locator('select').selectOption('inherit');
+    await button('应用到所选项 (' + selected + ')').click();
+    await until(() => app.notes.list({details:'policy', projectId:'sample'}).dreamPolicy!.rows.every(r => r.inherited));
+    await p.keyboard.press('Escape');
     await notes.locator('.dreams > summary').click();
-    assert.equal(await notes.getByLabel('自动整理').inputValue(), 'off');
+    assert.equal(await notes.getByLabel('自动整理').inputValue(), 'auto');
+    await button('更改整理模型').click();
+    const cross = notes.getByLabel('允许 Codex 整理其他引擎的合格消息片段');
+    await cross.check();
+    await notes.getByRole('button', { name: '取消', exact: true }).click();
+    await button('更改整理模型').click();
+    assert.equal(await cross.isChecked(), false);
+    await notes.getByLabel('模型', { exact: true }).selectOption('small');
+    await notes.getByLabel('推理强度').selectOption('low');
+    await cross.check();
+    await button('保存整理设置').click();
+    await notes.getByText('整理模型 · Codex · small · low', { exact: true }).waitFor();
+    assert.equal(app.notes.dreams.settings().crossEngine, true);
     await button('添加笔记').click();
     await p.getByLabel('新笔记').fill('本周核对抽样方案');
     assert.equal(await notes.getByLabel('检索范围').inputValue(), 'human');
@@ -1647,13 +1703,10 @@ test(
       text: '表格中的日期统一用年月日。',
     }).post;
     await button('立即整理').click();
-    const candidate = notes.getByLabel('整理建议');
-    await candidate.waitFor();
-    assert.equal(await candidate.inputValue(), '表格中的日期统一用年月日。');
-    await candidate.fill('图表统一用年月日。');
-    await shot('memory-review');
-    await button('采纳').click();
-    await notes.getByText('图表统一用年月日。').waitFor();
+    await notes.getByText('表格中的日期统一用年月日。').waitFor();
+    await notes.getByText('自动采纳', { exact: false }).first().waitFor();
+    assert.equal(await notes.getByLabel('整理建议').count(), 0);
+    await shot('memory-auto');
     app.work.board.command({
       kind: 'decision',
       id: 'policy2',
@@ -1664,7 +1717,7 @@ test(
     });
     await notes.getByText('来源已变更，已停止检索').waitFor();
     await button('撤销采纳').click();
-    await notes.getByText('图表统一用年月日。').waitFor({ state: 'hidden' });
+    await notes.getByText('表格中的日期统一用年月日。').waitFor({ state: 'hidden' });
     assert.equal(await composer.inputValue(), '保留草稿');
     await p.locator('.who').click();
     await tab('记忆').click();
@@ -1694,7 +1747,7 @@ test(
     await p.locator('select[aria-label^=Language]').selectOption('en');
     await button('Close window').click();
     await notes.locator('summary').filter({ hasText: 'Memory review' }).click();
-    assert.equal(await notes.getByLabel('Automatic review').inputValue(), 'off');
+    assert.equal(await notes.getByLabel('Automatic review').inputValue(), 'auto');
     await button('Review now').waitFor();
     assert.doesNotMatch(await notes.innerText(), /\p{Script=Han}/u);
     await shot('memory-en');
@@ -1891,21 +1944,37 @@ test('directory access settings, one-time and persistent read approval work at d
 });
 
 
-test('member settings refresh native context without changing the conversation', {timeout:40000}, async t=>{
-  const {button, send, see, app, sid, close, closed}=await open(t);
-  await send('hello');
-  await see('hello');
+test('native compaction and switching are distinct in chat and member settings', {timeout:40000}, async t=>{
+  const {button, p, composer, send, see, app, sid, close, closed}=await open(t);
+  await send('compact-meter-fixture');
+  const progress=p.locator('.thinking').filter({hasText:'正在压缩上下文'});
+  await progress.waitFor();
+  await composer.fill('draft');
+  await see('compact-meter-fixture');
+  await progress.waitFor({state:'hidden'});
+  assert.equal(await composer.inputValue(), 'draft');
   const view=()=>app.snapshot().sessions.find(s=>s.id===sid)!.threads!;
   const prior=view().revision;
   await button('成员设置').click();
-  await button('刷新上下文').click();
-  await button('刷新上下文').click();
-  await button('取消刷新').waitFor();
+  await p.getByText('近期原生会话', {exact:true}).click();
+  await p.getByText(/已压缩 1 次.*24 \/ 258,400 tokens/).waitFor();
+  await button('换新原生会话').click();
+  await button('换新原生会话').click();
+  await button('取消切换').waitFor();
   await close();
   await closed();
   await send('second');
   await until(()=>view().revision!==prior && view().recent.some(v=>v.archived&&v.reason==='manual'));
   await see('second');
+  await until(()=>!!view().compactToken);
+  const after=view().revision;
+  await button('成员设置').click();
+  await button('压缩上下文').click();
+  await button('压缩上下文').click();
+  await until(()=>view().recent.some(v=>v.current && v.manual===1));
+  assert.equal(view().revision,after);
+  await p.getByText('近期原生会话',{exact:true}).click();
+  await p.getByText(/手动 1.*19,265/).waitFor();
 });
 
 test('chat profile change shows a diff, syncs with settings and can be undone', {timeout:30000},async t=>{
@@ -2330,7 +2399,13 @@ test('project command approval from a paired management device is reused in that
 });
 
 test('workspace media opens grouped pictures and Office files from the original chat on wide and phone layouts', {timeout: 55000}, async t=>{
-  const {app,p,send,button,composer,shot,size,instance}=await open(t);
+  const {app,p,send,button,composer,shot,size,instance,close,sheet}=await open(t);
+  const downloads:string[]=[];
+  const browse=app.work.files.browse.bind(app.work.files);
+  app.work.files.browse=(...args)=>{
+    if(args[2]) downloads.push(args[1]);
+    return browse(...args);
+  };
   const {zipSync,strToU8}=await import('fflate');
   const {createRequire}=await import('node:module');
   const sharp=createRequire(new URL('../../server/package.json',import.meta.url))('sharp');
@@ -2375,11 +2450,18 @@ test('workspace media opens grouped pictures and Office files from the original 
     await thumbs.nth(1).locator('img').waitFor();
     assert.equal(await thumbs.count(),2);
     await composer.fill('草稿保留');
+    await p.evaluate(()=>document.body.style.setProperty('--caption-height','32px'));
     await thumbs.first().click();
     await p.locator('.photo-stage img').waitFor();
+    assert.ok((await button('关闭图片').boundingBox())!.y>=32);
+    assert.ok((await p.locator('.photo-view').boundingBox())!.height<=868);
+    await shot('preview-caption');
     await button('放大图片').click();
     await button('下一张图片').click();
     await p.locator('.photo-stage img[alt="second.png"]').waitFor();
+    await button('上一张图片').click();
+    await p.locator('.photo-stage img[alt="原 图.png"]').waitFor();
+    assert.deepEqual(downloads,['样例/原 图.png','样例/second.png']);
     await p.locator('.photo-stage').click({button:'right'});
     await button('另存为').waitFor();
     await p.keyboard.press('Escape');
@@ -2393,6 +2475,21 @@ test('workspace media opens grouped pictures and Office files from the original 
     await button('另存为').click();
     await until(()=>existsSync(saved)&&readFileSync(saved).length===image.length);
     assert.deepEqual(readFileSync(saved),image);
+    assert.equal(downloads.length,2);
+    await button('附件缓存').click();
+    await sheet.getByText('本机预览缓存').click();
+    await sheet.getByText('原 图.png').waitFor();
+    await shot('preview-cache');
+    await sheet.getByRole('checkbox').first().check();
+    await sheet.getByText(/清理所选/).click();
+    await button('确认清理缓存').click();
+    await sheet.getByText('清空本机缓存').waitFor();
+    assert.equal(await sheet.getByRole('checkbox').count(),1);
+    await sheet.getByText('清空本机缓存').click();
+    await button('确认清理缓存').click();
+    await sheet.getByText('暂无本机预览缓存').waitFor();
+    await close();
+    await p.evaluate(()=>document.body.style.removeProperty('--caption-height'));
     await link('表格');
     await p.locator('.preview-table').getByText('记录数').waitFor();
     assert.equal(await p.locator('.preview-table td').count(),3);
@@ -2420,6 +2517,7 @@ test('workspace media opens grouped pictures and Office files from the original 
     await p.keyboard.press('Escape');
     await link('表格');
     await p.locator('.preview-table').getByText('记录数').waitFor();
+    assert.equal(downloads.filter(path=>path.endsWith('table.xlsx')).length,1);
     await shot('phone-media');
   }catch(e){await shot('failed-media');throw e;}
 });

@@ -17,6 +17,7 @@ import { identify, showNotice, testNotice, dismiss, noticePermission } from './n
 import { join, extname } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { Link, result } from './link.ts';
+import { previewStore } from './preview-cache.ts';
 import { LocalVault } from './vault.ts';
 import { sshProfile } from './ssh.ts';
 import { desktopUpdates } from './desktop-updates.ts';
@@ -109,8 +110,16 @@ async function launch() {
   bind('pair', link.pair.bind(link));
   let browser: Browser;
   bind('browser', (command: PageCommand) => browser.command(command));
-  bind('forget', () => {
+  const cache = previewStore(app.getPath('userData'), () => link.previewScope());
+  bind('previewCache', cache);
+  bind('forget', async () => {
     browser.close();
+    try {
+      await cache({kind:'forget'});
+    } catch (error) {
+      // Unpairing must remain possible with a missing vault or unavailable disk.
+      if ((error as Error).message !== 'not_paired') console.warn('preview_cache_cleanup_failed');
+    }
     return link.forget();
   });
   bind('call', link.call.bind(link));

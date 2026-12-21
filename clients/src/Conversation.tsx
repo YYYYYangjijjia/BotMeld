@@ -354,13 +354,43 @@ function TaskBar({ t }: { t: Task }) {
     </div>
   );
 }
+function RotationHint({ m }: { m: Member }) {
+  const { session, api, online } = useUI();
+  const { busy, run } = useAction();
+  const hint = session?.threads?.reminder;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!hint) return;
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = setInterval(tick, 30_000);
+    return () => clearInterval(timer);
+  }, [hint?.token, hint?.earliest]);
+  if (!hint || !online || now < hint.earliest) return null;
+  const act = (action: 'switch' | 'continue' | 'day' | 'week') =>
+    void run(() => api.post('command', { kind:'rotationHint', sessionId:m.sessionId, token:hint.token, action }));
+  const format = (n: number) => n.toLocaleString(locale());
+  return <div className="rotation-hint" role="status">
+    <strong>{tr('建议更换原生会话')} · {providerName(m.provider)}</strong>
+    <small>{tr('上下文 {0} / {1} tokens', format(hint.used), format(hint.capacity))}
+      {' · '}{tr('闲置 {0} 分钟', Math.floor((now-hint.idleSince)/60000))}
+      {hint.frequent && ' · ' + tr('近 5 个请求内压缩 {0} 次', hint.recent)}</small>
+    <small>{tr('交接及补读预算约 {0}K tokens。换新后保留聊天、任务和记忆。', hint.estimate/1000)}</small>
+    <div>
+      <button type="button" disabled={busy} className="link" onClick={()=>act('switch')}>{tr('换新原生会话')}</button>
+      <button type="button" disabled={busy} className="link" onClick={()=>act('continue')}>{tr('继续使用')}</button>
+      <button type="button" disabled={busy} className="link" onClick={()=>act('day')}>{tr('1 天不提醒')}</button>
+      <button type="button" disabled={busy} className="link" onClick={()=>act('week')}>{tr('7 天不提醒')}</button>
+    </div>
+  </div>;
+}
 function SessionNotice({ m }: { m: Member }) {
   const { session, api, online } = useUI();
   const { busy, run } = useAction();
   if (session?.review || session?.recovery)
     return <SessionRecovery key={session.recovery?.id ?? session.review?.id} m={m} s={session} />;
   const archive = m.archived;
-  if (!archive && !session?.paused) return null;
+  if (!archive && !session?.paused) return session?.threads?.reminder ? <RotationHint key={m.sessionId} m={m} /> : null;
   return (
     <div className="notice">
       {archive

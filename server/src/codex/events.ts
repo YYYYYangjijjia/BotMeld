@@ -97,7 +97,7 @@ export type FileAction = {
 export type EngineEvent =
   | { type: 'turn.started'; turnId: string }
   | { type: 'turn.model'; turnId: string; model: string; rerouted?: true }
-  | { type: 'turn.completed'; turnId: string; status: TurnStatus; issue?: Issue }
+  | { type: 'turn.completed'; turnId: string; status: TurnStatus; issue?: Issue; reconciled?: true }
   | { type: 'turn.problem'; turnId: string; retrying: boolean; issue?: Issue }
   | { type: 'input.observed'; turnId: string; itemId: string; clientId: string; followup?: boolean }
   | {
@@ -138,8 +138,8 @@ export type EngineEvent =
       requestId: string;
       reason: 'answered' | 'resolved' | 'cancelled';
     }
-  | { type: 'usage.sample'; turnId: string; sample: Sample }
-  | { type: 'usage.updated'; turnId: string; contextTokens: number; capacity?:number; reading?: ReturnType<typeof codexReading> }
+  | { type: 'usage.sample'; turnId: string; sample: Sample; lastInput?: number | null; acpSource?: 'acp_update' | 'acp_total' }
+  | { type: 'usage.updated'; turnId: string; contextTokens: number; capacity?:number; threshold?:number; breakdown?:import('../context-policy.ts').Breakdown; cacheMinutes?:number; postCompact?:true; reading?: ReturnType<typeof codexReading> }
   | { type: 'quota.updated'; limits: ReturnType<typeof limits> }
   | { type: 'engine.failed'; code: string };
 
@@ -252,7 +252,7 @@ export function itemEvent(params: Dict, started: boolean): EngineEvent | undefin
     type: started ? 'tool.started' : 'tool.completed',
     turnId,
     itemId,
-    tool: typeof item.tool === 'string' ? item.tool : item.type,
+    tool: typeof item.tool === 'string' && item.tool !== 'contextCompaction' ? item.tool : item.type,
     status: statusOf(item.status),
     command: statusOf(item.command),
     cwd: statusOf(item.cwd),
@@ -305,7 +305,13 @@ export function notification(method: string, p: Dict): EngineEvent | undefined {
           ? last.inputTokens + last.outputTokens
           : undefined;
       const reading = codexReading(usage);
-      if (valid(tokens)) return { type: 'usage.updated', turnId: string(p.turnId), contextTokens: tokens, ...(reading && { reading }) };
+      const capacity = usage.modelContextWindow;
+      if (valid(tokens)) return {
+        type: 'usage.updated', turnId: string(p.turnId), contextTokens: tokens,
+        ...(valid(capacity) && capacity > 0 && capacity >= tokens && { capacity }),
+        ...(tokens > 0 && last.inputTokens === 0 && last.outputTokens === 0
+          ? {postCompact:true as const} : reading && { reading }),
+      };
       return;
     }
     case 'account/rateLimits/updated':

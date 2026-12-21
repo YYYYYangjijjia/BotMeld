@@ -37,6 +37,8 @@ BotMeld 把 **Codex、Claude Code 和 Antigravity** 变成你自己的 AI 团队
   <sub>客户端示例数据 · <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">打开 Alice 的对话</a></sub>
 </p>
 
+[BotMeld v0.4.0 更新说明](docs/release-0.4.0.md) · [下载 Server 和 Windows](https://github.com/YYYYYangjijjia/BotMeld/releases/tag/v0.4.0) · [版本规范](docs/versioning.md)
+
 ## 你继续聊，团队接着做
 
 > 明天组会，48 份记录里有 3 份缺少睡眠时长。帮我核对一下，也想想第一页该怎么讲。

@@ -1,3 +1,4 @@
+import { serverVersion } from './version.ts';
 import { outcome } from './service-outcome.ts';
 import { isAbsolute } from 'node:path';
 import { Host } from './codex/host.ts';
@@ -31,7 +32,7 @@ export interface McpOptions {
   testLoopbackPort?: number;
 }
 
-const clientInfo = { name: 'BotMeld', version: '0.1.0' };
+const clientInfo = { name: 'BotMeld', version: serverVersion };
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const namePattern = /^[A-Za-z0-9_.-]{1,128}$/;
 

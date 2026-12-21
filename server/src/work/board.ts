@@ -859,6 +859,10 @@ export class Board {
     return signals;
   }
   project(entry: Entry) {
+    const e = entry.event;
+    if (e.type === 'turn.completed' && e.status === 'completed' &&
+        typeof e.turnId === 'string' && e.turnId.startsWith('notice_'))
+      this.routines.finished(entry.sessionId, e.turnId, entry.at);
     const n = this.notices.project(entry);
     if (!n) return false;
     if (n.state === 'delivered' && n.post && n.turn && this.valid(n))

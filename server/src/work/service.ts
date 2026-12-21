@@ -942,8 +942,8 @@ export class WorkService {
   // This path is internal to the durable scheduler. The model cannot add
   // routine metadata to a work_delegate command or choose its authority.
   scheduledWork(owner: Member, id: string, basis: Ref[], routine: NonNullable<Task['routine']>,
-      title: string, brief: string, workerId?: string) {
-    return this.delegate({title, brief, workerId}, localId('rule',id), owner, basis, undefined, routine);
+      title: string, brief: string, workerId?: string, grants?: {skillIds?: string[]; toolIds?: string[]}) {
+    return this.delegate({title, brief, workerId, ...grants}, localId('rule',id), owner, basis, undefined, routine);
   }
 
   // Cancel only this assignment. In-flight work uses the same turn-bound
@@ -1951,7 +1951,7 @@ export class WorkService {
       actions: local ? this.allowed(m, t) : ['open', ...this.allowed(m, t)],
     };
   }
-  desk(botId: string, viewing?: string) {
+  desk(botId: string, viewing?: string, choices?: { mode: string; projects: string[]; workerId?: string }) {
     const l = this.ledger;
     const b = l.bot(botId);
     const tasks = l.list(b);
@@ -1960,6 +1960,8 @@ export class WorkService {
       botId,
       directory: l.directory(b),
       routineWorkers:true,
+      routineDependencies: true,
+      routineOptions: choices && this.board.routines.choices(b, choices.mode, choices.projects, choices.workerId),
       calendarRules:true,
       visits: l.visitSettings(b, (project) => this.board.subscriptionState(b.id, project)),
       routines: this.board.routines.list(b),

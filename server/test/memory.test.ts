@@ -1,11 +1,14 @@
+import { DreamPolicy } from '../src/dream-policy.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Runtime } from '../src/runtime.ts';
 import { Store } from '../src/store.ts';
 import type { State } from '../src/store.ts';
 import { consolidate } from '../src/codex/consolidate.ts';
+import { selectMemories } from '../src/memory-selector.ts';
 import { team } from './team.ts';
 import { connected, request } from './connected.ts';
+import { engineFixture } from './chat-fixture.ts';
 import { fixture, until } from './util.ts';
 
 type Page = ReturnType<Runtime['notes']['list']>;
@@ -230,7 +233,8 @@ test('paired devices review one bounded human selection, dismiss, adopt, undo an
   await send('alice', 'two', '表格使用 Markdown。');
   await send('alice', 'three', '报告用中文。');
   await send('alice', 'skip', '密码短语');
-  assert.equal((await page()).dream?.mode, 'off');
+  assert.equal((await page()).dream?.mode, 'auto');
+  await request(admin, '/memory', { ...alice, id: 'reviewMode', action: 'schedule', mode: 'review', revision: 1 });
   const dream = { ...alice, id: 'organize', action: 'dream' };
   await request(c, '/memory', dream);
   await request(admin, '/memory', dream);
@@ -287,7 +291,97 @@ test('paired devices review one bounded human selection, dismiss, adopt, undo an
   await assert.rejects(request(admin, '/memory', { ...dream, id: 'quick', botId: 'room' }), /bot_required/);
 });
 
-test('automatic adoption is opt-in and restricted to a current verbatim human decision; replacement invalidates the handle', async (t) => {
+test('daily default saves member notes and bounded core without review, respects edits, undo and opt-out', async (t) => {
+  let now = 1_000_000_000;
+  const { app, admin, cmd, pair, l, replies, server } = await connected(t, () => now);
+  t.after(() => server.close());
+  cmd('alice', 'bot', { name: 'Alice' });
+  cmd('room', 'chat', { name: 'Quick' });
+  cmd('alice', 'worker', { name: 'Not an organizer' });
+  cmd('bob', 'bot', { name: 'Bob' });
+  app.notes.save({ botId: 'bob', action: 'schedule', mode: 'off', id: 'disable', revision: 1 });
+  const view = () => app.notes.list({ ...alice, details: '1' });
+  const { c } = await pair('ios');
+  app.work.models = [{ id: 'test-model', efforts: ['medium'] }];
+  const setting = { ...alice, action: 'organizer', id: 'configure', revision: 1, provider: 'codex',
+    model: 'test-model', effort: 'medium', crossEngine: true };
+  await assert.rejects(request(c, '/memory', setting), /device_admin_required/);
+  await assert.rejects(request(admin, '/memory', { ...setting, provider: 'unknown' }), /dream_unsupported/);
+  await assert.rejects(request(admin, '/memory', { ...setting, effort: 'high' }), /unsupported_effort/);
+  await request(admin, '/memory', setting);
+  await request(admin, '/memory', setting);
+  await assert.rejects(request(admin, '/memory', { ...setting, id: 'concurrent' }), /stale_memory/);
+  assert.equal(app.notes.list({ botId: 'bob', details: '1' }).dream!.organizer.model, 'test-model');
+  app.notes.save({ ...alice, text: 'manual', core: true, visibility: 'scope' });
+  for (const [i, text] of ['A', 'B', 'ordinary C', 'check effort', '密码 abc'].entries()) {
+    await request(c, '/messages', { sessionId: 'alice', id: 'say' + i, text });
+    await until(() => replies('alice').length > i && !l.state('alice')?.active);
+  }
+  await app.sweep();
+  assert.equal(view().dream!.status, 'idle');
+  now += 86_400_000;
+  await app.sweep();
+  await until(() => !app.notes.dreams.busy);
+  const result = view();
+  assert.equal(result.dream!.status, 'accepted');
+  assert.equal(result.dream!.usage?.fresh, 100);
+  assert.equal(result.dream!.usage?.reads, 32);
+  assert.equal(result.dream!.usage?.output, 18);
+  assert.equal(result.dream!.pending.length, 0);
+  assert.equal(result.items.length, 5);
+  assert.equal(result.items.filter(n => n.core).length, 3);
+  assert.equal(result.items.find(n => n.text === 'ordinary C')?.core, false);
+  const original = result.items.find(n => n.text === 'check effort')!;
+  assert.equal(original.source?.automatic, true);
+  assert.equal(original.core, true);
+  app.notes.save({ ...alice, memoryId: original.id, version: 1, action: 'undo', id: 'undo-auto' });
+  const edited = result.items.find(n => n.text === 'B')!;
+  app.notes.save({ ...alice, memoryId: edited.id, version: 1, text: 'human revision', visibility: 'scope' });
+  now += 86_400_000;
+  await app.sweep();
+  assert.equal(view().dream!.status, 'empty');
+  assert.equal(view().items.length, 4);
+  assert.ok(view().items.some(n => n.text === 'human revision'));
+  assert.equal(view().dream!.usage?.at, result.dream!.usage?.at);
+  assert.equal(app.notes.list({ botId: 'bob', details: '1' }).dream!.mode, 'off');
+  assert.deepEqual(l.db.prepare('SELECT scope FROM dream_scopes ORDER BY scope').all().map(r=>r.scope), ['bot:alice','bot:bob']);
+});
+
+test('memory selection respects the original provider across switches and admin consent changes', async (t) => {
+  const { app, admin, cmd, server, pair, l, replies } = await connected(t, Date.now, [], undefined, {
+    chatEngines: engineFixture(t),
+  });
+  t.after(() => server.close());
+  const { c } = await pair('ios');
+  await app.inspect('claude');
+  cmd('alice', 'bot', { name: 'Alice', provider: 'claude', model: 'sonnet' });
+  const view = () => app.notes.list({ ...alice, details: '1' });
+  const send = async (id: string) => {
+    const before = replies('alice').length;
+    await request(c, '/messages', { sessionId: 'alice', id, text: id });
+    await until(() => replies('alice').length > before && !l.state('alice')?.active);
+  };
+  const run = async (id: string) => {
+    await request(admin, '/memory', { ...alice, action: 'dream', id });
+    await until(() => !app.notes.dreams.busy);
+  };
+  await send('fromClaude');
+  await assert.rejects(run('blocked'), /dream_unsupported/);
+  cmd('alice', 'model', { provider: 'codex', model: null });
+  await send('fromCodex');
+  await run('same');
+  assert.deepEqual(view().items.map(n => n.text), ['fromCodex']);
+  cmd('alice', 'model', { provider: 'claude', model: 'sonnet' });
+  const config = { ...alice, action: 'organizer', provider: 'codex' };
+  await request(admin, '/memory', { ...config, id: 'enable', crossEngine: true, revision: 1 });
+  await run('cross');
+  assert.deepEqual(view().items.map(n => n.text).sort(), ['fromClaude', 'fromCodex']);
+  assert.equal(l.actor('alice')?.provider, 'claude');
+  await request(admin, '/memory', { ...config, id: 'disable', crossEngine: false, revision: 2 });
+  await assert.rejects(run('revoked'), /dream_unsupported/);
+});
+
+test('automatic project adoption requires a current verbatim human decision; replacement invalidates the handle', async (t) => {
   let now = 1_000_000_000;
   const { app, w, cmd } = team(t, { clock: () => now });
   cmd('alice', 'bot', { name: 'Alice' });
@@ -304,7 +398,7 @@ test('automatic adoption is opt-in and restricted to a current verbatim human de
   const first = post('policy', '采用作者年份制。');
   const view = () => app.notes.list({ ...project, details: '1' });
   assert.throws(
-    () => app.notes.save({ ...alice, id: 'bad', action: 'schedule', mode: 'auto', revision: 1 }),
+    () => app.notes.save({ ...alice, id: 'bad', action: 'schedule', mode: 'bogus', revision: 1 }),
     /invalid_option/,
   );
   app.notes.save({ ...project, id: 'daily', action: 'schedule', mode: 'auto', revision: 1 });
@@ -361,8 +455,8 @@ test('a slow background selection leaves a Bot slot free, drops stale sources an
 
 test('isolated selection refuses wrong policy, account, insufficient quota, tool attempts and fabricated excerpts', async () => {
   const run = (record: string, env = {}, account?: string) =>
-    consolidate(
-      { ...fixture, env },
+    selectMemories(
+      { provider: 'codex', select: job => consolidate({ ...fixture, env }, job) },
       {
         automatic: true,
         account,
@@ -403,4 +497,127 @@ test('existing notes migrate as human-only and never silently change visibility'
   assert.equal(await recall.read(item.handle), 'shared');
   notes.save({ ...alice, memoryId: 'legacy', version: 6, text: 'retracted', visibility: 'human' });
   await assert.rejects(recall.read(item.handle), /stale_memory/);
+});
+
+test('admin policy manages global and project defaults, explicit modes and subsequent members', async (t) => {
+  const { app, admin, cmd, pair, server } = await connected(t);
+  t.after(() => server.close());
+  cmd('alice', 'bot', { name: 'Alice' });
+  const room = cmd('alice', 'project', { ...project, name: 'Paper' });
+  cmd(room.sessionId, 'worker', { name: 'One' });
+  const page = async (local = false) =>
+    (await request<Page>(admin, '/memory?details=policy' + (local ? '&projectId=p' : ''))).dreamPolicy!;
+  const base = await page();
+  assert.equal(base.organizer.model, 'gpt-6-luna');
+  assert.equal(base.organizer.effort, 'medium');
+  assert.equal(base.organizer.crossEngine, false);
+  assert.equal(base.defaultMode, 'auto');
+  assert.equal(base.rows.length, 4);
+  const { c } = await pair('ios');
+  await assert.rejects(request(c, '/memory?details=policy'), /device_admin_required/);
+  const batch = { action: 'batchSchedule', id: 'batch', version: base.version, setDefault: true, scopes: [], mode: 'review' };
+  await assert.rejects(request(c, '/memory', batch), /device_admin_required/);
+  await request(admin, '/memory', batch);
+  await request(admin, '/memory', batch);
+  await assert.rejects(request(admin, '/memory', { ...batch, id: 'stale' }), /stale_memory/);
+  assert.equal(app.notes.list({ ...alice, details: '1' }).dream!.mode, 'review');
+  const local = await page(true);
+  assert.equal(local.inherited, true);
+  assert.equal(local.rows.length, 3);
+  assert.ok(local.rows.every(r => r.projectId === 'p' && r.mode === 'review' && r.inherited));
+  const save = { ...batch, ...project, id:'project', mode:'off', version: local.version };
+  await assert.rejects(request(admin, '/memory', { ...save, scopes:['bot:alice'] }), /invalid_scope/);
+  await request(admin, '/memory', save);
+  cmd(room.sessionId, 'worker', { name: 'Two' });
+  const after = await page(true);
+  assert.equal(after.inherited, false);
+  assert.equal(after.rows.length, 4);
+  assert.ok(after.rows.every(r => r.mode === 'off' && r.inherited));
+  const worker = after.rows.find(r => r.kind === 'worker')!;
+  assert.equal(worker.taskId, undefined);
+  const chosen = { ...save, id:'chosen', mode:'auto', scopes:[worker.scope], version:after.version, setDefault:false };
+  await request(admin, '/memory', chosen);
+  await request(admin, '/memory', { ...save, id:'clear', mode:'inherit', version:(await page(true)).version });
+  const kept = await page(true);
+  assert.equal(kept.rows.find(r => r.scope === worker.scope)?.mode,'auto');
+  assert.equal(kept.defaultMode,'review');
+  await request(admin, '/memory', { ...chosen, id:'release', mode:'inherit', version:kept.version });
+  assert.ok((await page()).rows.every(r => r.mode === 'review' && r.inherited));
+  await request(admin, '/memory', { action:'organizer', provider:'codex', id:'consent', revision:1, crossEngine:true });
+  assert.equal((await page()).organizer.crossEngine, true);
+});
+
+test('installation reset runs once and preserves subsequent edits and existing notes', (t) => {
+  const { app, l, cmd } = team(t);
+  cmd('alice','bot',{ name:'Alice' });
+  app.notes.save({ ...alice, text:'retained' });
+  const view = () => app.notes.list({ ...alice, details:'1' }).dream!;
+  const off = (id:string) => app.notes.save({ ...alice, id, action:'schedule', mode:'off', revision:view().revision });
+  off('first');
+  const reset = { model: 'gpt-6-luna', effort:'medium', crossEngine:true };
+  new DreamPolicy(l);
+  assert.equal(view().mode,'off');
+  new DreamPolicy(l,reset);
+  assert.equal(view().organizer.crossEngine,true);
+  app.notes.save({ action:'organizer', id:'revoke', provider:'codex', crossEngine:false, revision:view().organizer.revision });
+  assert.equal(view().mode,'auto');
+  off('second');
+  new DreamPolicy(l,reset);
+  assert.equal(view().organizer.crossEngine,false);
+  assert.equal(view().mode,'off');
+  assert.equal(app.notes.list(alice).items[0]!.text,'retained');
+});
+
+test('Worker automatic notes use confirmed human interventions for only one active assignment', async (t) => {
+  let now = 1_000_000_000;
+  const { app, l, cmd } = team(t,{ clock:()=>now,dreamDefaults:{crossEngine:true} });
+  cmd('alice','bot',{name:'Alice'});
+  const w = cmd('alice','worker',{name:'Worker'});
+  const member = l.actor(w.sessionId)!;
+  const target = { botId:member.id,taskId:'first' };
+  const view = () => app.notes.list({ ...target,details:'1' });
+  assert.throws(view,/memory_unavailable/);
+  const task = (id:string,n:number) => {
+    l.db.prepare('INSERT INTO tasks(id,scope,number,executor,open,seq,data) VALUES(?,?,?,?,1,1,?)')
+      .run(id, 'private:alice', n, member.id,JSON.stringify({
+        id,ownerId:'alice',executorId:member.id,scope:member.scope,status:'waiting'
+      }));
+  };
+  task('first',1);
+  assert.equal(app.notes.list({details:'policy'}).dreamPolicy!.rows.find(r=>r.kind==='worker')!.taskId,'first');
+  const say = (id:string,taskId='first',trusted=true,delivered=true) => l.store.transaction(() => {
+    app.messages.instruction(w.sessionId,id,taskId,1,id);
+    if (trusted) l.db.prepare('INSERT INTO command_devices VALUES(?,?)').run(id,'device');
+    if (delivered) app.messages.instructionReceipt(w.sessionId,id,'delivered');
+  });
+  say('confirmed');
+  say('pending','first',true,false);
+  say('synthetic','first',false);
+  say('other','previous');
+  app.notes.dreams.sweep();
+  now += 86_400_000;
+  app.notes.dreams.sweep();
+  now += 60_000;
+  app.notes.dreams.sweep();
+  await until(()=>!app.notes.dreams.busy);
+  const result = view();
+  assert.equal(result.dream!.status,'accepted');
+  assert.deepEqual(result.items.map(i=>i.text),['confirmed']);
+  assert.equal(result.items[0]!.core,false);
+  const reader = tools(app,w.sessionId);
+  reader.state.active!.taskId = 'first';
+  const hit = (await reader.index())[0]!;
+  assert.equal(await reader.read(hit.handle),'confirmed');
+  assert.deepEqual(await tools(app,'alice').index(),[]);
+  now += 86_400_000;
+  app.notes.save({ ...target,id:'retry',action:'dream' });
+  assert.equal(app.notes.dreams.busy,false);
+  assert.equal(view().dream!.usage?.at,result.dream!.usage?.at);
+  l.db.prepare('UPDATE tasks SET open=0 WHERE id=?').run('first');
+  task('next',2);
+  assert.throws(view,/memory_unavailable/);
+  await assert.rejects(reader.read(hit.handle),/memory_unavailable/);
+  reader.state.active!.taskId = 'next';
+  assert.deepEqual(await reader.index(),[]);
+  assert.deepEqual(app.notes.list({...target,taskId:'next'}).items,[]);
 });

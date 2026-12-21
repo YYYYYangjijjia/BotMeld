@@ -32,7 +32,8 @@ const running = {
 };
 const finished = { ...running, status: 'succeeded', finished: 100, exitCode: 0 };
 
-for (const mode of ['manual', 'maintenance', 'job', 'wait']) {
+for (const mode of ['manual', 'maintenance', 'checkpoint', 'idle-codex', 'job', 'wait']) {
+  const checkpoint = mode === 'checkpoint' || mode === 'idle-codex';
   test(
     mode + ' resumes the same task and worker across two restarts, without repeating operations',
     async (t) => {
@@ -74,7 +75,7 @@ for (const mode of ['manual', 'maintenance', 'job', 'wait']) {
         ...project,
       }).sessionId!;
       const brief =
-        mode === 'maintenance' ? 'test-drain' : mode === 'manual' ? 'test-manual' : 'test-' + mode;
+        mode === 'maintenance' || checkpoint ? 'test-drain' : mode === 'manual' ? 'test-manual' : 'test-' + mode;
       const id = app.work.command({
         kind: 'delegate',
         id: 'delegate',
@@ -94,12 +95,23 @@ for (const mode of ['manual', 'maintenance', 'job', 'wait']) {
           version: task().version,
           action,
         });
-      if (mode === 'maintenance') {
+      if (mode === 'maintenance' || checkpoint) {
         await until(() => task().progress === 'saved');
         assert.equal(app.maintenance(true).ready, false);
         await until(() => app.maintenance().ready);
         assert.equal(task().status, 'queued');
         assert.equal(task().checkpoint?.next, 'wrap up');
+        if (checkpoint) {
+          if (mode === 'checkpoint') {
+            const scope = { projectId: project.projectId };
+            const version = app.harness!.read(scope).compaction!.version;
+            app.harness!.save({ ...scope, version, compaction: { codexRotation: 2 } }, 'server');
+          }
+          now+=25*60*60_000;
+          const changed=app.store.db.prepare('UPDATE managed_threads SET used=220000,capacity=258400 WHERE session=?')
+            .run(app.work.ledger.lookup(worker)!.sessionId);
+          assert.equal(changed.changes,1);
+        }
         await app.command({ kind: 'message', id: 'during', text: 'hi', sessionId: bot });
         assert.ok(app.maintenance().queued);
       } else {
@@ -112,6 +124,14 @@ for (const mode of ['manual', 'maintenance', 'job', 'wait']) {
         }
         control('pause');
         await until(() => task().status === 'paused');
+        if (mode === 'job') {
+          const sessionId = app.work.ledger.lookup(worker)!.sessionId;
+          const view = () => app.snapshot().sessions.find(s => s.id === sessionId)!;
+          await until(() => !view().active && !view().background);
+          assert.equal(view().threads!.workerBlocked, false);
+          await app.command({ id: 'rotateJob', kind: 'rotate', sessionId, revision: view().threads!.revision });
+          assert.equal(view().threads!.pending, 'manual');
+        }
         const progress = task().progress;
         await restart();
         assert.equal(task().progress, progress);
@@ -131,6 +151,10 @@ for (const mode of ['manual', 'maintenance', 'job', 'wait']) {
       await until(() => !!task().reports.length);
       await app.sweep();
       assert.equal(task().run, 2);
+      const records=app.store.db.prepare("SELECT reason FROM managed_threads WHERE reason='checkpoint'").all();
+      assert.equal(records.length,mode==='checkpoint'?1:0);
+      if (mode === 'job')
+        assert.equal(app.store.db.prepare("SELECT count(*) n FROM managed_threads WHERE reason='manual'").get()?.n, 1);
       assert.equal(task().executorId, worker);
       assert.equal(task().reports.length, 1);
       assert.equal(calls.filter((a) => a === 'start').length, mode === 'job' ? 1 : 0);

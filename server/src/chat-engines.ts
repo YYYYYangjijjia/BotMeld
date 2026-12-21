@@ -1,5 +1,6 @@
 // Each member owns a separate binding per provider. Only explicitly managed
 // sessions receive workspace tools. Discovery and quick chats remain isolated.
+import { claudeContext, type ContextReading, type CompactResult } from './context-policy.ts';
 import { PromptMeter } from './usage-meter.ts';
 import type { InlineImage } from './materials.ts';
 import { intentPolicy, parseIntent, type Intent } from './codex/intent.ts';
@@ -36,7 +37,7 @@ export type ChatBinding = {
 };
 type Output = (event: EngineEvent) => void;
 type Window = NonNullable<Awaited<ReturnType<typeof inspectCodex>>['quota']>['primary'];
-type Params = { ephemeral?: boolean; intent?: true | string; managed?: Managed; model?: string; effort?: string; saved?: ChatBinding };
+type Params = { nativeWindow?:number; ephemeral?: boolean; intent?: true | string; managed?: Managed; model?: string; effort?: string; saved?: ChatBinding };
 type Child = Host['child'];
 
 const agent = `---
@@ -247,6 +248,18 @@ export class ChatSession {
   private running?: Turn;
   private usageRequest?: { id: string; finish: (quota: EngineInfo['quota']) => void };
   private usageProbe = false;
+  private contextRequest?: { id: string; finish: (reading?: ContextReading) => void };
+  private compactCommand = false;
+  private maintenance?: {
+    id: string;
+    boundary?: boolean;
+    reading?: ContextReading;
+    finish: (confirmed: boolean) => void;
+  };
+  private nativeCompact?: string;
+  private cacheMinutes?: number;
+  private acpReading?: ContextReading;
+  private commandSession?: string;
   private meter = new PromptMeter();
   private closed = false;
   private closing?: Promise<boolean>;
@@ -284,6 +297,8 @@ export class ChatSession {
     if (!claude && existsSync(join(env.HOME!, '.gemini/config/hooks.json')))
       throw new Fault('native_unverified');
     const work = params.managed;
+    if (!claude && work && params.nativeWindow)
+      env.AGY_CLI_AUTO_COMPACT_OVERRIDE = String(params.nativeWindow);
     // Transient Workers still go through login, policy, MCP and model checks.
     // The probe path is unrelated and cannot resume managed state.
     if (params.saved?.ephemeral || (params.ephemeral && (!claude || !work || work.policy.write || params.saved || probe)))
@@ -306,6 +321,7 @@ export class ChatSession {
           '--verbose',
           '--restricted',
           '--strict-mcp-config',
+          ...(work && params.nativeWindow ? ['--settings', JSON.stringify({autoCompactWindow:params.nativeWindow})] : []),
           ...(work
             ? [
                 '--tools',
@@ -416,20 +432,39 @@ export class ChatSession {
           wire.decline(id);
           return;
         }
-        if (
-          method !== 'session/update' ||
-          !record(value) ||
-          value.sessionId !== this.threadId ||
-          !record(value.update) ||
-          !this.running
-        )
-          return;
+        if (method !== 'session/update' || !record(value) || !record(value.update)) return;
         const update = value.update;
+        // Discovery can precede the reply to session/new.
+        if (
+          update.sessionUpdate === 'available_commands_update' &&
+          typeof value.sessionId === 'string' &&
+          (!this.ready || value.sessionId === this.threadId)
+        ) {
+          this.commandSession = value.sessionId;
+          this.compactCommand =
+            Array.isArray(update.availableCommands) &&
+            update.availableCommands.some((c) => record(c) && c.name === 'compact');
+        }
+        if (value.sessionId !== this.threadId) return;
+        if (
+          update.sessionUpdate === 'usage_update' &&
+          Number.isSafeInteger(update.used) &&
+          Number.isSafeInteger(update.size) &&
+          Number(update.used) > 0 &&
+          Number(update.size) >= Number(update.used)
+        ) {
+          this.acpReading = { contextTokens: Number(update.used), capacity: Number(update.size) };
+          if (this.maintenance) this.maintenance.reading = this.acpReading;
+        }
+        if (!this.running) return;
         if (['agent_message_chunk','agent_thought_chunk','tool_call','tool_call_update'].includes(String(update.sessionUpdate)))
           wire.activity('session/prompt');
         if (update.sessionUpdate === 'usage_update' && record(update._meta) && record(update._meta.antigravity)) {
           const sample = this.meter.acp(update._meta.antigravity.turnUsage);
-          if (sample) this.emit({ type: 'usage.sample', turnId: this.running.id, sample });
+          if (sample) this.emit({
+            type: 'usage.sample', turnId: this.running.id, sample,
+            acpSource: this.tools?.reportOnly ? undefined : 'acp_update',
+          });
         }
         // ACP's live meter is distinct from cumulative billing or quota.
         if (update.sessionUpdate === 'usage_update' && typeof update.used === 'number' &&
@@ -566,6 +601,8 @@ export class ChatSession {
     const init = Promise.withResolvers<Dict>();
     const request_id = randomUUID();
     const failure = () => {
+      this.contextRequest?.finish();
+      this.maintenance?.finish(false);
       this.usageRequest?.finish(null);
       init.reject(new Fault('engine_disconnected'));
       this.lost();
@@ -589,6 +626,10 @@ export class ChatSession {
           const d = object(JSON.parse(line));
           if (d.type === 'control_response' && record(d.response)) {
             if (d.response.request_id === request_id) init.resolve(object(d.response.response));
+            else if (this.contextRequest && d.response.request_id === this.contextRequest.id)
+              this.contextRequest.finish(
+                d.response.subtype === 'success' ? claudeContext(d.response.response) : undefined,
+              );
             else if (this.usageRequest && d.response.request_id === this.usageRequest.id)
               this.usageRequest.finish(d.response.subtype === 'success'
                 ? claudeQuota(d.response.response, 'get_usage') : null);
@@ -609,6 +650,8 @@ export class ChatSession {
         },
       });
       const reply = await init.promise;
+      this.compactCommand =
+        Array.isArray(reply.commands) && reply.commands.some((c) => record(c) && c.name === 'compact');
       const account = object(reply.account);
       if (reply.pid !== proc.pid || reply.session_state !== 'idle') throw new Fault('native_unverified');
       this.accountKey = digest([account.apiProvider, account.email, account.organization]);
@@ -631,6 +674,74 @@ export class ChatSession {
 
   private write(frame: Dict) {
     this.proc.stdin.write(JSON.stringify(frame) + '\n');
+  }
+
+  async currentContext() {
+    if (this.busy) return;
+    if (this.provider === 'claude') return this.context();
+    return this.acpReading;
+  }
+
+  private context(): Promise<ContextReading | undefined> {
+    this.contextRequest?.finish();
+    if (this.closed || !this.proc.stdin.writable) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      const id = randomUUID();
+      const timer = setTimeout(() => finish(), 2500);
+      const finish = (reading?: ContextReading) => {
+        clearTimeout(timer);
+        if (this.contextRequest?.id === id) this.contextRequest = undefined;
+        resolve(reading);
+      };
+      this.contextRequest = { id, finish };
+      this.write({
+        type: 'control_request',
+        request_id: id,
+        request: { subtype: 'get_context_usage', detail: 'summary' },
+      });
+    });
+  }
+
+  get canCompact() {
+    return (
+      this.compactCommand &&
+      (!this.wire || this.commandSession === this.threadId) &&
+      !this.closed &&
+      !this.maintenance
+    );
+  }
+
+  // Never send a slash command to a provider that hasn't advertised it.
+  async compact(): Promise<CompactResult> {
+    if (!this.canCompact || this.busy) throw new Fault('native_unsupported', 409);
+    const id = randomUUID();
+    const done = Promise.withResolvers<boolean>();
+    const op: NonNullable<ChatSession['maintenance']> = { id, finish: done.resolve };
+    this.maintenance = op;
+    const timeout = setTimeout(() => op.finish(false), 120_000);
+    try {
+      if (this.wire) {
+        const result = await this.wire.request(
+          'session/prompt',
+          {
+            sessionId: this.threadId,
+            prompt: [{ type: 'text', text: '/compact' }],
+          },
+          120_000,
+        );
+        // ACP end_turn is a prompt receipt, not a compact_boundary.
+        return {
+          confirmed: false,
+          reading: record(result) && result.stopReason === 'end_turn' ? op.reading : undefined,
+        };
+      }
+      this.write({ type: 'user', uuid: id, message: { role: 'user', content: '/compact' } });
+      const confirmed = await done.promise;
+      return { confirmed, reading: confirmed ? await this.context() : undefined };
+    } finally {
+      clearTimeout(timeout);
+      this.maintenance = undefined;
+    }
   }
 
   private claudeFrame(d: Dict) {
@@ -675,12 +786,37 @@ export class ChatSession {
         });
       return;
     }
+    const op = this.maintenance;
+    if (op && d.session_id === this.threadId && !d.parent_tool_use_id && !d.isReplay) {
+      if (d.type === 'system' && d.subtype === 'compact_boundary') op.boundary = true;
+      if (d.type === 'result' && d.user_message_uuid === op.id)
+        op.finish(!!op.boundary && d.subtype === 'success' && !d.is_error);
+      return;
+    }
     if (!current || d.parent_tool_use_id) return;
     if (d.session_id !== undefined && d.session_id !== this.threadId) throw new Fault('wrong_thread');
     if (d.session_id !== this.threadId) return;
     if (d.type === 'assistant') {
+      const usage = record(d.message) && record(d.message.usage) ? d.message.usage : undefined;
+      const cache = usage && record(usage.cache_creation) ? usage.cache_creation : undefined;
+      if (!d.isReplay && usage && this.cacheMinutes !== 5)
+        this.cacheMinutes =
+          cache && typeof cache.ephemeral_5m_input_tokens === 'number' && cache.ephemeral_5m_input_tokens>0
+            ? 5 : cache &&
+          typeof cache.ephemeral_1h_input_tokens === 'number' &&
+          Number.isSafeInteger(cache.ephemeral_1h_input_tokens) &&
+          cache.ephemeral_1h_input_tokens > 0 &&
+          cache.ephemeral_5m_input_tokens === 0
+            ? 60
+            : this.cacheMinutes;
       const sample = this.meter.claude(d);
-      if (sample) this.emit({ type: 'usage.sample', turnId: current.id, sample });
+      if (sample)
+        this.emit({
+          type: 'usage.sample',
+          turnId: current.id,
+          sample,
+          lastInput: this.meter.lastClaudeInput,
+        });
     }
     if (
       d.type === 'system' &&
@@ -736,9 +872,30 @@ export class ChatSession {
       d.event.delta.type === 'text_delta'
     )
       this.chunk(d.event.delta.text);
-    if (d.type === 'system' && d.subtype === 'compact_boundary') {
-      this.emit({ type:'tool.completed', turnId:current.id, itemId:typeof d.uuid==='string'?d.uuid:current.id,
-        tool:'contextCompaction', status:'completed' });
+    if (
+      d.type === 'system' &&
+      d.subtype === 'status' &&
+      d.status === 'compacting' &&
+      !d.isReplay &&
+      !this.nativeCompact
+    ) {
+      this.nativeCompact = randomUUID();
+      this.emit({
+        type: 'tool.started',
+        turnId: current.id,
+        itemId: this.nativeCompact,
+        tool: 'contextCompaction',
+      });
+    }
+    if (d.type === 'system' && d.subtype === 'compact_boundary' && !d.isReplay) {
+      this.emit({
+        type: 'tool.completed',
+        turnId: current.id,
+        itemId: this.nativeCompact ?? (typeof d.uuid === 'string' ? d.uuid : current.id),
+        tool: 'contextCompaction',
+        status: 'completed',
+      });
+      this.nativeCompact = undefined;
     }
     if (d.type === 'rate_limit_event') {
       const quota = claudeQuota(d.rate_limit_info);
@@ -810,6 +967,13 @@ export class ChatSession {
       }
       return;
     }
+    if (status === 'completed' && !this.usageProbe) {
+      const cacheMinutes = this.cacheMinutes;
+      void this.context().then((reading) => {
+        if (reading && !this.closed && !this.running && !this.maintenance)
+          this.emit({ type: 'usage.updated', turnId: turn.id, ...reading, cacheMinutes });
+      });
+    }
     this.complete(turn, status);
   }
 
@@ -874,6 +1038,9 @@ export class ChatSession {
   async send(input: () => { text: string; clientUserMessageId: string; inlineImages?: InlineImage[]; humanInput?: boolean }) {
     if (this.closed || !this.proc.stdin.writable) throw new Fault('engine_closed');
     if (this.running) throw new Fault('turn_in_progress');
+    this.contextRequest?.finish();
+    this.cacheMinutes = undefined;
+    this.nativeCompact = undefined;
     const { text, clientUserMessageId, inlineImages = [], humanInput = true } = input();
     if (inlineImages.length && (!this.tools || (this.wire && !this.imageInput)))
       throw new Fault('text_only_engine', 409);
@@ -896,7 +1063,10 @@ export class ChatSession {
       const finishMeter = (result: Dict) => {
         if (this.running !== turn) return;
         const sample = this.meter.acp(result.usage, true);
-        if (sample) this.emit({ type: 'usage.sample', turnId: turn.id, sample });
+        if (sample) this.emit({
+          type: 'usage.sample', turnId: turn.id, sample,
+          acpSource: this.tools?.reportOnly ? undefined : 'acp_total',
+        });
       };
       void this.wire
         .request('session/prompt', { sessionId: this.threadId, prompt: [{ type: 'text', text }, ...inlineImages.map((image) => ({ type: 'image', ...image }))] }, 600_000, () => !!this.tools?.requests.awaitingAnswer)

@@ -66,6 +66,9 @@ export type Sheet =
   | { kind: 'profile'; member: Member }
   | { kind: 'voice'; projectId?: string; service?: boolean }
   | { kind: 'directories'; memberId?: string; path?: string }
+  | { kind: 'compaction'; memberId?: string; projectId?: string }
+  | { kind: 'dreamPolicy'; projectId?: string }
+  | { kind: 'workerNotes'; botId: string; taskId: string }
   | { kind: 'harness'; memberId?: string; projectId?: string }
   | { kind: 'petStudio'; pet: Member['pet']; prop?: Prop; apply: (pet: Member['pet']) => void }
   | { kind: 'issue'; issue: Issue }
@@ -84,6 +87,7 @@ export type Sheet =
       onConfirm: (active: () => boolean) => Promise<unknown>;
     }
   | { kind: 'paste'; text: string }
+  | { kind: 'localCache' }
   | { kind: 'cache'; sid?: string }
   | { kind: 'attachment'; file: import('./files.ts').Part };
 export type Theme = 'mist' | 'warm' | 'astral';

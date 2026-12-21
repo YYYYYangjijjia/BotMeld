@@ -3,7 +3,7 @@ import { mkdtempSync, rmdirSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { Fault, record, type Dict } from '../common.ts';
+import { digest, Fault, record, type Dict } from '../common.ts';
 import type { Host } from './host.ts';
 import { toolContent, type Requests, type ToolReply } from './requests.ts';
 import type { RpcId, Wire } from './wire.ts';
@@ -21,7 +21,7 @@ const unavailable = () => new Fault('resume_tools_unavailable', 409);
 // overrides only. After the authenticated child connects, even the listener
 // and its private directory go away. No TCP port, on-disk secret or shell.
 export class ResumeTools {
-  private readonly name = 'botmeld_' + randomBytes(8).toString('hex');
+  private readonly name: string;
   // The native status RPC must echo the challenge from this relay's
   // initialize response. Knowing the socket path or claiming a PID is not
   // enough to authorize a connection.
@@ -55,6 +55,9 @@ export class ResumeTools {
     this.host = host;
     this.threadId = threadId;
     this.tools = tools.map(({ name, inputSchema, description }) => ({ name, inputSchema, description }));
+    // Codex includes this public alias in tool-change messages. Only change it
+    // for a different thread or catalog. Socket credentials remain per launch.
+    this.name = 'botmeld_' + digest(['resume-tools-v1', threadId, this.tools]).slice(0, 16);
     this.requests = requests;
     this.active = active;
     this.disconnected = disconnected;

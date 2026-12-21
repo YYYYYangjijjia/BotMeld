@@ -46,6 +46,10 @@ function sum(a: Sample | undefined, b: Sample): Sample {
 
 // One instance per logical turn. Only numerical snapshots ever leave this adapter.
 export class PromptMeter {
+  // Per-frame estimate, never derived from the cumulative prompt/turn totals.
+  // undefined = no new inference, null = its input breakdown is incomplete.
+  lastClaudeInput?: number | null;
+  private lastAssistant?: string;
   private completed?: Sample;
   private current?: Sample;
   private readonly messages = new Map<string, Sample>();
@@ -58,12 +62,16 @@ export class PromptMeter {
   }
 
   claude(d: Dict) {
+    this.lastClaudeInput = undefined;
     if (d.type === 'assistant' && !d.isReplay && record(d.message) && typeof d.message.id === 'string') {
       const tokens = counters(d.message.usage, true);
       if (!tokens) return;
       // A response can be split across several blocks with the same message ID.
       const update = { ...tokens, observations: 1 };
       const existing = this.messages.has(d.message.id);
+      if (!existing) this.lastAssistant = d.message.id;
+      if (d.message.id === this.lastAssistant)
+        this.lastClaudeInput = count(plus(plus(tokens.fresh, tokens.reads), tokens.writes));
       this.messages.set(d.message.id, update);
       if (!existing) this.current = sum(this.current, update);
       else {

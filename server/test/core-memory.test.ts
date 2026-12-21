@@ -38,7 +38,7 @@ test('only explicit core notes load, once per confirmed target, and removal clea
   assert.equal(await send('more'), 'more');
   assert.doesNotMatch(JSON.stringify(store.db.prepare('SELECT * FROM core_receipts').all()), /metric|units/);
   assert.doesNotMatch(JSON.stringify(store.after(0, 200).filter((e) => e.source === 'user')), /metric|units/);
-  assert.equal(app.notes.list({ ...alice, details: '1' }).dream?.mode, 'off');
+  assert.equal(app.notes.list({ ...alice, details: '1' }).dream?.mode, 'auto');
 });
 
 test('scheduled and Worker turns do not auto-load. A revoked project cannot be reached through a global identity', (t) => {
@@ -146,6 +146,7 @@ test('core loading is opt-in after adoption, and rechecks the source even with D
   const sid = room.sessionId;
   const decision = { sessionId: sid, kind: 'decision', confirmed: true };
   const first = app.work.board.command({ ...decision, id: 'planA', text: 'Use A' }).post!;
+  app.notes.save({ ...project, id: 'manual', action: 'schedule', mode: 'off', revision: 1 });
   app.notes.save({ ...project, id: 'review', action: 'dream' });
   await until(() => !app.notes.dreams.busy);
   const view = () => app.notes.list({ ...project, details: '1' });

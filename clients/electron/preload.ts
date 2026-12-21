@@ -34,6 +34,7 @@ const platform: Platform = {
   readDrafts: () => ipcRenderer.invoke('bm:readDrafts'),
   saveDrafts: (deviceId, value) => ipcRenderer.invoke('bm:saveDrafts', deviceId, value),
   copyText: (text) => ipcRenderer.invoke('bm:copyText', text),
+  previewCache: command => ipcRenderer.invoke('bm:previewCache', command),
   saveFile: (name, bytes) => ipcRenderer.invoke('bm:saveFile', name, bytes),
   notify: (item, title, body) => ipcRenderer.invoke('bm:notify', item, title, body),
   testNotification: () => ipcRenderer.invoke('bm:testNotification'),

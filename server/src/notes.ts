@@ -5,13 +5,12 @@ import type { WorkService } from './work/service.ts';
 import type { Entry, State } from './store.ts';
 import type { Independent } from './independent.ts';
 import { localTool } from './work/tools.ts';
-import { Dreams } from './dreams.ts';
-import { membership, memoryTools, visibility, type Note } from './recall.ts';
+import { coreBudget, coreText, Dreams } from './dreams.ts';
+import { membership, memoryTools, visibility, workerMemory, type Note } from './recall.ts';
 import { restricted } from './history.ts';
 
 // At most one member and one project scope. The serialized bound also
 // covers text with escaped control characters.
-const coreBudget = { count: 3, length: 200 };
 const writeIds = (session: string, message: string, version: number) => {
   const command = localId('tool', 'project-memory', session, message, version);
   return { command, memoryId: localId('note', command) };
@@ -177,6 +176,12 @@ export class Notes {
   }
 
   private target(input: Dict) {
+    if (input.taskId !== undefined) {
+      if (input.projectId !== undefined || input.sharedProject !== undefined) throw new Fault('invalid_scope',400);
+      const active = workerMemory(this.ledger, this.ledger.member(safeId(input.botId)));
+      if (!active || active.taskId !== safeId(input.taskId)) throw new Fault('memory_unavailable',403);
+      return active;
+    }
     if ((input.botId === undefined) === (input.projectId === undefined))
       throw new Fault('invalid_scope', 400);
     if (input.projectId !== undefined) {
@@ -188,7 +193,13 @@ export class Notes {
     return { scope: 'bot:' + b.id, sid: b.sessionId };
   }
   list(input: unknown) {
-    fields(input, ['projectId', 'botId', 'details', 'sharedProject']);
+    fields(input, ['projectId', 'botId', 'taskId', 'details', 'sharedProject']);
+    if (input.details === 'policy') {
+      fields(input, ['projectId','details']);
+      const project = input.projectId === undefined ? undefined : safeId(input.projectId);
+      const organizer = this.dreams.settings();
+      return { items: [], dreamPolicy: { ...this.dreams.policy.page(organizer.crossEngine,project), organizer } };
+    }
     const target = this.target(input);
     let { scope } = target;
     let epoch: number | undefined;
@@ -234,9 +245,18 @@ export class Notes {
       'core',
       'candidateId',
       'mode',
+      'model',
+      'provider',
+      'effort',
+      'crossEngine',
       'revision',
+      'taskId',
+      'scopes',
+      'setDefault',
     ]);
-    const target = this.target(input);
+    const global = input.action === 'batchSchedule' ||
+      (input.action === 'organizer' && input.botId === undefined && input.projectId === undefined);
+    const target = global ? { scope: 'dream:policy', sid: 'server' } : this.target(input);
     const { scope, sid } = target;
     const cmd = input.id === undefined && input.action === undefined ? undefined : safeId(input.id);
     const creating = input.memoryId === undefined;
@@ -250,12 +270,15 @@ export class Notes {
       const reply = { ok: true, memoryId: input.action === undefined ? id : undefined };
       if (cmd && store.reserve(cmd, sid, digest(['memory', input]))) return reply;
       const { at } = store.append(sid, { type: 'session.memory', scope, memoryId: reply.memoryId }, 'user');
-      if (input.action !== undefined) this.dreams.edit(target, input);
+      if (input.action === 'organizer') this.dreams.configure(input, this.work.models);
+      else if (input.action === 'batchSchedule') this.dreams.batch(input);
+      else if (input.action !== undefined) this.dreams.edit(target, input);
       else {
         fields(input, [
           'id',
           'projectId',
           'botId',
+          'taskId',
           'text',
           'memoryId',
           'version',
@@ -268,6 +291,7 @@ export class Notes {
         if (creating && (input.remove || input.version !== undefined))
           throw new Fault('invalid_request', 400);
         const text = input.remove ? '' : inputText(input.text, 6000).trim();
+        if (input.taskId !== undefined && input.core) throw new Fault('invalid_scope',400);
         const access = input.visibility === undefined ? null : visibility(input.visibility, scope);
         // Omitted on older clients. An edit by a client that cannot show
         // automatic loading must not silently publish its new text.
@@ -276,7 +300,7 @@ export class Notes {
         const core = input.core === true;
         if (core) {
           if (!access || access === 'human' || input.remove) throw new Fault('invalid_scope', 400);
-          if (text.length > coreBudget.length || JSON.stringify(text).length > 320 || restricted.test(text))
+          if (!coreText(text))
             throw new Fault('invalid_core_note', 400);
           const others = db
             .prepare('SELECT origin FROM notes WHERE scope=? AND core=1 AND id<>?')

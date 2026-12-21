@@ -4,6 +4,8 @@ import { BookOpen, ChevronDown, FolderOpen, MoonStar, Pencil, Plus, Trash2, Undo
 import type { Params, Results } from './api.ts';
 import { useAction, useRead, useUI } from './context.ts';
 import { Empty, Field, Icon, Loading, Time } from './shared.tsx';
+import { ModelPicker } from './Preferences.tsx';
+import type { Choice } from './presets.ts';
 import './memory.css';
 
 type Note = Results['memory']['items'][number];
@@ -14,19 +16,19 @@ type Draft = { note?: Note; text: string; visibility: Note['visibility']; core?:
 const status = translated({
   idle: '尚未整理',
   running: '整理中…',
-  empty: '没有新的建议',
+  empty: '没有新记忆',
   review: '已整理',
-  accepted: '已采纳决策',
+  accepted: '已自动保存',
   interrupted: '整理已中断',
   quota: '额度不足，已跳过',
   failed: '整理未完成，请检查 Codex 登录和用量',
 });
 
-function useLabels() {
+function useLabels(worker = false) {
   const { project, bot } = useUI();
   return {
     human: tr('仅自己可见'),
-    scope: project
+    scope: worker ? tr('仅本次任务可检索') : project
       ? tr('项目成员可检索')
       : bot?.scope.kind === 'private'
         ? tr('此助手和私有 Worker 可检索')
@@ -35,16 +37,18 @@ function useLabels() {
   };
 }
 function Visibility({
+  worker,
   value,
   change,
   disabled,
 }: {
+  worker?: boolean;
   value: Note['visibility'];
   change: (v: Note['visibility']) => void;
   disabled: boolean;
 }) {
   const { project } = useUI();
-  const labels = useLabels();
+  const labels = useLabels(worker);
   return (
     <select
       aria-label={tr('检索范围')}
@@ -54,16 +58,18 @@ function Visibility({
     >
       <option value="human">{labels.human}</option>
       <option value="scope">{labels.scope}</option>
-      {project && <option value="grant">{labels.grant}</option>}
+      {!worker && project && <option value="grant">{labels.grant}</option>}
     </select>
   );
 }
 
 function Suggestion({
+  worker,
   entry,
   disabled,
   save,
 }: {
+  worker?: boolean;
   entry: Candidate;
   disabled: boolean;
   save: (p: Params) => void;
@@ -75,7 +81,7 @@ function Suggestion({
     <article className="memory-candidate">
       <details>
         <summary>
-          {project ? tr('共享板决策') : tr('你的消息')} · <Time at={entry.source.at} full /> · v
+          {!worker && project ? tr('共享板决策') : tr('你的消息')} · <Time at={entry.source.at} full /> · v
           {entry.source.version}
         </summary>
         <p className="plain">{entry.source.text}</p>
@@ -88,7 +94,7 @@ function Suggestion({
         disabled={disabled}
         onChange={(e) => set(e.target.value)}
       />
-      <Visibility value={visibility} change={select} disabled={disabled} />
+      <Visibility worker={worker} value={visibility} change={select} disabled={disabled} />
       <div className="wrap">
         <button
           className="link"
@@ -110,11 +116,57 @@ function Suggestion({
   );
 }
 
+function OrganizerSettings({ settings, disabled, save }: {
+  settings: Dream['organizer'];
+  disabled: boolean;
+  save: (p: Params) => void;
+}) {
+  const { data, client } = useUI();
+  const [editing, edit] = useState(false);
+  const [choice, setChoice] = useState<Choice>({ model: settings.model, effort: settings.effort });
+  const [cross, share] = useState(settings.crossEngine);
+  const engine = useRead('memory-selector', () => client.inspect(), false, editing);
+  const label = settings.model ?? tr('跟随引擎');
+  return <>
+    <div className="wrap">
+      <small className="fill">{tr('整理模型')} · Codex · {label} · {settings.effort ?? 'low'}</small>
+      {data.account?.manage && (
+        <button type="button" className="link" disabled={disabled} onClick={() => {
+          setChoice({ model: settings.model, effort: settings.effort });
+          share(settings.crossEngine);
+          edit(!editing);
+        }}>
+          {editing ? tr('取消') : tr('更改整理模型')}
+        </button>
+      )}
+    </div>
+    {editing && (
+      <div className="form">
+        <small>{tr('适用于本服务器全部成员和项目，仅用于记忆整理。')}</small>
+        {!engine.value ? <Loading {...engine} /> : !engine.value.signedIn ? <small>{tr('未登录')}</small> : <>
+          <ModelPicker engine={engine.value} value={choice} change={setChoice} />
+          <label className="setting">
+            <span className="fill">{tr('允许 Codex 整理其他引擎的合格消息片段')}</span>
+            <input type="checkbox" checked={cross} disabled={disabled} onChange={e => share(e.target.checked)} />
+          </label>
+          <button type="button" className="primary" disabled={disabled}
+            onClick={() => save({ action: 'organizer', provider: settings.provider, model: choice.model,
+              effort: choice.effort, crossEngine: cross, revision: settings.revision })}>
+            {tr('保存整理设置')}
+          </button>
+        </>}
+      </div>
+    )}
+  </>;
+}
+
 function DreamReview({
+  worker,
   dream,
   disabled,
   save,
 }: {
+  worker?: boolean;
   dream: Dream;
   disabled: boolean;
   save: (p: Params) => void;
@@ -132,9 +184,16 @@ function DreamReview({
         <ChevronDown size={14} />
       </summary>
       <small>
-        {project ? tr('只检查共享板最新的人工决策。') : tr('只检查你直接发给此成员的近期短消息。')}{' '}
-        {dream.unavailable ? tr('当前引擎暂不支持自动整理，仍可手动管理记忆。') : tr('使用服务器的 Codex 额度。采纳后可撤销。')}
+        {worker ? tr('只整理当前任务收到的人工补充。') : project ? tr('只检查共享板最新的人工决策。') : tr('只检查你直接发给此成员的近期短消息。')}{' '}
+        {dream.unavailable ? tr('未启用跨引擎整理。') : tr('使用服务器的 Codex 额度。采纳后可撤销。')}
       </small>
+      {dream.organizer && <OrganizerSettings key={dream.organizer.revision}
+        settings={dream.organizer} disabled={disabled} save={save} />}
+      {dream.usage && <small>
+        <Time at={dream.usage.at} full /> · {dream.usage.model || 'Codex'} · {dream.usage.effort}
+        {' · '}{tr('上次计量 · 新输入 {0} · 缓存 {1} · 输出 {2} tokens',
+          dream.usage.fresh ?? '—', dream.usage.reads ?? '—', dream.usage.output)}
+      </small>}
       <div className="wrap">
         <select
           aria-label={tr('自动整理')}
@@ -143,15 +202,20 @@ function DreamReview({
           onChange={(e) => save({ action: 'schedule', mode: e.target.value, revision: dream.revision })}
         >
           <option value="off">{tr('仅手动')}</option>
-          <option value="review" disabled={dream.unavailable}>{tr('每天空闲时整理')}</option>
-          {project && <option value="auto" disabled={dream.unavailable}>{tr('每天整理并采纳短决策')}</option>}
+          {(!dream.organizer || dream.mode === 'review') &&
+            <option value="review" disabled={dream.unavailable}>{tr('每天空闲时整理')}</option>}
+          {(project || dream.organizer) && <option value="auto" disabled={dream.unavailable}>
+            {dream.organizer ? tr('每天空闲时自动整理并保存') : tr('每天整理并采纳短决策')}
+          </option>}
         </select>
         <button className="link" disabled={disabled || running || dream.unavailable} onClick={() => save({ action: 'dream' })}>
           {running ? tr('整理中…') : tr('立即整理')}
         </button>
       </div>
       <small>
-        {dream.mode === 'auto'
+        {dream.organizer && dream.mode === 'auto'
+          ? tr('自动保存长期有效的内容，常用偏好和约定可自动设为核心记忆。可随时编辑或撤销。')
+          : dream.mode === 'auto'
           ? tr('仅自动采纳与原文相同的单行短决策，限项目内检索。其他建议仍需核对。')
           : tr('建议可先修改，采纳前不会进入检索结果。')}
       </small>
@@ -161,7 +225,7 @@ function DreamReview({
         </small>
       )}
       {dream.pending.map((entry) => (
-        <Suggestion key={entry.id} entry={entry} disabled={disabled} save={save} />
+        <Suggestion worker={worker} key={entry.id} entry={entry} disabled={disabled} save={save} />
       ))}
     </details>
   );
@@ -251,9 +315,10 @@ function SharedNotes() {
   );
 }
 
-export function Memory() {
-  const { project, bot, home, api, online, open } = useUI();
-  const subject = project ? { projectId: project.id } : { botId: bot!.id };
+export function Memory({ worker }: { worker?: { botId: string; taskId: string } } = {}) {
+  const { project: current, bot, home, api, online, open, data } = useUI();
+  const project = worker ? undefined : current;
+  const subject = worker ?? (project ? { projectId: project.id } : { botId: bot!.id });
   const enabled = home.memoryTools === true;
   const query = useRead(
     'memory:' + JSON.stringify(subject),
@@ -270,7 +335,7 @@ export function Memory() {
   const changed =
     note && !notes?.some((r) => r.id === note.id && r.version === note.version && r.source?.valid !== false);
   const locked = busy || !online;
-  const labels = useLabels();
+  const labels = useLabels(!!worker);
   const save = async (p: Params) => {
     await api.post('saveMemory', { ...subject, ...p });
     query.retry();
@@ -280,7 +345,7 @@ export function Memory() {
       <div className="section-title">
         <h3>
           <BookOpen size={16} />
-          {project ? tr('项目记忆') : tr('成员记忆')}
+          {worker ? tr('任务记忆') : project ? tr('项目记忆') : tr('成员记忆')}
         </h3>
         <button
           className="link"
@@ -296,6 +361,11 @@ export function Memory() {
           ? tr('默认仅自己可见。可为每条笔记设置检索范围。')
           : tr('手动记录，跨设备同步。不会自动加入模型上下文。')}
       </small>
+      {project && data.account?.manage && home.dreamPolicy && (
+        <button className="link" onClick={() => open({ kind: 'dreamPolicy', projectId: project.id })}>
+          <MoonStar size={15} />{tr('批量管理记忆整理')}
+        </button>
+      )}
       {draft && (
         <form
           className="form"
@@ -327,7 +397,7 @@ export function Memory() {
           {enabled && (
             <Field label={tr('检索范围')}>
               <Visibility
-                value={draft.visibility}
+                worker={!!worker} value={draft.visibility}
                 disabled={busy}
                 change={(visibility) => edit({ ...draft, visibility, core: visibility !== 'human' && draft.core })}
               />
@@ -364,9 +434,9 @@ export function Memory() {
           </div>
         </form>
       )}
-      {enabled && !project && bot?.scope.kind === 'private' && <SharedNotes />}
+      {enabled && !worker && !project && bot?.scope.kind === 'private' && <SharedNotes />}
       {dream && (
-        <DreamReview dream={dream} disabled={locked || !!draft} save={(p) => void run(() => save(p))} />
+        <DreamReview worker={!!worker} dream={dream} disabled={locked || !!draft} save={(p) => void run(() => save(p))} />
       )}
       {!notes ? (
         <Loading {...query} />
@@ -385,7 +455,7 @@ export function Memory() {
             {n.source && (
               <small>
                 {n.source.automatic ? tr('自动采纳') : tr('已采纳')} ·{' '}
-                {project ? tr('共享板决策') : tr('你的消息')} · <Time at={n.source.at} /> · v
+                {!worker && project ? tr('共享板决策') : tr('你的消息')} · <Time at={n.source.at} /> · v
                 {n.source.version}
               </small>
             )}
@@ -435,4 +505,100 @@ export function Memory() {
       )}
     </section>
   );
+}
+
+type DreamPage = NonNullable<Results['memory']['dreamPolicy']>;
+const modes = translated({
+  auto: '自动整理并保存',
+  review: '只生成建议',
+  off: '仅手动',
+  inherit: '跟随默认设置',
+});
+
+export function DreamPolicy({ projectId }: { projectId?: string }) {
+  const { api, data, online, home } = useUI();
+  const [scope, choose] = useState(projectId ?? '');
+  const query = useRead('dream-policy:' + scope, () => api.call('memory', {
+    details: 'policy', projectId: scope || undefined,
+  }));
+  const page = query.value?.dreamPolicy;
+  const { run, busy } = useAction();
+  const save = (params: Params) => void run(async () => {
+    try {
+      await api.post('saveMemory', params);
+    } finally {
+      query.retry();
+    }
+  }, tr('已更新整理设置'));
+  const disabled = !online || busy || !data.account?.manage;
+  const projects = home.projects;
+  return <div className="form">
+    <Field label={tr('整理范围')}>
+      <select aria-label={tr('整理范围')} value={scope} disabled={busy} onChange={e => choose(e.target.value)}>
+        <option value="">{tr('全局与所有项目')}</option>
+        {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
+    </Field>
+    {!page ? <Loading {...query} /> : <>
+      <small>{tr('每天只检查新增材料，没有合格内容时不会调用模型。')}</small>
+      <OrganizerSettings key={page.organizer.revision} settings={page.organizer} disabled={disabled} save={save} />
+      <DreamBatch key={scope + page.version} page={page} disabled={disabled}
+        save={p => save({ ...p, projectId: scope || undefined, version: page.version, action: 'batchSchedule' })} />
+    </>}
+  </div>;
+}
+
+function DreamBatch({ page, disabled, save }: {
+  page: DreamPage; disabled: boolean; save: (p: Params) => void;
+}) {
+  const { open, home } = useUI();
+  const [selected, select] = useState<string[]>([]);
+  const [filter, search] = useState('');
+  const [mode, change] = useState<keyof typeof modes>('auto');
+  const [setDefault, toggle] = useState(false);
+  const names = new Map(home.projects.map(p => [p.id, p.name]));
+  const rows = page.rows.filter(r => r.name.toLowerCase().includes(filter.trim().toLowerCase()));
+  return <section className="dream-batch">
+    <div className="wrap">
+      <b className="fill">{tr('范围默认值')} · {modes[page.defaultMode]}</b>
+      {page.inherited && <small>{tr('沿用默认值')}</small>}
+    </div>
+    <Field label={tr('整理方式')}>
+      <select value={mode} disabled={disabled} onChange={e => change(e.target.value as keyof typeof modes)}>
+        {Object.entries(modes).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+      </select>
+    </Field>
+    <label className="setting"><span className="fill">{tr('更新此范围的默认值，影响新成员和沿用默认值的成员')}</span>
+      <input type="checkbox" checked={setDefault} disabled={disabled} onChange={e => toggle(e.target.checked)} />
+    </label>
+    <input type="search" aria-label={tr('按名称筛选')} placeholder={tr('按名称筛选')}
+      value={filter} onChange={e => search(e.target.value)} />
+    <div className="wrap">
+      <button className="link" disabled={disabled || !rows.length} onClick={() =>
+        select([...new Set([...selected, ...rows.map(r => r.scope)])])}>{tr('全选匹配项')}</button>
+      <button className="link" disabled={disabled || !selected.length} onClick={() => select([])}>{tr('清空已选')}</button>
+      <span className="fill" />
+      <button className="primary" disabled={disabled || (!setDefault && !selected.length)}
+        onClick={() => save({ scopes: selected, mode, setDefault })}>
+        {selected.length ? tr('应用到所选项 ({0})', selected.length) : tr('保存默认值')}
+      </button>
+    </div>
+    {!rows.length && <Empty>{tr('尚无匹配项')}</Empty>}
+    {rows.map(r => <div className="row" key={r.scope}>
+      <label className="row fill">
+        <input type="checkbox" checked={selected.includes(r.scope)} disabled={disabled}
+          onChange={e => select(e.target.checked ? [...selected, r.scope] : selected.filter(s => s !== r.scope))} />
+        <span className="fill">{r.name}
+          <small className="block">{r.kind === 'project' ? tr('项目记忆') : [r.kind === 'worker' ? 'Worker' : 'Bot',
+             r.projectId && names.get(r.projectId)].filter(Boolean).join(' · ')}
+            {' · '}{modes[r.mode]}{r.inherited && ' · ' + tr('沿用默认值')}</small>
+          {r.unavailable && <small>{tr('未启用跨引擎整理。')}</small>}
+        </span>
+      </label>
+      {r.kind === 'worker' && r.taskId && <button className="link" disabled={disabled}
+        onClick={() => open({ kind: 'workerNotes', botId: r.scope.slice('worker:'.length), taskId: r.taskId! })}>
+        {tr('当前任务笔记')}
+      </button>}
+    </div>)}
+  </section>;
 }

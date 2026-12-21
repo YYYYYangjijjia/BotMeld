@@ -1,6 +1,6 @@
 import { tr } from './locale.ts';
 import { useState } from 'react';
-import { FolderLock, Blocks, BookOpen, RotateCcw } from 'lucide-react';
+import { Minimize2, FolderLock, Blocks, BookOpen, RotateCcw } from 'lucide-react';
 import type { HarnessView } from './api.ts';
 import { useAction, useRead, useUI } from './context.ts';
 import { Footer, Row, Loading, Field } from './shared.tsx';
@@ -55,7 +55,7 @@ function SkillList({ target }: { target: Target }) {
     </div>
   );
 }
-export function HarnessPanel(target: Target) {
+export function HarnessPanel({compaction, ...target}: Target & {compaction?: boolean}) {
   const { api } = useUI();
   const { value, error, retry } = useRead(
     'harness:' + JSON.stringify(target),
@@ -63,6 +63,8 @@ export function HarnessPanel(target: Target) {
     true,
   );
   if (!value) return <Loading error={error} retry={retry} />;
+  if (compaction && value.compaction)
+    return <ContextSettings key={value.compaction.version} target={target} config={value.compaction} />;
   return <Editor key={value.version} view={value} target={target} />;
 }
 
@@ -158,6 +160,9 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
     >
       <section>
         <h3>{name}</h3>
+        {view.compaction && <Row icon={Minimize2} titleText={tr('上下文压缩策略')}
+          detail={tr('闲置压缩、Worker 自动换会话和原生设置')}
+          onClick={() => open({kind:'compaction', ...target})} />}
         {memberId && account && <div className="form">
           <strong>{tr('全部权限 · 服务器账号')}</strong>
           <small>{tr('仅限此 Bot，可跨目录处理文件、联网和运行命令。Worker 按任务授权。高风险操作仍需确认。')}</small>
@@ -278,4 +283,89 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
       </Footer>
     </form>
   );
+}
+
+type Compaction = NonNullable<HarnessView['compaction']>;
+function ContextSettings({target, config}: {target: Target; config: Compaction}) {
+  const {api, back, home} = useUI();
+  const {run, busy} = useAction();
+  const [custom, setCustom] = useState(config.custom);
+  const root = !target.memberId && !target.projectId;
+  const name = target.memberId ? home.members.find(m => m.id === target.memberId)?.name
+    : target.projectId ? home.projects.find(p => p.id === target.projectId)?.name : tr('全部助手与项目');
+  const times = [0, 15, 30, 45, 60, 90, 120, 180, 240, 360];
+  function field(key: keyof Compaction['inherited'], label: string, options: number[]) {
+    const display = (n: number) => {
+      if (key.endsWith('Reminder')) return n ? tr('提醒我') : tr('不提醒');
+      if (key.endsWith('Rotation')) {
+        if (n === 2) return tr('频繁压缩且保留量大或闲置满 24 小时');
+        if (n === 1) return tr('仅频繁压缩且保留量大时');
+        return tr('关闭自动换会话');
+      }
+      const native = key === 'claudeWindow' || key === 'antigravityWindow';
+      if (native && !n) return tr('自动（引擎决定）');
+      if (key === 'minimum' || key === 'maximum' || native) return n/1000+'K tokens';
+      return n ? n + tr(' 分钟') : tr('关闭闲置压缩');
+    };
+    const value = custom[key];
+    return <Field label={label}>
+      <select aria-label={label} value={value ?? ''} disabled={busy} onChange={e => {
+        const next = {...custom};
+        if (e.target.value === '') delete next[key];
+        else next[key] = Number(e.target.value);
+        setCustom(next);
+      }}>
+        <option value="">{root ? tr('恢复默认') : tr('跟随上级')} · {display(config.inherited[key])}</option>
+        {(value !== undefined && !options.includes(value) ? [...options,value] : options)
+          .map(n => <option key={n} value={n}>{display(n)}</option>)}
+      </select>
+    </Field>;
+  }
+  return <form className="form" onSubmit={e => {
+    e.preventDefault();
+    void run(async () => {
+      await api.call('saveHarness', {...target, version:config.version, compaction:custom});
+      back();
+    }, tr('已保存'));
+  }}>
+    <section>
+      <h3>{name}</h3>
+      <strong>{tr('闲置自动压缩')}</strong>
+      <small>{tr('仅限受管会话。按预计窗口提前 5 分钟评估，满足条件才压缩，可能消耗额度。')}</small>
+      {field('codex','Codex', times)}
+      {field('claude','Claude Code', times.slice(0,5))}
+      {field('antigravity','Antigravity', times)}
+    </section>
+    {config.inherited.codexReminder !== undefined && <section>
+      <strong>{tr('Bot 换会话提醒')}</strong>
+      <small>{tr('预计值得换会话时显示建议，继续使用原会话无需确认。')}</small>
+      {field('codexReminder','Codex Bot',[1,0])}
+      {field('claudeReminder','Claude Code Bot',[1,0])}
+      {field('antigravityReminder','Antigravity Bot',[1,0])}
+    </section>}
+    {config.inherited.codexRotation !== undefined && <section>
+      <strong>{tr('Worker 自动换会话')}</strong>
+      <small>{tr('只在有安全恢复点且交接成本合适时换会话。Bot 仍沿用原会话。')}</small>
+      {field('codexRotation','Codex Worker',[0,1,2])}
+      {field('claudeRotation','Claude Code Worker',[0,1,2])}
+      {field('antigravityRotation','Antigravity Worker',[0,1,2])}
+    </section>}
+    <section>
+      <strong>{tr('用量评估范围')}</strong>
+      <small>{tr('按引擎窗口或原生压缩线计算，低于下限取下限，高于上限取上限。')}</small>
+      {field('minimum',tr('最低评估线'),[64000,80000,100000])}
+      {field('maximum',tr('最高评估线'),[100000,150000,200000,250000,300000,400000,500000,1000000])}
+    </section>
+    <section>
+      {field('claudeWindow',tr('Claude 原生自动压缩窗口'),[0,300000,400000,500000,1000000])}
+      <small>{tr('下次启动 Claude 时生效。引擎会预留压缩缓冲区。')}</small>
+      {field('antigravityWindow',tr('Antigravity 原生自动压缩线'),[0,300000,400000,512000])}
+      <small>{tr('适用于支持此设置的模型和 CLI 1.5.32 及以上版本。建议跟随引擎。')}</small>
+    </section>
+    <Footer busy={busy}>
+      <button className="link" type="button" disabled={busy} onClick={() => setCustom({})}>
+        {root ? tr('恢复默认') : tr('跟随上级')}
+      </button>
+    </Footer>
+  </form>;
 }

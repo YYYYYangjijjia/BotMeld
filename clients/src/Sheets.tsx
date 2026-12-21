@@ -29,6 +29,7 @@ import {
 } from './shared.tsx';
 import { ContactMenu, Handoff, HistoryList, QuickMenu, RenameQuick } from './QuickChats.tsx';
 import { DirectoryPanel } from './DirectoryPanel.tsx';
+import { DreamPolicy, Memory } from './Memory.tsx';
 import { HarnessPanel } from './Harness.tsx';
 import { ConnectionsPanel } from './Connections.tsx';
 import { LibraryPanel } from './Library.tsx';
@@ -43,6 +44,7 @@ import { IssueRow, Question } from './Questions.tsx';
 import { Delegate, ReportView, TaskView } from './Work.tsx';
 import { Access, Devices, Models, Reminders, Settings } from './Preferences.tsx';
 import { Subscription } from './Board.tsx';
+import { LocalPreviews } from './LocalPreviews.tsx';
 import { AttachmentView, Cache } from './Attachments.tsx';
 import { MonitorAdd, MonitorCenter, MonitorDetail } from './Monitors.tsx';
 import { useMonitors } from './monitorState.tsx';
@@ -63,6 +65,9 @@ const titles: Record<Sheet['kind'], string> = translated({
   search: '搜索',
   engine: '引擎与模型',
   directories: '服务器目录权限',
+  compaction: '上下文压缩策略',
+  dreamPolicy: '批量管理记忆整理',
+  workerNotes: '任务记忆',
   harness: '工作能力与 Skills',
   native: '外部会话',
   create: '新建独立对话',
@@ -93,6 +98,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   revisePost: '修改共享板消息',
   confirm: '确认操作',
   paste: '粘贴的文字',
+  localCache: '本机预览缓存',
   cache: '附件缓存',
   attachment: '附件详情',
 });
@@ -478,6 +484,8 @@ function View({ page }: { page: Sheet }) {
       return <UpdatesPanel client={client} />;
     case 'search':
       return <Search />;
+    case 'localCache':
+      return <LocalPreviews />;
     case 'cache':
       return <Cache sid={page.sid} />;
     case 'attachment':
@@ -502,6 +510,12 @@ function View({ page }: { page: Sheet }) {
       return <Models usageOnly={page.usageOnly} />;
     case 'directories':
       return <DirectoryPanel memberId={page.memberId} initial={page.path} />;
+    case 'compaction':
+      return <HarnessPanel memberId={page.memberId} projectId={page.projectId} compaction/>;
+    case 'dreamPolicy':
+      return <DreamPolicy projectId={page.projectId} />;
+    case 'workerNotes':
+      return <Memory worker={{ botId: page.botId, taskId: page.taskId }} />;
     case 'harness':
       return <HarnessPanel memberId={page.memberId} projectId={page.projectId}/>;
     case 'subscribe':

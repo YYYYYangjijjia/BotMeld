@@ -1,5 +1,7 @@
 # 参与 BotMeld 开发
 
+发布前请按[版本规范](docs/versioning.md)决定版本与发行范围，并执行 `node scripts/version.mjs`。
+
 ## 贡献授权
 
 使用 BotMeld 遵循 [Sustainable Use License 1.0](LICENSE) 或单独签订的[商业协议](COMMERCIAL.md)。使用软件、提出问题或参与讨论无需签署 CLA。

@@ -130,6 +130,7 @@ test('tracking reuses an authorized Worker after archive, leaves unrelated work 
 test('missing web capability is reported before dispatch, and an edit replaces pending work and invalidates old evidence', async (t) => {
   const s = setup(t);
   const r = s.create({ needsWeb: true });
+  assert.equal(s.plan().missingSearch, true);
   s.advance(60000);
   assert.equal(s.last().state, 'web_unavailable');
   assert.ok(s.app.inbox.page('test').items.some((i) => i.reason === 'routine_blocked' && !i.closed));

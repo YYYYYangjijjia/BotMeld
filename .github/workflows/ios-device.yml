@@ -51,6 +51,7 @@ jobs:
       - name: Check locked dependencies, TypeScript and source generation
         run: |
           git rev-parse HEAD
+          node ../scripts/version.mjs
           npm ci --prefix ../server
           npm ci
           npm run check

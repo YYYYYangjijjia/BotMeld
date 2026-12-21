@@ -13,6 +13,8 @@ import { targetOf } from './threads.ts';
 // Only names of tools actually registered for this engine are eligible.
 const purposes: Record<string, string> = {
   history_read: '查找以前讨论 search previous conversation',
+  native_history_list: '历史原生会话 归档索引 查找旧线程 archived native sessions',
+  native_history_read: '查阅已归档原生会话 历史执行记录 read archived execution history',
   work_delegate: '团队协作 委派成员 多引擎独立复核 delegate review worker',
   work_list: '任务进度 成员目录 team status',
   bot_propose: '创建常驻助手 增加团队成员 新建 Bot propose permanent team member',
@@ -138,6 +140,7 @@ type Candidate = {
   use: string;
   description: string;
   ownerId?: string;
+  dependencyId?: string;
   owner?: string;
   version?: number;
   keywords?: string;
@@ -205,6 +208,7 @@ export class Discovery {
                 kind: 'native',
                 name: r.name,
                 id: r.name,
+                dependencyId: 'extension:' + r.id,
                 description: r.group,
                 use: 'check_native_harness',
               });

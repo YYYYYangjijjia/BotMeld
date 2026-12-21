@@ -53,7 +53,8 @@ async function turn(mode, id) {
   output({ id, result: { turn: { id: turnId } } });
   let text = '';
   if (mode === 'disconnect') return relay.kill();
-  if (mode === 'list')
+  if (mode === 'alias') text = server;
+  else if (mode === 'list')
     text = Object.keys(tools ?? {})
       .sort()
       .join();

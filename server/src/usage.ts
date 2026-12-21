@@ -43,6 +43,16 @@ export class UsageLedger {
         fresh INTEGER,output INTEGER,reads INTEGER,writes INTEGER,PRIMARY KEY(session,turn)
       ) STRICT;
       CREATE INDEX IF NOT EXISTS engine_usage_range ON engine_usage(engine,stamp);
+      CREATE TABLE IF NOT EXISTS engine_idle(
+        session TEXT NOT NULL,turn TEXT NOT NULL,started_at INTEGER NOT NULL,idle_ms INTEGER NOT NULL,
+        model_changed INTEGER,compacted INTEGER NOT NULL,outcome TEXT,
+        sample_at INTEGER,source TEXT,fresh INTEGER,reads INTEGER,writes INTEGER,
+        cache TEXT GENERATED ALWAYS AS (CASE
+          WHEN reads>0 THEN 'hit'
+          WHEN reads=0 AND (fresh>0 OR writes>0) THEN 'miss'
+          ELSE 'unknown' END) VIRTUAL,
+        PRIMARY KEY(session,turn)
+      ) STRICT;
     `);
     this.cleanup();
   }
@@ -51,6 +61,7 @@ export class UsageLedger {
     const now = this.clock();
     if (now < this.nextCleanup) return;
     this.store.db.prepare('DELETE FROM engine_usage WHERE stamp<?').run(now - 30 * day);
+    this.store.db.prepare('DELETE FROM engine_idle WHERE started_at<?').run(now - 30 * day);
     this.nextCleanup = now + day;
   }
 
@@ -85,13 +96,35 @@ export class UsageLedger {
         e.turnId,
         sessionId,
       );
+    } else if (e.type === 'turn.completed') {
+      db.prepare('UPDATE engine_idle SET outcome=? WHERE session=? AND turn=? AND outcome IS NULL')
+        .run(e.reconciled ? 'reconciled' : e.status, sessionId, e.turnId);
     } else if (e.type === 'tool.started') {
       db.prepare('UPDATE engine_usage SET tools=tools+1 WHERE session=? AND turn=?').run(sessionId, e.turnId);
     }
   }
 
+  idle(session: string, at: number, gap: {
+    turn: string; idleMs: number; modelChanged: boolean | null; compacted: boolean;
+  }) {
+    this.store.db.prepare(`
+      INSERT INTO engine_idle(session,turn,started_at,idle_ms,model_changed,compacted)
+      VALUES(?,?,?,?,?,?) ON CONFLICT(session,turn) DO NOTHING
+    `).run(session, gap.turn, at, gap.idleMs, gap.modelChanged === null ? null : +gap.modelChanged, +gap.compacted);
+  }
+
+  // Keep the first report even when its cache counter is absent. Later tool
+  // calls can hit a newly populated cache and hide a cold start.
+  private first(session: string, turn: string, source: 'acp_update' | 'acp_total' | 'codex_last',
+    s: { fresh: number | null; reads: number | null; writes?: number | null }) {
+    this.store.db.prepare(`
+      UPDATE engine_idle SET sample_at=?,source=?,fresh=?,reads=?,writes=?
+      WHERE session=? AND turn=? AND sample_at IS NULL AND outcome IS NULL
+    `).run(this.clock(), source, s.fresh, s.reads, s.writes ?? null, session, turn);
+  }
+
   codex(sessionId: string, turnId: string, r: NonNullable<ReturnType<typeof codexReading>>) {
-    this.store.db
+    const result = this.store.db
       .prepare(
         `UPDATE engine_usage SET observations=observations+1,
           fresh=CASE WHEN marker=0 THEN ? ELSE fresh+? END,
@@ -100,15 +133,18 @@ export class UsageLedger {
         WHERE session=? AND turn=? AND engine='codex' AND marker<?`,
       )
       .run(r.fresh, r.fresh, r.reads, r.reads, r.output, r.marker, sessionId, turnId, r.marker);
+    if (result.changes) this.first(sessionId, turnId, 'codex_last', r);
+    return !!result.changes;
   }
 
-  update(session: string, turn: string, s: Sample) {
+  update(session: string, turn: string, s: Sample, source?: 'acp_update' | 'acp_total') {
     this.store.db
       .prepare(
         `UPDATE engine_usage SET observations=?,fresh=?,output=?,reads=?,writes=?
       WHERE session=? AND turn=? AND engine IN ('claude','antigravity')`,
       )
       .run(s.observations, s.fresh, s.output, s.reads, s.writes, session, turn);
+    if (source) this.first(session, turn, source, s);
   }
 
   page(provider: string | null, days: number) {

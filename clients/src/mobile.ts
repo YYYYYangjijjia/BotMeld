@@ -6,6 +6,7 @@ import {
   requestPath,
   type Frame,
   type Platform,
+  type PreviewDirectory,
   type Reply,
   type Params,
 } from './platform.ts';
@@ -196,6 +197,16 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'))
     kind: 'ios',
     voice,
     savePhoto: (name, bytes) => call('savePhoto', { name, content: encode(bytes) }),
+    async previewCache(command) {
+      const reply = await call<PreviewDirectory | string | null>('previewCache',
+        command.kind === 'write' ? {kind:'write',key:command.key,content:encode(command.bytes)} : command);
+      if (!reply.ok) return reply;
+      if (typeof reply.data !== 'string') return {ok:true,data:reply.data};
+      const raw = atob(reply.data);
+      const bytes = new Uint8Array(raw.length);
+      for(let i=0;i<raw.length;i++) bytes[i]=raw.charCodeAt(i);
+      return {ok:true,data:bytes};
+    },
     saveFile: (name, bytes) => call('saveFile', { name, content: encode(bytes) }),
     iosCatalog: () => call('iosCatalog'),
     haptic: () => { void call('haptic'); },

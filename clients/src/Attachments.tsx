@@ -1,6 +1,6 @@
 import { tr } from './locale.ts';
 import { useEffect, useRef, useState } from 'react';
-import { Download, File, Image, Paperclip, Pin, PinOff, RefreshCw, Trash2, X } from 'lucide-react';
+import { Download, File, HardDrive, Image, Paperclip, Pin, PinOff, RefreshCw, Trash2, X } from 'lucide-react';
 import { value } from './api.ts';
 import { memberName, useAction, useRead, useUI } from './context.ts';
 import { attachmentLimits, maxFile, readFile, sizeLabel, type Part, type Picked, type Stored } from './files.ts';
@@ -153,7 +153,8 @@ export function AttachmentView({ file }: { file: Part }) {
     data.home.members.some(m => m.sessionId === item.sessionId && m.scope.kind === 'project');
   const load = (save: boolean) =>
     void run(async () => {
-      const valid = () => active.current && client.snapshot().account === data.account;
+      const valid = () => active.current && client.snapshot().account === data.account &&
+        client.snapshot().scopeVersion === data.scopeVersion;
       const bytes = loaded ?? (await readFile(api, item, valid, update));
       if (!loaded) {
         set(bytes);
@@ -223,7 +224,9 @@ export function Cache({ sid }: { sid?: string }) {
   const [filter, setFilter] = useState<'all' | 'cold' | 'keep'>('all');
   const [selected, select] = useState<Record<string, number>>({});
   const { busy, run } = useAction();
-  if (!query.value) return <Loading {...query} />;
+  const local = api.platform.previewCache &&
+    <Row icon={HardDrive} titleText={tr('本机预览缓存')} onClick={() => open({kind:'localCache'})} />;
+  if (!query.value) return <>{local}<Loading {...query} /></>;
   const { items, used, limit, revision } = query.value;
   const { fileLimit, countLimit } = attachmentLimits(home.attachmentLimits);
   const amount = Number(capacity?.value);
@@ -262,6 +265,7 @@ export function Cache({ sid }: { sid?: string }) {
   }
   return (
     <div className="form">
+      {local}
       <div className="cache-summary">
         <div className="row">
           <strong>{tr("服务器附件缓存")}</strong>

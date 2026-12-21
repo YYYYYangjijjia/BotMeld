@@ -1,11 +1,18 @@
 import { digest, Fault, inputText, safeId, type Dict } from './common.ts';
-import type { MemoryJob } from './codex/consolidate.ts';
+import { selectMemories, type MemoryJob, type MemorySelector } from './memory-selector.ts';
 import type { Ledger } from './work/ledger.ts';
 import { fields, localId, oneOf, positive } from './work/model.ts';
-import { membership, visibility } from './recall.ts';
+import { DreamPolicy, type Mode } from './dream-policy.ts';
+import { membership, visibility, workerMemory } from './recall.ts';
+import { restricted } from './history.ts';
 
-export type Target = { scope: string; sid: string };
-type Mode = 'off' | 'review' | 'auto';
+export const coreBudget = { count: 3, length: 200 };
+export function coreText(text: string) {
+  return text.length <= coreBudget.length && JSON.stringify(text).length <= 320 && !restricted.test(text);
+}
+export type Organizer = { model?: string; effort?: string; crossEngine: boolean; resetOnce?: boolean };
+
+export type Target = { scope: string; sid: string; taskId?: string; schedule?: string };
 type Summary = {
   mode: Mode;
   revision: number;
@@ -17,7 +24,8 @@ type Source = Ref & { text: string };
 type Entry = Ref & Target & { id: string; start: number; size: number; automatic: number };
 type Engine = {
   available: (automatic: boolean) => boolean;
-  run: (job: MemoryJob) => Promise<Map<number, string>>;
+  selector: MemorySelector;
+  defaults?: Organizer;
   release: () => void;
 };
 const day = 86_400_000;
@@ -34,6 +42,16 @@ const personal = `SELECT id AS messageId,version,json_extract(detail,'$.at') at,
     AND coalesce(json_array_length(detail,'$.attachments'),0)=0
     AND NOT EXISTS(SELECT 1 FROM quick_links q WHERE q.session=m.session AND q.message=m.id)
     AND NOT EXISTS(SELECT 1 FROM messages n WHERE n.session=m.session AND n.id=m.id AND n.version>m.version)`;
+// A Worker receives device-originated instructions via the dispatch ledger.
+// Automatic reports, model interventions and unconfirmed deliveries do not qualify.
+const intervention = `SELECT m.id AS messageId,m.version,json_extract(m.detail,'$.at') at,m.body text
+  FROM messages m JOIN command_devices d ON d.id=m.id
+  WHERE m.session=? AND json_extract(m.detail,'$.taskId')=? AND length(m.body) BETWEEN 1 AND 800
+    AND json_extract(m.detail,'$.source')='user' AND json_extract(m.detail,'$.direction')='in'
+    AND json_extract(m.detail,'$.phase')='intervention' AND json_extract(m.detail,'$.delivery')='delivered'
+    AND json_extract(m.detail,'$.withdrawn') IS NOT 1 AND json_extract(m.detail,'$.hidden') IS NOT 1
+    AND json_array_length(m.detail,'$.references')=0 AND coalesce(json_array_length(m.detail,'$.attachments'),0)=0
+    AND NOT EXISTS(SELECT 1 FROM messages n WHERE n.session=m.session AND n.id=m.id AND n.version>m.version)`;
 // Conservative exclusion only. No attempt to make arbitrary messages safe by redacting substrings.
 const sensitive =
   /https?:\/\/|[A-Za-z0-9_-]{32}|口令|密码|凭据|密钥|验证码|配对码|\b(?:password|bearer|token|secret|api[-_ ]?key)\b/i;
@@ -42,6 +60,7 @@ const key = (scope: string, r: Ref) => localId('dream', scope, r.messageId, r.ve
 // A pending proposal stores only an offset into an immutable message version.
 // Withdrawal or replacement removes it from future reads immediately.
 export class Dreams {
+  readonly policy: DreamPolicy;
   private readonly l: Ledger;
   private readonly clock: () => number;
   private readonly engine: Engine;
@@ -65,7 +84,15 @@ export class Dreams {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS pending_memories ON dream_items(scope,at) WHERE size>0;
       UPDATE dream_scopes SET status='interrupted' WHERE status='running';
+      CREATE TABLE IF NOT EXISTS dream_settings(
+        id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,data TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS dream_usage(
+        scope TEXT PRIMARY KEY,at INTEGER NOT NULL,model TEXT,effort TEXT,
+        fresh INTEGER,reads INTEGER,output INTEGER NOT NULL
+      ) STRICT;
     `);
+    this.policy = new DreamPolicy(l, engine.defaults?.resetOnce ? this.defaults() : undefined);
   }
   get busy() {
     return !!this.pending;
@@ -76,7 +103,51 @@ export class Dreams {
     await job?.result;
   }
 
+  private defaults() {
+    return {
+      model: this.engine.defaults?.model ?? 'gpt-6-luna',
+      effort: this.engine.defaults?.effort ?? 'medium',
+      crossEngine: this.engine.defaults?.crossEngine ?? false,
+    };
+  }
+  settings() {
+    const row = this.l.db.prepare('SELECT revision,data FROM dream_settings WHERE id=1').get();
+    const config: Organizer = row ? JSON.parse(String(row.data)) : this.defaults();
+    return { ...config, provider: this.engine.selector.provider, revision: Number(row?.revision ?? 1) };
+  }
+  batch(input: Dict) {
+    const changed = this.policy.batch(input, this.settings().crossEngine, this.clock());
+    if (this.pending && changed.has(this.pending.scope)) this.pending.stop.abort();
+  }
+  configure(input: Dict, models: ReadonlyArray<{ id: string; efforts: string[] }>) {
+    fields(input, ['botId','projectId','taskId','action','id','revision','model','effort','crossEngine','provider']);
+    const current = this.settings();
+    if (positive(input.revision) !== current.revision) throw new Fault('stale_memory', 409);
+    if (input.provider !== current.provider) throw new Fault('dream_unsupported', 409);
+    const model = models.find(m => m.id === input.model);
+    if (input.model != null && !model) throw new Fault('unknown_model', 409);
+    const effort = input.effort;
+    if (effort != null && (typeof effort !== 'string' || !model?.efforts.includes(effort)))
+      throw new Fault('unsupported_effort', 409);
+    if (typeof input.crossEngine !== 'boolean') throw new Fault('invalid_option', 400);
+    const config: Organizer = { model: model?.id, effort: typeof effort === 'string' ? effort : undefined,
+      crossEngine: input.crossEngine };
+    this.l.db.prepare('INSERT OR REPLACE INTO dream_settings VALUES(1,?,?)')
+      .run(current.revision + 1, JSON.stringify(config));
+    this.pending?.stop.abort();
+  }
+
   private current(t: Target, r: Ref) {
+    // Saved origins retain only the opaque per-assignment scope. Resolve the
+    // current task again so edits and stale handles cannot cross assignments.
+    if (t.scope.startsWith('assignment_')) {
+      const actor = this.l.actor(t.sid);
+      const live = actor && workerMemory(this.l, actor);
+      if (!live || live.scope !== t.scope) return;
+      const row = this.l.db.prepare(intervention + ' AND m.id=? AND m.version=?')
+        .get(t.sid, live.taskId, r.messageId, r.version);
+      return row as Source | undefined;
+    }
     const row = t.scope.startsWith('project:')
       ? this.l.db.prepare(decision).get(t.scope.slice(8))
       : this.l.db.prepare(personal + ' AND id=?').get(t.sid, r.messageId);
@@ -96,7 +167,7 @@ export class Dreams {
   list(t: Target) {
     const state = this.l.db
       .prepare('SELECT mode,revision,at,status FROM dream_scopes WHERE scope=?')
-      .get(t.scope) as Summary | undefined;
+      .get(t.schedule ?? t.scope) as Summary | undefined;
     const rows = this.l.db
       .prepare('SELECT * FROM dream_items WHERE scope=? AND size>0 ORDER BY at DESC LIMIT 32')
       .all(t.scope) as Entry[];
@@ -106,23 +177,35 @@ export class Dreams {
         ? [{ id: r.id, text: current.text.slice(r.start, r.start + r.size), source: current }]
         : [];
     });
-    return { unavailable: !!this.l.actor(t.sid)?.provider, ...(state ?? ({ mode: 'off', revision: 1, at: 0, status: 'idle' } as Summary)), pending };
+    const organizer = this.settings();
+    const unavailable = !!this.l.actor(t.sid)?.provider && !organizer.crossEngine;
+    const usage = this.l.db.prepare('SELECT * FROM dream_usage WHERE scope=?').get(t.scope);
+    return { unavailable, organizer, ...(state ?? ({ mode: this.policy.initial(t.sid), revision: 1, at: 0, status: 'idle' } as Summary)), pending,
+      usage: usage && { at: Number(usage.at), model: usage.model && String(usage.model), effort: String(usage.effort),
+        fresh: usage.fresh === null ? null : Number(usage.fresh), reads: usage.reads === null ? null : Number(usage.reads),
+        output: Number(usage.output) } };
   }
 
-  private candidates(t: Target) {
+  private candidates(t: Target, crossEngine: boolean) {
     const rows = (
-      t.scope.startsWith('project:')
+      t.taskId
+        ? this.l.db.prepare(intervention + (crossEngine ? '' : `
+            AND EXISTS (SELECT 1 FROM engine_usage u WHERE u.session=m.session AND u.task=json_extract(m.detail,'$.taskId') AND u.engine='codex')
+            AND NOT EXISTS (SELECT 1 FROM engine_usage u WHERE u.session=m.session AND u.task=json_extract(m.detail,'$.taskId') AND u.engine<>'codex')`) +
+            ' ORDER BY m.first_seq DESC LIMIT 32').all(t.sid,t.taskId)
+        : t.scope.startsWith('project:')
         ? this.l.db.prepare(decision).all(t.scope.slice(8))
         : this.l.db
             .prepare(
               personal +
+                (crossEngine ? '' : " AND EXISTS (SELECT 1 FROM engine_usage u WHERE u.session=m.session AND u.turn=m.turn AND u.engine='codex')") +
                 ' AND first_seq >= coalesce((SELECT first_seq FROM messages WHERE session=? ORDER BY first_seq DESC LIMIT 1 OFFSET 127),0) ORDER BY first_seq DESC LIMIT 32',
             )
             .all(t.sid, t.sid)
     ) as Source[];
     const seen = this.l.db.prepare('SELECT 1 FROM dream_items WHERE id=?');
     return rows
-      .filter((r) => r.text && r.text.length <= 800 && !sensitive.test(r.text) && !seen.get(key(t.scope, r)))
+      .filter((r) => r.text && r.text.length <= 800 && !restricted.test(r.text) && !sensitive.test(r.text) && !seen.get(key(t.scope, r)))
       .slice(0, 10);
   }
 
@@ -136,38 +219,44 @@ export class Dreams {
     return rows.some((r) => !r.origin || this.source(String(r.origin))?.valid);
   }
 
-  private adopt(t: Target, origin: string, text: string, visibility = 'scope') {
+  private adopt(t: Target, origin: string, text: string, visibility = 'scope', core = false) {
     const id = localId('note', t.scope, origin);
+    if (core) {
+      const active = this.l.db.prepare('SELECT origin FROM notes WHERE scope=? AND core=1').all(t.scope)
+        .filter(row => !row.origin || this.source(String(row.origin))?.valid);
+      core = coreText(text) && active.length < coreBudget.count;
+    }
     this.l.db
       .prepare(
-        `INSERT INTO notes(scope,id,text,version,updatedAt,visibility,origin)
-        VALUES(?,?,?,1,?,?,?)`,
+        `INSERT INTO notes(scope,id,text,version,updatedAt,visibility,origin,core)
+        VALUES(?,?,?,1,?,?,?,?)`,
       )
-      .run(t.scope, id, text, this.clock(), visibility, origin);
+      .run(t.scope, id, text, this.clock(), visibility, origin, Number(core));
   }
 
   edit(t: Target, input: Dict) {
-    const common = ['botId', 'projectId', 'id', 'action'];
+    const common = ['botId', 'projectId', 'taskId', 'id', 'action'];
     const { db } = this.l;
     const { scope, sid } = t;
     switch (input.action) {
       case 'dream':
         fields(input, common);
-        this.start(t, 'off');
+        this.start(t, this.list(t).mode, false);
         break;
       case 'schedule': {
         fields(input, [...common, 'mode', 'revision']);
         const mode = oneOf(input.mode, ['off', 'review', 'auto'] as const);
-        if (mode !== 'off' && this.l.actor(sid)?.provider) throw new Fault('dream_unsupported', 409);
-        if (mode === 'auto' && !scope.startsWith('project:')) throw new Fault('invalid_option', 400);
-        db.prepare('INSERT OR IGNORE INTO dream_scopes(scope,sid) VALUES(?,?)').run(scope, sid);
+        if (mode !== 'off' && this.l.actor(sid)?.provider && !this.settings().crossEngine)
+          throw new Fault('dream_unsupported', 409);
+        const schedule = t.schedule ?? scope;
+        db.prepare('INSERT OR IGNORE INTO dream_scopes(scope,sid) VALUES(?,?)').run(schedule, sid);
         if (
           !db
-            .prepare('UPDATE dream_scopes SET mode=?,revision=revision+1,due=? WHERE scope=? AND revision=?')
-            .run(mode, this.clock() + day, scope, positive(input.revision)).changes
+            .prepare('UPDATE dream_scopes SET mode=?,explicit=1,revision=revision+1,due=? WHERE scope=? AND revision=?')
+            .run(mode, this.clock() + day, schedule, positive(input.revision)).changes
         )
           throw new Fault('stale_memory', 409);
-        if (this.pending?.scope === scope) this.pending.stop.abort();
+        if (this.pending?.scope === schedule) this.pending.stop.abort();
         break;
       }
       case 'dismiss':
@@ -215,20 +304,22 @@ export class Dreams {
   private status(t: Target, value: Summary['status']) {
     this.l.db
       .prepare('UPDATE dream_scopes SET status=?,at=?,due=? WHERE scope=?')
-      .run(value, this.clock(), this.clock() + day, t.scope);
+      .run(value, this.clock(), this.clock() + day, t.schedule ?? t.scope);
     this.l.store.append(t.sid, { type: 'session.memory', scope: t.scope, status: value });
   }
 
-  private start(t: Target, mode: Mode) {
-    const automatic = mode !== 'off';
+  private start(t: Target, mode: Mode, automatic = true) {
     if (this.busy || !this.engine.available(automatic)) throw new Fault('dream_busy', 409);
     const { db } = this.l;
     const actor = this.l.actor(t.sid);
-    if (!actor || actor.quick || actor.archived) throw new Fault('memory_unavailable', 403);
-    if (actor.provider) throw new Fault('dream_unsupported', 409);
+    if (!actor || actor.quick || actor.archived || actor.departure ||
+        (actor.role !== 'bot' && workerMemory(this.l, actor)?.scope !== t.scope))
+      throw new Fault('memory_unavailable', 403);
+    const settings = this.settings();
+    if (actor.provider && !settings.crossEngine) throw new Fault('dream_unsupported', 409);
     const epoch = membership(this.l, actor);
-    db.prepare('INSERT OR IGNORE INTO dream_scopes(scope,sid) VALUES(?,?)').run(t.scope, t.sid);
-    const sources = this.candidates(t);
+    db.prepare('INSERT OR IGNORE INTO dream_scopes(scope,sid,mode) VALUES(?,?,?)').run(t.schedule ?? t.scope, t.sid, mode);
+    const sources = this.candidates(t, settings.crossEngine);
     if (!sources.length) {
       this.status(t, 'empty');
       return;
@@ -236,28 +327,43 @@ export class Dreams {
     this.status(t, 'running');
     const stop = new AbortController();
     const binding = this.l.state(t.sid)?.binding;
-    const job = {
+    const current = () => {
+      const live = this.l.actor(t.sid);
+      return !stop.signal.aborted && !!live && live.id === actor.id && !live.archived && !live.departure &&
+        live.provider === actor.provider && this.settings().revision === settings.revision &&
+        epoch === membership(this.l, live) && sources.every((r) => !!this.current(t, r));
+    };
+    let usage: Parameters<NonNullable<MemoryJob['usage']>>[0] | undefined;
+    const job: MemoryJob = {
       records: sources.map((s) => s.text),
       automatic,
       signal: stop.signal,
       account: binding?.accountKey,
-      model: actor.model ?? binding?.model,
-      current: () =>
-        !this.l.member(actor.id).provider && epoch === membership(this.l, this.l.member(actor.id)) && sources.every((r) => !!this.current(t, r)),
+      model: settings.model ?? this.l.modelDefaults.codex?.model,
+      effort: settings.effort ?? 'low',
+      usage: (reading) => { usage = reading; },
+      current,
     };
     const result = Promise.resolve()
-      .then(() => this.engine.run(job))
+      .then(() => selectMemories(this.engine.selector, job))
       .then((items) =>
         this.l.store.transaction(() => {
-          if (stop.signal.aborted || this.l.member(actor.id).provider || epoch !== membership(this.l, this.l.member(actor.id)))
-            throw new Fault('cancelled', 409);
+          if (!current()) throw new Fault('cancelled', 409);
+          if (usage) {
+            db.prepare('INSERT OR REPLACE INTO dream_usage VALUES(?,?,?,?,?,?,?)')
+              .run(t.scope, this.clock(), job.model ?? null, job.effort ?? null, usage.fresh, usage.reads, usage.output);
+          }
           let status: Summary['status'] = 'empty';
           for (const [i, r] of sources.entries()) {
             const id = key(t.scope, r);
-            const text = items.get(i);
+            const item = items.get(i);
+            const text = item?.text;
             const save = text && this.current(t, r) && !this.duplicate(t.scope, text);
-            const accept = !!save && mode === 'auto' && text === r.text && !/[\r\n]/.test(r.text);
-            const pending = save && !accept ? text : '';
+            // Project decisions must keep the full wording. Never publish
+            // private chat snippets to the project or queue uncertain guesses.
+            const accept = !!save && mode === 'auto' &&
+              (!t.scope.startsWith('project:') || (text === r.text && !/[\r\n]/.test(r.text)));
+            const pending = save && mode !== 'auto' ? text : '';
             db.prepare('INSERT INTO dream_items VALUES(?,?,?,?,?,?,?,?,?,?)').run(
               id,
               t.scope,
@@ -271,9 +377,9 @@ export class Dreams {
               Number(accept),
             );
             if (accept) {
-              this.adopt(t, id, r.text);
+              this.adopt(t, id, text!, 'scope', !t.taskId && item?.core);
               status = 'accepted';
-            } else if (save) status = 'review';
+            } else if (pending) status = 'review';
           }
           this.status(t, status);
         }),
@@ -296,25 +402,57 @@ export class Dreams {
         this.pending = undefined;
         this.engine.release();
       });
-    this.pending = { scope: t.scope, stop, result };
+    this.pending = { scope: t.schedule ?? t.scope, stop, result };
   }
 
   sweep() {
     const now = this.clock();
     if (this.busy || now < this.nextCheck) return;
     this.nextCheck = now + 60_000;
+    // Include pre-upgrade members as well as newly registered Bots. Do not
+    // infer opt-out from a manual run, or reset an explicit scheduling choice.
+    const crossEngine = Number(this.settings().crossEngine);
+    this.l.db.prepare(`
+      INSERT OR IGNORE INTO dream_scopes(scope,sid,mode,due)
+      SELECT s.scope,s.session,coalesce((SELECT mode FROM dream_defaults WHERE scope=s.parent),
+        (SELECT mode FROM dream_defaults WHERE scope='global'),'auto'),
+        coalesce((SELECT at FROM events WHERE session_id=s.session ORDER BY seq LIMIT 1),?)+?
+      FROM (
+        SELECT json_extract(data,'$.role')||':'||id scope,session,members.scope parent FROM members
+          WHERE json_extract(data,'$.quick') IS NOT 1 AND json_extract(data,'$.departure') IS NULL
+          AND json_extract(data,'$.archived') IS NOT 1
+          AND (json_extract(data,'$.role')='bot' OR EXISTS
+            (SELECT 1 FROM tasks t WHERE t.executor=members.id AND t.open=1))
+        UNION ALL
+        SELECT 'project:'||p.id,m.session,m.scope FROM projects p JOIN members m ON m.id=json_extract(p.data,'$.coordinatorId')
+      ) s WHERE NOT EXISTS (SELECT 1 FROM dream_scopes d WHERE d.scope=s.scope)
+      AND s.session NOT IN (SELECT session FROM removed_project_members)
+    `).run(now, day);
     const next = this.l.db
-      .prepare("SELECT scope,sid,mode FROM dream_scopes WHERE mode<>'off' AND due<=? AND sid NOT IN (SELECT session FROM removed_project_members) AND NOT EXISTS (SELECT 1 FROM members WHERE session=sid AND json_extract(data,'$.provider') IS NOT NULL) ORDER BY due LIMIT 1")
-      .get(now) as (Target & { mode: Mode }) | undefined;
+      .prepare(`SELECT d.scope,d.sid,d.mode FROM dream_scopes d JOIN members m ON m.session=d.sid
+        WHERE d.mode<>'off' AND d.due<=? AND d.sid NOT IN (SELECT session FROM removed_project_members)
+          AND json_extract(m.data,'$.departure') IS NULL AND json_extract(m.data,'$.archived') IS NOT 1
+          AND (? OR json_extract(m.data,'$.provider') IS NULL)
+          AND (json_extract(m.data,'$.role')='bot' OR EXISTS (
+            SELECT 1 FROM tasks t WHERE t.executor=m.id AND t.open=1
+              AND json_extract(t.data,'$.status') IN ('queued','running','waiting')
+              AND json_extract(t.data,'$.routine') IS NULL))
+        ORDER BY d.due,d.rowid LIMIT 1`)
+      .get(now,crossEngine) as (Target & { mode: Mode }) | undefined;
     if (!next || !this.engine.available(true)) return;
     this.l.store.transaction(() => {
       try {
-        this.start(next, next.mode);
+        const actor = this.l.actor(next.sid);
+        const state = this.l.state(next.sid);
+        if (!actor || state?.paused || state?.archived || state?.review || state?.recovery || state?.background) {
+          this.l.db.prepare('UPDATE dream_scopes SET due=? WHERE scope=?').run(now + 600_000, next.scope);
+          return;
+        }
+        const target = actor.role === 'worker' ? workerMemory(this.l, actor) : next;
+        if (!target) throw new Fault('memory_unavailable',403);
+        this.start(target, next.mode);
       } catch (error) {
         if (!(error instanceof Fault) || error.code !== 'memory_unavailable') throw error;
-        this.l.db
-          .prepare("UPDATE dream_scopes SET mode='off', revision=revision+1 WHERE scope=?")
-          .run(next.scope);
         this.status(next, 'interrupted');
       }
     });

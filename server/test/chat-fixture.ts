@@ -57,6 +57,7 @@ for await(const line of createInterface({input:process.stdin})){
         await rpc(1,'initialize',{protocolVersion:'2025-03-26'});
         if(!(await rpc(2,'tools/list')).tools.length)process.exit(1);
       }else if(params.mcpServers.length)process.exit(1);
+      print({method:'session/update',params:{sessionId:sid,update:{sessionUpdate:'available_commands_update',availableCommands:[{name:'compact'}]}}});
       reply({sessionId:sid,configOptions:[{id:'mode',currentValue:'default'}],models:{currentModelId:'gem',availableModels:[{modelId:'gem',name:'Gemini'},{modelId:'gem-high',name:'Gemini High'},
           {modelId:'claude-sonnet-5-5-high',name:'Claude Sonnet 5.5 (High)'}]},
         _meta:{antigravity:{tier:{name:'Test plan',upgradeUri:'PRIVATE'}}}});
@@ -70,6 +71,10 @@ for await(const line of createInterface({input:process.stdin})){
       last=id;
       const send=(sessionUpdate,text)=>print({method:'session/update',params:{sessionId:sid,update:{sessionUpdate,content:{type:'text',text}}}});
       const text=params.prompt[0].text;
+      if(text==='/compact'){
+        print({method:'session/update',params:{sessionId:sid,update:{sessionUpdate:'usage_update',used:54,size:100}}});
+        reply({stopReason:'end_turn'});continue;
+      }
       recordInput(text,params.prompt.length > 1 ? params.prompt : undefined);
       if(text.includes('explicit-agy') && selectedModel!=='gem-high')process.exit(1);
       if(work&&text.startsWith('Execute the following')){
@@ -93,6 +98,28 @@ for await(const line of createInterface({input:process.stdin})){
         if(!denied) process.exit(13);
         await rpc(7,'tools/call',{name:'work_submit',arguments:{key:'report',taskId,version,summary:'partial',markdown:'Blocked on a read'}});
       }
+      if(text.includes('window-test')){
+        send('agent_message_chunk',process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE || 'default');
+        reply({stopReason:'end_turn'});
+        continue;
+      }
+      if(text.includes('idle-budget')){
+        print({method:'session/update',params:{sessionId:sid,update:{sessionUpdate:'usage_update',used:246000,size:1048576}}});
+        send('agent_message_chunk','Gem');
+        reply({stopReason:'end_turn'});
+        continue;
+      }
+      if (text.includes('idle-sample-')) {
+        const usage = {inputTokens:101, cachedReadTokens:0, cachedWriteTokens:0, outputTokens:4};
+        if (text.includes('idle-sample-missing')) delete usage.cachedReadTokens;
+        if (!text.includes('idle-sample-final')) {
+          print({method:'session/update',params:{sessionId:sid,update:{sessionUpdate:'usage_update',
+            _meta:{antigravity:{turnUsage:usage}}}}});
+        }
+        send('agent_message_chunk','Gem');
+        reply({stopReason:'end_turn',usage:{...usage,cachedReadTokens:900,outputTokens:10}});
+        continue;
+      }
       if(text.includes('meter-fixture')) {
         const usage = {inputTokens:88,cachedReadTokens:30,cachedWriteTokens:0,outputTokens:4};
         print({method:'session/update',params:{sessionId:sid,update:{sessionUpdate:'usage_update',used:50,size:100,
@@ -109,7 +136,13 @@ for await(const line of createInterface({input:process.stdin})){
     if(method==='session/cancel')print({id:last,result:{stopReason:'cancelled'}});
   }else{
     if(type==='control_request'&&request.subtype==='initialize')print({type:'control_response',response:{request_id,response:{
-      pid:process.pid,session_state:'idle',account:{email:'PRIVATE',subscriptionType:'Pro'},models:[{value:'sonnet',displayName:'Sonnet',supportedEffortLevels:['high']}]}}});
+      commands:[{name:'compact'}],pid:process.pid,session_state:'idle',account:{email:'PRIVATE',subscriptionType:'Pro'},models:[{value:'sonnet',displayName:'Sonnet',supportedEffortLevels:['high']}]}}});
+    if(type==='control_request'&&request.subtype==='get_context_usage') {
+      const window=args.includes('--settings')?JSON.parse(args[args.indexOf('--settings')+1]).autoCompactWindow:1000000;
+      print({type:'control_response',response:{request_id,subtype:'success',response:{totalTokens:206000,
+        rawMaxTokens:window,autoCompactThreshold:window-33000,isAutoCompactEnabled:true,private:'PRIVATE',
+        categories:[{kind:'used',id:'messages',tokens:183000},{kind:'buffer',id:'autocompact_buffer',tokens:33000},{kind:'used',id:'PRIVATE',tokens:987}]}}});
+    }
     if(type==='control_request'&&request.subtype==='get_usage') {
       if(work||classifier||!args.includes('--no-session-persistence')||args.includes('--session-id'))process.exit(1);
       const result=${usage} ? {subtype:'success',response:{session:'PRIVATE',rate_limits_available:true,
@@ -121,6 +154,11 @@ for await(const line of createInterface({input:process.stdin})){
       print({session_id:sid,type:'result',terminal_reason:'completed',user_message_uuid:last,result});
     }
     if(type==='user'){
+      if(message.content==='/compact'){
+        print({session_id:sid,type:'system',subtype:'compact_boundary'});
+        setTimeout(()=>print({session_id:sid,type:'result',subtype:'success',user_message_uuid:uuid,is_error:false}),450);
+        continue;
+      }
       const media = Array.isArray(message.content) ? message.content : undefined;
       if(media)message.content=media[0].text;
       recordInput(message.content,media);
@@ -195,6 +233,12 @@ for await(const line of createInterface({input:process.stdin})){
       send({type:'rate_limit_event',rate_limit_info:{unifiedWindows:{five_hour:{utilization:0.5}}}});
       const usage = message.content.includes('meter-fixture')
         ? {input_tokens:7,output_tokens:4,cache_read_input_tokens:80,cache_creation_input_tokens:3} : undefined;
+      if(usage) {
+        send({type:'assistant',message:{id:'one',usage:{
+          input_tokens:3,output_tokens:2,cache_read_input_tokens:30,cache_creation_input_tokens:2}}});
+        send({type:'assistant',message:{id:'two',usage:{
+          cache_creation:{ephemeral_1h_input_tokens:1,ephemeral_5m_input_tokens:0},input_tokens:4,output_tokens:2,cache_read_input_tokens:50,cache_creation_input_tokens:1}}});
+      }
       send({type:'result',terminal_reason:'completed',user_message_uuid:uuid,usage});
     }
   }

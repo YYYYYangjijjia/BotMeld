@@ -54,3 +54,13 @@
   width: 100%;
   margin-bottom: 8px;
 }
+.dream-batch {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.dream-batch > .row {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}

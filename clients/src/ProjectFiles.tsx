@@ -26,6 +26,7 @@ function Document({ source }: { source: Source }) {
     const valid = () =>
       active &&
       client.snapshot().account === data.account &&
+      client.snapshot().directoryRevision === data.directoryRevision &&
       client.snapshot().scopeVersion === data.scopeVersion;
     const request = readProjectFile(api, source.location, source.path, source.item, valid, update);
     void request.then(
@@ -39,7 +40,7 @@ function Document({ source }: { source: Source }) {
     return () => {
       active = false;
     };
-  }, [source, size, load, api, client, data.account, data.scopeVersion]);
+  }, [source, size, load, api, client, data.account, data.scopeVersion, data.directoryRevision]);
   if (size > maxFile) return <Empty>{tr('文件超过 32 MiB，暂不支持在这里打开。')}</Empty>;
   if (error) return <Empty>{error}</Empty>;
   if (!load)

@@ -2,6 +2,7 @@ import UIKit
 import Photos
 import Foundation
 import Security
+import CryptoKit
 import UserNotifications
 import Capacitor
 
@@ -68,6 +69,86 @@ private struct Pair: Codable {
 }
 
 private typealias ObjectMap = [String: Any]
+
+// Keep preview I/O and base64 conversion off the main actor, including eviction.
+private actor PreviewCache {
+    static let shared = PreviewCache()
+
+    func perform(_ pair: Pair, kind: String, key: String = "", keys: [String] = [],
+                 content: String = "", details: Bool = false) throws -> Any {
+        let fm = FileManager.default
+        let scope = SHA256.hash(data: Data((pair.instanceId + ":" + pair.deviceId).utf8))
+            .prefix(12).map { String(format: "%02x", $0) }.joined()
+        let root = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("BotMeldPreviews", isDirectory: true)
+            .appendingPathComponent(scope, isDirectory: true)
+        func valid(_ name: String) -> Bool {
+            name.utf8.count == 64 && name.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+        }
+        if kind == "write" { try fm.createDirectory(at: root, withIntermediateDirectories: true) }
+        let exists = fm.fileExists(atPath: root.path)
+        if exists {
+            let info = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard info.isDirectory == true, info.isSymbolicLink != true else { throw Failure("invalid_cache") }
+        }
+        let limit = 33554432 + 1024
+        switch kind {
+        case "list":
+            var items = [ObjectMap]()
+            if exists {
+                for child in try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+                    where valid(child.lastPathComponent) {
+                    let info = try child.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey])
+                    guard info.isRegularFile == true, info.isSymbolicLink != true else { continue }
+                    var item: ObjectMap = ["key": child.lastPathComponent, "size": info.fileSize ?? 0,
+                                           "at": (info.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000]
+                    if details {
+                        let handle = try FileHandle(forReadingFrom: child)
+                        defer { try? handle.close() }
+                        let prefix = try handle.read(upToCount: 1024) ?? Data()
+                        item["header"] = String(decoding: prefix.prefix { $0 != 10 }, as: UTF8.self)
+                    }
+                    items.append(item)
+                }
+            }
+            return ["directory": root.path, "items": items] as ObjectMap
+        case "remove", "forget":
+            guard exists else { return NSNull() }
+            let names: [String]
+            if kind == "forget" {
+                names = try fm.contentsOfDirectory(atPath: root.path).filter(valid)
+            } else {
+                names = keys
+            }
+            guard names.allSatisfy(valid) else { throw Failure("invalid_cache") }
+            for name in names {
+                let file = root.appendingPathComponent(name)
+                if fm.fileExists(atPath: file.path) {
+                    guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+                    else { throw Failure("invalid_cache") }
+                    try fm.removeItem(at: file)
+                }
+            }
+            return NSNull()
+        case "write":
+            guard valid(key), content.utf8.count <= 44740608,
+                  let data = Data(base64Encoded: content), data.count <= limit else { throw Failure("invalid_cache") }
+            try data.write(to: root.appendingPathComponent(key), options: [.atomic, .completeFileProtection])
+            return NSNull()
+        case "read":
+            guard valid(key) else { throw Failure("invalid_cache") }
+            let file = root.appendingPathComponent(key)
+            guard fm.fileExists(atPath: file.path) else { return NSNull() }
+            let info = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize, size <= limit
+            else { return NSNull() }
+            let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+            try fm.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+            return bytes.base64EncodedString()
+        default: throw Failure("invalid_cache")
+        }
+    }
+}
 private func validID(_ value: String) -> Bool {
     value.range(of: "^[a-zA-Z0-9_-]{1,100}$", options: .regularExpression) != nil
 }
@@ -291,6 +372,7 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             epoch += 1
             stop("events"); stop("speech")
             if let pair = try Pair.load() {
+                _ = try? await PreviewCache.shared.perform(pair, kind: "forget")
                 let path = try pair.draftURL()
                 if FileManager.default.fileExists(atPath: path.path) { try FileManager.default.removeItem(at: path) }
             }
@@ -335,6 +417,12 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
         }
         guard let pair = account else { throw Failure("not_paired") }
         switch action {
+        case "previewCache":
+            let output = try await PreviewCache.shared.perform(pair, kind: text("kind"), key: text("key"),
+                keys: call.getArray("keys", String.self) ?? [], content: text("content"),
+                details: call.getBool("details") == true)
+            guard generation == epoch else { throw Failure("not_paired") }
+            return output
         case "savePhoto", "saveFile":
             let name = text("name"), content = text("content")
             guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains("\\"),

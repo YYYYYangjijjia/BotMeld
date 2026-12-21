@@ -63,6 +63,21 @@ test('fresh, ordinary managed and unmarked resumes never start a compatibility s
   assert.equal(await native.ask('list'), '');
 });
 
+test('reopening the same missing-tool catalog keeps its public prefix scoped to the native thread', async (t) => {
+  const alias = async (nativeId: string, resumeTools: string[]) => {
+    const s = await open(t, { nativeId, resumeTools });
+    const name = await s.ask('alias');
+    assert.match(name, /^botmeld_[a-f0-9]{16}$/);
+    await s.session.close();
+    return name;
+  };
+  const tools = ['botmeld_ask', 'old', 'work_current'];
+  const original = await alias('managed', tools);
+  assert.equal(await alias('managed', tools), original);
+  assert.notEqual(await alias('different', tools), original);
+  assert.notEqual(await alias('managed', ['botmeld_ask']), original);
+});
+
 test('a private relay exposes only missing tools and requires both native events and exact MCP metadata', async (t) => {
   const s = await open(t, { nativeId: 'managed', resumeTools: ['botmeld_ask', 'old', 'work_current'] });
   assert.equal(await s.ask('list'), 'botmeld_consult,memory_index');

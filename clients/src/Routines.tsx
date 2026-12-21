@@ -40,6 +40,7 @@ const stateLabels: Record<string, string> = translated({
   uncertain: '待核对',
   worker_busy: '执行者忙碌，已跳过',
   web_unavailable: '缺少联网能力',
+  routine_dependency_unavailable: '所需能力不可用，已跳过',
   storage_low: '存储空间不足',
   workspace_unavailable: '工作目录不可用',
   skipped: '已跳过',
@@ -108,6 +109,21 @@ function Card({
       </div>
       {!ended && plan.title && plan.title !== plan.text && <strong>{plan.title}</strong>}
       <p>{ended ? label : plan.text}</p>
+      {!ended && plan.missingSearch && <small className="caution">{tr('执行成员当前无法联网搜索，恢复前将跳过此计划。')}</small>}
+      {!ended && !!plan.dependencies?.length && <small>
+        {tr('需要 {0} 项能力', plan.dependencies.length)}
+      </small>}
+      {!ended && !!plan.missingDependencies?.length && <small className="caution">
+        {tr('以下能力不可用，恢复前将跳过计划。请编辑计划检查授权或依赖。')}
+        {plan.missingDependencies.map(d =>
+          <span key={d.id} className="row">
+            {d.id.startsWith('skill:') ? 'Skill' : d.id.startsWith('tool:') ? 'MCP' : tr('原生扩展')}
+            {' · '}{d.id.split(':').at(-1)?.slice(0, 50)}
+            {d.issue === 'missing' && tr(' · 缺少所需工具')}
+            {d.issue === 'incompatible' && tr(' · 引擎不兼容')}
+          </span>
+        )}
+      </small>}
       {!!plan.runs?.length && (
         <details>
           <summary>
@@ -255,6 +271,8 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
   const [workerId, pick] = useState(routine?.workerId ?? '');
   const [notify, announce] = useState(!!routine?.notifyCoordinator);
   const [needsWeb, web] = useState(!!routine?.needsWeb);
+  const [dependencies, requireItems] = useState(routine?.dependencies ?? []);
+  const [query, search] = useState('');
   const [time, setTime] = useState(routine?.time ?? '08:30');
   const [zone, choose] = useState(routine?.timeZone ?? local);
   const [weekdays, select] = useState(routine?.weekdays ?? days);
@@ -266,6 +284,15 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
   );
   const [projects, link] = useState(routine?.projectIds ?? []);
   const [end, finish] = useState(routine?.until ? localDate(routine.until) : '');
+  const choices = useRead(
+    JSON.stringify(['plan-options',member.id,mode,workerId,projects]),
+    () => api.call('desk', { botId: member.id, routineMode: mode,
+      ...(mode === 'track' && { workerId }), ...(projects.length && { routineProjects: projects.join(',') }) }),
+    false, !!desk?.routineDependencies && mode !== 'alert' && (mode !== 'track' || !!workerId),
+  );
+  const options = choices.value?.routineOptions ?? [];
+  const more = options.filter(item => !dependencies.includes(item.id) &&
+    item.name.toLowerCase().includes(query.trim().toLowerCase()));
   if (!desk) return <Loading error={error} retry={retry} />;
   const allowed = desk.directory.projects;
   const stale = routine && desk.routines?.find((r) => r.id === routine.id)?.revision !== routine.revision;
@@ -298,6 +325,7 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
             ...(repeat==='monthly' ? {monthDay:monthly} : repeat==='interval' ? {intervalHours:hours} : {weekdays}),
             text,
             mode,
+            ...(desk.routineDependencies && { dependencies: follow ? dependencies : [] }),
             ...(heavy && {
               title: title.trim() || undefined,
               needsWeb,
@@ -348,13 +376,40 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
           </label>
         </>
       )}
+      {follow && desk.routineDependencies && (mode !== 'track' || !!workerId) &&
+        <details open={!!routine?.dependencies?.length}>
+          <summary>{tr('所需能力（可选）')} · {dependencies.length}/12</summary>
+          <small>{tr('只选本计划必需的能力。无法使用时跳过本次，保留后续计划。')}</small>
+          {heavy && <small>{tr('选中的 Skill 和 MCP 工具只授权给本次执行的 Worker。所需工具须单独勾选。')}</small>}
+          {choices.error ? <Loading error={choices.error} retry={choices.retry} /> : !choices.value ? <Loading /> :
+            <>
+              <Field label={tr('查找服务、工具、Skill 或原生扩展')}>
+                <input type="search" value={query} onChange={e => search(e.target.value)} />
+              </Field>
+              {[...dependencies, ...more.slice(0,30).map(item => item.id)].map(id => {
+                const item = options.find(o => o.id === id);
+                const checked = dependencies.includes(id);
+                return <label key={id} className="setting">
+                  <span className="fill clip" title={item?.name}>
+                    {id.startsWith('skill:') ? 'Skill' : id.startsWith('tool:') ? 'MCP' : tr('原生扩展')}
+                    {' · '}{item?.name ?? tr('不可用，取消勾选可移除') + ' · ' + id.split(':').at(-1)?.slice(0,30)}
+                    {!!item?.requires?.length && <small>{tr('所需工具')} · {item.requires.join(' · ')}</small>}
+                  </span>
+                  <input type="checkbox" checked={checked} disabled={!checked && dependencies.length >= 12}
+                    onChange={() => requireItems(checked ? dependencies.filter(key => key !== id) : [...dependencies,id])}/>
+                </label>;
+              })}
+              {!more.length && !dependencies.length && <small>{tr('暂无匹配的可用能力')}</small>}
+              {more.length > 30 && <small>{tr('仅显示前 30 项，请搜索名称缩小范围。')}</small>}
+            </>}
+        </details>}
       <Field
         label={heavy ? tr('执行说明') : tr('内容')}
         hint={
           heavy
             ? tr('写清目标、范围、信息来源和交付要求。每次独立执行，可参考上次成果。')
             : follow
-              ? tr('有价值的结果回到这条对话，例行进度可静默处理。')
+              ? tr('写清检查范围、来源和输出格式，换会话后也能继续。结果会回到这条对话。')
               : tr('到时由服务器将提醒送到收件箱。')
         }
       >

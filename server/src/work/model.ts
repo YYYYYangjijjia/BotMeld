@@ -112,7 +112,8 @@ export type Task = {
     due: number;
     trial: boolean;
     needsWeb?: boolean;
-  notifyCoordinator?: boolean;
+    dependencies?: string[];
+    notifyCoordinator?: boolean;
     projects: { id: string; epoch: number }[];
   };
   workerProvider?: WorkerEngine['provider'];

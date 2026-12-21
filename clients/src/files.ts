@@ -1,5 +1,6 @@
 import { sha256 as digest } from '@noble/hashes/sha2';
 import { bytesToHex } from '@noble/hashes/utils';
+import { cachedPreview } from './preview-cache.ts';
 import { operationId, type Api, type Results, type Message } from './api.ts';
 
 export type Part = NonNullable<Message['attachments']>[number];
@@ -28,9 +29,12 @@ export function attachmentLimits(limits?: { fileLimit: number; countLimit: numbe
 // The resume protocol needs a digest before the first chunk. Two bounded
 // passes over the original File avoid retaining a full-resolution copy in JS.
 async function slice(file: File, at: number, length: number) {
-  const part = await file.slice(at, at + length).arrayBuffer().catch(() => {
-    throw new Error('file_unavailable');
-  });
+  const part = await file
+    .slice(at, at + length)
+    .arrayBuffer()
+    .catch(() => {
+      throw new Error('file_unavailable');
+    });
   if (part.byteLength !== Math.min(length, file.size - at)) throw Error('file_unavailable');
   return new Uint8Array(part);
 }
@@ -91,12 +95,44 @@ export async function readFile(
 ) {
   if (!Number.isSafeInteger(item.bytes) || item.bytes < 1 || item.bytes > maxFile)
     throw new Error('attachment_size');
+  return cachedPreview(
+    api,
+    ['attachment', item.sessionId, item.id, item.hash],
+    item.name,
+    item.bytes,
+    valid,
+    async () => {
+      const latest = (await api.call('attachments', { id: item.id })).items[0];
+      if (
+        !latest?.messageId ||
+        latest.id !== item.id ||
+        latest.hash !== item.hash ||
+        latest.sessionId !== item.sessionId
+      )
+        throw Error('attachment_changed');
+    },
+    () => downloadAttachment(api, item, valid, progress),
+    item.hash,
+  );
+}
+
+async function downloadAttachment(
+  api: Api,
+  item: Stored,
+  valid: () => boolean,
+  progress: (n: number) => void,
+) {
   const reader = operationId();
   const result = new Uint8Array(item.bytes);
   const checksum = digest.create();
   for (let offset = 0; offset < item.bytes; ) {
     if (!valid()) throw new Error('connection_lost');
-    const res = await api.call('upload', { kind: 'read', id: item.id, offset, reader });
+    const res = await api.call('upload', {
+      kind: 'read',
+      id: item.id,
+      offset,
+      reader,
+    });
     if (
       res.id !== item.id ||
       !('content' in res) ||
@@ -118,7 +154,10 @@ export async function readFile(
 }
 
 export type ProjectEntry = Extract<Results['projectFiles'], { items: unknown }>['items'][number];
-export type FileLocation = {projectId: string; folder?: string} | {memberId: string; generated?: string} | {server: '1'};
+export type FileLocation =
+  | { projectId: string; folder?: string }
+  | { memberId: string; generated?: string }
+  | { server: '1' };
 export async function readProjectFile(
   api: Api,
   location: FileLocation,
@@ -126,14 +165,54 @@ export async function readProjectFile(
   item: ProjectEntry,
   valid: () => boolean,
   progress: (offset: number) => void,
+  resolvedLink = false,
 ) {
   if (!Number.isSafeInteger(item.bytes) || item.bytes < 0 || item.bytes > maxFile)
     throw new Error('project_file_too_large');
+  const download = () => downloadProjectFile(api, location, path, item, valid, progress);
+  if (!item.revision) return download();
+  return cachedPreview(
+    api,
+    ['file', location, path, item.revision],
+    item.name,
+    item.bytes,
+    valid,
+    async () => {
+      // The gallery has already resolved this exact file link on this open.
+      if (resolvedLink) return;
+      const parent = path.split('/').slice(0, -1).join('/');
+      const listing = await api.call('projectFiles', {
+        ...location,
+        path: parent,
+      });
+      if (
+        !('items' in listing) ||
+        !listing.items.some((i) => i.name === item.name && i.revision === item.revision)
+      )
+        throw Error('project_file_changed');
+    },
+    download,
+  );
+}
+
+async function downloadProjectFile(
+  api: Api,
+  location: FileLocation,
+  path: string,
+  item: ProjectEntry,
+  valid: () => boolean,
+  progress: (n: number) => void,
+) {
   const result = new Uint8Array(item.bytes);
   let offset = 0;
   do {
     if (!valid()) throw new Error('connection_lost');
-    const chunk = await api.call('projectFiles', { ...location, path, revision: item.revision, offset });
+    const chunk = await api.call('projectFiles', {
+      ...location,
+      path,
+      revision: item.revision,
+      offset,
+    });
     if (!valid()) throw new Error('connection_lost');
     if (
       !('content' in chunk) ||

@@ -102,14 +102,15 @@
 }
 .media-modal {
   position: fixed;
-  inset: 0;
+  /* Native window controls paint above even a modal dialog. */
+  inset: var(--caption-height) 0 0;
   margin: auto;
   padding: 0;
   background: transparent;
   color: var(--ink);
   border: none;
   max-width: 100%;
-  max-height: 100%;
+  max-height: calc(100dvh - var(--caption-height));
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -147,7 +148,7 @@
   color: white;
   background: #0b0e15;
   width: 100vw;
-  height: 100dvh;
+  height: calc(100dvh - var(--caption-height));
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
   user-select: none;
@@ -162,7 +163,17 @@
   padding: 8px 14px;
   font-size: 14px;
 }
+.photo-view header {
+  app-region: drag;
+}
+.photo-view header button {
+  app-region: no-drag;
+}
 .photo-view header strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   flex: 1;
 }
 .photo-view button {

@@ -68,6 +68,7 @@ export class IntentCheck {
     schema: Dict,
     signal: AbortSignal,
     guard?: () => boolean,
+    effort = 'low',
   ) {
     if (this.busy || signal.aborted) throw new Fault('intent_pending', 409);
     this.busy = true;
@@ -113,7 +114,7 @@ export class IntentCheck {
           threadId: id,
           input: [{ type: 'text', text: JSON.stringify(payload) }],
           outputSchema: schema,
-          effort: 'low',
+          effort,
         });
       if (!(await done.promise) || !this.active.body || signal.aborted)
         throw new Fault('intent_unavailable', 409);

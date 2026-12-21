@@ -432,6 +432,19 @@ export class Library {
     }
     return item;
   }
+  // Use the planned scope and actual executor, without requiring an active
+  // Worker. Keep private and delegate-only methods out of the choices.
+  routineSkills(owner: Member, executor: Member, selected: Set<string>, tools: Set<string>) {
+    const v = { owner, actor: executor, selected };
+    const out: { id: string; name: string; status: Status; requires: string[] }[] = [];
+    for (const row of this.l.db.prepare('SELECT data FROM library_current ORDER BY skill').iterate()) {
+      const r = JSON.parse(String(row.data)) as Revision;
+      if (r.deleted || !r.enabled || this.access(r, v) !== 'read') continue;
+      const item = this.present(r, v, false, tools);
+      if (item) out.push({ id: r.skillId, name: item.name, status: item.status, requires: r.requires });
+    }
+    return out;
+  }
   canGrant(owner: Member, skillId: string) {
     const r = this.at(safeId(skillId));
     if (!r || owner.role !== 'bot') return false;

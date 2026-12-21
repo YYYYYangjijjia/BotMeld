@@ -430,6 +430,19 @@ for await (const line of input) {
       result(id);
       break;
     }
+    case 'thread/compact/start':
+      if (p.threadId !== threadId) throw Error('wrong thread');
+      result(id);
+      turnId = 'fold-' + ++serial;
+      note('turn/started',{turn:{id:turnId,status:'inProgress'}});
+      item('started',{type:'contextCompaction',id:'fold'});
+      setTimeout(()=>{
+        note('thread/tokenUsage/updated',{tokenUsage:{modelContextWindow:258400,
+          last:{inputTokens:0,outputTokens:0,totalTokens:19265}}});
+        item('completed',{type:'contextCompaction',id:'fold'});
+        complete();
+      },150);
+      break;
     case 'thread/unsubscribe':
       result(id);
       break;
@@ -487,10 +500,18 @@ for await (const line of input) {
       const text = p.input[0].text.replace(/^(?:\[BotMeld (?:capabilities|project folders)[^\n]*\n)+/, '');
       if (p.threadId === 'dream') {
         const { records } = JSON.parse(text);
+        if (records.includes('check effort') && p.effort !== 'medium') {
+          reject(id);
+          break;
+        }
+        note('thread/tokenUsage/updated', { threadId, tokenUsage: {
+          total: { totalTokens: 150 }, last: { inputTokens: 132, cachedInputTokens: 32, outputTokens: 18 },
+        } });
         result(id, { turn: { id: 'selection' } });
         if (records.includes('blocked tool')) item('started', { type: 'commandExecution' });
         const items = records.slice(0, 4).map((record, source) => ({
           source, text: record === 'invent' ? 'a hallucinated value' : record.slice(0, 240),
+          core: !record.startsWith('ordinary'),
         }));
         const emit = () => {
           item('completed', { text: JSON.stringify({ items }) });
@@ -530,7 +551,7 @@ for await (const line of input) {
         break;
       }
       const previous = turnId;
-      turnId = 'turn-' + randomBytes(5).toString('hex') + '-' + ++serial;
+      turnId = text === 'idle-budget' ? 'idle-turn' : 'turn-' + randomBytes(5).toString('hex') + '-' + ++serial;
       const turn = { id: turnId, status: 'inProgress' };
       if (text === 'delayed-start') {
         result(id, { turn });
@@ -873,12 +894,21 @@ for await (const line of input) {
           });
         break;
       }
+      if (text.startsWith('idle-budget')) {
+        note('thread/tokenUsage/updated',{tokenUsage:{modelContextWindow:258400,
+          last:{inputTokens:210000,outputTokens:1111,totalTokens:211111}}});
+      }
+      if (text === 'compact-meter-fixture') {
+        item('started', { type: 'contextCompaction', id: 'compact' });
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        item('completed', { type: 'contextCompaction', id: 'compact' });
+      }
       if (text.endsWith('meter-fixture')) {
         item('started', { type: 'commandExecution', command: 'list' });
         item('completed', { type: 'commandExecution', exitCode: 0, status: 'completed' });
         const usage = (totalTokens, inputTokens, cachedInputTokens, outputTokens) =>
           note('thread/tokenUsage/updated', { tokenUsage: {
-            total: { totalTokens }, last: { inputTokens, cachedInputTokens, outputTokens }
+            modelContextWindow: 258400, total: { totalTokens }, last: { inputTokens, cachedInputTokens, outputTokens }
           } });
         usage(90103,100,72,3);
         usage(90103,100,72,3);
@@ -912,6 +942,10 @@ for await (const line of input) {
       complete('interrupted');
       break;
     case 'thread/turns/list':
+      if (p.threadId===threadId && p.itemsView==='notLoaded' && p.limit===1 && p.sortDirection==='desc') {
+        result(id,{data:[{id:'idle-turn',status:'completed'}]});
+        break;
+      }
       if (p.threadId !== threadId || p.itemsView !== 'full' || !missingSteer) {
         reject(id);
         break;

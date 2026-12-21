@@ -104,6 +104,10 @@ test('Codex reports only the last inference, ignores replay and withholds native
     },
   );
   assert.doesNotMatch(JSON.stringify(store.after(0)), /"reading"|"usage.sample"|"marker"/);
+  const current = state('boss')!.threads!.recent.find((r) => r.current)!;
+  assert.equal(current.used, 24);
+  assert.equal(current.capacity, 258400);
+  assert.equal(current.lastAt, now);
   now += 2 * 86_400_000;
   assert.equal(page().total.turns, 0);
   assert.equal(app.usage.page('codex', 7).total.turns, 1);
@@ -141,6 +145,17 @@ test('managed engine switches, resume and direct chat isolation with paired-devi
   await run('boss');
   cmd('temp', 'chat', { name: 'Quick', provider: 'claude' });
   await run('temp');
+  cmd('temp', 'model', { provider: 'antigravity', model: null });
+  await run('temp');
+  await run('temp');
+  assert.equal(app.store.db.prepare('SELECT count(*) n FROM engine_idle WHERE session=?').get('temp')?.n, 0);
+  const generations = state('boss')!.threads!.recent;
+  assert.equal(generations.find((g) => g.engine === 'antigravity')?.used, 50);
+  assert.equal(generations.find((g) => g.engine === 'antigravity')?.capacity, 100);
+  assert.equal(generations.find((g) => g.engine === 'claude')?.used, 206000);
+  assert.equal(app.store.db.prepare('SELECT last_input FROM thread_meter WHERE requests=2').get()?.last_input, 55);
+  assert.deepEqual(app.store.db.prepare('SELECT requests FROM thread_meter ORDER BY requests').all()
+    .map((row) => row.requests), [1, 2]);
   const stats = await request<ReturnType<UsageLedger['page']>>(admin, path);
   assert.equal(stats.total.turns, 2);
   assert.equal(stats.total.fresh, 14);
@@ -197,4 +212,351 @@ test('an unmetered project turn remains visible as unknown until the project is 
   const removed = app.usage.page('codex', 7);
   assert.equal(removed.total.turns, 0);
   assert.equal(removed.rows.length, 0);
+});
+
+test('manual Codex fold accepts only a native operation and keeps the early post-fold reading', async (t) => {
+  const { app, cmd, state, chat, replies, store } = team(t);
+  cmd('boss', 'bot', { name: 'Boss' });
+  await chat('boss', 'meter-fixture');
+  await until(() => replies('boss').length && !state('boss')?.active);
+  const view = () => state('boss')!.threads!;
+  const revision = view().compactToken!;
+  assert.ok(revision);
+  await app.command({ kind: 'compact', id: 'fold', sessionId: 'boss', revision });
+  assert.equal(view().compacting, true);
+  await until(() => !view().compacting);
+  assert.equal(view().recent[0]?.manual, 1);
+  assert.equal(view().recent[0]?.used, 19265);
+  assert.equal(view().compactToken, undefined);
+  assert.equal(replies('boss').length, 1);
+  assert.equal(store.db.prepare('SELECT requests FROM thread_meter').get()?.requests, 1);
+  await assert.rejects(
+    app.command({ kind: 'compact', id: 'duplicate', sessionId: 'boss', revision }),
+    /not_idle/,
+  );
+});
+
+test('Claude maintenance reopens an idle host without blocking another Bot or creating a second idle spell', async (t) => {
+  let now = Date.now();
+  const { app, cmd, state, chat, replies, store } = team(t, {
+    maxHosts: 1,
+    chatEngines: engineFixture(t),
+    clock: () => now,
+    idleCompact: true,
+    idleMs: { bot: 1000 },
+  });
+  await app.inspect('claude');
+  cmd('boss', 'bot', { name: 'Boss', provider: 'claude' });
+  cmd('other', 'bot', { name: 'Other' });
+  const view = () => state('boss')!.threads!;
+  await chat('boss', 'meter-fixture');
+  await until(() => state('boss')?.threads?.recent[0]?.threshold === 967000);
+  const revision = view().revision;
+  now += 54 * 60_000;
+  await app.sweep();
+  assert.equal(view().compacting, false);
+  assert.equal(state('boss')?.loaded, false);
+  now += 60_000;
+  await app.sweep();
+  assert.equal(view().compacting, true);
+  await until(() => store.db.prepare('SELECT 1 FROM thread_maintenance').get());
+  assert.equal(app.maintenance().active, 0);
+  assert.ok(app.maintenance().other > 0);
+  await chat('other', 'hi');
+  await until(() => replies('other').length > 0);
+  assert.equal(view().compacting, true);
+  await until(() => !view().compacting);
+  assert.equal(view().revision, revision);
+  assert.equal(view().recent[0]?.auto, 1);
+  assert.equal(view().compactToken, undefined);
+  assert.equal(replies('boss').length, 1);
+  now += 86_400_000;
+  await app.sweep();
+  assert.equal(store.db.prepare('SELECT count(*) n FROM thread_maintenance').get()?.n, 1);
+});
+
+test('idle readings use the same native generation across host reclamation and switches, never later tools', async (t) => {
+  let now = Date.now();
+  const { app, state, chat, replies, cmd, store } = team(t, {
+    clock: () => now, chatEngines: engineFixture(t), idleMs: { bot: 1000 },
+  });
+  await app.inspect('antigravity');
+  cmd('boss', 'bot', { name: 'Boss', provider: 'antigravity' });
+  const send = async (text: string) => {
+    const before = replies('boss').length;
+    await chat('boss', text);
+    await until(() => replies('boss').length > before && !state('boss')?.active && !state('boss')?.background);
+  };
+  const rows = () => store.db.prepare(`
+    SELECT u.engine,u.resumed,i.idle_ms,i.source,i.cache,i.fresh,i.reads,i.outcome
+    FROM engine_idle i JOIN engine_usage u USING(session,turn) ORDER BY i.started_at
+  `).all().map((r) => ({ ...r }));
+  await send('meter-fixture');
+  now += 40 * 60_000;
+  await app.sweep();
+  assert.equal(state('boss')!.loaded, false);
+  cmd('boss', 'model', { provider: 'codex', model: null });
+  await send('meter-fixture');
+  assert.deepEqual(rows(), []);
+  now += 60_000;
+  cmd('boss', 'model', { provider: 'antigravity', model: null });
+  await send('idle-sample-cold');
+  assert.deepEqual(rows(), [{
+    engine: 'antigravity', resumed: 1, idle_ms: 41 * 60_000, source: 'acp_update', cache: 'miss',
+    fresh: 101, reads: 0, outcome: 'completed',
+  }]);
+  assert.equal(app.usage.page('antigravity', 1).total.reads, 930);
+  for (const text of ['idle-sample-missing', 'idle-sample-final', 'hello', 'meter-fixture']) {
+    now += 5000;
+    await send(text);
+  }
+  assert.deepEqual(rows().slice(1).map((r) => [r.idle_ms, r.source, r.cache, r.reads]), [
+    [5000, 'acp_update', 'unknown', null],
+    [5000, 'acp_total', 'hit', 900],
+    [5000, null, 'unknown', null],
+    [5000, 'acp_update', 'hit', 30],
+  ]);
+  cmd('boss', 'model', { provider: 'codex', model: null });
+  await send('meter-fixture');
+  assert.deepEqual(rows().at(-1), {
+    engine: 'codex', resumed: 1, idle_ms: 80_000, source: 'codex_last', cache: 'hit',
+    fresh: 28, reads: 72, outcome: 'completed',
+  });
+  assert.doesNotMatch(JSON.stringify(store.after(0)), /"acpSource"|"acp_update"|"codex_last"/);
+  now += 31 * 86_400_000;
+  new UsageLedger(store, () => now);
+  assert.equal(store.db.prepare('SELECT count(*) n FROM engine_idle').get()?.n, 0);
+});
+
+test('ACP end_turn and a context reading are not a compaction confirmation', async (t) => {
+  const { app, cmd, state, chat, replies } = team(t, { chatEngines: engineFixture(t) });
+  await app.inspect('antigravity');
+  cmd('boss', 'bot', { name: 'Boss', provider: 'antigravity' });
+  await chat('boss', 'meter-fixture');
+  const view = () => state('boss')!.threads!;
+  await until(() => replies('boss').length && !state('boss')?.active);
+  const revision = view().compactToken;
+  assert.ok(view().canCompact && revision);
+  await app.command({ kind: 'compact', id: 'fold', sessionId: 'boss', revision });
+  await until(() => !view().compacting);
+  const item = view().recent[0]!;
+  assert.equal(item.unknown, true);
+  assert.equal(item.compactions, 0);
+  assert.equal(item.used, 54);
+  assert.equal(view().compactToken, undefined);
+  assert.equal(replies('boss').length, 1);
+});
+
+test('a message arriving during compaction is accepted and subsequently delivered once', async (t) => {
+  const { app, cmd, state, chat, replies } = team(t, { chatEngines: engineFixture(t) });
+  await app.inspect('claude');
+  cmd('boss', 'bot', { name: 'Boss', provider: 'claude' });
+  await chat('boss', 'meter-fixture');
+  const view = () => state('boss')!.threads!;
+  await until(() => state('boss')?.threads?.recent[0]?.threshold);
+  const revision = view().compactToken;
+  await app.command({ kind: 'compact', id: 'fold', sessionId: 'boss', revision });
+  await until(() => app.store.db.prepare('SELECT 1 FROM thread_maintenance').get());
+  await chat('boss', 'continue');
+  assert.ok(view().compacting);
+  assert.equal(state('boss')?.queue.length, 1);
+  await until(() => !state('boss')?.active && replies('boss').length === 2);
+  assert.equal(view().recent[0]?.manual, 1);
+  assert.notEqual(view().compactToken, revision);
+  assert.equal(app.store.db.prepare('SELECT requests FROM thread_meter').get()?.requests, 2);
+  await assert.rejects(
+    app.command({ kind: 'compact', id: 'stale', sessionId: 'boss', revision }),
+    /native_changed/,
+  );
+});
+
+for (const provider of ['codex','antigravity'] as const)
+  test(provider+' idle maintenance uses the estimated window, one private operation per completed request',async t=>{
+    let now=Date.now();
+    const {app,cmd,state,chat,store,replies}=team(t,{
+      clock:()=>now,chatEngines:engineFixture(t),idleMs:{bot:1000},
+    });
+    if(provider==='antigravity') await app.inspect(provider);
+    cmd('boss','bot',{name:'Boss',...(provider==='antigravity'&&{provider})});
+    const view=()=>state('boss')!.threads!;
+    await chat('boss','idle-budget');
+    await until(()=>replies('boss').length && !state('boss')?.active);
+    assert.ok(view().recent[0]?.used!>=200000);
+    now+=(provider==='codex'?114:39)*60000;
+    await app.sweep();
+    assert.equal(view().compacting,false);
+    assert.equal(state('boss')?.loaded,false);
+    now+=60000;
+    const count=()=>store.db.prepare("select count(*) n from thread_maintenance where mode='auto'").get()?.n;
+    const h = app.harness!;
+    const config = h.read({}).compaction!;
+    assert.equal(config.inherited[provider], 0);
+    await app.sweep();
+    assert.equal(view().compacting, false);
+    assert.equal(count(), 0);
+    h.save({ version: config.version, compaction: { [provider]: provider === 'codex' ? 120 : 45 } }, 'server');
+    await app.sweep();
+    await until(()=>!view().compacting);
+    assert.equal(count(),1);
+    assert.equal(view().recent[0]?.auto,provider==='codex'?1:0);
+    assert.equal(view().recent[0]?.unknown,provider==='antigravity');
+    await app.sweep();
+    now+=86400000;
+    await app.sweep();
+    assert.equal(count(),1);
+    assert.equal(replies('boss').length,1);
+  });
+
+test('Codex skips auto compaction if the native tail changed after idle reclamation',async t=>{
+  let now=Date.now();
+  const {app,cmd,state,chat,store,replies}=team(t,{clock:()=>now,idleMs:{bot:1000},harness:{}});
+  cmd('boss','bot',{name:'Boss'});
+  const h = app.harness!;
+  h.save({ version: h.read({}).compaction!.version, compaction: { codex: 120 } }, 'server');
+  await chat('boss','idle-budget-outdated');
+  await until(()=>replies('boss').length && !state('boss')?.active);
+  now+=115*60000;
+  await app.sweep();
+  await until(()=>!state('boss')!.threads!.compacting);
+  assert.equal(store.db.prepare('select count(*) n from thread_maintenance').get()?.n,0);
+});
+
+test('existing and new Workers inherit per-engine defaults without resetting explicit settings', t => {
+  const { app, cmd, l } = team(t, { harness: {} });
+  const project = { projectId: 'sample' };
+  const sid = cmd('home', 'project', { ...project, name: 'Lab', coordinatorName: 'Boss' }).sessionId;
+  const bot = l.actor(sid)!;
+  const worker = l.member(cmd(sid, 'worker', { name: 'First' }).workerId!);
+  const h = app.harness!;
+  const change = (scope: Record<string, string>, compaction: object) =>
+    h.save({ ...scope, version: h.read(scope).compaction!.version, compaction }, 'server');
+  const parent = { memberId: bot.id };
+  const child = { memberId: worker.id };
+  for (const m of [bot, worker]) {
+    const p = h.idlePolicy(m);
+    assert.deepEqual([p.codex, p.claude, p.antigravity], [0, 60, 0]);
+    assert.deepEqual([p.codexRotation, p.claudeRotation, p.antigravityRotation], [1, 2, 2]);
+  }
+  change({}, { codex: 120, claudeRotation: 0 });
+  change(project, { codexRotation: 2 });
+  assert.equal(h.idlePolicy(worker).codex, 120);
+  assert.equal(h.idlePolicy(worker).codexRotation, 2);
+  const previous = h.read(child).compaction!;
+  change(parent, { codex: 90, codexRotation: 0 });
+  assert.throws(() => h.save({ ...child, version: previous.version, compaction: {} }, 'server'), /stale_settings/);
+  const next = l.member(cmd(sid, 'worker', { name: 'Second' }).workerId!);
+  for (const m of [worker, next]) {
+    const p = h.idlePolicy(m);
+    assert.deepEqual([p.codex, p.codexRotation, p.claudeRotation], [90, 0, 0]);
+  }
+  change(child, { codex: 0, codexRotation: 1 });
+  change(parent, {});
+  assert.equal(h.idlePolicy(worker).codex, 0);
+  assert.equal(h.idlePolicy(worker).codexRotation, 1);
+  assert.equal(h.idlePolicy(next).codexRotation, 2);
+  change(child, {});
+  assert.deepEqual(h.idlePolicy(worker), h.idlePolicy(next));
+  for (const codexRotation of [-1, 3, 60]) assert.throws(() => change(project, { codexRotation }), /invalid_option/);
+});
+
+test('context settings inherit per scope, respect a disabled timer, and change the managed Claude window',async t=>{
+  let now=Date.now();
+  const {app,cmd,chat,state,l}=team(t,{clock:()=>now,chatEngines:engineFixture(t)});
+  await app.inspect('claude');
+  const sid=cmd('home','project',{projectId:'sample',name:'Lab',coordinatorName:'Boss'}).sessionId;
+  const member=l.actor(sid)!;
+  const h=app.harness!;
+  const change=(target:Record<string,string>,compaction:object)=>h.save({...target,compaction,version:h.read(target).compaction!.version},'server');
+  change({},{codex:90});
+  const project={projectId:'sample'};
+  const selected={memberId:member.id};
+  const previous=h.read(selected).compaction!;
+  change(project,{codex:0,antigravity:35});
+  assert.throws(()=>h.save({...selected,compaction:{codex:60},version:previous.version},'server'),/stale_settings/);
+  assert.equal(h.idlePolicy(member).codex,0);
+  change(selected,{codex:30});
+  assert.equal(h.idlePolicy(member).codex,30);
+  assert.equal(h.idlePolicy(member).antigravity,35);
+  change(selected,{});
+  assert.equal(h.idlePolicy(member).codex,0);
+  assert.throws(()=>change(project,{minimum:1}),/invalid_option/);
+  assert.throws(()=>change(project,{claudeWindow:111}),/invalid_option/);
+  assert.throws(()=>change(project,{antigravity:5}),/invalid_option/);
+  cmd('boss','bot',{name:'Private',provider:'claude'});
+  change({},{claudeWindow:300000,claude:0});
+  await chat('boss','meter-fixture');
+  const view=()=>state('boss')!.threads!;
+  await until(()=>view()?.recent[0]?.threshold===267000);
+  assert.equal(view().recent[0]?.capacity,300000);
+  assert.deepEqual(view().recent[0]?.breakdown,{messages:183000,autocompact_buffer:33000});
+  now+=55*60000;
+  await app.sweep();
+  assert.equal(view().compacting,false);
+});
+
+test('Antigravity threshold overrides are managed, per member and reset on the next launch', async t => {
+  const {app,cmd,chat,l,replies,state}=team(t,{chatEngines:engineFixture(t)});
+  await app.inspect('antigravity');
+  const sid=cmd('agybot','bot',{name:'Private',provider:'antigravity'}).sessionId;
+  const h=app.harness!;
+  const target={memberId:l.actor(sid)!.id};
+  const change=(antigravityWindow:number)=>h.save({...target,compaction:{antigravityWindow},
+    version:h.read(target).compaction!.version},'server');
+  assert.throws(()=>change(1),/invalid_option/);
+  change(400000);
+  await chat('agybot','window-test');
+  await until(()=>replies('agybot').length===1 && !state('agybot')?.active);
+  assert.equal(replies('agybot')[0]?.text,'400000');
+  change(0);
+  await chat('agybot','window-test');
+  await until(()=>replies('agybot').length===2 && !state('agybot')?.active);
+  assert.equal(replies('agybot')[1]?.text,'default');
+});
+
+test('a Bot can keep its native session and mute rotation independently of the idle timer', async t => {
+  let now = Date.now();
+  const {app, cmd, state, chat} = team(t, { clock: () => now, chatEngines: engineFixture(t) });
+  await app.inspect('claude');
+  cmd('boss','bot',{ name:'Boss', provider:'claude' });
+  await chat('boss','meter-fixture');
+  const view = () => state('boss')!.threads!;
+  await until(() => !!view()?.reminder);
+  const { token, earliest } = view().reminder!;
+  const revision = view().revision;
+  const answer = (id: string, action: string) => app.command({ id, sessionId:'boss', kind:'rotationHint', action, token });
+  await assert.rejects(answer('early','switch'), /native_changed/);
+  now = earliest;
+  await answer('day','day');
+  assert.equal(view().reminder?.earliest, now + 86_400_000);
+  await assert.rejects(answer('late','switch'), /native_changed/);
+  now += 86_400_000;
+  await answer('week','week');
+  assert.equal(view().reminder?.earliest, now + 7 * 86_400_000);
+  now += 7 * 86_400_000;
+  await answer('keep','continue');
+  assert.equal(view().reminder, undefined);
+  assert.equal(view().revision, revision);
+  await assert.rejects(answer('obsolete','switch'), /native_changed/);
+});
+
+test('a switched-away Claude thread can compact without disturbing the selected Codex thread', async t => {
+  let now = Date.now();
+  const { app, state, replies, chat, cmd } = team(t, {
+    clock: () => now, chatEngines: engineFixture(t), idleCompact: true,
+  });
+  await app.inspect('claude');
+  cmd('boss','bot',{ name:'Boss',provider:'claude' });
+  await chat('boss','meter-fixture');
+  const view = () => state('boss')!.threads!;
+  await until(() => !!view()?.reminder);
+  cmd('boss','model',{provider:'codex',model:null});
+  await chat('boss','hi');
+  await until(() => replies('boss').length === 2 && !state('boss')?.active);
+  const revision = view().revision;
+  now += 55 * 60_000;
+  await app.sweep();
+  await until(() => view().recent.some(r => r.engine==='claude' && r.auto===1));
+  assert.equal(view().revision,revision);
+  assert.equal(view().recent.find(r => r.current)?.engine,'codex');
+  assert.equal(replies('boss').length,2);
 });

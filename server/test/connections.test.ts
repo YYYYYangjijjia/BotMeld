@@ -428,3 +428,124 @@ test('only current grant failures affect account health until the same tool succ
   await update({ action: 'disable', version, serviceId });
   assert.equal(health().lastCall, undefined);
 });
+
+const schedule = {
+  time: '08:30', timeZone: 'UTC', weekdays: [1, 2, 3, 4, 5, 6, 7],
+  title: 'Review', text: 'research', mode: 'worker',
+};
+
+test('scheduled dependencies are explicit, versioned per Worker run, and rechecked on delivery', async (t) => {
+  const s = await setup(t);
+  const { serviceId, version } = await s.start([], true);
+  const { skillId } = await s.skill({ ownerId: 'alice', requires: ['research_lookup'] });
+  const toolId = serviceId + ':research_lookup';
+  const dependencies = ['skill:' + skillId, 'tool:' + toolId];
+  const desk = await request<ReturnType<typeof s.w.desk>>(s.admin, '/work?botId=alice&routineMode=worker');
+  for (const id of dependencies) assert.ok(desk.routineOptions?.some(o => o.id === id));
+  let serial = 0;
+  const send = (action: string, data: Record<string, unknown>) => s.w.board.command({
+    kind: 'routine', id: 'plan' + ++serial, sessionId: 'alice', action, ...data,
+  }).routine!;
+  for (const ids of [['skill:' + skillId], ['extension:unknown'], ['tool:other:research_lookup']])
+    assert.throws(() => send('create', { ...schedule, dependencies: ids }), /routine_dependency_unavailable/);
+  const r = send('create', { ...schedule, dependencies });
+  const routineId = r.id;
+  send('edit', { routineId, revision: 1, ...schedule });
+  const plan = () => s.w.desk('alice').routines[0]!;
+  assert.deepEqual(plan().dependencies, dependencies);
+  send('run', { routineId, revision: 2 });
+  const id = plan().runs[0]!.taskId!;
+  const m = s.worker(id);
+  assert.deepEqual(s.w.board.routines.runs.instructions(s.l.task(id)).dependencies, dependencies);
+  assert.deepEqual(s.l.task(id).skillIds, [skillId]);
+  assert.deepEqual(s.l.task(id).toolGrants, [{ id: toolId, version }]);
+  await s.app.sweep();
+  await until(() => s.l.state(m.sessionId)?.active?.phase === 'running');
+  const turn = s.l.state(m.sessionId)!.active!.turnId;
+  const check = () => s.w.board.routines.verifyDispatch(turn, m);
+  check();
+  assert.deepEqual(s.w.connections!.discover(m).map(t => t.toolId), [toolId]);
+  assert.equal(s.w.library!.request({ action: 'read', skillId }, m).kind, 'detail');
+  const changed = await s.update({ action: 'disable', serviceId, version });
+  assert.equal(plan().missingDependencies?.length, 2);
+  assert.throws(check, /routine_dependency_unavailable/);
+  await s.update({ action: 'enable', serviceId, version: changed.version });
+  assert.deepEqual(plan().missingDependencies, []);
+  assert.throws(check, /routine_dependency_unavailable/);
+  assert.equal(s.f.calls.length, 0);
+});
+
+test('revoked schedule dependencies skip only affected runs without firing a model or changing grants', async (t) => {
+  const s = await setup(t);
+  const { serviceId, version } = await s.start();
+  const dependencies = ['tool:' + serviceId + ':research_lookup'];
+  let serial = 0;
+  const send = (action: string, data: Record<string, unknown>) => s.w.board.command({
+    kind: 'routine', id: 'plan' + ++serial, sessionId: 'alice', action, ...data,
+  }).routine!;
+  const workerId = s.cmd('alice', 'worker', { name: 'Track' }).workerId!;
+  const plans = ['worker', 'followup', 'track'].map(mode =>
+    send('create', { ...schedule, mode, dependencies, ...(mode === 'track' && {workerId}) }));
+  await s.update({ action: 'disable', serviceId, version });
+  for (const p of plans) send('run', { routineId: p.id, revision: 1 });
+  for (const p of s.w.desk('alice').routines) {
+    assert.equal(p.last?.state, 'routine_dependency_unavailable');
+    assert.equal(p.status, 'active');
+    assert.equal(p.runs[0]?.taskId, undefined);
+    assert.throws(() => send('edit', { routineId: p.id, revision: 2, ...schedule }), /routine_dependency_unavailable/);
+    send('edit', { routineId: p.id, revision: 2, ...schedule, dependencies: [] });
+  }
+  assert.ok(s.w.desk('alice').routines.every(p => !p.dependencies));
+  assert.equal(s.l.state('alice')?.active, undefined);
+  assert.equal(s.f.calls.length, 0);
+});
+
+test('a tracked Worker is checked against its own current engine before saving and again before execution', async (t) => {
+  const s = await setup(t);
+  const { skillId } = await s.skill({ ownerId: 'alice', engines: ['codex'] });
+  const workerId = s.cmd('alice', 'worker', { name: 'Track' }).workerId!;
+  const send = (id: string, action: string, data: Record<string, unknown>) => s.w.board.command({
+    kind: 'routine', id, sessionId: 'alice', action, ...data,
+  }).routine!;
+  const data = { ...schedule, mode: 'track', workerId, dependencies: ['skill:' + skillId] };
+  const r = send('first', 'create', data);
+  s.store.transaction(() => s.l.putMember({ ...s.l.member(workerId), provider: 'claude', model: 'sonnet' }));
+  assert.throws(() => send('second', 'create', data), /routine_dependency_unavailable/);
+  send('check', 'run', { routineId: r.id, revision: 1 });
+  const plan = s.w.desk('alice').routines[0]!;
+  assert.equal(plan.last?.state, 'routine_dependency_unavailable');
+  assert.equal(plan.missingDependencies?.[0]?.issue, 'incompatible');
+  assert.equal(plan.runs[0]?.taskId, undefined);
+});
+
+test('native plans follow the exact enabled registration and never reauthorize a replaced plugin', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'bm-routine-codex-'));
+  const previous = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previous;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const write = (name: string) =>
+    writeFileSync(join(home, 'config.toml'), '[mcp_servers.example]\ncommand="' + name + '"\n');
+  write('fixture');
+  const s = await connected(t, Date.now, [], undefined, { harness: { extensions: true } });
+  t.after(() => s.server.close());
+  s.cmd('alice', 'bot', { name: 'Alice' });
+  const h = s.w.decisions.harness!;
+  const global = h.read({});
+  const key = global.extensions[0]!.key;
+  h.save({ version: global.version, flags: { write: true, [key]: true } });
+  const dependencies = ['extension:' + key];
+  const p = s.w.board.command({
+    kind: 'routine', id: 'plan', sessionId: 'alice', action: 'create', ...schedule, dependencies,
+  }).routine!;
+  write('replaced');
+  s.w.board.command({
+    kind: 'routine', id: 'trial', sessionId: 'alice', action: 'run', routineId: p.id, revision: 1,
+  });
+  const plan = s.w.desk('alice').routines[0]!;
+  assert.equal(plan.last?.state, 'routine_dependency_unavailable');
+  assert.equal(plan.runs[0]?.taskId, undefined);
+});

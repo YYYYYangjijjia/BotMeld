@@ -117,7 +117,19 @@ export type UpdateStatus = UpdatePreferences & {
 };
 export type UpdateCommand = 'status' | 'check' | 'download' | 'install' | UpdatePreferences;
 export type SystemPermission = 'granted' | 'denied' | 'ask' | 'unknown';
+// No paths supplied by the renderer. Each native host owns one pairing's directory.
+export type PreviewCommand =
+  | {kind:'list'; details?:boolean}
+  | {kind:'read'; key:string}
+  | {kind:'write'; key:string; bytes:Uint8Array}
+  | {kind:'remove'; keys:string[]};
+export type PreviewDirectory = {
+  directory:string;
+  items:{key:string;size:number;at:number;header?:string}[];
+};
+export type PreviewResult = PreviewDirectory | Uint8Array<ArrayBuffer> | null;
 export interface Platform {
+  previewCache?(command:PreviewCommand):Promise<Reply<PreviewResult>>;
   kind?: 'windows' | 'ios' | 'android';
   notificationPermission?(): Promise<Reply<SystemPermission>>;
   dismiss?(item: string): void;

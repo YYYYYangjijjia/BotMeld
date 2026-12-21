@@ -1,5 +1,7 @@
 # Windows 客户端更新与发布
 
+先核对[版本与组件兼容规范](versioning.md)。0.4.0 起草稿同时附上该标签对应的 Server tar.gz 和 SHA-256，发布前在独立目录解压验证。安装器和更新程序继续只读取 Windows 清单。
+
 [Windows x64 最新发布](https://github.com/YYYYYangjijjia/BotMeld/releases/latest) · [版本记录](https://github.com/YYYYYangjijjia/BotMeld/releases)
 
 ## 用户体验

@@ -104,6 +104,10 @@ export function Settings() {
           onClick={() => open({ kind: 'engine', usageOnly:true })}
         />
         <HarnessLink />
+        {data.account?.manage && home.dreamPolicy && (
+          <Row icon={Moon} titleText={tr('批量管理记忆整理')} detail={tr('Dreaming · 全局、项目和成员')}
+            onClick={() => open({ kind: 'dreamPolicy' })} />
+        )}
         <LibraryLink />
       </section>
       <ArchivePolicy key={home.quickArchiveDays} />
@@ -151,7 +155,7 @@ export function Settings() {
   );
 }
 export function Devices() {
-  const { api, client, open, data, say } = useUI(),
+  const { api, client, open, data, say, home } = useUI(),
     { run, busy } = useAction();
   const { value: info, error, retry } = useRead('devices', () => api.call('devices'), true);
   const [invite, set] = useState('');
@@ -185,7 +189,7 @@ export function Devices() {
         <Monitor size={18} />
         <div>
           {info?.devices.find(d=>d.id===self.deviceId)?.name??self.name}
-          <small>{connectionLabel(self)}</small>
+          <small>{connectionLabel(self)}{home.serverVersion && ' · Server ' + home.serverVersion}</small>
         </div>
       </div>
       <TransportSwitch client={client} />

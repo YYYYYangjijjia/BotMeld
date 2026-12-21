@@ -97,6 +97,12 @@ async function main() {
     launch: deferredCodex(cwd, process.env.BOTMELD_NATIVE_SUBAGENTS === '1'),
     harness: nativeLimits(process.env),
     modelDefaults: modelDefaults(process.env),
+    dreamDefaults: {
+      model: process.env.BOTMELD_DREAM_MODEL || 'gpt-6-luna',
+      effort: process.env.BOTMELD_DREAM_EFFORT || 'medium',
+      resetOnce: process.env.BOTMELD_DREAM_RESET_ONCE === '1',
+      crossEngine: process.env.BOTMELD_DREAM_CROSS_ENGINE === '1',
+    },
     projectCommandReviewer: process.env.BOTMELD_PROJECT_COMMAND_REVIEW === 'owner',
     fixedApproval: process.env.BOTMELD_APPROVAL_POLICY === undefined ? undefined : approval as 'never' | 'untrusted' | 'on-request',
     nativeProviders: [
@@ -109,6 +115,8 @@ async function main() {
     monitorTargets: monitorTargets(process.env.BOTMELD_MONITORS_FILE, cwd),
     approvalTtlMs: 24 * 60 * 60 * 1000,
     pressure: memoryPressure,
+    idleCompact: process.env.BOTMELD_IDLE_COMPACT !== '0',
+    workerRotation: process.env.BOTMELD_WORKER_ROTATION !== '0',
     historyChars: Number(process.env.BOTMELD_HISTORY_CHARS ?? 3600),
     maxHosts: Number(process.env.BOTMELD_MAX_HOSTS ?? 4),
     session: {

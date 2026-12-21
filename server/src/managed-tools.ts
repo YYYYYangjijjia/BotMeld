@@ -1,3 +1,4 @@
+import { serverVersion } from './version.ts';
 import { callHelp } from './service-outcome.ts';
 import { needsHuman } from './work/approval.ts';
 import { lstatSync } from 'node:fs';
@@ -136,7 +137,7 @@ export class ManagedTools {
       return send({
         protocolVersion: record(msg.params) ? msg.params.protocolVersion : undefined,
         capabilities: { tools: {} },
-        serverInfo: { name: 'botmeld', version: '1.0.0' },
+        serverInfo: { name: 'botmeld', version: serverVersion },
       });
     if (msg.method === 'tools/list') return send({ tools: this.catalog });
     if (msg.method === 'ping' || String(msg.method).startsWith('notifications/')) return send({});

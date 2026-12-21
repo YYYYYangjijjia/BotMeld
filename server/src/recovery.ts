@@ -62,6 +62,7 @@ const categories = {
     'invalid_text',
     'native_settings_pending',
     'resume_tools_unavailable',
+    'routine_dependency_unavailable',
     'context_full',
   ],
   permission: ['permission_denied', 'native_policy_mismatch', 'native_denied', 'native_capability_denied'],

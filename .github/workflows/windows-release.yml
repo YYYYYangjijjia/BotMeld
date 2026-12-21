@@ -63,6 +63,8 @@ jobs:
           if (!/^\d+\.\d+\.\d+(-beta\.\d+)?$/.test(version) || process.env.GITHUB_REF_NAME!=='v'+version)
             throw Error('Tag must match the Windows client version');
           NODE
+      - run: node scripts/version.mjs
+      - run: node --test scripts/version.test.mjs
       - run: npm ci --prefix server
       - run: npm ci --prefix clients
       - run: npm run verify --prefix server
@@ -151,10 +153,15 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: botmeld-windows-x64
           path: release
+      - name: Bundle Server from the same tested tag
+        run: node scripts/package-server.mjs release
       - name: Create a draft for review only
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,3 +1,5 @@
+import { serverVersion } from '../version.ts';
+import type { CompactResult, ContextReading } from '../context-policy.ts';
 import { delay, digest, Fault, inputText, object, record, string, type Dict } from '../common.ts';
 import { connectCodexSocket, withControlHost } from '../native/codex-socket.ts';
 import { managedFile, writerState } from './writers.ts';
@@ -77,7 +79,7 @@ async function catalog(wire: Wire) {
 
 export async function initialize(wire: Wire) {
   await wire.request('initialize', {
-    clientInfo: { name: 'botmeld', title: 'BotMeld', version: '0.1.0' },
+    clientInfo: { name: 'botmeld', title: 'BotMeld', version: serverVersion },
     capabilities: { experimentalApi: true },
   });
   wire.notify('initialized');
@@ -490,6 +492,54 @@ export class CodexSession {
     }
   }
 
+  private maintain?: (event: EngineEvent) => void;
+  get canCompact() {
+    return !this.closed && !this.shared && !this.maintain;
+  }
+
+  // A private thread may have advanced in another client after idle reclamation.
+  // Do not fetch items, open a turn, or use the lifetime token total to verify it.
+  async sameCompletedTurn(turn: string) {
+    const page=object(await this.wire.request('thread/turns/list',{
+      threadId:this.current, limit:1,sortDirection:'desc',itemsView:'notLoaded',
+    },3000));
+    const last=Array.isArray(page.data) && page.data[0];
+    return record(last) && last.id===turn && last.status==='completed';
+  }
+
+  async compact(): Promise<CompactResult> {
+    if (!this.canCompact || this.busy) throw new Fault('not_idle', 409);
+    if ((await accountKey(this.wire)) !== this.owner) throw new Fault('profile_changed', 409);
+    const done = Promise.withResolvers<boolean>();
+    let turn: string | undefined,
+      item = false,
+      reading: ContextReading | undefined;
+    const timer = setTimeout(() => done.resolve(false), 120_000);
+    this.maintain = (e) => {
+      if (e.type === 'engine.failed') return done.resolve(false);
+      if (e.type === 'turn.started' && !turn) turn = e.turnId;
+      if (!turn || !('turnId' in e) || e.turnId !== turn) return;
+      if (e.type === 'usage.updated' && e.capacity && e.postCompact)
+        reading = { contextTokens: e.contextTokens, capacity: e.capacity };
+      if (
+        e.type === 'tool.completed' &&
+        e.tool === 'contextCompaction' &&
+        (!e.status || e.status === 'completed')
+      )
+        item = true;
+      if (e.type === 'turn.completed') done.resolve(item && e.status === 'completed');
+    };
+    try {
+      // RPC success only acknowledges submission. The operation has its own turn.
+      await this.wire.request('thread/compact/start', { threadId: this.current });
+      const confirmed = await done.promise;
+      return { confirmed, reading: confirmed ? reading : undefined };
+    } finally {
+      clearTimeout(timer);
+      this.maintain = undefined;
+    }
+  }
+
   private receive(method: string, params: unknown, id?: RpcId) {
     if (this.closed) return;
     if (method === 'account/rateLimits/updated' && record(params) && id === undefined) {
@@ -538,6 +588,7 @@ export class CodexSession {
     if (this.shared && (params.turnId ?? (record(params.turn) && params.turn.id)) !== run?.id) return;
     const event = notification(method, params);
     if (!event) return;
+    if (this.maintain) return this.maintain(event);
     if (event.type === 'engine.failed') throw new Fault(event.code);
     if (!('turnId' in event)) return;
     if (this.finished.has(event.turnId)) {
@@ -743,6 +794,7 @@ export class CodexSession {
   close(): Promise<boolean> {
     if (!this.closing) {
       this.closed = true;
+      this.maintain?.({ type: 'engine.failed', code: 'engine_disconnected' });
       this.host?.capture();
       this.requests.cancel();
       this.bridge?.close();

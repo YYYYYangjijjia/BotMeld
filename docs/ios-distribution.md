@@ -1,5 +1,7 @@
 # iPhone 真机构建、安装与更新
 
+按[产品版本规范](versioning.md)独立构建。0.4.0 起 CI 检查双端清单，默认取三段数字营销版本。历史已公开版本只能沿用原下载。
+
 首次安装建议按[手机安装指南](ios-install.zh-CN.md)（[English](ios-install.md)）从应用源获取开发版。下文另供手动试装构建、排查签名问题和维护发布流程使用。
 
 在 siboot 的 **Tools → Sources → Add a source** 或 SideInstaller 的应用源页面添加下列地址，刷新后选择 BotMeld。公开下载无需 GitHub 登录。

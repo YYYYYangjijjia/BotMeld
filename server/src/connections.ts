@@ -190,7 +190,7 @@ export class Connections {
       (!g.source || this.work.messages.sourceCurrent(m.sessionId, g.source))
     );
   }
-  private permitted(c: Config, actor: Member, task?: Task) {
+  private permitted(c: Config, actor: Member, task?: Task, selected?: Set<string>) {
     if (!c.enabled || c.issue || !c.checkedAt || c.blocked.includes(actor.id)) return false;
     const owner = task ? this.l.bot(task.ownerId) : actor;
     if (task && c.scope === 'project' && (task.scope.kind !== 'project' || task.scope.id !== c.ownerId))
@@ -207,7 +207,7 @@ export class Connections {
     membership(this.l, owner);
     if (c.scope === 'project') {
       const turn = this.l.state(owner.sessionId)?.active;
-      const scope = turn && this.work.board.routines.scope(owner, turn.turnId);
+      const scope = selected ?? (turn && this.work.board.routines.scope(owner, turn.turnId));
       if (scope && !scope.has(c.ownerId!)) return false;
     }
     return this.scoped(c, owner);
@@ -275,6 +275,19 @@ export class Connections {
         if (task && !task.toolGrants?.some((g) => g.id === id && g.version === c.version)) return [];
         return [{ ...t, toolId: id, service: c.name, version: c.version }];
       });
+    });
+  }
+  // Preflight runs before the Worker has an active turn. Do not borrow the
+  // owner's unrelated active schedule or pretend that a grant already exists.
+  routineTools(owner: Member, executor: Member, projects: Set<string>, worker: boolean) {
+    return this.configs().flatMap(c => {
+      if (!c.allowed.length || !this.permitted(c, owner, undefined, projects) || c.blocked.includes(executor.id))
+        return [];
+      // A private Worker cannot inherit a project-scoped connection.
+      if (c.scope === 'project' && (worker || this.l.grant(owner.id, c.ownerId!).untilTurn)) return [];
+      return this.brief(c).map(t => ({
+        id: toolId(c, t), name: t.name, service: c.name, version: c.version,
+      }));
     });
   }
   private authOptions(project?: string) {
