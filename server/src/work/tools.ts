@@ -168,7 +168,7 @@ export function workTools(
     shared.push(
       localTool(
         'board_post',
-        'Post a short update to this project. Mention exact member IDs only when necessary.',
+        'Post a project update. Only explicit mentions (member IDs) or subscriptions wake recipients. Check notification status. For permissions use the actual work_job or directory_request call; posts cannot grant access.',
         {
           key,
           text: str('Short update.'),
@@ -473,7 +473,7 @@ export function workTools(
     ),
     localTool(
       'work_control',
-      'Apply a human instruction to one unambiguous task or review a submission. If ambiguous, omit taskId and ask the human to choose. Never guess.',
+      'Apply a human instruction or review one task. In a Worker access review use approve_command, deny_command or ask_user for that single pending operation, never add. If ambiguous ask the human. Never guess.',
       {
         key,
         taskId,

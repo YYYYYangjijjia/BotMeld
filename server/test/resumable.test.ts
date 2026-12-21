@@ -511,3 +511,98 @@ test('Worker pause waits until an already running foreground command finishes', 
   await until(() => l.task(id).status === 'paused');
   assert.ok(emitted('tool.completed'));
 });
+
+function auditProject(t: Parameters<typeof team>[0]) {
+  const starts: Operation[] = [];
+  const suite = team(t, {
+    harness: { network: true },
+    projectCommandReviewer: true,
+    jobs: {
+      runner: async (op) => {
+        if (op.action === 'start') starts.push(op);
+        return running;
+      },
+    },
+  });
+  const sid = suite.cmd('entry', 'project', project).sessionId!;
+  const dir = suite.w.files.workspace({ kind: 'project', id: 'study' });
+  mkdirSync(join(dir, '实验报告'));
+  const file = join(dir, '实验报告', 'audit.py');
+  writeFileSync(file, 'print(42)');
+  const brief = 'local-job:python3 实验报告/audit.py';
+  return { ...suite, starts, sid, file, brief };
+}
+test('one owner decision launches the exact Chinese-path script once without persistent project trust', async (t) => {
+  const { starts, app, sid, brief, task, l } = auditProject(t);
+  const id = task(sid, 'owner approves', brief);
+  await until(
+    () => starts.length === 1 && l.task(id).status === 'waiting' && !l.task(id).pendingQuestions.length,
+  );
+  const [q] = app.decisions.records.recent(id);
+  assert.equal(q!.actor, 'member');
+  assert.equal(q!.phase, 'applied');
+  assert.equal(q!.referral?.choice, 'accept');
+  assert.equal(app.harness!.read({ projectId: 'study' }).commandTrust!.enabled, false);
+  assert.equal(
+    starts[0]!.launch && 'argv' in starts[0]!.launch && starts[0]!.launch.argv[1],
+    '实验报告/audit.py',
+  );
+  await app.sweep();
+  assert.equal(starts.length, 1);
+});
+test('a job can fall back to a single human approval, and an edited script cannot use an earlier decision', async (t) => {
+  const { starts, app, sid, brief, file, task } = auditProject(t);
+  const id = task(sid, 'ask human', brief);
+  await until(() =>
+    app.decisions.list().items.some((c) => c.taskId === id && c.reason === 'manual_required'),
+  );
+  const [q] = app.decisions.list().items;
+  assert.equal(q!.commandGrant, undefined);
+  writeFileSync(file, 'print(73)');
+  const reply = {
+    kind: 'answer',
+    id: 'late',
+    sessionId: sid,
+    requestId: q!.requestId,
+    revision: q!.revision,
+    answer: { decision: 'accept' },
+  };
+  await assert.rejects(app.command({ ...reply, id: 'no-device' }), /device_admin_required/);
+  await app.store.fromDevice('server', () => app.command(reply));
+  assert.equal(starts.length, 0);
+  assert.notEqual(app.decisions.records.get(q!.requestId)?.phase, 'applied');
+});
+
+test('a sensitive script is held for a human even with project trust', async (t) => {
+  const { starts, app, sid, brief, file, task } = auditProject(t);
+  const { version } = app.harness!.read({ projectId: 'study' }).commandTrust!;
+  app.harness!.save({ projectId: 'study', version, commandTrust: true }, 'server');
+  writeFileSync(file, 'print("sudo")');
+  const id = task(sid, 'owner approves', brief);
+  await until(() => app.decisions.list().items.some((c) => c.taskId === id));
+  const [card] = app.decisions.list().items;
+  assert.equal(app.decisions.records.get(card!.requestId)?.referral, undefined);
+  assert.equal(card!.commandGrant, undefined);
+  assert.equal(starts.length, 0);
+});
+
+test(
+  'Linux runner checks approved bytes again before launching a script',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const { root, starts, sid, brief, file, task } = auditProject(t);
+    task(sid, 'owner approves', brief);
+    await until(() => starts.length === 1);
+    const run = linuxRunner(join(root, 'supervisor'));
+    const op = starts[0]!;
+    const status = async (op: Operation) => ((await run(op)) as { status: string }).status;
+    let current = await status(op);
+    for (let n = 0; n < 20 && ['running', 'unknown'].includes(current); n++) {
+      await new Promise((r) => setTimeout(r, 80));
+      current = await status({ ...op, action: 'status', launch: undefined });
+    }
+    assert.equal(current, 'succeeded');
+    writeFileSync(file, 'print(731)');
+    assert.equal(await status({ ...op, id: 'job_' + randomBytes(16).toString('hex') }), 'failed');
+  },
+);

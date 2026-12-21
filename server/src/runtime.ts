@@ -282,6 +282,7 @@ export class Runtime {
     if (options.harness || options.chatEngines)
       this.harness = new Harness(this.work, options.harness ?? {}, (scope) => this.work.files.writable(scope), options.fixedApproval ?? options.session?.approvalPolicy, this.devices, options.projectCommandReviewer);
     this.decisions.harness = this.harness;
+    this.decisions.remote = () => this.directories?.remote;
     this.work.jobs = new BackgroundJobs(this.work,this.clock,()=>this.schedule(),this.harness,options.jobs);
     this.work.board.routines.runs.canSearch = (member) => member.provider !== 'antigravity' && !!this.harness?.effective(member).web;
     this.deviceActions = new DeviceActions(this.devices, this.work);
@@ -835,6 +836,10 @@ export class Runtime {
         const remember = 'decision' in answer && answer.rememberRead;
         const projectGrant = 'decision' in answer && answer.rememberProject;
         const dir = request.request.kind === 'approval' && request.request.directory;
+        if (request.request.kind === 'approval' && request.request.job && 'decision' in answer &&
+            answer.decision === 'accept' && !c.id.startsWith('rule_') &&
+            (!device || (device !== 'server' && !this.devices.device(device).manage)))
+          throw new Fault('device_admin_required',403);
         if (projectGrant) {
           const host = s.host;
           const harness = this.harness;
@@ -859,8 +864,9 @@ export class Runtime {
         } else {
           this.store.transaction(() => {
             if (dir && 'decision' in answer && answer.decision === 'accept') {
-              if (!this.directories || !current || !c.revision || c.id.startsWith('rule_')) throw new Fault('directory_denied',403);
-              this.directories.check(state, dir, device, c.requestId);
+              if (!this.directories || !current || !c.revision) throw new Fault('directory_denied',403);
+              if (c.id.startsWith('rule_')) this.directories.remote.acceptReviewed(state, dir, c.requestId);
+              else this.directories.check(state, dir, device, c.requestId);
             }
             Object.assign(receipt, this.decisions.records.start(c));
           });
@@ -2274,6 +2280,16 @@ export class Runtime {
         void this.run(s, async () => {
           if (state.active?.turnId !== turnId || this.decisions.get(requestId)?.available) return;
           try {
+            const q = this.decisions.records.get(requestId);
+            if (q?.phase !== 'open' || !state.active.questions.some(item => item.requestId === requestId)) return;
+            // Only our own still-blocked tools can be refused without touching
+            // the rest of the turn. Never replay an uncertain native operation.
+            if (q.via === 'botmeld_ask' && q.request.kind === 'approval' &&
+                (q.request.directory || q.request.job) && q.request.choices.includes('decline') && s.host) {
+              this.decisions.records.expire(requestId);
+              s.host.answer(requestId, {decision:'decline'});
+              return;
+            }
             await this.execute(s, {
               kind: 'stop',
               id: localId('halt', requestId),

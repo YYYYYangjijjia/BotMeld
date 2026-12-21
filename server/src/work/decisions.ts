@@ -5,6 +5,7 @@ import type { Ledger } from './ledger.ts';
 import { binding, RequestRecords, type RequestRecord } from './requests.ts';
 import { fields, localId, sameScope, type Member } from './model.ts';
 import type { Harness } from '../harness.ts';
+import type { RemoteFiles } from './remote-files.ts';
 
 type Answer = Extract<Command, { kind: 'answer' }>;
 
@@ -15,6 +16,7 @@ export class Decisions {
   readonly clock: () => number;
   readonly records: RequestRecords;
   harness?: Harness;
+  remote?: () => RemoteFiles | undefined;
   constructor(l: Ledger, clock: () => number) {
     this.l = l;
     this.clock = clock;
@@ -106,7 +108,7 @@ export class Decisions {
   // Bind to the current assignment, never to a Worker's creator or a former
   // owner. Re-evaluate this at submission as well as when projecting the card.
   private approval(q: RequestRecord, path: string[]) {
-    if (!this.harness || q.via !== 'native' || q.request.kind !== 'approval') return;
+    if (!this.harness || q.request.kind !== 'approval') return;
     const worker = this.l.actor(q.executorSession);
     const state = this.l.state(q.executorSession);
     if (!worker || worker.departure || worker.archived || state?.active?.turnId !== q.turnId ||
@@ -120,6 +122,23 @@ export class Decisions {
           t.version !== q.taskVersion || t.stop || t.assignedBy !== owner.id || t.ownerId !== owner.id ||
           !sameScope(t.scope, worker.scope) || !['waiting', 'running'].includes(t.status)) return;
     }
+    if (q.via === 'botmeld_ask' && worker.role === 'worker') {
+      const { directory, job } = q.request;
+      const grant = directory?.remote
+        ? this.remote?.()?.review(state, directory)
+        : job?.reviewable && this.harness.jobPolicy(worker, owner)?.version === job.policy
+          ? job.pin
+          : undefined;
+      if (!grant) return;
+      return {
+        consult: true,
+        personal: true,
+        automatic: false,
+        commandGrant: grant,
+        sessionId: owner.sessionId,
+      };
+    }
+    if (q.via !== 'native') return;
     const result = this.harness.evaluate(worker, owner, q.request);
     if (result) return { ...result, sessionId: owner.sessionId };
   }
@@ -138,7 +157,20 @@ export class Decisions {
     const q = this.records.get(id);
     if (!q || q.request.kind !== 'approval') return;
     const f = this.referee(q, this.route(q).path);
-    if (f && !f.choice && f.session === session) return { command: q.request.command, cwd: q.request.cwd };
+    if (f && !f.choice && f.session === session) {
+      const remote = q.request.directory?.remote;
+      if (remote)
+        return {
+          remoteDirectory: {
+            node: remote.nodeId,
+            path: remote.path,
+            mode: remote.mode,
+            scope: remote.scope,
+            expires: remote.expires,
+          },
+        };
+      return { command: q.request.command, cwd: q.request.cwd, background: !!q.request.job };
+    }
   }
   decide(id: string, session: string, decision: 'accept' | 'decline' | 'ask') {
     const q = this.records.get(id);
@@ -300,7 +332,14 @@ export class Decisions {
         kind: 'answer',
         requestId: q.requestId,
         revision: route.revision,
-        answer: rule.decision ? { decision: rule.decision } : { answers: { answer: [rule.answer] } },
+        answer: rule.decision
+          ? {
+              decision: rule.decision,
+              ...(rule.decision === 'accept' &&
+                q.request.kind === 'approval' &&
+                q.request.directory?.remote && { remoteId: q.request.directory.remote.id }),
+            }
+          : { answers: { answer: [rule.answer] } },
       });
     }
     return pending;

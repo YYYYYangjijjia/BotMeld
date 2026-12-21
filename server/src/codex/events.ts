@@ -45,6 +45,7 @@ export type Decision =
       files?: FileAction[];
       grantRoot?: string;
       directory?: import('../directory-access.ts').DirectoryRequest;
+      job?: { pin: string; policy: string; reviewable: boolean };
       restriction?: 'missing_target' | 'broader_permission' | 'unsupported_operation';
       nested?: true;
     };

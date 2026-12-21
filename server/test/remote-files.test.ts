@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { connected, request } from './connected.ts';
@@ -174,7 +174,7 @@ test('declined proposal has no grant, lost deletion response is reconciled read-
   assert.equal(calls.filter((x) => x.action === 'delete').length, 1);
 });
 test('delegation needs owner opt-in, narrows to current Worker and follows live revocation', async (t) => {
-  const { open, admin, wait, io, task, worker, app, l, sid, access } = await setup(t);
+  const { open, admin, wait, io, task, worker, app, l, sid, access, control } = await setup(t);
   const { body, grant } = await open({ ...base, mode: 'write', scope: 'bot', delegate: true });
   await request(admin, '/commands', body);
   await wait();
@@ -186,12 +186,66 @@ test('delegation needs owner opt-in, narrows to current Worker and follows live 
   assert.match(await read({}), /approval_required/);
   const share = { ...base, action: 'share', mode: 'read', grantId: grant.id, taskId };
   assert.match(await io(share), /worker/);
+  control(sid, taskId, 'add', 'Continue with the existing evidence');
+  await until(() => l.task(taskId).progress === 'examined 2');
+  control(sid, taskId, 'add', 'Include a summary');
+  await until(() => l.task(taskId).progress === 'examined 3');
   assert.match(await read({}), /keep.txt/);
   assert.match(await read({ action: 'create', path: 'input/out.txt', content: 'no' }), /approval_required/);
   await request(admin, '/directories', { kind: 'revokeRemote', grantId: grant.id });
   assert.match(await read({}), /approval_required/);
   app.work.jobs!.nodeAccess = () => undefined;
   await assert.rejects(read({}), /remote_node_not_linked/);
+});
+
+test('a task grant survives an in-flight supplement but not a new run or a changed folder', async (t) => {
+  const { task, worker, l, io, sid, access, control, hook, folder } = await setup(t, true);
+  const taskId = task(sid, 'audit');
+  await until(() => l.task(taskId).progress === 'examined 1');
+  const member = worker(taskId);
+  const run = (args: Dict) =>
+    access.remote.tool(l.state(member.sessionId)!).run(args, new AbortController().signal);
+  const list = { ...base, action: 'list' };
+  const { grantId } = JSON.parse(await io({ ...base, action: 'share', mode: 'read', taskId }));
+  hook.after = (args, result) => {
+    if (args.action === 'list') {
+      hook.after = (_, next) => next;
+      control(sid, taskId, 'add', 'Check the remaining files');
+    }
+    return result;
+  };
+  assert.match(await run(list), /keep.txt/);
+  await until(() => l.task(taskId).progress === 'examined 2');
+  assert.equal(JSON.parse(await run({ action: 'status', grantId })).status, 'authorized');
+  assert.match(await run({ ...base, action: 'prepare', mode: 'read' }), /already_authorized/);
+  assert.match(await run({ ...list, path: 'input/new', action: 'create', content: 'no' }), /approval_required/);
+  renameSync(folder, folder + '.original');
+  mkdirSync(folder);
+  await assert.rejects(run({ ...base, action: 'probe' }), /remote_changed/);
+  control(sid, taskId, 'pause');
+  await until(() => l.task(taskId).status === 'paused');
+  assert.equal(access.remote.history()[0]!.status, 'expired');
+  control(sid, taskId, 'resume');
+  await until(() => l.task(taskId).progress === 'examined 4');
+  assert.match(await run(list), /approval_required/);
+});
+
+test('unapproved drafts stay pinned to their exact version across supplements', async (t) => {
+  const { task, worker, l, sid, access, control } = await setup(t);
+  const taskId = task(sid, 'audit');
+  await until(() => l.task(taskId).progress === 'examined 1');
+  const state = l.state(worker(taskId).sessionId)!;
+  const prepare = async () =>
+    JSON.parse(await access.remote.tool(state).run(
+      { ...base, action: 'prepare', mode: 'read' }, new AbortController().signal,
+    )).directory_request;
+  const old = await prepare();
+  control(sid, taskId, 'add', 'Please continue');
+  await until(() => l.task(taskId).progress === 'examined 2');
+  const next = await prepare();
+  assert.notEqual(next.path, old.path);
+  assert.throws(() => access.remote.request(state, old.path, old.mode), /remote_plan_expired/);
+  assert.equal(access.remote.request(state, next.path, next.mode)?.remote?.assignment?.version, 2);
 });
 
 test('owner review reuses the registered project scope, never transfers full power to a Worker', async (t) => {
@@ -285,4 +339,48 @@ test('revoking an in-flight manifest stops before the next file', async (t) => {
   await request(admin, '/commands', body);
   assert.match((await wait())!, /revoked/);
   assert.equal(calls.filter((x) => x.action === 'delete').length, 1);
+});
+
+test('a task directory request wakes only the assigning Bot and its answer grants exactly that directory', async (t) => {
+  const { app, sid, task, cmd, l, w } = await setup(t, true);
+  const owner = cmd(sid, 'bot', { name: 'Reviewer', projectId: 'study' });
+  for (const mode of ['read', 'write']) {
+    const id = task(sid, 'owner approves', 'directory-review:' + mode, { ownerId: owner.memberId });
+    await until(() => l.task(id).status === 'submitted', 6000);
+    const [q] = app.decisions.records.recent(id);
+    assert.equal(q!.actor, 'member');
+    assert.equal(q!.viaSession, owner.sessionId);
+    assert.equal(q!.phase, 'applied');
+    assert.equal(q!.referral?.choice, 'accept');
+    assert.equal(l.task(id).version, q!.taskVersion);
+    assert.match(w.read(owner.memberId!, id, 1).markdown, /keep\.txt/);
+    assert.equal(app.decisions.counts().total, 0);
+  }
+});
+
+test('a remote approval without delegated power stays human; expiry releases only the blocked call', async (t) => {
+  const { app, sid, task, l, advance, worker, state } = await setup(t);
+  const id = task(sid, 'owner approves', 'directory-review:read');
+  await until(() => app.decisions.counts().total === 1);
+  const [card] = app.decisions.list().items;
+  assert.equal(card!.automatic, undefined);
+  advance(901_000);
+  await app.sweep();
+  await until(() => l.task(id).status === 'submitted');
+  assert.equal(app.decisions.records.get(card!.requestId)?.phase, 'expired');
+  assert.equal(state(worker(id).sessionId)?.review, undefined);
+  assert.equal(app.directories!.remote.history().length, 0);
+});
+
+test('a delegable directory permits an owner decision on the same folder but not a write upgrade', async (t) => {
+  const { app, open, wait, admin, sid, task, l } = await setup(t);
+  const { body } = await open({ ...base, mode: 'read', scope: 'bot', delegate: true });
+  await request(admin, '/commands', body);
+  await wait();
+  const id = task(sid, 'owner approves', 'directory-review:read');
+  await until(() => l.task(id).status === 'submitted', 6000);
+  assert.equal(app.decisions.records.recent(id)[0]!.actor, 'member');
+  const second = task(sid, 'owner approves', 'directory-review:write');
+  await until(() => app.decisions.list().items.some((x) => x.taskId === second));
+  assert.equal(app.decisions.records.recent(second).length, 0);
 });

@@ -1,5 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { workTools } from '../src/work/tools.ts';
 import { team } from './team.ts';
 import { until } from './util.ts';
 
@@ -59,6 +60,42 @@ test('mentions bypass ordinary subscribers, delivery is deduplicated, autonomous
   assert.equal(inbox(carol).length, 2);
   assert.equal(await script(bob, 'board_subscribe', { key: 'sub', mode: 'always' }), 'human_preference');
   assert.throws(() => board.page(c, 'other'), /project_not_found/);
+});
+
+test('Worker board receipts distinguish text from a directed wake and retries do not wake twice', async (t) => {
+  const { w, l, alice, a, task, worker, inbox, page } = setup(t);
+  const id = task(alice, 'audit');
+  await until(() => l.task(id).progress);
+  const m = worker(id);
+  const tool = workTools(w, m, l.state(m.sessionId)!).find((x) => x.name === 'board_post')!;
+  const post = async (key: string, mentions?: string[]) =>
+    JSON.parse(await tool.run({ key, text: '@Alice please check access', mentions }, new AbortController().signal));
+  const plain = await post('plain');
+  assert.equal(plain.notification.status, 'no_recipients');
+  assert.match(plain.notification.hint, /mentions/);
+  assert.equal(inbox(alice).length, 0);
+  const directed = await post('direct', [a, a]);
+  assert.equal(directed.notification.status, 'wake_queued');
+  assert.deepEqual(directed.notification.mentions, [{ memberId: a, status: 'wake_queued' }]);
+  await until(() => inbox(alice)[0]?.state === 'delivered');
+  assert.deepEqual(await post('direct', [a, a]), directed);
+  assert.equal(inbox(alice).length, 1);
+  assert.equal(page().length, 2);
+});
+
+test('Bot receipts summarize subscriber wakes without disclosing subscriber identities', async (t) => {
+  const { alice, bob, carol, b, c, send, script } = setup(t);
+  const post = async (key: string) => JSON.parse(await script(alice, 'board_post', { key, text: 'update' }));
+  send(bob, 'subscribe', { mode: 'always', wake: false });
+  const silent = await post('one');
+  assert.equal(silent.notification.status, 'recorded_only');
+  send(carol, 'subscribe', { mode: 'always' });
+  const mixed = await post('two');
+  assert.equal(mixed.notification.status, 'wake_queued');
+  for (const receipt of [silent, mixed]) {
+    assert.deepEqual(receipt.notification.mentions, []);
+    assert.ok(!JSON.stringify(receipt).includes(b) && !JSON.stringify(receipt).includes(c));
+  }
 });
 
 test('board sources must have been seen, revisions notify readers and propagate only along declared links', async (t) => {
@@ -271,7 +308,12 @@ test('repeated automated mentions are rate limited per sender and target, never 
   const { alice, bob, b, send, script, inbox, replies } = setup(t, { clock: () => now });
   const post = (i: number) =>
     script(alice, 'board_post', { key: 'note' + i, text: 'note ' + i, mentions: [b] });
-  for (let i = 0; i < 10; i++) await post(i);
+  for (let i = 0; i < 10; i++) {
+    const { notification } = JSON.parse(await post(i));
+    const status = i < 8 ? 'wake_queued' : 'recorded_only';
+    assert.equal(notification.status, status);
+    assert.deepEqual(notification.mentions, [{ memberId: b, status }]);
+  }
   await until(() => replies(bob).length === 8);
   assert.equal(inbox(bob).filter((n) => n.state === 'recorded').length, 2);
   send(alice, 'post', { text: 'human', mentions: [b] });

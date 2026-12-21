@@ -1,5 +1,6 @@
 """Per-job Linux supervisor. Sent over stdin, with no resident host agent."""
 import base64
+import hashlib
 import json
 import os
 import re
@@ -37,6 +38,16 @@ def save(path, value):
 
 def project_command(request):
     if "rootDir" not in request:
+        if "scriptHash" in request:
+            cwd = Path(request["cwd"])
+            script = cwd / request["argv"][1]
+            if not script.is_relative_to(cwd) or script.resolve(strict=True) != script:
+                raise ValueError("invalid script path")
+            st = script.stat()
+            if not script.is_file() or st.st_nlink != 1 or st.st_size > 2 * 1024 * 1024:
+                raise ValueError("invalid script")
+            if hashlib.sha256(script.read_bytes()).hexdigest() != request["scriptHash"]:
+                raise ValueError("changed script")
         return request["cwd"], request["argv"]
 
     def within(base, name, directory=False):

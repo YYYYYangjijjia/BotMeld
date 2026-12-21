@@ -94,7 +94,18 @@ const assignment = (t: Task): Assignment => ({
   run: t.run,
   version: t.version,
 });
-const matches = (a: Assignment | undefined, t: Task | undefined) =>
+// A granted folder belongs to this assignment, not to the wording of its
+// brief. Require a complete chain of supplements, including for old grants
+// loaded from disk. Drafts, live approvals and one-shot actions stay exact.
+function onlySupplements(version: number, t: Task) {
+  const count = t.version - version;
+  if (!Number.isSafeInteger(version) || version < 1 || count <= 0 || count > t.interventions.length)
+    return false;
+  return t.interventions.slice(-count).every(
+    (i, index) => i.version === version + index + 1 && i.action === 'add' && !i.decision,
+  );
+}
+const matches = (a: Assignment | undefined, t: Task | undefined, appliedTaskGrant = false) =>
   !!a &&
   !!t &&
   !t.stop &&
@@ -102,7 +113,8 @@ const matches = (a: Assignment | undefined, t: Task | undefined) =>
   a.taskId === t.id &&
   a.worker === t.executorId &&
   a.run === t.run &&
-  a.version === t.version &&
+  (a.version === t.version ||
+    (appliedTaskGrant && t.assignedBy === t.ownerId && onlySupplements(a.version, t))) &&
   ['running', 'waiting', 'queued', 'paused'].includes(t.status);
 
 function names(value: unknown) {
@@ -231,6 +243,18 @@ export class RemoteFiles {
       const parent = this.get(g.parentGrant);
       if (!parent.extraRoot || parent.parentGrant || this.status(parent) !== 'authorized') return 'changed';
     }
+    if (g.assigned && g.request) {
+      const q = this.app.decisions.records.get(g.request);
+      if (
+        q?.phase !== 'applied' ||
+        q.actor !== 'member' ||
+        q.referral?.choice !== 'accept' ||
+        q.request.kind !== 'approval' ||
+        q.request.directory?.remote?.id !== g.id ||
+        q.viaSession !== this.app.work.ledger.lookup(g.owner)?.sessionId
+      )
+        return 'unconfirmed';
+    }
     if (!g.assigned) {
       const q = g.request && this.app.decisions.records.get(g.request);
       if (
@@ -256,13 +280,20 @@ export class RemoteFiles {
       bot.archived ||
       bot.departure ||
       role(bot) !== g.roleVersion ||
-      (g.assigned && this.authority(bot) !== g.assigned) ||
+      (g.assigned &&
+        (g.assigned.startsWith(prefix)
+          ? !this.delegable(g, this.get(g.assigned))
+          : this.authority(bot) !== g.assigned)) ||
       !this.app.work.jobs?.fileNodes(g.project).some((n) => n.version === g.nodeVersion)
     )
       return 'changed';
     if (g.assignment) {
       const task = l.current(g.actor);
-      if (!matches(g.assignment, task) || task?.ownerId !== g.owner || task.scope.id !== g.project)
+      if (
+        !matches(g.assignment, task, g.scope === 'task') ||
+        task?.ownerId !== g.owner ||
+        task.scope.id !== g.project
+      )
         return 'expired';
     }
     if (g.scope === 'turn' && l.state(g.session)?.active?.turnId !== g.turn) return 'expired';
@@ -277,6 +308,24 @@ export class RemoteFiles {
     const personal = h.read({ memberId: bot.id }).accountAccess;
     if (personal?.enabled) return personal.version;
   }
+  // Automatic decisions against an explicit grant require the same probed
+  // directory. For a narrower child, share() verifies the ancestor over SSH.
+  private delegable(g: RemotePlan, parent: Grant) {
+    return (
+      parent.scope === 'bot' &&
+      parent.delegate &&
+      !parent.assigned &&
+      !parent.extraRoot &&
+      parent.actor === g.owner &&
+      parent.owner === g.owner &&
+      parent.nodeVersion === g.nodeVersion &&
+      parent.identity === g.identity &&
+      parent.path === g.path &&
+      parent.folderIdentity === g.folderIdentity &&
+      (parent.mode === 'write' || parent.mode === g.mode) &&
+      this.status(parent) === 'authorized'
+    );
+  }
   private limited(owner: string, n: Node, path: string) {
     return this.grants(owner).some(
       (g) =>
@@ -287,7 +336,7 @@ export class RemoteFiles {
     return this.grants(a.bot.id).flatMap((g) => {
       if (g.nodeVersion !== n.version || this.status(g) !== 'authorized') return [];
       if (g.actor === a.member.id && g.session === a.member.sessionId) return [g];
-      const share = g.shares?.find((t) => matches(t, a.task));
+      const share = g.shares?.find((t) => matches(t, a.task, true));
       return share && g.delegate && g.actor === a.bot.id
         ? [{ ...g, path: share.path, folderIdentity: share.folderIdentity, mode: share.mode }]
         : [];
@@ -373,6 +422,62 @@ export class RemoteFiles {
       this.save(g);
     }
   }
+  // A Worker can ask for a subset of its assigner's standing project rights.
+  // Never delegate attaching a root, deleting, changing policy or granting to a Bot.
+  review(s: State, dir: DirectoryRequest) {
+    const g = dir.remote;
+    if (
+      !g ||
+      !g.assignment ||
+      g.extraRoot ||
+      g.parentGrant ||
+      g.files ||
+      g.delegate ||
+      g.readOnly ||
+      (g.scope !== 'task' && g.scope !== 'turn') ||
+      (g.mode !== 'read' && g.mode !== 'write') ||
+      g.session !== s.id ||
+      g.turn !== s.active?.turnId ||
+      g.confirmBy <= this.now() ||
+      dir.pin !== digest(g) ||
+      !within(g.path, g.root)
+    )
+      return;
+    try {
+      const a = this.context(s);
+      if (
+        a.member.role !== 'worker' ||
+        a.member.id !== g.actor ||
+        a.bot.id !== g.owner ||
+        a.task?.assignedBy !== g.owner ||
+        !matches(g.assignment, a.task) ||
+        role(a.bot) !== g.roleVersion ||
+        !sameScope(a.bot.scope, a.member.scope)
+      )
+        return;
+      const n = this.node(a, g.nodeId, g.mode === 'write');
+      if (
+        g.nodeVersion !== n.version ||
+        g.project !== n.projectId ||
+        g.host !== n.host ||
+        !g.root.endsWith('/' + n.root) ||
+        (g.mode === 'write' && this.limited(g.owner, n, g.path))
+      )
+        return;
+      if (this.app.harness?.read({ memberId: g.owner }).review !== 'auto') return;
+      return this.authority(a.bot) ?? this.grants(g.owner).find((parent) => this.delegable(g, parent))?.id;
+    } catch (e) {
+      if (!(e instanceof Fault)) throw e;
+    }
+  }
+  acceptReviewed(s: State, dir: DirectoryRequest, requestId: string) {
+    const assigned = this.review(s, dir);
+    if (!assigned) throw new Fault('remote_delegation_denied', 403);
+    const grant: Grant = { ...dir.remote!, assigned, request: requestId, issued: this.now() };
+    this.db
+      .prepare('INSERT INTO remote_access VALUES(?,?,?)')
+      .run(grant.id, grant.owner, JSON.stringify(grant));
+  }
   // This is called only on the authenticated answer path. The grant remains
   // unusable until the engine's corresponding live request is marked applied.
   accept(s: State, dir: DirectoryRequest, device: string, requestId: string) {
@@ -421,6 +526,7 @@ export class RemoteFiles {
       g.session !== s.id ||
       g.turn !== s.active?.turnId ||
       g.actor !== a.member.id ||
+      (g.assignment && !matches(g.assignment, a.task)) ||
       (g.mode === 'read' ? 'read' : 'write') !== mode ||
       this.node(a, g.nodeId, mode === 'write').version !== g.nodeVersion
     )
@@ -646,7 +752,7 @@ export class RemoteFiles {
         g.session !== s.id ||
         g.actor !== a.member.id ||
         g.owner !== a.bot.id ||
-        (g.assignment && !matches(g.assignment, a.task))
+        (g.assignment && !matches(g.assignment, a.task, action === 'status' && g.scope === 'task'))
       )
         throw new Fault('remote_grant_not_found', 404);
       if (action === 'status' && (!g.files || this.status(g) !== 'authorized')) return this.report(g);
@@ -1047,6 +1153,8 @@ export class RemoteFiles {
         candidate.confirmBy > now &&
         candidate.turn === turn &&
         candidate.session === s.id &&
+        candidate.assignment?.version === g.assignment?.version &&
+        candidate.assignment?.run === g.assignment?.run &&
         candidate.nodeVersion === n.version &&
         candidate.identity === g.identity &&
         candidate.path === g.path &&

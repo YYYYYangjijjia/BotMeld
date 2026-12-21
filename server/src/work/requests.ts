@@ -159,6 +159,12 @@ export class RequestRecords {
       if (q?.phase === 'received') this.save(q, 'uncertain', reason);
     });
   }
+  expire(id: string) {
+    this.store.transaction(() => {
+      const q = this.get(id);
+      if (q?.phase === 'open') this.save(q, 'expired', 'request_expired');
+    });
+  }
   refused(id: string) {
     this.store.transaction(() => {
       const q = this.get(id);
@@ -196,7 +202,9 @@ export class RequestRecords {
       const q = this.get(e.requestId);
       if (!q || q.executorSession !== sessionId || q.turnId !== e.turnId) return;
       if (e.reason === 'answered') {
-        if (q.phase === 'received') this.save(q, q.request.kind==='approval' && q.request.directory ? 'applied' : 'submitted', e.reason);
+        if (q.phase === 'received') this.save(q, q.request.kind==='approval' && (q.request.directory || q.request.job) ? 'applied' : 'submitted', e.reason);
+      } else if (q.phase === 'received' && q.request.kind === 'approval' && q.request.job && e.reason === 'resolved') {
+        this.save(q, 'expired', 'job_not_started');
       } else if (q.phase === 'open') this.save(q, 'expired', e.reason);
       else if (q.phase === 'received') this.save(q, 'uncertain', e.reason);
       return;

@@ -268,7 +268,39 @@ export class Harness {
   accountReview() {
     return this.ownerReview && this.review() === 'auto';
   }
-  // A detached process has no approval channel. Never infer permission from a one-shot approval.
+  // A detached launch runs as the service account. Its policy must be
+  // current both when the owner is asked and when the answer arrives.
+  jobPolicy(worker: Member, owner: Member) {
+    if (
+      worker.role !== 'worker' ||
+      worker.scope.kind !== 'project' ||
+      owner.role !== 'bot' ||
+      owner.scope.kind !== 'project' ||
+      owner.scope.id !== worker.scope.id ||
+      worker.archived ||
+      owner.archived ||
+      worker.departure ||
+      owner.departure ||
+      !this.allowsJob(worker, owner)
+    )
+      return;
+    const views = [worker, owner].map((m) => this.view(target(m), false));
+    if (views.some((v) => !v.network?.enabled)) return;
+    const personal = this.account(owner);
+    const reviewable = this.accountReview() || !!personal?.enabled;
+    return {
+      reviewable,
+      version: digest([
+        worker.id,
+        owner.id,
+        views.map((v) => v.version),
+        personal?.version,
+        this.trust(worker.scope.id).version,
+        reviewable,
+      ]),
+    };
+  }
+  // Standing permission for detached launches, independent of one-shot decisions.
   allowsJob(worker: Member, owner: Member, localCommand?: string) {
     if (
       this.review() !== 'auto' ||

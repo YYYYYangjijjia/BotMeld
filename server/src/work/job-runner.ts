@@ -24,7 +24,7 @@ export type Experiment = {
   consumed?: string;
 };
 export type Launch =
-  | Pick<Profile, 'cwd' | 'argv'>
+  | (Pick<Profile, 'cwd' | 'argv'> & { scriptHash?: string })
   | { rootDir: string; script: string; cwd: string; args: string[]; python?: string };
 export type Operation = {
   host: string;

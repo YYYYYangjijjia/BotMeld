@@ -61,6 +61,15 @@ function assigned(text) {
   if (!brief && !text.startsWith('The human updated this assignment.')) return false;
   assignment = JSON.parse(text.slice(text.indexOf('{')));
   const { taskId, version } = assignment;
+  if (brief && assignment.brief.startsWith('local-job:')) {
+    if (assignment.continuation) call('submitted','work_submit',{key:'finished',taskId,version,summary:'done',markdown:'done'});
+    else call('job','work_job',{taskId,version,action:'start',command:assignment.brief.slice(10),key:'audit',next:'verify'});
+    return true;
+  }
+  if (brief && assignment.brief.startsWith('directory-review:')) {
+    call('prepare-remote','remote_files',{action:'prepare',nodeId:'gpu',path:'input',scope:'task',mode:assignment.brief.slice(17)});
+    return true;
+  }
   if (assignment.brief === 'foreground-command') {
     const command = {type:'commandExecution',id:'current',command:'python3 train.py'};
     item('started',command);
@@ -260,6 +269,12 @@ for await (const line of input) {
         call('grant-remote', 'directory_request', plan.directory_request);
         continue;
       }
+    }
+    if (assignment?.brief?.startsWith('directory-review:') && (id==='remote-result' ||
+      (id==='grant-remote' && !value?.contentItems?.[0]?.text.startsWith('{')))) {
+      call('submitted','work_submit',{key:'receipt',taskId:assignment.taskId,version:assignment.version,
+        summary:'directory',markdown:value?.contentItems?.[0]?.text || 'failure'});
+      continue;
     }
     if (id === 'grant-remote' && value?.success && value.contentItems[0].text.startsWith('{')) {
       const { nodeId, path, grantId, next } = JSON.parse(value.contentItems[0].text);

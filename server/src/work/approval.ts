@@ -80,7 +80,7 @@ export function ordinaryAccess(cwd: string, request: Approval) {
 // An eligible script still needs a fresh decision by the assigning Bot.
 // Never route arbitrary shell, inline code, installs or external paths here.
 export function projectRun(cwd: string, command: string) {
-  if (command.length > 1024 || !/^[\w./ -]+$/.test(command)) return false;
+  if (command.length > 1024 || !/^[\w./ \p{L}\p{N}\p{M}-]+$/u.test(command)) return false;
   const [bin, ...args] = command.trim().split(/ +/);
   const tail = args.join(' ');
   if (['npm','pnpm','yarn','bun'].includes(bin!))

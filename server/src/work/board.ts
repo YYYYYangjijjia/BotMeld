@@ -45,6 +45,7 @@ type Subscription = {
   expiresAt?: number;
   claimed?: string;
 };
+type WakeStatus = 'wake_queued' | 'recorded_only';
 type BoardReceipt = {
   id: string;
   sessionId: string;
@@ -52,6 +53,11 @@ type BoardReceipt = {
   seq: number;
   at: number;
   post?: Ref;
+  notification?: {
+    status: WakeStatus | 'no_recipients';
+    mentions: { memberId: string; status: WakeStatus }[];
+    hint?: string;
+  };
   reminderId?: string;
   routine?: ReturnType<Routines['command']>;
   subscriptionId?: string;
@@ -224,7 +230,10 @@ export class Board {
           check('text', 'mentions', 'reply', 'report', 'messageId', 'version', 'confirmed', 'replaces');
           if (caller && c.kind !== 'post') throw new Fault('human_required', 403);
           receipt.post = ref(this.publish(c, m, project!, caller));
-          if (caller) this.l.usage(m, project!, 'contact', caller.turnId);
+          if (caller) {
+            receipt.notification = this.notification(receipt.post);
+            this.l.usage(m, project!, 'contact', caller.turnId);
+          }
           break;
         }
         case 'subscribe':
@@ -545,6 +554,22 @@ export class Board {
     if (Number(used.n) >= 8) return 'recorded';
     db.prepare('INSERT INTO board_wakes VALUES(?,?,?,?)').run(p.projectId, p.senderId, m.id, p.at);
     return 'pending';
+  }
+  // Snapshot the actual routing decision before scheduling. Retries return the same
+  // receipt. Only explicitly addressed members may be identified to the sender.
+  private notification(post: Ref): BoardReceipt['notification'] {
+    const notices = this.notices.forSource(postKey(post));
+    const mentions = notices.filter((n) => n.source === 'mention').map((n) => ({
+      memberId: n.memberId,
+      status: n.state === 'pending' ? 'wake_queued' as const : 'recorded_only' as const,
+    }));
+    return {
+      status: !notices.length ? 'no_recipients' : notices.some((n) => n.state === 'pending') ? 'wake_queued' : 'recorded_only',
+      mentions,
+      hint: !mentions.length
+        ? 'No direct recipients. Names in the text do not notify anyone. Address members by ID in mentions.'
+        : 'A queued wake does not confirm delivery or approval. Do not repeat a recorded-only notice.',
+    };
   }
   private broadcast(p: Post, prior?: Post) {
     const projectId = p.projectId;

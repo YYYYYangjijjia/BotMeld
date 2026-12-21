@@ -35,7 +35,11 @@ export function toolContent(text: string, image?: string) {
   return [{ type: 'image', mimeType: image.slice(5, separator), data: image.slice(separator + 8) }];
 }
 type Origin = RpcId | ToolReply;
-type Pending = { rpcId: Origin; turnId: string; request: Decision; dynamic: boolean };
+type JobReview = {
+  request: Extract<Decision,{kind:'approval'}>;
+  accept: (requestId:string) => unknown;
+};
+type Pending = { rpcId: Origin; turnId: string; request: Decision; dynamic: boolean; job?: JobReview };
 // Registered by trusted server code only. The model cannot supply a caller,
 // a tool implementation, or declare its own side effects.
 export type LocalTool = {
@@ -44,6 +48,7 @@ export type LocalTool = {
   inputSchema: Dict;
   tracked?: boolean;
   approval?: (args: Dict) => Extract<Decision, {kind:"approval"}>;
+  reviewJob?: (args: Dict) => JobReview | undefined;
   run: (args: Dict, signal: AbortSignal) => Promise<string>;
 };
 
@@ -165,7 +170,18 @@ export class Requests {
   open(rpcId: Origin, method: string, p: Dict, files?: FileAction[]) {
     if (this.calls.has(rpcId) || [...this.pending.values()].some((v) => v.rpcId === rpcId)) return;
     const tool = method === 'item/tool/call' ? this.tools.find((t) => t.name === p.tool) : undefined;
-    if (tool && !tool.approval && typeof p.turnId === 'string' && record(p.arguments) && this.size < 32) {
+    let job: JobReview | undefined;
+    if (tool?.reviewJob && typeof p.turnId === 'string' && record(p.arguments) && this.size < 32) {
+      try {
+        job = tool.reviewJob(p.arguments);
+      } catch (e) {
+        const text = e instanceof Fault ? e.code : 'job_unavailable';
+        if (typeof rpcId === 'function') rpcId(false, text);
+        else this.wire.respond(rpcId, { success: false, contentItems: [{ type: 'inputText', text }] });
+        return;
+      }
+    }
+    if (tool && !tool.approval && !job && typeof p.turnId === 'string' && record(p.arguments) && this.size < 32) {
       const controller = new AbortController();
       this.calls.set(rpcId, { turn: p.turnId, controller });
       const imageMode = tool.name === 'attachment_read' && p.arguments.mode === 'image';
@@ -186,7 +202,7 @@ export class Requests {
     }
     let request: Decision | undefined;
     try {
-      request = tool?.approval ? tool.approval(object(p.arguments)) : parseRequest(method, p, files);
+      request = job?.request ?? (tool?.approval ? tool.approval(object(p.arguments)) : parseRequest(method, p, files));
     } catch (e) {
       if (!(e instanceof Fault)) throw e;
     }
@@ -195,7 +211,7 @@ export class Requests {
       return;
     }
     const requestId = randomBytes(12).toString('hex');
-    this.pending.set(requestId, { rpcId, turnId: p.turnId, request, dynamic: method === 'item/tool/call' });
+    this.pending.set(requestId, { rpcId, turnId: p.turnId, request, dynamic: method === 'item/tool/call', job });
     this.emit({
       type: 'request.opened',
       requestId,
@@ -231,6 +247,27 @@ export class Requests {
     if (!pending) throw new Fault('request_expired', 409);
     const { rpcId, request, dynamic } = pending;
     if (request.kind === 'approval') {
+      if (pending.job && dynamic && 'decision' in answer && request.choices.includes(answer.decision)) {
+        let text = JSON.stringify({
+          started: false,
+          reason: 'declined',
+          next: 'Do not retry. Report the blocker.',
+        });
+        let success = true;
+        if (answer.decision === 'accept') {
+          try {
+            text = JSON.stringify(pending.job.accept(id));
+          } catch (e) {
+            if (!(e instanceof Fault)) throw e;
+            success = false;
+            text = e.code;
+          }
+        }
+        if (typeof rpcId === 'function') rpcId(success, text);
+        else this.wire.respond(rpcId, { success, contentItems: [{ type: 'inputText', text }] });
+        this.finish(id, pending, success ? 'answered' : 'resolved');
+        return;
+      }
       if (request.directory && dynamic && 'decision' in answer && request.choices.includes(answer.decision)) {
         const remote = request.directory.remote;
         const text = answer.decision !== 'accept' ? 'Directory access declined. Do not retry.'
