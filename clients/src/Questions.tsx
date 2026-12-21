@@ -1,4 +1,5 @@
 import { tr, translated } from './locale.ts';
+import { RemoteApproval } from './RemoteAccess.tsx';
 import { useState } from 'react';
 import { Check, ChevronRight, MessageCircleReply, MessageSquareText, ShieldCheck } from 'lucide-react';
 import type { Issue } from './api.ts';
@@ -82,6 +83,7 @@ export function Question({ issue: i }: { issue: Issue }) {
   const live = pending.some((v) => v.requestId === i.requestId && v.revision === i.revision && !v.automatic);
   const disabled = !online || !live || closed || busy;
   const folder = q.kind === 'approval' ? q.directory : undefined;
+  const remote = folder?.remote;
   const owner = useRead('devices', () => api.call('devices'), true, !!(folder?.ownerOnly && live && data.account?.manage));
   const canApprove = !!data.account?.manage && (!folder?.ownerOnly || !!owner.value?.self?.owner);
   const subject = folder?.rememberRead && folder.mode === 'read'
@@ -134,6 +136,10 @@ export function Question({ issue: i }: { issue: Issue }) {
       </div>
       {q.kind === 'approval' ? (
         <>
+          {remote ? <>
+            <RemoteApproval plan={remote} live={live} />
+            {live && !canApprove && <small>{folder?.ownerOnly ? tr('请在最高权限设备上确认关联。') : tr('请在管理设备上批准目录访问。')}</small>}
+          </> : <>
           <h3>{q.directory ? tr('目录访问授权') : q.operation === 'command' ? tr('执行命令') : tr('写入文件')}</h3>
           {q.directory && <>
             <strong>{q.directory.mode==='write'?tr('可读写'):tr('只读')} · <bdi>{q.directory.path}</bdi></strong>
@@ -146,6 +152,7 @@ export function Question({ issue: i }: { issue: Issue }) {
             </>}
           </>}
           <p>{q.detail}</p>
+          </>}
           {q.command && <pre>{q.command}</pre>}
           {q.cwd && <small>{tr("工作目录 ·")} {q.cwd}</small>}
           {q.files?.map((f, n) => (
@@ -165,9 +172,9 @@ export function Question({ issue: i }: { issue: Issue }) {
                     disabled={disabled || (!!folder && opt==='accept' && !canApprove)}
                     key={opt}
                     className={opt === 'accept' ? 'primary' : 'secondary'}
-                    onClick={() => action({ decision: opt })}
+                    onClick={() => action({ decision: opt, ...(remote && opt === 'accept' && {remoteId:remote.id}) })}
                   >
-                    {responses[opt]}
+                    {remote && opt==='accept' ? remote.files ? tr('允许删除这 {0} 个文件',remote.files.length) : tr('按上述范围授权') : responses[opt]}
                   </button>
                 ))}
               {i.commandGrant && canApprove && q.choices.includes('accept') && (
@@ -263,7 +270,7 @@ export function Question({ issue: i }: { issue: Issue }) {
             {i.actor === 'member' ? tr(' · 助手处理') : i.actor === 'user' ? tr(' · 人工处理') : ''}
             {i.answer && 'decision' in i.answer && ' · ' + (i.answer.rememberProject ? tr('始终允许此项目运行命令') : i.answer.rememberRead && folder
               ? tr('始终允许 {0} 只读', memberName(home, folder.subject))
-              : responses[i.answer.decision])}
+              : i.answer.remoteId ? tr('按上述范围授权') : responses[i.answer.decision])}
           </div>
           {i.answer && 'answers' in i.answer && <p>{Object.values(i.answer.answers).flat().join('\n')}</p>}
           <div className="milestones">

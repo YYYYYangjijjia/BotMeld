@@ -129,6 +129,7 @@ export class History {
           'project_visit',
           'native_session',
           'directory_files',
+          'remote_files',
           'attachment_read',
           'attachment_search',
           'quick_read',

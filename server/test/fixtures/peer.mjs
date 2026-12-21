@@ -254,6 +254,19 @@ for await (const line of input) {
       call('delegate-folder','work_delegate',{key:'read',title:'Folder',brief:'research'});
       continue;
     }
+    if (id === 'prepare-remote' && value?.success) {
+      const plan = JSON.parse(value.contentItems[0].text);
+      if (plan.directory_request) {
+        call('grant-remote', 'directory_request', plan.directory_request);
+        continue;
+      }
+    }
+    if (id === 'grant-remote' && value?.success && value.contentItems[0].text.startsWith('{')) {
+      const { nodeId, path, grantId, next } = JSON.parse(value.contentItems[0].text);
+      call('remote-result', 'remote_files', next.startsWith('Call') ?
+        {action:'apply', grantId} : {action:'list', nodeId, path});
+      continue;
+    }
     if (id === 'folder-grant' && value?.success) {
       call('folder-result','directory_files',{path:'Data/Study/note.md'});
       continue;
@@ -662,6 +675,10 @@ for await (const line of input) {
       }
       if (text === 'Test delegate folder') {
         call('folder-before-delegation','directory_request',{path:'Data/Study',mode:'read',reason:'Delegate notes'});
+        break;
+      }
+      if (text.startsWith('Test remote:')) {
+        call('prepare-remote','remote_files',{action:'prepare', ...JSON.parse(text.slice(12))});
         break;
       }
       if (text === 'Test folder request') {

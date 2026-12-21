@@ -50,7 +50,7 @@ export type Decision =
     };
 export type Answer =
   | { answers: Record<string, string[]> }
-  | { decision: 'accept' | 'decline' | 'cancel'; rememberRead?: true; rememberProject?: string };
+  | { decision: 'accept' | 'decline' | 'cancel'; remoteId?: string; rememberRead?: true; rememberProject?: string };
 export type TurnStatus = 'completed' | 'interrupted' | 'failed';
 type Issue =
   | 'quota_exhausted'

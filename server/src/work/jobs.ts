@@ -145,6 +145,17 @@ export class BackgroundJobs {
       !!this.db.prepare('SELECT 1 FROM work_jobs WHERE task=? AND id=? AND pending=1').get(t.id, t.jobId)
     );
   }
+  // Only operator-registered project roots with a live node ACL may be probed.
+  // File authorizations and job launch rights are checked separately.
+  hasFileRoot(project: string) {
+    return this.nodes.some((n) => n.projectId === project);
+  }
+  fileNodes(project: string) {
+    return this.nodes.flatMap(node => {
+      const grant = node.projectId === project && this.nodeAccess?.(node);
+      return grant ? [{ ...node, name: grant.name, version: digest([node, grant.revision]) }] : [];
+    });
+  }
   available(owner: Member) {
     if (
       owner.role !== 'bot' ||

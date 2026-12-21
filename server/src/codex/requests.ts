@@ -232,7 +232,11 @@ export class Requests {
     const { rpcId, request, dynamic } = pending;
     if (request.kind === 'approval') {
       if (request.directory && dynamic && 'decision' in answer && request.choices.includes(answer.decision)) {
-        const text = answer.decision === 'accept' ? 'Directory access granted for this work.' : 'Directory access declined. Do not retry.';
+        const remote = request.directory.remote;
+        const text = answer.decision !== 'accept' ? 'Directory access declined. Do not retry.'
+          : remote ? JSON.stringify({ authorized: true, executed: false, grantId: remote.id, nodeId: remote.nodeId,
+            path: remote.path, next: remote.mode === 'delete' ? 'Call remote_files apply with this grantId, then verify receipts.' : 'Use remote_files on this path now. Verify results.' })
+          : 'Directory access granted for this work.';
         if (typeof rpcId === 'function') rpcId(true,text);
         else this.wire.respond(rpcId,{success:true,contentItems:[{type:'inputText',text}]});
         this.finish(id,pending,'answered');

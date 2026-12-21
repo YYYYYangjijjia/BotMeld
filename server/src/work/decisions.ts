@@ -338,6 +338,8 @@ export class Decisions {
     if (q.request.kind === 'approval') {
       if (!('decision' in c.answer) || !q.request.choices.includes(c.answer.decision))
         throw new Fault('invalid_decision', 400);
+      if (c.answer.decision === 'accept' && q.request.directory?.remote?.id !== c.answer.remoteId)
+        throw new Fault('invalid_decision', 400);
       if (c.answer.rememberProject && (!r.projectId || !c.revision || c.answer.decision !== 'accept' ||
           c.id.startsWith('rule_') || this.approval(q, r.path)?.personal ||
           this.approval(q, r.path)?.commandGrant !== c.answer.rememberProject))

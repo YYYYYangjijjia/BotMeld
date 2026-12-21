@@ -27,6 +27,7 @@ import {
   withDirectory,
 } from './repositories/paths.ts';
 import { fields, oneOf, sameScope, type Member } from './work/model.ts';
+import { RemoteFiles, type RemotePlan } from './work/remote-files.ts';
 import type { LocalTool } from './codex/requests.ts';
 
 type Mode = 'none' | 'read' | 'write' | 'ask';
@@ -90,6 +91,7 @@ export type DirectoryRequest = {
   subject: string;
   rememberRead?: true;
   ownerOnly?: true;
+  remote?: RemotePlan;
 };
 
 const match = (rules: Rule[], path: string) =>
@@ -97,9 +99,11 @@ const match = (rules: Rule[], path: string) =>
 export class DirectoryAccess {
   private readonly app: Runtime;
   private readonly roots: Roots;
-  constructor(app: Runtime, roots: Roots) {
+  readonly remote: RemoteFiles;
+  constructor(app: Runtime, roots: Roots, runner?: ConstructorParameters<typeof RemoteFiles>[2]) {
     this.app = app;
     this.roots = roots;
+    this.remote = new RemoteFiles(app, s => this.context(s), runner);
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS directory_rules(scope TEXT NOT NULL,path TEXT NOT NULL,mode TEXT NOT NULL,pin TEXT NOT NULL,PRIMARY KEY(scope,path)) STRICT',
     );
@@ -257,7 +261,7 @@ export class DirectoryAccess {
         const custom = (bot ? own : global).find((r) => r.path === alias)?.mode;
         try {
           if (!valid) throw blocked();
-          const p = this.policy({ settings: { own, global }, writable, grants: [] }, path);
+          const p = this.policy({ settings: { own, global }, writable, grants: [], account: bot && this.app.harness?.effective(bot).account }, path);
           return {
             path,
             custom,
@@ -281,7 +285,7 @@ export class DirectoryAccess {
           };
         }
       });
-    return { items, management: !bot, version: selected ? this.editVersion(version, selected) : version };
+    return { items, ...(!selected && peer?.manage && { remote: this.remote.history(bot?.id) }), management: !bot, version: selected ? this.editVersion(version, selected) : version };
   }
   save(input: unknown, peer?: Peer) {
     fields(input, ['memberId', 'version', 'path', 'mode', 'enableWrites']);
@@ -472,7 +476,7 @@ export class DirectoryAccess {
       .flatMap(([sid, tid]) => this.app.decisions.records.directoryGrants(sid, tid))
       .flatMap((q) => {
         const grant = q.request.kind === 'approval' && q.request.directory;
-        return grant &&
+        return grant && !grant.remote &&
           grant.subject === bot.id &&
           grant.version === settings.version &&
           q.deviceId &&
@@ -480,7 +484,7 @@ export class DirectoryAccess {
           ? [grant]
           : [];
       });
-    return { bot, member, settings, writable, grants, account: member.role === 'bot' && this.app.harness?.effective(member).account };
+    return { bot, member, task, settings, writable, grants, account: member.role === 'bot' && this.app.harness?.effective(member).account };
   }
   private policy(
     ctx: { settings: { own: Rule[]; global: Rule[] }; writable: boolean; grants: Rule[]; account?:boolean },
@@ -516,6 +520,8 @@ export class DirectoryAccess {
   private request(state: State, a: Dict): DirectoryRequest {
     const ctx = this.context(state);
     const mode = oneOf(a.mode, ['read', 'write'] as const);
+    const remote = this.remote.request(state, a.path, mode);
+    if (remote) return remote;
     const path = this.canonical(parts(a.path).join('/'));
     const policy = this.policy(ctx, path);
     if (policy.mode !== 'ask' || (mode === 'write' && !policy.canWrite)) throw blocked();
@@ -529,9 +535,13 @@ export class DirectoryAccess {
       ownerOnly: this.roots.ownerOnly(path) ? true : undefined,
     };
   }
-  check(state: State, request: DirectoryRequest, device?: string) {
+  check(state: State, request: DirectoryRequest, device?: string, requestId?:string) {
     if (!device || (device !== 'server' && !this.app.devices.device(device).manage))
       throw new Fault('device_admin_required', 403);
+    if (request.remote) {
+      if (!requestId) throw blocked();
+      return this.remote.accept(state, request, device, requestId);
+    }
     if (device !== 'server' && this.roots.ownerOnly(request.path) && !this.app.devices.device(device).owner)
       throw new Fault('device_owner_required', 403);
     const fresh = this.request(state, request);
@@ -608,8 +618,8 @@ export class DirectoryAccess {
   ) {
     return entries.flatMap((e) => {
       try {
-        const { write } = this.attached(ctx, e.id, []);
-        return [{ path: e.id, name: e.name, mode: write ? 'write' : 'read', canWrite: write }];
+        const { write, path: realPath } = this.attached(ctx, e.id, []);
+        return [{ host: 'server', realPath, path: e.id, name: e.name, mode: write ? 'write' : 'read', canWrite: write }];
       } catch {
         return [];
       }
@@ -682,11 +692,14 @@ export class DirectoryAccess {
       properties,
       required,
     });
+    const member = this.ledger.actor(state.id);
+    const remote = member?.scope.kind === 'project' && this.app.work.jobs?.hasFileRoot(member.scope.id);
     return [
+      ...(remote ? [this.remote.tool(state)] : []),
       {
         name: 'directory_request',
         description:
-          'Ask the human for one-time access to an exact server folder. Use only for their requested work when directory_files says ask. Never request a broader parent or repeat a denial.',
+          'Use exact path and mode returned by remote_files.prepare for SSH approvals, or ask the human for one-time access to an exact local server folder when directory_files says ask. Use only for requested work. Never request a broader parent or repeat a denial.',
         tracked: true,
         inputSchema: schema(
           { path, mode: { type: 'string', enum: ['read', 'write'] }, reason: { type: 'string' } },
@@ -700,7 +713,7 @@ export class DirectoryAccess {
             operation: 'file',
             directory: dir,
             grantRoot: dir.path,
-            detail: inputText(a.reason, 500),
+            detail: dir.remote ? (dir.remote.mode === 'delete' ? '⚠ 删除 ' + dir.remote.files!.length + ' 个文件 · ' : '远程目录 · ') + dir.path : inputText(a.reason, 500),
             choices: ['decline', 'accept'],
           };
         },
@@ -726,10 +739,11 @@ export class DirectoryAccess {
             ]);
             return JSON.stringify([
               ...this.visibleFolders(ctx),
+              ...this.remote.catalog(ctx),
               ...[...paths].flatMap((path) => {
                 try {
                   const { mode, canWrite } = this.policy(ctx, path);
-                  return mode === 'none' ? [] : [{ path, mode, canWrite }];
+                  return mode === 'none' ? [] : [{ host: 'server', realPath: this.locate(path).abs, path, mode, canWrite }];
                 } catch {
                   return [];
                 }
@@ -745,11 +759,11 @@ export class DirectoryAccess {
           if (a.content !== undefined) {
             if (mode !== 'write' || typeof a.content !== 'string' || !path.includes('/')) throw blocked();
             const parent = path.slice(0, path.lastIndexOf('/'));
-            if (!rule) throw blocked();
+            if (!rule && !ctx.account) throw blocked();
             // An inherited HOME rule was checked above. Walk from the
             // more specific root's own pinned descriptor for the actual edit.
-            const inherited = !within(parent, rule.path);
-            if (inherited && !within(this.homePath(this.locate(parent).abs) ?? '', rule.path))
+            const inherited = rule && !within(parent, rule.path);
+            if (rule && inherited && !within(this.homePath(this.locate(parent).abs) ?? '', rule.path))
               throw blocked();
             const content = a.content;
             const result = this.walk(parent, inherited ? undefined : rule, (dir) =>

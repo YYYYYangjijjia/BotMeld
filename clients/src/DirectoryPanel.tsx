@@ -3,6 +3,7 @@ import { ArrowLeft, Folder, FolderCheck, FolderPlus, Trash2 } from 'lucide-react
 import { tr, translated } from './locale.ts';
 import { useAction, useRead, useUI } from './context.ts';
 import { Empty, Field, Icon, Loading, Row } from './shared.tsx';
+import { RemoteHistory } from './RemoteAccess.tsx';
 import { DirectoryPicker } from './Repositories.tsx';
 import type { Results } from './api.ts';
 
@@ -185,6 +186,12 @@ export function DirectoryPanel({ memberId, initial = '' }: { memberId?: string; 
             : tr('权限适用于所选目录及子目录。未设置时由助手申请临时授权。')}
         </small>
       </section>
+      {!path && !folder && !!rules.value.remote?.length && (
+        <RemoteHistory items={rules.value.remote} locked={locked} revoke={(grantId, readOnly)=>void run(async()=>{
+           await api.call('saveDirectory',{kind:'revokeRemote',grantId});
+           rules.retry();
+        },readOnly?tr('只读限制已取消。'):tr('已撤销授权。已完成的文件操作不会撤回。'))}/>
+      )}
       {!path && !folder ? (
         <section>
           {items.map(row)}

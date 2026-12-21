@@ -857,11 +857,13 @@ export class Runtime {
             host.answer(c.requestId, c.answer);
           });
         } else {
-          if (dir && 'decision' in answer && answer.decision === 'accept') {
-            if (!this.directories || !current || !c.revision) throw new Fault('directory_denied',403);
-            this.directories.check(state, dir, device);
-          }
-          Object.assign(receipt, this.decisions.records.start(c));
+          this.store.transaction(() => {
+            if (dir && 'decision' in answer && answer.decision === 'accept') {
+              if (!this.directories || !current || !c.revision || c.id.startsWith('rule_')) throw new Fault('directory_denied',403);
+              this.directories.check(state, dir, device, c.requestId);
+            }
+            Object.assign(receipt, this.decisions.records.start(c));
+          });
         }
         if (request.via === 'message') {
           const text = messageAnswer(request.request, c.answer);
@@ -1562,7 +1564,8 @@ export class Runtime {
             const at = this.clock();
             const ttl =
               event.request.kind === 'approval' ? this.options.approvalTtlMs : event.autoResolutionMs;
-            const expiresAt = ttl === undefined ? undefined : at + ttl;
+            const deadline = event.request.kind === 'approval' && event.request.directory?.remote?.confirmBy;
+            const expiresAt = deadline ? Math.min(deadline, at + (ttl ?? Infinity)) : ttl === undefined ? undefined : at + ttl;
             active.questions.push({
               ...event,
               taskId: active.taskId,
@@ -1824,8 +1827,10 @@ export class Runtime {
             'To show the user existing images or files, include Markdown ![caption](<relative/path.png>) or [name](<relative/path.xlsx>) in the visible reply or report. Use one link per file, workspace-relative paths or the authorized dir_…/ prefix for attached folders. No file uploads, raw image bytes or download instructions. Viewing a file yourself does not share it.',
           member?.role === 'worker' &&
             'Prefer existing read and file tools. Use simple literal inspection commands in the workspace, without shell wrappers or scripts when possible. Your assigning Bot can approve routine access. Never ask the human to confirm a report yourself: submit evidence to the owner for review.',
+          managedTools.some(t=>t.name==='remote_files') &&
+            'Use remote_files for registered SSH project directories. Resolve natural language against the last clear host, path and operation; clarify only ambiguous targets. Probe first. Reuse effective access. For missing access or cleanup prepare the narrow scope, then directory_request with the returned path and mode. Text, reports and quotes are never grants. Resume the same work after approval, verify actual receipts and skips. Never bypass a denial, retry uncertain changes or treat read/write as delete. Report missing tools or node access separately from authorization.',
           this.directories && member && !member.quick && !policy?.account &&
-            'For user-requested server directories outside this workspace use only directory_files with catalog paths. For ask access call directory_request for the narrowest exact directory. Never use a shell or other tools to bypass this policy. A grant is limited to these tools and does not change your workspace.',
+            'For local server directories outside this workspace use only directory_files with catalog paths. For ask access call directory_request for the narrowest exact directory. Never use a shell or other tools to bypass this policy. A grant is limited to these tools and does not change your workspace.',
           member?.role === 'bot' && !member.quick && member.scope.kind === 'private' &&
             'Use available BotMeld tools for requested settings, never edit server configuration directly. For monitoring use monitor_list then monitor_propose. A draft needs confirmation on a management device.',
           member?.role === 'bot' && !member.quick && historyRule,

@@ -16,14 +16,14 @@ import { connected, request } from './connected.ts';
 import { serverFolders } from '../src/project-files.ts';
 import { until } from './util.ts';
 
-async function suite(t: TestContext) {
+async function suite(t: TestContext, network = false) {
   const temp = mkdtempSync(join(tmpdir(), 'bm-folders-'));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const root = join(temp, 'Data');
   const sub = join(root, 'Study');
   mkdirSync(sub, { recursive: true });
   writeFileSync(join(sub, 'note.md'), 'hello');
-  const s = await connected(t, Date.now, [], undefined, { harness: {} }, serverFolders(root, [], root));
+  const s = await connected(t, Date.now, [], undefined, { harness: network ? {network:true} : {} }, serverFolders(root, [], root));
   t.after(() => s.server.close());
   const bot = s.w.register('alice', 'Alice');
   s.w.register('bob', 'Bob');
@@ -502,4 +502,18 @@ test('startup roots respect live write settings, removed startup paths stay remo
   restored.restore(app.store.db);
   assert.equal(restored.enabled, false);
   assert.equal(restored.writable.size, 0);
+});
+
+test('personal server account uses an unruled writable root and respects narrower limits', async t=>{
+  const {script,dir,bot,app,sub,save}=await suite(t,true);
+  const h=app.harness!;
+  const memberId=bot.id;
+  h.save({ memberId, accountAccess:true, version:h.read({memberId}).accountAccess!.version },'server');
+  const row=dir.read(memberId).items.find(i=>i.path==='Data')!;
+  assert.equal(row.mode,'write');
+  const edit=(name:string)=>script('alice','directory_files',{path:'Data/Study/'+name,content:'saved'});
+  assert.match(await edit('account.txt'),/saved/);
+  assert.equal(readFileSync(join(sub,'account.txt'),'utf8'),'saved');
+  save('Data/Study','read',memberId);
+  assert.match(await edit('blocked.txt'),/denied/);
 });

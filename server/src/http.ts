@@ -334,6 +334,10 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         return json(response, 200, result);
       }
       const result = await app.store.fromDevice(peer.id, () => {
+        if (pathname === '/v1/directories' && app.directories && record(data) && data.kind === 'revokeRemote') {
+          app.directories.remote.revoke(data.grantId, recheck());
+          return app.directories.read(undefined,undefined,peer);
+        }
         if (pathname === '/v1/directories' && app.directories) return record(data) && data.kind === 'root'
           ? app.directories.manage(data, peer)
           : app.directories.save(data, peer);

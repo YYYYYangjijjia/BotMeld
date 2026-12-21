@@ -218,6 +218,8 @@ export const phases: Record<Issue['phase'], string> = translated({
   uncertain: '生效待核对',
 });
 export function issueText(i: Issue) {
+  const remote = i.request.kind === 'approval' && i.request.directory?.remote;
+  if (remote) return (remote.files ? tr('申请删除 {0} 个文件',remote.files.length) : tr('远程目录授权')) + ' · ' + remote.host + ' · ' + remote.path;
   return i.request.kind === 'approval'
     ? i.request.detail || i.request.command || tr('请求授权')
     : i.request.questions.map((q) => q.text).join(' · ');

@@ -134,57 +134,75 @@ export function linuxRunner(root?: string): Runner {
       /[.]service(?:\/|$)/m.test(readFileSync('/proc/self/cgroup', 'utf8'));
     const python = ['/usr/bin/python3', '-I', '-B', '-'];
     const command = !local
-      ? [
-          '/usr/bin/ssh',
-          '-T',
-          '-o',
-          'BatchMode=yes',
-          '-oClearAllForwardings=yes',
-          '-oForwardAgent=no',
-          '-oPermitLocalCommand=no',
-          '-oForwardX11=no',
-          '-oControlPath=none',
-          '-o',
-          'StrictHostKeyChecking=yes',
-          '-o',
-          'ConnectTimeout=10',
-          host,
-          'python3 -I -B -',
-        ]
+      ? remotePython(host)
       : unit
         ? ['/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--', ...python]
         : python;
-    const payload = Buffer.from(JSON.stringify({ id, action, ...launch, root, expected })).toString('base64');
-    return new Promise<unknown>((resolve) => {
-      const { HOME, USER, PATH, LANG, SSH_AUTH_SOCK, XDG_RUNTIME_DIR } = process.env;
-      const child = spawn(command[0]!, command.slice(1), {
-        env: {
-          HOME,
-          USER,
-          PATH,
-          LANG,
-          SSH_AUTH_SOCK,
-          XDG_RUNTIME_DIR: XDG_RUNTIME_DIR ?? '/run/user/' + process.getuid?.(),
-        },
-        timeout: 19000,
-        killSignal: 'SIGKILL',
-        stdio: ['pipe', 'pipe', 'ignore'],
-      });
-      let raw = '';
-      child.on('error', () => resolve(undefined));
-      child.stdin.on('error', () => {}); // child close decides the receipt, including EPIPE
-      child.stdout.on('data', (chunk) => {
-        if (raw.length <= 8192) raw += chunk;
-      });
-      child.on('close', (code) => {
-        if (code !== 0 || raw.length > 8192) return resolve(undefined);
-        try {
-          resolve(JSON.parse(raw));
-        } catch {
-          resolve(undefined);
-        }
-      });
-      child.stdin.end(supervisor + "\nhandle(json.loads(base64.b64decode('" + payload + "')))\n");
-    });
+    return runPython(command, supervisor, { id, action, ...launch, root, expected });
   };
+}
+
+export function remotePython(host: string) {
+  if (!alias.test(host) || host === 'local') throw new Fault('invalid_jobs_file');
+  return [
+    '/usr/bin/ssh',
+    '-T',
+    '-o',
+    'BatchMode=yes',
+    '-oClearAllForwardings=yes',
+    '-oForwardAgent=no',
+    '-oPermitLocalCommand=no',
+    '-oForwardX11=no',
+    '-oControlPath=none',
+    '-o',
+    'StrictHostKeyChecking=yes',
+    '-o',
+    'ConnectTimeout=10',
+    host,
+    'python3 -I -B -',
+  ];
+}
+
+export function runPython(
+  command: string[],
+  program: string,
+  request: unknown,
+  timeout = 19000,
+  limit = 8192,
+  signal?: AbortSignal,
+) {
+  const payload = Buffer.from(JSON.stringify(request)).toString('base64');
+  return new Promise<unknown>((resolve) => {
+    const { HOME, USER, PATH, LANG, SSH_AUTH_SOCK, XDG_RUNTIME_DIR } = process.env;
+    const child = spawn(command[0]!, command.slice(1), {
+      env: {
+        HOME,
+        USER,
+        PATH,
+        LANG,
+        SSH_AUTH_SOCK,
+        XDG_RUNTIME_DIR: XDG_RUNTIME_DIR ?? '/run/user/' + process.getuid?.(),
+      },
+      timeout,
+      signal,
+      killSignal: 'SIGKILL',
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    child.stdout.setEncoding('utf8');
+    let raw = '';
+    child.on('error', () => resolve(undefined));
+    child.stdin.on('error', () => {}); // child close decides the receipt, including EPIPE
+    child.stdout.on('data', (chunk) => {
+      if (raw.length <= limit) raw += chunk;
+    });
+    child.on('close', (code) => {
+      if (code !== 0 || raw.length > limit) return resolve(undefined);
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        resolve(undefined);
+      }
+    });
+    child.stdin.end(program + "\nhandle(json.loads(base64.b64decode('" + payload + "')))\n");
+  });
 }
