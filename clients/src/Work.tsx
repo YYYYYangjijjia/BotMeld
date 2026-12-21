@@ -235,6 +235,7 @@ const logs: Record<string, string> = translated({
   progress: '更新进度',
   maintenance_saved: '已保存升级恢复点',
   job_reserved: '已登记后台作业',
+  job_stop_requested: '已请求停止实验',
   job_wait: '等待后台结果',
   job_status: '后台作业状态更新',
   job_finished: '已通知原 Worker 继续',
@@ -313,7 +314,8 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
           ' · ' +
           t.title +
           (action === 'cancel'
-            ? tr('\n将停止这项工作的后续执行，已完成的外部操作不会撤销。')
+            ? t.backgroundJob?.canStop ? tr('\n将取消任务并请求停止实验。如需保留实验，请选择暂停 Worker。')
+              : tr('\n将停止这项工作的后续执行，已完成的外部操作不会撤销。')
             : action === 'resume'
               ? tr('\n这将手动解除暂停并再次派发任务，可能重复已执行的操作。确认已检查产物并要继续吗？')
               : ''),
@@ -405,7 +407,16 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
         <div className="row caption">{tr('最近恢复点')} · v{t.checkpoint.version} <Time at={t.checkpoint.at}/></div>
         {t.checkpoint.next && <small>{tr('恢复后下一步')} · {t.checkpoint.next}</small>}
       </div>}
-      {t.backgroundJob && <JobDetails job={t.backgroundJob}/>}
+      {t.backgroundJob && <JobDetails task={t} job={t.backgroundJob}
+        stop={manage && online && !busy ? () => open({
+          kind: 'confirm', title: tr('停止实验'), action: tr('确认停止'), danger: true,
+          description: 'T-' + t.number + ' · ' + t.title + '\n' + tr('只停止本次实验进程，保留任务和已保存的进度。未保存的计算结果可能丢失。'),
+          onConfirm: async () => {
+            await api.post('work', {kind:'stopJob', sessionId:bot.sessionId, taskId, version:t.version,
+              jobId:t.backgroundJob!.id, confirmed:true});
+            retry();
+          },
+        }) : undefined} />}
       {d.reason && <small className="caution">{tr("执行记录 ·")} {d.reason}</small>}
       {d.requests
         .filter((i) => i.available && !i.automatic)
@@ -612,22 +623,93 @@ const jobLabels = translated({
 const jobPhase = translated({
   waiting:'等待计算资源',initializing:'作业初始化',transition:'作业阶段切换',computing:'作业报告计算中',
 });
-function JobDetails({job:j}:{job:NonNullable<import('./api.ts').Task['backgroundJob']>}) {
-  const active = ['running','starting','unknown'].includes(j.status);
-  const label = (s:typeof j.status) => j.wakeAt && s==='running'?tr('定时等待'):
-    j.wakeAt && s==='succeeded'?tr('等待已结束'):jobLabels[s];
-  return <div className="form notice plain" data-testid="background-job">
-    <div className="row"><strong>{label(j.status)}</strong><span className="fill"/>
-      {j.wakeAt?<Time at={j.wakeAt}/>:<small>{j.host}{j.pid?' · PID '+j.pid:''}</small>}
+function JobDetails({
+  task,
+  job: j,
+  stop,
+}: {
+  task: import('./api.ts').Task;
+  job: NonNullable<import('./api.ts').Task['backgroundJob']>;
+  stop?: () => void;
+}) {
+  const active = ['running', 'starting', 'unknown'].includes(j.status);
+  const label = (s: typeof j.status) =>
+    j.wakeAt && s === 'running'
+      ? tr('定时等待')
+      : j.wakeAt && s === 'succeeded'
+        ? tr('等待已结束')
+        : jobLabels[s];
+  return (
+    <div className="form notice plain" data-testid="background-job">
+      <div className="row">
+        <strong>{label(j.status)}</strong>
+        <span className="fill" />
+        {j.wakeAt ? (
+          <Time at={j.wakeAt} />
+        ) : (
+          <small>
+            {j.host}
+            {j.pid ? ' · PID ' + j.pid : ''}
+          </small>
+        )}
+      </div>
+      {j.started && (
+        <small>
+          {tr('作业启动')} · <Time at={j.started} full />
+          {j.finished && (
+            <> · {tr('耗时 {0} 秒', Math.max(0, Math.round((j.finished - j.started) / 1000)))}</>
+          )}
+        </small>
+      )}
+      {j.total && (
+        <div className="row">
+          <progress max={j.total} value={j.completed} /> {j.completed} / {j.total}
+        </div>
+      )}
+      {j.phase && active && <small>{jobPhase[j.phase]}</small>}
+      {j.lastProgressAt && (
+        <small>
+          {tr('最近作业进展')} · <Time at={j.lastProgressAt} />
+        </small>
+      )}
+      {active && !j.wakeAt && (
+        <>
+          {j.checked && (
+            <small>
+              {tr('最近核实')} · <Time at={j.checked} full />
+            </small>
+          )}
+          {j.stopRequestedAt ? (
+            <small>{tr('等待停止确认')}</small>
+          ) : (
+            <>
+              <small>
+                {task.status === 'paused'
+                  ? tr('Worker 已暂停，后台作业仍受监控。恢复时先核实进度。')
+                  : tr('暂停 Worker 会保留后台作业，取消任务会请求停止作业。')}
+              </small>
+              {j.canStop && stop && (
+                <button type="button" className="secondary danger" onClick={stop}>
+                  {tr('停止实验')}
+                </button>
+              )}
+            </>
+          )}
+        </>
+      )}
+      <details>
+        <summary>{tr('作业运行记录')}</summary>
+        {j.events.map((event, i) => (
+          <div className="row" key={i}>
+            <Time at={event.at} /> {label(event.status)}
+          </div>
+        ))}
+        {j.exitCode !== undefined && (
+          <small>
+            {tr('进程退出码')} · {j.exitCode}
+          </small>
+        )}
+      </details>
     </div>
-    {j.started && <small>{tr('作业启动')} · <Time at={j.started} full/>{j.finished && <> · {tr('耗时 {0} 秒',Math.max(0,Math.round((j.finished-j.started)/1000)))}</>}</small>}
-    {j.total && <div className="row"><progress max={j.total} value={j.completed}/> {j.completed} / {j.total}</div>}
-    {j.phase && active && <small>{jobPhase[j.phase]}</small>}
-    {j.lastProgressAt && <small>{tr('最近作业进展')} · <Time at={j.lastProgressAt}/></small>}
-    {active && !j.wakeAt && <small>{tr('暂停 Worker 会保留后台作业，取消任务会请求停止作业。')}</small>}
-    <details><summary>{tr('作业运行记录')}</summary>
-      {j.events.map((event,i)=><div className="row" key={i}><Time at={event.at}/> {label(event.status)}</div>)}
-      {j.exitCode!==undefined && <small>{tr('进程退出码')} · {j.exitCode}</small>}
-    </details>
-  </div>
+  );
 }

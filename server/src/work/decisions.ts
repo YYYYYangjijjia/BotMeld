@@ -214,7 +214,8 @@ export class Decisions {
     const route = this.route(q);
     const { binding: _binding, referral: _referral, ...card } = q;
     const automatic = route.available && !route.paused ? this.rule(q, route.path) : undefined;
-    const commandGrant = route.available && !automatic ? this.approval(q, route.path)?.commandGrant : undefined;
+    const grant = route.available && !automatic ? this.approval(q, route.path) : undefined;
+    const commandGrant = grant?.personal ? undefined : grant?.commandGrant;
     return { ...card, ...route, automatic: automatic?.sessionId ?? this.referee(q,route.path)?.session, commandGrant };
   }
   get(id: string) {
@@ -338,7 +339,8 @@ export class Decisions {
       if (!('decision' in c.answer) || !q.request.choices.includes(c.answer.decision))
         throw new Fault('invalid_decision', 400);
       if (c.answer.rememberProject && (!r.projectId || !c.revision || c.answer.decision !== 'accept' ||
-          c.id.startsWith('rule_') || this.approval(q, r.path)?.commandGrant !== c.answer.rememberProject))
+          c.id.startsWith('rule_') || this.approval(q, r.path)?.personal ||
+          this.approval(q, r.path)?.commandGrant !== c.answer.rememberProject))
         throw new Fault('stale_request', 409);
     } else messageAnswer(q.request, c.answer);
     return { ...r, executorSession: q.executorSession };

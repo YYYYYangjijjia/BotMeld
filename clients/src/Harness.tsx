@@ -86,6 +86,12 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
   const [review, setReview] = useState(view.review);
   const [network, setNetwork] = useState<boolean | null>();
   const write = view.items[0];
+  const account = view.accountAccess;
+  const changeAccess = async () => {
+    if (!account || !memberId) return;
+    await api.call('saveHarness', {memberId, version:account.version, accountAccess:!account.granted});
+    if (account.granted) back();
+  };
   const canWrite = write.allowed && (flags.write ?? write.inherited);
   function restriction(reason?: string) {
     if (reason === 'registration') return tr('原生配置中已停用');
@@ -152,6 +158,17 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
     >
       <section>
         <h3>{name}</h3>
+        {memberId && account && <div className="form">
+          <strong>{tr('全部权限 · 服务器账号')}</strong>
+          <small>{tr('仅限此 Bot，可跨目录处理文件、联网和运行命令。Worker 按任务授权。高风险操作仍需确认。')}</small>
+          {!account.allowed && <small>{tr('需要开启工作区写入、命令联网和自动审批。')}</small>}
+          <button type="button" className="secondary" disabled={busy || (!account.granted && !account.allowed)}
+            onClick={() => account.granted ? void run(changeAccess, tr('已保存')) : open({
+              kind:'confirm', title:tr('开启全部权限'), action:tr('确认开启'), danger:true,
+              description:name + '\n' + tr('该 Bot 可使用服务器账号访问其他项目、个人文件和内网。脚本内部的操作无法逐条审查。仅授权给受信任的 Bot。'),
+              onConfirm:changeAccess,
+            })}>{account.granted ? tr('撤销全部权限') : tr('开启全部权限')}</button>
+        </div>}
         {home.managedEngines && memberId && home.members.some(m => m.id === memberId && m.provider && !m.quick) && (
           <small>{tr('工作区写入跟随这里的设置。Codex 的审批方式、应用、插件与 Skills 仅在使用 Codex 时生效。')}</small>
         )}

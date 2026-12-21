@@ -4,7 +4,14 @@ import { localTool } from './tools.ts';
 import type { Member, Task } from './model.ts';
 import type { WorkService } from './service.ts';
 import type { Harness } from '../harness.ts';
-import { linuxRunner, type Operation, type Profile, type Runner } from './job-runner.ts';
+import {
+  experiment,
+  linuxRunner,
+  type JobNode,
+  type Operation,
+  type Profile,
+  type Runner,
+} from './job-runner.ts';
 
 type Phase = 'waiting' | 'initializing' | 'transition' | 'computing';
 type Status = 'starting' | 'running' | 'unknown' | 'failed' | 'cancelled' | 'succeeded';
@@ -29,6 +36,9 @@ type Job = Observation & {
   projectId: string;
   hash: string;
   host: string;
+  nodeId?: string;
+  launchHash?: string;
+  stopRequestedAt?: number;
   created: number;
   checked?: number;
   lastProgressAt?: number;
@@ -85,13 +95,15 @@ function observation(x: unknown): Observation {
   return data;
 }
 
-export type JobOptions = { profiles?: Profile[]; runner?: Runner };
+export type JobOptions = { profiles?: Profile[]; runner?: Runner; nodes?: JobNode[] };
 export class BackgroundJobs {
   private readonly work: WorkService;
   private readonly clock: () => number;
   private readonly schedule: () => void;
   private readonly runner: Runner;
   private readonly profiles: Profile[];
+  private readonly nodes: JobNode[];
+  nodeAccess?: (node: JobNode) => { name: string; revision: string } | undefined;
   private readonly harness?: Harness;
   private readonly busy = new Map<string, Promise<void>>();
   private closing = false;
@@ -108,6 +120,7 @@ export class BackgroundJobs {
     this.harness = harness;
     this.runner = options.runner ?? linuxRunner();
     this.profiles = options.profiles ?? [];
+    this.nodes = options.nodes ?? [];
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS work_jobs(id TEXT PRIMARY KEY,task TEXT,op TEXT,pending INTEGER,data TEXT,UNIQUE(task,op)); CREATE INDEX IF NOT EXISTS jobs_pending ON work_jobs(pending)',
     );
@@ -132,6 +145,73 @@ export class BackgroundJobs {
       !!this.db.prepare('SELECT 1 FROM work_jobs WHERE task=? AND id=? AND pending=1').get(t.id, t.jobId)
     );
   }
+  available(owner: Member) {
+    if (
+      owner.role !== 'bot' ||
+      owner.scope.kind !== 'project' ||
+      owner.quick ||
+      !this.harness?.allowsJob(owner, owner) ||
+      !this.harness.effective(owner).network
+    )
+      return [];
+    return this.nodes.flatMap((n) => {
+      if (n.projectId !== owner.scope.id) return [];
+      const grant = this.nodeAccess?.(n);
+      return grant ? [{ nodeId: n.nodeId, name: grant.name, root: n.root }] : [];
+    });
+  }
+  authorize(t: Task, owner: Member, input: unknown) {
+    if (
+      !record(input) ||
+      owner.id !== t.ownerId ||
+      t.scope.kind !== 'project' ||
+      owner.scope.id !== t.scope.id ||
+      t.routine ||
+      !this.available(owner).some((x) => x.nodeId === input.nodeId)
+    )
+      throw new Fault('job_forbidden', 403);
+    const node = this.nodes.find((n) => n.projectId === t.scope.id && n.nodeId === input.nodeId)!;
+    t.experiment = experiment(input, node, this.nodeAccess!(node)!.revision);
+  }
+  private authorizedNode(t: Task, worker: Member) {
+    const spec = t.experiment;
+    const node = this.nodes.find((n) => n.projectId === t.scope.id && n.nodeId === spec?.nodeId);
+    const grant = node && this.nodeAccess?.(node);
+    const owner = this.work.ledger.member(t.ownerId);
+    if (
+      !spec ||
+      !node ||
+      !grant ||
+      digest([node, grant.revision]) !== spec.grant ||
+      !this.harness?.allowsJob(worker, owner) ||
+      !this.harness.effective(worker).network ||
+      !this.harness.effective(owner).network ||
+      owner.scope.id !== t.scope.id
+    )
+      return;
+    return node;
+  }
+  // Commit the stop intent in the work-command transaction. Only a sweep after
+  // commit can contact the host. The client never supplies a host or PID.
+  requestStop(t: Task, jobId: string) {
+    const j = this.get(t.jobId);
+    if (!j || j.id !== jobId || j.wakeAt || done(j) || !this.pending(t) || !this.valid(j))
+      throw new Fault('job_unavailable', 409);
+    if (j.stopRequestedAt) return;
+    j.stopRequestedAt = this.clock();
+    j.checked = undefined;
+    this.save(j);
+    this.work.ledger.record(t, 'job_stop_requested', { jobId: j.id });
+  }
+  resume(t: Task) {
+    if (!this.pending(t)) return false;
+    const j = this.get(t.jobId)!;
+    if (!j.wakeAt && !done(j)) {
+      j.checked = undefined;
+      this.save(j);
+    }
+    return true;
+  }
   summary(t: Task) {
     const job = this.get(t.jobId);
     if (!job || job.taskId !== t.id || job.worker !== t.executorId || t.stale) return;
@@ -154,7 +234,11 @@ export class BackgroundJobs {
     return {
       id,
       status,
-      host,
+      host: job.nodeId ?? host,
+      nodeId: job.nodeId,
+      checked: job.checked,
+      stopRequestedAt: job.stopRequestedAt,
+      canStop: !job.wakeAt && !done(job) && !job.stopRequestedAt && !!this.valid(job),
       pid,
       started,
       finished,
@@ -189,6 +273,9 @@ export class BackgroundJobs {
           pid: j.pid,
           startTicks: j.startTicks,
           bootId: j.bootId,
+          stopping: !!j.stopRequestedAt,
+          completed: j.completed,
+          total: j.total,
           phase: j.phase,
           lastProgressAt: j.lastProgressAt,
         },
@@ -223,13 +310,18 @@ export class BackgroundJobs {
     return [
       localTool(
         'work_job',
-        'List approved jobs, start one fixed profile or a trusted local script, or wait once (seconds). Use a stable key per operation. On finishTurn end immediately WITHOUT work_submit. The same Worker wakes with the result. Never poll or duplicate a launch.',
+        'Default for long work. Check status first. start with delegated=true for the exact experiment specified by your owner, or use a fixed profile or a trusted local script. wait is a timer only. Use a stable key. On finishTurn end immediately WITHOUT work_submit. Never poll or duplicate a launch.',
         {
           action: { type: 'string', enum: ['list', 'start', 'wait', 'status'] },
           taskId: { type: 'string' },
           version: { type: 'integer' },
           key: { type: 'string' },
           profileId: { type: 'string' },
+          delegated: {
+            type: 'boolean',
+            description:
+              'Start the assigned project experiment once. No command, profile or other arguments.',
+          },
           boardAfter: {
             type: 'integer',
             minimum: 0,
@@ -263,6 +355,12 @@ export class BackgroundJobs {
           ({ id, name, host }) => ({ id, name, host }),
         ),
         job: this.summary(t),
+        experiment: t.experiment && {
+          nodeId: t.experiment.nodeId,
+          script: t.experiment.script,
+          launched: !!t.experiment.consumed,
+          available: !!this.authorizedNode(t, m),
+        },
         maintenance: this.work.draining,
       };
     if (
@@ -272,7 +370,8 @@ export class BackgroundJobs {
     )
       throw new Fault('stale_execution', 409);
     const key = safeId(a.key);
-    const hash = digest([a.action, a.profileId, a.command, a.seconds, a.boardAfter, a.next]);
+    const keyParts = [a.action, a.profileId, a.command, a.seconds, a.boardAfter, a.next];
+    const hash = digest(a.delegated === undefined ? keyParts : [...keyParts, a.delegated]);
     const prior = this.db.prepare('SELECT data FROM work_jobs WHERE task=? AND op=?').get(t.id, key);
     if (prior) {
       const job = JSON.parse(String(prior.data)) as Job;
@@ -301,7 +400,31 @@ export class BackgroundJobs {
       (a.action !== 'wait' || !int(boardAfter) || boardAfter > l.store.latest())
     )
       throw new Fault('invalid_cursor', 409);
-    if (a.action === 'wait') {
+    let nodeId: string | undefined;
+    if (a.delegated !== undefined) {
+      const spec = t.experiment,
+        node = this.authorizedNode(t, m);
+      if (
+        a.delegated !== true ||
+        a.action !== 'start' ||
+        a.seconds !== undefined ||
+        a.profileId !== undefined ||
+        a.command !== undefined ||
+        !node ||
+        !spec ||
+        spec.consumed
+      )
+        throw new Fault('job_forbidden', 403);
+      host = node.host;
+      nodeId = node.nodeId;
+      launch = {
+        rootDir: node.root,
+        cwd: spec.cwd,
+        script: spec.script,
+        args: spec.args,
+        python: spec.python,
+      };
+    } else if (a.action === 'wait') {
       if (a.command !== undefined || a.profileId !== undefined || !int(a.seconds, 30) || a.seconds > 86400)
         throw new Fault('invalid_wait', 400);
       wakeAt = now + a.seconds * 1000;
@@ -310,6 +433,7 @@ export class BackgroundJobs {
       a.seconds === undefined &&
       (a.profileId === undefined) !== (a.command === undefined)
     ) {
+      if (t.experiment) throw new Fault('job_forbidden', 403);
       const command = a.command === undefined ? undefined : inputText(a.command, 1024);
       if (!this.harness?.allowsJob(m, l.member(t.ownerId), command)) throw new Fault('job_forbidden', 403);
       if (command) launch = { cwd: this.work.files.workspace(t.scope), argv: command.trim().split(/ +/) };
@@ -320,6 +444,14 @@ export class BackgroundJobs {
         launch = { cwd: profile.cwd, argv: profile.argv };
       }
     } else throw new Fault('invalid_job', 400);
+    const launchHash = launch && digest([host, launch]);
+    if (
+      launchHash &&
+      this.db
+        .prepare("SELECT 1 FROM work_jobs WHERE task=? AND json_extract(data,'$.launchHash')=?")
+        .get(t.id, launchHash)
+    )
+      throw new Fault('job_key_conflict', 409);
     const id = 'job_' + randomBytes(16).toString('hex');
     const status = wakeAt ? 'running' : 'starting';
     const job: Job = {
@@ -330,6 +462,8 @@ export class BackgroundJobs {
       projectId: t.scope.id,
       hash,
       host,
+      nodeId,
+      launchHash,
       run: t.run,
       status,
       created: now,
@@ -341,6 +475,7 @@ export class BackgroundJobs {
     l.store.transaction(() => {
       this.db.prepare('INSERT INTO work_jobs VALUES(?,?,?,1,?)').run(id, t.id, key, JSON.stringify(job));
       t.jobId = id;
+      if (nodeId && t.experiment) t.experiment.consumed = id;
       t.checkpoint = {
         at: now,
         version: t.version,
@@ -368,10 +503,22 @@ export class BackgroundJobs {
   }
   private probe(j: Job, action: Operation['action'], launch?: Operation['launch']) {
     if (this.busy.has(j.id)) return;
-    const op = { id: j.id, host: j.host, action, launch };
+    const expected =
+      j.pid && j.bootId && j.startTicks
+        ? { pid: j.pid, bootId: j.bootId, startTicks: j.startTicks }
+        : undefined;
+    const op = { id: j.id, host: j.host, action, launch, expected };
     const result = Promise.resolve()
       .then(() => {
-        if (action === 'start' && !this.valid(j))
+        const task = this.valid(j);
+        if (
+          action === 'start' &&
+          (!task ||
+            task.stop ||
+            task.status === 'paused' ||
+            this.get(j.id)?.stopRequestedAt ||
+            (j.nodeId && !this.authorizedNode(task, this.work.ledger.member(j.worker))))
+        )
           return { status: 'cancelled', started: j.created, finished: this.clock(), exitCode: -1 };
         return this.runner(op);
       })
@@ -386,6 +533,9 @@ export class BackgroundJobs {
     this.busy.set(j.id, result);
   }
   private observe(j: Job, data: Observation) {
+    // A stop request may have committed while a status or launch RPC was in flight.
+    const latest = this.get(j.id);
+    if (latest?.stopRequestedAt) j.stopRequestedAt = latest.stopRequestedAt;
     const now = this.clock(),
       previous = j.status;
     if (previous !== data.status) j.events = [...j.events.slice(-15), { at: now, status: data.status }];
@@ -458,9 +608,21 @@ export class BackgroundJobs {
         this.busy.size < 3 &&
         (!j.checked ||
           now - j.checked >=
-            ((j.misses ?? 0) >= 6 ? 300_000 : !valid ? 5000 : j.status === 'unknown' ? 30000 : 15000))
+            (j.stopRequestedAt || !valid
+              ? (j.misses ?? 0) >= 6
+                ? 60000
+                : 5000
+              : (j.misses ?? 0) >= 6
+                ? 300_000
+                : j.status === 'unknown'
+                  ? 30000
+                  : 15000))
       ) {
-        this.probe(j, valid ? 'status' : 'cancel');
+        // If the launch reply was lost, first pin the supervisor receipt.
+        this.probe(
+          j,
+          (!valid || j.stopRequestedAt) && j.pid && j.bootId && j.startTicks ? 'cancel' : 'status',
+        );
       }
     }
   }

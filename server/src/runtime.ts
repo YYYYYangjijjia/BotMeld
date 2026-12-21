@@ -127,6 +127,7 @@ const refused = (reason: string) =>
     'engine_overloaded',
   ].includes(reason);
 type Slot = {
+  foreground?: {turnId:string; items:Set<string>};
   state: State;
   host?: CodexSession | ChatSession;
   launchKey?: string;
@@ -310,6 +311,7 @@ export class Runtime {
       this.clock,
     );
     this.monitors.jobBindings = projectId => this.work.jobs?.bindings(projectId) ?? [];
+    this.work.jobs.nodeAccess = node => this.monitors.jobNode(node.projectId,node.nodeId,node.host);
     this.independent = new Independent(this, (member, id, text) => {
       if (this.closing) throw new Fault('shutting_down', 503);
       const { sessionId, role } = member;
@@ -711,7 +713,7 @@ export class Runtime {
     });
   }
 
-  private async execute(s: Slot, c: Command): Promise<Receipt> {
+  private async execute(s: Slot, c: Command, pauseWorker = false): Promise<Receipt> {
     const device = this.store.sourceDevice(c.id);
     if (device && !this.devices.active(device)) throw new Fault('device_revoked', 403);
     const state = s.state;
@@ -965,7 +967,7 @@ export class Runtime {
             result.localProcesses === 'unknown' ||
             result.native === 'unknown' ||
             result.native === 'busy' ||
-            result.effects === 'unknown'
+            (result.effects === 'unknown' && !(pauseWorker && result.finishedCommandsOnly))
           ) {
             this.review(s, 'check_interruption', result, receipt);
           } else {
@@ -1415,6 +1417,7 @@ export class Runtime {
   }
 
   private detach(s: Slot) {
+    s.foreground = undefined;
     s.host = undefined;
     s.launchKey = undefined;
     s.noSteer = false;
@@ -1536,6 +1539,13 @@ export class Runtime {
       event.itemId = digest([state.id, turnId, event.itemId]).slice(0, 24);
     let changed = false;
     if (active && active.turnId === turnId) {
+      if (event.type === 'tool.started' && (event.command || /^(commandExecution|bash|execute|run_command)$/i.test(event.tool))) {
+        if (s.foreground?.turnId !== turnId) s.foreground = {turnId,items:new Set()};
+        s.foreground.items.add(event.itemId);
+      } else if (event.type === 'tool.completed') {
+        if (s.foreground?.items.delete(event.itemId) && !s.foreground.items.size) this.schedule();
+      }
+      else if (event.type === 'turn.completed') s.foreground = undefined;
       switch (event.type) {
         case 'turn.started':
           if (state.flight?.turnId === turnId) state.flight.nativeTurnId = e.turnId;
@@ -1685,7 +1695,7 @@ export class Runtime {
       const projectInstructions = member && this.work.files.projectInstructions(member.scope);
       const launch = provider ? base : policy && base.bin === 'codex' ? localCodex(cwd, false, policy) : { ...base, cwd };
       const sharedSocket = provider ? undefined : this.sharedSocket(member);
-      const approval = policy && this.harness!.approval(policy.write, !provider && member?.id === this.options.sharedCodex?.memberId);
+      const approval = policy && this.harness!.approval(policy.write, !provider && member?.id === this.options.sharedCodex?.memberId, policy.account);
       const prior = member && !member.quick ? targetOf(state,provider) : undefined;
       const rotation = prior && this.threads.pending(prior);
       const fresh = !!rotation?.fresh && !work.id.startsWith('notice_');
@@ -1800,7 +1810,9 @@ export class Runtime {
         const instructions = [
           defaults,
           policy &&
-            (policy.write
+            (policy.account
+              ? 'Personal server-account access for this Bot only: use native commands and file tools for authorized work, including outside the workspace and online. Respect explicit directory limits. Ask the human before destructive, privileged, credential-related or system changes. Never transfer this grant to a Worker.'
+              : policy.write
               ? 'Work only inside this workspace. Confirm destructive or external actions with the user unless already authorized. Respect project rules. Never expose credentials.'
               : projectAccess
                 ? 'The main workspace is read-only. Only directory_files may edit explicitly writable extra folders. Do not use side-effecting services or seek elevation.'
@@ -1812,7 +1824,7 @@ export class Runtime {
             'To show the user existing images or files, include Markdown ![caption](<relative/path.png>) or [name](<relative/path.xlsx>) in the visible reply or report. Use one link per file, workspace-relative paths or the authorized dir_…/ prefix for attached folders. No file uploads, raw image bytes or download instructions. Viewing a file yourself does not share it.',
           member?.role === 'worker' &&
             'Prefer existing read and file tools. Use simple literal inspection commands in the workspace, without shell wrappers or scripts when possible. Your assigning Bot can approve routine access. Never ask the human to confirm a report yourself: submit evidence to the owner for review.',
-          this.directories && member && !member.quick &&
+          this.directories && member && !member.quick && !policy?.account &&
             'For user-requested server directories outside this workspace use only directory_files with catalog paths. For ask access call directory_request for the narrowest exact directory. Never use a shell or other tools to bypass this policy. A grant is limited to these tools and does not change your workspace.',
           member?.role === 'bot' && !member.quick && member.scope.kind === 'private' &&
             'Use available BotMeld tools for requested settings, never edit server configuration directly. For monitoring use monitor_list then monitor_propose. A draft needs confirmation on a management device.',
@@ -2213,6 +2225,9 @@ export class Runtime {
       if (this.stopping.has(commandId)) continue;
       const sessionId = l.member(t.executorId!).sessionId;
       const s = this.slots.get(sessionId);
+      // A pause must not signal an engine-owned command in progress.
+      if (!t.stop!.cancel && s?.foreground?.turnId === turnId && s.foreground.items.size &&
+          s.state.active?.turnId === turnId && !s.state.active.questions.length) continue;
       if (!s) {
         this.work.stopped(t.id, commandId, true);
         continue;
@@ -2223,7 +2238,7 @@ export class Runtime {
         try {
           // A late acknowledgement can never interrupt the next turn.
           if (s.state.active?.turnId === turnId)
-            await this.execute(s, { id: localId('halt', commandId), kind: 'stop', sessionId, turnId });
+            await this.execute(s, { id: localId('halt', commandId), kind: 'stop', sessionId, turnId }, !t.stop!.cancel);
         } catch {
           failed = true;
           if (!s.state.review) this.review(s, 'interruption_unconfirmed');

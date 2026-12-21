@@ -320,3 +320,37 @@ test('a rejected profile update keeps the original message queued without an out
   assert.equal(state.binding!.profileHash,old);
   assert.equal(replies('owner').length,1);
 });
+
+test('server account access is per resident Bot, revocable and never a Worker or danger bypass', (t) => {
+  const { app, cmd, l } = team(t, { harness: { network: true } });
+  const h = app.harness!;
+  cmd('alice', 'bot', { name: 'Alice' });
+  cmd('bob', 'bot', { name: 'Bob' });
+  const alice = l.actor('alice')!,
+    bob = l.actor('bob')!;
+  const worker = l.member(cmd('alice', 'worker', { name: 'Sam' }).workerId!);
+  const memberId = alice.id;
+  const grant = { memberId, version: h.read({ memberId }).accountAccess!.version, accountAccess: true };
+  assert.throws(() => h.save(grant), /device_admin_required/);
+  assert.throws(() => h.save({ ...grant, memberId: worker.id }, 'server'), /native_capability_denied/);
+  assert.equal(h.save(grant, 'server').accountAccess?.enabled, true);
+  assert.throws(() => h.save(grant, 'server'), /stale_settings/);
+  assert.equal(h.effective(alice).account, true);
+  assert.ok(!h.effective(worker).account && !h.effective(bob).account);
+  const request = {
+    kind: 'approval' as const,
+    operation: 'command' as const,
+    cwd: '/tmp',
+    command: 'python3 run.py',
+    detail: 'run',
+    choices: ['accept', 'decline'],
+  };
+  assert.equal(h.evaluate(alice, alice, request)?.automatic, true);
+  assert.equal(h.evaluate(worker, alice, request)?.consult, true);
+  for (const command of ['sudo ls', 'rm -rf data', 'cat ~/.ssh/id_rsa', 'git push origin main'])
+    assert.equal(h.evaluate(alice, alice, { ...request, command }), undefined);
+  assert.equal(h.approval(true, true, true).approvalPolicy, 'untrusted');
+  h.save({ ...grant, accountAccess: false, version: h.read({ memberId }).accountAccess!.version }, 'server');
+  assert.ok(!h.effective(alice).account);
+  assert.equal(h.evaluate(alice, alice, request), undefined);
+});

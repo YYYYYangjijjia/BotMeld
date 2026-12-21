@@ -61,12 +61,18 @@ function assigned(text) {
   if (!brief && !text.startsWith('The human updated this assignment.')) return false;
   assignment = JSON.parse(text.slice(text.indexOf('{')));
   const { taskId, version } = assignment;
-  if (brief && (['test-job','test-wait','test-drain','test-board'].includes(assignment.brief) || (assignment.brief==='test-manual' && assignment.continuation))) {
+  if (assignment.brief === 'foreground-command') {
+    const command = {type:'commandExecution',id:'current',command:'python3 train.py'};
+    item('started',command);
+    setTimeout(()=>item('completed',{...command,status:'completed',exitCode:0}),450);
+    return true;
+  }
+  if (brief && (['test-job','test-experiment','test-wait','test-drain','test-board'].includes(assignment.brief) || (assignment.brief==='test-manual' && assignment.continuation))) {
     if (assignment.continuation) call('submitted','work_submit',{key:'finished',taskId,version,summary:'verified',markdown:'verified result'});
     else if (assignment.brief === 'test-drain') {
       call('milestone','work_progress',{key:'mark',taskId,version,text:'saved'});
     } else call('job','work_job',{taskId,version,key:'launch',next:'read outputs',
-      ...(assignment.brief==='test-job'?{action:'start',profileId:'compute'}:{action:'wait',seconds:60,...(assignment.brief==='test-board'?{boardAfter:0}:{})})});
+      ...(assignment.brief==='test-experiment'?{action:'start',delegated:true}:assignment.brief==='test-job'?{action:'start',profileId:'compute'}:{action:'wait',seconds:60,...(assignment.brief==='test-board'?{boardAfter:0}:{})})});
     return true;
   }
   if (brief && assignment.brief === 'check-proof') {
@@ -263,7 +269,7 @@ for await (const line of input) {
     }
     if (id === 'milestone' && value?.success) {
       await new Promise(resolve=>setTimeout(resolve,200));
-      call('park','work_progress',{key:'safe',taskId:assignment.taskId,version:assignment.version,text:'verified',next:'wrap up',park:true});
+      call('park','work_progress',{key:'safe',taskId:assignment.taskId,version:assignment.version,text:'verified',next:'wrap up'});
       continue;
     }
     if (id==='job' || id==='park'){
@@ -442,7 +448,7 @@ for await (const line of input) {
         thread: { id: threadId, status: { type: 'idle' } }, model: p.model || 'small',
         cwd:process.cwd(),runtimeWorkspaceRoots:[process.cwd()],approvalsReviewer:p.approvalsReviewer ?? 'user',
         approvalPolicy:p.approvalPolicy,sandbox: process.env.WRONG_BOUNDARY ? {type:'dangerFullAccess'} :
-          p.sandbox==='workspace-write' ? {type:'workspaceWrite',networkAccess:false,writableRoots:[],excludeTmpdirEnvVar:true,excludeSlashTmp:true} :
+          p.sandbox==='workspace-write' ? {type:'workspaceWrite',networkAccess:process.env.TEST_NETWORK==='1',writableRoots:[],excludeTmpdirEnvVar:true,excludeSlashTmp:true} :
           {type:'readOnly',networkAccess:false},
       });
       break;

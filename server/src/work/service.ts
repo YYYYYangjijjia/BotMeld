@@ -702,6 +702,7 @@ export class WorkService {
               'reason',
               'boardRefs',
               'attachmentIds', 'skillIds', 'toolIds', 'nativeKeys',
+              'experiment',
               'resourceId',
               'maxReports',
             );
@@ -710,7 +711,7 @@ export class WorkService {
             break;
           }
           case 'assign': {
-            check('taskId', 'version', 'workerId', 'workerProvider', 'workerModel', 'workerEffort', 'skillIds', 'toolIds', 'nativeKeys','forwardTo','summary','markdown');
+            check('taskId', 'version', 'workerId', 'workerProvider', 'workerModel', 'workerEffort', 'skillIds', 'toolIds', 'nativeKeys','forwardTo','summary','markdown','experiment');
             const t = l.require(m, safeId(c.taskId));
             requireVersion(t, c.version);
             if (m.id !== t.ownerId || t.status !== 'requested' || t.stale)
@@ -818,6 +819,16 @@ export class WorkService {
             Object.assign(receipt, versioned(t));
             break;
           }
+          case 'stopJob': {
+            check('taskId','version','jobId','confirmed');
+            const t=l.require(m,safeId(c.taskId));
+            requireVersion(t,c.version);
+            if(caller || c.confirmed!==true || !this.jobs || m.id!==t.ownerId || t.scope.kind!=='project' ||
+              !sameScope(m.scope,t.scope))throw new Fault('job_forbidden',403);
+            this.jobs.requestStop(t,safeId(c.jobId));
+            Object.assign(receipt,versioned(t),{outcome:'received'});
+            break;
+          }
           case 'control': {
             check('taskId', 'version', 'action', 'from', 'text', 'basedOn','projectUpdate');
             if (!c.taskId || Array.isArray(c.taskId)) throw new Fault('clarification_required', 409);
@@ -846,7 +857,7 @@ export class WorkService {
               if (c.park !== undefined && typeof c.park !== 'boolean') throw new Fault('invalid_option',400);
               t.progress = inputText(c.text, 600);
               const next = c.next === undefined ? undefined : inputText(c.next, 600);
-              const park = c.park && this.draining && !t.pendingQuestions.length && !t.routine && !this.jobs?.pending(t);
+              const park = (c.park ?? !!next) && this.draining && !t.pendingQuestions.length && !t.routine && !this.jobs?.pending(t);
               if (park) {
                 t.parkAt = caller.turnId;
                 receipt.finishTurn = true;
@@ -882,6 +893,10 @@ export class WorkService {
     this.nativeReads.authorize(t, keys, t.run + 1);
   }
   private grantTools(t:Task,owner:Member,c:Dict) {
+    if(c.experiment!==undefined){
+      if(!this.jobs)throw new Fault('job_forbidden',403);
+      this.jobs.authorize(t,owner,c.experiment);
+    }
     if(c.skillIds!==undefined){
       const ids=identifiers(c.skillIds,12);
       if(!ids.every(id=>this.library?.canGrant(owner,id))) throw new Fault('skill_unavailable',403);
@@ -1010,7 +1025,7 @@ export class WorkService {
       updatedAt: 0,
       seq: 0,
     };
-    if(c.toolIds!==undefined||c.skillIds!==undefined){
+    if(c.toolIds!==undefined||c.skillIds!==undefined||c.experiment!==undefined){
       if(owner.id!==b.id)throw new Fault('invalid_worker',409);
       this.grantTools(t,b,c);
     }
@@ -1138,6 +1153,7 @@ export class WorkService {
   private control(t: Task, m: Member, id: string, c: Dict, basis: Ref[], caller?: Caller) {
     const l = this.ledger;
     const action = oneOf(c.action, actions);
+    if(action==='cancel' && caller && this.jobs?.summary(t)?.canStop)throw new Fault('human_instruction_required',403);
     const from = oneOf(c.from, ['bot', 'panel', 'worker', 'board'] as const);
     if (from === 'board' && t.scope.kind !== 'project') throw new Fault('project_required', 409);
     if ((m.role === 'worker') !== (from === 'worker') || (caller && from !== 'bot'))
@@ -1220,7 +1236,7 @@ export class WorkService {
         } else {
           t.progress = t.checkpoint = t.continueFrom = undefined;
         }
-        if (this.jobs?.pending(t)) t.status = 'waiting';
+        if (this.jobs?.resume(t)) t.status = 'waiting';
         else {
           t.run++;
           l.post(t, 'brief', w.id, t.ownerId);
@@ -1315,6 +1331,7 @@ export class WorkService {
       checkpoint: t.checkpoint,
       continuation: t.continueFrom,
       backgroundJob: this.jobs?.summary(t),
+      experiment: t.experiment && {nodeId:t.experiment.nodeId,script:t.experiment.script,launched:!!t.experiment.consumed},
       maintenance: this.draining || undefined,
       materials: t.attachmentIds ? this.messages.uploads.taskPrompt(this.taskMaterials(t)) : undefined,
       routine: t.routine && this.board.routines.runs.instructions(t),
@@ -1562,6 +1579,8 @@ export class WorkService {
         const previous = t.previous?.mode === 'continue' ? l.task(t.previous.id) : undefined;
         return (
           'Execute the following assigned work. Call work_current with no arguments, then work_submit with key, taskId, version, summary and markdown. Use key final. ' +
+          (t.experiment ? 'Use work_job status. Verify inputs and available resources first. For an unstarted approved experiment use work_job start with delegated=true and a stable key. Never run the script yourself or repeat a launch. On finishTurn end immediately without a report. ' : '') +
+          (t.scope.kind==='project'&&!t.routine?'Default to independent work_job for long programs, experiments and waits. List authorized options first. Never substitute a blocking shell or SSH for an unavailable job. ':'') +
           (t.continueFrom ? 'Continue the same assignment from the last verified checkpoint. Review existing results and current instructions first. Never relaunch a recorded job or repeat side effects. If uncertain ask your owner. ' : '') +
           JSON.stringify({
             ...this.context(t),

@@ -12,9 +12,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-async function open(t: TestContext, monitors: Target[] = [], engines = false, folder?: string, extensions?:import('../../server/src/connections.ts').Extensions) {
+async function open(t: TestContext, monitors: Target[] = [], engines = false, folder?: string, extensions?:import('../../server/src/connections.ts').Extensions, jobs?:import('../../server/src/work/jobs.ts').JobOptions) {
   const s = await connected(t, Date.now, monitors, undefined, engines ?
-    { chatEngines: engineFixture(t), harness: {},extensions } : extensions?{extensions}:undefined, folder ? serverFolders(folder, []) : undefined);
+    { chatEngines: engineFixture(t), harness: {},extensions } : jobs?{jobs,harness:{network:true}}:extensions?{extensions}:undefined, folder ? serverFolders(folder, []) : undefined);
   t.after(() => s.server.close());
   const sid = s.cmd('home', 'project', {
     projectId: 'sample',
@@ -988,6 +988,68 @@ test(
     assert.equal(await prompt.inputValue(), '');
     await size(320, 735);
     assert.ok(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  },
+);
+
+test(
+  'personal account access requires confirmation and stopping an experiment is separate from pausing its Worker',
+  { timeout: 45000 },
+  async (t) => {
+    const running = {
+      status: 'running',
+      pid: 123,
+      startTicks: '420',
+      bootId: 'a'.repeat(36),
+      started: Date.now(),
+    };
+    const ops: string[] = [];
+    const { p, sid, l, task, button, sheet, close, closed, tab, app, size } = await open(
+      t,
+      [],
+      false,
+      undefined,
+      undefined,
+      {
+        profiles: [
+          { id: 'compute', name: 'Lab', host: 'lab', projectId: 'sample', cwd: '/work', argv: ['/bin/true'] },
+        ],
+        runner: async (op) => {
+          ops.push(op.action);
+          return op.action === 'cancel'
+            ? { ...running, status: 'cancelled', exitCode: -15, finished: Date.now() }
+            : running;
+        },
+      },
+    );
+    const alice = l.actor(sid)!;
+    await button('成员设置').click();
+    await sheet.getByText('工作能力与 Skills').click();
+    await button('开启全部权限').click();
+    assert.ok(!app.harness!.effective(alice).account);
+    await button('确认开启').click();
+    await until(() => app.harness!.effective(alice).account);
+    await button('撤销全部权限').click();
+    await until(() => !app.harness!.effective(alice).account);
+    await close();
+    await closed();
+    const id = task(sid, '独立计算', 'test-job');
+    await until(() => l.task(id).status === 'waiting');
+    await tab('工作').click();
+    await p.locator('.right .job:visible').filter({ hasText: '独立计算' }).click();
+    const job = sheet.getByTestId('background-job');
+    await job.waitFor();
+    await sheet.getByRole('button', { name: /暂停/ }).first().click();
+    await until(() => l.task(id).status === 'paused');
+    await size(380, 730);
+    await job.getByText(/后台作业仍受监控/).waitFor();
+    await job.getByRole('button', { name: '停止实验' }).click();
+    assert.ok(!ops.includes('cancel'));
+    await button('确认停止').click();
+    await until(() => !!app.work.jobs!.summary(l.task(id))?.stopRequestedAt);
+    await app.sweep();
+    await until(() => app.work.jobs!.summary(l.task(id))?.status === 'cancelled');
+    assert.equal(ops.filter((x) => x === 'start').length, 1);
+    assert.equal(l.task(id).status, 'paused');
   },
 );
 

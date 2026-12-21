@@ -172,7 +172,10 @@ export async function projectFiles(
     throw new Fault('invalid_project_path', 400);
   const handles: FileHandle[] = [];
   const entry = (dir: FileHandle, name = '') => join('/proc/self/fd', String(dir.fd), name);
-  const owner = process.getuid!();
+  // Keep the service-created workspace envelope private. Inside it, files made
+  // by native shells with umask 002 follow the same rule as linked projects.
+  const readable = (info: Stats, depth: number) =>
+    externalId || depth >= 3 ? trusted(info) : info.uid === process.getuid!() && !(info.mode & 0o022);
   try {
     let dir = await open(root, directory);
     handles.push(dir);
@@ -192,7 +195,7 @@ export async function projectFiles(
       const expected = pins?.get(join(root, ...walk.slice(0, i + 1)));
       if (expected && (!info.isDirectory() || identity(info) !== expected))
         throw new Fault('repository_changed', 409);
-      if (externalId ? !trusted(info) : info.uid !== owner || info.mode & 0o022)
+      if (!readable(info, i))
         throw new Fault('project_file_unavailable', 404);
       if (info.isDirectory()) {
         if (last && detail) throw new Fault('project_file_unavailable', 404);
@@ -248,7 +251,7 @@ export async function projectFiles(
       const expected = pins?.get(join(root, ...walk, row.name));
       if (expected && (!info.isDirectory() || identity(info) !== expected)) continue;
       if (
-        (externalId ? !trusted(info) : info.uid !== owner || info.mode & 0o022) ||
+        !readable(info, walk.length) ||
         (!info.isDirectory() && (!info.isFile() || info.nlink !== 1))
       )
         continue;

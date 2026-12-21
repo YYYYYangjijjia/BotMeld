@@ -137,6 +137,7 @@ export type Task = {
   continueFrom?: 'manual' | 'maintenance' | 'job';
   parkAt?: string; // Voluntary safe boundary. Only the corresponding completed turn can park.
   jobId?: string;
+  experiment?: import('./job-runner.ts').Experiment;
   interventions: Intervention[];
   reports: Artifact[];
   maxReports: number;

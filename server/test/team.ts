@@ -13,7 +13,7 @@ export function team(t: TestContext, options: Partial<ConstructorParameters<type
   const app = new Runtime(store, {
     autoRegister: true,
     maxHosts: 8,
-    launch: { ...fixture, cwd: root },
+    launch: { ...fixture, cwd: root, env:options.harness?.network ? {TEST_NETWORK:'1'} : fixture.env },
     ...options,
   });
   t.after(async () => {

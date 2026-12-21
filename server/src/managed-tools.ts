@@ -1,6 +1,7 @@
 import { callHelp } from './service-outcome.ts';
+import { needsHuman } from './work/approval.ts';
 import { lstatSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, relative, resolve as resolvePath } from 'node:path';
 import { record, type Dict } from './common.ts';
 import type { EngineEvent, Answer } from './codex/events.ts';
 import type { NativePolicy } from './codex/host.ts';
@@ -21,7 +22,7 @@ export type Managed = {
 // "allow edits" answer. Also reject redirects via existing directory links.
 function localPath(cwd: string, value: unknown) {
   if (typeof value !== 'string' || !value || value.includes('\0') || value.split('/').includes('..')) return;
-  const file = relative(cwd, resolve(cwd, value));
+  const file = relative(cwd, resolvePath(cwd, value));
   let dir = cwd;
   for (const part of file.split('/')) {
     if (!part || part.startsWith('.botmeld-') || ['..', '.git', '.agents', '.claude', '.gemini', '.botmeld', '.mcp.json'].includes(part))
@@ -164,6 +165,12 @@ export class ManagedTools {
     if (this.catalog.some((t) => name === 'mcp__botmeld__' + t.name || name === 'mcp_botmeld_' + t.name))
       return resolve(true);
     const { cwd, policy, approvals } = this.config;
+    const permittedPath = (value:unknown) => {
+      if (typeof value !== 'string' || !value) return false;
+      const absolute = resolvePath(cwd,value);
+      if (policy.account && needsHuman(absolute)) return false;
+      return !!localPath(cwd,value) || (!!policy.account && !!localPath('/',absolute));
+    };
     if (['Read', 'read', 'read_file'].includes(name)) {
       // ACP versions use different input field names. A location without
       // an explicit target can authorize only a live attachment copy.
@@ -177,14 +184,14 @@ export class ManagedTools {
       const [file] = paths;
       if (typeof file !== 'string' || paths.some(p => p !== file)) return resolve(false);
       const explicit = fields.some(k => input[k] === file) && (name === 'Read' || file.startsWith('/'));
-      return resolve((explicit && !!localPath(cwd, file)) || this.config.attachmentPath?.(file) === true);
+      return resolve((explicit && permittedPath(file)) || this.config.attachmentPath?.(file) === true);
     }
     if (name === 'WebSearch') return resolve(policy.web);
     if (name === 'Glob' || name === 'Grep')
-      return resolve(!input.path || input.path === cwd || !!localPath(cwd, input.path));
+      return resolve(!input.path || input.path === cwd || permittedPath(input.path));
     if (!policy.write) return resolve(false);
     if (['Write', 'Edit', 'edit'].includes(name)) {
-      const allowed = !!localPath(cwd, input.file_path ?? input.Path);
+      const allowed = permittedPath(input.file_path ?? input.Path);
       if (allowed) this.effects = true;
       return resolve(allowed);
     }

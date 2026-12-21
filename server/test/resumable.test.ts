@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { inspectUpgrade } from '../scripts/upgrade-check.ts';
-import { chmodSync } from 'node:fs';
+import { chmodSync, mkdirSync, symlinkSync } from 'node:fs';
 import { Runtime } from '../src/runtime.ts';
 import { Store } from '../src/store.ts';
 import { linuxRunner, jobProfiles, type Operation } from '../src/work/job-runner.ts';
@@ -217,7 +217,13 @@ test(
       assert.equal(first.status, 'running');
       const next = await run(op);
       assert.equal(first.pid, next.pid);
-      if (cancel) await run({ ...op, action: 'cancel', launch: undefined });
+      if (cancel) {
+        const expected = {pid:Number(first.pid),bootId:String(first.bootId),startTicks:String(first.startTicks)};
+        const wrong = await run({id,host:'local',action:'cancel',expected:{...expected,pid:expected.pid+1}});
+        assert.equal(wrong.status,'unknown');
+        assert.equal((await run({id,host:'local',action:'status'})).status,'running');
+        await run({ id,host:'local',action:'cancel',expected });
+      }
       let last = next;
       for (let i = 0; i < 30 && last.status !== (cancel ? 'cancelled' : 'succeeded'); i++) {
         await new Promise((r) => setTimeout(r, 120));
@@ -383,4 +389,125 @@ test('maintenance counts live work, not a final reply on an already completed tu
   await until(()=>app.maintenance().other===0);
   assert.equal(app.maintenance(true).active,0);
   assert.equal(app.maintenance().ready,true);
+});
+
+test('project script is delegated once, pause keeps monitoring, only confirmed stop addresses the bound job', async (t) => {
+  let now = Date.now();
+  const ops: Operation[] = [];
+  const node = { projectId: 'study', nodeId: 'node1', host: 'lab', root: 'projects/study' };
+  const { app, cmd, task, control, l } = team(t, {
+    clock: () => now,
+    harness: { network: true },
+    jobs: {
+      nodes: [node],
+      runner: async (op) => {
+        ops.push(op);
+        return op.action === 'cancel' ? { ...finished, status: 'cancelled', exitCode: -15 } : running;
+      },
+    },
+  });
+  const jobs = app.work.jobs!;
+  const sid = cmd('entry', 'project', project).sessionId!;
+  const experiment = { nodeId: 'node1', script: 'scripts/train.py', args: ['--steps', '10'] };
+  const delegate = (script = experiment.script) =>
+    task(sid, 'run', 'test-experiment', { experiment: { ...experiment, script } });
+  assert.throws(() => delegate(), /job_forbidden/);
+  jobs.nodeAccess = () => ({ name: 'Lab', revision: 'first' });
+  for (const script of ['../bad.sh', '/tmp/bad.sh', 'train.py;id', 'train.txt'])
+    assert.throws(() => delegate(script), /invalid_job/);
+  const id = delegate();
+  const read = () => jobs.summary(l.task(id))!;
+  await until(() => l.task(id).status === 'waiting' && read()?.status === 'running');
+  assert.equal(ops.length, 1);
+  assert.deepEqual(ops[0]!.launch, {
+    rootDir: node.root,
+    cwd: '',
+    script: experiment.script,
+    args: experiment.args,
+    python: undefined,
+  });
+  assert.equal(read().nodeId, node.nodeId);
+  assert.equal(l.task(id).experiment!.consumed, read().id);
+  const tick = async () => {
+    now += 60000;
+    await app.sweep();
+    await until(() => !jobs.inFlight);
+  };
+  control(sid, id, 'pause');
+  await tick();
+  assert.equal(l.task(id).status, 'paused');
+  assert.equal(jobs.bindings('study')[0]?.completed, 5);
+  assert.equal(ops.at(-1)?.action, 'status');
+  control(sid, id, 'resume');
+  await tick();
+  assert.equal(l.task(id).status, 'waiting');
+  assert.equal(ops.filter((op) => op.action === 'start').length, 1);
+  control(sid, id, 'pause');
+  const stop = { taskId: id, version: l.task(id).version, jobId: read().id, confirmed: true };
+  assert.throws(() => cmd(sid, 'stopJob', { ...stop, confirmed: false }), /job_forbidden/);
+  assert.throws(() => cmd(sid, 'stopJob', { ...stop, jobId: 'other' }), /job_unavailable/);
+  cmd(sid, 'stopJob', stop);
+  assert.equal(read().canStop, false);
+  await tick();
+  assert.equal(ops.at(-1)?.action, 'cancel');
+  assert.deepEqual(ops.at(-1)?.expected, {
+    pid: running.pid,
+    bootId: running.bootId,
+    startTicks: running.startTicks,
+  });
+  assert.equal(l.task(id).status, 'paused');
+  assert.equal(read().status, 'cancelled');
+  await tick();
+  assert.equal(ops.filter((op) => op.action === 'cancel').length, 1);
+  assert.equal(l.task(id).run, 1);
+});
+
+test(
+  'node scripts use a fixed project root and literal arguments, even after detaching',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'bm-script-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const runner = linuxRunner(root);
+    mkdirSync(join(root, 'lab'));
+    writeFileSync(join(root, 'lab', 'work.sh'), 'printf "%s" "$1" >> result; sleep 0.2\n');
+    symlinkSync(join(root, 'lab', 'work.sh'), join(root, 'lab', 'redirect.sh'));
+    const start = async (script: string) => {
+      const id = 'job_' + randomBytes(16).toString('hex');
+      const op = {
+        id,
+        host: 'local',
+        action: 'start' as const,
+        launch: { rootDir: 'lab', script, cwd: '', args: ['$(echo unsafe)'] },
+      };
+      await runner(op);
+      await runner(op);
+      for (let i = 0; i < 20; i++) {
+        const r = (await runner({ id, host: 'local', action: 'status' })) as { status: string };
+        if (r.status !== 'running' && r.status !== 'unknown') return r.status;
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      }
+    };
+    assert.equal(await start('work.sh'), 'succeeded');
+    assert.equal(await start('redirect.sh'), 'failed');
+    assert.equal(readFileSync(join(root, 'lab', 'result'), 'utf8'), '$(echo unsafe)');
+  },
+);
+
+test('Worker pause waits until an already running foreground command finishes', async (t) => {
+  const { cmd, l, task, control, worker } = team(t);
+  const sid = cmd('entry', 'project', project).sessionId!;
+  const id = task(sid, 'foreground', 'foreground-command');
+  const session = worker(id).sessionId;
+  const emitted = (type: string) =>
+    !!l.db
+      .prepare("select 1 from events where session_id=? and json_extract(payload,'$.type')=?")
+      .get(session, type);
+  await until(() => emitted('tool.started'));
+  control(sid, id, 'pause');
+  await new Promise((resolve) => setTimeout(resolve, 75));
+  assert.equal(l.task(id).status, 'pausing');
+  assert.equal(emitted('session.stopping'), false);
+  await until(() => l.task(id).status === 'paused');
+  assert.ok(emitted('tool.completed'));
 });

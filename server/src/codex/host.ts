@@ -15,6 +15,7 @@ export type Launch = {
 };
 
 export type NativePolicy = {
+  account?: true;
   write: boolean;
   web: boolean;
   network?: boolean;

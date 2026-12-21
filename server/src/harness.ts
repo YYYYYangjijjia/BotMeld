@@ -89,7 +89,11 @@ export class Harness {
   }
 
   // A shared writer must not widen permission to escape the original sandbox.
-  approval(writable: boolean, shared: boolean) {
+  approval(writable: boolean, shared: boolean, account = false) {
+    // Keep the engine's approval channel. Bypassing the sandbox would also
+    // bypass the user's veto on sensitive operations.
+    if (account && writable && this.review() === 'auto')
+      return { approvalPolicy: 'untrusted' as const, reviewer: 'user' as const };
     const mode = writable && !shared ? this.review() : 'sandbox';
     return {
       approvalPolicy: mode === 'sandbox' ? ('never' as const) : (this.fixed ?? ('on-request' as const)),
@@ -120,8 +124,7 @@ export class Harness {
     const setting = (key: string, initial: boolean, ceiling: boolean, owner?: string) => {
       const ancestors = rows.slice(0, -1);
       if (owner) ancestors.push(read(owner));
-      const parent = ancestors
-        .find((row) => !(row.flags[key] ?? (row.scope === 'global' ? initial : true)));
+      const parent = ancestors.find((row) => !(row.flags[key] ?? (row.scope === 'global' ? initial : true)));
       const allowed = ceiling && !parent;
       const inherited = current.scope === 'global' ? initial : true;
       return {
@@ -139,8 +142,9 @@ export class Harness {
     if (!allowWrite) write.blockedBy = 'directory';
     const external = !t.quick;
     // Older clients rely on the five fixed positions in items.
-    const network = t.quick ? undefined : setting('network', this.limits.network === true,
-      this.limits.network !== false, this.networkOwner(t));
+    const network = t.quick
+      ? undefined
+      : setting('network', this.limits.network === true, this.limits.network !== false, this.networkOwner(t));
     const restrict = <T extends typeof write>(item: T) => ({
       ...item,
       enabled: write.enabled && item.enabled,
@@ -177,8 +181,8 @@ export class Harness {
   permitsOriginal(projectId: string, member?: Member, managedTurn = false) {
     // A verified managed Codex turn explicitly applies its own network boundary.
     // Direct sessions cannot do this and must still honor every denial.
-    const denied = (flags: Flags) => Object.entries(flags).some(([key, value]) =>
-      value === false && !(managedTurn && key === 'network'));
+    const denied = (flags: Flags) =>
+      Object.entries(flags).some(([key, value]) => value === false && !(managedTurn && key === 'network'));
     if (denied(this.limits)) return false;
     const path = member ? target(member).path : this.resolve({ projectId }).path;
     const read = this.work.ledger.db.prepare('SELECT flags FROM native_settings WHERE scope=?');
@@ -191,13 +195,32 @@ export class Harness {
   // An additional directory has its own write ceiling. Never enable native
   // shell writes in the primary directory to make its file tool writable.
   additionalWrite(m: Member) {
-    return this.view({...target(m), scope:undefined},false).items[0]!.enabled;
+    return this.view({ ...target(m), scope: undefined }, false).items[0]!.enabled;
+  }
+
+  // A personal grant does not live on the inherited global/project/member path.
+  private account(m: Member, view = this.view(target(m), false)) {
+    if (m.role !== 'bot' || m.quick || m.archived || m.departure) return;
+    const row = this.work.ledger.db
+      .prepare('SELECT * FROM native_settings WHERE scope=?')
+      .get('account:' + m.id);
+    const peer = row && JSON.parse(String(row.flags)).peer;
+    const granted = !!(peer?.manage && this.devices?.current(peer));
+    const allowed = view.review === 'auto' && view.items[0]!.enabled && !!view.network?.enabled;
+    return {
+      granted,
+      allowed,
+      enabled: granted && allowed,
+      version: digest([m.id, view.version, row?.revision, granted]),
+    };
   }
 
   effective(m: Member): NativePolicy {
-    const { items, network, extensions } = this.view(target(m), !m.provider);
+    const view = this.view(target(m), !m.provider);
+    const { items, network, extensions } = view;
     return {
       ...defaults,
+      ...(this.account(m, view)?.enabled && { account: true as const }),
       ...Object.fromEntries(items.map((i) => [i.key, i.enabled])),
       network: network?.enabled === true,
       extensions: extensions.filter((x) => x.enabled).map((x) => x.key),
@@ -208,11 +231,17 @@ export class Harness {
   // different repository later reuses the same path. Keep a revision on revoke.
   private trust(project: string) {
     const db = this.work.ledger.db;
-    const row = db.prepare('SELECT flags,revision FROM native_settings WHERE scope=?').get('commands:' + project);
+    const row = db
+      .prepare('SELECT flags,revision FROM native_settings WHERE scope=?')
+      .get('commands:' + project);
     const grant = row && JSON.parse(String(row.flags));
     const directory = this.work.files.repositories.directories.revision(project);
     const version = digest([project, directory, row?.revision]);
-    const enabled = !!(grant?.peer?.manage && grant.directory === directory && this.devices?.current(grant.peer));
+    const enabled = !!(
+      grant?.peer?.manage &&
+      grant.directory === directory &&
+      this.devices?.current(grant.peer)
+    );
     return { directory, version, enabled };
   }
   setCommandTrust(project: string, version: string, enabled: boolean, device?: string) {
@@ -224,12 +253,15 @@ export class Harness {
     if (enabled && (this.review() !== 'auto' || !this.view(t, false).items[0]!.enabled))
       throw new Fault('native_capability_denied', 403);
     const { id, manage, owner, permissionRevision } = peer;
-    const grant = enabled ? { peer: { id, manage, owner, permissionRevision }, directory: current.directory } : {};
+    const grant = enabled
+      ? { peer: { id, manage, owner, permissionRevision }, directory: current.directory }
+      : {};
     const scope = 'commands:' + project;
     const { db, store } = this.work.ledger;
     store.transaction(() => {
-      db.prepare('INSERT INTO native_settings VALUES(?,?,1) ON CONFLICT(scope) DO UPDATE SET flags=excluded.flags, revision=revision+1')
-        .run(scope, JSON.stringify(grant));
+      db.prepare(
+        'INSERT INTO native_settings VALUES(?,?,1) ON CONFLICT(scope) DO UPDATE SET flags=excluded.flags, revision=revision+1',
+      ).run(scope, JSON.stringify(grant));
       store.append(t.session, { type: 'session.harness', scope, enabled, deviceId: id }, 'user');
     });
   }
@@ -238,27 +270,68 @@ export class Harness {
   }
   // A detached process has no approval channel. Never infer permission from a one-shot approval.
   allowsJob(worker: Member, owner: Member, localCommand?: string) {
-    if (this.review() !== 'auto' || worker.scope.kind !== 'project' ||
-        ![worker,owner].every(m => this.view(target(m), false).items[0]!.enabled)) return false;
+    if (
+      this.review() !== 'auto' ||
+      worker.scope.kind !== 'project' ||
+      ![worker, owner].every((m) => this.view(target(m), false).items[0]!.enabled)
+    )
+      return false;
     if (!localCommand) return true; // Explicit operator profile pinned to this project.
-    return this.trust(worker.scope.id).enabled && !needsHuman(localCommand) &&
-      projectRun(this.work.files.workspace(worker.scope), localCommand);
+    return (
+      this.trust(worker.scope.id).enabled &&
+      !needsHuman(localCommand) &&
+      projectRun(this.work.files.workspace(worker.scope), localCommand)
+    );
   }
   evaluate(executor: Member, owner: Member, req: Approval) {
-    if (this.review() !== 'auto' || req.directory || req.grantRoot || req.nested || req.restriction ||
-        !req.choices.includes('accept') || executor.quick || owner.quick) return;
+    if (
+      this.review() !== 'auto' ||
+      req.directory ||
+      req.grantRoot ||
+      req.nested ||
+      req.restriction ||
+      !req.choices.includes('accept') ||
+      executor.quick ||
+      owner.quick
+    )
+      return;
     try {
-      if (![owner, executor].every(m => this.view(target(m), false).items[0]!.enabled)) return;
+      if (![owner, executor].every((m) => this.view(target(m), false).items[0]!.enabled)) return;
       const cwd = this.work.files.workspace(executor.scope);
-      if (req.cwd !== cwd && !(req.operation === 'file' && req.cwd === undefined)) return;
       if (req.command && needsHuman(req.command)) return;
+      const personal = this.account(owner);
+      if (personal?.enabled && (!req.cwd || !needsHuman(req.cwd))) {
+        const command = req.operation === 'command' && !!req.command?.trim() && req.command.length <= 8192;
+        const file =
+          req.operation === 'file' &&
+          !!req.files?.length &&
+          req.files.every(
+            (f) =>
+              !f.movedTo &&
+              !!f.path &&
+              !needsHuman(f.path) &&
+              (f.operation === 'add' || f.operation === 'update'),
+          );
+        if (executor.id === owner.id && (command || file)) return { automatic: true };
+        if (
+          executor.role === 'worker' &&
+          command &&
+          req.choices.includes('decline') &&
+          !ordinaryAccess(cwd, req)
+        )
+          return { consult: true, personal: true, commandGrant: personal.version };
+      }
+      if (req.cwd !== cwd && !(req.operation === 'file' && req.cwd === undefined)) return;
       if (executor.role === 'worker' && ordinaryAccess(cwd, req)) return { automatic: true };
       if (req.operation !== 'command' || !req.command || owner.scope.kind !== 'project') return;
       const trust = this.trust(owner.scope.id);
       const account = this.accountReview();
       return {
         automatic: trust.enabled || (account && executor.role === 'bot'),
-        consult: !trust.enabled && executor.role === 'worker' && req.choices.includes('decline') &&
+        consult:
+          !trust.enabled &&
+          executor.role === 'worker' &&
+          req.choices.includes('decline') &&
           (account || projectRun(cwd, req.command)),
         commandGrant: trust.enabled ? undefined : trust.version,
       };
@@ -273,13 +346,46 @@ export class Harness {
     const t = this.resolve(input);
     const view = this.view(t);
     const grant = t.scope?.kind === 'project' && !input.memberId ? this.trust(t.scope.id) : undefined;
-    return { ...view, accountReview: this.accountReview(), commandTrust: grant && { version: grant.version, enabled: grant.enabled } };
+    const accountAccess = input.memberId
+      ? this.account(this.work.ledger.member(safeId(input.memberId)), view)
+      : undefined;
+    return {
+      ...view,
+      accountAccess,
+      accountReview: this.accountReview(),
+      commandTrust: grant && { version: grant.version, enabled: grant.enabled },
+    };
   }
 
   save(input: unknown, device?: string) {
+    if (record(input) && 'accountAccess' in input) {
+      fields(input, ['memberId', 'version', 'accountAccess']);
+      const peer = device === 'server' ? administrator : device && this.devices?.device(device);
+      if (!peer || !peer.manage) throw new Fault('device_admin_required', 403);
+      const memberId = safeId(input.memberId);
+      const enabled = input.accountAccess;
+      const access = this.read({ memberId }).accountAccess;
+      if (typeof enabled !== 'boolean' || !access || (enabled && !access.allowed))
+        throw new Fault('native_capability_denied', 403);
+      if (access.version !== input.version) throw new Fault('stale_settings', 409);
+      const { db, store } = this.work.ledger;
+      const session = this.work.ledger.member(memberId).sessionId;
+      const state = this.work.ledger.state(session);
+      if (state?.active || state?.background) throw new Fault('native_settings_pending', 409);
+      const scope = 'account:' + memberId;
+      const { id, manage, owner, permissionRevision } = peer;
+      return store.transaction(() => {
+        db.prepare(
+          'INSERT INTO native_settings VALUES(?,?,1) ON CONFLICT(scope) DO UPDATE SET flags=excluded.flags, revision=revision+1',
+        ).run(scope, JSON.stringify(enabled ? { peer: { id, manage, owner, permissionRevision } } : {}));
+        store.append(session, { type: 'session.harness', scope, enabled, deviceId: id }, 'user');
+        return this.read({ memberId });
+      });
+    }
     if (record(input) && 'commandTrust' in input) {
       fields(input, ['projectId', 'version', 'commandTrust']);
-      if (typeof input.commandTrust !== 'boolean' || typeof input.version !== 'string') throw new Fault('invalid_option', 400);
+      if (typeof input.commandTrust !== 'boolean' || typeof input.version !== 'string')
+        throw new Fault('invalid_option', 400);
       const projectId = safeId(input.projectId);
       this.setCommandTrust(projectId, input.version, input.commandTrust, device);
       return this.read({ projectId });

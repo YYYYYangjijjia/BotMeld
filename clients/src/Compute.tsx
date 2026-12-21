@@ -121,6 +121,9 @@ export function GPUReading({
                     </small>
                   )}
                   {a.utilization !== undefined && <small>SM {a.utilization}%</small>}
+                  {a.total !== undefined && <small>{a.completed} / {a.total}</small>}
+                  {a.workerPaused && <small>{tr('Worker 已暂停')}</small>}
+                  {a.stopping && <small>{tr('等待停止确认')}</small>}
                   {a.lastProgressAt && (
                     <small>
                       {tr('最近进展')} <Time at={a.lastProgressAt} full />

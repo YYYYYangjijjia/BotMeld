@@ -480,10 +480,10 @@ export class DirectoryAccess {
           ? [grant]
           : [];
       });
-    return { bot, member, settings, writable, grants };
+    return { bot, member, settings, writable, grants, account: member.role === 'bot' && this.app.harness?.effective(member).account };
   }
   private policy(
-    ctx: { settings: { own: Rule[]; global: Rule[] }; writable: boolean; grants: Rule[] },
+    ctx: { settings: { own: Rule[]; global: Rule[] }; writable: boolean; grants: Rule[]; account?:boolean },
     path: string,
   ) {
     const {
@@ -499,7 +499,7 @@ export class DirectoryAccess {
     // A parent grant must never silently include a newly linked project.
     const specific = (rule: Rule) => !linked || within(this.locate(rule.path).abs, String(linked.path));
     if (r && r.pin !== this.pin(r.path)) throw blocked();
-    const base = r && (r.mode === 'none' || specific(r)) ? r.mode : 'ask';
+    const base = r && (r.mode === 'none' || specific(r)) ? r.mode : !r && ctx.account ? 'write' : 'ask';
     const grant = match(grants, path);
     const temporary =
       base === 'ask' &&

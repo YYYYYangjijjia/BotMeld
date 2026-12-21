@@ -30,6 +30,9 @@ export type Sample = {
   cards: (Metrics & { processes?: Process[]; foreign?: boolean })[];
 };
 export type Binding = Identity & {
+  stopping?: boolean;
+  completed?: number;
+  total?: number;
   host: string;
   bootId: string;
   taskId: string;
@@ -38,6 +41,10 @@ export type Binding = Identity & {
   lastProgressAt?: number;
 };
 type Allocation = {
+  workerPaused?: boolean;
+  stopping?: boolean;
+  completed?: number;
+  total?: number;
   taskId: string;
   run: number;
   number: number;
@@ -215,6 +222,9 @@ export function projectSample(
         continue;
       }
       allocations.push({
+        ...(t.status === 'paused' && { workerPaused: true }),
+        ...(b.stopping && { stopping: true }),
+        ...(b.total && { completed: b.completed, total: b.total }),
         taskId: t.id,
         run: t.run,
         number: t.number,

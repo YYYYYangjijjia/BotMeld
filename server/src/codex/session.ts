@@ -38,6 +38,7 @@ export type StopResult = {
   model: 'interrupted' | 'ended' | 'unknown';
   localProcesses: 'exited' | 'unknown';
   effects: 'none' | 'unknown';
+  finishedCommandsOnly?: true;
   native?: 'clear' | 'busy' | 'unknown';
 };
 
@@ -166,6 +167,8 @@ type Running = {
   id?: string;
   stopping: boolean;
   commands: Set<string>;
+  openCommands: Set<string>;
+  commandCompleted: boolean;
   files: Map<string, FileAction[]>;
   effects: boolean;
   done: Promise<void>;
@@ -379,7 +382,10 @@ export class CodexSession {
         const roots = reply.runtimeWorkspaceRoots;
         if (
           reply.cwd !== launch.cwd ||
-          reply.approvalPolicy !== base.approvalPolicy ||
+          (reply.approvalPolicy !== base.approvalPolicy &&
+            !(hot && base.approvalsReviewer === 'user' &&
+              ((reply.approvalPolicy === 'never' && base.approvalPolicy === 'untrusted') ||
+               (reply.approvalPolicy === 'untrusted' && base.approvalPolicy === 'never')))) ||
           reply.approvalsReviewer !== base.approvalsReviewer ||
           !Array.isArray(roots) ||
           roots.length !== 1 ||
@@ -556,6 +562,10 @@ export class CodexSession {
       if (event.type === 'tool.completed') run.files.delete(event.itemId);
       if (item.type === 'commandExecution') {
         this.checkTerminals = true;
+        if (event.type === 'tool.started') run.openCommands.add(event.itemId);
+        else if (!run.stopping && event.status === 'completed' && event.exitCode === 0 &&
+                 run.openCommands.delete(event.itemId)) run.commandCompleted = true;
+        else run.effects = true;
         this.host?.capture();
         if (typeof item.processId === 'string') {
           if (event.type === 'tool.started') run.commands.add(item.processId);
@@ -565,7 +575,7 @@ export class CodexSession {
       if (item.type === 'mcpToolCall' && this.bridge?.observe(item, event.type === 'tool.started')) {
         if (item.tool !== askTool.name && item.tool !== consultTool.name && !this.requests.tracked(item.tool))
           run.effects = true;
-      } else if (['commandExecution', 'mcpToolCall', 'fileChange'].includes(String(item.type)))
+      } else if (['mcpToolCall', 'fileChange'].includes(String(item.type)))
         run.effects = true;
     }
     if (event.type === 'turn.completed') {
@@ -591,6 +601,8 @@ export class CodexSession {
     const run: Running = {
       stopping: false,
       commands: new Set(),
+      openCommands: new Set(),
+      commandCompleted: false,
       files: new Map(),
       effects: false,
       done: completion.promise,
@@ -721,7 +733,9 @@ export class CodexSession {
       model: run.status === 'interrupted' ? 'interrupted' : run.status ? 'ended' : 'unknown',
       localProcesses:
         exited && !(this.shared && (commands.length || this.checkTerminals)) ? 'exited' : 'unknown',
-      effects: run.effects ? 'unknown' : 'none',
+      effects: run.effects || run.commandCompleted || run.openCommands.size ? 'unknown' : 'none',
+      ...(!run.effects && run.commandCompleted && !run.openCommands.size && !commands.length &&
+        run.status === 'interrupted' && !this.shared && {finishedCommandsOnly:true as const}),
       ...(native ? { native } : {}),
     };
   }

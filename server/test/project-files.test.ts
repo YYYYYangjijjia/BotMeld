@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { serverFolders } from '../src/project-files.ts';
 import { tmpdir } from 'node:os';
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -132,6 +133,33 @@ test('paired devices resolve inline files against the speaker, bound originals a
   const link = (file: string, preview = true, memberId = app.work.ledger.project('papers').coordinatorId) =>
     request<Awaited<ReturnType<typeof app.work.files.link>>>(c, '/file-link', { memberId, path: file, preview });
   const picture = await link(name);
+  const bot = app.work.ledger.actor('personal')!;
+  const base = app.work.files.workspace(bot.scope);
+  const dir = join(base, 'image-test');
+  mkdirSync(dir);
+  chmodSync(dir, 0o775);
+  const child = join(dir, name);
+  writeFileSync(child, original);
+  chmodSync(child, 0o664);
+  const relative = 'image-test/' + name;
+  const thumb = await link(relative,true,bot.id);
+  assert.ok(thumb.thumbnail);
+  const detail = await link(relative,false,bot.id);
+  const url = '/project-files?memberId=' + bot.id + '&path=' + encodeURIComponent(relative) +
+    '&offset=0&revision=' + detail.item.revision;
+  assert.deepEqual(Buffer.from((await request<{content:string}>(c,url)).content,'base64'),original);
+  const list = () => request<{items:{name:string}[]}>(c,'/project-files?memberId='+bot.id+'&path=image-test');
+  assert.equal((await list()).items[0]?.name,name);
+  chmodSync(child,0o666);
+  await assert.rejects(request(c,url),/project_file_unavailable/);
+  assert.equal((await list()).items.length,0);
+  chmodSync(child,0o664);
+  chmodSync(dir,0o777);
+  await assert.rejects(link(relative,true,bot.id),/project_file_unavailable/);
+  chmodSync(dir,0o775);
+  chmodSync(base,0o770);
+  await assert.rejects(link(relative,false,bot.id),/project_file_unavailable/);
+  chmodSync(base,0o700);
   assert.ok(picture.thumbnail);
   const meta = await sharp(Buffer.from(picture.thumbnail, 'base64')).metadata();
   assert.equal(meta.format, 'webp');

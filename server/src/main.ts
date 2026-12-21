@@ -8,7 +8,7 @@ import { codeOf, Fault, safeId } from './common.ts';
 import { createCodexProvider } from './native/codex.ts';
 import { createClaudeProvider } from './native/claude.ts';
 import { createAntigravityProvider } from './native/agy.ts';
-import { jobProfiles } from './work/job-runner.ts';
+import { jobNodes, jobProfiles } from './work/job-runner.ts';
 import { monitorTargets } from './monitors/probes.ts';
 import { deferredCodex } from './codex/host.ts';
 import { modelDefaults } from './work/model-defaults.ts';
@@ -105,7 +105,7 @@ async function main() {
       createAntigravityProvider(),
     ],
     autoRegister: true,
-    jobs: {profiles:jobProfiles(process.env.BOTMELD_JOBS_FILE,cwd)},
+    jobs: {profiles:jobProfiles(process.env.BOTMELD_JOBS_FILE,cwd),nodes:jobNodes(process.env.BOTMELD_JOB_NODES_FILE,cwd)},
     monitorTargets: monitorTargets(process.env.BOTMELD_MONITORS_FILE, cwd),
     approvalTtlMs: 24 * 60 * 60 * 1000,
     pressure: memoryPressure,
@@ -114,7 +114,7 @@ async function main() {
     session: {
       ...(approval === 'never' ? {} : { approvalPolicy: approval as 'untrusted' | 'on-request' }),
       instructions:
-        'You are a managed BotMeld assistant. Ask the user with botmeld_ask when a decision is required. Keep commands in the foreground. Do not launch background tasks.',
+        'You are a managed BotMeld assistant. Ask the user with botmeld_ask when a decision is required. Use managed work_job for long project runs. Keep native shell commands in the foreground; never detach them yourself.',
     },
   };
   const store = new Store(

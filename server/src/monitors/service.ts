@@ -138,6 +138,12 @@ export class Monitors {
       );
   }
   jobBindings?: (projectId: string) => Binding[];
+  jobNode(projectId:string,id:string,host:string) {
+    const target=this.targets.get(id);
+    if (target?.kind!=='gpu'||target.ssh!==host) return;
+    const c=this.config(id);
+    if(c.projectIds?.includes(projectId) && !c.settings?.paused)return {name:target.name,revision:c.revision};
+  }
   speechProbe?: (signal: AbortSignal) => Promise<ServiceReading>;
   invalidate(provider: Provider) {
     for (const t of this.targets.values()) {

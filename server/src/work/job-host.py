@@ -35,6 +35,33 @@ def save(path, value):
     os.replace(tmp, path)
 
 
+def project_command(request):
+    if "rootDir" not in request:
+        return request["cwd"], request["argv"]
+
+    def within(base, name, directory=False):
+        path = base / name
+        if not path.is_relative_to(base) or path.resolve(strict=True) != path:
+            raise ValueError("invalid project path")
+        st = path.stat()
+        if st.st_uid != os.getuid() or st.st_mode & 0o002 or (st.st_mode & 0o020 and st.st_gid != os.getgid()):
+            raise ValueError("untrusted project path")
+        if not (path.is_dir() if directory else path.is_file() and st.st_nlink == 1):
+            raise ValueError("invalid project entry")
+        return path
+
+    root = within(Path(request.get("root") or Path.home()), request["rootDir"], True)
+    cwd = within(root, request["cwd"], True)
+    script = within(root, request["script"])
+    if script.suffix == ".sh":
+        executable = "/bin/bash"
+    elif script.suffix == ".py":
+        executable = within(root, request["python"]) if request.get("python") else "/usr/bin/python3"
+    else:
+        raise ValueError("unsupported program")
+    return cwd, [str(executable), str(script), *request["args"]]
+
+
 def supervise(folder, request, boot):
     state = folder / "state.json"
     start = timestamp()
@@ -43,10 +70,11 @@ def supervise(folder, request, boot):
     env["BOTMELD_PROGRESS_FILE"] = str(folder / "progress.json")
     env["BOTMELD_JOB_ID"] = folder.name
     try:
-        child = subprocess.Popen(request["argv"], cwd=request["cwd"], env=env,
+        cwd, argv = project_command(request)
+        child = subprocess.Popen(argv, cwd=cwd, env=env,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, start_new_session=True)
-    except OSError:
+    except (OSError, ValueError):
         save(state, {**info, "status": "failed", "finished": timestamp(), "exitCode": 127})
         return
     # The supervisor alone signals its own unreaped process group. Server-side
@@ -86,10 +114,8 @@ def supervise(folder, request, boot):
     save(state, {**info, "status": status, "finished": timestamp(), "exitCode": code})
 
 
-def probe(folder, cmd, boot):
+def probe(folder, cmd, boot, expected):
     check_dir(folder)
-    if cmd == "cancel":
-        (folder / "cancel").touch(exist_ok=True)
     file = folder / "state.json"
     if file.is_symlink() or not file.is_file() or file.stat().st_size > 4096:
         return {"status": "unknown"}
@@ -97,6 +123,13 @@ def probe(folder, cmd, boot):
     if info["status"] == "running":
         if info["bootId"] != boot or ticks(info["pid"]) != info["startTicks"]:
             return {"status": "unknown"}
+        if cmd == "cancel":
+            if not expected or any(expected.get(k) != info[k] for k in ("bootId", "pid", "startTicks")):
+                return {"status": "unknown"}
+            try:
+                (folder / "cancel").open("xb").close()
+            except FileExistsError:
+                pass
     try:
         p = folder / "progress.json"
         if p.is_file() and not p.is_symlink() and p.stat().st_size < 1024:
@@ -136,6 +169,6 @@ def handle(request):
                     break
                 time.sleep(.02)
     try:
-        print(json.dumps(probe(folder, cmd, boot)))
+        print(json.dumps(probe(folder, cmd, boot, request.get("expected"))))
     except (OSError, ValueError, KeyError):
         print(json.dumps({"status": "unknown"}))

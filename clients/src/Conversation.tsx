@@ -343,7 +343,8 @@ function TaskBar({ t }: { t: Task }) {
       <Time at={t.updatedAt} />
       {action && t.status !== 'needs_check' && (
         <Icon
-          label={action === 'pause' ? tr('暂停任务') : tr('继续任务')}
+          label={t.backgroundJob?.canStop ? (action === 'pause' ? tr('暂停 Worker') : tr('恢复 Worker')) :
+            action === 'pause' ? tr('暂停任务') : tr('继续任务')}
           icon={action === 'pause' ? Pause : Play}
           size={15}
           disabled={!ui.online || busy || (action === 'resume' && !!(ui.session?.review || ui.session?.paused))}

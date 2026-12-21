@@ -29,3 +29,11 @@
 主参考 OpenMausBot 的 `server/drivers/codex-approval-config.ts`，同时约束线程与轮次。T3 Code 的 `packages/effect-codex-app-server/test/examples/codex-app-server-probe.ts` 示范按目录查询技能，便于复用协议。Agentix 的 `swarmd/src/shared.ts` 和 `hub.ts` 按成员组织工具，复制个人插件文件会扩大维护范围。BotMeld 自行实现 Server、项目、成员的权限继承和变更检查，原生注册仍由原客户端持有。参考 [Codex App Server](https://developers.openai.com/codex/app-server/) 与[配置项](https://developers.openai.com/codex/config-reference/)。
 
 在 Server 目录运行 `node --test test/harness.test.ts test/repositories.test.ts`。模拟引擎覆盖权限收窄、重开、已绑定线程复用、管理权限、拒绝不实沙箱及数据库迁移。实机联调使用单独测试目录与临时线程，验证工作区写入后在只读模式恢复，文件内容保持不变。没有把私有注册项、项目列表、凭据、主机配置写入仓库。
+
+## 单个 Bot 的服务器账号授权（0.3.25）
+
+管理设备在某一常驻 Bot 的工作能力中单独确认，默认关闭。通过现有 harness 接口读取 accountAccess，保存时只传 memberId、accountAccess 布尔值及 accountAccess.version。授权与授予设备的管理权限版本绑定，成员正在执行时拒绝切换。授权设备被撤权、全局审批改为手动、上级关闭联网或写入时不生效。恢复上级条件会重新启用仍有效的授权。永久取消请点「撤销全部权限」。
+
+受管 Bot 可以处理服务器账号可访问的普通文件、联网和命令。目录工具继续遵循显式限制，其他项目对话、设备管理、外部服务凭据和原生直连控制权不随之授予。Worker 不继承此开关。派工 Bot 可以对当前任务中的单次命令作决定，已有的项目授权独立生效。独立对话及外部原生会话不适用。
+
+Codex 使用 untrusted 和 user 审批通道，复用 BotMeld 原有请求和授权检查。Claude Code、Antigravity 沿用原生工具和权限回调。命令中的明显删除、提权、系统修改及凭据操作不会自动批准。无法核实的扩大授权保留限制。引擎本身拒绝的操作仍可能失败。此选项意味着信任这个 Bot 运行程序，脚本内部行为、引擎未发出的请求无法逐项拦截，不能作为系统级安全隔离。需要隔离时应使用独立的低权限账号。
