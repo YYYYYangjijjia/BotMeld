@@ -36,7 +36,7 @@ https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-catalog/source.json
 [独立工作流](../.github/workflows/ios-device.yml)只有仓库读取权限，无 Apple 账户或发布密钥。普通提交不运行 macOS 构建。首次在 `codex/mobile-phase-1` 上验证时仅最新提交消息包含 `[build-ios]` 才运行。待工作流进入默认分支后，可用 [Run workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) 手动构建。`ref` 选可信分支、标签或 SHA，默认构建所选工作流提交。`version` 默认读 `clients/package.json`，须为三段数字，`notes` 是更新说明。构建号取 `github.run_number`。
 
 ```sh
-gh workflow run ios-device.yml --ref main -f ref=COMMIT_SHA -f version=0.3.7 -f notes='iPhone 首次测试'
+gh workflow run ios-device.yml --ref main -f ref="$(git rev-parse HEAD)" -f notes='本轮面向 iPhone 用户的更新说明'
 ```
 
 [构建脚本](../clients/scripts/ios-build.sh)使用 [macos-26 镜像](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)、Xcode 26.5、Node 24.20.0 和锁文件指定的 [Capacitor 8](https://capacitorjs.com/docs/v8/ios)。先 `npm ci`、类型检查、共享 UI 构建与 `cap sync ios`，再用 Swift Package Manager 工程 App scheme、Release、`iphoneos` 和 `generic/platform=iOS` 构建，关闭签名，打包 `Payload/App.app`。[产物检查](../clients/scripts/ios-source.py)核对主程序执行位、Mach-O arm64、`LC_BUILD_VERSION` 真机平台、签名状态、平台和版本字段、资源、UI 入口和本地配置。arm64 模拟器构建无法通过。正式签名分发包另需有效签名和分发授权。

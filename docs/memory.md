@@ -45,7 +45,8 @@ Worker 仅整理当前有效任务里的人工补充，不整理执行日志或�
 
 工作区通过 `memoryTools` 声明支持。旧版客户端仍可用原来的笔记增改删接口。新客户端连接旧版 Server 时只显示原有编辑能力。
 
-- `GET /v1/memory` 用 `botId` 或 `projectId` 定位。附带 `details=1` 时返回本范围的整理状态、设置版本、有效候选和最近一次成功回传的输入、缓存读取及输出 token 计量。缺失的计量保持未知，不能据此推算订阅额度。指定 `botId` 和 `sharedProject` 可取得仍被授权的项目条目及授权版本，不返回项目候选。
+- `GET /v1/memory?details=policy` 仅供管理设备使用。工作区声明 `dreamPolicy` 时可以读取全局策略，附加 `projectId` 则读取该项目的策略。批量写入用同一范围和返回的 `version`，在 `POST /v1/memory` 中指定 `action=batchSchedule`、命令 ID、选中的 `scopes`、`mode`（`auto`、`review`、`off`、`inherit`）及布尔值 `setDefault`。版本过期时返回 `stale_memory`，需刷新并核对选择。
+- `GET /v1/memory` 用 `botId` 或 `projectId` 定位。Worker 笔记使用其成员 `botId` 和当前有效的 `taskId`，任务结束后无法继续读取。附带 `details=1` 时返回本范围的整理状态、设置版本、有效候选和最近一次成功回传的输入、缓存读取及输出 token 计量。缺失的计量保持未知，不能据此推算订阅额度。指定 `botId` 和 `sharedProject` 可取得仍被授权的项目条目及授权版本，不返回项目候选。
 - `POST /v1/memory` 沿用命令 ID、幂等回执及乐观版本。可见性为 `human`、`scope`、`grant`。扩展操作为 `dream`、`schedule`、`dismiss`、`accept`、`undo` 和管理设备专用的 `organizer`。整理命令回执表示服务已接收，以 `session.memory` 后重新读取的状态为准。事件不包含笔记或候选正文。
 - 引擎工具 `memory_index` 按可选关键词和项目精确筛选，最多给出 8 个各 80 字的短预览。只给 `memory_read` 当前调用会话、当前轮次内的有界临时句柄。读取时再次校验成员身份、授权版本、笔记版本、可见性及来源。关闭权限再打开也不会复活旧句柄。这两个工具只读，内容不能替代审批或作为系统指令。
 - `memory_write({text})` 由 Server 从当前成员确定项目，写入时复核设备、轮次、指令版本和成员授权。按会话、来源消息和版本去重，事务内记录回执、普通笔记和含 Bot 与来源引用的 `session.memory` 事件。仅在返回 `saved` 后报告成功。重复请求不会复活用户已删除的笔记。沿用原有项目记忆接口，无需迁移或重建索引。
