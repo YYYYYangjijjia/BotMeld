@@ -1,17 +1,27 @@
 {
   "name": "BotMeld",
   "identifier": "app.botmeld.mobile.source",
-  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.25/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.26/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   "website": "https://github.com/YYYYYangjijjia/BotMeld",
   "apps": [
     {
       "name": "BotMeld",
       "bundleIdentifier": "app.botmeld.mobile",
       "developerName": "YYYYYangjijjia",
-      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.25/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.3.26/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "subtitle": "个人助手、团队与项目",
       "localizedDescription": "连接你自己的 BotMeld Server，查看消息、跟进任务和处理请求。",
       "versions": [
+        {
+          "version": "0.3.26",
+          "buildVersion": "21",
+          "minOSVersion": "15.0",
+          "date": "2026-12-21T05:18:00Z",
+          "localizedDescription": "项目对话支持远程目录授权和任务范围委派。清理前可展开核对文件清单，在服务器目录权限中查看结果、磁盘读数并撤销授权。需要配套的新版 Server。 通过已有应用源获取，由原签名工具完成签名和覆盖安装。",
+          "downloadURL": "https://github.com/YYYYYangjijjia/BotMeld/releases/download/ios-v0.3.26/BotMeld-0.3.26-21-iphoneos-unsigned.ipa",
+          "size": 1449727,
+          "sha256": "e1d29e023becb2269f9f7c1a8bcd798ddddb70ea8092a875ec3bbf9d4aa86ccb"
+        },
         {
           "version": "0.3.25",
           "buildVersion": "20",
