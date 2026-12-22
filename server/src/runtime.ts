@@ -918,7 +918,7 @@ export class Runtime {
         const remember = 'decision' in answer && answer.rememberRead;
         const projectGrant = 'decision' in answer && answer.rememberProject;
         const dir = request.request.kind === 'approval' && request.request.directory;
-        if (request.request.kind === 'approval' && request.request.job && 'decision' in answer &&
+        if (request.request.kind === 'approval' && (request.request.job || request.request.reviewScope) && 'decision' in answer &&
             answer.decision === 'accept' && !c.id.startsWith('rule_') &&
             (!device || (device !== 'server' && !this.devices.device(device).manage)))
           throw new Fault('device_admin_required',403);

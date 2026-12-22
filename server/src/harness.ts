@@ -344,6 +344,16 @@ export class Harness {
       if (![owner, executor].every((m) => this.view(target(m), false).items[0]!.enabled)) return;
       const cwd = this.work.files.workspace(executor.scope);
       if ((req.command && needsHuman(req.command)) || (req.cwd && needsHuman(req.cwd))) return;
+      if (req.reviewScope) {
+        // A wider operation always needs a fresh decision. Never inherit the
+        // project's automatic approval or turn this call into a standing grant.
+        if (req.operation !== 'command' || !req.choices.includes('decline') || !req.command ||
+            req.command.length > maxManagedCommand) return;
+        const grant = this.taskCommandPolicy(executor, owner);
+        if (!grant || (req.reviewScope === 'network' &&
+          (!this.effective(executor).network || !this.effective(owner).network))) return;
+        return { consult:true, personal:true, commandGrant:digest([grant,req.reviewScope,req.cwd]) };
+      }
       const personal = this.account(owner);
       if (personal?.enabled && (!req.cwd || !needsHuman(req.cwd))) {
         const command = req.operation === 'command' && !!req.command?.trim() && req.command.length <= maxManagedCommand;

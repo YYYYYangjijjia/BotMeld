@@ -193,6 +193,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
             after(),
             searchParams.has('taskId') ? safeId(searchParams.get('taskId')) : undefined,
             searchParams.has('requestId') ? safeId(searchParams.get('requestId')) : undefined,
+            peer.manage,
           ),
         );
       const member = () => safeId(searchParams.get('memberId'));

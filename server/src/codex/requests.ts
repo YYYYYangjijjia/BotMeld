@@ -106,10 +106,14 @@ export function parseRequest(method: string, p: Dict, files?: FileAction[]): Dec
     const command = typeof p.command === 'string' && p.command.trim() ? p.command : undefined;
     const cwd = typeof p.cwd === 'string' ? p.cwd : undefined;
     const grantRoot = typeof p.grantRoot === 'string' ? p.grantRoot : undefined;
-    // Show an actionable refusal even if the provider requests a broader
-    // grant or does not identify the exact operation we would authorize.
+    // Only the exact, displayable scopes below have a one-call review. Unknown
+    // bundles must not be silently reduced to the part we can describe.
+    const extra=p.additionalPermissions;
+    const networkOnly=operation==='command' && record(extra) && Object.keys(extra).length===1 &&
+      record(extra.network) && Object.keys(extra.network).length===1 && extra.network.enabled===true;
+    const fileRoot=operation==='file' && !!grantRoot?.trim() && !!files?.length;
     const restriction =
-      grantRoot !== undefined || p.additionalPermissions || p.networkApprovalContext
+      (grantRoot !== undefined && !fileRoot) || (extra && !networkOnly) || p.networkApprovalContext
         ? 'broader_permission'
         : p.kind && p.kind !== 'command'
           ? 'unsupported_operation'
@@ -120,6 +124,11 @@ export function parseRequest(method: string, p: Dict, files?: FileAction[]): Dec
                 : !files?.length || files.some((file) => !file.path || file.operation === 'unknown'))
             ? 'missing_target'
             : undefined;
+    const reviewScope = restriction ? undefined : networkOnly ? 'network' : fileRoot ? 'file_root' :
+      p.managedWorkingDirectory === true && cwd ? 'working_directory' : undefined;
+    const scopeLabel = reviewScope === 'network' ? '本次命令申请额外联网权限 / Network access for this command' :
+      reviewScope === 'working_directory' ? '本次命令使用其他工作目录 / Different working directory' :
+      reviewScope === 'file_root' ? '本次文件操作申请额外目录权限 / Additional file access' : undefined;
     const choices = (restriction ? ['decline', 'cancel'] : ['accept', 'decline', 'cancel']).filter(
       (c) => !Array.isArray(p.availableDecisions) || p.availableDecisions.includes(c),
     );
@@ -134,7 +143,8 @@ export function parseRequest(method: string, p: Dict, files?: FileAction[]): Dec
       grantRoot,
       restriction,
       nested: p.approvalId ? true : undefined,
-      detail: [p.reason, command, cwd, grantRoot, ...(files ?? []).map((f) => f.operation + ' ' + f.path)]
+      reviewScope,
+      detail: [scopeLabel, p.reason, command, cwd, grantRoot, ...(files ?? []).map((f) => f.operation + ' ' + f.path)]
         .filter((v) => typeof v === 'string')
         .join('\n'),
     };

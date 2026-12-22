@@ -234,7 +234,11 @@ Claude Code Bash 和 Antigravity execute 最长支持 32,768 个 UTF-16 代码�
 
 可选环境变量 BOTMELD_JOB_NODES_FILE 指向工作区外的私有 JSON 数组文件（0600）。每一项指定 projectId、nodeId、host 和 root。nodeId 必须引用已给该项目授权且启用的 SSH GPU 监控，host 为该监控相同的 SSH 别名，root 为远端用户主目录下的项目相对路径。只配置可信且允许执行代码的项目。单独授权监控不会授权启动。
 
-派工 Bot 在 work_list 的 computeNodes 选择节点。work_delegate 或 work_assign 的 experiment 接受 nodeId、相对项目根的 script（.py 或 .sh）、可选 cwd、args 与项目内 python 解释器路径。Worker 查询 work_job status，再用 start 和 delegated=true 一次性启动，不能改脚本、参数或切换节点。登记与启动之间重新核对授权版本。参数按原样传入，不经 shell 展开。作业脚本和依赖本身在远端账号下运行，请保护它们，参数中不要放凭据。网络中断时保留标识，不从头运行脚本。更换脚本或确需重跑请发起新委派。
+派工 Bot 在 work_list 的 computeNodes 选择节点。work_delegate 或 work_assign 的 experiment 接受 nodeId、相对项目根的 script（.py 或 .sh）、可选 cwd、args 与项目内 python 解释器路径。Worker 查询 work_job status，再用 start 和 delegated=true 一次性启动，不能改脚本、参数或切换节点。登记与启动之间重新核对授权版本。参数按原样传入，不经 shell 展开。作业脚本和依赖本身在远端账号下运行，请保护它们，参数中不要放凭据。网络中断时保留标识，不从头运行脚本。更换远程脚本或参数请发起新委派。
+
+确认上一批已结束后，如需重跑同一项目脚本、作业预设或受委派的远程实验，用新操作键提交。派工 Bot 依据上次结果、保存进度和独立远端进程决定，无法代批时交给管理设备。批准仅覆盖这次启动，重复提交同一批准不会重复运行。任务、授权或可核验的脚本内容变化后需重新确认。尚未退出时返回现有作业信息。保存点含义和切换时机由派工 Bot 判断。
+
+引擎明确提供单次决定时，可对额外联网、明确的其他工作目录或具体文件的额外目录申请单次复核。扩大范围不会继承项目或任务的免审许可。无法明确目标、权限组合或执行方式时反馈具体原因，不承诺引擎无法兑现的批准。
 
 ### 运维配置
 

@@ -801,3 +801,74 @@ test('competing launch reports current job and alerts the assigning Bot once wit
     false,
   );
 });
+
+for (const mode of ['script', 'profile', 'remote', 'management']) {
+  test(
+    'a deliberate ' + mode + ' rerun is reviewed before launch and the approval works exactly once',
+    async (t) => {
+      let now = Date.now();
+      const starts: Operation[] = [];
+      const { app, cmd, task, l, w } = team(t, {
+        harness: { network: true },
+        projectCommandReviewer: true,
+        clock: () => now,
+        jobs: {
+          profiles: [profile],
+          nodes: [{ projectId: 'study', nodeId: 'lab', root: 'study', host: 'compute' }],
+          runner: async (op) => {
+            if (op.action === 'start') starts.push(op);
+            return op.action === 'status' && starts.length === 1 ? finished : running;
+          },
+        },
+      });
+      const sid = cmd('entry', 'project', project).sessionId!;
+      app.work.jobs!.nodeAccess = () => ({ name: 'compute', revision: '1' });
+      const dir = w.files.workspace({ kind: 'project', id: 'study' });
+      writeFileSync(join(dir, 'train.py'), 'print(42)');
+      const trust = app.harness!.read({ projectId: 'study' }).commandTrust!;
+      app.harness!.save({ projectId: 'study', commandTrust: true, version: trust.version }, 'server');
+      const manual = mode === 'management';
+      const brief = 'repeat-job:' + (mode === 'profile' || mode === 'remote' ? mode : 'python3 train.py');
+      const id = task(
+        sid,
+        manual ? 'ask human' : 'owner approves',
+        brief,
+        mode === 'remote' ? { experiment: { nodeId: 'lab', script: 'train.py' } } : {},
+      );
+      await until(() => starts.length === 1 && l.task(id).status === 'waiting');
+      const prior = starts[0]!.id;
+      now += 30000;
+      await app.sweep();
+      if (manual) {
+        await until(() =>
+          app.decisions.list().items.some((q) => q.taskId === id && q.reason === 'manual_required'),
+        );
+        const card = app.decisions.list().items.find((q) => q.taskId === id)!;
+        assert.equal(starts.length, 1);
+        if (card.request.kind !== 'approval') assert.fail();
+        assert.equal(card.request.job?.repeat?.id, prior);
+        assert.match(card.request.detail, /重新运行/);
+        const answer = {
+          kind: 'answer',
+          id: 'rerun_once',
+          requestId: card.requestId,
+          sessionId: sid,
+          revision: card.revision,
+          answer: { decision: 'accept' },
+        };
+        await app.store.fromDevice('server', () => app.command(answer));
+        await app.store.fromDevice('server', () => app.command(answer));
+      }
+      await until(
+        () => starts.length === 2 && l.task(id).status === 'waiting' && !l.task(id).pendingQuestions.length,
+      );
+      assert.notEqual(starts[1]!.id, prior);
+      const reviews = app.decisions.records.recent(id);
+      assert.equal(reviews.length, 1);
+      assert.equal(reviews[0]!.phase, 'applied');
+      assert.equal(reviews[0]!.actor, manual ? 'user' : 'member');
+      await app.sweep();
+      assert.equal(starts.length, 2);
+    },
+  );
+}

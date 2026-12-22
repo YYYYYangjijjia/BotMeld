@@ -877,3 +877,27 @@ test('simultaneous requests share a pending review but never a one-time approval
     assert.equal(items.filter(v=>v.declinedOperation).length,expected===1 ? 2 : 0);
   }
 });
+
+test('expanded network access is reviewed per call by the owner or a management device, never project trust',async t=>{
+  const {app,a,task,history,pending,l}=project(t,{harness:{network:true},projectCommandReviewer:true});
+  const h=app.harness!;
+  const grant=h.read({projectId:'sleep'}).commandTrust!;
+  h.save({projectId:'sleep',version:grant.version,commandTrust:true},'server');
+  const id=task(a,'owner approves','approval:network-probe');
+  await until(()=>l.task(id).status==='submitted');
+  const q=history(a).find(x=>x.taskId===id)!;
+  assert.equal(app.decisions.records.get(q.requestId)?.referral?.choice,'accept');
+  const next=task(a,'ask human','approval:network-probe');
+  await until(()=>pending(a).some(q=>q.taskId===next && q.reason==='manual_required'));
+  const card=pending(a).find(q=>q.taskId===next)!;
+  assert.equal(card.commandGrant,undefined);
+  const limited=app.decisions.list(a,undefined,'pending',0,next,undefined,false).items[0]!;
+  if(limited.request.kind!=='approval'||card.request.kind!=='approval')assert.fail();
+  assert.equal(limited.request.choices.includes('accept'),false);
+  assert.equal(card.request.choices.includes('accept'),true);
+  const answer={kind:'answer',id:'human_once',requestId:card.requestId,sessionId:a,revision:card.revision,answer:{decision:'accept'}};
+  await assert.rejects(app.command({...answer,id:'missing_device'}),/device_admin_required/);
+  await app.store.fromDevice('server',()=>app.command(answer));
+  await until(()=>l.task(next).status==='submitted');
+  assert.equal(app.decisions.records.get(card.requestId)?.actor,'user');
+});

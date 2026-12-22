@@ -206,7 +206,8 @@ export class ManagedTools {
       !command.trim() ||
       input.run_in_background ||
       input.dangerouslyDisableSandbox ||
-      (input.Cwd && input.Cwd !== cwd)
+      (input.Cwd !== undefined && (typeof input.Cwd !== 'string' || !input.Cwd.startsWith('/') ||
+        input.Cwd.length > 4096 || /[\x00-\x1f]/.test(input.Cwd)))
     )
       return resolve(false);
     if (command.length > maxManagedCommand) {
@@ -222,7 +223,8 @@ export class ManagedTools {
       turnId,
       itemId: String(id),
       command,
-      cwd,
+      cwd: input.Cwd ?? cwd,
+      managedWorkingDirectory: input.Cwd !== undefined && input.Cwd !== cwd,
     });
   }
   activity(id: unknown, name: unknown, status: unknown, raw: unknown, output?: unknown) {

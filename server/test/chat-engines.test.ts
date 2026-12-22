@@ -2,10 +2,16 @@ import { engineFixture } from './chat-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { limits } from '../src/codex/events.ts';
-import { acpToolName, claudeQuota } from '../src/chat-engines.ts';
+import { acpOnce, acpToolName, claudeQuota } from '../src/chat-engines.ts';
 import { team } from './team.ts';
 import { until } from './util.ts';
 import { workspace } from '../src/workspace.ts';
+
+test('ACP only offers an actionable single-use permission decision', () => {
+  const options = [{kind: 'allow_always', optionId: 'all'}, {kind: 'allow_once', optionId: ' '}];
+  assert.equal(acpOnce(options), undefined);
+  assert.equal(acpOnce([...options, {kind: 'allow_once', optionId: 'one'}]), 'one');
+});
 
 test('credits are distinct from percentages, reset timestamps and context usage', () => {
   assert.deepEqual(limits({ credits: { unlimited: false, balance: '0.00' }, planType: 'pro' }), {
@@ -181,6 +187,11 @@ test('managed tool permissions reject outside paths and stale approvals', async 
   });
   assert.match(explanation ?? '', /32768.*Not executed/);
   assert.equal(decisions.at(-1), false);
+  const before = request;
+  tools.permission(8, 'execute', { CommandLine: 'pwd', Cwd: root + '/reports' }, capture);
+  assert.notEqual(request,before);
+  tools.answer(request,{decision:'accept'});
+  assert.equal(decisions.at(-1),true);
   tools.permission(5, 'execute', { CommandLine: 'pwd' }, capture);
   tools.end();
   assert.equal(decisions.at(-1), false);
