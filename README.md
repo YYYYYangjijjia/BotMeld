@@ -22,7 +22,9 @@
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-BotMeld brings **Codex, Claude Code and Antigravity** together in a personal AI team. Run one or more engines on your own Linux host. Start a task at your desk and pick up the conversation on your phone.
+<p align="center"><strong>Your Bots stay. Models, engines, and sessions can change.</strong></p>
+
+Build a personal AI team with **Codex, Claude Code and Antigravity**. Run one or more engines on your Linux server. Start a task at your desk and pick it up on your phone.
 
 <p align="center">
   <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">
@@ -37,7 +39,7 @@ BotMeld brings **Codex, Claude Code and Antigravity** together in a personal AI 
   <sub>Client with sample data · <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">Try Alice’s chat in the Chinese demo</a></sub>
 </p>
 
-[BotMeld v0.4.0](docs/release-0.4.0.md) · [Server package and desktop release](https://github.com/YYYYYangjijjia/BotMeld/releases/tag/v0.4.0) · [Versioning](docs/versioning.md)
+[Linux server & Windows client](https://github.com/YYYYYangjijjia/BotMeld/releases/latest) · [Install on iOS](docs/ios-install.md) · [Release notes](https://github.com/YYYYYangjijjia/BotMeld/releases)
 
 ## One conversation, three teammates
 
@@ -59,19 +61,60 @@ You can keep planning the slides with Alice. The Worker’s question comes back 
 
 [Explore the demo](https://yyyyyangjijjia.github.io/BotMeld/#chat=a) · Tap Alice’s portrait to see her work, then the project name to see the team. The prototype simulates interactions and stores some input in your browser. Use sample data only.
 
-## From a quick question to a project
+## One Bot, multiple engines
+
+Plan an experiment with Alice in Claude Code. Switch to Codex for the analysis script. When you switch back, BotMeld resumes the original session when available and shares what changed. Alice can [look up earlier decisions](docs/work-continuity.md).
+
+> Alice, ask all three engines to review this paper independently. Where do they agree, and what’s still in dispute?
+
+Alice can [assign one Worker per engine](docs/server-work.md), check the reports and ask for evidence. You can step into any Worker’s chat.
+
+### What carries over?
+
+- **Conversations.** Track [context usage and compactions](docs/engine-usage.md), or compact a session yourself. Your Bot can suggest a fresh session. You decide when.
+- **Tasks.** At a safe checkpoint, a Worker can switch sessions automatically if the handoff is worthwhile. It keeps the next step and can look up authorized history.
+- **Memory.** Make “Check the statistics first” a standing instruction. During idle time, [Dreaming](docs/memory.md) can save project decisions from the board or suggest them for review.
+
+<details>
+<summary>Models and session settings</summary>
+
+[Set a default model per engine](server/README.md) and override it for a member or task. Codex and Claude Code support separate reasoning effort settings. For Antigravity, choose a model variant that includes the effort level.
+
+- **Idle compaction.** BotMeld can compact idle sessions automatically when the expected savings justify it. This is on by default for Claude Code and off for Codex and Antigravity.
+- **Fresh Worker sessions.** BotMeld considers a switch if context usage stays high after repeated compactions. For Claude Code and Antigravity, it also checks after 24 hours of inactivity.
+
+Adjust [session policies](docs/work-continuity.md) globally, by project or by member. Each engine keeps its own context safeguards.
+
+</details>
+
+## Chats, Bots and teams
 
 - **New chat** keeps its own history. Hide or archive the conversation, or pass a promising idea to a regular assistant.
-- **Global Bots** handle recurring work. Get a Monday market briefing from one and new research papers from another. Each keeps its own preferences, schedules and conversation.
-- **Project teams** can [pick up an existing folder](docs/project-integration.md) and read selected [native sessions](docs/desktop-native-sessions.md) you authorize. Assign roles, check files and handle approvals as work progresses.
+- **Global Bots** can track markets or find new research papers. Each keeps its own preferences, schedules and conversation.
+- **Project teams** can [pick up an existing folder](docs/project-integration.md) and read [native sessions](docs/desktop-native-sessions.md) you authorize. Mention several Bots on the [shared board](docs/server-work.md#共享板与唤醒). The original post shows who replied. Open each chat for the full answer.
 
-[Switch engines](docs/work-continuity.md) behind the same Bot with a handoff summary and searchable history. For a second opinion, have different engines review the same material independently and ask your Bot to explain where they disagree.
+### Away from your desk
+
+[Schedule a Monday reading list](docs/work-continuity.md). The schedule survives engine changes, fresh sessions and server restarts. Simple reminders run without calling a model.
+
+An overnight experiment can run as an [independent background job](docs/server-work.md#任务恢复与后台作业). Pause the Worker while the experiment keeps running. Check [remote GPU activity and task progress](docs/monitoring.md#项目计算资源) on your phone before deciding whether to stop the job.
+
+<details>
+<summary>More features and guides</summary>
+
+- [Skills and MCP](docs/capability-discovery.md) · Find a shared method, an authorized tool or a teammate with the right expertise.
+- [Task permissions](docs/server-work.md) · Bots can approve actions within their authority. Task-specific command access expires on reassignment or acceptance.
+- [Usage](docs/engine-usage.md) · Inspect tokens, cache reads and writes, and session restores by engine, member or task.
+- [Dictation](docs/speech-server.md) and [file previews](docs/file-previews.md) · Watch your words appear as you speak. Open reports, spreadsheets and images in the client.
+- [Companion Studio](docs/companion-studio.md) · Pick a shape, color and accessories. Give Workers their own look or let them follow their creator.
+
+</details>
 
 ## Get started
 
 ### 01　Let an agent install the server
 
-Use a trusted Linux host with at least one working engine account. Send this to **an agent running on that machine**.
+**BotMeld Server currently supports Linux only.** Choose a trusted machine with at least one working engine account. Send this to **an agent on that machine**.
 
 ```text
 Install and verify BotMeld Server on this machine using the guide below.
@@ -109,7 +152,7 @@ Keep chatting while it works. When the question appears, reply with a test ID. C
 Both clients offer English and Simplified Chinese. Most technical guides are in Chinese.
 
 **Using BotMeld** · [Clients and updates](clients/README.md) · [Folder permissions](docs/file-previews.md) · [Skills and MCP](docs/capability-discovery.md) · [Demo walkthrough](prototype/README.md)<br>
-**Maintaining BotMeld** · [Server and backups](server/README.md) · [Security and privacy](SECURITY.md) · [Design references](docs/design-background.md) · [Contributing](CONTRIBUTING.md) · [CLA](CLA.md)
+**Maintaining BotMeld** · [Server and backups](server/README.md) · [Versioning](docs/versioning.md) · [Security and privacy](SECURITY.md) · [Design references](docs/design-background.md) · [Contributing](CONTRIBUTING.md) · [CLA](CLA.md)
 
 Conversations and tasks live on your server. Model providers may receive messages, attachments and tool output. Check what you share with each engine.
 
