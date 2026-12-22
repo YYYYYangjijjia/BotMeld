@@ -463,6 +463,10 @@ for await (const line of input) {
       turnId = 'fold-' + ++serial;
       note('turn/started',{turn:{id:turnId,status:'inProgress'}});
       item('started',{type:'contextCompaction',id:'fold'});
+      if (threadId === 'missing-fold-finish' || threadId === 'foreign-fold-finish') {
+        setTimeout(() => complete(), 20); // Missing item/completed.
+        break;
+      }
       setTimeout(()=>{
         note('thread/tokenUsage/updated',{tokenUsage:{modelContextWindow:258400,
           last:{inputTokens:0,outputTokens:0,totalTokens:19265}}});
@@ -984,6 +988,11 @@ for await (const line of input) {
       complete('interrupted');
       break;
     case 'thread/turns/list':
+      if (threadId === 'missing-fold-finish' || threadId === 'foreign-fold-finish') {
+        result(id, {data:[{id:threadId === 'missing-fold-finish' ? turnId : 'foreign',
+          status:'completed',items:p.itemsView === 'full' ? [{id:'fold',type:'contextCompaction'}] : undefined}]});
+        break;
+      }
       if (p.threadId===threadId && p.itemsView==='notLoaded' && p.limit===1 && p.sortDirection==='desc') {
         result(id,{data:[{id:'idle-turn',status:'completed'}]});
         break;

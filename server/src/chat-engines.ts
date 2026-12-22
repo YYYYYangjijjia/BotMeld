@@ -1,6 +1,7 @@
 // Each member owns a separate binding per provider. Only explicitly managed
 // sessions receive workspace tools. Discovery and quick chats remain isolated.
-import { claudeContext, type ContextReading, type CompactResult } from './context-policy.ts';
+import { claudeContext, compactSilenceMs, type ContextReading, type CompactResult } from './context-policy.ts';
+import { watchClaudeBoundary } from './native/claude.ts';
 import { PromptMeter } from './usage-meter.ts';
 import type { InlineImage } from './materials.ts';
 import { intentPolicy, parseIntent, type Intent } from './codex/intent.ts';
@@ -250,9 +251,11 @@ export class ChatSession {
   private usageProbe = false;
   private contextRequest?: { id: string; finish: (reading?: ContextReading) => void };
   private compactCommand = false;
+  private claudeJournal?: () => ReturnType<typeof watchClaudeBoundary>;
   private maintenance?: {
     id: string;
     boundary?: boolean;
+    progress?: () => void;
     reading?: ContextReading;
     finish: (confirmed: boolean) => void;
   };
@@ -359,10 +362,11 @@ export class ChatSession {
           '--sandbox',
           '--disable-telemetry',
         ];
+    const launchCwd = claude && work && !legacy ? work.cwd : cwd;
     const host = new Host({
       bin: cli.bin ?? (claude ? 'claude' : 'agy'),
       args,
-      cwd: claude && work && !legacy ? work.cwd : cwd,
+      cwd: launchCwd,
       env,
     });
     const session = new ChatSession(provider, host, emit, options);
@@ -379,6 +383,10 @@ export class ChatSession {
     try {
       if (claude) {
         await session.initializeClaude(params);
+        if (!params.ephemeral && !probe) {
+          const config = env.CLAUDE_CONFIG_DIR || join(env.HOME!, '.claude');
+          session.claudeJournal = () => watchClaudeBoundary(config, launchCwd, id);
+        }
         session.usageProbe = probe && !params.intent && !work && session.info.signedIn;
       }
       else await session.initializeAgy(cwd, env, params);
@@ -454,12 +462,16 @@ export class ChatSession {
           Number(update.used) > 0 &&
           Number(update.size) >= Number(update.used)
         ) {
+          if ((this.running || this.maintenance) &&
+              (this.acpReading?.contextTokens !== update.used || this.acpReading?.capacity !== update.size))
+            wire.activity('session/prompt');
           this.acpReading = { contextTokens: Number(update.used), capacity: Number(update.size) };
           if (this.maintenance) this.maintenance.reading = this.acpReading;
         }
-        if (!this.running) return;
-        if (['agent_message_chunk','agent_thought_chunk','tool_call','tool_call_update'].includes(String(update.sessionUpdate)))
+        if ((this.running || this.maintenance) &&
+            ['agent_message_chunk','agent_thought_chunk','tool_call','tool_call_update'].includes(String(update.sessionUpdate)))
           wire.activity('session/prompt');
+        if (!this.running) return;
         if (update.sessionUpdate === 'usage_update' && record(update._meta) && record(update._meta.antigravity)) {
           const sample = this.meter.acp(update._meta.antigravity.turnUsage);
           if (sample) this.emit({
@@ -715,12 +727,14 @@ export class ChatSession {
   // Never send a slash command to a provider that hasn't advertised it.
   async compact(beforeSubmit: () => void): Promise<CompactResult> {
     if (!this.canCompact || this.busy) throw new Fault('native_unsupported', 409);
+    const check = this.claudeJournal?.();
     beforeSubmit();
     const id = randomUUID();
     const done = Promise.withResolvers<boolean>();
     const op: NonNullable<ChatSession['maintenance']> = { id, finish: done.resolve };
     this.maintenance = op;
-    const timeout = setTimeout(() => op.finish(false), 120_000);
+    let timeout: NodeJS.Timeout | undefined;
+    let poll: NodeJS.Timeout | undefined;
     try {
       if (this.wire) {
         const result = await this.wire.request(
@@ -729,7 +743,8 @@ export class ChatSession {
             sessionId: this.threadId,
             prompt: [{ type: 'text', text: '/compact' }],
           },
-          120_000,
+          compactSilenceMs,
+          () => false, // Use the wire's activity timer for this session.
         );
         // ACP end_turn is a prompt receipt, not a compact_boundary.
         return {
@@ -737,11 +752,17 @@ export class ChatSession {
           reading: record(result) && result.stopReason === 'end_turn' ? op.reading : undefined,
         };
       }
+      timeout = setTimeout(() => op.finish(false), compactSilenceMs);
+      op.progress = () => timeout?.refresh();
+      poll = setInterval(() => {
+        if (op.boundary || check?.()) op.finish(true);
+      }, 15_000);
       this.write({ type: 'user', uuid: id, message: { role: 'user', content: '/compact' } });
-      const confirmed = await done.promise;
+      const confirmed = (await done.promise) || !!op.boundary || !!check?.();
       return { confirmed, reading: confirmed ? await this.context() : undefined };
     } finally {
       clearTimeout(timeout);
+      clearInterval(poll);
       this.maintenance = undefined;
     }
   }
@@ -790,6 +811,8 @@ export class ChatSession {
     }
     const op = this.maintenance;
     if (op && d.session_id === this.threadId && !d.parent_tool_use_id && !d.isReplay) {
+      if (d.type === 'stream_event' || (d.type === 'system' && d.subtype === 'status' && d.status === 'compacting'))
+        op.progress?.();
       if (d.type === 'system' && d.subtype === 'compact_boundary') op.boundary = true;
       if (d.type === 'result' && d.user_message_uuid === op.id)
         op.finish(!!op.boundary && d.subtype === 'success' && !d.is_error);

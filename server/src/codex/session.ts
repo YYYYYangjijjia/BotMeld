@@ -1,5 +1,5 @@
 import { serverVersion } from '../version.ts';
-import type { CompactResult, ContextReading } from '../context-policy.ts';
+import { compactSilenceMs, type CompactResult, type ContextReading } from '../context-policy.ts';
 import { delay, digest, Fault, inputText, object, record, string, type Dict } from '../common.ts';
 import { connectCodexSocket, withControlHost } from '../native/codex-socket.ts';
 import { managedFile, writerState } from './writers.ts';
@@ -499,12 +499,16 @@ export class CodexSession {
 
   // A private thread may have advanced in another client after idle reclamation.
   // Do not fetch items, open a turn, or use the lifetime token total to verify it.
-  async latestCompletedTurn() {
+  private async latestTurn(itemsView: 'notLoaded' | 'full') {
     const page=object(await this.wire.request('thread/turns/list',{
-      threadId:this.current, limit:1,sortDirection:'desc',itemsView:'notLoaded',
+      threadId:this.current, limit:1,sortDirection:'desc',itemsView,
     },3000));
     const last=Array.isArray(page.data) && page.data[0];
-    return record(last) && typeof last.id === 'string' && last.status === 'completed' ? last.id : undefined;
+    return record(last) ? last : undefined;
+  }
+  async latestCompletedTurn() {
+    const last = await this.latestTurn('notLoaded');
+    return last && typeof last.id === 'string' && last.status === 'completed' ? last.id : undefined;
   }
 
   async compact(beforeSubmit: () => void): Promise<CompactResult> {
@@ -515,11 +519,34 @@ export class CodexSession {
     let turn: string | undefined,
       item = false,
       reading: ContextReading | undefined;
-    const timer = setTimeout(() => done.resolve(false), 120_000);
-    this.maintain = (e) => {
-      if (e.type === 'engine.failed') return done.resolve(false);
+    const timer = setTimeout(() => done.resolve(false), compactSilenceMs);
+    const observe = async () => {
+      if (!turn) return;
+      try {
+        const last = await this.latestTurn('notLoaded');
+        if (!last || last.id !== turn) return;
+        if (last.status === 'inProgress') {
+          if (this.maintain === receive) timer.refresh();
+          return;
+        }
+        if (last.status === 'failed' || last.status === 'interrupted') return done.resolve(false);
+        if (last.status !== 'completed') return;
+        if (item) return done.resolve(true);
+        // An idle thread alone proves nothing. Only load the matching fold
+        // turn when its item notification is missing.
+        const full = await this.latestTurn('full');
+        if (full?.id === turn && full.status === 'completed' && Array.isArray(full.items))
+          done.resolve(full.items.some((v: unknown) => record(v) && v.type === 'contextCompaction' &&
+            (v.status === undefined || v.status === 'completed')));
+      } catch {
+        // A failed read is not a failed fold. Still accept live events.
+      }
+    };
+    const receive = (e: EngineEvent) => {
+      if (e.type === 'engine.failed') return done.resolve(item);
       if (e.type === 'turn.started' && !turn) turn = e.turnId;
       if (!turn || !('turnId' in e) || e.turnId !== turn) return;
+      timer.refresh();
       if (e.type === 'usage.updated' && e.capacity && e.postCompact)
         reading = { contextTokens: e.contextTokens, capacity: e.capacity };
       if (
@@ -528,15 +555,23 @@ export class CodexSession {
         (!e.status || e.status === 'completed')
       )
         item = true;
-      if (e.type === 'turn.completed') done.resolve(item && e.status === 'completed');
+      if (e.type === 'turn.completed') {
+        if (item || e.status !== 'completed') done.resolve(item && e.status === 'completed');
+        else void observe().then(() => done.resolve(false));
+      }
     };
+    this.maintain = receive;
+    const poll = setInterval(observe, 30_000);
     try {
       // RPC success only acknowledges submission. The operation has its own turn.
-      await this.wire.request('thread/compact/start', { threadId: this.current });
+      void this.wire.request('thread/compact/start', { threadId: this.current }).catch((e) => {
+        if (!turn) done.reject(e);
+      });
       const confirmed = await done.promise;
       return { confirmed, reading: confirmed ? reading : undefined };
     } finally {
       clearTimeout(timer);
+      clearInterval(poll);
       this.maintain = undefined;
     }
   }

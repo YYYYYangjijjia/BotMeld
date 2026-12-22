@@ -9,6 +9,34 @@ import { connected, request } from './connected.ts';
 import { team } from './team.ts';
 import { until } from './util.ts';
 import { engineFixture } from './chat-fixture.ts';
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { watchClaudeBoundary } from '../src/native/claude.ts';
+
+test('Claude fallback accepts only a fresh root compaction boundary on the original journal', t => {
+  const config = engineFixture(t).claude.home;
+  const id = randomUUID(), cwd = '/workspace';
+  const root = join(config, 'projects', '-workspace');
+  mkdirSync(root, { recursive: true });
+  const path = join(root, id + '.jsonl');
+  const entry = (fields: object = {}) => JSON.stringify({
+    type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'manual' },
+    cwd, sessionId: id, timestamp: new Date().toISOString(), ...fields,
+  });
+  writeFileSync(path, entry() + '\n');
+  const check = watchClaudeBoundary(config, cwd, id)!;
+  assert.equal(check(), false);
+  for (const fields of [{ sessionId: randomUUID() }, { isSidechain: true }, { cwd: '/other' },
+      { compactMetadata: { trigger: 'auto' } }, { timestamp: '2001-01-01' }])
+    appendFileSync(path, entry(fields) + '\n');
+  assert.equal(check(), false);
+  appendFileSync(path, entry());
+  assert.equal(check(), false);
+  appendFileSync(path, '\n');
+  assert.equal(check(), true);
+  assert.equal(check(), false);
+});
 
 test('Claude blocks and final prompt counters replace rather than double-charge', () => {
   const meter = new PromptMeter();
@@ -237,6 +265,30 @@ test('manual Codex fold accepts only a native operation and keeps the early post
     app.command({ kind: 'compact', id: 'duplicate', sessionId: 'boss', revision }),
     /not_idle/,
   );
+});
+
+test('Claude keeps the live boundary if the command stream exits before the final receipt', async t => {
+  const session = await ChatSession.open(engineFixture(t, 'disconnect-after-boundary'), 'claude', {}, () => {});
+  try {
+    assert.equal((await session.compact(() => {})).confirmed, true);
+  } finally {
+    await session.close();
+  }
+});
+
+test('a Claude fold submitted at minute 55 may finish at minute 61 without a second request', async (t) => {
+  const session = await ChatSession.open(engineFixture(t), 'claude', {}, () => {});
+  try {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let claims = 0;
+    const receipt = session.compact(() => { claims++; });
+    t.mock.timers.tick(6 * 60_000);
+    assert.equal((await receipt).confirmed, true);
+    assert.equal(claims, 1);
+  } finally {
+    t.mock.timers.reset();
+    await session.close();
+  }
 });
 
 test('Claude maintenance reopens an idle host without blocking another Bot or creating a second idle spell', async (t) => {

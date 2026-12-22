@@ -14,6 +14,15 @@ async function open(t: TestContext, nativeId?: string) {
   return { session, events };
 }
 
+test('Codex recovers a missing compaction item only from the original turn', async t => {
+  const { session } = await open(t, 'missing-fold-finish');
+  let claims = 0;
+  assert.equal((await session.compact(() => { claims++; })).confirmed, true);
+  assert.equal(claims, 1);
+  const other = await open(t, 'foreign-fold-finish');
+  assert.equal((await other.session.compact(() => {})).confirmed, false);
+});
+
 test('catalog paginates, hides account identifiers and distinguishes unavailable from exhausted', async () => {
   const info = await inspectCodex(fixture);
   assert.ok(info.signedIn);

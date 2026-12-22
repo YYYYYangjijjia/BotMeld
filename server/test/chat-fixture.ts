@@ -158,6 +158,7 @@ for await(const line of createInterface({input:process.stdin})){
     if(type==='user'){
       if(message.content==='/compact'){
         print({session_id:sid,type:'system',subtype:'compact_boundary'});
+        if (trace === 'disconnect-after-boundary') { setImmediate(() => process.exit(0)); continue; }
         setTimeout(()=>print({session_id:sid,type:'result',subtype:'success',user_message_uuid:uuid,is_error:false}),450);
         continue;
       }

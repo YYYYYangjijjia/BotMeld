@@ -114,6 +114,9 @@ export function evaluationPoint(engine: string, capacity: number, threshold?: nu
 }
 
 export const minute = 60_000;
+// The cache window only controls submission. A silent engine with no
+// verifiable activity must not hold its member forever.
+export const compactSilenceMs = 10 * minute;
 // Leave time to reopen a private host. Never infer the lifetime from plan or model.
 export const idleLead = 5 * minute;
 // Half of the pre-expiry wait, rounded down to five-minute intervals.
