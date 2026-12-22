@@ -176,10 +176,10 @@ export class Wire {
   respond(id: RpcId, result: Dict) {
     this.send({ id, result });
   }
-  decline(id: RpcId, code = -32601) {
+  decline(id: RpcId, code = -32601, message?: string) {
     this.send({
       id,
-      error: { code, message: code === -32601 ? 'Unsupported request' : 'Request unavailable' },
+      error: { code, message: message ?? (code === -32601 ? 'Unsupported request' : 'Request unavailable') },
     });
   }
 

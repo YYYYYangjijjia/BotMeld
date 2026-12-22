@@ -117,12 +117,14 @@ export function CopyButton({ text, label = tr('复制') }: { text: string; label
 }
 export function Badge({ count, unread }: { count?: number; unread?: boolean }) {
   if (!count) return null;
+  const label = count + (unread ? tr(' 条未读') : tr(' 项待处理'));
   return (
     <span
       className={'badge' + (unread ? ' blue' : '')}
-      aria-label={count + (unread ? tr(' 条未读') : tr(' 项待处理'))}
+      aria-label={label}
+      title={label}
     >
-      {count > 99 ? '99+' : count}
+      {count > 9 ? '9+' : count}
     </span>
   );
 }

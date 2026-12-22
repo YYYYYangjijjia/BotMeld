@@ -176,8 +176,26 @@ export function timeline(app: Runtime, sessionId: string, before: number, limit:
     });
   }
   const milestones = moments(app, sessionId, since, before || page.cursor + 1);
+  // Classify only Server-created review turns. Never infer approvals from
+  // message text or from work_control (which can also accept a report).
+  const turns = new Set([...tools.values(), ...page.messages].map(v => v.turnId)
+    .filter((id): id is string => !!id?.startsWith('dispatch_')));
+  const reviews: Record<string, { number: number; choice?: 'accept' | 'decline' }> = {};
+  if (turns.size) {
+    const rows = app.store.db.prepare(`SELECT d.id, t.number, json_extract(r.data,'$.referral.choice') choice
+      FROM dispatches d JOIN tasks t ON t.id=d.task
+      JOIN request_records r ON r.id=json_extract(d.data,'$.requestId')
+      WHERE d.session=? AND d.id IN (SELECT value FROM json_each(?))
+      AND json_extract(d.data,'$.reason')='command_review'
+      AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.session=d.session AND m.turn=d.id
+        AND json_extract(m.detail,'$.source')='user')`).all(sessionId, JSON.stringify([...turns]));
+    for (const r of rows)
+      reviews[String(r.id)] = {number: Number(r.number),
+        choice: r.choice === 'accept' || r.choice === 'decline' ? r.choice : undefined};
+  }
   return {
     ...page,
+    ...(Object.keys(reviews).length && {reviews}),
     skillChanges:app.work.library?.feedback(sessionId,page.messages.map(m=>m.id)),
     serviceChanges:app.work.connections?.feedback(sessionId,page.messages.map(m=>m.id)),
     botProposals: app.work.proposals.page(sessionId,page.messages) as

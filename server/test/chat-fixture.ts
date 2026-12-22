@@ -41,7 +41,7 @@ if(args.includes('/usage')) {
   process.exit(0);
 }
 let sid = acp ? crypto.randomUUID() : args[args.indexOf(args.includes('--resume')?'--resume':'--session-id')+1];
-let last, selectedModel, pending;
+let last, selectedModel, pending, gap;
 const print=v=>console.log(JSON.stringify(v));
 for await(const line of createInterface({input:process.stdin})){
   const {method,params,id,type,request,request_id,message,uuid,response,priority}=JSON.parse(line);
@@ -85,7 +85,7 @@ for await(const line of createInterface({input:process.stdin})){
           setTimeout(()=>reply({stopReason:'end_turn'}),350);
           continue;
         }
-        if(text.includes('report-gap')) {reply({stopReason:'end_turn'});continue;}
+        if(text.includes('report-gap')) {gap=text;reply({stopReason:'end_turn'});continue;}
         await rpc(4,'tools/call',{name:'work_submit',arguments:{key:'proof',taskId,version,summary:'checked',markdown:'AGY proof'}});
       }
       if (work && text.startsWith('The human updated this assignment.')) {
@@ -94,9 +94,11 @@ for await(const line of createInterface({input:process.stdin})){
       }
       if (work && text.startsWith('Report only.')) {
         const {taskId,version}=JSON.parse(text.slice(text.indexOf('{')));
+        if(gap?.includes('report-gap-before')) process.exit(0);
         const denied = await rpc(6,'tools/call',{name:'work_progress',arguments:{key:'forbidden',taskId,version,text:'bad'}}).then(()=>false,()=>true);
         if(!denied) process.exit(13);
         await rpc(7,'tools/call',{name:'work_submit',arguments:{key:'report',taskId,version,summary:'partial',markdown:'Blocked on a read'}});
+        if(gap?.includes('report-gap-after')) process.exit(0);
       }
       if(text.includes('window-test')){
         send('agent_message_chunk',process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE || 'default');

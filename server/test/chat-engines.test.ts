@@ -169,6 +169,18 @@ test('managed tool permissions reject outside paths and stale approvals', async 
   assert.ok(request);
   tools.answer(request, { decision: 'accept' });
   assert.deepEqual(decisions, [true, false, false, true]);
+  const previous = request;
+  tools.permission(6, 'execute', { CommandLine: 'python3 ' + 'x'.repeat(9500) }, capture);
+  assert.notEqual(request, previous);
+  tools.answer(request, {decision:'accept'});
+  assert.equal(decisions.at(-1), true);
+  let explanation;
+  tools.permission(7, 'execute', { CommandLine: 'x'.repeat(32769) }, (ok,reason) => {
+    explanation = reason;
+    capture(ok);
+  });
+  assert.match(explanation ?? '', /32768.*Not executed/);
+  assert.equal(decisions.at(-1), false);
   tools.permission(5, 'execute', { CommandLine: 'pwd' }, capture);
   tools.end();
   assert.equal(decisions.at(-1), false);
@@ -208,6 +220,22 @@ test('Antigravity end_turn without submission gets one report-only prompt on the
   assert.equal(found.run,1);
   assert.equal(found.reports.length,1);
   assert.equal(w.read('boss',id,1).markdown,'Blocked on a read');
+});
+
+test('loss in the report-only prompt preserves submissions and routes missing reports to the owner',async t=>{
+  const {task,l,cmd,worker,state,store} = team(t,{chatEngines:engineFixture(t)});
+  cmd('boss','bot',{name:'Bot'});
+  for(const phase of ['before','after']){
+    const id = task('boss','report-gap','report-gap-'+phase,{workerProvider:'antigravity'});
+    const sid = worker(id).sessionId;
+    await until(()=>store.after(0,256).some(e=>e.sessionId===sid && e.event.type==='host.released'),6000);
+    const current=l.task(id);
+    assert.equal(current.status,phase==='before'?'needs_check':'submitted');
+    if (phase==='before') assert.equal(current.audit?.reason,'missing_report');
+    assert.equal(current.reports.length,phase==='before'?0:1);
+    assert.equal(current.run,1);
+    assert.ok(!state(sid)?.review && !state(sid)?.paused);
+  }
 });
 
 test('managed engine contract errors explain how to correct malformed reports without inventing task versions', async ()=>{

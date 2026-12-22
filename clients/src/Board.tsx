@@ -32,6 +32,50 @@ const states: Record<string, string> = translated({
   cancelled: '已取消',
   suppressed: '静默',
 });
+const responseLabels = translated({
+  pending: '待回应',
+  responding: '回应中',
+  replied: '已回应',
+  incomplete: '未完整回应',
+  uncertain: '待核对',
+});
+function PostReceipts({ post }: { post: Post }) {
+  const { home, go } = useUI();
+  if (!post.receipts?.length) return null;
+  const responses = post.receipts.flatMap(r => r.response ? [{ memberId: r.memberId, ...r.response }] : []);
+  const count = responses.filter(r => r.state === 'replied').length;
+  return (
+    <div className="board-receipts">
+      <details className="receipts">
+        <summary>{tr('投递详情 ·')} {post.receipts.length}</summary>
+        {post.receipts.map(r => (
+          <div key={r.memberId}>
+            {memberName(home, r.memberId)} · {states[r.state] ?? r.state}
+            <Time at={r.at} />
+          </div>
+        ))}
+      </details>
+      {responses.length > 0 && (
+        <details className="receipts responses">
+          <summary>{tr('回执详情')} · {tr('已回应')} {count}/{responses.length}</summary>
+          {responses.map(r => {
+            const m = home.members.find(m => m.id === r.memberId);
+            const name = memberName(home, r.memberId);
+            return (
+              <div key={r.memberId}>
+                <button className="link" disabled={!m} title={tr('打开 ') + name + tr(' 的会话')}
+                  onClick={() => m && go(m.sessionId)}>
+                  <span className="clip">{name}</span> · {responseLabels[r.state]}
+                </button>
+                <Time at={r.at} />
+              </div>
+            );
+          })}
+        </details>
+      )}
+    </div>
+  );
+}
 function BoardPost({ post: p, quote }: { post: Post; quote: (r: Ref) => void }) {
   const { home, open, bot, data } = useUI();
   const author = home.members.find((m) => m.id === p.senderId);
@@ -105,17 +149,7 @@ function BoardPost({ post: p, quote }: { post: Post; quote: (r: Ref) => void }) 
           </div>
         </>
       )}
-      {!!p.receipts?.length && (
-        <details className="receipts">
-          <summary>{tr("投递详情 ·")} {p.receipts.length}</summary>
-          {p.receipts.map((r, n) => (
-            <div key={n}>
-              {memberName(home, r.memberId)} · {states[r.state] ?? r.state}
-              <Time at={r.at} />
-            </div>
-          ))}
-        </details>
-      )}
+      <PostReceipts key={p.version} post={p} />
     </article>
   );
 }

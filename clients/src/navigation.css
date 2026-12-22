@@ -140,7 +140,7 @@
   opacity: 1;
 }
 .contact .count {
-  width: 19px;
+  min-width: 19px;
   display: flex;
   align-items: center;
   justify-content: center;

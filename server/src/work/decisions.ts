@@ -1,9 +1,10 @@
+import { maxManagedCommand } from './approval.ts';
 import { digest, Fault, inputText, safeId } from '../common.ts';
 import type { Command } from '../commands.ts';
 import { messageAnswer } from '../codex/requests.ts';
 import type { Ledger } from './ledger.ts';
 import { binding, RequestRecords, type RequestRecord } from './requests.ts';
-import { fields, localId, sameScope, type Member } from './model.ts';
+import { fields, localId, sameScope, type Member, type Task } from './model.ts';
 import type { Harness } from '../harness.ts';
 import type { RemoteFiles } from './remote-files.ts';
 
@@ -116,11 +117,13 @@ export class Decisions {
     const owner = worker.role === 'worker' ? path[1] && this.l.actor(path[1]) : worker;
     if (!owner || owner.role !== 'bot' || owner.archived || owner.departure ||
         !sameScope(owner.scope, worker.scope)) return;
+    let policy: string | undefined;
     if (worker.role === 'worker') {
       const t = this.l.current(worker.id);
       if (!t || t.id !== q.taskId || t.executorId !== worker.id || t.run !== q.run || t.stale ||
           t.version !== q.taskVersion || t.stop || t.assignedBy !== owner.id || t.ownerId !== owner.id ||
           !sameScope(t.scope, worker.scope) || !['waiting', 'running'].includes(t.status)) return;
+      policy = t.commandPolicy;
     }
     if (q.via === 'botmeld_ask' && worker.role === 'worker') {
       const { directory, job } = q.request;
@@ -140,7 +143,25 @@ export class Decisions {
     }
     if (q.via !== 'native') return;
     const result = this.harness.evaluate(worker, owner, q.request);
+    // Only collapse requests that would otherwise go to this exact owner.
+    // Never override a pending referral, explicit refusal or a human-only check.
+    if (policy && !q.referral && result?.consult && this.canGrant(q) &&
+        policy === this.harness.taskCommandPolicy(worker, owner))
+      return { automatic: true, sessionId: owner.sessionId };
     if (result) return { ...result, sessionId: owner.sessionId };
+  }
+  private canGrant(q: RequestRecord) {
+    const r = q.request;
+    return q.via === 'native' && r.kind === 'approval' && r.operation === 'command' &&
+      !!r.command?.trim() && r.command.length <= maxManagedCommand && !r.job && !r.directory && !r.files?.length;
+  }
+  grantCommands(t: Task, owner: Member) {
+    const policy = t.executorId && t.ownerId === owner.id && t.assignedBy === owner.id &&
+      !t.routine && !t.stale && !t.stop &&
+      this.harness?.taskCommandPolicy(this.l.member(t.executorId), owner);
+    if (!policy) throw new Fault('native_capability_denied', 403);
+    t.commandPolicy = policy;
+    this.l.record(t, 'commands_granted', { actor: owner.id, workerId: t.executorId });
   }
 
   // Never wait on a model before delivering a human-only request. The owner
@@ -169,7 +190,11 @@ export class Decisions {
             expires: remote.expires,
           },
         };
-      return { command: q.request.command, cwd: q.request.cwd, background: !!q.request.job };
+      const worker = this.l.actor(q.executorSession);
+      const owner = this.l.actor(session);
+      return { command: q.request.command, cwd: q.request.cwd, background: !!q.request.job,
+        canGrantTaskCommands: !!(worker && owner && this.canGrant(q) && q.taskId && !this.l.task(q.taskId).routine &&
+          this.harness?.taskCommandPolicy(worker, owner)) };
     }
   }
   decide(id: string, session: string, decision: 'accept' | 'decline' | 'ask') {

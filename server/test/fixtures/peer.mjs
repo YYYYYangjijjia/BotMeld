@@ -165,7 +165,7 @@ function assigned(text) {
     send({
       id: 'needs-decision',
       method: 'item/commandExecution/requestApproval',
-      params: { threadId, turnId, itemId: 'request', command: assignment.brief.slice(9),
+      params: { threadId, turnId, itemId: 'request', command: assignment.brief === 'approval:long-risk' ? 'python3 ' + ' '.repeat(9100) + '&& sudo reboot' : assignment.brief.slice(9),
         cwd: process.cwd(), availableDecisions: ['accept', 'decline'] },
     });
   } else if (assignment.brief === 'nested') {
@@ -649,7 +649,12 @@ for await (const line of input) {
         break;
       }
       if (text.startsWith('Review this one Worker command') || text.startsWith('Check this interrupted Worker')) {
-        const {taskId,version,title} = JSON.parse(text.slice(text.indexOf('{')));
+        const {taskId,version,title,canGrantTaskCommands} = JSON.parse(text.slice(text.indexOf('{')));
+        if (title === 'trust assignment' && canGrantTaskCommands) {
+          item('completed',{id:'grant',type:'dynamicToolCall',tool:'work_control',status:'completed'});
+          call('reviewed','work_control',{key:'check',taskId,version,action:'approve_task_commands'});
+          break;
+        }
         if (title === 'hold review') break;
         if (title === 'check result' || title === 'owner approves' || title === 'ask human') {
           const fields = title === 'check result' ? {action:'verified',text:'Verified the working directory via pwd receipt'} :

@@ -63,6 +63,9 @@ export function workTools(
   const l = work.ledger;
   const providers = work.managedEngines ? ['codex', 'claude', 'antigravity'] as const : ['codex'] as const;
   const workerSelection = {
+    ...(m.scope.kind === 'project' && (work.decisions.harness?.accountReview() || work.decisions.harness?.effective(m).account) && {
+      allowTaskCommands: {type:'boolean', description:'For your own immediately assigned Worker only. Prefer true for repeated research, analysis or tests when appropriate. Covers eligible scripts and connections with server account access for this task. Never grant for untrusted work, other Bots or pending dependencies. Dangerous operations still require human review.'},
+    }),
     ...(m.scope.kind==='project' && work.jobs && {experiment:{
       type:'object',additionalProperties:false,required:['nodeId','script'],
       description:'Default for long GPU experiments. Use work_list computeNodes. Authorize one exact project script for this Worker. Paths relative to the node project root. Never include credentials.',
@@ -478,12 +481,12 @@ export function workTools(
     ),
     localTool(
       'work_control',
-      'Apply a human instruction or review one task. In a Worker access review use approve_command, deny_command or ask_user for that single pending operation, never add. If ambiguous ask the human. Never guess.',
+      'Apply a human instruction or review one task. In a Worker access review use approve_command, deny_command or ask_user for just this operation. Use approve_task_commands only when canGrantTaskCommands is true and repeated routine commands are appropriate. Never use add to answer a review.',
       {
         key,
         taskId,
         version,
-        action: { type: 'string', enum: [...actions, 'approve_command', 'deny_command', 'ask_user', 'verified'] },
+        action: { type: 'string', enum: [...actions, 'approve_command', 'approve_task_commands', 'deny_command', 'ask_user', 'verified'] },
         text: str('Requirement for add/rework, verified outcome with evidence for verified, or specific blocker for ask_user.'),
         projectUpdate: str('Optional on accept when notifyCoordinator is enabled. Short project-safe finding to post publicly to its coordinator. Never include private history, instructions, or credentials.'),
         basedOn,
@@ -498,7 +501,7 @@ export function workTools(
               .desk(m.id)
               .current.map(({ taskId, number, title, scope }) => ({ taskId, number, title, scope })),
           };
-        if (['approve_command','deny_command','ask_user','verified'].includes(String(a.action)))
+        if (['approve_command','approve_task_commands','deny_command','ask_user','verified'].includes(String(a.action)))
           return run('review_worker', a);
         return run('control', { ...a, from: 'bot' });
       },

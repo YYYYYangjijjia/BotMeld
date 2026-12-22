@@ -617,6 +617,19 @@ export class Client {
       n = next.items.length;
       b.after = next.after;
     }
+    // With Server 0.4.1 the automatic receipt can be on a different page.
+    const legacy = b.items.filter(p => p.receiptOnly);
+    if (legacy.length) {
+      b.items = b.items.filter(p => !p.receiptOnly);
+      const posts = new Map(b.items.map(p => [p.messageId, p]));
+      for (const r of legacy) {
+        const p = r.reply?.valid && posts.get(r.reply.messageId);
+        if (!p || p.withdrawn || p.version !== r.reply?.version) continue;
+        const receipt = p.receipts?.find(item => item.source === 'mention' && item.memberId === r.senderId);
+        if (receipt && !receipt.response)
+          receipt.response = { state: r.text.startsWith('已回复，') ? 'replied' : 'incomplete', at: r.at };
+      }
+    }
     return b;
   }
   async older() {

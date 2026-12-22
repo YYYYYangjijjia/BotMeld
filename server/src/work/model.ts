@@ -105,6 +105,7 @@ export type Task = {
   chain: string[];
   ownerId: string;
   assignedBy?: string;
+  commandPolicy?: string; // Assigning Bot's grant, scoped to this task and executor.
   directBy?: string;
   routine?: {
     id: string;

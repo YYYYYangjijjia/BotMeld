@@ -416,9 +416,10 @@ export class ChatSession {
             const turn = this.running;
             this.ack(turn);
             wire.activity('session/prompt');
-            this.tools.permission(id, name, record(tc.rawInput) ? tc.rawInput : {}, (ok) => {
+            this.tools.permission(id, name, record(tc.rawInput) ? tc.rawInput : {}, (ok, reason) => {
               if (!this.closed && this.running === turn) {
                 wire.activity('session/prompt');
+                if (reason) return wire.decline(id, -32602, reason);
                 wire.respond(id, {
                   outcome:
                     ok && typeof once?.optionId === 'string'
@@ -772,11 +773,11 @@ export class ChatSession {
         typeof req.tool_name === 'string'
       ) {
         this.ack(current);
-        tools.permission(id, req.tool_name, req.input, (ok) =>
+        tools.permission(id, req.tool_name, req.input, (ok, reason) =>
           reply(
             ok
               ? { behavior: 'allow', updatedInput: req.input }
-              : { behavior: 'deny', message: 'Not authorized for this workspace' },
+              : { behavior: 'deny', message: reason ?? 'Not authorized for this workspace' },
           ),
         );
       } else
@@ -1016,10 +1017,19 @@ export class ChatSession {
     turn.done.resolve(status !== 'failed');
     this.emit({ type: 'turn.completed', turnId: turn.id, status, ...(empty && { issue: 'empty_response' as const }) });
   }
-  private lost() {
+  private lost(code = 'engine_disconnected') {
     if (this.closed) return;
+    // The execution prompt already returned end_turn. The only permitted
+    // follow-up effects are reading the assignment and submitting its report.
+    // Close the execution using the durable submission, or let the owner
+    // reconcile a missing report. Never promote a partial stream to an answer.
+    const turn = this.running;
+    if (turn && this.tools?.reportOnly && !turn.stopping) {
+      turn.text = '';
+      this.complete(turn, 'completed');
+    }
     this.running?.done.resolve(false);
-    if (this.ready) this.emit({ type: 'engine.failed', code: 'engine_disconnected' });
+    if (this.ready) this.emit({ type: 'engine.failed', code });
     void this.close();
   }
 
@@ -1060,6 +1070,10 @@ export class ChatSession {
     this.tools?.begin();
     this.running = turn;
     if (this.wire) {
+      // A long-context report can take several minutes. Both prompts share the
+      // activity-based timeout. A slow submission must never be sent twice.
+      const prompt = (content: Dict[]) => this.wire!.request('session/prompt',
+        { sessionId: this.threadId, prompt: content }, 600_000, () => !!this.tools?.requests.awaitingAnswer);
       const finishMeter = (result: Dict) => {
         if (this.running !== turn) return;
         const sample = this.meter.acp(result.usage, true);
@@ -1068,8 +1082,7 @@ export class ChatSession {
           acpSource: this.tools?.reportOnly ? undefined : 'acp_total',
         });
       };
-      void this.wire
-        .request('session/prompt', { sessionId: this.threadId, prompt: [{ type: 'text', text }, ...inlineImages.map((image) => ({ type: 'image', ...image }))] }, 600_000, () => !!this.tools?.requests.awaitingAnswer)
+      void prompt([{ type: 'text', text }, ...inlineImages.map((image) => ({ type: 'image', ...image }))])
         .then(async (raw) => {
           finishMeter(object(raw));
           let reason = object(raw).stopReason;
@@ -1082,9 +1095,11 @@ export class ChatSession {
             if (due) {
               tools.reportOnly = true;
               this.ack(turn);
-              const follow = await this.wire.request('session/prompt', {sessionId:this.threadId, prompt:[{
-                type:'text', text:'Report only. No task execution, commands or file access. Summarize verified work so far using mcp_botmeld_work_submit with key, taskId, version, summary and markdown. Explicitly mark incomplete work, denied calls and blockers. Never claim unverified success. '+JSON.stringify(due)
-              }]}, 90_000);
+              const follow = await prompt([{
+                type:'text', text:'Report only. No task execution, commands or file access. Summarize verified work so far using mcp_botmeld_work_submit with key, taskId, version, summary and markdown. Explicitly mark incomplete work, denied calls and blockers. Never claim unverified success. ' +
+                  (tools.commandLimitHit ? 'An overlong command was rejected by BotMeld before execution, not denied by the user. ' : '') +
+                  JSON.stringify(due)
+              }]);
               finishMeter(object(follow));
               reason = object(follow).stopReason;
             }
@@ -1094,7 +1109,7 @@ export class ChatSession {
             reason === 'end_turn' ? 'completed' : reason === 'cancelled' ? 'interrupted' : 'failed',
           );
         })
-        .catch(() => this.lost());
+        .catch((error) => this.lost(error instanceof Fault && error.code === 'engine_timeout' ? error.code : undefined));
     } else {
       const content = inlineImages.length
         ? [{ type: 'text', text }, ...inlineImages.map(({ mimeType, data }) => ({

@@ -224,6 +224,7 @@ export function mergePages(older: Timeline, newer: Timeline): Timeline {
   const markers = new Set(newer.milestones.map((m) => m.seq));
   return {
     ...newer,
+    ...((older.reviews || newer.reviews) && {reviews: {...older.reviews, ...newer.reviews}}),
     botProposals: [
       ...(older.botProposals ?? []).filter(p => !known.has(p.messageId)),
       ...(newer.botProposals ?? []),

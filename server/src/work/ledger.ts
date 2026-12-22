@@ -392,6 +392,7 @@ export class Ledger {
     return rows.map((row) => decode<Task>(row)!).filter((t) => this.visible(b, t));
   }
   record(t: Task, kind: string, extra: Record<string, unknown> = {}) {
+    if (t.stale || t.status === 'accepted' || t.status === 'cancelled') delete t.commandPolicy;
     const owner = this.member(t.ownerId);
     const { at, seq } = this.store.append(owner.sessionId, {
       type: ('task.' + kind) as `task.${string}`,

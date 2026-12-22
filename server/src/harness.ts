@@ -3,7 +3,7 @@ import { digest, Fault, record, safeId, type Dict } from './common.ts';
 import { registrations, type NativePolicy } from './codex/host.ts';
 import { fields, type Member, type Scope } from './work/model.ts';
 import type { WorkService } from './work/service.ts';
-import { ordinaryAccess, projectRun, needsHuman, type Approval } from './work/approval.ts';
+import { ordinaryAccess, projectRun, maxManagedCommand, needsHuman, type Approval } from './work/approval.ts';
 import { administrator, type Devices } from './devices.ts';
 
 const defaults = { write: true, web: true, memory: true, subagents: true, apps: false };
@@ -269,6 +269,18 @@ export class Harness {
   accountReview() {
     return this.ownerReview && this.review() === 'auto';
   }
+  taskCommandPolicy(worker: Member, owner: Member) {
+    if (worker.role !== 'worker' || worker.scope.kind !== 'project' || owner.role !== 'bot' ||
+        owner.scope.kind !== 'project' || owner.scope.id !== worker.scope.id ||
+        worker.archived || worker.departure || owner.archived || owner.departure ||
+        this.review() !== 'auto') return;
+    const personal = this.account(owner);
+    const view = this.view(target(worker), false);
+    if (!(this.accountReview() || personal?.enabled) || !view.items[0]!.enabled ||
+        !this.view(target(owner), false).items[0]!.enabled) return;
+    return digest([worker.id, owner.id, view.version, personal?.version, this.accountReview(),
+      this.trust(owner.scope.id).version]);
+  }
   // A detached launch runs as the service account. Its policy must be
   // current both when the owner is asked and when the answer arrives.
   jobPolicy(worker: Member, owner: Member) {
@@ -331,10 +343,10 @@ export class Harness {
     try {
       if (![owner, executor].every((m) => this.view(target(m), false).items[0]!.enabled)) return;
       const cwd = this.work.files.workspace(executor.scope);
-      if (req.command && needsHuman(req.command)) return;
+      if ((req.command && needsHuman(req.command)) || (req.cwd && needsHuman(req.cwd))) return;
       const personal = this.account(owner);
       if (personal?.enabled && (!req.cwd || !needsHuman(req.cwd))) {
-        const command = req.operation === 'command' && !!req.command?.trim() && req.command.length <= 8192;
+        const command = req.operation === 'command' && !!req.command?.trim() && req.command.length <= maxManagedCommand;
         const file =
           req.operation === 'file' &&
           !!req.files?.length &&
