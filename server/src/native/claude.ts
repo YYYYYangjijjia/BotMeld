@@ -120,12 +120,61 @@ type Context = Awaited<ReturnType<typeof identify>>;
 
 // Claude encodes the path as a project folder name. This is just an index:
 // /a-b and /a/b can collide, so always verify the records inside as well.
-function folder(c: Context) {
+function folder(c: Pick<Context, 'cwd' | 'projects'>) {
   const slug = c.cwd.replace(/[^a-zA-Z0-9]/g, '-');
   const path = join(c.projects, slug);
   if (!lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) return;
   directory(path);
   return path;
+}
+
+// A disconnected stream can lose the final result after Claude has already
+// committed the summary. Look only at new, complete records on the same file.
+export function watchClaudeBoundary(config: string, cwd: string, id: string) {
+  if (!nativeId.test(id)) return;
+  try {
+    const dir = folder({ cwd, projects: join(config, 'projects') });
+    if (!dir) return;
+    const file = join(dir, id + '.jsonl');
+    const start = lstatSync(file);
+    if (!start.isFile() || start.nlink !== 1) return;
+    let offset = start.size;
+    const since = Date.now();
+    return () => {
+      let fd: number | undefined;
+      try {
+        directory(dir);
+        fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const info = fstatSync(fd);
+        if (info.dev !== start.dev || info.ino !== start.ino || info.nlink !== 1 || info.size <= offset)
+          return false;
+        // Skip oversized message bodies. Never parse a truncated record as evidence.
+        const pos = Math.max(offset, info.size - 2 * 1024 * 1024);
+        const buf = Buffer.alloc(info.size - pos);
+        const bytes = buf.subarray(0, readSync(fd, buf, 0, buf.length, pos));
+        const end = bytes.lastIndexOf(10);
+        if (end < 0) return false;
+        const from = pos === offset ? 0 : bytes.indexOf(10) + 1;
+        offset = pos + end + 1;
+        for (const line of bytes.toString('utf8', from, end).split('\n')) {
+          if (!line.includes('compact_boundary')) continue;
+          let event: unknown;
+          try { event = JSON.parse(line); } catch { continue; }
+          if (record(event) && event.type === 'system' && event.subtype === 'compact_boundary' &&
+              event.sessionId === id && event.cwd === cwd && !event.isSidechain &&
+              typeof event.timestamp === 'string' && Date.parse(event.timestamp) >= since &&
+              record(event.compactMetadata) && event.compactMetadata.trigger === 'manual') return true;
+        }
+      } catch {
+        // The journal is optional. The live protocol still works without it.
+      } finally {
+        if (fd !== undefined) closeSync(fd);
+      }
+      return false;
+    };
+  } catch {
+    return;
+  }
 }
 
 function registrationIndex(c: Context, ownPid?: number) {
