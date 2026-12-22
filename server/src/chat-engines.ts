@@ -1,7 +1,7 @@
 // Each member owns a separate binding per provider. Only explicitly managed
 // sessions receive workspace tools. Discovery and quick chats remain isolated.
 import { claudeContext, compactSilenceMs, type ContextReading, type CompactResult } from './context-policy.ts';
-import { watchClaudeBoundary } from './native/claude.ts';
+import { claudeAdvanced, watchClaudeBoundary } from './native/claude.ts';
 import { PromptMeter } from './usage-meter.ts';
 import type { InlineImage } from './materials.ts';
 import { intentPolicy, parseIntent, type Intent } from './codex/intent.ts';
@@ -251,7 +251,7 @@ export class ChatSession {
   private usageProbe = false;
   private contextRequest?: { id: string; finish: (reading?: ContextReading) => void };
   private compactCommand = false;
-  private claudeJournal?: () => ReturnType<typeof watchClaudeBoundary>;
+  private claudeJournal?: { config: string; cwd: string };
   private maintenance?: {
     id: string;
     boundary?: boolean;
@@ -385,7 +385,7 @@ export class ChatSession {
         await session.initializeClaude(params);
         if (!params.ephemeral && !probe) {
           const config = env.CLAUDE_CONFIG_DIR || join(env.HOME!, '.claude');
-          session.claudeJournal = () => watchClaudeBoundary(config, launchCwd, id);
+          session.claudeJournal = { config, cwd: launchCwd };
         }
         session.usageProbe = probe && !params.intent && !work && session.info.signedIn;
       }
@@ -695,6 +695,11 @@ export class ChatSession {
     return this.acpReading;
   }
 
+  advancedSince(completedAt: number) {
+    const journal = this.claudeJournal;
+    return !!journal && claudeAdvanced(journal.config, journal.cwd, this.threadId, completedAt);
+  }
+
   private context(): Promise<ContextReading | undefined> {
     this.contextRequest?.finish();
     if (this.closed || !this.proc.stdin.writable) return Promise.resolve(undefined);
@@ -727,7 +732,8 @@ export class ChatSession {
   // Never send a slash command to a provider that hasn't advertised it.
   async compact(beforeSubmit: () => void): Promise<CompactResult> {
     if (!this.canCompact || this.busy) throw new Fault('native_unsupported', 409);
-    const check = this.claudeJournal?.();
+    const journal = this.claudeJournal;
+    const check = journal && watchClaudeBoundary(journal.config, journal.cwd, this.threadId);
     beforeSubmit();
     const id = randomUUID();
     const done = Promise.withResolvers<boolean>();

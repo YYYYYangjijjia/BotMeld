@@ -131,6 +131,16 @@ function folder(c: Pick<Context, 'cwd' | 'projects'>) {
 // A disconnected stream can lose the final result after Claude has already
 // committed the summary. Look only at new, complete records on the same file.
 export function watchClaudeBoundary(config: string, cwd: string, id: string) {
+  return journalEvidence(config, cwd, id);
+}
+
+// A resumed Claude session may redistribute tokens among messages, tools
+// and instructions. Only a later root message or fold changes its idle clock.
+export function claudeAdvanced(config: string, cwd: string, id: string, completedAt: number) {
+  return journalEvidence(config, cwd, id, completedAt)?.() ?? false;
+}
+
+function journalEvidence(config: string, cwd: string, id: string, completedAt?: number) {
   if (!nativeId.test(id)) return;
   try {
     const dir = folder({ cwd, projects: join(config, 'projects') });
@@ -138,7 +148,7 @@ export function watchClaudeBoundary(config: string, cwd: string, id: string) {
     const file = join(dir, id + '.jsonl');
     const start = lstatSync(file);
     if (!start.isFile() || start.nlink !== 1) return;
-    let offset = start.size;
+    let offset = completedAt === undefined ? start.size : 0;
     const since = Date.now();
     return () => {
       let fd: number | undefined;
@@ -156,14 +166,20 @@ export function watchClaudeBoundary(config: string, cwd: string, id: string) {
         if (end < 0) return false;
         const from = pos === offset ? 0 : bytes.indexOf(10) + 1;
         offset = pos + end + 1;
-        for (const line of bytes.toString('utf8', from, end).split('\n')) {
-          if (!line.includes('compact_boundary')) continue;
+        const lines = bytes.toString('utf8', from, end).split('\n');
+        for (const line of lines.reverse()) {
+          if (completedAt === undefined && !line.includes('compact_boundary')) continue;
           let event: unknown;
           try { event = JSON.parse(line); } catch { continue; }
-          if (record(event) && event.type === 'system' && event.subtype === 'compact_boundary' &&
-              event.sessionId === id && event.cwd === cwd && !event.isSidechain &&
-              typeof event.timestamp === 'string' && Date.parse(event.timestamp) >= since &&
-              record(event.compactMetadata) && event.compactMetadata.trigger === 'manual') return true;
+          if (!record(event) || event.sessionId !== id || event.isSidechain ||
+              typeof event.timestamp !== 'string') continue;
+          const at = Date.parse(event.timestamp);
+          const boundary = event.type === 'system' && event.subtype === 'compact_boundary';
+          if (completedAt !== undefined) {
+            if (at > completedAt && (boundary || event.type === 'assistant' ||
+                (event.type === 'user' && !event.isMeta))) return true;
+          } else if (boundary && event.cwd === cwd && at >= since &&
+                     record(event.compactMetadata) && event.compactMetadata.trigger === 'manual') return true;
         }
       } catch {
         // The journal is optional. The live protocol still works without it.

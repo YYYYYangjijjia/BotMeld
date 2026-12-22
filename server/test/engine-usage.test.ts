@@ -12,7 +12,7 @@ import { engineFixture } from './chat-fixture.ts';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { watchClaudeBoundary } from '../src/native/claude.ts';
+import { claudeAdvanced, watchClaudeBoundary } from '../src/native/claude.ts';
 
 test('Claude fallback accepts only a fresh root compaction boundary on the original journal', t => {
   const config = engineFixture(t).claude.home;
@@ -36,6 +36,13 @@ test('Claude fallback accepts only a fresh root compaction boundary on the origi
   appendFileSync(path, '\n');
   assert.equal(check(), true);
   assert.equal(check(), false);
+  const at = Date.now();
+  for (const fields of [{ type: 'queue-operation' }, { type: 'user', isMeta: true },
+      { type: 'assistant', isSidechain: true }, { type: 'assistant', sessionId: randomUUID() }])
+    appendFileSync(path, entry({ ...fields, timestamp: new Date(at + 1).toISOString() }) + '\n');
+  assert.equal(claudeAdvanced(config, cwd, id, at), false);
+  appendFileSync(path, entry({ type: 'assistant', timestamp: new Date(at + 2).toISOString() }) + '\n');
+  assert.equal(claudeAdvanced(config, cwd, id, at), true);
 });
 
 test('Claude blocks and final prompt counters replace rather than double-charge', () => {

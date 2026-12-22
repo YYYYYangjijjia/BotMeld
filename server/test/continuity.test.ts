@@ -10,6 +10,7 @@ import { Store } from '../src/store.ts';
 import { Runtime } from '../src/runtime.ts';
 import { fixture, until } from './util.ts';
 import { engineFixture } from './chat-fixture.ts';
+import { ChatSession } from '../src/chat-engines.ts';
 
 function scenario(t: TestContext, onlyClaude = false, env: Record<string, string> = {}, clock = Date.now) {
   const root = mkdtempSync(join(tmpdir(), 'bm-continuity-'));
@@ -620,6 +621,27 @@ for (const mode of ['auto', 'manual'] as const) {
   );
 }
 
+test('a Claude reconnect can redistribute messages without changing the total or resetting idle time', async t => {
+  let now = Date.now();
+  const x = scenario(t, false, {}, () => now);
+  await x.app.inspect('claude');
+  x.cmd('memory', 'bot', { name: 'Research', provider: 'claude' });
+  await x.send('memory', 'meter-fixture');
+  const view = () => x.app.snapshot().sessions.find(s => s.id === 'memory')!.threads!;
+  await until(() => !!view().reminder);
+  x.app.store.db.exec(`UPDATE thread_context SET breakdown='{"messages":496013}';
+    UPDATE managed_threads SET used=516898`);
+  await x.restart();
+  t.mock.method(ChatSession.prototype, 'currentContext', async () => ({
+    capacity: 1000000, contextTokens: 516898, threshold: 967000, breakdown: { messages: 505605 },
+  }));
+  now += 55 * 60_000;
+  await x.app.sweep();
+  await until(() => !view().compacting);
+  assert.equal(view().recent[0]?.auto, 1);
+  assert.equal(x.inputs().length, 1);
+});
+
 test('changed native conversation skips unattended maintenance but leaves explicit compaction available', async (t) => {
   let now = Date.now();
   const x = scenario(t, false, {}, () => now);
@@ -629,7 +651,7 @@ test('changed native conversation skips unattended maintenance but leaves explic
   const view = () => x.app.snapshot().sessions.find((s) => s.id === 'memory')!.threads!;
   await until(() => !!view().reminder);
   const revision = view().compactToken;
-  x.app.store.db.exec(`UPDATE thread_context SET breakdown='{"messages":190000}'`);
+  t.mock.method(ChatSession.prototype, 'advancedSince', () => true);
   await x.restart();
   now += 55 * 60_000;
   await x.app.sweep();
