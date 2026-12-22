@@ -30,8 +30,10 @@ export const memorySchema = {
   },
 };
 
+export type DreamStage = 'launch' | 'initialize' | 'account' | 'quota' | 'inference' | 'validation' | 'save';
 export type MemoryJob = {
   records: string[];
+  stage?: (stage: DreamStage) => void;
   account?: string;
   model?: string;
   effort?: string;
@@ -43,7 +45,9 @@ export type MemoryJob = {
 
 export async function selectMemories(selector: MemorySelector, job: MemoryJob) {
   if (!job.current() || job.signal.aborted) throw new Fault('cancelled', 409);
-  const result = object(await selector.select(job));
+  const output = await selector.select(job);
+  job.stage?.('validation');
+  const result = object(output);
   if (!Array.isArray(result.items) || result.items.length > 4) throw new Fault('invalid_selection');
   const selected = new Map<number, { text: string; core: boolean }>();
   for (const item of result.items) {
@@ -51,14 +55,15 @@ export async function selectMemories(selector: MemorySelector, job: MemoryJob) {
     if (
       typeof source !== 'number' ||
       !Number.isSafeInteger(source) ||
-      selected.has(source) ||
       typeof text !== 'string' ||
       typeof core !== 'boolean' ||
-      !text.trim() ||
-      text.length > 240 ||
-      !job.records[source]?.includes(text)
+      !text.trim()
     )
       throw new Fault('invalid_selection');
+    if (selected.has(source)) throw new Fault('invalid_selection_duplicate');
+    if (job.records[source] === undefined) throw new Fault('invalid_selection_source');
+    if (text.length > 240) throw new Fault('invalid_selection_length');
+    if (!job.records[source].includes(text)) throw new Fault('invalid_selection_excerpt');
     selected.set(source, { text: text.trim(), core });
   }
   return selected;

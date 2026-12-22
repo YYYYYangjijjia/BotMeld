@@ -36,8 +36,9 @@ export function parseIntent(result: Dict, text: string): Intent {
   return { action, subject };
 }
 
+type Outcome = 'completed' | 'unexpected_item' | 'turn_failed' | 'timeout' | 'aborted';
 export class IntentCheck {
-  private active?: { id: string; body?: string; complete: (ok: boolean) => void };
+  private active?: { id: string; body?: string; complete: (status: Outcome) => void };
   private busy = false;
 
   // Consume private notifications before the conversation event adapter.
@@ -46,11 +47,11 @@ export class IntentCheck {
     if (!a || p.threadId !== a.id) return false;
     if (method === 'item/completed' || method === 'item/started') {
       const item = object(p.item);
-      if (!['agentMessage', 'reasoning', 'userMessage'].includes(String(item.type))) a.complete(false);
+      if (!['agentMessage', 'reasoning', 'userMessage'].includes(String(item.type))) a.complete('unexpected_item');
       if (method === 'item/completed' && item.type === 'agentMessage') a.body = String(item.text);
     }
-    if (method === 'turn/completed') a.complete(object(p.turn).status === 'completed');
-    if (method === 'error') a.complete(false);
+    if (method === 'turn/completed') a.complete(object(p.turn).status === 'completed' ? 'completed' : 'turn_failed');
+    if (method === 'error') a.complete('turn_failed');
     return true;
   }
 
@@ -72,9 +73,9 @@ export class IntentCheck {
   ) {
     if (this.busy || signal.aborted) throw new Fault('intent_pending', 409);
     this.busy = true;
-    const done = Promise.withResolvers<boolean>();
-    const stop = () => done.resolve(false);
-    const timer = setTimeout(stop, 30000);
+    const done = Promise.withResolvers<Outcome>();
+    const stop = () => done.resolve('aborted');
+    const timer = setTimeout(() => done.resolve('timeout'), 30000);
     signal.addEventListener('abort', stop);
     try {
       const reply = object(
@@ -116,13 +117,16 @@ export class IntentCheck {
           outputSchema: schema,
           effort,
         });
-      if (!(await done.promise) || !this.active.body || signal.aborted)
-        throw new Fault('intent_unavailable', 409);
+      const outcome = await done.promise;
+      if (outcome !== 'completed' || !this.active.body || signal.aborted) {
+        const cause = outcome === 'completed' ? 'empty' : outcome;
+        throw new Fault(guard ? 'intent_unavailable_' + cause : 'intent_unavailable', 409);
+      }
       let result;
       try {
         result = object(JSON.parse(this.active.body));
       } catch {
-        throw new Fault('intent_unavailable', 409);
+        throw new Fault(guard ? 'intent_unavailable_json' : 'intent_unavailable', 409);
       }
       return result;
     } finally {

@@ -1,5 +1,5 @@
 import { digest, Fault, inputText, safeId, type Dict } from './common.ts';
-import { selectMemories, type MemoryJob, type MemorySelector } from './memory-selector.ts';
+import { selectMemories, type DreamStage, type MemoryJob, type MemorySelector } from './memory-selector.ts';
 import type { Ledger } from './work/ledger.ts';
 import { fields, localId, oneOf, positive } from './work/model.ts';
 import { DreamPolicy, type Mode } from './dream-policy.ts';
@@ -29,6 +29,19 @@ type Engine = {
   release: () => void;
 };
 const day = 86_400_000;
+// Keep only known categories. Never serialize an exception, RPC data, account,
+// prompt, excerpt or model output into the durable session journal.
+const reasons = new Set([
+  'cancelled', 'stale_memory', 'memory_unavailable', 'dream_quota', 'profile_changed',
+  'login_required', 'unidentified_profile', 'native_policy_mismatch', 'invalid_engine_payload',
+  'engine_launch_failed', 'engine_pipe_error', 'engine_disconnected', 'engine_overloaded',
+  'engine_timeout', 'engine_rpc_error', 'engine_closed', 'invalid_params', 'unsupported_method',
+  'invalid_response', 'invalid_frame', 'truncated_frame', 'frame_too_large', 'request_too_large',
+  'intent_pending', 'intent_unavailable', 'intent_unavailable_unexpected_item', 'intent_unavailable_tool',
+  'intent_unavailable_turn_failed', 'intent_unavailable_empty', 'intent_unavailable_timeout',
+  'intent_unavailable_aborted', 'intent_unavailable_json', 'invalid_selection', 'invalid_selection_source',
+  'invalid_selection_duplicate', 'invalid_selection_length', 'invalid_selection_excerpt',
+]);
 const decision = `SELECT json_extract(data,'$.messageId') AS messageId, version,
   json_extract(data,'$.at') AS at, CASE WHEN json_extract(data,'$.senderId')='user' THEN json_extract(data,'$.text') END AS text FROM board_posts
   WHERE project=? AND live=1 AND json_extract(data,'$.kind')='decision' ORDER BY seq DESC LIMIT 1`;
@@ -83,7 +96,6 @@ export class Dreams {
         fingerprint TEXT NOT NULL, automatic INTEGER NOT NULL
       ) STRICT;
       CREATE INDEX IF NOT EXISTS pending_memories ON dream_items(scope,at) WHERE size>0;
-      UPDATE dream_scopes SET status='interrupted' WHERE status='running';
       CREATE TABLE IF NOT EXISTS dream_settings(
         id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,data TEXT NOT NULL
       ) STRICT;
@@ -92,6 +104,14 @@ export class Dreams {
         fresh INTEGER,reads INTEGER,output INTEGER NOT NULL
       ) STRICT;
     `);
+    l.store.transaction(() => {
+      const interrupted = l.db.prepare(
+        "UPDATE dream_scopes SET status='interrupted' WHERE status='running' RETURNING sid,scope",
+      ).all();
+      for (const { sid, scope } of interrupted)
+        l.store.append(String(sid), { type: 'session.memory', scope, status: 'interrupted',
+          diagnostic: { stage: 'recovery', reason: 'server_restart' } });
+    });
     this.policy = new DreamPolicy(l, engine.defaults?.resetOnce ? this.defaults() : undefined);
   }
   get busy() {
@@ -301,11 +321,11 @@ export class Dreams {
     }
   }
 
-  private status(t: Target, value: Summary['status']) {
+  private status(t: Target, value: Summary['status'], diagnostic?: Dict) {
     this.l.db
       .prepare('UPDATE dream_scopes SET status=?,at=?,due=? WHERE scope=?')
       .run(value, this.clock(), this.clock() + day, t.schedule ?? t.scope);
-    this.l.store.append(t.sid, { type: 'session.memory', scope: t.scope, status: value });
+    this.l.store.append(t.sid, { type: 'session.memory', scope: t.scope, status: value, diagnostic });
   }
 
   private start(t: Target, mode: Mode, automatic = true) {
@@ -334,8 +354,11 @@ export class Dreams {
         epoch === membership(this.l, live) && sources.every((r) => !!this.current(t, r));
     };
     let usage: Parameters<NonNullable<MemoryJob['usage']>>[0] | undefined;
+    let stage: DreamStage = 'launch';
+    const started = this.clock();
     const job: MemoryJob = {
       records: sources.map((s) => s.text),
+      stage: (value) => { stage = value; },
       automatic,
       signal: stop.signal,
       account: binding?.accountKey,
@@ -348,6 +371,7 @@ export class Dreams {
       .then(() => selectMemories(this.engine.selector, job))
       .then((items) =>
         this.l.store.transaction(() => {
+          stage = 'save';
           if (!current()) throw new Fault('cancelled', 409);
           if (usage) {
             db.prepare('INSERT OR REPLACE INTO dream_usage VALUES(?,?,?,?,?,?,?)')
@@ -384,18 +408,19 @@ export class Dreams {
           this.status(t, status);
         }),
       )
-      .catch((error) =>
+      .catch((error: unknown) =>
         this.l.store.transaction(() => {
-          this.status(
-            t,
-            stop.signal.aborted ||
-              (error instanceof Fault &&
-                ['cancelled', 'stale_memory', 'memory_unavailable'].includes(error.code))
-              ? 'interrupted'
-              : error instanceof Fault && error.code === 'dream_quota'
-                ? 'quota'
-                : 'failed',
-          );
+          const reason = stop.signal.aborted ? 'cancelled'
+            : error instanceof Fault && reasons.has(error.code) ? error.code : 'internal_error';
+          const status = ['cancelled', 'stale_memory', 'memory_unavailable'].includes(reason)
+            ? 'interrupted' : reason === 'dream_quota' ? 'quota' : 'failed';
+          this.status(t, status, {
+            stage, reason, automatic, candidates: sources.length,
+            elapsedMs: Math.max(0, this.clock() - started),
+            provider: this.engine.selector.provider === 'codex' ? 'codex' : 'other',
+            organizerRevision: settings.revision,
+            usage: usage && { fresh: usage.fresh, reads: usage.reads, output: usage.output },
+          });
         }),
       )
       .finally(() => {

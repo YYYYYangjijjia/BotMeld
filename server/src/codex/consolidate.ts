@@ -39,13 +39,14 @@ export async function consolidate(base: Launch, job: MemoryJob) {
     const host = new Host(launch);
     const check = new IntentCheck();
     const cancel = new AbortController();
-    const signal = AbortSignal.any([job.signal, cancel.signal, AbortSignal.timeout(40_000)]);
+    const timeout = AbortSignal.timeout(40_000);
+    const signal = AbortSignal.any([job.signal, cancel.signal, timeout]);
     const wire: Wire = new Wire(
       host.child,
       (method, params, id) => {
         if (id !== undefined) {
           wire.decline(id);
-          cancel.abort();
+          cancel.abort(new Fault('intent_unavailable_tool'));
         } else if (params) {
           const data = object(params);
           if (method === 'thread/tokenUsage/updated' && data.tokenUsage) {
@@ -55,20 +56,24 @@ export async function consolidate(base: Launch, job: MemoryJob) {
           check.receive(method, data);
         }
       },
-      () => cancel.abort(),
+      (error) => cancel.abort(error),
     );
     const stop = () => wire.end();
     signal.addEventListener('abort', stop);
     try {
       if (signal.aborted) throw new Fault('cancelled', 409);
+      job.stage?.('initialize');
       await initialize(wire);
+      job.stage?.('account');
       const owner = await accountKey(wire);
       if (job.account && owner !== job.account) throw new Fault('profile_changed', 409);
       if (job.automatic) {
+        job.stage?.('quota');
         const quota = limits(object(await wire.request('account/rateLimits/read', {})).rateLimits);
         if (!quota || [quota.primary, quota.secondary].some((w) => w && w.remainingPercent <= 10))
           throw new Fault('dream_quota', 409);
       }
+      job.stage?.('inference');
       const result = await check.structured(
         wire,
         job.model,
@@ -80,6 +85,11 @@ export async function consolidate(base: Launch, job: MemoryJob) {
         job.effort,
       );
       return result;
+    } catch (error) {
+      if (job.signal.aborted) throw new Fault('cancelled', 409);
+      if (timeout.aborted) throw new Fault('engine_timeout', 504);
+      if (cancel.signal.aborted) throw cancel.signal.reason;
+      throw error;
     } finally {
       signal.removeEventListener('abort', stop);
       wire.end();

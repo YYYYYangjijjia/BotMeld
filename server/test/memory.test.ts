@@ -453,6 +453,36 @@ test('a slow background selection leaves a Bot slot free, drops stale sources an
   assert.throws(() => app.notes.save({ ...start, id: 'last_slot' }), /dream_busy/);
 });
 
+for (const [text, stage, reason] of [
+  ['invent', 'validation', 'invalid_selection_excerpt'],
+  ['blocked tool', 'inference', 'intent_unavailable_unexpected_item'],
+] as const) {
+  test(`Dreaming logs ${stage} failure with observed usage but no private data`, async (t) => {
+    const { app, w, cmd, store } = team(t);
+    cmd('alice', 'bot', { name: 'Alice' });
+    const room = cmd('alice', 'project', { ...project, name: 'Paper' });
+    w.board.command({ sessionId: room.sessionId, kind: 'decision', confirmed: true, id: 'first', text });
+    const before = store.latest();
+    app.notes.save({ ...project, id: 'run', action: 'dream' });
+    await until(() => !app.notes.dreams.busy);
+    const failures = store.after(before, 128).filter(e => e.event.type === 'session.memory' && e.event.status === 'failed');
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0]!.sessionId, room.sessionId);
+    const event = failures[0]!.event;
+    assert.ok(event.type === 'session.memory');
+    assert.equal(event.scope, 'project:p');
+    assert.doesNotMatch(JSON.stringify(event), /invent|hallucinated|blocked tool|PRIVATE|accountKey/);
+    const diagnostic = event.diagnostic as Record<string, unknown>;
+    assert.equal(diagnostic.stage, stage);
+    assert.equal(diagnostic.reason, reason);
+    assert.equal(diagnostic.automatic, false);
+    assert.deepEqual(diagnostic.usage, { fresh: 100, reads: 32, output: 18 });
+    const view = app.notes.list({ ...project, details: '1' });
+    assert.equal(view.items.length, 0);
+    assert.equal(view.dream?.usage, undefined);
+  });
+}
+
 test('isolated selection refuses wrong policy, account, insufficient quota, tool attempts and fabricated excerpts', async () => {
   const run = (record: string, env = {}, account?: string) =>
     selectMemories(
