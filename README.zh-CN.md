@@ -22,7 +22,9 @@
   <a href="README.md">English</a>
 </p>
 
-BotMeld 把 **Codex、Claude Code 和 Antigravity** 变成你自己的 AI 团队。选一个或多个引擎，在自己的 Linux 机器上运行。你在电脑上交代任务，出门后打开手机，就能接着聊。
+<p align="center"><strong>换了引擎，还是同一个 Bot。</strong></p>
+
+用 **Codex、Claude Code 和 Antigravity** 组建自己的 AI 团队。在自己的 Linux 主机上运行一个或多个引擎。电脑上交代的任务，出门后用手机接着聊。
 
 <p align="center">
   <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">
@@ -37,7 +39,7 @@ BotMeld 把 **Codex、Claude Code 和 Antigravity** 变成你自己的 AI 团队
   <sub>客户端示例数据 · <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">打开 Alice 的对话</a></sub>
 </p>
 
-[BotMeld v0.4.0 更新说明](docs/release-0.4.0.md) · [下载 Linux 服务端与 Windows 客户端](https://github.com/YYYYYangjijjia/BotMeld/releases/tag/v0.4.0) · [版本规范](docs/versioning.md)
+[Linux 服务端与 Windows 客户端](https://github.com/YYYYYangjijjia/BotMeld/releases/latest) · [iOS 安装](docs/ios-install.zh-CN.md) · [更新记录](https://github.com/YYYYYangjijjia/BotMeld/releases)
 
 ## 你继续聊，团队接着做
 
@@ -59,13 +61,54 @@ BotMeld 把 **Codex、Claude Code 和 Antigravity** 变成你自己的 AI 团队
 
 [在原型里试试](https://yyyyyangjijjia.github.io/BotMeld/#chat=a) · 点 Alice 的头像看个人工作，点项目名看整个团队。原型模拟交互，部分输入会留在浏览器中，请只用示例内容。
 
+## 同一个 Bot，多种引擎
+
+和 Alice 在 Claude Code 里设计实验，切到 Codex 写分析脚本。切回来时，BotMeld 会尝试恢复原会话，补上这期间的进展。Alice 还能[查阅之前的决定](docs/work-continuity.md)。
+
+> Alice，让三个引擎独立审稿。哪些问题大家都同意？哪些地方还有分歧？
+
+Alice 可以[跨引擎派工](docs/server-work.md)，让三位 Worker 分别审稿，再逐份核查报告。你随时可以加入任一 Worker 的对话。
+
+### 聊得久了，能保留什么？
+
+- **对话**　查看[上下文占用和压缩次数](docs/engine-usage.md)，按需手动压缩。常驻 Bot 会提醒你何时值得换会话，由你决定。
+- **任务**　到达安全恢复点且交接成本合适时，Worker 可自动换会话，接着做下一步。旧会话仍可按权限查阅。
+- **记忆**　把「审稿先看统计方法」设为工作指令。[Dreaming](docs/memory.md) 可在空闲时整理共享板上的决定，供你审核或自动保存。
+
+<details>
+<summary>模型默认值与会话策略</summary>
+
+[按引擎设置默认模型](server/README.md)，成员或任务可以另选。Codex 和 Claude Code 可单独指定推理强度，Antigravity 选择包含强度的模型。
+
+- **闲置压缩**　预计收益足够时，BotMeld 可自动压缩闲置会话。Claude Code 默认开启此项，Codex 和 Antigravity 默认关闭。
+- **Worker 换会话**　频繁压缩后占用仍高时，BotMeld 会评估是否换会话。Claude Code 和 Antigravity 还会在闲置满 24 小时后评估。
+
+可按全局、项目或成员调整[会话策略](docs/work-continuity.md)。引擎自身的容量保护仍然生效。
+
+</details>
+
 ## 从一句话到一个项目
 
 - **独立对话**　随手问个问题，单独保留历史。可以隐藏、归档，也可以把值得跟进的讨论交给常驻助手。
-- **全局助手**　让财经助手每周一发简报，让论文助手跟进新文献。各自保留偏好、定时任务和对话记录。
-- **项目团队**　[接入已有目录](docs/project-integration.md)，关联获准读取的[原生会话](docs/desktop-native-sessions.md)。给成员分配职责，随时查看任务、文件和待审批事项。
+- **全局助手**　让财经助手发简报，让论文助手跟进新文献。各自保留偏好、定时任务和对话记录。
+- **项目团队**　[接入已有目录](docs/project-integration.md)，按授权关联[原生会话](docs/desktop-native-sessions.md)。在[共享板](docs/server-work.md#共享板与唤醒)上一次点名多位成员。原帖显示谁已回应，完整答复留在各自的对话里。
 
-同一个 Bot 可以[切换引擎](docs/work-continuity.md)，通过交接摘要和历史检索继续工作。需要第二意见时，也可以让不同引擎各自审阅同一份材料，再请 Bot 汇总分歧。
+### 离开电脑，工作照常进行
+
+让 BotMeld [每周一发来论文简报](docs/work-continuity.md)。换引擎、换会话或重启服务，计划都会保留。只需提醒时，无需调用模型。
+
+把整夜运行的实验设为[独立后台作业](docs/server-work.md#任务恢复与后台作业)。暂停 Worker，实验仍能继续。用手机查看[远程 GPU 和任务进度](docs/monitoring.md#项目计算资源)，再决定是否停止实验。
+
+<details>
+<summary>更多功能与使用指南</summary>
+
+- [Skill 与 MCP](docs/capability-discovery.md)　按需查找团队共享的工作方法、已授权的工具和擅长这项工作的成员。
+- [任务授权与验收](docs/server-work.md)　派工 Bot 可在授权范围内代批。任务改派或验收后，本次任务的命令授权失效。
+- [用量明细](docs/engine-usage.md)　按引擎、成员或任务核对 Token 消耗、缓存读写和会话恢复次数。
+- [语音输入](docs/speech-server.md)与[文件预览](docs/file-previews.md)　边说边转写，直接查看报告、表格和图片。
+- [形象工坊](docs/companion-studio.md)　搭配外形、毛色和配饰，让 Worker 跟随创建者的形象或单独设置。
+
+</details>
 
 ## 开始使用
 
@@ -107,7 +150,7 @@ https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/main/docs/install-agent
 ## 文档与许可
 
 **使用**　[客户端与更新](clients/README.md) · [目录权限](docs/file-previews.md) · [Skill 与 MCP](docs/capability-discovery.md) · [原型操作手册](prototype/README.md)<br>
-**维护**　[服务端与备份](server/README.md) · [安全与隐私](SECURITY.md) · [设计与参考项目](docs/design-background.md) · [贡献指南](CONTRIBUTING.md) · [CLA](CLA.md)
+**维护**　[服务端与备份](server/README.md) · [版本规范](docs/versioning.md) · [安全与隐私](SECURITY.md) · [设计与参考项目](docs/design-background.md) · [贡献指南](CONTRIBUTING.md) · [CLA](CLA.md)
 
 对话和任务保存在你的服务器上。模型服务可能收到消息、附件与工具输出，请只接入适合交给对应引擎的材料。
 
