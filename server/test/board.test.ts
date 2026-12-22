@@ -263,8 +263,9 @@ test('an ordinary alert belongs to the inbox, survives disconnect and never star
 });
 
 test('a Bot can explicitly end a background check silently without swallowing subsequent human input or a literal NO_REPLY', async (t) => {
-  const { alice, bob, b, send, chat, replies, state, store, script } = setup(t);
-  send(alice, 'post', { text: 'routine-silent', mentions: [b] });
+  const { alice, bob, send, chat, replies, state, store, script } = setup(t);
+  send(bob, 'subscribe', { mode: 'always' });
+  send(alice, 'post', { text: 'routine-silent' });
   await until(() => state(bob)?.active?.silent);
   const check = state(bob)?.active?.turnId;
   await chat(bob, 'NO_REPLY', 'human');
@@ -273,6 +274,72 @@ test('a Bot can explicitly end a background check silently without swallowing su
   assert.notEqual(replies(bob)[0]?.turnId, check);
   assert.doesNotMatch(JSON.stringify(store.after(0, 256)), /hidden residual|must also be hidden/);
   assert.equal(await script(bob, 'work_silent', {}), 'not_background');
+});
+
+test('a human mention requires a chat response and only a short board receipt per Bot and revision', async (t) => {
+  const { alice, bob, carol, b, c, send, page, board, inbox, replies, store } = setup(t);
+  const one = send(alice, 'post', { text: 'routine-silent', mentions: [b, c] }).post!;
+  await until(() => page().length === 3);
+  const two = send(alice, 'edit', { ...one, text: 'routine-silent revised' }).post!;
+  await until(() => page().length === 5);
+  for (const sid of [bob, carol]) {
+    const current = inbox(sid).find(n => n.post?.version === two.version)!;
+    assert.match(board.prompt(current.id)!, /directly mentioned you/);
+    assert.equal(current.state, 'delivered');
+    assert.deepEqual(replies(sid).map(r => r.text), Array(2).fill('Private answer after denied silence'));
+  }
+  assert.equal(store.after(0, 256).some(e => e.event.type === 'session.silent'), false);
+  const answers = page().filter(p => p.senderId !== 'user');
+  assert.equal(answers.length, 4);
+  for (const v of [one, two]) {
+    const linked = answers.filter(p => p.reply?.messageId === v.messageId && p.reply.version === v.version);
+    assert.deepEqual(linked.map(p => p.senderId).sort(), [b, c].sort());
+    assert.ok(linked.every(p => p.receiptOnly && p.text.includes('已回复') && p.reply?.valid === (v === two)));
+  }
+});
+
+test('empty output is never reported as a reply, and receipts do not wake subscribers or crowd out recent posts', async (t) => {
+  const { alice, bob, carol, b, send, page, inbox, replies, script } = setup(t);
+  for (let i = 0; i < 14; i++) send(alice, 'post', { text: 'post-' + i });
+  send(carol, 'subscribe', { mode: 'always' });
+  const last = send(alice, 'post', { text: 'test-mention-empty', mentions: [b] }).post!;
+  await until(() => page().length === 16);
+  assert.equal(replies(bob).length, 0);
+  assert.match(page().at(-1)!.text, /未收到完整回复/);
+  assert.equal(inbox(carol).length, 0);
+  const recent = JSON.parse(await script(bob, 'board_read', {})).items;
+  assert.equal(recent.length, 12);
+  assert.equal(recent[0].text, 'post-3');
+  assert.equal(recent.at(-1).messageId, last.messageId);
+  assert.equal(JSON.parse(await script(bob, 'board_read', { after: 0 })).items[0].text, 'post-0');
+});
+
+test('a direct mention binds the live request to delegated work even without explicit boardRefs', async (t) => {
+  const { alice, bob, b, send, page, replies, l } = setup(t);
+  const post = send(alice, 'post', { text: 'test-mention-delegate', mentions: [b] }).post!;
+  await until(() => page().length === 2);
+  assert.equal(replies(bob)[0]?.text, 'reviewed');
+  const work = l.list(l.bot(b));
+  assert.equal(work.length, 1);
+  assert.deepEqual(work[0]!.boardRefs, [post]);
+  send(alice, 'withdraw', post);
+  assert.ok(l.task(work[0]!.id).stale);
+});
+
+test('a handoff during the addressed turn carries the shared request, later quoted posts cannot impersonate it', async (t) => {
+  const { alice, bob, carol, b, c, send, page, replies, script, board, inbox } = setup(t);
+  const shared = send(alice, 'post', { text: 'test-mention-share:' + c, mentions: [b, c] }).post!;
+  await until(() => replies(carol).some(r => r.text === 'received evidence') && page().length === 4);
+  const data = page().find(p => p.text === 'test-mention-data')!;
+  assert.equal(data.reply?.messageId, shared.messageId);
+  assert.equal(page().filter(p => p.receiptOnly).length, 2);
+  const turn = inbox(carol).find(n => n.post?.messageId === data.messageId)!;
+  assert.match(board.prompt(turn.id)!, /"humanRequest"/);
+  await script(bob, 'board_post', { key: 'imitate', text: 'test-mention-data', reply: shared, mentions: [c] });
+  await until(() => replies(carol).length === 3);
+  assert.equal(replies(carol).at(-1)!.text, 'no linked request');
+  send(alice, 'withdraw', shared);
+  assert.equal(board.prompt(turn.id), undefined);
 });
 
 test('report submission, subscription, mention and waiting review produce one review assignment and one verified report link', async (t) => {
