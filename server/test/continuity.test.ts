@@ -580,3 +580,64 @@ test('idle maintenance validates the original thread after restart and cannot lo
   assert.equal(view().recent[0]?.auto, 1);
   assert.equal(view().reminder, undefined);
 });
+
+for (const mode of ['auto', 'manual'] as const) {
+  test(
+    mode + ' compaction uses current grants after an upgrade without replaying the conversation',
+    async (t) => {
+      let now = Date.now();
+      const x = scenario(t, false, {}, () => now);
+      await x.app.inspect('claude');
+      x.cmd('memory', 'bot', { name: 'Research', provider: 'claude' });
+      await x.send('memory', 'meter-fixture');
+      const view = () => x.app.snapshot().sessions.find((s) => s.id === 'memory')!.threads!;
+      await until(() => !!view().reminder);
+      const { revision, compactToken } = view();
+      const db = x.app.store.db;
+      db.exec("UPDATE thread_reopen SET catalog='earlier-tool-descriptions'");
+      db.exec('UPDATE managed_threads SET used=205900');
+      if (mode === 'manual') db.exec('UPDATE thread_context SET breakdown=NULL,threshold=NULL');
+      await x.restart();
+      const h = x.app.harness!;
+      const memberId = x.app.work.ledger.actor('memory')!.id;
+      h.save({ memberId, version: h.read({ memberId }).version, flags: { web: false, write: false } });
+      if (mode === 'auto') {
+        now += 55 * 60_000;
+        await x.app.sweep();
+      } else {
+        await x.app.command({ kind: 'compact', id: 'manual', sessionId: 'memory', revision: compactToken });
+      }
+      await until(() => !view().compacting);
+      assert.equal(view().compactSkip, undefined);
+      assert.equal(view().recent[0]?.[mode], 1);
+      assert.equal(view().revision, revision);
+      assert.equal(x.inputs().length, 1);
+      assert.equal(view().compactToken, undefined);
+      const row = x.app.store.db.prepare('SELECT mode,before FROM thread_maintenance').get();
+      assert.equal(row?.mode, mode);
+      if (mode === 'auto') assert.equal(row?.before, 206000);
+    },
+  );
+}
+
+test('changed native conversation skips unattended maintenance but leaves explicit compaction available', async (t) => {
+  let now = Date.now();
+  const x = scenario(t, false, {}, () => now);
+  await x.app.inspect('claude');
+  x.cmd('memory', 'bot', { name: 'Research', provider: 'claude' });
+  await x.send('memory', 'meter-fixture');
+  const view = () => x.app.snapshot().sessions.find((s) => s.id === 'memory')!.threads!;
+  await until(() => !!view().reminder);
+  const revision = view().compactToken;
+  x.app.store.db.exec(`UPDATE thread_context SET breakdown='{"messages":190000}'`);
+  await x.restart();
+  now += 55 * 60_000;
+  await x.app.sweep();
+  await until(() => !view().compacting);
+  assert.equal(view().compactSkip, 'reading_changed');
+  assert.equal(view().compactToken, revision);
+  await x.app.command({ kind: 'compact', sessionId: 'memory', id: 'now', revision });
+  await until(() => !view().compacting);
+  assert.equal(view().compactSkip, undefined);
+  assert.equal(view().recent[0]?.manual, 1);
+});

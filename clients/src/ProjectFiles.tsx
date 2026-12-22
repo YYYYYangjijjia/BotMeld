@@ -1,14 +1,14 @@
 import { tr } from './locale.ts';
 import { ArrowLeft, Download, FileText, Folder, FolderLock, Paperclip, RefreshCw } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { value } from './api.ts';
+import { value, type Member } from './api.ts';
 import { useAction, useRead, useUI } from './context.ts';
 import { explain } from './errors.ts';
 import { maxFile, readProjectFile, sizeLabel, type FileLocation, type ProjectEntry } from './files.ts';
 import { Empty, Icon, Loading, Row, Time } from './shared.tsx';
 import { FilePreview } from './FilePreview.tsx';
 
-type Source = { location: FileLocation; path: string; item: ProjectEntry };
+type Source = { location: FileLocation; path: string; item: ProjectEntry; speaker?: Member };
 
 function Document({ source }: { source: Source }) {
   const { api, client, data, current, audience, say } = useUI();
@@ -28,7 +28,7 @@ function Document({ source }: { source: Source }) {
       client.snapshot().account === data.account &&
       client.snapshot().directoryRevision === data.directoryRevision &&
       client.snapshot().scopeVersion === data.scopeVersion;
-    const request = readProjectFile(api, source.location, source.path, source.item, valid, update);
+    const request = readProjectFile(api, source.location, source.path, source.item, valid, update, { source: source.speaker });
     void request.then(
       (result) => {
         if (valid()) loaded(result);
@@ -112,7 +112,7 @@ export function ProjectFiles({ projectId, children }: { projectId?: string; chil
     const location = scope ? { projectId:scope, folder } : { memberId: speaker.id };
     setFolder(folder ?? '');
     set(path.split('/').slice(0,-1).join('/'));
-    choose({ location, path, item });
+    choose({ location, path, item, speaker });
     setFollow(false);
   }, [follow, link.value, same, scope, speaker]);
   const admin = home.serverFolders && data.account?.manage;
@@ -215,7 +215,7 @@ export function ProjectFiles({ projectId, children }: { projectId?: string; chil
                     onClick={() => {
                       const next = path ? path + '/' + i.name : i.name;
                       if (i.folder || !i.revision) set(next);
-                      else choose({ location, path: next, item: i });
+                      else choose({ location, path: next, item: i, speaker: 'memberId' in location ? current : undefined });
                     }}
                   />
                 ))}

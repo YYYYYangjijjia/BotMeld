@@ -134,6 +134,8 @@ const errors: Record<string, string> = translated({
   attachment_conflict: '之前的上传与当前文件不一致，请重新选择。',
   attachment_size: '请检查文件大小和服务器附件上限。',
   invalid_cache_limit: '请输入 1–32768 之间的整数。',
+  preview_limit_save_failed: '无法保存本机缓存上限，请检查本机存储。',
+  preview_limit_cleanup_failed: '上限已保存，但未能清理全部超额缓存。请刷新后重试清理。',
   cache_limit_in_use: '新上限低于已占用空间，请先清理附件。',
   attachment_quota: '附件空间已满。请先在「附件缓存」中清理不再需要的文件。',
   storage_low: '服务器剩余空间不足，已暂停新增上传。',

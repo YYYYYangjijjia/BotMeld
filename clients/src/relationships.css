@@ -10,7 +10,8 @@
   --edge: var(--line2);
 }
 .relation-map.orbit {
-  background-color: #14213e;
+  --sky: color-mix(in srgb, #020305 95%, var(--accent));
+  background: radial-gradient(ellipse at 50% 44%, color-mix(in srgb, var(--sky) 91%, var(--accent)), var(--sky) 72%);
   color: #f0f6ff;
 }
 .space {
@@ -77,6 +78,9 @@
   border-radius: 50%;
   font-size: 12px;
 }
+.orbit .space [data-vertex][aria-hidden] {
+  pointer-events: none;
+}
 .orbit .vertex-face {
   position: relative;
   border-radius: 50%;
@@ -111,7 +115,7 @@
   width: max-content;
   max-width: 104px;
   color: #f6f8ff;
-  background: #0d193ac9;
+  background: color-mix(in srgb, var(--sky) 88%, transparent);
   border: 1px solid #bed6ff42;
   border-radius: 14px;
   padding: 3px 9px;
@@ -145,6 +149,7 @@
 }
 .orbit [data-vertex]:is(:hover, :focus-visible, [aria-pressed='true']) .vertex-name {
   opacity: 1 !important;
+  max-width: 180px !important;
 }
 .orbit-path {
   fill: none;
@@ -189,7 +194,7 @@
   color: var(--ink);
 }
 .orbit .zoom-controls {
-  background: #172644e8;
+  background: color-mix(in srgb, var(--sky) 84%, var(--accent));
   border-color: #acbde445;
   color: inherit;
 }
@@ -250,5 +255,19 @@
   .zoom-controls .icon {
     width: 36px;
     height: 36px;
+  }
+}
+
+@container panel (max-width: 365px) {
+  .orbit-label {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .orbit .orbit-path {
+    animation: none;
+  }
+  .orbit .orbit-path, .orbit .space [data-vertex] {
+    transition: none;
   }
 }

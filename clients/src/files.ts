@@ -1,7 +1,7 @@
 import { sha256 as digest } from '@noble/hashes/sha2';
 import { bytesToHex } from '@noble/hashes/utils';
-import { cachedPreview } from './preview-cache.ts';
-import { operationId, type Api, type Results, type Message } from './api.ts';
+import { cachedPreview, previewOrigin } from './preview-cache.ts';
+import { operationId, type Api, type Results, type Message, type Member } from './api.ts';
 
 export type Part = NonNullable<Message['attachments']>[number];
 export type Stored = Results['attachments']['items'][number];
@@ -92,6 +92,7 @@ export async function readFile(
   item: Stored,
   valid: () => boolean,
   progress: (bytes: number) => void,
+  source?: Member,
 ) {
   if (!Number.isSafeInteger(item.bytes) || item.bytes < 1 || item.bytes > maxFile)
     throw new Error('attachment_size');
@@ -112,7 +113,7 @@ export async function readFile(
         throw Error('attachment_changed');
     },
     () => downloadAttachment(api, item, valid, progress),
-    item.hash,
+    { expectedHash: item.hash, origin: previewOrigin(source) },
   );
 }
 
@@ -165,7 +166,7 @@ export async function readProjectFile(
   item: ProjectEntry,
   valid: () => boolean,
   progress: (offset: number) => void,
-  resolvedLink = false,
+  { resolvedLink, source }: { resolvedLink?: boolean; source?: Member } = {},
 ) {
   if (!Number.isSafeInteger(item.bytes) || item.bytes < 0 || item.bytes > maxFile)
     throw new Error('project_file_too_large');
@@ -192,6 +193,7 @@ export async function readProjectFile(
         throw Error('project_file_changed');
     },
     download,
+    { origin: previewOrigin(source, 'projectId' in location ? location.projectId : undefined) },
   );
 }
 

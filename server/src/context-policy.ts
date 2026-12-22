@@ -119,10 +119,3 @@ export const idleLead = 5 * minute;
 // Half of the pre-expiry wait, rounded down to five-minute intervals.
 export const cooldown = (ttl = 60 * minute) =>
   Math.max(0, Math.floor((ttl - idleLead) / (10 * minute))) * 5 * minute;
-
-export function worthCompacting(used: number, baseline?: number) {
-  // First pass reserves 48K for retained context and summary overhead.
-  // A subsequent pass must pay back even with the observed baseline.
-  const retained = Math.max(48_000, (baseline ?? 0) + 8_000);
-  return used - retained >= 32_000 && retained <= used / 2;
-}

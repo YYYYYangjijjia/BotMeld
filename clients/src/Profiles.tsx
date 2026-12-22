@@ -1,5 +1,6 @@
 import {BotPreference} from './DevicePreferences.tsx';
 import { tr,locale } from './locale.ts';
+import { knownReason } from './errors.ts';
 import { useState, type ReactNode } from 'react';
 import {
   Archive,
@@ -796,6 +797,10 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
         </div>
         {!session.threads.compacting && session.threads.recent.some(v=>v.current && v.unknown) &&
           <small>{tr('引擎未确认压缩结果，不会自动重试。')}</small>}
+        {!session.threads.compacting && session.threads.compactSkip &&
+          <small role="status">{tr('本次未开始压缩。')}{session.threads.compactSkip === 'reading_changed'
+            ? tr('原生上下文已变化，已跳过自动压缩。仍可手动压缩。')
+            : knownReason(session.threads.compactSkip) ?? tr('请检查引擎状态后重试。')}</small>}
         {session.threads.pending && <small>{tr('等待新会话确认接收')}</small>}
         <details><summary>{tr('近期原生会话')}</summary>
           {session.threads.recent.map((v,i)=><div className="row" key={i}>

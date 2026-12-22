@@ -2398,6 +2398,39 @@ test('project command approval from a paired management device is reused in that
   await until(()=>l.task(second).status==='submitted');
 });
 
+test('device preview limit can be changed on desktop and phone and survives reload', {timeout: 35000}, async t => {
+  const {p, button, sheet, size, shot} = await open(t);
+  const panel = sheet.locator('.local-previews');
+  const field = panel.getByLabel('本机预览缓存上限（MiB）');
+  const save = panel.getByRole('button', {name: '保存', exact: true});
+  await button('附件缓存').click();
+  await sheet.getByText('本机预览缓存').click();
+  await panel.getByText(/\/ 1 GiB/).waitFor();
+  await panel.getByText('修改缓存上限').click();
+  assert.equal(await field.inputValue(), '1024');
+  await field.fill('511');
+  assert.ok(await save.isDisabled());
+  await field.fill('512');
+  await save.click();
+  await panel.getByText(/\/ 512 MiB/).waitFor();
+  await size(375,812);
+  await p.reload();
+  const home = p.locator('.mobile-home');
+  await home.getByRole('button', {name:'我的',exact:true}).click();
+  await home.getByText('本机预览缓存').click();
+  await panel.getByText(/\/ 512 MiB/).waitFor();
+  await panel.getByText('修改缓存上限').click();
+  assert.equal(await field.inputValue(), '512');
+  await field.fill('8193');
+  assert.ok(await save.isDisabled());
+  await panel.getByText('恢复默认').click();
+  assert.equal(await field.inputValue(), '1024');
+  assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await shot('phone-preview-limit');
+  await save.click();
+  await panel.getByText(/\/ 1 GiB/).waitFor();
+});
+
 test('workspace media opens grouped pictures and Office files from the original chat on wide and phone layouts', {timeout: 55000}, async t=>{
   const {app,p,send,button,composer,shot,size,instance,close,sheet}=await open(t);
   const downloads:string[]=[];
@@ -2480,6 +2513,18 @@ test('workspace media opens grouped pictures and Office files from the original 
     await sheet.getByText('本机预览缓存').click();
     await sheet.getByText('原 图.png').waitFor();
     await shot('preview-cache');
+    await sheet.getByText('按 Bot', {exact:true}).click();
+    await sheet.locator('.cache-entry').filter({hasText:'Alice · 课题组'}).getByRole('checkbox').check();
+    await sheet.getByText('清理所选 · 2').waitFor();
+    await sheet.getByText('按项目', {exact:true}).click();
+    const group = sheet.locator('.cache-entry').filter({hasText:'课题组'});
+    assert.equal(await group.getByRole('checkbox').isChecked(), false);
+    await group.getByRole('checkbox').check();
+    await shot('preview-project');
+    await sheet.getByText('清理所选 · 2').click();
+    await sheet.getByText(/将清理本机的 2 份缓存/).waitFor();
+    await sheet.getByRole('button', {name:'返回',exact:true}).click();
+    await sheet.getByText('按文件', {exact:true}).click();
     await sheet.getByRole('checkbox').first().check();
     await sheet.getByText(/清理所选/).click();
     await button('确认清理缓存').click();

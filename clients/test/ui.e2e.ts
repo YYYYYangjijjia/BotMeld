@@ -205,12 +205,18 @@ test(
       await p.locator('.selected-peer').getByText('Bob').waitFor();
       await button('展开右栏').click();
       await p.waitForFunction(() => document.querySelector('main')!.clientWidth === 0);
+      await node.hover();
       const pos = (await node.boundingBox())!;
-      await p.mouse.move(pos.x + 12, pos.y + 22);
+      await p.mouse.move(pos.x + pos.width / 2, pos.y + pos.height / 2);
       await p.mouse.down();
-      await p.mouse.move(pos.x + 120, pos.y + 72, { steps: 6 });
+      await p.mouse.move(pos.x + pos.width / 2 + 108, pos.y + pos.height / 2 + 50, { steps: 6 });
+      // The springs start pulling Bob back as soon as we let go.
+      await p.waitForFunction(
+        (start) => document.querySelector('.orbit [aria-pressed="true"][data-vertex]')!.getBoundingClientRect().x > start + 90,
+        pos.x,
+        { timeout: 2000 },
+      );
       await p.mouse.up();
-      assert.ok((await node.boundingBox())!.x > pos.x + 90);
       await shot('orbit-wide');
       await button('缩小关系图').click();
       await p
@@ -239,6 +245,20 @@ test(
       await workers.locator('.seat').filter({hasText:'导出审批'}).waitFor({state:'hidden'});
       await button('显示已归档').click();
       await workers.locator('.seat').filter({hasText:'导出审批'}).waitFor();
+      await button('协作').click();
+      const archived = stars.locator('[data-vertex]').filter({ hasText: '导出审批' });
+      await archived.waitFor();
+      await button('缩小关系图').click();
+      await p.locator('.zoom-label').filter({hasText:'80%'}).waitFor();
+      await button('隐藏已归档成员').click();
+      assert.equal(await archived.getAttribute('aria-hidden'), 'true');
+      assert.equal(await archived.isDisabled(), true);
+      assert.ok(await node.isVisible());
+      assert.equal(await p.locator('.zoom-label').innerText(),'80%');
+      await button('显示已归档成员').click();
+      assert.equal(await archived.getAttribute('aria-hidden'), null);
+      assert.equal(await p.locator('.zoom-label').innerText(),'80%');
+      await button('工位').click();
       await button('查看 Codex 模型与额度').click();
       await sheet.getByText('12.50').waitFor();
       await sheet.getByText('pro', {exact:true}).waitFor();

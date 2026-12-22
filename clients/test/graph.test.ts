@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { collaboration, hierarchy, human, initialView, zoom } from '../src/graph.ts';
+import { OrbitLayout, collaboration, hierarchy, human, initialView, zoom } from '../src/graph.ts';
 import type { Member, Task, Post } from '../src/api.ts';
 
 test('the collaboration graph uses the delegator, not the Worker creator, and suppresses withdrawn mentions', () => {
@@ -38,5 +38,49 @@ test('the graph anchors zoom at the gesture midpoint and clamps only the zoom fa
   ] as const) {
     assert.equal(zoom(initialView, p, p, 0.02, stars).scale, low);
     assert.equal(zoom(initialView, p, p, 200, stars).scale, high);
+  }
+});
+
+test('dragging one vertex moves its neighbour, hidden nodes keep their position and rejoin without a reset', () => {
+  const orbit = new OrbitLayout();
+  const members = ['Alice', 'guest'].map((id) => ({ id }) as Member);
+  const graph = collaboration(members, [], [{ senderId: 'Alice', mentions: ['guest'] }] as Post[]);
+  orbit.update(graph, new Set(), 720, 480);
+  for (let i = 0; i < 90; i++) orbit.tick();
+  const a = orbit.points.get('Alice')!,
+    b = orbit.points.get('guest')!;
+  const x = b.x;
+  orbit.held = a;
+  a.x = 295;
+  for (let i = 0; i < 15; i++) orbit.tick();
+  assert.equal(a.x, 295);
+  assert.ok(b.x > x + 20);
+  orbit.held = undefined;
+  orbit.update(graph, new Set(['guest']), 720, 480);
+  const last = { ...b };
+  for (let i = 0; i < 40; i++) orbit.tick();
+  assert.deepEqual(b, last);
+  orbit.update(graph, new Set(), 720, 480);
+  assert.equal(orbit.points.get('guest'), b);
+  assert.equal(orbit.points.get('Alice'), a);
+  assert.deepEqual(b, last);
+});
+
+test('dense collaboration layouts keep everyone in view even when nodes coincide', () => {
+  const orbit = new OrbitLayout();
+  const members = Array.from({ length: 24 }, (_, i) => ({ id: String(i) }) as Member);
+  const graph = collaboration(
+    members,
+    [],
+    members.slice(1).map(({ id }, i) => ({ senderId: String(i % 4), mentions: [id] }) as Post),
+  );
+  orbit.update(graph, new Set(), 625, 750);
+  for (const p of orbit.points.values()) p.x = p.y = 0;
+  for (let i = 0; i < 130; i++) orbit.tick();
+  const points = [...orbit.points.values()];
+  assert.equal(points.length, 24);
+  for (const a of points) {
+    assert.ok(Math.abs(a.x) < 260 && Math.abs(a.y) < 340);
+    for (const b of points) if (b !== a) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 68);
   }
 });

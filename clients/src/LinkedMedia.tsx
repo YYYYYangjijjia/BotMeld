@@ -441,7 +441,7 @@ function Gallery({
           : { memberId: speaker.id, generated: target.generated };
       const bytes = await readProjectFile(api, location, path, item, valid, (n) =>
         report(n / Math.max(1, item.bytes)),
-        true,
+        { resolvedLink: true, source: speaker },
       );
       if (valid()) set({ name: item.name, bytes });
     })().catch((e) => {

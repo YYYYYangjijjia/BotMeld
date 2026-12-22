@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { CodexSession } from '../src/codex/session.ts';
+import { Fault } from '../src/common.ts';
+import { ChatSession } from '../src/chat-engines.ts';
 import { PromptMeter, codexReading } from '../src/usage-meter.ts';
 import { UsageLedger } from '../src/usage.ts';
 import { connected, request } from './connected.ts';
@@ -419,6 +422,10 @@ test('Codex skips auto compaction if the native tail changed after idle reclamat
   await app.sweep();
   await until(()=>!state('boss')!.threads!.compacting);
   assert.equal(store.db.prepare('select count(*) n from thread_maintenance').get()?.n,0);
+  const revision=state('boss')!.threads!.compactToken;
+  await app.command({kind:'compact',sessionId:'boss',id:'explicit',revision});
+  await until(()=>!state('boss')!.threads!.compacting);
+  assert.equal(state('boss')!.threads!.recent[0]?.manual,1);
 });
 
 test('existing and new Workers inherit per-engine defaults without resetting explicit settings', t => {
@@ -559,4 +566,96 @@ test('a switched-away Claude thread can compact without disturbing the selected 
   assert.equal(view().revision,revision);
   assert.equal(view().recent.find(r => r.current)?.engine,'codex');
   assert.equal(replies('boss').length,2);
+});
+
+test('an unrelated capacity queue and a transient preflight timeout do not consume the idle window', async (t) => {
+  let now = Date.now();
+  const { app, cmd, state, chat, store } = team(t, {
+    maxHosts: 1,
+    chatEngines: engineFixture(t),
+    clock: () => now,
+    idleMs: { bot: 1000 },
+  });
+  await app.inspect('claude');
+  cmd('boss', 'bot', { name: 'Boss', provider: 'claude' });
+  cmd('other', 'bot', { name: 'Other' });
+  cmd('queued', 'bot', { name: 'Queued' });
+  const view = () => state('boss')!.threads!;
+  await chat('boss', 'meter-fixture');
+  await until(() => view()?.recent[0]?.threshold === 967000);
+  now += 54 * 60_000;
+  await app.sweep();
+  await chat('other', 'hold');
+  await until(() => !!state('other')?.active);
+  await chat('queued', 'hi');
+  await until(() => state('queued')?.waiting === 'capacity');
+  const probe = t.mock.method(ChatSession.prototype, 'currentContext', async () => undefined, { times: 1 });
+  now += 60_000;
+  await app.sweep();
+  await until(() => !view().compacting);
+  assert.equal(view().compactSkip, 'engine_timeout');
+  assert.equal(store.db.prepare('SELECT 1 FROM thread_maintenance').get(), undefined);
+  await app.sweep();
+  assert.equal(view().compacting, false);
+  assert.equal(probe.mock.callCount(), 1);
+  now += 30_000;
+  await app.sweep();
+  await until(() => !view().compacting);
+  assert.equal(view().recent[0]!.auto, 1);
+  assert.equal(state('queued')?.waiting, 'capacity');
+  assert.ok(state('other')?.active);
+  now += 60_000;
+  await app.sweep();
+  assert.equal(view().compacting, false);
+  assert.equal(store.db.prepare('SELECT count(*) n FROM thread_maintenance').get()?.n, 1);
+});
+
+test('independent native folds may overlap, while the same member cannot be claimed twice', async (t) => {
+  let now = Date.now();
+  const { app, cmd, state, chat, store } = team(t, { chatEngines: engineFixture(t), clock: () => now });
+  await app.inspect('claude');
+  for (const id of ['one', 'two']) {
+    cmd(id, 'bot', { name: id, provider: 'claude' });
+    await chat(id, 'meter-fixture');
+    await until(() => !!state(id)?.threads?.recent[0]?.threshold);
+  }
+  const revision = state('two')!.threads!.compactToken;
+  now += 55 * 60_000;
+  await app.sweep();
+  assert.equal(state('one')!.threads!.compacting, true);
+  await app.command({ kind: 'compact', sessionId: 'two', id: 'explicit', revision });
+  assert.equal(state('two')!.threads!.compacting, true);
+  assert.equal(app.maintenance().active, 0);
+  assert.ok(app.maintenance().other >= 2);
+  await app.sweep();
+  await until(() => !state('one')!.threads!.compacting && !state('two')!.threads!.compacting);
+  assert.equal(state('one')!.threads!.recent[0]?.auto, 1);
+  assert.equal(state('two')!.threads!.recent[0]?.manual, 1);
+  assert.equal(store.db.prepare('SELECT count(*) n FROM thread_maintenance').get()?.n, 2);
+});
+
+test('Codex account check failure before submission leaves the explicit request available', async (t) => {
+  const { app, cmd, state, chat, replies, store } = team(t);
+  cmd('boss', 'bot', { name: 'Boss' });
+  await chat('boss', 'meter-fixture');
+  await until(() => replies('boss').length && !state('boss')?.active);
+  const view = () => state('boss')!.threads!;
+  const revision = view().compactToken;
+  t.mock.method(
+    CodexSession.prototype,
+    'compact',
+    async () => {
+      throw new Fault('profile_changed', 409);
+    },
+    { times: 1 },
+  );
+  await app.command({ kind: 'compact', id: 'before', sessionId: 'boss', revision });
+  await until(() => !view().compacting);
+  assert.equal(view().compactToken, revision);
+  assert.equal(view().compactSkip, 'profile_changed');
+  assert.equal(store.db.prepare('SELECT 1 FROM thread_maintenance').get(), undefined);
+  await app.command({ kind: 'compact', id: 'retry', sessionId: 'boss', revision });
+  await until(() => !view().compacting);
+  assert.equal(view().recent[0]?.manual, 1);
+  assert.equal(view().compactToken, undefined);
 });

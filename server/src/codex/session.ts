@@ -499,17 +499,18 @@ export class CodexSession {
 
   // A private thread may have advanced in another client after idle reclamation.
   // Do not fetch items, open a turn, or use the lifetime token total to verify it.
-  async sameCompletedTurn(turn: string) {
+  async latestCompletedTurn() {
     const page=object(await this.wire.request('thread/turns/list',{
       threadId:this.current, limit:1,sortDirection:'desc',itemsView:'notLoaded',
     },3000));
     const last=Array.isArray(page.data) && page.data[0];
-    return record(last) && last.id===turn && last.status==='completed';
+    return record(last) && typeof last.id === 'string' && last.status === 'completed' ? last.id : undefined;
   }
 
-  async compact(): Promise<CompactResult> {
+  async compact(beforeSubmit: () => void): Promise<CompactResult> {
     if (!this.canCompact || this.busy) throw new Fault('not_idle', 409);
     if ((await accountKey(this.wire)) !== this.owner) throw new Fault('profile_changed', 409);
+    beforeSubmit();
     const done = Promise.withResolvers<boolean>();
     let turn: string | undefined,
       item = false,
