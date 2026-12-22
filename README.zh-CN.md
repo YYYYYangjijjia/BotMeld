@@ -37,7 +37,7 @@ BotMeld 把 **Codex、Claude Code 和 Antigravity** 变成你自己的 AI 团队
   <sub>客户端示例数据 · <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">打开 Alice 的对话</a></sub>
 </p>
 
-[BotMeld v0.4.0 更新说明](docs/release-0.4.0.md) · [下载 Server 和 Windows](https://github.com/YYYYYangjijjia/BotMeld/releases/tag/v0.4.0) · [版本规范](docs/versioning.md)
+[BotMeld v0.4.0 更新说明](docs/release-0.4.0.md) · [下载 Linux 服务端与 Windows 客户端](https://github.com/YYYYYangjijjia/BotMeld/releases/tag/v0.4.0) · [版本规范](docs/versioning.md)
 
 ## 你继续聊，团队接着做
 
@@ -71,7 +71,7 @@ BotMeld 把 **Codex、Claude Code 和 Antigravity** 变成你自己的 AI 团队
 
 ### 01　让 Agent 安装服务端
 
-准备一台可信的 Linux 机器和至少一个可用的引擎账号。把下面这段话发给**运行在目标机器上的 Agent**。
+**BotMeld 服务端目前仅支持 Linux。** 请在可信的主机上配置好至少一个引擎账号，再把下面这段话发给**运行在该主机上的 Agent**。
 
 ```text
 请按这份指南在当前机器上安装并验证 BotMeld Server。

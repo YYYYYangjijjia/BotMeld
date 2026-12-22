@@ -37,7 +37,7 @@ BotMeld brings **Codex, Claude Code and Antigravity** together in a personal AI 
   <sub>Client with sample data · <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">Try Alice’s chat in the Chinese demo</a></sub>
 </p>
 
-[BotMeld v0.4.0](docs/release-0.4.0.md) · [Server package and desktop release](https://github.com/YYYYYangjijjia/BotMeld/releases/tag/v0.4.0) · [Versioning](docs/versioning.md)
+[BotMeld v0.4.0](docs/release-0.4.0.md) · [Linux server and Windows client](https://github.com/YYYYYangjijjia/BotMeld/releases/tag/v0.4.0) · [Versioning](docs/versioning.md)
 
 ## One conversation, three teammates
 
@@ -71,7 +71,7 @@ You can keep planning the slides with Alice. The Worker’s question comes back 
 
 ### 01　Let an agent install the server
 
-Use a trusted Linux host with at least one working engine account. Send this to **an agent running on that machine**.
+**BotMeld Server currently supports Linux only.** On a trusted host with at least one working engine account, send the following instructions to **an agent running on that host**.
 
 ```text
 Install and verify BotMeld Server on this machine using the guide below.
