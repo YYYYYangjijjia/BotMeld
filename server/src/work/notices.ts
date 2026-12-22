@@ -22,6 +22,7 @@ export type Notice = {
   at: number;
   updatedAt: number;
   turn?: string;
+  response?: { state: 'replied' | 'incomplete'; at: number };
 };
 export type Timer = {
   id: string;
@@ -121,6 +122,12 @@ export class Notices {
     n.state = state;
     if (turn) n.turn = turn;
     this.save(n, '');
+  }
+  finishResponse(n: Notice, replied: boolean, at: number) {
+    // Project turn.completed in its transaction. Keep delivery time, cursor
+    // and subscription state intact. A response is not another delivery.
+    n.response = { state: replied ? 'replied' : 'incomplete', at };
+    this.l.db.prepare('UPDATE notices SET data=? WHERE id=?').run(JSON.stringify(n), n.id);
   }
   forSource(source: string) {
     return this.l.db

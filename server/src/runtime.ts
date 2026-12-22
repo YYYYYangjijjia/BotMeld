@@ -2275,7 +2275,11 @@ export class Runtime {
     const profileHash = profile && digest(profile);
     // The executor owns its engine for every input, including work and reports.
     const provider = member?.provider;
-    state.active = { turnId: work.id, phase: 'starting', questions: [], taskId: work.taskId, provider };
+    // Dedicated owner reviews are operational turns. Keep tool receipts and
+    // human escalations, but never stream the reviewer's narration as a reply.
+    const silent = work.managed && this.work.ledger.delivery(work.id)?.reason === 'command_review';
+    state.active = { turnId: work.id, phase: 'starting', questions: [], taskId: work.taskId, provider,
+      ...(silent && {silent: true}) };
     s.waiting = undefined;
     this.store.record(state, { type: 'session.starting', turnId: work.id, taskId: work.taskId });
     try {
@@ -2497,6 +2501,7 @@ export class Runtime {
             state.queue.shift();
             state.flight = {
               turnId: work.id,
+              ...(silent && {silent: true}),
               provider,
               bindingKey: provider ? digest([provider, state.chatBindings?.[provider]]) : this.bindingKey(state, cwd),
               shared: !!s.host?.sharing,

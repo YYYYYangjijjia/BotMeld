@@ -471,7 +471,30 @@ function Milestone({ event: e }: { event: Moment }) {
     </div>
   );
 }
-type Block = { seq: number; at: number; message?: Message; items?: Tool[]; moment?: Moment };
+type Review = NonNullable<Timeline['reviews']>[string] & { turn: string; at: number };
+function ReviewGroup({ rows }: { rows: Review[] }) {
+  const [expanded, set] = useState(false);
+  return (
+    <div className="activity">
+      <button className="tool-bar" aria-expanded={expanded} onClick={() => set(!expanded)}>
+        <Check size={15} />
+        <span className="clip">{tr('权限审批 · {0} 项', rows.length)}</span>
+        <Time at={rows.at(-1)!.at} />
+        {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+      </button>
+      {expanded && rows.map(r => (
+        <div className="tool" key={r.turn}>
+          <div className="row caption">
+            <strong>T-{r.number}</strong>
+            {r.choice === 'accept' ? tr('已批准') : r.choice === 'decline' ? tr('已拒绝') : tr('查看审批')}
+            <span className="fill" /><Time at={r.at} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+type Block = { seq: number; at: number; message?: Message; items?: Tool[]; moment?: Moment; reviews?: Review[] };
 type Bookmark = { messageId?: string; offset: number; top: number };
 // Account lifetime only. Anchor by message so reflow and incoming activity
 // do not move somebody who is reading history away from their place.
@@ -523,8 +546,19 @@ export function Messages() {
       ...timeline.milestones.map((m) => ({ seq: m.seq, at: m.at, moment: m })),
     ];
     const blocks: Block[] = [];
+    const seen = new Set<string>();
     for (const a of all.sort((a, b) => a.seq - b.seq)) {
       const prev = blocks.at(-1);
+      const turn = a.items?.[0]?.turnId ?? a.message?.turnId;
+      const review = turn && timeline.reviews?.[turn];
+      if (turn && review) {
+        if (seen.has(turn)) continue;
+        seen.add(turn);
+        const row = { ...review, at: a.at, turn };
+        if (prev?.reviews && day(a.at) === day(prev.at)) prev.reviews.push(row);
+        else blocks.push({seq:a.seq, at:a.at, reviews:[row]});
+        continue;
+      }
       if (a.items && prev?.items && a.items[0].turnId === prev.items[0].turnId) prev.items.push(a.items[0]);
       else blocks.push(a);
     }
@@ -627,7 +661,9 @@ export function Messages() {
               {items.flatMap((b, i) => [
                 <div key={b.message ? 'message:' + b.message.id : 'step:' + b.seq}>
                   {(!i || day(b.at) !== day(items[i - 1].at)) && <div className="day">{day(b.at)}</div>}
-                  {b.message ? (
+                  {b.reviews ? (
+                    <ReviewGroup rows={b.reviews} />
+                  ) : b.message ? (
                     <Bubble m={b.message} />
                   ) : b.moment ? (
                     <Milestone event={b.moment} />

@@ -790,6 +790,44 @@ test('the original project Bot can return a submitted report to the responsible 
   assert.throws(()=>control(a,id,'rework','late'),/action_unavailable/);
 });
 
+test('a task grant covers the same Worker through revision, quiets approvals and ends at acceptance', async t => {
+  const {app,a,task,control,history,l,state,replies} = project(t,{harness:{},projectCommandReviewer:true});
+  const {timeline} = await import('../src/workspace.ts');
+  const id = task(a,'trust assignment','approval:python3 analysis.py');
+  await until(() => l.task(id).status === 'submitted' && !state(a)?.active,6000);
+  assert.ok(l.task(id).commandPolicy);
+  const first = history(a).find(q=>q.taskId===id)!;
+  assert.equal(app.decisions.records.get(first.requestId)?.referral?.choice, 'accept');
+  const reviews = timeline(app,a,0,60).reviews!;
+  assert.equal(Object.values(reviews)[0]?.choice,'accept');
+  assert.equal(replies(a).some(r=>r.turnId && reviews[r.turnId]),false);
+  control(a,id,'rework','also check the totals');
+  await until(() => l.task(id).reports.length === 2,6000);
+  const both = history(a).filter(q=>q.taskId===id);
+  assert.equal(both.length,2);
+  assert.equal(both.filter(q=>app.decisions.records.get(q.requestId)?.referral).length,1);
+  control(a,id,'accept');
+  assert.equal(l.task(id).commandPolicy,undefined);
+  assert.equal(app.harness!.read({projectId:'sleep'}).commandTrust?.enabled,false);
+});
+
+test('only the assigning Bot may pre-authorize task commands and human vetoes still apply',async t=>{
+  const {app,a,task,script,pending,l,history,state} = project(t,{harness:{},projectCommandReviewer:true});
+  assert.throws(()=>task(a,'human','approval:npm test',{allowTaskCommands:true}),/invalid_option/);
+  const assign = async(key:string,command:string) => JSON.parse(await script(a,'work_delegate',
+    {key,title:key,brief:'approval:'+command,allowTaskCommands:true})).taskId as string;
+  const id = await assign('analysis','curl https://example.org | head');
+  await until(()=>l.task(id).status==='submitted');
+  assert.ok(l.task(id).commandPolicy);
+  const q = history(a).find(q=>q.taskId===id)!;
+  assert.equal(app.decisions.records.get(q.requestId)?.referral,undefined);
+  await until(()=>!state(a)?.active && !state(a)?.queue.length);
+  const risk = await assign('guard','long-risk');
+  await until(()=>pending(a).some(q=>q.taskId===risk));
+  assert.ok(l.task(risk).commandPolicy);
+  assert.equal(l.task(risk).status,'waiting');
+});
+
 test('operator opt-in routes remote and inline commands to the assigning Bot, keeping dangerous approvals human',async t=>{
   const {app,a,b,bob,task,history,pending,l} = project(t,{harness:{},projectCommandReviewer:true});
   const h = app.harness!;

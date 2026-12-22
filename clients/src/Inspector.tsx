@@ -316,7 +316,10 @@ function Seat({ m }: { m: Member }) {
 function People() {
   const { bot, data, project, open } = useUI();
   const [mode, setMode] = useState<'seats' | 'org' | 'live'>('seats');
-  const temporary = data.desk?.members.filter(m => (m.temporary || m.routineId) && !m.pinned) ?? [];
+  const [hideArchived, setHideArchived] = useState(false);
+  // Ledger.roster returns members in creation order, including pre-upgrade Workers.
+  const temporary = data.desk?.members.filter(m => (m.temporary || m.routineId) && !m.pinned).reverse() ?? [];
+  const visibleWorkers = hideArchived ? temporary.filter(m => !m.archived) : temporary;
   const members = data.desk?.members.filter((m) => !(m.routineId || m.temporary) || m.pinned) ?? [];
   const bots = members.filter((m) => m.role === 'bot' && !m.archived);
   const archived = members.filter((m) => m.archived);
@@ -367,10 +370,18 @@ function People() {
       )}
       {temporary.length > 0 && (
         <details className="more-options">
-          <summary>{tr('临时 Worker')} · {temporary.length}</summary>
-          <div className="seats">
-            {temporary.map(m => <Seat key={m.id} m={m} />)}
-          </div>
+          <summary>
+            {tr('临时 Worker')} · {visibleWorkers.length}{hideArchived && ` / ${temporary.length}`}
+            {(hideArchived || temporary.some(m => m.archived)) && (
+              <button className="link worker-filter" onClick={(e) => {
+                e.preventDefault();
+                setHideArchived(v => !v);
+              }}>{hideArchived ? tr('显示已归档') : tr('隐藏已归档')}</button>
+            )}
+          </summary>
+          {visibleWorkers.length ? <div className="seats seat-scroll scroll" tabIndex={0} aria-label={tr('临时 Worker')}>
+            {visibleWorkers.map(m => <Seat key={m.id} m={m} />)}
+          </div> : <Empty>{tr('暂无未归档的临时 Worker')}</Empty>}
         </details>
       )}
       {archived.length > 0 && (
@@ -383,7 +394,7 @@ function People() {
           }
         >
           {showPast && (
-            <div className="seats">
+            <div className="seats seat-scroll scroll" tabIndex={0} aria-label={tr('已归档')}>
               {archived.map((m) => (
                 <Seat key={m.id} m={m} />
               ))}

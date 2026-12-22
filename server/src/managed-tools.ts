@@ -1,6 +1,6 @@
 import { serverVersion } from './version.ts';
 import { callHelp } from './service-outcome.ts';
-import { needsHuman } from './work/approval.ts';
+import { maxManagedCommand, needsHuman } from './work/approval.ts';
 import { lstatSync } from 'node:fs';
 import { join, relative, resolve as resolvePath } from 'node:path';
 import { record, type Dict } from './common.ts';
@@ -54,6 +54,7 @@ export class ManagedTools {
   private readonly names = new Map<string, string>();
   effects = false;
   reportOnly = false;
+  commandLimitHit = false;
   constructor(config: Managed, active: () => string | undefined, emit: (event: EngineEvent) => void) {
     this.config = config;
     this.active = active;
@@ -76,6 +77,7 @@ export class ManagedTools {
   }
   begin() {
     this.reportOnly = false;
+    this.commandLimitHit = false;
     this.effects = false;
     this.seen.clear();
   }
@@ -159,7 +161,7 @@ export class ManagedTools {
     this.pending.set(id, reply);
     this.call(msg.params.name, (msg.params.arguments ?? {}) as Dict, reply);
   }
-  permission(id: RpcId, name: string, input: Dict, resolve: (ok: boolean) => void, locations?: unknown) {
+  permission(id: RpcId, name: string, input: Dict, resolve: (ok: boolean, reason?: string) => void, locations?: unknown) {
     const turnId = this.active();
     if (!turnId || this.authorizations.has(id)) return resolve(false);
     if (this.reportOnly && !/^mcp(?:__botmeld__|_botmeld_)work_(current|submit)$/.test(name)) return resolve(false);
@@ -201,12 +203,16 @@ export class ManagedTools {
       !approvals ||
       typeof command !== 'string' ||
       !command.trim() ||
-      command.length > 8192 ||
       input.run_in_background ||
       input.dangerouslyDisableSandbox ||
       (input.Cwd && input.Cwd !== cwd)
     )
       return resolve(false);
+    if (command.length > maxManagedCommand) {
+      this.commandLimitHit = true;
+      return resolve(false, 'BotMeld command input exceeds ' + maxManagedCommand +
+        ' characters. Not executed. Use a shorter request within existing permissions. Never bypass a denial.');
+    }
     this.authorizations.set(id, (ok) => {
       if (ok) this.effects = true;
       resolve(ok);

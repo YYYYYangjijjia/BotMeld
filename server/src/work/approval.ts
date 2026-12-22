@@ -5,6 +5,9 @@ import { displayable } from '../repositories/paths.ts';
 
 export type Approval = Extract<Decision, { kind: 'approval' }>;
 
+// Keep the full command through review, including long inline analysis scripts.
+export const maxManagedCommand = 32_768;
+
 // This deliberately recognizes a small, literal shell language. Never normalize
 // an unrecognized fragment into a known command or execute it to inspect it.
 function local(cwd: string, name: string, kind: 'list' | 'read' | 'add' | 'update') {
