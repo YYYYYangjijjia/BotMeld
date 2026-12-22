@@ -1,7 +1,7 @@
 import { GPUReading } from './Compute.tsx';
 import { amount, health, summary } from './serviceHealth.ts';
 import { tr, translated, locale } from './locale.ts';
-import { useState } from 'react';
+import { useState, useLayoutEffect, useRef } from 'react';
 import {
   Activity,
   ChevronDown,
@@ -72,6 +72,7 @@ function PinButton({ item: m }: { item: Monitor }) {
       onClick={() => {
         say(pinned ? tr('已取消置顶，监控设置不变') : tr('已置顶到此设备的左栏'));
         setPrefs({
+          ...prefs,
           collapsed: pinned && prefs.collapsed,
           pins: pinned ? prefs.pins.filter((id) => id !== m.id) : [...prefs.pins, m.id],
         });
@@ -161,14 +162,63 @@ function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }
 }
 
 export function MonitorDock() {
-  const { open } = useUI();
+  const { open, phone } = useUI();
   const { items, error, prefs, setPrefs } = useMonitors();
   const pins = items.filter((m) => m.settings && prefs.pins.includes(m.id));
   const services = useConnectionPins(prefs.pins);
   const hasPins = pins.length + services.length > 0;
   const alerts = pins.filter(warning).length + services.filter((s) => s.status === 'error').length;
+  const list = useRef<HTMLDivElement>(null);
+  const drag = useRef<{id:number; y:number; height:number}>(undefined);
+  const [moving, resize] = useState<number>();
+  const [bounds, measure] = useState({height:0,max:156});
+  const adjustable = hasPins && !prefs.collapsed && !phone;
+  useLayoutEffect(() => {
+    const cards = list.current;
+    const directory = cards?.closest('nav')?.querySelector<HTMLElement>('.directory');
+    if (!adjustable || !cards || !directory) return;
+    const observer = new ResizeObserver(() => {
+      // Leave room for the conversation list, even with update notices visible.
+      const max = Math.max(48, Math.floor(cards.clientHeight + directory.clientHeight - 112));
+      measure({ height:cards.clientHeight, max });
+    });
+    observer.observe(cards);
+    observer.observe(directory);
+    return () => { observer.disconnect(); drag.current=undefined; resize(undefined); };
+  }, [adjustable]);
+  const clamp = (n:number) => Math.min(bounds.max, Math.max(48,Math.round(n)));
+  const height = moving ?? prefs.height;
   return (
     <section className="mon-dock" aria-label={tr("置顶监控")}>
+      {adjustable && <div className="mon-resize" role="separator" aria-orientation="horizontal" tabIndex={0}
+        aria-label={tr('调整状态概览高度')} title={tr('上下拖动调整高度，双击恢复默认')}
+        aria-valuemin={48} aria-valuemax={bounds.max} aria-valuenow={clamp(bounds.height)}
+        data-dragging={moving !== undefined || undefined}
+        onPointerDown={e=>{
+          if(e.button!==0 || drag.current) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          drag.current={id:e.pointerId,y:e.clientY,height:bounds.height};
+        }}
+        onPointerMove={e=>{
+          const start=drag.current;
+          if(start?.id===e.pointerId) resize(clamp(start.height+start.y-e.clientY));
+        }}
+        onPointerUp={e=>{
+          const start=drag.current;
+          if(start?.id!==e.pointerId) return;
+          if(e.clientY!==start.y) setPrefs({...prefs,height:clamp(start.height+start.y-e.clientY)});
+          drag.current=undefined;
+          resize(undefined);
+        }}
+        onLostPointerCapture={()=>{drag.current=undefined;resize(undefined);}}
+        onDoubleClick={()=>setPrefs({...prefs,height:undefined})}
+        onKeyDown={e=>{
+          if(!['ArrowUp','ArrowDown','Home','End','Enter'].includes(e.key)) return;
+          e.preventDefault();
+          const n = e.key==='Home'?48:e.key==='End'?bounds.max:bounds.height+(e.key==='ArrowUp'?20:-20);
+          setPrefs({...prefs,height:e.key==='Enter'?undefined:clamp(n)});
+        }} />}
+
       <div className="row">
         <button className="mon-entry" aria-label={tr("打开状态概览")} onClick={() => open({ kind: 'monitors' })}>
           <Activity size={15} />
@@ -191,7 +241,8 @@ export function MonitorDock() {
         )}
       </div>
       {hasPins && !prefs.collapsed && (
-        <div className="mon-mini scroll">
+        <div className="mon-mini scroll" ref={list}
+          style={adjustable && height !== undefined ? {height:clamp(height),maxHeight:'none'}:undefined}>
           {services.map((service) => <ConnectionPin key={service.serviceId} service={service} />)}
           {pins.map((m) => (
             <Card key={m.id} item={m} compact />

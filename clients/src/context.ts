@@ -42,6 +42,7 @@ export type Sheet =
         | 'subscribe';
     }
   | { kind: 'engine'; usageOnly?: boolean }
+  | { kind: 'nativeContext'; sessionId: string; provider?: Member['provider']; anchor?: {top:number;right:number} }
   | { kind: 'monitors'; connections?: boolean }
   | { kind: 'connections'; memberId?: string; projectId?: string; serviceId?: string; tab?: 'details' | 'tools' | 'edit' | 'usage' }
   | { kind: 'library'; memberId?: string; projectId?: string; skillId?: string }

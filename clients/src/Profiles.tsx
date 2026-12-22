@@ -1,6 +1,6 @@
 import {BotPreference} from './DevicePreferences.tsx';
 import { tr,locale } from './locale.ts';
-import { knownReason } from './errors.ts';
+import { NativeControls, NativeHistory } from './NativeContext.tsx';
 import { useState, type ReactNode } from 'react';
 import {
   Archive,
@@ -29,12 +29,6 @@ import { VoiceLink } from './VoiceSettings.tsx';
 import { RepositoryAccess, type Preview } from './Repositories.tsx';
 import { presetLocation, type Choice, type Spec, type Role } from './presets.ts';
 import { person, starters } from './starterPresets.ts';
-
-const categoryLabels = (): Record<string, string> => ({
-  messages: tr('消息'), system_tools: tr('系统工具'), mcp_tools: tr('MCP 工具'),
-  memory_files: tr('记忆文件'), skills: 'Skills', system_prompt: tr('系统提示词'),
-  mcp_instructions: tr('MCP 服务器指令'), autocompact_buffer: tr('自动压缩缓冲区'), free_space: tr('可用空间'),
-});
 
 function Preset({
   label,
@@ -772,53 +766,8 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
         </div>
       )}
       {m && !m.quick && !m.direct && session?.threads && <section>
-        <div className="section-title">
-          <h3>{tr('原生上下文')}</h3>
-          {session.threads.canCompact && <button type="button" className="secondary"
-            disabled={busy || !online || !!session.active || !!session.review || !!session.background || !!session.recovery ||
-              !!session.queue.length || !!session.followups?.length || session.paused || session.archived ||
-              !!session.threads.pending || session.threads.compacting || !session.threads.compactToken}
-            onClick={()=>{
-              const revision=session.threads!.compactToken;
-              if (!revision) return;
-              const title=tr('压缩上下文');
-              open({kind:'confirm',title,description:tr('由引擎整理当前会话，保留聊天记录。会使用模型额度，短会话可能反而变长。'),
-                action:title,onConfirm:async()=>{await api.post('command',{kind:'compact',sessionId:m.sessionId,revision})}});
-            }}>{session.threads.compacting?tr('正在压缩上下文'):tr('压缩上下文')}</button>}
-          <button type="button" className="secondary"
-            disabled={session.threads.compacting || busy || !online || (!session.threads.cancellable &&
-              (session.threads.workerBlocked ?? !!m.busy)) || !!session.active || !!session.review || !!session.background || !!session.recovery || !!session.queue.length || !!session.followups?.length || (!!session.threads.pending && !session.threads.cancellable)}
-            onClick={()=>{
-              const {revision,cancellable}=session.threads!;
-              const title=cancellable?tr('取消切换'):tr('换新原生会话');
-              open({kind:'confirm',title,description:cancellable?tr('下一轮继续使用当前原生会话。'):tr('下次发言时新建原生会话，带入最近对话和工作变化。聊天记录、任务和记忆保留。旧会话归档后不再接收任务。'),
-                action:title,onConfirm:async()=>{await api.post('command',{kind:cancellable?'cancelRotation':'rotate',sessionId:m.sessionId,revision})}});
-            }}>{session.threads.cancellable?tr('取消切换'):tr('换新原生会话')}</button>
-        </div>
-        {!session.threads.compacting && session.threads.recent.some(v=>v.current && v.unknown) &&
-          <small>{tr('引擎未确认压缩结果，不会自动重试。')}</small>}
-        {!session.threads.compacting && session.threads.compactSkip &&
-          <small role="status">{tr('本次未开始压缩。')}{session.threads.compactSkip === 'reading_changed'
-            ? tr('原生上下文已变化，已跳过自动压缩。仍可手动压缩。')
-            : knownReason(session.threads.compactSkip) ?? tr('请检查引擎状态后重试。')}</small>}
-        {session.threads.pending && <small>{tr('等待新会话确认接收')}</small>}
-        <details><summary>{tr('近期原生会话')}</summary>
-          {session.threads.recent.map((v,i)=><div className="row" key={i}>
-            <small className="fill">{v.engine} · {v.archived ? tr('已归档') : v.current?tr('当前使用'):tr('可接续')}
-            {v.compactions>0 && tr(' · 已压缩 {0} 次',v.compactions)}
-            {(v.nativeCount+v.manual+v.auto)>0 && tr('（引擎 {0} · 手动 {1} · 自动 {2}）',v.nativeCount,v.manual,v.auto)}
-            {v.capacity && v.used!==undefined && tr(' · 上下文 {0} / {1} tokens（{2}%）',
-              v.used.toLocaleString(locale()), v.capacity.toLocaleString(locale()), Math.round(100*v.used/v.capacity))}
-            {v.threshold && tr(' · 引擎自动压缩线 {0}',v.threshold.toLocaleString(locale()))}
-            {v.reason && ' · '+(v.reason==='checkpoint'?tr('按任务进度换代'):v.reason==='ephemeral_ended'?tr('临时会话已释放'):v.reason==='manual'?tr('手动切换'):v.reason==='context_full'?tr('上下文已满'):tr('原会话失效'))}</small>
-            {(v.archived||v.lastAt) && <small>{new Date((v.archived||v.lastAt)!).toLocaleString(locale())}</small>}
-            {v.breakdown && <details>
-              <summary>{tr('上下文分布')}</summary>
-              {Object.entries(v.breakdown).map(([key,count]) =>
-                <div key={key}><small>{categoryLabels()[key]} · {count.toLocaleString(locale())}</small></div>)}
-            </details>}
-          </div>)}
-        </details>
+        <NativeControls m={m} session={session} busy={busy} />
+        <NativeHistory session={session} />
       </section>}
       {m && !m.direct && <HarnessLink memberId={m.id}/>}
       {m?.role==='bot'&&!m.quick&&!m.direct&&<BotPreference id={m.id}/>}

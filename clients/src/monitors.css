@@ -282,3 +282,26 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
+
+.mon-dock { position: relative; }
+.mon-mini { align-content: start; }
+.mon-resize {
+  position: absolute;
+  top: -5px;
+  left: 5px;
+  right: 5px;
+  height: 10px;
+  touch-action: none;
+  cursor: row-resize;
+  user-select: none;
+}
+.mon-resize::before {
+  content:'';
+  display:block;
+  margin: 3px auto;
+  border-radius: 6px;
+  width: 36px;
+  height: 3px;
+  background: var(--line2);
+}
+.mon-resize:is(:hover,:focus-visible,[data-dragging])::before { background:var(--accent); }

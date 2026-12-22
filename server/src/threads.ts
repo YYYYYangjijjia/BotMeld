@@ -565,6 +565,7 @@ export class Threads {
     const recent = this.store.db
       .prepare(
         `SELECT engine,archived,reason,created,last_at lastAt,compactions,used,capacity,
+       (SELECT model FROM thread_meter m WHERE m.key=g.key) measured_model,
        (SELECT threshold FROM thread_context x WHERE x.key=g.key) threshold,
        (SELECT breakdown FROM thread_context x WHERE x.key=g.key) breakdown,
        (SELECT count(*) FROM thread_compactions c WHERE c.key=g.key) native_count,
@@ -576,6 +577,7 @@ export class Threads {
       .all(revision, t.sessionId)
       .map((r) => ({
         current: !!r.current,
+        measuredModel: typeof r.measured_model === 'string' ? r.measured_model : undefined,
         engine: String(r.engine),
         archived: Number(r.archived) || undefined,
         reason: r.reason as Reason | undefined,
@@ -591,8 +593,23 @@ export class Threads {
         used: r.used === null ? undefined : Number(r.used),
         capacity: Number(r.capacity) || undefined,
       }));
+    // The maintenance row holds both measurements for one operation. Its
+    // timestamp is submission time. compact_at is the completion timestamp
+    // only while no later native fold or maintenance attempt supersedes it.
+    const last = recent.some(r => r.current && r.compactions) && this.store.db.prepare(`
+      SELECT a.before, a.after, m.compact_at AS finished
+      FROM thread_meter m JOIN thread_maintenance a USING(key)
+      WHERE m.key=? AND a.rowid=(
+        SELECT rowid FROM thread_maintenance WHERE key=m.key ORDER BY at DESC,rowid DESC LIMIT 1
+      ) AND a.status='confirmed' AND a.before IS NOT NULL AND a.after IS NOT NULL
+        AND m.compact_at>=a.at
+        AND NOT EXISTS(SELECT 1 FROM thread_compactions c WHERE c.key=m.key AND c.at>=a.at)
+    `).get(revision);
     return {
       revision,
+      lastCompaction: last ? {
+        at: Number(last.finished), before: Number(last.before), after: Number(last.after),
+      } : undefined,
       compactToken: activity?.workSinceCompaction ? activity.token : undefined,
       pending: status?.reason,
       cancellable: status?.fresh && status.reason === 'manual',

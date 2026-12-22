@@ -6,7 +6,7 @@ import type { Message, Results } from './api.ts';
 export type Monitor = Results['monitors']['items'][number];
 export type Proposal = Results['monitors']['proposals'][number];
 type Page = Results['monitors'];
-type Preferences = { pins: string[]; collapsed: boolean };
+type Preferences = { pins: string[]; collapsed: boolean; height?: number };
 const MonitorContext = createContext<{
   items: Monitor[];
   error?: string;
@@ -22,7 +22,7 @@ function readPrefs(key: string): Preferences {
   try {
     const p = JSON.parse(localStorage.getItem(key) ?? 'null');
     if (Array.isArray(p?.pins) && p.pins.every((id: unknown) => typeof id === 'string'))
-      return { pins: p.pins, collapsed: p.collapsed === true };
+      return { pins: p.pins, collapsed: p.collapsed === true, height: Number.isFinite(p.height) ? p.height : undefined };
   } catch {
     // Discard damaged device display preferences, never server settings.
   }

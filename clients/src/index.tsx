@@ -30,6 +30,7 @@ import './responsive.css';
 import './workbench.css';
 import './ambient.css';
 import './phoneHeader.css';
+import './native-context.css';
 
 setLocale(localStorage.getItem('language') === 'en' ? 'en' : 'zh-CN');
 function App({ client }: { client: Client }) {

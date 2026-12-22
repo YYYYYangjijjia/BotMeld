@@ -239,6 +239,14 @@ function Bubble({ m }: { m: Message }) {
           showMenu(m.version);
         }}
       >
+        {mine && !m.withdrawn && !!m.questions?.length && m.questions.map((text,i) => (
+          text.length > 85 || text.split('\n').length > 2
+            ? <details className="citation question-quote" key={i}>
+                <summary><strong>{tr('原问题')}</strong><span> · {text.slice(0,56)}{text.length>56?'…':''}</span></summary>
+                <div className="plain">{text}</div>
+              </details>
+            : <div className="citation question-quote" key={i}><strong>{tr('原问题')}</strong>{text}</div>
+        ))}
         {/* Output references carry provenance for corrections and delegation.
         Only the human's explicit reply should repeat text above a bubble. */}
         {!m.withdrawn &&

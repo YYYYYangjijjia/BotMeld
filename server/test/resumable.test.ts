@@ -630,3 +630,174 @@ test(
     assert.equal(await status({ ...op, id: 'job_' + randomBytes(16).toString('hex') }), 'failed');
   },
 );
+
+test('only the owning Bot stops its job, and only a terminal receipt wakes the same Worker', async (t) => {
+  const ops: Operation[] = [];
+  let now = Date.now(),
+    stopped = false;
+  const { app, cmd, l, task, script, worker } = team(t, {
+    clock: () => now,
+    harness: {},
+    jobs: {
+      profiles: [profile],
+      runner: async (op) => {
+        ops.push(op);
+        if (op.action === 'cancel')
+          return stopped ? { ...finished, status: 'cancelled', exitCode: -15 } : { status: 'unknown' };
+        return running;
+      },
+    },
+  });
+  const sid = cmd('entry', 'project', project).sessionId!;
+  const peer = cmd(sid, 'bot', { name: 'Another', projectId: 'study' }).sessionId!;
+  const id = task(sid, 'change batch', 'test-job');
+  const job = () => app.work.jobs!.summary(l.task(id))!;
+  await until(() => l.task(id).status === 'waiting' && job()?.status === 'running');
+  const original = worker(id).id;
+  const read = JSON.parse(await script(sid, 'work_job', { action: 'status', taskId: id }));
+  assert.equal(read.job.id, job().id);
+  const stop = {
+    action: 'stop',
+    key: 'switch',
+    next: 'verify prior outputs before switching',
+    taskId: id,
+    jobId: job().id,
+    version: read.version,
+  };
+  assert.match(await script(peer, 'work_job', stop), /job_forbidden|task_not_found/);
+  assert.equal(JSON.parse(await script(sid, 'work_job', { ...stop, jobId: 'other' })).reason, 'job_changed');
+  assert.match(await script(sid, 'work_job', { ...stop, version: read.version + 1 }), /stale|version/);
+  assert.ok(job().canStop);
+  const receipt = JSON.parse(await script(sid, 'work_job', stop));
+  assert.equal(receipt.outcome, 'received');
+  assert.equal(receipt.state, 'stop_requested');
+  assert.equal(receipt.job.afterStop, stop.next);
+  assert.ok(job().stopRequestedAt);
+  assert.equal(l.task(id).status, 'waiting');
+  const tick = async () => {
+    now += 60000;
+    await app.sweep();
+    await until(() => !app.work.jobs!.inFlight);
+  };
+  await tick();
+  assert.equal(job().status, 'unknown');
+  assert.equal(l.task(id).status, 'waiting');
+  assert.ok(app.work.jobs!.pending(l.task(id)));
+  assert.ok(ops.filter((op) => op.action === 'cancel').every((op) => op.expected?.pid === running.pid));
+  stopped = true;
+  await tick();
+  await until(() => l.task(id).status === 'submitted');
+  assert.equal(job().status, 'cancelled');
+  assert.equal(worker(id).id, original);
+  assert.equal(l.task(id).run, 2);
+  assert.equal(ops.filter((op) => op.action === 'start').length, 1);
+});
+
+test('owner chooses a one-time progress review, keep or timed review without automatic cancellation', async (t) => {
+  let now = Date.now(),
+    completed = 5;
+  const ops: Operation[] = [];
+  const { app, cmd, script, l, task } = team(t, {
+    clock: () => now,
+    harness: {},
+    jobs: {
+      profiles: [profile],
+      runner: async (op) => {
+        ops.push(op);
+        return { ...running, progress: { completed, total: 10, phase: 'computing' } };
+      },
+    },
+  });
+  const sid = cmd('entry', 'project', project).sessionId!;
+  const id = task(sid, 'choose milestone', 'test-job');
+  const jobs = app.work.jobs!;
+  await until(() => l.task(id).status === 'waiting' && jobs.summary(l.task(id))?.status === 'running');
+  const tick = async () => {
+    now += 30000;
+    await app.sweep();
+    await until(() => !jobs.inFlight);
+  };
+  const args = { taskId: id, version: l.task(id).version, jobId: l.task(id).jobId };
+  const invoke = async (action: string, more = {}) =>
+    JSON.parse(await script(sid, 'work_job', { ...args, action, key: 'choose', ...more }));
+  assert.equal((await invoke('watch', { completed: 5 })).reason, 'already_reached');
+  assert.equal((await invoke('watch', { seconds: 30, reviewNote: 'old checkpoint' })).job.watch.at, now + 30000);
+  assert.equal((await invoke('keep')).job.watch, undefined);
+  await tick();
+  const reminders = () =>
+    l.db
+      .prepare("SELECT data FROM dispatches WHERE task=? AND json_extract(data,'$.reason')='job_checkpoint'")
+      .all(id);
+  assert.equal(reminders().length, 0);
+  assert.equal((await invoke('watch', { completed: 7, reviewNote: 'Check the index and decoded files' })).job.watch.completed, 7);
+  completed = 6;
+  await tick();
+  assert.equal(reminders().length, 0);
+  completed = 8;
+  await tick();
+  assert.equal(reminders().length, 1);
+  const notification = JSON.parse(String(reminders()[0]!.data));
+  assert.equal(notification.targetId, l.task(id).ownerId);
+  const prompt = app.work.prompt(notification.id)!;
+  assert.match(prompt, /owner decide/);
+  assert.match(prompt, /Check the index and decoded files/);
+  assert.doesNotMatch(prompt, /old checkpoint/);
+  await tick();
+  assert.equal(reminders().length, 1);
+  assert.equal(jobs.summary(l.task(id))?.watch, undefined);
+  assert.equal(l.task(id).status, 'waiting');
+  assert.equal(
+    ops.some((op) => op.action === 'cancel'),
+    false,
+  );
+});
+
+test('competing launch reports current job and alerts the assigning Bot once without a second approval', async (t) => {
+  const ops: Operation[] = [];
+  const { app, cmd, task, worker, l } = team(t, {
+    harness: {},
+    jobs: {
+      profiles: [profile],
+      runner: async (op) => {
+        ops.push(op);
+        return running;
+      },
+    },
+  });
+  const sid = cmd('entry', 'project', project).sessionId!;
+  const id = task(sid, 'one job', 'test-job');
+  const jobs = app.work.jobs!;
+  await until(() => l.task(id).status === 'waiting' && jobs.summary(l.task(id))?.status === 'running');
+  const turn = String(
+    l.db.prepare("SELECT turn FROM dispatches WHERE task=? AND json_extract(data,'$.kind')='brief'").get(id)!
+      .turn,
+  );
+  const tool = jobs.tools(worker(id), () => turn)[0]!;
+  for (const key of ['change', 'change2']) {
+    const args = {
+      taskId: id,
+      version: l.task(id).version,
+      key,
+      action: 'start',
+      command: 'python3 next.py',
+      next: 'review outputs',
+    };
+    assert.equal(tool.reviewJob!(args), undefined);
+    const answer = JSON.parse(await tool.run(args, new AbortController().signal));
+    assert.equal(answer.launched, false);
+    assert.equal(answer.outcome, 'existing_job');
+    assert.equal(answer.job.completed, 5);
+    assert.equal(answer.job.id, l.task(id).jobId);
+    assert.equal(answer.finishTurn, true);
+  }
+  const notices = l.db
+    .prepare("SELECT data FROM dispatches WHERE task=? AND json_extract(data,'$.reason')='job_conflict'")
+    .all(id);
+  assert.equal(notices.length, 1);
+  assert.equal(JSON.parse(String(notices[0]!.data)).targetId, l.task(id).ownerId);
+  assert.equal(ops.filter((op) => op.action === 'start').length, 1);
+  assert.equal(
+    ops.some((op) => op.action === 'cancel'),
+    false,
+  );
+});

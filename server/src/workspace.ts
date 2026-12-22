@@ -195,6 +195,15 @@ export function timeline(app: Runtime, sessionId: string, before: number, limit:
   }
   return {
     ...page,
+    // Resolve the exact question at read time. No question body is copied
+    // into chat history, model input, notifications or the unread stream.
+    messages: page.messages.map(m => {
+      const q = m.requestId && !m.withdrawn && m.source === 'user' ? app.decisions.get(m.requestId) : undefined;
+      const questions = q?.actor === 'user' && q.request.kind === 'question' &&
+        q.commandId === m.id && q.viaSession === sessionId && q.path.includes(sessionId)
+        ? q.request.questions.map(item => item.text) : undefined;
+      return { ...m, ...(questions && { questions }) };
+    }),
     ...(Object.keys(reviews).length && {reviews}),
     skillChanges:app.work.library?.feedback(sessionId,page.messages.map(m=>m.id)),
     serviceChanges:app.work.connections?.feedback(sessionId,page.messages.map(m=>m.id)),

@@ -308,6 +308,41 @@ export function workTools(
     );
   return [
     ...shared,
+    ...(m.scope.kind === 'project' && work.jobs ? [localTool(
+      'work_job',
+      'Check your task with status and taskId. Define what counts as a checkpoint from this assignment and the actual script, and reassess when needed. Use watch with exactly one future completed count, phase or seconds to be called back once, without stopping. keep clears that watch. stop requests only this managed job to stop, not the task. All changes require current version, jobId and stable key. After exit the Worker resumes unless paused. Verify separate remote processes and saved outputs independently. Never poll.',
+      { action: { type:'string', enum:['status','watch','keep','stop'] }, taskId, version,
+        jobId:str('Current job.id returned by status.'), key,
+        reviewNote:str('Optional for watch. Remind yourself what evidence to inspect. Returned verbatim. Never include secrets.'),
+        next:str('Only on stop. Optional follow-up for the Worker after verified exit. No credentials or new permissions.'),
+        completed:{type:'integer',minimum:1,description:'Notify at or above this absolute count.'},
+        seconds:{type:'integer',minimum:30,maximum:86400},
+        phase:{type:'string',enum:['waiting','initializing','transition','computing']} },
+      ['action','taskId'],
+      (a) => {
+        requireInteractive(current());
+        const t = l.require(m,safeId(a.taskId));
+        if (t.ownerId !== m.id || t.scope.kind !== 'project' || t.scope.id !== m.scope.id)
+          throw new Fault('job_forbidden',403);
+        const action = oneOf(a.action,['status','watch','keep','stop'] as const);
+        const info = work.jobs!.feedback(t);
+        if (action === 'status') return info;
+        if (a.version !== t.version || a.jobId !== info.job?.id || !info.job?.canStop)
+          return { ...info, outcome:'unchanged', reason: a.version !== t.version ? 'version_changed' :
+            a.jobId !== info.job?.id ? 'job_changed' : info.state };
+        if (action !== 'stop' && a.next !== undefined) throw new Fault('invalid_condition',400);
+        if (action !== 'watch' && (a.seconds !== undefined || a.phase !== undefined || a.completed !== undefined || a.reviewNote !== undefined))
+          throw new Fault('invalid_condition',400);
+        if (action === 'watch' && info.job.status === 'running' &&
+            ((typeof a.completed === 'number' && a.completed <= (info.job.completed ?? -1)) ||
+              (a.phase !== undefined && a.phase === info.job.phase)))
+          return { ...info, outcome:'unchanged', reason:'already_reached' };
+        const args = {key:a.key,taskId:t.id,version:t.version,jobId:a.jobId};
+        const receipt = action === 'stop' ? run('stopJob',{...args,confirmed:true,next:a.next}) :
+          run('watchJob',{...args,action,completed:a.completed,phase:a.phase,seconds:a.seconds,reviewNote:a.reviewNote});
+        return {...receipt, ...work.jobs!.feedback(l.task(t.id))};
+      },
+    )] : []),
     ...(inspect ? [localTool(
       'work_capabilities',
       'Discover configured Worker engines, sign-in and model IDs with supported effort levels. No model runs. A probe is not a quota guarantee. Check before specifying a model. Use provider and offset for more.',

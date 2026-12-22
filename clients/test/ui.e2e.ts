@@ -136,6 +136,8 @@ test(
       await button('提交回答').click();
       await p.locator('.requests').waitFor({ state: 'hidden' });
       await until(() => app.decisions.list(sid).items.length === 0);
+      await p.locator('.mine').filter({hasText:'exclude'}).locator('.question-quote').filter({hasText:'Sample policy?'}).waitFor();
+      await shot('answer-context');
       const taskId = cmd(sid, 'delegate', { title: '导出审批', brief: 'decision' }).taskId!;
       await button('查看审批').waitFor();
       const requestId = app.decisions.list(sid).items[0].requestId;

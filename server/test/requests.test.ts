@@ -1,3 +1,4 @@
+import { timeline } from '../src/workspace.ts';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { team } from './team.ts';
@@ -83,6 +84,9 @@ test('Worker → Bob → Alice is one request per call, including approvals, wit
   assert.equal(inChat[0]?.phase, 'reply');
   assert.equal(inChat[0]?.text, answer.text);
   assert.equal(inChat[0]?.id, receipt.messageId);
+  const quoted = timeline(app,a,0,50).messages.find(m=>m.id===receipt.messageId);
+  assert.deepEqual(quoted?.questions,['Sample policy?']);
+  assert.equal(timeline(app,c,0,50).messages.some(m=>m.questions),false);
   await assert.rejects(
     app.command({ kind: 'withdraw', id: 'retract', sessionId: a, messageId: receipt.messageId, version: 1 }),
     /decision_recorded/,
