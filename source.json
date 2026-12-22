@@ -1,17 +1,27 @@
 {
   "name": "BotMeld",
   "identifier": "app.botmeld.mobile.source",
-  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.4.3/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.4.7/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   "website": "https://github.com/YYYYYangjijjia/BotMeld",
   "apps": [
     {
       "name": "BotMeld",
       "bundleIdentifier": "app.botmeld.mobile",
       "developerName": "YYYYYangjijjia",
-      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.4.3/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.4.7/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "subtitle": "个人助手、团队与项目",
       "localizedDescription": "连接你自己的 BotMeld Server，查看消息、跟进任务和处理请求。",
       "versions": [
+        {
+          "version": "0.4.7",
+          "buildVersion": "28",
+          "minOSVersion": "15.0",
+          "date": "2026-12-22T10:56:52Z",
+          "localizedDescription": "在对话顶部轻点额度图标即可查看当前原生会话占用和总窗口，展开详情查看最近一次有完整记录的压缩效果。回答弹窗问题后可回看原问题。项目协作图支持拖动和隐藏已归档成员，星空背景跟随主题。预览缓存默认 1 GiB，可调整总容量并按 Bot 或项目清理。配合 Server 0.4.7 使用。",
+          "downloadURL": "https://github.com/YYYYYangjijjia/BotMeld/releases/download/ios-v0.4.7/BotMeld-0.4.7-28-iphoneos-unsigned.ipa",
+          "size": 1482761,
+          "sha256": "c9400d9c085dd949af36d7e99759fb1ced8fdf9cdcf55bb45f2c1adf678087fb"
+        },
         {
           "version": "0.4.3",
           "buildVersion": "24",
