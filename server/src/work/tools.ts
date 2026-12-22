@@ -101,7 +101,8 @@ export function workTools(
       m.scope.kind === 'project' &&
       (refs(args.boardRefs)?.length ||
         args.parentTaskId ||
-        (typeof args.reason === 'string' && args.reason.trim()));
+        (typeof args.reason === 'string' && args.reason.trim()) ||
+        (kind === 'delegate' && work.board.mentionSources(m, turnId).length));
     if ((kind === 'delegate' || kind === 'control') && inputs.length > 1 && !args.basedOn)
       throw new Fault('select_sources_from_work_list', 409);
     if (
@@ -127,7 +128,7 @@ export function workTools(
   const shared = [
     localTool(
       'board_read',
-      'Read recent project posts on demand. Use only the relevant messageId and version pairs for work_delegate.',
+      'Read the latest 12 project posts. Pass after=0 to page from the beginning, then use the returned after cursor. Use relevant messageId and version pairs for work_delegate.',
       { projectId, after: { type: 'integer', minimum: 0 } },
       [],
       (a) => {
@@ -135,7 +136,7 @@ export function workTools(
         const project = safeId(a.projectId ?? m.scope.id);
         const projects = selected(caller.turnId);
         if (projects && !projects.has(project)) throw new Fault('project_not_found', 404);
-        return work.board.page(m.id, project, Number(a.after ?? 0), caller);
+        return work.board.page(m.id, project, a.after === undefined ? undefined : Number(a.after), caller);
       },
     ),
     localTool(
@@ -346,7 +347,7 @@ export function workTools(
     )] : []),
     localTool(
       'work_silent',
-      'For a routine background notice only, end without user-facing text. Never for a conversation, critical decision or exception.',
+      'For a routine background notice only, end without user-facing text. Never for a human mention, conversation, critical decision or exception. If human_mention_reply_required, answer in this chat.',
       {},
       [],
       () => work.board.silence(state, current()),

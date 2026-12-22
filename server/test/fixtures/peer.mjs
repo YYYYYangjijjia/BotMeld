@@ -310,6 +310,10 @@ for await (const line of input) {
       call('assign', 'work_assign', { key: 'claim', taskId: assignment.taskId, version: assignment.version });
       continue;
     }
+    if (id === 'quiet' && value?.contentItems?.[0]?.text === 'human_mention_reply_required') {
+      answer('Private answer after denied silence');
+      continue;
+    }
     if (id === 'quiet' && value?.success) {
       await new Promise((resolve) => setTimeout(resolve, 90));
       answer('hidden residual text');
@@ -611,6 +615,16 @@ for await (const line of input) {
         break;
       }
       if (assigned(text)) break;
+      if (text.startsWith('Project board update.') && text.includes('test-mention-')) {
+        const { post, recipientId, humanRequest } = JSON.parse(text.slice(text.indexOf('{')));
+        if (post.text === 'test-mention-empty') complete();
+        else if (post.text === 'test-mention-delegate')
+          call('reviewed', 'work_delegate', { key: 'frompost', title: 'review', brief: 'wait' });
+        else if (post.text.startsWith('test-mention-share:') && post.text.split(':')[1] !== recipientId)
+          call('reviewed', 'board_post', { key: 'share', text: 'test-mention-data', mentions: [post.text.split(':')[1]] });
+        else answer(humanRequest ? 'received evidence' : 'no linked request');
+        break;
+      }
       if (text.startsWith('Project board update.') && text.includes('auto-ping:')) {
         const {post} = JSON.parse(text.slice(text.indexOf('{')));
         call('reviewed','board_post',{key:'echo',text:'reply to sender',mentions:[post.text.slice(10)]});

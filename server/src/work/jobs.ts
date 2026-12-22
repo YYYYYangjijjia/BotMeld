@@ -714,7 +714,8 @@ export class BackgroundJobs {
           valid &&
           j.boardAfter !== undefined &&
           this.db
-            .prepare('SELECT 1 FROM board_posts WHERE project=? AND live=1 AND seq>? LIMIT 1')
+            .prepare(`SELECT 1 FROM board_posts WHERE project=? AND live=1 AND seq>?
+              AND json_extract(data,'$.receiptOnly') IS NOT 1 LIMIT 1`)
             .get(j.projectId, j.boardAfter);
         if (!valid || changed || now >= j.wakeAt)
           this.observe(j, { status: valid ? 'succeeded' : 'cancelled', finished: now });
