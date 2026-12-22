@@ -21,7 +21,7 @@ export const consultTool = {
   ...askTool,
   name: 'botmeld_consult',
   description:
-    'Ask for an ordinary work preference. An exact, pre-authorized standing answer from the current delegation may resolve it. Otherwise ask the human. Never use for approval, personal decisions, credentials or any external action.',
+    'Ask for an ordinary work preference. An exact, pre-authorized standing answer from the current delegation may resolve it. Workers consult their assigning Bot first. Escalate only when necessary. Never use for approval, personal decisions, credentials or any external action.',
 };
 // Bridge callbacks are process-local identities. No JSON-RPC ID can answer
 // or cancel a pending request from the other transport.

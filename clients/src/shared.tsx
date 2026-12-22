@@ -47,7 +47,7 @@ export function Logo() {
   );
 }
 type AvatarProps = { member?: Member; pet?: Member['pet']; size?: number; mood?: Mood; prop?: Prop };
-function memberMood(member?: Member): Mood {
+export function memberMood(member?: Member): Mood {
   if (member?.needsHuman) return 'asking';
   if (member?.archived || member?.taskStatus === 'paused' || member?.taskStatus === 'pausing')
     return 'paused';

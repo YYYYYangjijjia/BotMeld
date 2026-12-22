@@ -11,6 +11,7 @@ import {
   FileCheck,
   History,
   MessageSquare,
+  RefreshCw,
   Search as Find,
   X,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ import {
   Time,
 } from './shared.tsx';
 import { ContactMenu, Handoff, HistoryList, QuickMenu, RenameQuick } from './QuickChats.tsx';
+import { ProtectedServices, ProtectionLink } from './ProtectedServices.tsx';
 import { DirectoryPanel } from './DirectoryPanel.tsx';
 import { DreamPolicy, Memory } from './Memory.tsx';
 import { HarnessPanel } from './Harness.tsx';
@@ -67,6 +69,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   engine: '引擎与模型',
   nativeContext: '当前原生会话',
   directories: '服务器目录权限',
+  protectedServices: '受保护服务',
   compaction: '上下文压缩策略',
   dreamPolicy: '批量管理记忆整理',
   workerNotes: '任务记忆',
@@ -314,6 +317,7 @@ function Past() {
 function Inbox() {
   const { home, pending, data } = useUI();
   const [history, past] = useState(false);
+  const proposals = data.account?.manage && !!home.protectedServices?.pending;
   const others = data.inbox.filter((i) => !i.requestId);
   return (
     <div className="form">
@@ -330,6 +334,7 @@ function Inbox() {
         <Past />
       ) : (
         <>
+          {proposals && <ProtectionLink />}
           {home.members.map((m) => {
             const issues = pending.filter((i) => i.sessionId === m.sessionId);
             if (!issues.length) return null;
@@ -353,7 +358,7 @@ function Inbox() {
               ))}
             </section>
           )}
-          {!pending.length && !others.length && <Empty>{tr("没有待处理的消息")}</Empty>}
+          {!proposals && !pending.length && !others.length && <Empty>{tr("没有待处理的消息")}</Empty>}
         </>
       )}
     </div>
@@ -512,6 +517,8 @@ function View({ page }: { page: Sheet }) {
       return <ContextDetails page={page}/>;
     case 'engine':
       return <Models key={page.usageOnly ? 'usage' : current?.sessionId + ':' + current?.provider} usageOnly={page.usageOnly} />;
+    case 'protectedServices':
+      return <ProtectedServices controls={page.controls} />;
     case 'directories':
       return <DirectoryPanel memberId={page.memberId} initial={page.path} />;
     case 'compaction':
@@ -661,6 +668,9 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
           {title(page)}
         </h2>
         <span className="fill" />
+        {page.kind === 'protectedServices' && (
+          <Icon label={tr('刷新')} icon={RefreshCw} onClick={() => page.controls.current?.refresh()} />
+        )}
         <Icon label={tr("关闭窗口")} icon={X} onClick={close} />
       </header>
       {stack.map((s, n) => (

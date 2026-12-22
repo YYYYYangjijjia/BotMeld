@@ -185,7 +185,8 @@ function assigned(text) {
       method: 'item/commandExecution/requestApproval',
       params: { threadId, turnId, itemId: 'request',
         ...(assignment.brief==='approval:network-probe' && {additionalPermissions:{network:{enabled:true}}}),
-        command: assignment.brief === 'approval:long-risk' ? 'python3 ' + ' '.repeat(9100) + '&& sudo reboot' : assignment.brief.slice(9),
+        command: assignment.brief === 'approval:network-probe' ? 'curl -I https://example.invalid' :
+          assignment.brief === 'approval:long-risk' ? 'python3 ' + ' '.repeat(9100) + '&& sudo reboot' : assignment.brief.slice(9),
         cwd: process.cwd(), availableDecisions: ['accept', 'decline'] },
     });
   } else if (assignment.brief === 'nested') {
@@ -340,6 +341,7 @@ for await (const line of input) {
       item('completed', { id: 'late-residual', text: 'must also be hidden' });
       continue;
     }
+    if(id==='service-gate'&&value?.decision){answer('gate '+value.decision);continue;}
     if (id === 'reviewed') {
       answer(value?.success ? 'reviewed' : 'blocked');
       continue;
@@ -624,6 +626,12 @@ for await (const line of input) {
         call('pref-chat','profile_update',{field:'delegation',version:1});
         break;
       }
+      if(text==='ask-service'){answer('是否执行 systemctl reload example-web？');break;}
+      if(['service-gate','可以','授权执行 systemctl reload example-web'].includes(text)){
+        send({id:'service-gate',method:'item/commandExecution/requestApproval',params:{threadId,turnId,
+          itemId:'service-action',command:'systemctl reload example-web',cwd:process.cwd(),availableDecisions:['accept','decline']}});
+        break;
+      }
       if(text==='probe-policy'){
         answer(JSON.stringify([p.sandboxPolicy,p.approvalPolicy,p.cwd===process.cwd()]));
         break;
@@ -681,6 +689,13 @@ for await (const line of input) {
           summary: 'response',
           markdown: data.answer,
         });
+        break;
+      }
+      if (text.startsWith('Answer this one Worker question')) {
+        const {taskId,version,title,question} = JSON.parse(text.slice(text.indexOf('{')));
+        if (title === 'hold review') break;
+        call('reviewed','work_control',{key:'review',taskId,version,...(title === 'ask human'
+          ? {action:'ask_user'} : {action:'answer_worker',text:question.options[1] ?? 'check locally'})});
         break;
       }
       if (text.startsWith('Review this one Worker command') || text.startsWith('Check this interrupted Worker')) {

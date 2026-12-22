@@ -1078,6 +1078,9 @@ export class ChatSession {
   get activeTurn() {
     return this.running?.id;
   }
+  ownsChild(pid: number) {
+    return !this.closed && this.host.ownsChild(pid);
+  }
   get busy() {
     return !!this.running || !!this.tools?.requests.size;
   }

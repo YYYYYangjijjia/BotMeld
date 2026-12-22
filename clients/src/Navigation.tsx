@@ -204,6 +204,7 @@ export function Navigation({ close, collapse }: { close: () => void; collapse?: 
   );
   const conversations = recentConversations(members, data.showQuick, true);
   const unread = unseen(data.inbox);
+  const pendingCount = home.counts.total + (data.account?.manage ? home.protectedServices?.pending ?? 0 : 0);
   return (
     <>
       <div className="nav-head">
@@ -231,7 +232,7 @@ export function Navigation({ close, collapse }: { close: () => void; collapse?: 
           <Inbox size={17} />
           {tr("收件箱")}
           <span className="fill" />
-          <Badge count={home.counts.total + unread} />
+          <Badge count={pendingCount + unread} />
         </button>
         <button onClick={() => open({ kind: 'cache' })}>
           <Paperclip size={17} />
@@ -545,6 +546,7 @@ export function MobileHome({ page, selectPage }: {
     return [{ member: lead, others: children }];
   });
   const unread = unseen(data.inbox);
+  const pendingCount = home.counts.total + (data.account?.manage ? home.protectedServices?.pending ?? 0 : 0);
   return (
     <div className="mobile-home" data-page={view}>
       <div className="mobile-deck" ref={deck}>
@@ -573,15 +575,15 @@ export function MobileHome({ page, selectPage }: {
             <button
               key={id}
               aria-label={name}
-              aria-description={id === 'messages' && unread + home.counts.total > 0
-                ? unread + tr(' 条未读') + ' · ' + home.counts.total + tr(' 项待处理') : undefined}
+              aria-description={id === 'messages' && unread + pendingCount > 0
+                ? unread + tr(' 条未读') + ' · ' + pendingCount + tr(' 项待处理') : undefined}
               aria-current={id === page ? 'page' : undefined}
               onClick={() => navigate(id)}
             >
               <span className="tab-mark">
                 <Glyph size={21} />
                 {id === 'messages' && page !== 'messages' && (
-                  <Badge count={home.counts.total + unread} unread={!home.counts.total} />
+                  <Badge count={pendingCount + unread} unread={!pendingCount} />
                 )}
               </span>
               {name}
@@ -650,7 +652,7 @@ export function MobileHome({ page, selectPage }: {
           ) : (
             <>
               <Row
-                className={'mobile-inbox' + (home.counts.total ? ' pending' : '')}
+                className={'mobile-inbox' + (pendingCount ? ' pending' : '')}
                 lead={
                   <span className="inbox-mark">
                     <Inbox size={19} />
@@ -658,8 +660,8 @@ export function MobileHome({ page, selectPage }: {
                 }
                 titleText={tr('收件箱')}
                 detail={
-                  home.counts.total
-                    ? home.counts.total + tr(' 项待处理')
+                  pendingCount
+                    ? pendingCount + tr(' 项待处理')
                     : unread
                       ? unread + tr(' 条未读')
                       : tr('没有待处理的消息')
@@ -667,7 +669,7 @@ export function MobileHome({ page, selectPage }: {
                 tail={
                   <>
                     <Badge count={unread} unread />
-                    <Badge count={home.counts.total} />
+                    <Badge count={pendingCount} />
                     <ChevronRight size={15} />
                   </>
                 }

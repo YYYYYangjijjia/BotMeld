@@ -8,6 +8,8 @@
 
 ## 受管能力与备份
 
+安装并配对后，可让 Bot 按[部署指引](../docs/install-agent.md)查找 Linux 宿主上的重要常驻服务，在管理设备批准后启用[服务保护](../docs/protected-services.md)。[公开示例](examples/protected-services.example.json)只说明格式。实际清单、历史版本和审批记录保存在私有状态数据库中，随完整状态一起备份。服务保护与[监控](../docs/monitoring.md)分别配置。
+
 配合 Windows 和 iOS 0.3.18，升级至包含 `memory_write` 的 Server 主线版本后，可在项目 Bot 私聊中[按指令保存项目记忆](../docs/memory.md#让项目-bot-写入记忆)。客户端标签对应的源码早于这项 Server 更新，单独更新客户端不会开启写入。
 
 0.3.6 支持[共享 Skill、服务连接和能力发现](../docs/capability-discovery.md)。需使用配套管理客户端。只使用受管技能和远程 HTTPS MCP 时，可从客户端直接配置，无需增加环境变量。已有原生连接只读发现。逐项确认匹配的认证来源，测试、选择工具后再启用。不要把个人配置写入仓库、日志或公开构建。
@@ -172,6 +174,7 @@ SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按�
 | `GET/POST /v1/harness`、`GET /v1/skills` | 管理设备核对工作能力、原生注册项及继承关系 |
 | `GET/POST /v1/presets` | 角色、团队和形象库，按版本写入。修改库不覆盖已创建的成员 |
 | `GET/POST /v1/monitors` | 读取服务器指标，管理目标、告警和建议 |
+| `GET/POST /v1/protected-services` | 已认证设备可读取[服务保护](../docs/protected-services.md)清单。管理设备可查看和处理申请、按版本批量保存开关 |
 | `POST /v1/speech`、`WebSocket /v1/speech` | [语音状态、凭据、热词和流式转写](../docs/speech-server.md)。音频不进入消息日志 |
 | `GET /v1/engine` | 可选 `provider=codex`、`claude` 或 `antigravity`，省略时查询 Codex。启动探测进程，返回可用模型和可选的套餐、余额及用量窗口。`remainingPercent` 为剩余百分比，`resetsAt` 为 Unix 秒，`measuredAt` 为 Unix 毫秒。详情见[用量说明](../docs/mobile-phase-1.md#ios-039-模型和额度) |
 | `GET /v1/usage?provider=claude&days=7` | 管理设备查看[受管 Bot 与 Worker 的用量明细](../docs/engine-usage.md)，含任务、缓存、恢复与唤醒统计。读取不调用模型 |

@@ -3,7 +3,7 @@ import { digest, Fault, inputText, safeId } from '../common.ts';
 import type { Command } from '../commands.ts';
 import { messageAnswer } from '../codex/requests.ts';
 import type { Ledger } from './ledger.ts';
-import { binding, RequestRecords, type RequestRecord } from './requests.ts';
+import { binding, humanOnly, RequestRecords, type RequestRecord } from './requests.ts';
 import { fields, localId, sameScope, type Member, type Task } from './model.ts';
 import type { Harness } from '../harness.ts';
 import type { RemoteFiles } from './remote-files.ts';
@@ -18,6 +18,8 @@ export class Decisions {
   readonly records: RequestRecords;
   harness?: Harness;
   remote?: () => RemoteFiles | undefined;
+  ownerAway?: (session: string) => boolean;
+  preapproved?: (q: RequestRecord,consume?:boolean) => 'accept' | 'decline' | undefined;
   constructor(l: Ledger, clock: () => number) {
     this.l = l;
     this.clock = clock;
@@ -109,7 +111,8 @@ export class Decisions {
   // Bind to the current assignment, never to a Worker's creator or a former
   // owner. Re-evaluate this at submission as well as when projecting the card.
   private approval(q: RequestRecord, path: string[]) {
-    if (!this.harness || q.request.kind !== 'approval') return;
+    if (q.request.kind === 'approval' && (q.request.restriction || humanOnly(q.request) ||
+        !q.request.choices.includes('accept'))) return;
     const worker = this.l.actor(q.executorSession);
     const state = this.l.state(q.executorSession);
     if (!worker || worker.departure || worker.archived || state?.active?.turnId !== q.turnId ||
@@ -124,7 +127,11 @@ export class Decisions {
           t.version !== q.taskVersion || t.stop || t.assignedBy !== owner.id || t.ownerId !== owner.id ||
           !sameScope(t.scope, worker.scope) || !['waiting', 'running'].includes(t.status)) return;
       policy = t.commandPolicy;
+      if (q.via === 'botmeld_consult' && q.request.kind === 'question' && q.request.routine &&
+          q.request.questions.length === 1 && q.request.questions[0]?.id === 'answer')
+        return { consult:true, personal:true, commandGrant:'work_preference', sessionId:owner.sessionId };
     }
+    if (!this.harness || q.request.kind !== 'approval') return;
     if (q.via === 'botmeld_ask' && worker.role === 'worker') {
       const { directory, job } = q.request;
       const grant = directory?.remote
@@ -153,7 +160,8 @@ export class Decisions {
   private canGrant(q: RequestRecord) {
     const r = q.request;
     return q.via === 'native' && r.kind === 'approval' && r.operation === 'command' &&
-      !!r.command?.trim() && r.command.length <= maxManagedCommand && !r.reviewScope && !r.job && !r.directory && !r.files?.length;
+      !!r.command?.trim() && r.command.length <= maxManagedCommand && !r.reviewScope && !r.job && !r.directory && !r.files?.length &&
+      !humanOnly(r) && !r.restriction;
   }
   grantCommands(t: Task, owner: Member) {
     const policy = t.executorId && t.ownerId === owner.id && t.assignedBy === owner.id &&
@@ -168,17 +176,27 @@ export class Decisions {
   // can decide exactly one live call, under the same grant and task version.
   private referee(q: RequestRecord, path: string[]) {
     const f = q.referral;
-    if (!f || f.until <= this.clock() || q.reason === 'manual_required') return;
+    if (!f || this.unavailable(f) || q.reason === 'manual_required') return;
     const grant = this.approval(q, path);
     if (!grant?.consult || grant.commandGrant !== f.grant || grant.sessionId !== f.session) return;
     const r = this.route(q);
     if (r.available && !r.paused && r.revision === f.revision) return f;
   }
+  private unavailable(f: NonNullable<RequestRecord['referral']>) {
+    if (f.choice || f.response) return;
+    if (!f.compacting && f.until !== undefined && f.until <= this.clock()) return 'owner_timeout';
+    if (this.absent(f.session)) return 'owner_unavailable';
+  }
+  private absent(session: string) {
+    const owner = this.l.state(session);
+    return owner?.paused || owner?.review || owner?.recovery?.status === 'failed' || this.ownerAway?.(session);
+  }
   commandFor(id: string, session: string) {
     const q = this.records.get(id);
-    if (!q || q.request.kind !== 'approval') return;
+    if (!q) return;
     const f = this.referee(q, this.route(q).path);
-    if (f && !f.choice && f.session === session) {
+    if (f && !f.choice && !f.response && f.session === session) {
+      if (q.request.kind === 'question') return { question: q.request.questions[0] };
       const remote = q.request.directory?.remote;
       if (remote)
         return {
@@ -192,16 +210,23 @@ export class Decisions {
         };
       const worker = this.l.actor(q.executorSession);
       const owner = this.l.actor(session);
-      return { command: q.request.command, cwd: q.request.cwd, background: !!q.request.job, reviewScope:q.request.reviewScope, previousRun: q.request.job?.repeat,
+      return { command: q.request.command, cwd: q.request.cwd, files:q.request.files, grantRoot:q.request.grantRoot,
+        background: !!q.request.job, reviewScope:q.request.reviewScope, previousRun: q.request.job?.repeat,
         canGrantTaskCommands: !!(worker && owner && this.canGrant(q) && q.taskId && !this.l.task(q.taskId).routine &&
           this.harness?.taskCommandPolicy(worker, owner)) };
     }
   }
-  decide(id: string, session: string, decision: 'accept' | 'decline' | 'ask') {
+  decide(id: string, session: string, decision: 'accept' | 'decline' | 'ask' | 'answer_worker', text?: unknown) {
     const q = this.records.get(id);
     if (!q || !this.commandFor(id, session)) throw new Fault('stale_request', 409);
-    if (decision === 'ask') this.records.manual(id);
-    else this.records.refer(q, { ...q.referral!, choice: decision });
+    if (decision === 'ask') this.records.manual(id, 'owner_escalated');
+    else if (decision === 'answer_worker' && q.request.kind === 'question') {
+      const response = inputText(text, 8192);
+      messageAnswer(q.request, { answers: { answer: [response] } });
+      this.records.refer(q, { ...q.referral!, response });
+    } else if (decision !== 'answer_worker' && q.request.kind === 'approval' && q.request.choices.includes(decision)) {
+      this.records.refer(q, { ...q.referral!, choice: decision });
+    } else throw new Fault('invalid_decision', 400);
   }
   // Scope a refusal to one concrete Worker operation. Volatile call IDs
   // and the explanation may vary. Never reuse an affirmative decision.
@@ -234,7 +259,13 @@ export class Decisions {
         key = this.operation(q, path, this.approval(q, path)?.commandGrant);
       }
     }
-    return this.records.start(c, key);
+    const q = c.id.startsWith('rule_') && this.records.get(c.requestId);
+    const rule=q?this.rule(q,this.route(q).path):undefined;
+    return this.l.store.transaction(()=>{
+      if(q&&rule?.reason==='user_preapproval'&&rule.decision==='accept'&&this.preapproved?.(q,true)!=='accept')
+        throw new Fault('request_expired',409);
+      return this.records.start(c,key,rule?.reason);
+    });
   }
   referCommands() {
     const reviewing = new Set<string>();
@@ -242,10 +273,11 @@ export class Decisions {
     // simultaneous duplicate now sorts ahead of its original.
     const open = this.records.unresolved().sort((a,b)=>Number(!!b.referral)-Number(!!a.referral));
     for (const q of open) {
-      if (q.phase !== 'open' || !q.taskId || q.request.kind !== 'approval' || q.reason === 'manual_required') continue;
+      if (q.phase !== 'open' || !q.taskId || q.reason === 'manual_required' ||
+          (q.request.kind !== 'approval' && q.via !== 'botmeld_consult')) continue;
       const route = this.route(q);
       if (q.referral) {
-        if (!this.referee(q, route.path)) this.records.manual(q.requestId);
+        if (!this.referee(q, route.path)) this.records.manual(q.requestId, this.unavailable(q.referral));
         else {
           const key = this.operation(q, route.path, q.referral.grant);
           if (key) reviewing.add(key);
@@ -253,6 +285,7 @@ export class Decisions {
         continue;
       }
       if (!route.available || route.paused) continue;
+      if (q.request.kind === 'question' ? this.rule(q,route.path) : this.authorized(q)) continue;
       const grant = this.approval(q, route.path);
       if (!grant?.consult || !grant.commandGrant) continue;
       const key = this.operation(q, route.path, grant.commandGrant);
@@ -260,25 +293,41 @@ export class Decisions {
         if (reviewing.has(key) || this.records.declined(q, key)) continue;
         reviewing.add(key);
       }
-      const owner = this.l.state(grant.sessionId);
-      if (owner?.paused || owner?.review || owner?.recovery) continue;
+      if (this.absent(grant.sessionId)) {
+        this.records.manual(q.requestId, 'owner_unavailable');
+        continue;
+      }
       const t = this.l.task(q.taskId);
       this.l.store.transaction(() => {
-        this.records.refer(q, {session:grant.sessionId, revision:route.revision, grant:grant.commandGrant!, until:this.clock()+(this.harness?.accountReview() ? 120_000 : 45_000)});
+        this.records.refer(q, {session:grant.sessionId, revision:route.revision, grant:grant.commandGrant!});
         this.l.post(t, 'exception', t.ownerId, t.executorId!, {reason:'command_review',requestId:q.requestId});
       });
     }
   }
+  // An exact human response may cover an otherwise human-only command. It
+  // never widens the operation or overrides an unavailable engine choice.
+  private authorized(q: RequestRecord) {
+    const r = q.request;
+    if (q.via !== 'native' || r.kind !== 'approval' || r.operation !== 'command' || !r.command?.trim() ||
+        r.restriction || r.nested || r.reviewScope || r.job || r.directory || r.grantRoot || r.files?.length ||
+        !r.choices.includes('accept')) return;
+    const decision = this.preapproved?.(q);
+    if (decision && r.choices.includes(decision)) return decision;
+  }
   private rule(q: RequestRecord, path: string[]) {
     if (q.request.kind === 'approval') {
       if (q.reason === 'manual_required') return;
+      const decision = this.authorized(q);
+      if (decision) return { sessionId:q.executorSession, decision, reason:'user_preapproval' as const };
+      if (q.request.restriction || humanOnly(q.request) || !q.request.choices.includes('accept')) return;
       const referral = this.referee(q, path);
-      if (referral?.choice) return {sessionId:referral.session, decision:referral.choice};
+      if (referral?.choice) return {sessionId:referral.session, decision:referral.choice, reason:'owner_decided' as const};
+      if (q.referral) return;
       const grant = this.approval(q, path);
       const key = this.operation(q, path, grant?.commandGrant);
       if (key && this.records.declined(q, key))
-        return {sessionId:path[1] ?? q.executorSession, decision:'decline' as const};
-      if (grant?.automatic) return { sessionId: grant.sessionId, decision: 'accept' as const };
+        return {sessionId:path[1] ?? q.executorSession, decision:'decline' as const, reason:'previous_refusal' as const};
+      if (grant?.automatic) return { sessionId: grant.sessionId, decision: 'accept' as const, reason:'automatic_policy' as const };
       return;
     }
     if (
@@ -290,6 +339,11 @@ export class Decisions {
     )
       return;
     const question = q.request.questions[0]!;
+    if (q.referral) {
+      const referral = this.referee(q, path);
+      if (referral?.response) return {sessionId:referral.session, answer:referral.response, reason:'owner_decided' as const};
+      return;
+    }
     if (!question.options.length) return;
     const source = this.l.actor(q.executorSession);
     for (const sid of path) {
@@ -299,7 +353,7 @@ export class Decisions {
         .prepare('SELECT answer FROM routine_rules WHERE member=? AND question=?')
         .get(m.id, question.text);
       if (row && question.options.includes(String(row.answer)))
-        return { sessionId: sid, answer: String(row.answer) };
+        return { sessionId: sid, answer: String(row.answer), reason:'standing_answer' as const };
     }
   }
   preference(m: Member, question: unknown, answer: unknown) {
@@ -344,6 +398,7 @@ export class Decisions {
         reviewedAt: q.reviewedAt,
         updatedAt: q.updatedAt,
         reason: q.reason,
+        routingReason: q.routingReason,
         decision: q.answer && 'decision' in q.answer ? q.answer.decision : undefined,
       }));
   }
@@ -384,7 +439,7 @@ export class Decisions {
       );
     if (!manage) for (const item of items) {
       const r = item.request;
-      if (item.available && r.kind === 'approval' && (r.job || r.reviewScope)) {
+      if (item.available && r.kind === 'approval' && (r.job || r.reviewScope || humanOnly(r))) {
         item.request = { ...r, choices:r.choices.filter(c => c !== 'accept'),
           detail: r.detail+'\n请在管理设备上批准本次操作。 / Approve on a management device.' };
       }
@@ -451,6 +506,8 @@ export class Decisions {
       if (
         !current ||
         (q.request.kind === 'approval' && (!('decision' in c.answer) || c.answer.decision !== current.decision)) ||
+        (q.request.kind === 'question' && (!('answers' in c.answer) ||
+          c.answer.answers.answer?.length !== 1 || c.answer.answers.answer[0] !== current.answer)) ||
         c.sessionId !== current.sessionId ||
         c.id !== localId('rule', q.requestId, r.revision, current)
       )

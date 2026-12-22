@@ -51,6 +51,8 @@ export type Data = {
   timeline?: Timeline;
   board?: Board;
   desk?: Desk;
+  // Read-only graph inputs while switching conversations within the same project.
+  projectActivity?: { projectId: string; tasks: Desk['current']; posts: Board['items'] };
   issues: Issue[];
   inbox: Attention[];
   openItem?: string;
@@ -176,6 +178,7 @@ export class Client {
     };
   };
   private patch(change: Partial<Data>) {
+    if (change.scopeVersion !== undefined) change.projectActivity = undefined;
     this.data = { ...this.data, ...change };
     this.listeners.forEach((fn) => fn());
     if (change.drafts || change.staged || change.outbox || change.status === 'ready') this.syncDrafts();
@@ -390,11 +393,23 @@ export class Client {
     this.patch({ status: 'pair' });
   }
   async select(sessionId: string, created = false) {
-    if (!created && !this.data.home?.members.some((m) => m.sessionId === sessionId)) return;
-    if (this.data.selected === sessionId) return;
+    const { home, selected, desk, board } = this.data;
+    const next = home?.members.find((m) => m.sessionId === sessionId);
+    if (!created && !next) return;
+    if (selected === sessionId) return;
+    const prior = home?.members.find((m) => m.sessionId === selected);
+    let projectActivity: Data['projectActivity'];
+    if (next?.scope.kind === 'project' && prior?.scope.kind === 'project' && prior.scope.id === next.scope.id) {
+      // Project tasks and posts are shared. A Bot's commands, subscriptions and
+      // timeline still need a fresh read. Keep the same snapshot through rapid clicks.
+      projectActivity = desk && board
+        ? { projectId: next.scope.id, tasks: [...desk.current, ...desk.history], posts: board.items }
+        : this.data.projectActivity;
+    }
     this.collecting = undefined;
     this.patch({
       selected: sessionId,
+      projectActivity,
       timeline: undefined,
       desk: undefined,
       board: undefined,
@@ -584,6 +599,7 @@ export class Client {
         selected: pick,
         desk,
         board,
+        projectActivity: undefined,
         timeline,
         inbox,
         issues: issues.items,

@@ -1,3 +1,6 @@
+import { Protection } from './protected-services.ts';
+import { inspectOperation } from './service-host.ts';
+import { serviceTools, previouslyApproved, captureInstruction } from './service-tools.ts';
 import { FailureLoop } from './work/failure-loop.ts';
 import { BackgroundJobs, type JobOptions } from './work/jobs.ts';
 import { DirectoryAccess } from './directory-access.ts';
@@ -200,6 +203,23 @@ export class Runtime {
   readonly devices: Devices;
   readonly deviceActions: DeviceActions;
   readonly decisions: Decisions;
+  readonly protection: Protection;
+  protectionDecision(data:unknown,device:string) {
+    if(device!=='server'&&!this.devices.device(device).manage)throw new Fault('device_admin_required',403);
+    const result=this.protection.decide(data,device,(proposal,id,status)=>{
+      const m=this.work.ledger.actor(proposal.session);
+      if(!m||m.archived||m.departure)return;
+      if(m.role==='worker'){
+        const t=this.work.ledger.current(m.id);
+        if(!t || t.id!==proposal.task || t.stop || t.stale)return;
+      }
+      // A status event, never a replay of the shell command or synthetic user consent.
+      this.enqueue(m,{id:'notice_'+digest([id,status]).slice(0,36),sessionId:m.sessionId,senderId:'BotMeld',
+        taskId:proposal.task,text:'Authorization update '+id+' = '+status+'. Check operation_status and existing results first. Continue only outstanding authorized steps. Never retry a denied, revoked, superseded or already executed operation.'});
+    });
+    this.schedule();
+    return result;
+  }
   readonly inbox: Inbox;
   private readonly stopping = new Set<string>();
   private readonly options: Options;
@@ -297,9 +317,17 @@ export class Runtime {
     this.decisions = this.work.decisions;
     if (options.harness || options.chatEngines)
       this.harness = new Harness(this.work, options.harness ?? {}, (scope) => this.work.files.writable(scope), options.fixedApproval ?? options.session?.approvalPolicy, this.devices, options.projectCommandReviewer);
+    this.protection = new Protection(store,this.clock);
+    if(this.harness){
+      this.harness.protection=this.protection;
+      this.harness.ownsChild=(sid,pid)=>this.slots.get(sid)?.host?.ownsChild(pid)===true;
+    }
+    this.decisions.ownerAway=sid=>!!this.native?.away(sid);
+    this.decisions.preapproved=(q,consume)=>previouslyApproved(this,q,consume);
     this.decisions.harness = this.harness;
     this.decisions.remote = () => this.directories?.remote;
     this.work.jobs = new BackgroundJobs(this.work,this.clock,()=>this.schedule(),this.harness,options.jobs);
+    this.work.jobs.protection=this.protection;
     this.work.board.routines.runs.canSearch = (member) => member.provider !== 'antigravity' && !!this.harness?.effective(member).web;
     this.deviceActions = new DeviceActions(this.devices, this.work);
     this.inbox = new Inbox(store, this.decisions, this.deviceActions.registry);
@@ -774,6 +802,8 @@ export class Runtime {
       if (slot.state.archived && (c.kind !== 'message' || !this.work.ledger.actor(c.sessionId)))
         throw new Fault('archived', 409);
       const receipt = this.store.transaction(() => {
+        if(c.kind==='message'&&!signal&&!c.references?.length&&!c.attachments?.length&&!c.taskId)
+          captureInstruction(this,slot.state,c.id,c.text,this.store.sourceDevice(c.id));
         const recipient = this.work.ledger.actor(c.sessionId);
         const admitted = this.messages.accept(
           slot.state, c, { id: c.id, sessionId: c.sessionId }, signal,
@@ -918,10 +948,16 @@ export class Runtime {
         const remember = 'decision' in answer && answer.rememberRead;
         const projectGrant = 'decision' in answer && answer.rememberProject;
         const dir = request.request.kind === 'approval' && request.request.directory;
-        if (request.request.kind === 'approval' && (request.request.job || request.request.reviewScope) && 'decision' in answer &&
+        if (request.request.kind === 'approval' && (request.request.job || request.request.reviewScope || request.request.humanOnly) && 'decision' in answer &&
             answer.decision === 'accept' && !c.id.startsWith('rule_') &&
             (!device || (device !== 'server' && !this.devices.device(device).manage)))
           throw new Fault('device_admin_required',403);
+        if(request.request.kind==='approval'&&'decision' in answer&&answer.decision==='accept'){
+          const req=request.request;
+          if(req.humanOnly&&(remember||projectGrant))throw new Fault('invalid_decision',400);
+          if(req.protectionTarget && inspectOperation(this.protection,req,pid=>s.host?.ownsChild(pid)===true).target!==req.protectionTarget)
+            throw new Fault('stale_settings',409);
+        }
         if (projectGrant) {
           const host = s.host;
           const harness = this.harness;
@@ -1718,6 +1754,15 @@ export class Runtime {
           break;
         case 'request.opened':
           if (active.questions.some((q) => q.requestId === event.requestId)) return;
+          if(event.request.kind==='approval' && !event.request.directory && !event.request.job) {
+            const req=event.request;
+            try {
+              const impact=inspectOperation(this.protection,req,pid=>s.host?.ownsChild(pid)===true);
+              if(impact.kind!=='ordinary')event.request={...req,humanOnly:true,protectionTarget:impact.target,detail:impact.reason+'\n'+req.detail};
+            } catch {
+              event.request={...req,humanOnly:true,detail:'无法核实保护配置或操作目标 / Unable to verify protection or target\n'+req.detail};
+            }
+          }
           {
             const delivery = this.work.ledger.delivery(turnId);
             const d =
@@ -2207,6 +2252,7 @@ export class Runtime {
         : 'You are an execution worker. Focus on the assigned task, supporting evidence, risks, and deliverables. Respond to direct user intervention.';
     const managedTools =
       member && !member.quick ? [...workTools(this.work, member, state, (provider) => this.inspect(provider)), ...this.notes.tools(state)] : [];
+    if(member)managedTools.push(...serviceTools(this,state,member));
     if (member?.role === 'bot' && !member.quick) managedTools.push(this.continuity.history.tool(state));
     if (member && !member.quick) managedTools.push(...this.continuity.history.archiveTools(state));
     if (member && (!member.quick || !provider)) {
@@ -2276,9 +2322,10 @@ export class Runtime {
     const tools = [...managedTools, ...(this.options.toolsFor?.(state.id) ?? [])];
     const instructions = [
       defaults,
+      member && !member.quick && 'Check protected_services_list before affecting host services, live config, network or processes. Propose changes only with protected_services_propose. Use operation_propose early for protected commands, continue independent work while pending, wait only for dependent steps, verify results before resuming. Never evade a pending or refused operation by changing command, executor or engine.',
       policy &&
         (policy.account
-          ? 'Personal server-account access for this Bot only: use native commands and file tools for authorized work, including outside the workspace and online. Respect explicit directory limits. Ask the human before destructive, privileged, credential-related or system changes. Never transfer this grant to a Worker.'
+          ? 'Personal server-account access for this Bot only: use native commands and file tools for authorized work, including outside the workspace and online. Respect explicit directory limits. Decide ordinary work yourself. Require human approval for protected operations, credential exposure or irreversible loss. Never transfer this grant to a Worker.'
           : policy.write
           ? 'Work only inside this workspace. Confirm destructive or external actions with the user unless already authorized. Respect project rules. Never expose credentials.'
           : projectAccess
@@ -2361,6 +2408,7 @@ export class Runtime {
               cwd,
               policy,
               tools,
+              protectedWrite: (path:string)=>inspectOperation(this.protection,{files:[{path,operation:'update'}]}).kind!=='ordinary',
               approvals: !!approval && approval.approvalPolicy !== 'never',
               instructions:
                 instructions +
@@ -3181,6 +3229,7 @@ export class Runtime {
     if(!this.work.draining)this.work.board.due();
     this.uploads.sweep();
     this.deviceActions.sweep();
+    this.protection.expire();
     this.monitors.tick();
     this.native?.sweep();
     const pressure = this.options.pressure?.() ?? false;

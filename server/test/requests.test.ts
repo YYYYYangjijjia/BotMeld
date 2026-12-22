@@ -499,8 +499,10 @@ test('a nonblocking native hint cannot interrupt its parent or authorize a diffe
 });
 
 test('revoking a standing preference during dispatch falls back to the same human card without a retry loop', async (t) => {
-  const { a, app, cmd, l, task, pending } = project(t);
-  const id = task(a, 'routine', 'routine');
+  const { a, app, cmd, chat, state, pending } = project(t);
+  // A Bot without an assigning Bot still uses the human fallback.
+  await chat(a, 'Test tool:' + JSON.stringify({tool:'botmeld_consult',
+    args:{question:'Sample policy?',options:['include','exclude']}}));
   await until(() => pending().length === 1);
   const card = pending(a)[0]!;
   const change = (answer: string | null) => cmd(a, 'preference', { question: 'Sample policy?', answer });
@@ -521,7 +523,7 @@ test('revoking a standing preference during dispatch falls back to the same huma
     requestId: card.requestId,
     text: 'exclude',
   });
-  await until(() => l.task(id).status === 'submitted');
+  await until(() => !state(a)?.active);
   assert.equal(app.decisions.get(card.requestId)?.actor, 'user');
 });
 
@@ -765,17 +767,105 @@ test('a coordinator answers directly or forwards one task without an intermediat
   assert.ok(replies(a).length);
 });
 
-test('an unavailable command reviewer returns the single live approval to the user on timeout',async t=>{
+test('an unanswered ordinary Worker question goes to the current assigning Bot, not its creator or the team lead', async t => {
+  const {a,b,c,bob,app,cmd,task,l,w,history,pending} = project(t);
+  const temporary = cmd(c, 'worker', {name:'Loan'});
+  const id = task(b,'clarify','routine',{workerId:temporary.memberId});
+  await until(()=>l.task(id).status==='submitted');
+  const q = history(b).find(v=>v.taskId===id)!;
+  assert.equal(q.viaSession,b);
+  assert.equal(q.actor,'member');
+  assert.equal(q.routingReason,'owner_decided');
+  assert.equal(w.read(bob.memberId!,id,1).markdown,'include');
+  assert.deepEqual(q.timeline.slice(0,4).map(v=>v.reason),
+    ['work_preference','owner_review','owner_started','owner_decided']);
+  assert.ok(q.timeline.every(v=>v.at>0));
+  assert.equal(history(c).length,0);
+  assert.equal(pending().length,0);
+  assert.equal(l.task(id).commandPolicy,undefined);
+  assert.ok(app.inbox.page('test').items.every(item=>item.taskId!==id || !item.notify));
+  const escalated = task(a,'ask human','routine',{ownerId:bob.memberId});
+  await until(()=>pending(a).some(v=>v.taskId===escalated && v.routingReason==='owner_escalated'));
+  assert.equal(pending().length,1);
+  assert.equal(pending()[0]?.request.kind,'question');
+});
+
+test('a queued owner review does not time out during an unrelated chat, only after its own turn starts',async t=>{
   let now = Date.now();
-  const {app,a,task,pending,related} = project(t,{harness:{},clock:()=>now});
+  const {app,a,task,pending,related,chat,state,l,store} = project(t,{harness:{},clock:()=>now});
+  await chat(a,'hold','busy-owner');
+  await until(()=>state(a)?.active?.phase==='running');
   const id = task(a,'hold review','approval:node --test');
   await until(()=>related(a).some(q=>q.taskId===id && q.automatic===a));
+  const requestId = related(a).find(v=>v.taskId===id)!.requestId;
+  now+=300_000;
+  await app.sweep();
+  assert.equal(app.decisions.records.get(requestId)?.referral?.until,undefined);
   assert.equal(pending(a).length,0);
-  now+=46_000;
+  await app.command({kind:'stop',sessionId:a,id:'release-owner',turnId:'busy-owner'});
+  await until(()=>app.decisions.records.get(requestId)?.referral?.until!==undefined);
+  assert.equal(app.decisions.records.get(requestId)?.referral?.until,now+45_000);
+  assert.equal(app.decisions.get(requestId)?.routingReason,'owner_started');
+  const owner = l.state(a)!;
+  const compact = {turnId:owner.active!.turnId,itemId:'fold',tool:'contextCompaction'};
+  now+=20_000;
+  store.record(owner,{type:'tool.started',...compact},'codex');
+  now+=120_000;
+  await app.sweep();
+  assert.equal(pending(a).length,0);
+  store.record(owner,{type:'tool.completed',...compact,status:'completed'},'codex');
+  assert.equal(app.decisions.records.get(requestId)?.referral?.until,now+25_000);
+  now+=26_000;
   await app.sweep();
   await until(()=>pending(a).some(q=>q.taskId===id));
   assert.equal(pending(a).length,1);
   assert.equal(pending(a)[0]?.reason,'manual_required');
+  assert.equal(pending(a)[0]?.routingReason,'owner_timeout');
+  assert.throws(()=>app.decisions.decide(requestId,a,'accept'),/stale_request/);
+});
+
+test('an owner without a managed session escalates once without losing the Worker question', async t => {
+  const {a,app,task,pending} = project(t);
+  app.decisions.ownerAway = sid => sid===a;
+  const id = task(a,'clarify','routine');
+  await until(()=>pending(a).some(v=>v.taskId===id && v.routingReason==='owner_unavailable'));
+  app.decisions.ownerAway = () => false;
+  await app.sweep();
+  assert.equal(pending(a).length,1);
+  assert.equal(app.decisions.records.get(pending(a)[0]!.requestId)?.referral,undefined);
+});
+
+test('human protection overrides the owner, task and automatic rules but accepts exact human authorization only',async t=>{
+  const {app,a,task,pending,l,history} = project(t,{harness:{},projectCommandReviewer:true});
+  const records = app.decisions.records;
+  const observe = records.observe.bind(records);
+  records.observe = (state,q,at) => {
+    if (q.request.kind === 'approval') {
+      Object.assign(q.request,{humanOnly:true});
+      if (q.request.command==='ls -l') q.request.restriction='broader_permission';
+    }
+    observe(state,q,at);
+  };
+  const id = task(a,'owner approves','approval:ls -la .');
+  await until(()=>pending(a).some(q=>q.taskId===id));
+  const row = pending(a)[0]!;
+  assert.equal(row.routingReason,'mandatory_protection');
+  assert.equal(row.commandGrant,undefined);
+  assert.equal(app.decisions.commandFor(row.requestId,a),undefined);
+  assert.throws(()=>app.decisions.decide(row.requestId,a,'accept'),/stale_request/);
+  assert.equal(app.decisions.automatic().length,0);
+  const card = app.decisions.list(a,undefined,'pending',0,id,undefined,false).items[0]!;
+  assert.ok(card.request.kind==='approval' && !card.request.choices.includes('accept'));
+  app.decisions.preapproved = q => q.requestId===row.requestId ? 'accept' : undefined;
+  await app.sweep();
+  await until(()=>l.task(id).status==='submitted');
+  assert.equal(history(a).find(q=>q.taskId===id)?.routingReason,'user_preapproval');
+  let calls=0;
+  app.decisions.preapproved = () => { calls++;return 'accept'; };
+  const restricted = task(a,'owner approves','approval:ls -l');
+  await until(()=>pending(a).some(q=>q.taskId===restricted));
+  assert.equal(pending(a)[0]?.routingReason,'engine_restriction');
+  assert.equal(calls,0);
 });
 
 test('the original project Bot can return a submitted report to the responsible Bot, never accept for it or replay after acceptance',async t=>{

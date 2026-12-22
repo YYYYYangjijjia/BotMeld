@@ -574,3 +574,35 @@ kbd {
 .form .directory-entry { gap: 6px; min-width: 0; }
 .form .directory-entry .item { min-width: 0; }
 .form .directory-entry select { flex: none; width: min(40%, 9rem); }
+.protection > .actions [role='alert'] {
+  flex-basis: 100%;
+}
+.protection .native-setting {
+  min-height: 48px;
+  padding-block: 9px;
+}
+.protection .native-setting + .native-setting,
+.protection-review + .protection-review {
+  border-top: 1px solid var(--line);
+}
+.protection-review {
+  overflow-wrap: anywhere;
+  padding-block: 10px;
+}
+.protection-review summary {
+  cursor: pointer;
+}
+.protection-review pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: min(30dvh, 18rem);
+  overflow: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.protection-diff {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  margin-block: 10px;
+}

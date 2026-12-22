@@ -1,3 +1,4 @@
+import { inspectOperation } from './service-host.ts';
 import {
   closeSync,
   fchmodSync,
@@ -765,6 +766,8 @@ export class DirectoryAccess {
             const inherited = rule && !within(parent, rule.path);
             if (rule && inherited && !within(this.homePath(this.locate(parent).abs) ?? '', rule.path))
               throw blocked();
+            const impact=inspectOperation(this.app.protection,{files:[{operation:'update',path:this.locate(path).abs}]});
+            if(impact.kind!=='ordinary')throw new Fault('explicit_approval_required',403);
             const content = a.content;
             const result = this.walk(parent, inherited ? undefined : rule, (dir) =>
               writeText(dir, path.slice(parent.length + 1), content, a.revision),

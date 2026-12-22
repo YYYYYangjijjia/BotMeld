@@ -53,6 +53,7 @@ export function workspace(app: Runtime, device = 'server') {
     }));
   return {
     ...snapshot,
+    protectedServices: app.protection.info(),
     nativeHarness: !!app.harness,
     chatEngines: app.chatEngines,
     managedEngines: app.chatEngines,

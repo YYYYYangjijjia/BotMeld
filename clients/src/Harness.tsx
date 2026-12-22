@@ -1,4 +1,5 @@
 import { tr } from './locale.ts';
+import { ProtectionLink } from './ProtectedServices.tsx';
 import { useState } from 'react';
 import { Minimize2, FolderLock, Blocks, BookOpen, RotateCcw } from 'lucide-react';
 import type { HarnessView } from './api.ts';
@@ -8,7 +9,8 @@ import { Footer, Row, Loading, Field } from './shared.tsx';
 type Target = { memberId?: string; projectId?: string };
 export function HarnessLink(target: Target) {
   const { home, data, open } = useUI();
-  if (!home.nativeHarness || !data.account?.manage) return null;
+  if (!home.nativeHarness || !data.account?.manage)
+    return target.memberId || target.projectId ? null : <ProtectionLink />;
   return (
     <Row
       icon={Blocks}
@@ -226,6 +228,7 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
           detail={memberId ? tr('单独设置，Worker 随任务继承') : tr('设置所有 Bot 的默认目录权限')}
           onClick={()=>open({kind:'directories',memberId})} />
       )}
+      {(global || account) && <ProtectionLink />}
       <section>
         <Row
           icon={BookOpen}

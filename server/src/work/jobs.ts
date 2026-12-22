@@ -1,3 +1,4 @@
+import { inspectOperation } from '../service-host.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -105,6 +106,7 @@ function observation(x: unknown): Observation {
 
 export type JobOptions = { profiles?: Profile[]; runner?: Runner; nodes?: JobNode[] };
 export class BackgroundJobs {
+  protection?: import('../protected-services.ts').Protection;
   private readonly work: WorkService;
   private readonly clock: () => number;
   private readonly schedule: () => void;
@@ -459,8 +461,9 @@ export class BackgroundJobs {
         if (!st.isFile() || st.nlink !== 1 || st.size > 2 * 1024 * 1024) return;
         const bytes = readFileSync(fd);
         const sha256 = createHash('sha256').update(bytes).digest('hex');
-        const sensitive = needsHuman(command) || needsHuman(bytes.toString());
-        return { cwd, sha256, sensitive };
+        const impact=this.protection && inspectOperation(this.protection,{command,cwd,script:bytes.toString()});
+        const sensitive = !!impact && impact.kind!=='ordinary' || (!this.harness?.effective(owner).account && (needsHuman(command) || needsHuman(bytes.toString())));
+        return { cwd, sha256, sensitive,impact };
       } finally {
         closeSync(fd);
       }
@@ -526,6 +529,8 @@ export class BackgroundJobs {
         sensitive = needsHuman(profile.argv.join(' '));
       }
     }
+    const hit=this.protection && 'argv' in launch ? inspectOperation(this.protection,{argv:launch.argv,command:launch.argv.join(' '),cwd:launch.cwd}):undefined;
+    if(hit && hit.kind!=='ordinary'){sensitive=true;needsReview=true;}
     const launchHash = digest([host, 'argv' in launch ? { cwd: launch.cwd, argv: launch.argv } : launch]);
     const row = this.db
       .prepare(
@@ -552,13 +557,14 @@ export class BackgroundJobs {
       host,
       launch,
       t.experiment?.grant,
+      hit?.target,
       repeat,
     ]);
     const job =
       needsReview || last
         ? { pin, policy: policy?.version ?? '', reviewable: !!policy?.reviewable && !sensitive, repeat }
         : undefined;
-    return { host, nodeId, command, launch, launchHash, job };
+    return { host, nodeId, command, launch, launchHash, job,hit };
   }
   tools(m: Member, current: () => string): LocalTool[] {
     if (m.role !== 'worker' || m.scope.kind !== 'project') return [];
@@ -629,13 +635,14 @@ export class BackgroundJobs {
           cwd: plan.launch.cwd,
           job,
           choices: ['decline', 'accept'],
-          detail: last
+          ...(plan.hit&&plan.hit.kind!=='ordinary'&&{humanOnly:true as const}),
+          detail: (plan.hit?.reason??'') + (last
             ? '上次作业已结束（' +
               last.status +
               '，退出码 ' +
               last.exitCode +
               '）。批准后将重新运行一次，可能重复写入结果。 / Run this job again once. Outputs may be overwritten.'
-            : '仅批准本次后台作业，以服务器账号运行。 / Run once as the server account.',
+            : '仅批准本次后台作业，以服务器账号运行。 / Run once as the server account.'),
         },
         accept: (id) => this.invoke(m, turn, original, { id, pin: job.pin }),
       };

@@ -180,6 +180,44 @@ test('disconnect after Server commit, offline draft and restart replay only ordi
   assert.equal(JSON.parse(vault.contents).outbox.length, 0);
 });
 
+test('only same-project switches bridge the graph while the new Bot is loading', async (t) => {
+  const { bridge, grant, cmd } = await setup(t);
+  cmd('home', 'project', {
+    projectId: 'sample', name: '课题组', coordinatorName: 'Alice', team: [{ name: 'Bob', title: '分析' }],
+  });
+  cmd('other', 'project', { projectId: 'other', name: '其他项目', coordinatorName: 'Carol' });
+  const client = new Client(bridge);
+  t.after(client.start());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => !!client.snapshot().board);
+  const member = (name: string) => client.snapshot().home!.members.find((m) => m.name === name)!;
+  const alice = member('Alice'), bob = member('Bob'), carol = member('Carol');
+  await client.select(alice.sessionId);
+  await until(() => client.snapshot().desk?.botId === alice.id);
+  const posts = client.snapshot().board!.items;
+  const original = bridge.call;
+  const hold = Promise.withResolvers<void>();
+  t.after(() => hold.resolve());
+  bridge.call = async (key, params) => {
+    if (key === 'desk') await hold.promise;
+    return original(key, params);
+  };
+  for (const m of [bob, alice, bob]) {
+    await client.select(m.sessionId);
+    const data = client.snapshot();
+    assert.equal(data.projectActivity?.posts, posts);
+    assert.equal(data.desk, undefined);
+    assert.equal(data.timeline, undefined);
+    assert.equal(data.board, undefined);
+  }
+  await client.select(carol.sessionId);
+  assert.equal(client.snapshot().projectActivity, undefined);
+  hold.resolve();
+  await until(() => client.snapshot().desk?.botId === carol.id);
+  assert.equal(client.snapshot().projectActivity, undefined);
+});
+
 test('late timeline cannot replace the next session, and device revocation closes every surface', async (t) => {
   const { bridge, grant, w, admin, chat, vault } = await setup(t);
   w.register('alice');

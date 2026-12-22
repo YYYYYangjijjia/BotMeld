@@ -455,6 +455,10 @@ export class CodexSession {
   get activeTurn() {
     return this.running?.id;
   }
+  ownsChild(pid: number) {
+    // A shared desktop daemon can own unrelated sessions and their children.
+    return !this.closed && !this.shared && (this.host?.ownsChild(pid) ?? false);
+  }
   get busy() {
     return !!this.running || this.requests.size > 0;
   }
