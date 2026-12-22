@@ -153,7 +153,7 @@ export class Decisions {
   private canGrant(q: RequestRecord) {
     const r = q.request;
     return q.via === 'native' && r.kind === 'approval' && r.operation === 'command' &&
-      !!r.command?.trim() && r.command.length <= maxManagedCommand && !r.job && !r.directory && !r.files?.length;
+      !!r.command?.trim() && r.command.length <= maxManagedCommand && !r.reviewScope && !r.job && !r.directory && !r.files?.length;
   }
   grantCommands(t: Task, owner: Member) {
     const policy = t.executorId && t.ownerId === owner.id && t.assignedBy === owner.id &&
@@ -192,7 +192,7 @@ export class Decisions {
         };
       const worker = this.l.actor(q.executorSession);
       const owner = this.l.actor(session);
-      return { command: q.request.command, cwd: q.request.cwd, background: !!q.request.job,
+      return { command: q.request.command, cwd: q.request.cwd, background: !!q.request.job, reviewScope:q.request.reviewScope, previousRun: q.request.job?.repeat,
         canGrantTaskCommands: !!(worker && owner && this.canGrant(q) && q.taskId && !this.l.task(q.taskId).routine &&
           this.harness?.taskCommandPolicy(worker, owner)) };
     }
@@ -223,7 +223,7 @@ export class Decisions {
          remote.folderIdentity,remote.nodeVersion,remote.roleVersion,remote.mode,remote.scope,remote.minutes]
       : r.directory;
     return digest([q.taskId, q.run, q.taskVersion, q.binding, q.via, path, epochs, policy, t.commandPolicy,
-      r.operation, r.cwd, r.command, r.files, target, r.grantRoot, r.restriction, r.job, r.nested]);
+      r.operation, r.cwd, r.command, r.files, target, r.grantRoot, r.restriction, r.job, r.nested, ...(r.reviewScope ? [r.reviewScope] : [])]);
   }
   start(c: Answer) {
     let key: string | undefined;
@@ -354,6 +354,7 @@ export class Decisions {
     after = 0,
     taskId?: string,
     requestId?: string,
+    manage = true,
   ) {
     if (sessionId !== undefined) safeId(sessionId);
     if (projectId !== undefined) safeId(projectId);
@@ -381,6 +382,13 @@ export class Decisions {
           (!taskId || taskId === q.taskId) &&
           (scope !== 'pending' || (q.available && !q.automatic)),
       );
+    if (!manage) for (const item of items) {
+      const r = item.request;
+      if (item.available && r.kind === 'approval' && (r.job || r.reviewScope)) {
+        item.request = { ...r, choices:r.choices.filter(c => c !== 'accept'),
+          detail: r.detail+'\n请在管理设备上批准本次操作。 / Approve on a management device.' };
+      }
+    }
     return { items, after: rows.at(-1)?.seq ?? after, cursor: this.l.store.latest(), more };
   }
   counts() {

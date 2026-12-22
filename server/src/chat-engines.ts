@@ -77,6 +77,13 @@ function workspace(root: string, provider: ChatProvider) {
   return cwd;
 }
 
+export function acpOnce(options: unknown[]) {
+  for (const option of options) {
+    if (record(option) && option.kind === 'allow_once' &&
+        typeof option.optionId === 'string' && option.optionId.trim()) return option.optionId;
+  }
+}
+
 // AGY 1.6 reports MCP calls as execute. Distinguish them by structured
 // provider fields only, never a human-readable title containing a tool name.
 // ManagedTools then checks the live catalog; the relay authorizes the actual
@@ -419,7 +426,12 @@ export class ChatSession {
             Array.isArray(value.options)
           ) {
             const tc = value.toolCall;
-            const once = value.options.find((o) => record(o) && o.kind === 'allow_once');
+            const once = acpOnce(value.options);
+            // Never present a one-time approval that the provider cannot apply.
+            if (!once) {
+              wire.decline(id, -32602, 'No allow_once option for this operation. Request a one-time decision.');
+              return;
+            }
             const name = acpToolName(tc);
             const turn = this.running;
             this.ack(turn);
@@ -430,8 +442,8 @@ export class ChatSession {
                 if (reason) return wire.decline(id, -32602, reason);
                 wire.respond(id, {
                   outcome:
-                    ok && typeof once?.optionId === 'string'
-                      ? { outcome: 'selected', optionId: once.optionId }
+                    ok
+                      ? { outcome: 'selected', optionId: once }
                       : { outcome: 'cancelled' },
                 });
               }

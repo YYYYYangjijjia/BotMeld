@@ -61,6 +61,12 @@ function assigned(text) {
   if (!brief && !text.startsWith('The human updated this assignment.')) return false;
   assignment = JSON.parse(text.slice(text.indexOf('{')));
   const { taskId, version } = assignment;
+  if (brief && assignment.brief.startsWith('repeat-job:')) {
+    const cmd=assignment.brief.slice('repeat-job:'.length);
+    const op=cmd==='profile'?{profileId:'compute'}:cmd==='remote'?{delegated:true}:{command:cmd};
+    call('job','work_job',{taskId,version,action:'start',...op,key:assignment.continuation?'next':'first',next:'verify'});
+    return true;
+  }
   if (brief && assignment.brief.startsWith('local-job:')) {
     if (assignment.continuation) call('submitted','work_submit',{key:'finished',taskId,version,summary:'done',markdown:'done'});
     else call('job','work_job',{taskId,version,action:'start',command:assignment.brief.slice(10),key:'audit',next:'verify'});
@@ -177,7 +183,9 @@ function assigned(text) {
     send({
       id: 'needs-decision',
       method: 'item/commandExecution/requestApproval',
-      params: { threadId, turnId, itemId: 'request', command: assignment.brief === 'approval:long-risk' ? 'python3 ' + ' '.repeat(9100) + '&& sudo reboot' : assignment.brief.slice(9),
+      params: { threadId, turnId, itemId: 'request',
+        ...(assignment.brief==='approval:network-probe' && {additionalPermissions:{network:{enabled:true}}}),
+        command: assignment.brief === 'approval:long-risk' ? 'python3 ' + ' '.repeat(9100) + '&& sudo reboot' : assignment.brief.slice(9),
         cwd: process.cwd(), availableDecisions: ['accept', 'decline'] },
     });
   } else if (assignment.brief === 'nested') {

@@ -177,6 +177,13 @@ test('approval choices follow the actual server offer, secret questions never en
       assert.throws(() => session.answer(ask.requestId, { decision: 'decline' }), {
         code: 'invalid_decision',
       });
+    } else if (mode === 'expanded') {
+      assert.equal(ask.request.reviewScope,'network');
+      assert.deepEqual(ask.request.choices,['accept','cancel']);
+      assert.match(ask.request.detail,/Network access/);
+      session.answer(ask.requestId, {decision:'accept'});
+      await until(()=>!session.busy);
+      continue;
     } else {
       assert.equal(ask.request.operation, mode === 'file' ? 'file' : 'command');
       assert.equal(
@@ -217,4 +224,15 @@ test('error classes are structured and tool snapshots flag truncation', () => {
   assert.equal(tool?.type, 'tool.completed');
   assert.equal(tool.output?.length, 65536);
   assert.ok(tool.truncated);
+});
+
+test('a network decision cannot silently authorize unrelated permissions',async()=>{
+  const {parseRequest}=await import('../src/codex/requests.ts');
+  const base={itemId:'request',command:'echo example',availableDecisions:['accept','decline']};
+  for(const extra of [{network:{enabled:true,other:true}},{network:{enabled:true},fileSystem:{write:['/']}}]){
+    const req=parseRequest('item/commandExecution/requestApproval',{...base,additionalPermissions:extra});
+    assert.ok(req?.kind==='approval');
+    assert.equal(req.restriction,'broader_permission');
+    assert.ok(!req.choices.includes('accept'));
+  }
 });

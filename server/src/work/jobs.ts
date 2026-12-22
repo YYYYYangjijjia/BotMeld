@@ -141,6 +141,16 @@ export class BackgroundJobs {
     const row = this.db.prepare('SELECT data FROM work_jobs WHERE id=?').get(id);
     if (row) return JSON.parse(String(row.data));
   }
+  // Reserve capacity while a launch is under review. A later wait or
+  // unreviewed launch cannot consume the slot promised by the approval.
+  private atCapacity() {
+    const row = this.db.prepare(
+      `SELECT (SELECT count(*) FROM work_jobs WHERE pending=1) +
+              (SELECT count(*) FROM request_records WHERE phase IN ('open','received')
+               AND json_type(data,'$.request.job')='object') AS slots`,
+    ).get()!;
+    return Number(row.slots) >= 16;
+  }
   private active(): Job[] {
     return this.db
       .prepare('SELECT data FROM work_jobs WHERE pending=1')
@@ -426,8 +436,7 @@ export class BackgroundJobs {
       t.experiment ||
       t.routine ||
       t.stop ||
-      !projectRun(cwd, command) ||
-      needsHuman(command)
+      !projectRun(cwd, command)
     )
       return;
     const [bin, script, ...rest] = command.trim().split(/ +/);
@@ -450,10 +459,8 @@ export class BackgroundJobs {
         if (!st.isFile() || st.nlink !== 1 || st.size > 2 * 1024 * 1024) return;
         const bytes = readFileSync(fd);
         const sha256 = createHash('sha256').update(bytes).digest('hex');
-        const sensitive = needsHuman(bytes.toString());
-        const reviewable = policy.reviewable && !sensitive;
-        const pin = digest([t.id, t.version, t.run, m.id, t.ownerId, policy.version, cwd, command, sha256]);
-        return { cwd, sha256, sensitive, job: { pin, policy: policy.version, reviewable } };
+        const sensitive = needsHuman(command) || needsHuman(bytes.toString());
+        return { cwd, sha256, sensitive };
       } finally {
         closeSync(fd);
       }
@@ -462,11 +469,102 @@ export class BackgroundJobs {
       throw e;
     }
   }
+  // Resolve the exact target before showing a decision. Recompute on acceptance
+  // to detect a replaced task, script, grant or prior run. An acknowledged rerun
+  // uses a fresh operation key and cannot silently reuse a past approval.
+  private plan(m: Member, t: Task, a: Dict) {
+    if (
+      a.action !== 'start' ||
+      a.seconds !== undefined ||
+      a.boardAfter !== undefined ||
+      [a.command, a.profileId, a.delegated].filter((x) => x !== undefined).length !== 1
+    )
+      throw new Fault('invalid_job', 400);
+    const owner = this.work.ledger.member(t.ownerId);
+    let host = 'local',
+      nodeId: string | undefined,
+      command: string,
+      launch: NonNullable<Operation['launch']>;
+    let needsReview = false,
+      sensitive = false;
+    if (a.delegated !== undefined) {
+      const spec = t.experiment,
+        node = this.authorizedNode(t, m);
+      if (a.delegated !== true || !node || !spec) throw new Fault('job_forbidden', 403);
+      host = node.host;
+      nodeId = node.nodeId;
+      launch = {
+        rootDir: node.root,
+        cwd: spec.cwd,
+        script: spec.script,
+        args: spec.args,
+        python: spec.python,
+      };
+      command = 'Delegated experiment · ' + nodeId + ' · ' + spec.script;
+      sensitive = needsHuman([spec.script, ...spec.args].join(' '));
+    } else {
+      if (t.experiment) throw new Fault('job_forbidden', 403);
+      if (a.command !== undefined) {
+        command = inputText(a.command, 1024);
+        const script = this.scriptPlan(m, t, command);
+        const trusted = this.harness?.allowsJob(m, owner, command);
+        if (!script && !trusted) throw new Fault('job_forbidden', 403);
+        sensitive = !!script?.sensitive;
+        needsReview = !trusted || sensitive;
+        launch = {
+          cwd: script?.cwd ?? this.work.files.workspace(t.scope),
+          argv: command.trim().split(/ +/),
+          ...(script && { scriptHash: script.sha256 }),
+        };
+      } else {
+        const profile = this.profiles.find((p) => p.projectId === t.scope.id && p.id === a.profileId);
+        if (!profile || !this.harness?.allowsJob(m, owner)) throw new Fault('job_forbidden', 403);
+        host = profile.host;
+        launch = { cwd: profile.cwd, argv: profile.argv };
+        // Operator profiles can include private arguments. Refer to their stable ID.
+        command = 'Registered profile · ' + profile.name + ' (' + profile.id + ')';
+        sensitive = needsHuman(profile.argv.join(' '));
+      }
+    }
+    const launchHash = digest([host, 'argv' in launch ? { cwd: launch.cwd, argv: launch.argv } : launch]);
+    const row = this.db
+      .prepare(
+        "SELECT data FROM work_jobs WHERE task=? AND json_extract(data,'$.launchHash')=? ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(t.id, launchHash);
+    const last: Job | undefined = row && JSON.parse(String(row.data));
+    if ((last && !done(last)) || (nodeId && t.experiment?.consumed && t.experiment.consumed !== last?.id))
+      throw new Fault('job_unconfirmed', 409);
+    const policy = this.harness?.jobPolicy(m, owner);
+    const repeat = last && {
+      id: last.id,
+      status: last.status,
+      finished: last.finished,
+      exitCode: last.exitCode,
+    };
+    const pin = digest([
+      t.id,
+      t.version,
+      t.run,
+      m.id,
+      t.ownerId,
+      policy?.version,
+      host,
+      launch,
+      t.experiment?.grant,
+      repeat,
+    ]);
+    const job =
+      needsReview || last
+        ? { pin, policy: policy?.version ?? '', reviewable: !!policy?.reviewable && !sensitive, repeat }
+        : undefined;
+    return { host, nodeId, command, launch, launchHash, job };
+  }
   tools(m: Member, current: () => string): LocalTool[] {
     if (m.role !== 'worker' || m.scope.kind !== 'project') return [];
     const tool = localTool(
       'work_job',
-      'Check status first. existing_job means no second launch. Your owner handles batch changes via work_job. Start the assigned experiment with delegated=true, a fixed profile, or command such as python3 reports/audit.py. A single project script can request one-time review from your assigning Bot even when profiles is empty. No board post needed. wait is a timer only. Use a stable key. On finishTurn end immediately WITHOUT work_submit. Never poll or duplicate a launch.',
+      'Check status first. existing_job means no second launch. Your owner handles batch changes via work_job. Start the assigned experiment with delegated=true, a fixed profile, or command such as python3 reports/audit.py. A single project script can request one-time review from your assigning Bot even when profiles is empty. No board post needed. wait is a timer only. Use a stable key. On finishTurn end immediately WITHOUT work_submit. Never poll. Reuse a key only for retries. A justified rerun after exit needs a new key and fresh review.',
       {
         action: { type: 'string', enum: ['list', 'start', 'wait', 'status'] },
         taskId: { type: 'string' },
@@ -475,7 +573,7 @@ export class BackgroundJobs {
         profileId: { type: 'string' },
         delegated: {
           type: 'boolean',
-          description: 'Start the assigned project experiment once. No command, profile or other arguments.',
+          description: 'Start the assigned project experiment. A rerun after exit requires fresh review. No command, profile or other arguments.',
         },
         boardAfter: {
           type: 'integer',
@@ -490,13 +588,12 @@ export class BackgroundJobs {
       (args) => this.invoke(m, current(), args),
     );
     tool.reviewJob = (args) => {
-      if (args.action !== 'start' || args.command === undefined) return;
-      fields(args, ['action', 'taskId', 'version', 'key', 'next', 'command']);
+      if (args.action !== 'start') return;
+      fields(args, ['action', 'taskId', 'version', 'key', 'next', 'command', 'profileId', 'delegated']);
       const turn = current(),
         t = this.work.execution(m, turn),
         l = this.work.ledger;
-      const key = safeId(args.key),
-        command = inputText(args.command, 1024);
+      const key = safeId(args.key);
       inputText(args.next, 600);
       if (
         t.id !== args.taskId ||
@@ -508,6 +605,10 @@ export class BackgroundJobs {
       if (this.pending(t)) return; // invoke returns status without requesting script approval
       if (
         t.status !== 'running' ||
+        t.routine ||
+        t.stop ||
+        this.closing ||
+        this.atCapacity() ||
         t.pendingQuestions.length ||
         this.work.draining ||
         t.parkAt ||
@@ -515,20 +616,28 @@ export class BackgroundJobs {
         !l.visible(l.member(t.ownerId), t)
       )
         throw new Fault('job_unavailable', 409);
-      const plan = this.scriptPlan(m, t, command);
-      if (!plan || (!plan.sensitive && this.harness?.allowsJob(m, l.member(t.ownerId), command))) return;
+      const plan = this.plan(m, t, args);
+      if (!plan.job) return;
+      const { job } = plan;
+      const last = job.repeat;
       const original = { ...args };
       return {
         request: {
           kind: 'approval',
           operation: 'command',
-          command,
-          cwd: plan.cwd,
-          job: plan.job,
+          command: plan.command,
+          cwd: plan.launch.cwd,
+          job,
           choices: ['decline', 'accept'],
-          detail: '仅批准本次后台作业，以服务器账号运行。 / Run once as the server account.',
+          detail: last
+            ? '上次作业已结束（' +
+              last.status +
+              '，退出码 ' +
+              last.exitCode +
+              '）。批准后将重新运行一次，可能重复写入结果。 / Run this job again once. Outputs may be overwritten.'
+            : '仅批准本次后台作业，以服务器账号运行。 / Run once as the server account.',
         },
-        accept: (id) => this.invoke(m, turn, original, { id, pin: plan.job.pin }),
+        accept: (id) => this.invoke(m, turn, original, { id, pin: job.pin }),
       };
     };
     return [tool];
@@ -589,7 +698,7 @@ export class BackgroundJobs {
       (reviewed
         ? t.pendingQuestions.length !== 1 || t.pendingQuestions[0] !== reviewed.id
         : t.pendingQuestions.length) ||
-      this.active().length >= 16 ||
+      (!reviewed && this.atCapacity()) ||
       t.status !== (reviewed ? 'waiting' : 'running')
     )
       throw new Fault('job_unavailable', 409);
@@ -605,64 +714,23 @@ export class BackgroundJobs {
     )
       throw new Fault('invalid_cursor', 409);
     let nodeId: string | undefined;
-    if (a.delegated !== undefined) {
-      const spec = t.experiment,
-        node = this.authorizedNode(t, m);
+    let launchHash: string | undefined;
+    if (a.action === 'wait') {
       if (
-        a.delegated !== true ||
-        a.action !== 'start' ||
-        a.seconds !== undefined ||
-        a.profileId !== undefined ||
+        a.delegated !== undefined ||
         a.command !== undefined ||
-        !node ||
-        !spec ||
-        spec.consumed
+        a.profileId !== undefined ||
+        !int(a.seconds, 30) ||
+        a.seconds > 86400
       )
-        throw new Fault('job_forbidden', 403);
-      host = node.host;
-      nodeId = node.nodeId;
-      launch = {
-        rootDir: node.root,
-        cwd: spec.cwd,
-        script: spec.script,
-        args: spec.args,
-        python: spec.python,
-      };
-    } else if (a.action === 'wait') {
-      if (a.command !== undefined || a.profileId !== undefined || !int(a.seconds, 30) || a.seconds > 86400)
         throw new Fault('invalid_wait', 400);
       wakeAt = now + a.seconds * 1000;
-    } else if (
-      a.action === 'start' &&
-      a.seconds === undefined &&
-      (a.profileId === undefined) !== (a.command === undefined)
-    ) {
-      if (t.experiment) throw new Fault('job_forbidden', 403);
-      const command = a.command === undefined ? undefined : inputText(a.command, 1024);
-      if (reviewed && command) {
-        const plan = this.scriptPlan(m, t, command);
-        if (!plan || plan.job.pin !== reviewed.pin) throw new Fault('job_approval_changed', 409);
-        launch = { cwd: plan.cwd, argv: command.trim().split(/ +/), scriptHash: plan.sha256 };
-      } else if (!this.harness?.allowsJob(m, l.member(t.ownerId), command))
-        throw new Fault('job_forbidden', 403);
-      else if (command)
-        launch = { cwd: this.work.files.workspace(t.scope), argv: command.trim().split(/ +/) };
-      else {
-        const profile = profiles.find((p) => p.id === a.profileId);
-        if (!profile) throw new Fault('job_forbidden', 403);
-        host = profile.host;
-        launch = { cwd: profile.cwd, argv: profile.argv };
-      }
-    } else throw new Fault('invalid_job', 400);
-    const launchHash =
-      launch && digest([host, 'argv' in launch ? { cwd: launch.cwd, argv: launch.argv } : launch]);
-    if (
-      launchHash &&
-      this.db
-        .prepare("SELECT 1 FROM work_jobs WHERE task=? AND json_extract(data,'$.launchHash')=?")
-        .get(t.id, launchHash)
-    )
-      throw new Fault('job_key_conflict', 409);
+    } else {
+      const plan = this.plan(m, t, a);
+      if (reviewed ? plan.job?.pin !== reviewed.pin : !!plan.job)
+        throw new Fault(reviewed ? 'job_approval_changed' : 'job_approval_required', 409);
+      ({ host, launch, nodeId, launchHash } = plan);
+    }
     const id = 'job_' + randomBytes(16).toString('hex');
     const status = wakeAt ? 'running' : 'starting';
     const job: Job = {
