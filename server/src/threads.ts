@@ -6,8 +6,8 @@ import {
   idleLead,
   idleDefaults,
   type Breakdown,
+  type ContextReading,
   minute,
-  worthCompacting,
   workerModes,
   type CompactResult,
 } from './context-policy.ts';
@@ -176,6 +176,7 @@ export class Threads {
       .prepare(
         `
       SELECT m.*,g.used,g.capacity,x.threshold,x.started,x.cache_minutes,
+          json_extract(x.breakdown,'$.messages') AS messages,
           EXISTS(SELECT 1 FROM thread_compactions c WHERE c.key=m.key AND c.turn=m.turn) OR
           EXISTS(SELECT 1 FROM thread_maintenance a WHERE a.key=m.key AND a.turn=m.turn) compacted
       FROM thread_meter m JOIN managed_threads g USING(key) LEFT JOIN thread_context x USING(key,turn) WHERE m.key=? AND g.archived IS NULL
@@ -191,8 +192,10 @@ export class Threads {
       cacheMinutes: Number(row.cache_minutes) || undefined,
       used: Number(row.used) || undefined,
       baseline: Number(row.baseline) || undefined,
+      compactAt: row.compact_at === null ? undefined : Number(row.compact_at),
       capacity: Number(row.capacity) || undefined,
       threshold: Number(row.threshold) || undefined,
+      messages: Number(row.messages) || undefined,
       // Keep the handoff cost filter independent of idle compaction settings.
       point: row.capacity
         ? (t.engine==='claude' ? evaluationPoint(t.engine, Number(row.capacity), Number(row.threshold)) : 100_000)
@@ -203,27 +206,17 @@ export class Threads {
       lastInput: row.last_input === null ? undefined : Number(row.last_input),
     };
   }
-  // Negative filter only. Passing it says nothing about cache validity,
-  // sandbox ownership, expected savings or whether a turn is safe to start.
-  precompactBlock(t: Target, threshold: number, cooldownMs = cooldown()) {
-    if (!this.activity(t)?.workSinceCompaction) return 'no_new_work';
-    const row = this.store.db
-      .prepare(
-        `
-      SELECT used,capacity,compactions,compact_at,baseline,baseline_window
-      FROM managed_threads JOIN thread_meter USING(key) WHERE key=?
-    `,
-      )
-      .get(binding(t))!;
-    if (row.used === null || !row.capacity || !Number.isSafeInteger(threshold) || threshold <= 0)
+  precompactBlock(t: Target, threshold: number, cooldownMs = cooldown(), a = this.activity(t)) {
+    if (!a?.workSinceCompaction) return 'no_new_work';
+    if (!a.used || !a.capacity || !Number.isSafeInteger(threshold) || threshold <= 0)
       return 'unknown_context';
-    if (Number(row.used) < threshold) return 'below_threshold';
-    if (!row.compactions && row.compact_at === null) return;
-    if (row.compact_at === null || row.baseline === null || row.baseline_window !== row.capacity)
-      return 'unknown_baseline';
-    if (this.clock() - Number(row.compact_at) < cooldownMs) return 'cooldown';
+    if (a.used < threshold) return 'below_threshold';
+    if (a.compactAt === undefined) return;
+    if (this.clock() - a.compactAt < cooldownMs) return 'cooldown';
+    // Growth is measured in tokens. A different window on the same model
+    // does not invalidate that count. A model change resets the baseline.
     const growth = Math.max(8_000, Math.min(32_000, Math.ceil(threshold / 10)));
-    if (Number(row.used) - Number(row.baseline) < growth) return 'little_growth';
+    if (a.baseline !== undefined && a.used - a.baseline < growth) return 'little_growth';
   }
   // Only use the latest completed input. A rejected maintenance attempt is
   // deliberately not treated as a cheap, newly compacted context.
@@ -294,22 +287,64 @@ export class Threads {
     return reserve <= Math.min(a.used, retained) * (uncertain ? 0.4 : 0.5);
   }
 
-  due(t: Target, policy=idleDefaults) {
+  // A fresh tool set can change Claude's overhead without changing a
+  // single conversation token. Re-evaluate the budget with that reading,
+  // leaving the request count, cache clock and compaction history intact.
+  checkReading(t: Target, prior: NonNullable<ReturnType<Threads['activity']>>, live: ContextReading) {
+    if (t.engine === 'claude' && !live.threshold) return false;
+    const key = binding(t);
+    const messages = live.breakdown?.messages;
+    // Compare like-for-like readings. Tool overhead is not conversation
+    // activity. Legacy snapshots without categories use the latest budget.
+    if (prior.messages && messages && prior.messages !== messages) return false;
+    if (t.engine !== 'claude' && live.contextTokens !== prior.used) return false;
+    if (
+      live.capacity === prior.capacity &&
+      live.threshold === prior.threshold &&
+      live.contextTokens === prior.used
+    )
+      return true;
+    if (this.activity(t)?.token !== prior.token) return false;
+    this.store.transaction(() => {
+      this.store.db
+        .prepare('UPDATE managed_threads SET used=?,capacity=? WHERE key=?')
+        .run(live.contextTokens, live.capacity, key);
+      this.store.db
+        .prepare('UPDATE thread_context SET threshold=?,breakdown=? WHERE key=? AND turn=?')
+        .run(live.threshold ?? null, live.breakdown ? JSON.stringify(live.breakdown) : null, key, prior.turn);
+    });
+    return true;
+  }
+
+  due(t: Target, policy = idleDefaults) {
     const a = this.activity(t);
     const engine = t.engine;
-    if (engine!=='claude' && engine!=='codex' && engine!=='antigravity') return false;
-    if (!policy[engine] || !a?.workSinceCompaction || !a.capacity || !a.used || a.used>a.capacity ||
-        a.idleSince===undefined || a.sampleAt===undefined || a.started===undefined ||
-        (engine==='claude' && !a.threshold)) return false;
+    if (engine !== 'claude' && engine !== 'codex' && engine !== 'antigravity') return false;
+    if (
+      !policy[engine] ||
+      !a?.workSinceCompaction ||
+      !a.capacity ||
+      !a.used ||
+      a.used > a.capacity ||
+      a.idleSince === undefined ||
+      a.sampleAt === undefined ||
+      a.started === undefined ||
+      (engine === 'claude' && !a.threshold)
+    )
+      return false;
     // Only explicit 1h writes carry a known TTL. Never override evidence of a
     // short/mixed cache. For missing evidence, count inactivity from completion.
-    if (a.cacheMinutes!==undefined && a.cacheMinutes!==60) return false;
-    const ttl=policy[engine]*minute;
-    const now=this.clock();
-    const remaining=(a.cacheMinutes===60?a.started:a.idleSince)+ttl-now;
-    const point=evaluationPoint(engine,a.capacity,a.threshold,policy);
-    return remaining<=idleLead && remaining>minute && now-a.idleSince>=3*minute &&
-      !this.precompactBlock(t,point,cooldown(ttl)) && worthCompacting(a.used,a.baseline);
+    if (a.cacheMinutes !== undefined && a.cacheMinutes !== 60) return false;
+    const ttl = policy[engine] * minute;
+    const now = this.clock();
+    const remaining = (a.cacheMinutes === 60 ? a.started : a.idleSince) + ttl - now;
+    const point = evaluationPoint(engine, a.capacity, a.threshold, policy);
+    return (
+      remaining <= idleLead &&
+      remaining > minute &&
+      now - a.idleSince >= 3 * minute &&
+      !this.precompactBlock(t, point, cooldown(ttl), a)
+    );
   }
 
   // Persist the claim before the first paid operation. An ambiguous failure,

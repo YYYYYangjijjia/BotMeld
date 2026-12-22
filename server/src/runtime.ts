@@ -133,15 +133,14 @@ const refused = (reason: string) =>
   ].includes(reason);
 type ResumeCompact = {
   completed?: { local: string; native: string };
-  tried?:string;
+  skipped?: { token: string; reason: string; retryAt?: number };
   key:string;
   profile:string;
   model?: string;
   effort?: string;
-  restored?: boolean;
-  open:()=>Promise<CodexSession|ChatSession>;
 };
 type Slot = {
+  compacting?: boolean;
   compactHosts?: Map<string,ResumeCompact>;
   failures?: {turnId:string; guard:FailureLoop};
   foreground?: {turnId:string; items:Set<string>};
@@ -212,7 +211,6 @@ export class Runtime {
   private readonly workerLimit: number;
   private readonly idle: { watched: number; bot: number; worker: number };
   private scheduled = false;
-  private compactSlot?: Slot;
   private closing = false;
   get chatEngines() { return !!this.options.chatEngines; }
   private readonly probes = new Map<ChatProvider, Promise<EngineInfo>>();
@@ -440,6 +438,8 @@ export class Runtime {
         const binding = provider ? state.chatBindings?.[provider] : state.binding;
         const actor = binding && this.work.ledger.actor(id);
         const target = actor && !actor.quick && targetOf(state, provider);
+        const threads = target && this.threads.view(target);
+        const skipped = target && s.compactHosts?.get(target.engine)?.skipped;
         return {
           id,
           role,
@@ -460,19 +460,35 @@ export class Runtime {
           model: binding?.model,
           bound: !!binding,
           ...(binding?.ephemeral && { ephemeral: true }),
-          ...(target && {
-            threads: {
-              ...this.threads.view(target),
-              reminder: actor.role === 'bot' && !actor.archived && !actor.departure && !state.paused && !state.review &&
-                !state.recovery && !state.background && !active && !state.flight && !state.queue.length && !state.followups?.length &&
-                !binding?.ephemeral && !s.host?.sharing && !this.native?.away(id) && this.compactSlot !== s
-                ? this.threads.reminder(target, this.harness?.idlePolicy(actor)) : undefined,
-              workerBlocked: actor.role === 'worker' && this.workerPoint(actor) === false,
-              compacting: this.compactSlot === s,
-              canCompact:
-                s.compactHosts?.get(target.engine)?.key === threadKey(target) && !binding?.ephemeral,
-            },
-          }),
+          ...(target &&
+            threads && {
+              threads: {
+                ...threads,
+                compactSkip: skipped && skipped.token === threads.compactToken ? skipped.reason : undefined,
+                reminder:
+                  actor.role === 'bot' &&
+                  !actor.archived &&
+                  !actor.departure &&
+                  !state.paused &&
+                  !state.review &&
+                  !state.recovery &&
+                  !state.background &&
+                  !active &&
+                  !state.flight &&
+                  !state.queue.length &&
+                  !state.followups?.length &&
+                  !binding?.ephemeral &&
+                  !s.host?.sharing &&
+                  !this.native?.away(id) &&
+                  !s.compacting
+                    ? this.threads.reminder(target, this.harness?.idlePolicy(actor))
+                    : undefined,
+                workerBlocked: actor.role === 'worker' && this.workerPoint(actor) === false,
+                compacting: !!s.compacting,
+                canCompact:
+                  s.compactHosts?.get(target.engine)?.key === threadKey(target) && !binding?.ephemeral,
+              },
+            }),
         };
       });
     return {
@@ -495,14 +511,14 @@ export class Runtime {
     const active = slots.filter(
       (s) =>
         s.opening ||
-        (s.jobs && this.compactSlot !== s) ||
+        (s.jobs && !s.compacting) ||
         s.state.active ||
         s.state.flight ||
         s.state.background ||
         s.host?.busy,
     ).length;
     const other =
-      Number(!!this.compactSlot) +
+      slots.filter((s) => s.compacting).length +
       this.pending.size +
       this.probes.size +
       this.stopping.size +
@@ -1124,14 +1140,26 @@ export class Runtime {
         if (!actor || !t || (c.kind !== 'rotationHint' && c.revision !== threadKey(t)))
           throw new Fault('native_changed',409);
         const point = this.workerPoint(actor);
-        const check=()=>{
-          const live=this.work.ledger.actor(state.id);
-          if(!live || live.provider!==actor.provider || this.native?.away(state.id) || state.active || state.flight ||
-            state.review || state.followups?.length || state.background || state.queue.length || state.recovery ||
-            s.opening || s.host?.busy || this.compactSlot === s ||
-            (c.kind !== 'cancelRotation' && (point === false || this.workerPoint(live) !== point)))
-            throw new Fault('not_idle',409);
-          membership(this.work.ledger,live);
+        const check = () => {
+          const live = this.work.ledger.actor(state.id);
+          if (
+            !live ||
+            live.provider !== actor.provider ||
+            this.native?.away(state.id) ||
+            state.active ||
+            state.flight ||
+            state.review ||
+            state.followups?.length ||
+            state.background ||
+            state.queue.length ||
+            state.recovery ||
+            s.opening ||
+            s.host?.busy ||
+            !!s.compacting ||
+            (c.kind !== 'cancelRotation' && (point === false || this.workerPoint(live) !== point))
+          )
+            throw new Fault('not_idle', 409);
+          membership(this.work.ledger, live);
           if (c.kind === 'rotationHint') {
             const hint = this.threads.reminder(t, this.harness?.idlePolicy(live));
             if (live.role !== 'bot' || !hint || hint.earliest > this.clock() || c.token !== hint.token ||
@@ -1822,12 +1850,14 @@ export class Runtime {
       this.work.files.projectInstructions(m.scope),
     ]);
   }
-  private rememberCompact(s: Slot, m: Member, catalog: string, open: ResumeCompact['open']) {
+  private rememberCompact(s: Slot, m: Member, catalog: string) {
     const t = targetOf(s.state, m.provider)!;
-    const key = threadKey(t), profile = this.compactProfile(m);
-    this.store.db.prepare('INSERT OR REPLACE INTO thread_reopen(key,profile,model,effort,catalog) VALUES(?,?,?,?,?)')
+    const key = threadKey(t),
+      profile = this.compactProfile(m);
+    this.store.db
+      .prepare('INSERT OR REPLACE INTO thread_reopen(key,profile,model,effort,catalog) VALUES(?,?,?,?,?)')
       .run(key, profile, m.model ?? null, m.effort ?? null, catalog);
-    (s.compactHosts ??= new Map()).set(t.engine, {key, profile, model:m.model, effort:m.effort, open});
+    (s.compactHosts ??= new Map()).set(t.engine, { key, profile, model: m.model, effort: m.effort });
   }
 
   private restoreMaintenance(s: Slot) {
@@ -1839,46 +1869,70 @@ export class Runtime {
       const r = this.store.db.prepare('SELECT * FROM thread_reopen WHERE key=?').get(key);
       if (!r) continue;
       const resume: ResumeCompact = {
-        key, restored: true, profile: String(r.profile),
+        key,
+        profile: String(r.profile),
         model: r.model ? String(r.model) : undefined,
         effort: r.effort ? String(r.effort) : undefined,
-        completed: r.local_turn && r.native_turn ? {local:String(r.local_turn),native:String(r.native_turn)} : undefined,
-        open: async () => {
-          const actor = this.work.ledger.actor(s.state.id);
-          if (!actor || actor.quick) throw new Fault('native_changed',409);
-          const m = this.maintenanceMember(actor, provider, resume);
-          const policy = this.harness?.effective(m), cwd = this.work.files.workspace(m.scope);
-          const approval = policy && this.harness!.approval(policy.write, false, policy.account);
-          const access = m.scope.kind === 'project'
-            ? this.directories ?? (this.projectOnly ??= new DirectoryAccess(this, serverFolders('', []))) : undefined;
-          const setup = this.prepareNative(s,m,-1,false,cwd,policy,approval,access,true);
-          if (setup.catalog !== r.catalog) throw new Fault('native_settings_pending',409);
-          if (provider) {
-            if (!this.options.chatEngines) throw new Fault('native_unsupported',409);
-            return ChatSession.open(this.options.chatEngines,provider,{...setup.params,saved},()=>{});
-          }
-          const base = this.options.launch;
-          const launch = policy && base.bin === 'codex' ? localCodex(cwd,false,policy) : {...base,cwd};
-          return CodexSession.open(launch,{
-            ...this.options.session,
-            ...(m.role === 'worker' && m.model && {model:m.model}),
-            ...(policy && {sandbox:policy.write?'workspace-write':'read-only',networkAccess:policy.network === true,...approval}),
-            tools:setup.tools, instructions:setup.instructions, resumeTools:s.state.binding?.toolNames,
-            nativeId:t.nativeId,accountKey:t.accountKey,
-          },()=>{});
-        },
+        completed:
+          r.local_turn && r.native_turn
+            ? { local: String(r.local_turn), native: String(r.native_turn) }
+            : undefined,
       };
-      (s.compactHosts ??= new Map()).set(t.engine,resume);
+      (s.compactHosts ??= new Map()).set(t.engine, resume);
     }
+  }
+
+  private openMaintenance(s: Slot, t: NonNullable<ReturnType<typeof targetOf>>, resume: ResumeCompact) {
+    const actor = this.work.ledger.actor(s.state.id);
+    const provider = t.engine === 'codex' ? undefined : (t.engine as ChatProvider);
+    const saved = provider ? s.state.chatBindings?.[provider] : s.state.binding;
+    if (!actor || actor.quick || !saved || saved.ephemeral) throw new Fault('native_changed', 409);
+    const m = this.maintenanceMember(actor, provider, resume);
+    const policy = this.harness?.effective(m),
+      cwd = this.work.files.workspace(m.scope);
+    const approval = policy && this.harness!.approval(policy.write, false, policy.account);
+    const access =
+      m.scope.kind === 'project'
+        ? (this.directories ?? (this.projectOnly ??= new DirectoryAccess(this, serverFolders('', []))))
+        : undefined;
+    // Rebuild from current grants. A tool catalog is not a session
+    // identity: wording, schemas and availability can change on upgrade.
+    const setup = this.prepareNative(s, m, -1, false, cwd, policy, approval, access, true);
+    if (provider) {
+      if (!this.options.chatEngines) throw new Fault('native_unsupported', 409);
+      return ChatSession.open(this.options.chatEngines, provider, { ...setup.params, saved }, () => {});
+    }
+    const base = this.options.launch;
+    const launch = policy && base.bin === 'codex' ? localCodex(cwd, false, policy) : { ...base, cwd };
+    return CodexSession.open(
+      launch,
+      {
+        ...this.options.session,
+        ...(m.role === 'worker' && m.model && { model: m.model }),
+        ...(policy && {
+          sandbox: policy.write ? 'workspace-write' : 'read-only',
+          networkAccess: policy.network === true,
+          ...approval,
+        }),
+        tools: setup.tools,
+        instructions: setup.instructions,
+        resumeTools: s.state.binding?.toolNames,
+        nativeId: t.nativeId,
+        accountKey: t.accountKey,
+      },
+      () => {},
+    );
   }
 
   private maintenanceMember(actor: Member, provider: ChatProvider | undefined, resume: ResumeCompact) {
     const current = this.work.ledger.effective(actor);
-    return current.provider === provider ? current : {...current, provider, model:resume.model, effort:resume.effort};
+    return current.provider === provider
+      ? current
+      : { ...current, provider, model: resume.model, effort: resume.effort };
   }
 
-  // One maintenance lane outside the host and Worker limits. Serialize only
-  // this member. Messages can still be stored while the native fold runs.
+  // Only the target member is serialized. Maintenance neither reserves a
+  // foreground slot nor waits for unrelated turns or other compactions.
   private beginCompact(
     s: Slot,
     t: NonNullable<ReturnType<typeof targetOf>>,
@@ -1887,7 +1941,13 @@ export class Runtime {
   ) {
     const resume = s.compactHosts?.get(t.engine),
       state = s.state;
-    if (this.compactSlot || !resume || resume.key !== threadKey(t)) return false;
+    if (s.compacting || !resume || resume.key !== threadKey(t)) return false;
+    const activity = this.threads.activity(t);
+    if (!activity?.workSinceCompaction) return false;
+    const token = activity.token;
+    const prior = resume.skipped?.token === token ? resume.skipped : undefined;
+    if (mode === 'auto' && prior && (!prior.retryAt || this.clock() < prior.retryAt)) return false;
+    const provider = t.engine === 'codex' ? undefined : (t.engine as ChatProvider);
     const ready = () => {
       const actor = this.work.ledger.actor(state.id);
       if (
@@ -1915,15 +1975,16 @@ export class Runtime {
         this.threads.pending(t)
       )
         return false;
-      const provider = t.engine === 'codex' ? undefined : t.engine as ChatProvider;
       const member = this.maintenanceMember(actor, provider, resume);
-      if ((!provider && this.sharedSocket(member)) || (mode === 'manual' && actor.provider !== provider)) return false;
+      if ((!provider && this.sharedSocket(member)) || (mode === 'manual' && actor.provider !== provider))
+        return false;
       const live = targetOf(state, provider);
       if (
         !live ||
         threadKey(live) !== resume.key ||
-        this.compactProfile(member) !== resume.profile ||
-        (s.host && actor.provider === provider && (s.host.threadId !== live.nativeId || s.host.accountKey !== live.accountKey))
+        (s.host &&
+          actor.provider === provider &&
+          (s.host.threadId !== live.nativeId || s.host.accountKey !== live.accountKey))
       )
         return false;
       const task = member.role === 'worker' && this.work.ledger.current(member.id);
@@ -1941,14 +2002,7 @@ export class Runtime {
       return true;
     };
     if (!ready()) return false;
-    const activity = this.threads.activity(t);
-    if (!activity?.workSinceCompaction) return false;
-    const token = activity.token;
-    const policy=()=>this.harness?.idlePolicy(this.work.ledger.actor(state.id)!) ?? idleDefaults;
-    if (mode === 'auto') {
-      if (resume.tried === token) return false;
-      resume.tried = token;
-    }
+    const policy = () => this.harness?.idlePolicy(this.work.ledger.actor(state.id)!) ?? idleDefaults;
     this.store.record(
       state,
       { type: 'session.compacting', mode },
@@ -1956,53 +2010,93 @@ export class Runtime {
       true,
       receipt,
     );
-    this.compactSlot = s;
+    s.compacting = true;
+    resume.skipped = undefined;
     void this.run(s, async () => {
       let host: Slot['host'], turn: string | undefined;
+      let reason = 'not_idle';
       let result: CompactResult = { confirmed: false };
       try {
         if (!ready()) return;
         if (s.host && (!(await this.checkBackground(s)) || !ready())) return;
-        if (s.host && (this.work.ledger.actor(state.id)?.provider ?? 'codex') === t.engine) {
+        const actor = this.work.ledger.actor(state.id)!;
+        const sameEngine = actor.provider === provider;
+        // A policy change retires the old host, never the native conversation.
+        if (
+          s.host &&
+          sameEngine &&
+          this.compactProfile(this.work.ledger.effective(actor)) !== resume.profile
+        ) {
+          if (!(await this.closeHost(s, 'settings_changed')) || !ready()) return;
+        }
+        const reopening = !s.host || !sameEngine;
+        if (s.host && sameEngine) {
           host = s.host;
           this.detach(s);
           this.schedule();
         } else {
-          host = await resume.open();
+          host = await this.openMaintenance(s, t, resume);
         }
-        if (
-          !host.canCompact ||
-          host.accountKey !== t.accountKey ||
-          host.threadId !== t.nativeId ||
-          (await host.idleCheck()) !== 'clear' ||
-          !ready()
-        )
-          return;
-        if (mode === 'auto' || resume.restored) {
-          // Reject changed native context after a cold resume. ACP can omit
-          // the replay reading; in that case use its last completed usage_update.
-          if (host instanceof ChatSession) {
+        if (!host.canCompact) throw new Fault('native_unsupported', 409);
+        if (host.accountKey !== t.accountKey || host.threadId !== t.nativeId)
+          throw new Fault('native_changed', 409);
+        if ((await host.idleCheck()) !== 'clear' || !ready()) return;
+        if (host instanceof ChatSession) {
+          // Manual requests target this exact binding regardless of estimates.
+          // For auto, ACP may omit its replay reading, Claude must supply one.
+          if (mode === 'auto') {
             const latest = await host.currentContext();
-            if (t.engine==='claude' && !latest?.threshold) return;
-            if (latest && (latest.contextTokens!==activity.used || latest.capacity!==activity.capacity ||
-                latest.threshold!==activity.threshold)) return;
-          } else if (resume.completed?.local !== activity.turn ||
-                     !(await host.sameCompletedTurn(resume.completed.native))) return;
-          if (!ready() || (mode === 'auto' && !this.threads.due(t,policy()))) return;
+            if (!ready()) return;
+            if (!latest && t.engine === 'claude') {
+              reason = 'engine_timeout';
+              return;
+            }
+            if (latest && !this.threads.checkReading(t, activity, latest)) {
+              reason = 'reading_changed';
+              return;
+            }
+          }
+        } else if (mode === 'auto' || reopening) {
+          // An explicit request applies to this same, now idle thread. A
+          // newer completed turn only invalidates the automatic idle timer.
+          const last = await host.latestCompletedTurn();
+          if (
+            !last ||
+            (mode === 'auto' &&
+              (resume.completed?.local !== activity.turn || last !== resume.completed.native))
+          ) {
+            reason = 'native_changed';
+            return;
+          }
         }
-        turn = this.threads.claim(t, token, mode, policy());
-        result = await host.compact();
+        result = await host.compact(() => {
+          // The adapter has finished its read-only checks. A failed login or
+          // an incoming message must not consume the single paid attempt.
+          if (!ready()) throw new Fault('not_idle', 409);
+          turn = this.threads.claim(t, token, mode, policy());
+        });
       } catch (error) {
-        this.store.record(state, { type: 'session.compactFailed', reason: codeOf(error) }, 'server', false);
+        reason = codeOf(error);
+        this.store.record(state, { type: 'session.compactFailed', reason }, 'server', false);
       } finally {
         const exited = !host || (await host.close().catch(() => false));
-        this.compactSlot = undefined;
+        s.compacting = false;
         if (!exited) this.review(s, 'exit_unconfirmed');
         this.store.transaction(() => {
           if (turn) this.threads.finish(t, turn, result);
+          else {
+            // Only retry a transient failure before the durable claim. The
+            // sweep rechecks the time window and all new activity first.
+            const transient = ['not_idle', 'engine_timeout', 'engine_closed', 'engine_disconnected'].includes(
+              reason,
+            );
+            const retryAt = transient && !prior ? this.clock() + 30_000 : undefined;
+            resume.skipped = { token, reason, retryAt };
+          }
           this.store.record(state, {
             type: 'session.compactEnded',
             mode,
+            ...(!turn && { reason }),
             status: turn ? (result.confirmed ? 'confirmed' : 'unknown') : 'skipped',
           });
         });
@@ -2278,8 +2372,13 @@ export class Runtime {
             }
           : undefined,
     };
-    const catalog = digest([approval, this.options.launch.bin, instructions,
-      tools.map(({name,description,inputSchema}) => [name,description,inputSchema])]);
+    // Retain the prior on-disk format for rollback to older Servers.
+    const catalog = digest([
+      approval,
+      this.options.launch.bin,
+      instructions,
+      tools.map(({ name, description, inputSchema }) => [name, description, inputSchema]),
+    ]);
     return { params, tools, instructions, catalog };
   }
 
@@ -2411,11 +2510,8 @@ export class Runtime {
             ...(!member?.quick && { workspace: digest(directory(cwd)) }),
             ...(!fresh && chatBinding && (!chatBinding.workspace || chatBinding.legacyCwd) && { legacyCwd: true as const }),
           };
-          const resume = state.chatBindings[provider]!;
           if (member && !member.quick && !ephemeral && s.host.canCompact)
-            this.rememberCompact(s, member, catalog, () =>
-              ChatSession.open(this.options.chatEngines!, provider, { ...params, saved: resume }, () => {}),
-            );
+            this.rememberCompact(s, member, catalog);
           else s.compactHosts?.delete(provider);
         } else {
           const resumeTools =
@@ -2425,7 +2521,7 @@ export class Runtime {
               'botmeld_consult',
               ...tools.map((t) => t.name).filter((n) => previousTools.has(n)),
             ]);
-          const openCodex = (nativeId?: string, maintenance = false) =>
+          const openCodex = (nativeId?: string) =>
             CodexSession.open(
               launch,
               {
@@ -2439,9 +2535,9 @@ export class Runtime {
                     }
                   : {}),
                 tools,
-                resumeTools: maintenance ? state.binding?.toolNames : nativeId ? resumeTools : undefined,
+                resumeTools: nativeId ? resumeTools : undefined,
                 ...(ephemeral && { ephemeral: true }),
-                replacing: !maintenance && fresh && !expired ? prior?.nativeId : undefined,
+                replacing: fresh && !expired ? prior?.nativeId : undefined,
                 sharedSocket,
                 sharedWorkspaceWrite:
                   !!sharedSocket &&
@@ -2449,14 +2545,14 @@ export class Runtime {
                   this.options.sharedCodex?.workspaceWrite === true,
                 instructions,
                 profileUpdate:
-                  !maintenance && state.binding && profile && state.binding.profileHash !== profileHash
+                  state.binding && profile && state.binding.profileHash !== profileHash
                     ? 'Current BotMeld member profile set by the user. Supersedes all earlier BotMeld profiles for this member. Null clears a field. Preferences do not grant permissions. Use these values from now on: ' +
                       profile
                     : undefined,
                 nativeId,
                 accountKey: state.binding?.accountKey,
               },
-              maintenance ? () => {} : (e) => this.receive(s, generation, e),
+              (e) => this.receive(s, generation, e),
             );
           try {
             s.host = await openCodex(saved?.nativeId);
@@ -2480,9 +2576,8 @@ export class Runtime {
             toolNames: s.host.dynamicToolNames,
             profileHash,
           };
-          const resume = state.binding.nativeId;
           if (member && !member.quick && !ephemeral && !sharedSocket && s.host.canCompact)
-            this.rememberCompact(s, member, catalog, () => openCodex(resume, true));
+            this.rememberCompact(s, member, catalog);
           else s.compactHosts?.delete('codex');
         }
         const resumed = !!saved && !replacedMissing;
@@ -3128,15 +3223,9 @@ export class Runtime {
       }
     }
     await this.quick.sweep();
-    if (
-      this.options.idleCompact !== false &&
-      !this.compactSlot &&
-      !pressure &&
-      !waiting.length &&
-      !this.closing &&
-      !this.work.draining &&
-      !all.some((s) => s.opening || this.ready(s))
-    ) {
+    if (this.options.idleCompact !== false && !pressure && !this.closing && !this.work.draining) {
+      // Stagger cold launches by one sweep so memory pressure is sampled
+      // between starts. The preceding operation need not have finished.
       maintenance: for (const s of all) {
         if (s.jobs || !s.compactHosts?.size) continue;
         const actor=this.work.ledger.actor(s.state.id);
@@ -3149,8 +3238,14 @@ export class Runtime {
             if (this.beginCompact(s, t, 'auto')) break maintenance;
           } catch (error) {
             if (!(error instanceof Fault)) throw error;
-            s.compactHosts.delete(t.engine);
-            this.store.record(s.state, { type: 'session.compactSkipped', reason: error.code }, 'server', false);
+            const token = this.threads.activity(t)?.token;
+            if (token) s.compactHosts.get(engine)!.skipped = { token, reason: error.code };
+            this.store.record(
+              s.state,
+              { type: 'session.compactSkipped', reason: error.code },
+              'server',
+              false,
+            );
           }
         }
       }

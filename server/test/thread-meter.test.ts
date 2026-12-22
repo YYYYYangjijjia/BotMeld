@@ -200,7 +200,7 @@ test('native idle and compaction evidence survive restart, switch, replay and a 
   start('different-window');
   usage('different-window', 120000, 400000);
   end('different-window');
-  assert.equal(threads.precompactBlock(codex, 100000), 'unknown_baseline');
+  assert.equal(threads.precompactBlock(codex, 100000), undefined);
   s.binding!.model = 'other-model';
   assert.equal(start('different-model')?.modelChanged, true);
   usage('different-model', 120000, 258400);
@@ -213,8 +213,8 @@ test('native idle and compaction evidence survive restart, switch, replay and a 
   assert.equal(threads.precompactBlock(codex, 100000), 'no_new_work');
 });
 
-test('idle evaluation has a floor, a ceiling and a separate savings test', async () => {
-  const { claudeContext, evaluationPoint, worthCompacting, cooldown, minute } =
+test('idle evaluation has a floor, a ceiling and a cooldown', async () => {
+  const { claudeContext, evaluationPoint, cooldown, minute } =
     await import('../src/context-policy.ts');
   const data = {
     totalTokens: 2172,
@@ -248,9 +248,6 @@ test('idle evaluation has a floor, a ceiling and a separate savings test', async
   assert.deepEqual(detail?.breakdown, { messages: 183000, autocompact_buffer: 33000, free_space: 718000 });
   assert.equal(evaluationPoint('claude', 200000, 167000), 133600);
   assert.equal(evaluationPoint('claude', 100000, 67000), 100000);
-  assert.equal(worthCompacting(2172), false);
-  assert.equal(worthCompacting(200000, 170000), false);
-  assert.equal(worthCompacting(200000, 92000), true);
   assert.equal(cooldown(), 25 * minute);
 });
 
@@ -288,6 +285,9 @@ test('a 1h cache write grants a bounded window and a lost receipt cannot rearm i
     state.active = undefined;
     now += 55 * 60000;
     // With no cache telemetry the main conversation uses the estimated idle window.
+    assert.equal(threads.due(t), true);
+    // Enough measured growth, even if a speculative 50% savings test would reject it.
+    store.db.exec("UPDATE thread_meter SET compact_at=1,baseline=170000,baseline_window=1000000");
     assert.equal(threads.due(t), true);
     emit({ ...usage, cacheMinutes: 5 });
     assert.equal(threads.due(t), false);

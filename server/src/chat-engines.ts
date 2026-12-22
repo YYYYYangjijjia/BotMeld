@@ -713,8 +713,9 @@ export class ChatSession {
   }
 
   // Never send a slash command to a provider that hasn't advertised it.
-  async compact(): Promise<CompactResult> {
+  async compact(beforeSubmit: () => void): Promise<CompactResult> {
     if (!this.canCompact || this.busy) throw new Fault('native_unsupported', 409);
+    beforeSubmit();
     const id = randomUUID();
     const done = Promise.withResolvers<boolean>();
     const op: NonNullable<ChatSession['maintenance']> = { id, finish: done.resolve };

@@ -5,10 +5,20 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { previewStore } from '../electron/preview-cache.ts';
-import { Api } from '../src/api.ts';
+import { Api, type Member } from '../src/api.ts';
 import { mobilePlatform } from '../src/mobile.ts';
 import type { Platform, PreviewCommand } from '../src/platform.ts';
-import { cachedPreview, previewDirectory, clearPreviews, previewLimit } from '../src/preview-cache.ts';
+import {
+  cachedPreview,
+  previewDirectory,
+  clearPreviews,
+  previewGroups,
+  previewLimits,
+  previewOrigin,
+  previewTag,
+  MiB,
+  setPreviewLimit,
+} from '../src/preview-cache.ts';
 import { readProjectFile, readFile, type Stored } from '../src/files.ts';
 
 async function fixture(t: TestContext) {
@@ -24,6 +34,190 @@ async function fixture(t: TestContext) {
 const yes = () => true;
 const noop = () => {};
 const content = new Uint8Array([0, 10, 11, 255]);
+
+function preferences(t: TestContext) {
+  const prior = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const device = {
+    saved: null as string | null,
+    getItem() {
+      return this.saved;
+    },
+    setItem(_key: string, value: string) {
+      this.saved = value;
+    },
+  };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: device });
+  t.after(() => {
+    if (prior) Object.defineProperty(globalThis, 'localStorage', prior);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+  return device;
+}
+
+test('preview capacity defaults to 1 GiB and is a validated preference on this device', async (t) => {
+  const device = preferences(t);
+  const { api, open } = await fixture(t);
+  assert.equal((await previewDirectory(api)).limitMiB, 1024);
+  device.saved = '256';
+  assert.equal((await previewDirectory(api)).limitMiB, 1024);
+  for (const amount of [511, 512.5, NaN, Infinity, 8193]) {
+    await assert.rejects(setPreviewLimit(api, amount), /invalid_preview_limit/);
+  }
+  assert.equal(device.saved, '256');
+  await setPreviewLimit(api, 8192);
+  const reopened = open();
+  const next = new Api({
+    previewCache: async (request: PreviewCommand) => ({ ok: true, data: await reopened(request) }),
+  } as Platform);
+  assert.equal((await previewDirectory(next)).limitMiB, 8192);
+  await clearPreviews(next);
+  assert.equal((await previewDirectory(next)).limitMiB, 8192);
+  device.saved = null;
+  assert.equal((await previewDirectory(next)).limitMiB, 1024);
+});
+
+test('reducing the local budget evicts only old entries and pending downloads observe the new limit', async (t) => {
+  const device = preferences(t);
+  const { api } = await fixture(t);
+  // Model 544 MiB of previews without allocating file bodies.
+  let items = Array.from({ length: 17 }, (_, i) => ({ key: String(i), at: i, size: 32 * MiB }));
+  const removed: string[] = [];
+  api.platform.previewCache = async (request) => {
+    if (request.kind === 'list') return { ok: true, data: { directory: 'test', items } };
+    if (request.kind === 'remove') {
+      removed.push(...request.keys);
+      items = items.filter((item) => !request.keys.includes(item.key));
+    }
+    if (request.kind === 'write') items.push({ key: request.key, size: request.bytes.length, at: 30 });
+    return { ok: true, data: null };
+  };
+  const started = Promise.withResolvers<void>();
+  const done = Promise.withResolvers<Uint8Array<ArrayBuffer>>();
+  const load = cachedPreview(
+    api,
+    ['new'],
+    'new',
+    content.length,
+    yes,
+    async () => {},
+    () => {
+      started.resolve();
+      return done.promise;
+    },
+  );
+  await started.promise;
+  await setPreviewLimit(api, 512);
+  assert.equal(device.saved, '512');
+  assert.deepEqual(removed, ['0']);
+  assert.equal((await previewDirectory(api)).used, 512 * MiB);
+  done.resolve(content);
+  assert.deepEqual(await load, content);
+  assert.deepEqual(removed, ['0', '1']);
+  assert.ok((await previewDirectory(api)).used <= 512 * MiB);
+  await setPreviewLimit(api, 2048);
+  assert.deepEqual(removed, ['0', '1']);
+});
+
+test('storage errors leave existing previews intact and distinguish a failed cleanup', async (t) => {
+  const device = preferences(t);
+  const { api } = await fixture(t);
+  let removals = 0;
+  api.platform.previewCache = async (request) => {
+    if (request.kind === 'list')
+      return { ok: true, data: { directory: 'test', items: [{ key: 'old', at: 1, size: 512 * MiB + 1 }] } };
+    if (request.kind === 'remove') removals++;
+    return { ok: false, error: 'disk_unavailable' };
+  };
+  const save = device.setItem;
+  device.setItem = () => {
+    throw Error('unavailable');
+  };
+  await assert.rejects(setPreviewLimit(api, 512), /preview_limit_save_failed/);
+  assert.equal(removals, 0);
+  device.setItem = save;
+  await assert.rejects(setPreviewLimit(api, 512), /preview_limit_cleanup_failed/);
+  assert.equal(removals, 1);
+  assert.equal((await previewDirectory(api)).limitMiB, 512);
+});
+
+test('small files above the old count cap survive new writes and limit changes', async (t) => {
+  preferences(t);
+  const { api } = await fixture(t);
+  const items = Array.from({ length: 1024 }, (_, i) => ({ key: String(i), at: i, size: 4096 }));
+  const removed: string[] = [];
+  api.platform.previewCache = async (request) => {
+    if (request.kind === 'list') return { ok: true, data: { directory: 'test', items } };
+    if (request.kind === 'write') items.push({ key: request.key, at: 2000, size: request.bytes.length });
+    if (request.kind === 'remove') removed.push(...request.keys);
+    return { ok: true, data: null };
+  };
+  await cachedPreview(
+    api,
+    ['item'],
+    'file',
+    4,
+    yes,
+    async () => {},
+    async () => content,
+  );
+  await setPreviewLimit(api, 512);
+  assert.equal(items.length, 1025);
+  assert.deepEqual(removed, []);
+});
+
+test('authorized legacy hits gain a source and grouped cleanup preserves other projects', async (t) => {
+  const { api } = await fixture(t);
+  const member = (id: string, project: string) =>
+    ({
+      id,
+      scope: { kind: 'project', id: project },
+      role: 'bot',
+    }) as Member;
+  const a = member('a', 'first'),
+    b = member('b', 'second');
+  const worker: Member = { ...a, role: 'worker', id: 'w', managerId: a.id, creatorId: b.id };
+  let loads = 0;
+  const read = (id: string, source?: Member, allowed = true) =>
+    cachedPreview(
+      api,
+      [id],
+      'same.png',
+      4,
+      yes,
+      async () => {
+        if (!allowed) throw Error('denied');
+      },
+      async () => {
+        loads++;
+        return content;
+      },
+      { origin: previewOrigin(source) },
+    );
+  const list = async () => (await previewDirectory(api)).items;
+  await read('legacy');
+  await assert.rejects(read('legacy', a, false), /denied/);
+  assert.equal((await list())[0].bot, undefined);
+  await read('legacy', worker);
+  await read('legacy', member('c', 'first'));
+  await read('second', a);
+  await read('other', b);
+  await read('uncategorized');
+  assert.equal(loads, 4);
+  const items = await list();
+  const first = previewGroups(items, 'project').find((g) => g.tag === previewTag('first'))!;
+  const bot = previewGroups(items, 'bot').find((g) => g.tag === previewTag(a.id))!;
+  assert.equal(bot.keys.length, 2);
+  assert.deepEqual(first.keys, bot.keys);
+  assert.equal(
+    first.size,
+    items.filter((x) => x.bot === bot.tag).reduce((n, x) => n + x.size, 0),
+  );
+  await clearPreviews(api, first.keys);
+  assert.equal((await list()).length, 2);
+  assert.ok((await list()).some((x) => x.project === previewTag('second')));
+  assert.ok((await list()).some((x) => !x.project));
+});
+
 test('preview cache survives reopening, isolates pairings, and never accepts paths or corrupt content', async (t) => {
   const { api, disk, account, open } = await fixture(t);
   let loads = 0;
@@ -157,7 +351,7 @@ test('cache evicts the oldest entry to stay within its byte budget', async (t) =
         data: {
           directory: 'test',
           items: [
-            { key: 'older', at: 1, size: previewLimit - 8 },
+            { key: 'older', at: 1, size: previewLimits.defaultMiB * MiB - 8 },
             { key: 'newer', at: 2, size: 8 },
           ],
         },

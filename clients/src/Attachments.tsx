@@ -149,13 +149,13 @@ export function AttachmentView({ file }: { file: Part }) {
   if (!item || !item.messageId) return <Empty>{file.name} {tr("· 原件已清理或不可用")}</Empty>;
   const large = item.bytes > maxFile;
   const saving = !large && api.platform.saveFile;
-  const projectAsset = data.account?.manage && data.home?.attachmentSave &&
-    data.home.members.some(m => m.sessionId === item.sessionId && m.scope.kind === 'project');
+  const source = data.home?.members.find(m => m.sessionId === item.sessionId);
+  const projectAsset = data.account?.manage && data.home?.attachmentSave && source?.scope.kind === 'project';
   const load = (save: boolean) =>
     void run(async () => {
       const valid = () => active.current && client.snapshot().account === data.account &&
         client.snapshot().scopeVersion === data.scopeVersion;
-      const bytes = loaded ?? (await readFile(api, item, valid, update));
+      const bytes = loaded ?? (await readFile(api, item, valid, update, source));
       if (!loaded) {
         set(bytes);
         query.retry();
