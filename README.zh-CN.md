@@ -104,6 +104,7 @@ Alice 可以[跨引擎派工](docs/server-work.md)，让三位 Worker 分别审�
 
 - [Skill 与 MCP](docs/capability-discovery.md)　按需查找团队共享的工作方法、已授权的工具和擅长这项工作的成员。
 - [任务授权与验收](docs/server-work.md)　派工 Bot 可在授权范围内代批。任务改派或验收后，本次任务的命令授权失效。
+- [受保护服务](docs/protected-services.md)　让 Bot 查清服务器上的重要服务和依赖，在管理设备上核对并批准清单。日常查询服务状态无需额外授权。
 - [用量明细](docs/engine-usage.md)　按引擎、成员或任务核对 Token 消耗、缓存读写和会话恢复次数。
 - [语音输入](docs/speech-server.md)与[文件预览](docs/file-previews.md)　边说边转写，直接查看报告、表格和图片。
 - [形象工坊](docs/companion-studio.md)　搭配外形、毛色和配饰，让 Worker 跟随创建者的形象或单独设置。

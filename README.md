@@ -104,6 +104,7 @@ An overnight experiment can run as an [independent background job](docs/server-w
 
 - [Skills and MCP](docs/capability-discovery.md) · Find a shared method, an authorized tool or a teammate with the right expertise.
 - [Task permissions](docs/server-work.md) · Bots can approve actions within their authority. Task-specific command access expires on reassignment or acceptance.
+- [Protected services](docs/protected-services.md) · Ask a Bot to identify critical services and their dependencies on your server. Review the changes on a management device. Read-only status checks stay available.
 - [Usage](docs/engine-usage.md) · Inspect tokens, cache reads and writes, and session restores by engine, member or task.
 - [Dictation](docs/speech-server.md) and [file previews](docs/file-previews.md) · Watch your words appear as you speak. Open reports, spreadsheets and images in the client.
 - [Companion Studio](docs/companion-studio.md) · Pick a shape, color and accessories. Give Workers their own look or let them follow their creator.

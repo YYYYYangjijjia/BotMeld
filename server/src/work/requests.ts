@@ -5,6 +5,26 @@ import type { Answer } from '../codex/events.ts';
 
 export type Question = Active['questions'][number];
 type Phase = 'open' | 'received' | 'submitted' | 'observed' | 'applied' | 'expired' | 'uncertain';
+// Public journal codes only. Never copy commands, questions, grant keys or the
+// owner's private explanation into audit events.
+type RoutingReason =
+  | 'engine_approval' | 'engine_question' | 'explicit_question' | 'work_preference'
+  | 'permission_rule' | 'mandatory_protection' | 'engine_restriction'
+  | 'owner_review' | 'owner_started' | 'owner_decided' | 'owner_escalated'
+  | 'owner_timeout' | 'owner_unavailable' | 'authorization_invalid'
+  | 'standing_answer' | 'automatic_policy' | 'previous_refusal' | 'user_preapproval';
+export function humanOnly(request: Question['request']) {
+  return request.kind === 'approval' && 'humanOnly' in request && request.humanOnly === true;
+}
+function source(q: Question): RoutingReason {
+  if (q.request.kind === 'approval') {
+    if (q.request.restriction || !q.request.choices.includes('accept')) return 'engine_restriction';
+    if (humanOnly(q.request)) return 'mandatory_protection';
+    return q.via === 'native' ? 'engine_approval' : 'permission_rule';
+  }
+  return q.via === 'botmeld_consult' ? 'work_preference' :
+    q.via === 'botmeld_ask' ? 'explicit_question' : 'engine_question';
+}
 export type RequestRecord = Question & {
   executorSession: string;
   binding: string;
@@ -18,10 +38,19 @@ export type RequestRecord = Question & {
   answer?: Answer;
   reason?: string;
   declinedOperation?: string;
-  referral?: { session: string; revision: string; grant: string; until: number; choice?: 'accept' | 'decline' };
+  routingReason?: RoutingReason;
+  referral?: {
+    session: string;
+    revision: string;
+    grant: string;
+    until?: number;
+    compacting?: { at: number; itemId: string };
+    choice?: 'accept' | 'decline';
+    response?: string;
+  };
   reviewId?: string;
   reviewedAt?: number;
-  timeline: { phase: Phase; at: number; seq: number }[];
+  timeline: { phase: Phase; at: number; seq: number; reason?: RoutingReason }[];
 };
 const decode = (r: Record<string, unknown>) => JSON.parse(String(r.data)) as RequestRecord;
 export function binding(state: State) {
@@ -104,7 +133,8 @@ export class RequestRecords {
       .all(taskId)
       .map(decode);
   }
-  private save(q: RequestRecord, phase: Phase, reason?: string) {
+  private save(q: RequestRecord, phase: Phase, reason?: string, route?: RoutingReason) {
+    if (route) q.routingReason = route;
     const event = this.store.append(this.destination(q), {
       type: 'session.request',
       requestId: q.requestId,
@@ -114,6 +144,7 @@ export class RequestRecords {
       taskVersion: q.taskVersion,
       turnId: q.turnId,
       reason,
+      routingReason: q.routingReason,
       reviewId: q.reviewId,
       reviewedAt: q.reviewedAt,
       viaSession: q.viaSession,
@@ -124,7 +155,8 @@ export class RequestRecords {
     q.updatedAt = event.at;
     q.phase = phase;
     q.reason = reason;
-    if (q.timeline.at(-1)?.phase !== phase) q.timeline.push({ phase, seq: event.seq, at: event.at });
+    if (q.timeline.at(-1)?.phase !== phase || route)
+      q.timeline.push({ phase, seq: event.seq, at: event.at, ...(route && { reason: route }) });
     this.db
       .prepare(
         `INSERT INTO request_records VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
@@ -145,19 +177,19 @@ export class RequestRecords {
       updatedAt: at,
       timeline: [],
     };
-    this.save(q, 'open');
+    this.save(q, 'open', undefined, source(q));
   }
-  start(c: Extract<Command, { kind: 'answer' }>, declinedOperation?: string) {
+  start(c: Extract<Command, { kind: 'answer' }>, declinedOperation?: string, route?: RoutingReason) {
     return this.store.transaction(() => {
       const q = this.get(c.requestId);
       if (!q || q.phase !== 'open') throw new Fault('request_expired', 409);
       q.commandId = c.id;
-      q.actor = c.id.startsWith('rule_') ? 'member' : 'user';
+      q.actor = c.id.startsWith('rule_') && !(route==='user_preapproval' && 'decision' in c.answer && c.answer.decision==='accept') ? 'member' : 'user';
       q.viaSession = c.sessionId;
       q.deviceId = this.store.sourceDevice(c.id);
       q.answer = c.answer;
       q.declinedOperation = declinedOperation;
-      this.save(q, 'received');
+      this.save(q, 'received', undefined, route);
       return { seq: q.seq, at: q.updatedAt, received: true as const };
     });
   }
@@ -187,17 +219,43 @@ export class RequestRecords {
       this.save(q, 'open', 'delivery_refused');
     });
   }
-  // A rule that lost authority before delivery must stop hiding the card.
-  // Never submit a second answer to an uncertain or already handled call.
   refer(q: RequestRecord, referral: NonNullable<RequestRecord['referral']>) {
     q.referral = referral;
-    this.save(q, 'open', referral.choice ? 'owner_decided' : 'owner_review');
+    const reason = referral.choice || referral.response ? 'owner_decided' : 'owner_review';
+    this.save(q, 'open', reason, reason);
   }
-  manual(id: string) {
+  // Only the owner review turn starts the clock. Neither queueing the notice
+  // nor a retry of its delivery consumes or renews the decision budget.
+  started(id: string, session: string, until: number) {
+    const q = this.get(id);
+    if (q?.phase !== 'open' || q.reason !== 'owner_review' ||
+        q.referral?.session !== session || q.referral.until !== undefined) return;
+    q.referral.until = until;
+    this.save(q, 'open', 'owner_review', 'owner_started');
+  }
+  // Native auto-compaction can also run inside a review turn. Charge only
+  // the time outside the observed interval, once per matching start/end.
+  compaction(id: string, session: string, itemId: string, at: number, starting: boolean) {
+    const q = this.get(id);
+    const f = q?.referral;
+    if (q?.phase !== 'open' || q.reason !== 'owner_review' || f?.session !== session || f.until === undefined) return;
+    if (starting) {
+      if (f.compacting || at >= f.until) return;
+      f.compacting = {at, itemId};
+    } else {
+      if (f.compacting?.itemId !== itemId) return;
+      f.until += Math.max(0, at - f.compacting.at);
+      delete f.compacting;
+    }
+    this.save(q, 'open', 'owner_review');
+  }
+  // A rule that lost authority before delivery must stop hiding the card.
+  // Never submit a second answer to an uncertain or already handled call.
+  manual(id: string, route: RoutingReason = 'authorization_invalid') {
     this.store.transaction(() => {
       const q = this.get(id);
       if (q?.phase === 'open' && (q.via === 'botmeld_consult' || q.request.kind === 'approval') && q.reason !== 'manual_required')
-        this.save(q, 'open', 'manual_required');
+        this.save(q, 'open', 'manual_required', route);
     });
   }
   project({ event: e, at, sessionId }: Entry, state: State) {

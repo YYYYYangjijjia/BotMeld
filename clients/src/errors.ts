@@ -233,6 +233,7 @@ const errors: Record<string, string> = translated({
   stale_monitor: '其他设备已更新此监控，请按最新设置重新确认。',
   invalid_monitor_settings: '请检查监控目标和采样间隔。',
   unknown_monitor: '该监控目标已移除。',
+  protection_invalid: '服务保护配置无效，请检查配置后重试。',
   device_admin_required: '请在有设备管理权限的终端操作。',
   device_owner_required: '请在拥有最高权限的 Windows 设备上操作。',
   device_self_permission: '请通过另一台拥有最高权限的设备更改本机权限。',

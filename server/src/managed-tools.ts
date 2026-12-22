@@ -1,7 +1,7 @@
 import { observeShell } from './work/failure-loop.ts';
 import { serverVersion } from './version.ts';
 import { callHelp } from './service-outcome.ts';
-import { maxManagedCommand, needsHuman } from './work/approval.ts';
+import { maxManagedCommand } from './work/approval.ts';
 import { lstatSync } from 'node:fs';
 import { join, relative, resolve as resolvePath } from 'node:path';
 import { record, type Dict } from './common.ts';
@@ -16,6 +16,7 @@ export type Managed = {
   tools: LocalTool[];
   policy: NativePolicy;
   approvals: boolean;
+  protectedWrite?: (path:string)=>boolean;
   outstandingReport?: () => {taskId:string; version:number} | undefined;
   attachmentPath?: (path: string) => boolean;
 };
@@ -172,7 +173,7 @@ export class ManagedTools {
     const permittedPath = (value:unknown) => {
       if (typeof value !== 'string' || !value) return false;
       const absolute = resolvePath(cwd,value);
-      if (policy.account && needsHuman(absolute)) return false;
+      if (policy.account && /\/(?:\.ssh\/id_[^/]+|\.aws\/credentials|\.netrc|\.env|\.credentials\.json)$/.test(absolute))return false;
       return !!localPath(cwd,value) || (!!policy.account && !!localPath('/',absolute));
     };
     if (['Read', 'read', 'read_file'].includes(name)) {
@@ -195,7 +196,15 @@ export class ManagedTools {
       return resolve(!input.path || input.path === cwd || permittedPath(input.path));
     if (!policy.write) return resolve(false);
     if (['Write', 'Edit', 'edit'].includes(name)) {
-      const allowed = permittedPath(input.file_path ?? input.Path);
+      const target=input.file_path ?? input.Path;
+      const allowed = permittedPath(target);
+      if (allowed && typeof target==='string' && this.config.protectedWrite?.(resolvePath(cwd,target))) {
+        if (!approvals) return resolve(false);
+        this.authorizations.set(id,ok=>{if(ok)this.effects=true;resolve(ok);});
+        this.requests.open(id,'item/fileChange/requestApproval',{turnId,itemId:String(id),cwd},
+          [{path:resolvePath(cwd,target),operation:'update'}]);
+        return;
+      }
       if (allowed) this.effects = true;
       return resolve(allowed);
     }
@@ -210,9 +219,10 @@ export class ManagedTools {
         input.Cwd.length > 4096 || /[\x00-\x1f]/.test(input.Cwd)))
     )
       return resolve(false);
-    if (command.length > maxManagedCommand) {
+    const limit=policy.account?128_000:maxManagedCommand;
+    if (command.length > limit) {
       this.commandLimitHit = true;
-      return resolve(false, 'BotMeld command input exceeds ' + maxManagedCommand +
+      return resolve(false, 'BotMeld command input exceeds ' + limit +
         ' characters. Not executed. Use a shorter request within existing permissions. Never bypass a denial.');
     }
     this.authorizations.set(id, (ok) => {

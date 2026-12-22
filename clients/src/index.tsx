@@ -103,7 +103,13 @@ function Workspace(props: Props) {
     say('');
     stackTo((prior) => [...prior, s]);
   };
-  const close = () => stackTo([]);
+  const dismiss = (leave: () => void) => {
+    const page = stack.at(-1);
+    const guard = page?.kind === 'protectedServices' && page.controls.current;
+    if (guard) guard.leave(leave);
+    else leave();
+  };
+  const close = () => dismiss(() => stackTo([]));
   // Another device can delete the source while an editor, confirmation
   // or transfer sheet is open. Discard the entire dependent stack.
   useEffect(() => {
@@ -120,7 +126,7 @@ function Workspace(props: Props) {
   }, [members, home.projects]);
   // A response to an action in an already-dismissed dialog must not pop
   // whichever unrelated page the user has opened in the meantime.
-  const back = () => stackTo((s) => (s.at(-1) === stack.at(-1) ? s.slice(0, -1) : s));
+  const back = () => dismiss(() => stackTo((s) => (s.at(-1) === stack.at(-1) ? s.slice(0, -1) : s)));
   const { route, setRoute, bindings, toggleRight, page, lastPage, selectPage } = useNavigation(
     client,
     home,

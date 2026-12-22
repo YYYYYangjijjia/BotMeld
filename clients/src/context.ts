@@ -67,6 +67,7 @@ export type Sheet =
   | { kind: 'profile'; member: Member }
   | { kind: 'voice'; projectId?: string; service?: boolean }
   | { kind: 'directories'; memberId?: string; path?: string }
+  | { kind: 'protectedServices'; controls: React.RefObject<import('./ProtectedServices.tsx').ProtectionControls | null> }
   | { kind: 'compaction'; memberId?: string; projectId?: string }
   | { kind: 'dreamPolicy'; projectId?: string }
   | { kind: 'workerNotes'; botId: string; taskId: string }

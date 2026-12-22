@@ -262,6 +262,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
             number(searchParams.get('limit'), 50),
           ),
         );
+      if (pathname === '/v1/protected-services') return json(response,200,app.protection.view(peer.manage));
       if (pathname === '/v1/snapshot') return json(response, 200, app.snapshot());
       if (pathname === '/v1/workspace') return json(response, 200, {
         usageStats: peer.manage,
@@ -302,6 +303,10 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       const data = await body(request);
       // A revoke may race a slow upload. Do not trust the check before await.
       recheck();
+      if (pathname === '/v1/protected-services') {
+        if(!peer.manage)throw new Fault('device_admin_required',403);
+        return json(response,200,app.protectionDecision(data,peer.id));
+      }
       if (pathname === '/v1/file-link') {
         if (!record(data) || typeof data.path !== 'string' || typeof data.preview !== 'boolean' ||
             Object.keys(data).some(k => !['path', 'memberId', 'preview', 'generated'].includes(k)))

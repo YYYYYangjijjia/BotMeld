@@ -37,6 +37,8 @@ export type Decision =
   | { kind: 'question'; questions: Question[]; blocking: boolean; routine?: true }
   | {
       kind: 'approval';
+      humanOnly?: true;
+      protectionTarget?: string;
       operation: 'command' | 'file';
       detail: string;
       choices: string[];

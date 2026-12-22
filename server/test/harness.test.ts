@@ -347,7 +347,10 @@ test('server account access is per resident Bot, revocable and never a Worker or
   };
   assert.equal(h.evaluate(alice, alice, request)?.automatic, true);
   assert.equal(h.evaluate(worker, alice, request)?.consult, true);
-  for (const command of ['sudo ls', 'rm -rf data', 'cat ~/.ssh/id_rsa', 'git push origin main'])
+  for (const command of ['sudo ls','systemctl --user status sync','git push origin main','cat ~/.codex/skills/demo/SKILL.md',
+    "rg 'unlink|exec|rmtree' src", "python3 - <<'PY'\n# "+'x'.repeat(50_000)+"\nprint(42)\nPY"])
+    assert.equal(h.evaluate(alice,alice,{...request,command})?.automatic,true,command.slice(0,70));
+  for (const command of ['rm -rf data', 'cat ~/.ssh/id_rsa','sudo reboot','git reset --hard','systemctl stop botmeld-desktop'])
     assert.equal(h.evaluate(alice, alice, { ...request, command }), undefined);
   assert.equal(h.approval(true, true, true).approvalPolicy, 'untrusted');
   h.save({ ...grant, accountAccess: false, version: h.read({ memberId }).accountAccess!.version }, 'server');

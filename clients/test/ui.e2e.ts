@@ -194,20 +194,50 @@ test(
       await shot('team');
       assert.match(await p.locator('.seat-scroll .seat').first().innerText(), /导出审批/);
       await button('还原右栏').click();
+      // Switching conversations must not tear down the project roster, even for one frame.
+      const workerList = await p.locator('.right .seat-scroll').elementHandle();
+      const seat = (name: string) => p.locator('.right .seat').getByTitle('打开 ' + name + ' 的会话');
+      for (const name of ['Bob', 'Alice']) {
+        await seat(name).click();
+        await p.locator('main .who').filter({ hasText: name }).waitFor();
+        await p.locator('.right .seat.active').filter({ hasText: name }).waitFor();
+        assert.ok(await workerList!.evaluate((el) => el.isConnected && el.closest('details')?.open));
+      }
       await button('组织结构').click();
       await p.locator('.organization [data-vertex]').first().waitFor();
       await p.waitForFunction(() => document.querySelector('aside')!.clientWidth === 330);
       await shot('org');
       await button('协作').click();
       const stars = p.locator('.orbit .space');
-      await stars.locator('path.execute.orbit-path').first().waitFor();
+      await stars.locator('canvas[data-detail="portraits"]').waitFor();
+      const execution = p.locator('.orbit-legend .execute');
+      await execution.click();
+      assert.equal(await execution.getAttribute('aria-pressed'), 'false');
+      await execution.click();
+      await p.locator('.record-task').first().waitFor();
       await shot('orbit');
       const node = stars.getByRole('button', { name: 'Bob', exact: true });
-      await node.click();
+      // The cruise is continuous; target the projected centre without waiting for a stationary frame.
+      const initial=(await node.boundingBox())!;
+      await p.mouse.click(initial.x+initial.width/2,initial.y+initial.height/2);
       await p.locator('.selected-peer').getByText('Bob').waitFor();
+      const sky = await stars.locator('canvas').elementHandle();
+      const scale = p.locator('.orbit .zoom-label');
+      await stars.locator('canvas').press('Equal');
+      await scale.filter({ hasText: '125%' }).waitFor();
+      await p.locator('.selected-peer button[aria-label*="Bob"]').click();
+      await p.locator('main .who').filter({ hasText: 'Bob' }).waitFor();
+      await p.locator('nav .identity').filter({ hasText: 'Alice' }).first().click();
+      await p.locator('main .who').filter({ hasText: 'Alice' }).waitFor();
+      await p.locator('.record-task').first().waitFor();
+      assert.ok(await sky!.evaluate((el) => el.isConnected));
+      await p.locator('.selected-peer').getByText('Bob').waitFor();
+      assert.equal(await scale.innerText(), '125%');
+      await stars.locator('canvas').press('Minus');
+      await scale.filter({ hasText: '100%' }).waitFor();
       await button('展开右栏').click();
       await p.waitForFunction(() => document.querySelector('main')!.clientWidth === 0);
-      await node.hover();
+      await node.hover({force:true});
       const pos = (await node.boundingBox())!;
       await p.mouse.move(pos.x + pos.width / 2, pos.y + pos.height / 2);
       await p.mouse.down();
@@ -229,10 +259,10 @@ test(
         .waitFor();
       for (let step = 0; step < 4; step++) await button('缩小关系图').click();
       await p.waitForFunction(
-        () => document.querySelector<HTMLElement>('.orbit .star')?.style.opacity === '1',
+        () => document.querySelector('.orbit canvas')?.getAttribute('data-detail') === 'stars',
       );
       assert.ok((await node.boundingBox())!.width >= 30, 'A distant star must still have a usable target');
-      await node.hover();
+      await node.hover({force:true});
       assert.equal(await node.locator('.vertex-name').evaluate((el) => getComputedStyle(el).opacity), '1');
       await shot('orbit-distant');
       await button('重置关系图').click();
@@ -249,17 +279,25 @@ test(
       await workers.locator('.seat').filter({hasText:'导出审批'}).waitFor();
       await button('协作').click();
       const archived = stars.locator('[data-vertex]').filter({ hasText: '导出审批' });
-      await archived.waitFor();
+      await stars.locator('[data-vault]').first().waitFor();
+      assert.equal(await archived.count(), 0);
       await button('缩小关系图').click();
       await p.locator('.zoom-label').filter({hasText:'80%'}).waitFor();
-      await button('隐藏已归档成员').click();
-      assert.equal(await archived.getAttribute('aria-hidden'), 'true');
-      assert.equal(await archived.isDisabled(), true);
+      const vault=(await stars.locator('[data-vault]').first().boundingBox())!;
+      await p.mouse.click(vault.x+vault.width/2,vault.y+vault.height/2);
+      await archived.waitFor();
+      const strip = p.locator('.orbit-strip');
+      assert.equal(await strip.locator('button').count(), 2);
+      assert.ok(await strip.getByRole('button', { name: '归档目录' }).isVisible());
+      assert.doesNotMatch(await strip.innerText(), /1\/1/);
       assert.ok(await node.isVisible());
       assert.equal(await p.locator('.zoom-label').innerText(),'80%');
-      await button('显示已归档成员').click();
-      assert.equal(await archived.getAttribute('aria-hidden'), null);
+      await button('收回当前环').click();
+      await archived.waitFor({state:'detached'});
       assert.equal(await p.locator('.zoom-label').innerText(),'80%');
+      await p.locator('.record-route button').filter({hasText:'导出审批'}).first().click();
+      await archived.waitFor();
+      assert.equal(await archived.getAttribute('aria-pressed'), 'true');
       await button('工位').click();
       await button('查看 Codex 模型与额度').click();
       await sheet.getByText('12.50').waitFor();

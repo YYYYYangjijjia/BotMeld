@@ -255,35 +255,6 @@
 .seat small.live {
   color: var(--ok);
 }
-.relation {
-  display: grid;
-  margin: 14px 0;
-  padding: 13px 7px 3px;
-  border: 1px solid var(--line);
-  background: var(--soft);
-  border-radius: 13px;
-}
-.relation > div {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-}
-.relation > div > span {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 7px;
-}
-.relation > div button {
-  max-width: 100px;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
-}
-.relation .job > .avatar {
-  display: none;
-}
 .board-panel {
   display: flex;
   flex: 1;
@@ -437,19 +408,6 @@
   .seats {
     grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
     gap: 14px;
-  }
-  .relation {
-    display: flex;
-    gap: 24px;
-    align-items: center;
-    justify-content: space-between;
-    padding: 14px;
-  }
-  .relation > div {
-    min-width: 35%;
-  }
-  .relation .job {
-    flex: 1;
   }
   .board-panel {
     background: var(--side);

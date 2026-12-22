@@ -56,7 +56,7 @@ function Page({
   const { data, bot, project, current, panel } = useUI();
   const el = useRef<HTMLDivElement>(null);
   const key = (project ? 'project:' + project.id : 'session:' + current?.id) + ':' + panel;
-  const pending = !!bot && !data.desk;
+  const pending = !!bot && !data.desk && !(project && panel === 'members');
   // The inspector is keyed by project / private scope. Keep only the pixel
   // offset, never another member's answers or task data, between loads.
   useLayoutEffect(() => {
@@ -314,13 +314,17 @@ function Seat({ m }: { m: Member }) {
   );
 }
 function People() {
-  const { bot, data, project, open } = useUI();
+  const { bot, data, project, home, open } = useUI();
   const [mode, setMode] = useState<'seats' | 'org' | 'live'>('seats');
   const [hideArchived, setHideArchived] = useState(false);
-  // Ledger.roster returns members in creation order, including pre-upgrade Workers.
-  const temporary = data.desk?.members.filter(m => (m.temporary || m.routineId) && !m.pinned).reverse() ?? [];
+  // The project roster belongs to the workspace, not to whichever Bot is loading.
+  // Both sources are in creation order, including pre-upgrade Workers.
+  const roster = project
+    ? home.members.filter((m) => m.scope.kind === 'project' && m.scope.id === project.id)
+    : data.desk?.members ?? [];
+  const temporary = roster.filter(m => (m.temporary || m.routineId) && !m.pinned).reverse();
   const visibleWorkers = hideArchived ? temporary.filter(m => !m.archived) : temporary;
-  const members = data.desk?.members.filter((m) => !(m.routineId || m.temporary) || m.pinned) ?? [];
+  const members = roster.filter((m) => !(m.routineId || m.temporary) || m.pinned);
   const bots = members.filter((m) => m.role === 'bot' && !m.archived);
   const archived = members.filter((m) => m.archived);
   const coordinator = bots.find((m) => m.id === project?.coordinatorId) ?? bot;

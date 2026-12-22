@@ -23,6 +23,19 @@ function phone() {
   });
   return { commands, platform, send: (e: Parameters<typeof send>[0]) => send(e) };
 }
+test('service protection keeps reads separate from versioned settings and one-time approvals', async () => {
+  const { platform, commands } = phone();
+  const toggles = {version: 7, toggles: [{id:'example', enabled:false}]};
+  const decision = {version: 7, proposalId:'review', approve:true};
+  await platform.call('protectedServices');
+  await platform.call('saveProtectedServices', toggles);
+  await platform.call('saveProtectedServices', decision);
+  assert.deepEqual(commands.map(c => [c.path, c.body]), [
+    ['protected-services', undefined],
+    ['protected-services', JSON.stringify(toggles)],
+    ['protected-services', JSON.stringify(decision)],
+  ]);
+});
 const invitation = ['BM1', 'p'.repeat(22), 'q'.repeat(16), 'r'.repeat(16)].join('.');
 const origin = 'https://example.invalid/service';
 test('phone QR round trip is HTTPS-only, contains one invite, never a persistent credential', async () => {

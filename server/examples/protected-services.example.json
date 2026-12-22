@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "services": [
+    {
+      "id": "example-web",
+      "name": "Example Web",
+      "description": "Example web service",
+      "enabled": true,
+      "scope": "system",
+      "units": ["example-web.service"],
+      "executables": ["/opt/example/bin/web"],
+      "listeners": [{"address": "127.0.0.1", "protocol": "tcp", "port": 18080}],
+      "configPaths": ["/etc/example-web"],
+      "dataPaths": ["/var/lib/example-web"],
+      "dependsOn": ["example-storage"],
+      "instructions": "Preserve the storage dependency during maintenance."
+    },
+    {
+      "id": "example-storage",
+      "name": "Example Storage",
+      "enabled": true,
+      "scope": "user",
+      "units": ["example-storage.service"]
+    }
+  ]
+}

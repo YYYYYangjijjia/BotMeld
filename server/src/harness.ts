@@ -3,6 +3,8 @@ import { digest, Fault, record, safeId, type Dict } from './common.ts';
 import { registrations, type NativePolicy } from './codex/host.ts';
 import { fields, type Member, type Scope } from './work/model.ts';
 import type { WorkService } from './work/service.ts';
+import { inspectOperation } from './service-host.ts';
+import { Protection } from './protected-services.ts';
 import { ordinaryAccess, projectRun, maxManagedCommand, needsHuman, type Approval } from './work/approval.ts';
 import { administrator, type Devices } from './devices.ts';
 
@@ -41,6 +43,12 @@ function target(m: Member): Target {
 // Server policy can only be narrowed further down the tree. The private
 // worker's owner is its workspace, independent of the creator or appearance.
 export class Harness {
+  protection?: Protection;
+  ownsChild?: (sid:string,pid:number)=>boolean;
+  impact(sid:string,req:Approval) {
+    const registry=this.protection??=new Protection(this.work.ledger.store);
+    return inspectOperation(registry,req,pid=>this.ownsChild?.(sid,pid)===true);
+  }
   private readonly work: WorkService;
   private readonly limits: NativeLimits;
   private readonly writable: (scope: Scope) => boolean;
@@ -331,6 +339,7 @@ export class Harness {
   evaluate(executor: Member, owner: Member, req: Approval) {
     if (
       this.review() !== 'auto' ||
+      req.humanOnly ||
       req.directory ||
       req.grantRoot ||
       req.nested ||
@@ -343,7 +352,15 @@ export class Harness {
     try {
       if (![owner, executor].every((m) => this.view(target(m), false).items[0]!.enabled)) return;
       const cwd = this.work.files.workspace(executor.scope);
-      if ((req.command && needsHuman(req.command)) || (req.cwd && needsHuman(req.cwd))) return;
+      const impact=this.impact(executor.sessionId,req);
+      if(impact.kind!=='ordinary')return;
+      const personal = this.account(owner);
+      if(personal?.enabled && executor.id===owner.id && !req.reviewScope) {
+        if(req.operation==='command' && req.command?.trim() && req.command.length<=128_000 ||
+           req.operation==='file' && req.files?.length && req.files.every(f=>f.path&&f.operation!=='unknown'))return {automatic:true};
+        return;
+      }
+      if (!personal?.enabled && ((req.command && needsHuman(req.command)) || (req.cwd && needsHuman(req.cwd)))) return;
       if (req.reviewScope) {
         // A wider operation always needs a fresh decision. Never inherit the
         // project's automatic approval or turn this call into a standing grant.
@@ -354,20 +371,8 @@ export class Harness {
           (!this.effective(executor).network || !this.effective(owner).network))) return;
         return { consult:true, personal:true, commandGrant:digest([grant,req.reviewScope,req.cwd]) };
       }
-      const personal = this.account(owner);
-      if (personal?.enabled && (!req.cwd || !needsHuman(req.cwd))) {
+      if (personal?.enabled) {
         const command = req.operation === 'command' && !!req.command?.trim() && req.command.length <= maxManagedCommand;
-        const file =
-          req.operation === 'file' &&
-          !!req.files?.length &&
-          req.files.every(
-            (f) =>
-              !f.movedTo &&
-              !!f.path &&
-              !needsHuman(f.path) &&
-              (f.operation === 'add' || f.operation === 'update'),
-          );
-        if (executor.id === owner.id && (command || file)) return { automatic: true };
         if (
           executor.role === 'worker' &&
           command &&

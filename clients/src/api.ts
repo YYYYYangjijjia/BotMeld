@@ -72,6 +72,7 @@ export type Home = Snapshot & {
   generatedImages?: boolean;
   serverFolders?: boolean;
   directoryAccess?: boolean;
+  protectedServices?: { version: number; revision: number; pending: number };
   serverVersion?: string;
   memoryTools?: boolean;
   dreamPolicy?: boolean;
@@ -106,7 +107,33 @@ export const providerName = (provider?: Member['provider'] | 'codex') => provide
 export type Engine = Awaited<ReturnType<Runtime['inspect']>>;
 export type HarnessView = ReturnType<NonNullable<Runtime['harness']>['read']>;
 export type { NativePage, NativeRow, NativeRun, NativeCommand, NativeSource } from '../../server/src/native/contracts.ts';
+export type ProtectedService = {
+  id: string;
+  name: string;
+  description?: string;
+  enabled: boolean;
+  units?: string[];
+  executables?: string[];
+  listeners?: { address: string; protocol: 'tcp' | 'udp'; port: number }[];
+};
+export type ProtectionView = {
+  version: number;
+  services: ProtectedService[];
+  pending: {
+    id: string;
+    baseVersion: number;
+    summary: string;
+    actor: string;
+    at: number;
+    command?: string;
+    cwd?: string;
+    approved?: boolean;
+    changes: { before?: ProtectedService; after?: ProtectedService }[];
+  }[];
+};
 export type Results = {
+  protectedServices: ProtectionView;
+  saveProtectedServices: ProtectionView;
   native: import('../../server/src/native/contracts.ts').NativePage;
   speech:import('./speech.ts').SpeechStatus;
   presets: ReturnType<Runtime['presets']['read']>;

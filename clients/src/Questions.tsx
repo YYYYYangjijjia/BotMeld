@@ -72,6 +72,34 @@ export function QuestionCards({ questions }: { questions: Issue[] }) {
   );
 }
 
+// Only public routing codes have labels. Old or unfamiliar records retain their phase.
+const routes: Record<string, string> = translated({
+  engine_approval: '引擎申请授权',
+  engine_question: '引擎提出问题',
+  explicit_question: '助手主动提问',
+  work_preference: '征询工作偏好',
+  permission_rule: '权限规则要求审批',
+  mandatory_protection: '受保护操作，需人工确认',
+  engine_restriction: '引擎不允许批准此操作',
+  owner_review: '已转交负责人',
+  owner_started: '负责人开始处理',
+  owner_decided: '负责人已作决定',
+  owner_escalated: '负责人转交人工处理',
+  owner_timeout: '负责人处理超时，转交人工',
+  owner_unavailable: '负责人不可用，转交人工',
+  authorization_invalid: '授权失效，转交人工',
+  standing_answer: '沿用已保存的回答',
+  automatic_policy: '按权限策略自动批准',
+  previous_refusal: '沿用此前的拒绝决定',
+  user_preapproval: '沿用用户预先决定',
+});
+type Step = Issue['timeline'][number] & { reason?: string };
+function milestone(step: Step, previous?: Step) {
+  const { phase, reason } = step;
+  if (!reason || reason === previous?.reason || !Object.hasOwn(routes, reason)) return phases[phase];
+  return phase === 'open' ? routes[reason] : phases[phase] + ' · ' + routes[reason];
+}
+
 const responses: Record<string, string> = translated({ accept: '批准本次', decline: '拒绝', cancel: '取消执行' });
 export function Question({ issue: i }: { issue: Issue }) {
   const { home, api, data, pending, back, online, go, reply, current } = useUI();
@@ -274,9 +302,9 @@ export function Question({ issue: i }: { issue: Issue }) {
           </div>
           {i.answer && 'answers' in i.answer && <p>{Object.values(i.answer.answers).flat().join('\n')}</p>}
           <div className="milestones">
-            {i.timeline.map((t) => (
+            {i.timeline.map((t, n) => (
               <div key={t.seq}>
-                <span>{phases[t.phase]}</span>
+                <span>{milestone(t, i.timeline[n - 1])}</span>
                 <Time at={t.at} full />
               </div>
             ))}
