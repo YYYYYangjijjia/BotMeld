@@ -1,3 +1,4 @@
+import { ContextDetails } from './NativeContext.tsx';
 import { ComputePanel } from './Compute.tsx';
 import { tr, translated } from './locale.ts';
 import { knownReason } from './errors.ts';
@@ -64,6 +65,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   inbox: '收件箱',
   search: '搜索',
   engine: '引擎与模型',
+  nativeContext: '当前原生会话',
   directories: '服务器目录权限',
   compaction: '上下文压缩策略',
   dreamPolicy: '批量管理记忆整理',
@@ -451,7 +453,7 @@ function Confirm({ page }: { page: Extract<Sheet, { kind: 'confirm' }> }) {
   );
 }
 function View({ page }: { page: Sheet }) {
-  const { client, home } = useUI();
+  const { client, home, current } = useUI();
   switch (page.kind) {
     case 'native':
       return <NativeSessions page={page} />;
@@ -506,8 +508,10 @@ function View({ page }: { page: Sheet }) {
       return <Routines member={page.member} />;
     case 'routineEdit':
       return <RoutineEditor member={page.member} routine={page.routine} />;
+    case 'nativeContext':
+      return <ContextDetails page={page}/>;
     case 'engine':
-      return <Models usageOnly={page.usageOnly} />;
+      return <Models key={page.usageOnly ? 'usage' : current?.sessionId + ':' + current?.provider} usageOnly={page.usageOnly} />;
     case 'directories':
       return <DirectoryPanel memberId={page.memberId} initial={page.path} />;
     case 'compaction':
@@ -563,7 +567,7 @@ function View({ page }: { page: Sheet }) {
   }
 }
 export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
-  const { back, close } = useUI();
+  const { back, close, phone } = useUI();
   const dialog = useRef<HTMLDialogElement>(null);
   const pull = useRef<{ id: number; from: number }>(undefined);
   const settle = (e: PointerEvent, cancel = false) => {
@@ -576,6 +580,24 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
     if (!cancel && e.clientY - drag.from > 72) back();
   };
   const page = stack.at(-1)!;
+  const anchor = !phone && page.kind === 'nativeContext' && page.anchor;
+  useLayoutEffect(() => {
+    const el = dialog.current;
+    if (!anchor || !el) return;
+    const position = () => {
+      const box = document.querySelector('.context-trigger')?.getBoundingClientRect() ?? anchor;
+      const top = Math.min(innerHeight - 2, Math.max(210, box.top));
+      el.style.right = Math.max(10, Math.min(innerWidth - 382, innerWidth - box.right)) + 'px';
+      el.style.bottom = Math.max(10, innerHeight - top + 8) + 'px';
+      el.style.maxHeight = 'calc(' + (top - 22) + 'px - var(--caption-height))';
+    };
+    position();
+    window.addEventListener('resize', position);
+    return () => {
+      window.removeEventListener('resize', position);
+      el.style.right = el.style.bottom = el.style.maxHeight = '';
+    };
+  }, [anchor]);
   useLayoutEffect(() => {
     const el = dialog.current!;
     const previous = document.activeElement;
@@ -600,7 +622,7 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
     <dialog
       ref={dialog}
       aria-labelledby="dialog-title"
-      className={'sheet sheet-' + page.kind}
+      className={'sheet sheet-' + page.kind + (anchor ? ' anchored' : '')}
       onCancel={(e) => {
         e.preventDefault();
         back();

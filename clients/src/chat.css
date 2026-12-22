@@ -954,3 +954,12 @@
 .bot-proposal .actions { margin-top: 10px; }
 .agreement details[open] { flex-basis: 100%; }
 .agreement del, .agreement small { display: block; opacity: .75; }
+.citation.question-quote {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: min(260px,40dvh);
+}
+.question-quote > strong { display: block; }
+.question-quote summary { cursor: pointer; }
+.question-quote[open] > summary span { display: none; }

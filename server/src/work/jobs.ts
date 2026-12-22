@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs
 import { resolve } from 'node:path';
 import { digest, Fault, inputText, record, safeId, type Dict } from '../common.ts';
 import { localTool } from './tools.ts';
-import { fields, type Member, type Task } from './model.ts';
+import { fields, localId, oneOf, positive, type Member, type Task } from './model.ts';
 import { needsHuman, projectRun } from './approval.ts';
 import type { LocalTool } from '../codex/requests.ts';
 import type { WorkService } from './service.ts';
@@ -43,6 +43,10 @@ type Job = Observation & {
   nodeId?: string;
   launchHash?: string;
   stopRequestedAt?: number;
+  watch?: { id: string; version: number; completed?: number; phase?: Phase; at?: number };
+  reviewId?: string;
+  reviewNote?: string;
+  afterStop?: string;
   created: number;
   checked?: number;
   lastProgressAt?: number;
@@ -155,7 +159,7 @@ export class BackgroundJobs {
     return this.nodes.some((n) => n.projectId === project);
   }
   fileNodes(project: string) {
-    return this.nodes.flatMap(node => {
+    return this.nodes.flatMap((node) => {
       const grant = node.projectId === project && this.nodeAccess?.(node);
       return grant ? [{ ...node, name: grant.name, version: digest([node, grant.revision]) }] : [];
     });
@@ -208,15 +212,105 @@ export class BackgroundJobs {
   }
   // Commit the stop intent in the work-command transaction. Only a sweep after
   // commit can contact the host. The client never supplies a host or PID.
-  requestStop(t: Task, jobId: string) {
+  requestStop(t: Task, jobId: string, afterStop?: string) {
     const j = this.get(t.jobId);
     if (!j || j.id !== jobId || j.wakeAt || done(j) || !this.pending(t) || !this.valid(j))
       throw new Fault('job_unavailable', 409);
     if (j.stopRequestedAt) return;
     j.stopRequestedAt = this.clock();
+    j.afterStop = afterStop;
+    delete j.reviewNote;
+    delete j.watch;
+    delete j.reviewId;
     j.checked = undefined;
     this.save(j);
     this.work.ledger.record(t, 'job_stop_requested', { jobId: j.id });
+  }
+  // An owner can ask for one follow-up, never an automatic stop. The condition
+  // lives on the job so the same supervisor can be observed across restarts.
+  watch(t: Task, id: string, c: Dict) {
+    const j = this.get(t.jobId);
+    if (!j || j.id !== c.jobId || done(j) || j.wakeAt || j.stopRequestedAt || !this.valid(j))
+      throw new Fault('job_unavailable', 409);
+    delete j.reviewId;
+    j.reviewNote =
+      c.action === 'watch' && c.reviewNote !== undefined ? inputText(c.reviewNote, 600) : undefined;
+    if (c.action === 'keep') {
+      delete j.watch;
+    } else {
+      if (
+        c.action !== 'watch' ||
+        [c.completed, c.phase, c.seconds].filter((v) => v !== undefined).length !== 1
+      )
+        throw new Fault('invalid_condition', 400);
+      const watch: NonNullable<Job['watch']> = { id, version: t.version };
+      if (c.completed !== undefined) watch.completed = positive(c.completed);
+      if (c.phase !== undefined)
+        watch.phase = oneOf(c.phase, ['waiting', 'initializing', 'transition', 'computing'] as const);
+      if (c.seconds !== undefined) {
+        if (!int(c.seconds, 30) || c.seconds > 86400) throw new Fault('invalid_wait', 400);
+        watch.at = this.clock() + c.seconds * 1000;
+      }
+      j.watch = watch;
+    }
+    this.save(j);
+    this.work.ledger.record(t, j.watch ? 'job_watch' : 'job_keep', { jobId: j.id });
+  }
+  // Facts for deciding whether to interrupt. A count is not proof that
+  // outputs were saved. A local supervisor cannot attest to a remote child.
+  feedback(t: Task) {
+    const job = this.summary(t);
+    const pending = this.pending(t);
+    const live = job && this.get(job.id);
+    return {
+      taskId: t.id,
+      version: t.version,
+      taskStatus: t.status,
+      // A reminder for the assigning Bot. Never interpret a note as a stop condition.
+      reviewNote: live?.reviewNote,
+      job,
+      pending,
+      progress: t.progress,
+      checkpoint: t.checkpoint,
+      supervision: !job
+        ? 'none'
+        : job.wakeAt
+          ? 'timer'
+          : job.host === 'local' && !job.nodeId
+            ? 'local'
+            : 'remote',
+      state: !job
+        ? 'none'
+        : done(job)
+          ? 'exited'
+          : job.wakeAt
+            ? 'timer'
+            : job.stopRequestedAt
+              ? 'stop_requested'
+              : job.status,
+      options: job?.canStop ? ['keep', 'watch', 'stop'] : ['status'],
+    };
+  }
+  private conflict(t: Task) {
+    const j = this.get(t.jobId)!;
+    const canNotify = !j.wakeAt && !done(j) && !j.stopRequestedAt && !j.watch && !!this.valid(j);
+    if (canNotify) {
+      const l = this.work.ledger;
+      l.store.transaction(() => {
+        // At most one owner notification for this job and instruction version.
+        const requestId = localId('switch', j.id, t.version);
+        l.post(t, 'exception', j.owner, j.worker, { reason: 'job_conflict', requestId });
+      });
+      this.schedule();
+    }
+    return { ...this.feedback(t), launched: false, outcome: 'existing_job', finishTurn: true };
+  }
+  reviewPending(t: Task, reason: string, id?: string) {
+    const j = this.get(t.jobId);
+    if (!id || !j || done(j) || j.stopRequestedAt || !this.valid(j)) return false;
+    return reason === 'job_conflict'
+      ? !j.watch && id === localId('switch', j.id, t.version)
+      : j.reviewId === id;
   }
   resume(t: Task) {
     if (!this.pending(t)) return false;
@@ -252,6 +346,8 @@ export class BackgroundJobs {
       host: job.nodeId ?? host,
       nodeId: job.nodeId,
       checked: job.checked,
+      watch: job.watch,
+      afterStop: job.afterStop,
       stopRequestedAt: job.stopRequestedAt,
       canStop: !job.wakeAt && !done(job) && !job.stopRequestedAt && !!this.valid(job),
       pid,
@@ -370,7 +466,7 @@ export class BackgroundJobs {
     if (m.role !== 'worker' || m.scope.kind !== 'project') return [];
     const tool = localTool(
       'work_job',
-      'Check status first. Start the assigned experiment with delegated=true, a fixed profile, or command such as python3 reports/audit.py. A single project script can request one-time review from your assigning Bot even when profiles is empty. No board post needed. wait is a timer only. Use a stable key. On finishTurn end immediately WITHOUT work_submit. Never poll or duplicate a launch.',
+      'Check status first. existing_job means no second launch. Your owner handles batch changes via work_job. Start the assigned experiment with delegated=true, a fixed profile, or command such as python3 reports/audit.py. A single project script can request one-time review from your assigning Bot even when profiles is empty. No board post needed. wait is a timer only. Use a stable key. On finishTurn end immediately WITHOUT work_submit. Never poll or duplicate a launch.',
       {
         action: { type: 'string', enum: ['list', 'start', 'wait', 'status'] },
         taskId: { type: 'string' },
@@ -409,10 +505,10 @@ export class BackgroundJobs {
       )
         throw new Fault('stale_execution', 409);
       if (this.db.prepare('SELECT 1 FROM work_jobs WHERE task=? AND op=?').get(t.id, key)) return;
+      if (this.pending(t)) return; // invoke returns status without requesting script approval
       if (
         t.status !== 'running' ||
         t.pendingQuestions.length ||
-        this.pending(t) ||
         this.work.draining ||
         t.parkAt ||
         !l.visible(m, t) ||
@@ -485,6 +581,7 @@ export class BackgroundJobs {
         throw new Fault('job_key_conflict', 409);
       return { job: this.summary(t), finishTurn: this.pending(t) };
     }
+    if (this.pending(t)) return this.conflict(t);
     if (
       this.closing ||
       this.work.draining ||
@@ -492,7 +589,6 @@ export class BackgroundJobs {
       (reviewed
         ? t.pendingQuestions.length !== 1 || t.pendingQuestions[0] !== reviewed.id
         : t.pendingQuestions.length) ||
-      this.pending(t) ||
       this.active().length >= 16 ||
       t.status !== (reviewed ? 'waiting' : 'running')
     )
@@ -648,9 +744,9 @@ export class BackgroundJobs {
     this.busy.set(j.id, result);
   }
   private observe(j: Job, data: Observation) {
-    // A stop request may have committed while a status or launch RPC was in flight.
+    // Preserve stop and review decisions committed during a host RPC.
     const latest = this.get(j.id);
-    if (latest?.stopRequestedAt) j.stopRequestedAt = latest.stopRequestedAt;
+    if (latest) j = latest;
     const now = this.clock(),
       previous = j.status;
     if (previous !== data.status) j.events = [...j.events.slice(-15), { at: now, status: data.status }];
@@ -663,6 +759,27 @@ export class BackgroundJobs {
     const l = this.work.ledger;
     l.store.transaction(() => {
       const t = this.valid(j);
+      const watch = j.watch;
+      if (!t || done(j) || (watch && t.version !== watch.version)) {
+        delete j.watch;
+        delete j.reviewNote;
+        delete j.reviewId;
+      } else if (
+        watch &&
+        t &&
+        t.status === 'waiting' &&
+        !t.pendingQuestions.length &&
+        !t.stop &&
+        ((watch.at !== undefined && now >= watch.at) ||
+          (watch.completed !== undefined &&
+            data.completed !== undefined &&
+            data.completed >= watch.completed) ||
+          (watch.phase !== undefined && data.phase === watch.phase))
+      ) {
+        delete j.watch;
+        j.reviewId = watch.id;
+        l.post(t, 'exception', j.owner, j.worker, { reason: 'job_checkpoint', requestId: watch.id });
+      }
       if (t?.status === 'waiting' && !t.pendingQuestions.length && !j.notified && (j.misses ?? 0) >= 6) {
         j.notified = true;
         l.post(t, 'exception', t.ownerId, j.worker, { reason: 'job_unknown', requestId: j.id });
@@ -714,8 +831,10 @@ export class BackgroundJobs {
           valid &&
           j.boardAfter !== undefined &&
           this.db
-            .prepare(`SELECT 1 FROM board_posts WHERE project=? AND live=1 AND seq>?
-              AND json_extract(data,'$.receiptOnly') IS NOT 1 LIMIT 1`)
+            .prepare(
+              `SELECT 1 FROM board_posts WHERE project=? AND live=1 AND seq>?
+              AND json_extract(data,'$.receiptOnly') IS NOT 1 LIMIT 1`,
+            )
             .get(j.projectId, j.boardAfter);
         if (!valid || changed || now >= j.wakeAt)
           this.observe(j, { status: valid ? 'succeeded' : 'cancelled', finished: now });

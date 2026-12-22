@@ -265,6 +265,9 @@ test('manual Codex fold accepts only a native operation and keeps the early post
   await until(() => !view().compacting);
   assert.equal(view().recent[0]?.manual, 1);
   assert.equal(view().recent[0]?.used, 19265);
+  const effect = view().lastCompaction;
+  assert.ok(effect?.at);
+  assert.deepEqual(effect, { at: effect.at, before: 24, after: 19265 });
   assert.equal(view().compactToken, undefined);
   assert.equal(replies('boss').length, 1);
   assert.equal(store.db.prepare('SELECT requests FROM thread_meter').get()?.requests, 1);
@@ -272,6 +275,13 @@ test('manual Codex fold accepts only a native operation and keeps the early post
     app.command({ kind: 'compact', id: 'duplicate', sessionId: 'boss', revision }),
     /not_idle/,
   );
+  await chat('boss', 'idle-budget');
+  await until(() => replies('boss').length === 2 && !state('boss')?.active);
+  assert.equal(view().recent[0]?.used, 211111);
+  assert.deepEqual(view().lastCompaction, effect);
+  await chat('boss', 'compact-meter-fixture');
+  await until(() => replies('boss').length === 3 && !state('boss')?.active);
+  assert.equal(view().lastCompaction, undefined); // newer native fold lacks a comparable before/after
 });
 
 test('Claude keeps the live boundary if the command stream exits before the final receipt', async t => {

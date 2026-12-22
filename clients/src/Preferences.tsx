@@ -1,3 +1,4 @@
+import { ContextOverview } from './NativeContext.tsx';
 import {NotificationControl,DeviceNotifications,DeviceOperations,InviteQR,DeviceName,DevicePermission} from './DevicePreferences.tsx';
 import { EngineUsage } from './EngineUsage.tsx';
 import { TransportSwitch } from './Connect.tsx';
@@ -24,7 +25,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { operationId, providerName, type Engine, type Member } from './api.ts';
-import { quotaGroup, selectedModel, validMeter } from './quota.ts';
+import { quotaGroup, remaining, selectedModel, validMeter } from './quota.ts';
 import { HarnessLink } from './Harness.tsx';
 import { LibraryLink } from './Connections.tsx';
 import { AmbientOptions } from './Ambient.tsx';
@@ -429,7 +430,7 @@ export function ChatChoice({ value, change, ready }: {
 }
 
 export function Models({usageOnly = false}: {usageOnly?: boolean}) {
-  const { data, client, current: selectedMember, api, session, back, home, phone } = useUI();
+  const { data, client, current: selectedMember, api, session, back, home, phone, online, answer, audience, project } = useUI();
   const m = usageOnly ? undefined : selectedMember;
   const [provider, pick] = useState(m?.provider);
   const { busy, run } = useAction();
@@ -442,6 +443,9 @@ export function Models({usageOnly = false}: {usageOnly?: boolean}) {
   const plan = engine?.quota?.plan || engine?.plan;
   const current = engine?.models.find((v) => v.id === model);
   const pool = m && quotaGroup(engine, model);
+  const showContext = m && !m.quick && !m.direct && !answer && !(audience.team && project) &&
+    provider === m.provider && model === (m.model ?? '');
+  const balance = online ? (session?.recovery?.category === 'quota' ? 0 : remaining(engine, model || session?.model)) : undefined;
   const groups = phone && pool
     ? [pool, ...(engine?.groups ?? []).filter(g => g !== pool)]
     : engine?.groups;
@@ -485,6 +489,8 @@ export function Models({usageOnly = false}: {usageOnly?: boolean}) {
         <span className="fill" />
         <Icon label={tr("刷新引擎")} icon={RefreshCw} onClick={retry} />
       </div>
+      {showContext && <ContextOverview m={m} balance={balance}/>}
+      {phone && picker}
       {shared && <small className="notice">{shared.text}</small>}
       {engine && !engine.signedIn && <small>{tr('在服务器登录 {0} 后，请刷新引擎。',providerName(provider))}</small>}
       {(!engine || error) && <Loading error={error} retry={retry} />}
@@ -492,7 +498,6 @@ export function Models({usageOnly = false}: {usageOnly?: boolean}) {
       {home.usageStats && <EngineUsage provider={provider ?? 'codex'} />}
       {engine && (
         <>
-          {phone && picker}
           {phone && m && !model && selectedModel(engine)?.name &&
             <small>{tr('跟随引擎')} · {selectedModel(engine)?.name}</small>}
           <div className="engine-balance">

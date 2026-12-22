@@ -1136,7 +1136,24 @@ test(
     const dock = p.locator('nav .mon-dock');
     await dock.locator('.mon-host').waitFor();
     assert.equal(await dock.locator('.mon-host b').count(), 3);
+    const grip=dock.getByRole('separator',{name:'调整状态概览高度'});
+    const bounds=await grip.boundingBox();
+    const height=()=>dock.locator('.mon-mini').evaluate(el=>el.clientHeight);
+    const original=await height();
+    assert.ok(bounds);
+    await p.mouse.move(bounds.x+30,bounds.y+5);
+    await p.mouse.down();
+    await p.mouse.move(bounds.x+30,bounds.y-81,{steps:6});
+    await p.mouse.up();
+    assert.ok(await height()>original+70);
+    await grip.press('ArrowDown');
+    assert.ok(await height()>original+45);
     await shot('monitor-dock');
+    await button('收起监控').click();
+    await button('展开监控').click();
+    assert.ok(await height()>original+45);
+    await grip.dblclick();
+    assert.equal(await height(),original);
     await button('收起监控').click();
     await button('展开监控').waitFor();
     await contact('论文助手').click();
@@ -1943,6 +1960,68 @@ test('directory access settings, one-time and persistent read approval work at d
   await closed();
 });
 
+
+test('native context controls show only the selected binding, retain drafts and open management', {timeout:50000}, async t => {
+  const { p, size, button, sheet, composer, send, see, shot, app, sid, closed, close } = await open(t,[],true);
+  const trigger = p.locator('.context-trigger');
+  const view = () => app.snapshot().sessions.find(s=>s.id===sid)!.threads;
+  await trigger.filter({hasText:'— / —'}).waitFor();
+  await send('idle-budget');
+  await see('idle-budget');
+  await until(()=>!!view()?.compactToken);
+  await composer.fill('保留这条草稿');
+  await trigger.filter({hasText:'211K / 258K'}).waitFor();
+  await trigger.focus();
+  await trigger.locator('.context-tooltip').filter({hasText:'211,111 / 258,400'}).waitFor();
+  const top = await p.locator('.bubbles').evaluate(el=>el.scrollTop);
+  await trigger.press('Enter');
+  const panel = p.locator('.context-panel');
+  await panel.getByText('211,111 / 258,400 tokens',{exact:true}).waitFor();
+  const box = await p.locator('.sheet-nativeContext').boundingBox();
+  assert.ok(box && box.y+box.height <= (await trigger.boundingBox())!.y);
+  await shot('context-desktop');
+  await button('压缩与轮换策略').click();
+  await sheet.getByLabel('Claude Code',{exact:true}).waitFor();
+  await button('返回上一页').click();
+  await button('压缩上下文').click();
+  await button('压缩上下文').click();
+  await panel.getByText('减少 91%').waitFor();
+  await shot('context-after');
+  await close();await closed();
+  assert.equal(await composer.inputValue(),'保留这条草稿');
+  assert.equal(await p.locator('.bubbles').evaluate(el=>el.scrollTop),top);
+  await p.locator('.who').first().click({button:'right'});
+  await sheet.getByText('近期原生会话').waitFor();
+  await close();await closed();
+  for (const width of [695,571,493,399,398,355,335]) {
+    await p.locator('.stage').evaluate((el,w)=>{el.style.width=w+'px';el.style.maxWidth=w+'px'},width);
+    const row=p.locator('.composer-buttons');
+    assert.ok(await row.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'no overflow at '+width);
+    if(width===355) await shot('context-narrow');
+  }
+  await p.locator('.stage').evaluate(el=>{el.style.width='';el.style.maxWidth=''});
+  await p.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+  for (const [width,height] of [[375,667],[430,932]]) {
+    await size(width,height);
+    await composer.focus();
+    const balance = p.locator('.phone-balance');
+    const rect = await balance.boundingBox();
+    assert.ok(rect && rect.width>=44 && rect.height>=44);
+    await balance.click();
+    await sheet.locator('.context-current').filter({hasText:'19K / 258K'}).waitFor();
+    assert.ok(await sheet.locator('.context-overview').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+    assert.ok(await sheet.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await shot('context-phone-'+width);
+    await button('上下文详情与管理').click();
+    await panel.getByText('减少 91%').waitFor();
+    await shot('context-phone-detail-'+width);
+    await button('返回上一页').click();
+    await sheet.getByLabel('对话引擎').selectOption('claude');
+    assert.equal(await sheet.locator('.context-overview').count(),0);
+    await close();await closed();
+    assert.equal(await composer.inputValue(),'保留这条草稿');
+  }
+});
 
 test('native compaction and switching are distinct in chat and member settings', {timeout:40000}, async t=>{
   const {button, p, composer, send, see, app, sid, close, closed}=await open(t);

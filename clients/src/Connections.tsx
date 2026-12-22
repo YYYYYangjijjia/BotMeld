@@ -127,7 +127,7 @@ function PinService({ service: s }: { service: ServiceView }) {
       className="mon-pin"
       aria-pressed={pinned}
       label={(pinned ? tr('取消置顶') : tr('置顶到左栏')) + ' · ' + s.name}
-      onClick={() => setPrefs({ collapsed: pinned && prefs.collapsed, pins: toggle(prefs.pins, id) })}
+      onClick={() => setPrefs({ ...prefs, collapsed: pinned && prefs.collapsed, pins: toggle(prefs.pins, id) })}
     />
   );
 }

@@ -1,3 +1,4 @@
+import { ContextButton } from './NativeContext.tsx';
 import { tr, locale } from './locale.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { remaining } from './quota.ts';
@@ -57,7 +58,7 @@ function EngineButton() {
   const engine = m.provider ? data.engines?.[m.provider] : data.engine;
   const pct = remaining(engine, m.model ?? session?.model);
   const shared = m.provider ? undefined : sharedInfo(session);
-  return (
+  const chooser = (
     <button
       className="engine"
       aria-label={m.provider ? tr('查看 {0} 模型与额度',label) : tr('查看 Codex 模型与额度')}
@@ -93,6 +94,8 @@ function EngineButton() {
       <ChevronDown size={13} />
     </button>
   );
+  if (m.quick || m.direct) return chooser;
+  return <div className="engine-group">{chooser}<ContextButton m={m}/></div>;
 }
 
 function ProjectRoute({ project }: { project: Project }) {
