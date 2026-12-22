@@ -203,17 +203,63 @@ export class Decisions {
     if (decision === 'ask') this.records.manual(id);
     else this.records.refer(q, { ...q.referral!, choice: decision });
   }
+  // Scope a refusal to one concrete Worker operation. Volatile call IDs
+  // and the explanation may vary. Never reuse an affirmative decision.
+  private operation(q: RequestRecord, path: string[], policy?: string) {
+    const r = q.request;
+    if (!q.taskId || r.kind !== 'approval' || !r.choices.includes('decline') ||
+        !(r.command?.trim() || r.directory || r.files?.length || r.job) ||
+        this.l.actor(q.executorSession)?.role !== 'worker') return;
+    const t = this.l.task(q.taskId);
+    const epochs = t.scope.kind === 'project' ? path.map(sid => {
+      const m = this.l.actor(sid);
+      return m?.scope.kind === 'private' ? this.l.grant(m.id, t.scope.id).epoch : undefined;
+    }) : [];
+    // A remote plan gets a fresh confirmation nonce and expiry on prepare.
+    // Include the exact folder identities, mode, scope and grant revisions.
+    const remote = r.directory?.remote;
+    const target = remote && policy
+      ? [remote.nodeId,remote.host,remote.user,remote.project,remote.root,remote.path,remote.identity,
+         remote.folderIdentity,remote.nodeVersion,remote.roleVersion,remote.mode,remote.scope,remote.minutes]
+      : r.directory;
+    return digest([q.taskId, q.run, q.taskVersion, q.binding, q.via, path, epochs, policy, t.commandPolicy,
+      r.operation, r.cwd, r.command, r.files, target, r.grantRoot, r.restriction, r.job, r.nested]);
+  }
+  start(c: Answer) {
+    let key: string | undefined;
+    if ('decision' in c.answer && c.answer.decision === 'decline') {
+      const q = this.records.get(c.requestId);
+      if (q) {
+        const {path} = this.route(q);
+        key = this.operation(q, path, this.approval(q, path)?.commandGrant);
+      }
+    }
+    return this.records.start(c, key);
+  }
   referCommands() {
-    for (const q of this.records.unresolved()) {
+    const reviewing = new Set<string>();
+    // Referring updates seq. Process existing referrals first even when a
+    // simultaneous duplicate now sorts ahead of its original.
+    const open = this.records.unresolved().sort((a,b)=>Number(!!b.referral)-Number(!!a.referral));
+    for (const q of open) {
       if (q.phase !== 'open' || !q.taskId || q.request.kind !== 'approval' || q.reason === 'manual_required') continue;
       const route = this.route(q);
       if (q.referral) {
         if (!this.referee(q, route.path)) this.records.manual(q.requestId);
+        else {
+          const key = this.operation(q, route.path, q.referral.grant);
+          if (key) reviewing.add(key);
+        }
         continue;
       }
       if (!route.available || route.paused) continue;
       const grant = this.approval(q, route.path);
       if (!grant?.consult || !grant.commandGrant) continue;
+      const key = this.operation(q, route.path, grant.commandGrant);
+      if (key) {
+        if (reviewing.has(key) || this.records.declined(q, key)) continue;
+        reviewing.add(key);
+      }
       const owner = this.l.state(grant.sessionId);
       if (owner?.paused || owner?.review || owner?.recovery) continue;
       const t = this.l.task(q.taskId);
@@ -229,6 +275,9 @@ export class Decisions {
       const referral = this.referee(q, path);
       if (referral?.choice) return {sessionId:referral.session, decision:referral.choice};
       const grant = this.approval(q, path);
+      const key = this.operation(q, path, grant?.commandGrant);
+      if (key && this.records.declined(q, key))
+        return {sessionId:path[1] ?? q.executorSession, decision:'decline' as const};
       if (grant?.automatic) return { sessionId: grant.sessionId, decision: 'accept' as const };
       return;
     }
@@ -269,7 +318,7 @@ export class Decisions {
   }
   private view(q: RequestRecord) {
     const route = this.route(q);
-    const { binding: _binding, referral: _referral, ...card } = q;
+    const { binding: _binding, referral: _referral, declinedOperation: _decline, ...card } = q;
     const automatic = route.available && !route.paused ? this.rule(q, route.path) : undefined;
     const grant = route.available && !automatic ? this.approval(q, route.path) : undefined;
     const commandGrant = grant?.personal ? undefined : grant?.commandGrant;

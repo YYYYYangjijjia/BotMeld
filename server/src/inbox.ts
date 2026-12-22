@@ -390,9 +390,9 @@ export class Inbox {
     const botId = recipient?.role === 'bot' ? recipient.id : undefined;
     const hidden = !!((recipient && l.removedScope(recipient.scope)) || (task && l.removedScope(task.scope)));
     const allowed = allowsNotification(settings, botId);
-    // An unreviewed report belongs on the owner's desk, not in the human
-    // action queue. Review limits and failures have their own actionable items.
-    const handledByBot = a.kind === 'result' || !!request?.automatic ||
+    // The owner still reviews the final allowed report. If it falls short,
+    // the owner's explicit question has its own actionable item.
+    const handledByBot = a.kind === 'result' || a.kind === 'goal' || !!request?.automatic ||
       (task?.status === 'needs_check' && task.audit?.status === 'checking' && (a.kind === 'review' || a.kind === 'exception'));
     return {
       ...a,

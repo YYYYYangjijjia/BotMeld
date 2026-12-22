@@ -476,7 +476,7 @@ export class ChatSession {
         if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
           this.ack(this.running);
           const name = update.kind && acpToolName(update).replace(/^mcp_botmeld_/, '');
-          this.tools?.activity(update.toolCallId, name, update.status, update.rawInput);
+          this.tools?.activity(update.toolCallId, name, update.status, update.rawInput, update.rawOutput ?? update.content);
           this.host.capture();
         }
         if (
@@ -859,7 +859,7 @@ export class ChatSession {
           tools.activity(block.id, block.name, 'in_progress', block.input);
         }
         if (d.type === 'user' && block.type === 'tool_result')
-          tools.activity(block.tool_use_id, null, block.is_error ? 'failed' : 'completed', null);
+          tools.activity(block.tool_use_id, null, block.is_error ? 'failed' : 'completed', null, block.content);
       }
     }
     if (d.type === 'user' && d.isReplay === true && typeof d.uuid === 'string') {

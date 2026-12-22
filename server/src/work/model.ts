@@ -95,6 +95,7 @@ export type Task = {
   prop: Prop;
   scope: Scope;
   createdBy: string;
+  assignmentKey?: string;
   delegatedBy: string;
   attachmentIds?: string[];
   attachmentSources?: Ref[];

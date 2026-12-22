@@ -17,6 +17,7 @@ export type RequestRecord = Question & {
   actor?: 'user' | 'member';
   answer?: Answer;
   reason?: string;
+  declinedOperation?: string;
   referral?: { session: string; revision: string; grant: string; until: number; choice?: 'accept' | 'decline' };
   reviewId?: string;
   reviewedAt?: number;
@@ -88,6 +89,12 @@ export class RequestRecords {
   directoryGrants(session: string, turn: string) {
     return this.db.prepare("SELECT data FROM request_records WHERE session=? AND turn=? AND phase='applied' AND json_extract(data,'$.answer.decision')='accept' AND json_type(data,'$.request.directory')='object'").all(session,turn).map(decode);
   }
+  declined(q: RequestRecord, key: string) {
+    // A received answer may still fail on the wire. Only definite responses count.
+    return !!this.db.prepare(`SELECT 1 FROM request_records WHERE session=? AND turn=?
+      AND phase IN ('submitted','applied','observed') AND json_extract(data,'$.answer.decision')='decline'
+      AND json_extract(data,'$.declinedOperation')=? LIMIT 1`).get(q.executorSession, q.turnId, key);
+  }
   recent(taskId: string) {
     return this.db
       .prepare(
@@ -140,7 +147,7 @@ export class RequestRecords {
     };
     this.save(q, 'open');
   }
-  start(c: Extract<Command, { kind: 'answer' }>) {
+  start(c: Extract<Command, { kind: 'answer' }>, declinedOperation?: string) {
     return this.store.transaction(() => {
       const q = this.get(c.requestId);
       if (!q || q.phase !== 'open') throw new Fault('request_expired', 409);
@@ -149,6 +156,7 @@ export class RequestRecords {
       q.viaSession = c.sessionId;
       q.deviceId = this.store.sourceDevice(c.id);
       q.answer = c.answer;
+      q.declinedOperation = declinedOperation;
       this.save(q, 'received');
       return { seq: q.seq, at: q.updatedAt, received: true as const };
     });

@@ -1,3 +1,4 @@
+import {engineFixture} from './chat-fixture.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -25,6 +26,7 @@ test('an isolated first assignment uses a new Worker, without inventing a predec
     }),
   );
   assert.ok(first.workerId && other.workerId);
+  assert.equal(l.task(first.taskId).maxReports, 10);
   assert.notEqual(worker(first.taskId).id, worker(other.taskId).id);
   assert.equal(l.task(first.taskId).previous, undefined);
   const invalid = { title: 'Fail', brief: 'review', mode: 'independent' };
@@ -413,18 +415,37 @@ for (const example of ['ended', 'idle', 'active']) {
   });
 }
 
-test('automatic reviews stop at their submission budget or unchanged content. Only the human may continue', async (t) => {
-  const { cmd, task, control, l, w, app, script, state } = team(t);
+test('ten distinct versions by default, with no extra Worker run on final review', async t => {
+  const { cmd, task, l, script, replies, state } = team(t);
+  cmd('owner', 'bot', { name:'Owner' });
+  const id = task('owner','iterations','deliver');
+  for (let version = 1; version <= 10; version++) {
+    await until(() => replies('owner').some(m => m.text.endsWith('Report only ' + version)) &&
+      !state('owner')?.active);
+    const current = l.task(id);
+    assert.equal(current.reports.length, version);
+    assert.equal(current.reviewStop, version === 10 ? 'budget' : undefined);
+    const answer = await script('owner','work_control',{
+      key:'revise'+version, action:'rework', taskId:id, version, text:'new evidence '+version,
+    });
+    assert.equal(answer === 'review_limit', version === 10);
+  }
+  await script('owner','work_control',{ key:'review', action:'accept', taskId:id, version:10 });
+  assert.equal(l.task(id).status,'accepted');
+  assert.equal(l.task(id).run,10);
+});
+
+test('budget and unchanged content stop automatic rework but still permit owner acceptance', async (t) => {
+  const { cmd, task, control, l, w, app, script, state, replies } = team(t);
+  const reviewed = (n: number) => replies('alice').filter(m => m.status === 'complete').length === n &&
+    !state('alice')?.active;
   cmd('alice', 'bot', { name: 'Alice' });
   const id = task('alice', 'paper', 'deliver', { maxReports: 1 });
-  await until(() => l.task(id).status === 'submitted' && !state('alice')?.active);
+  await until(() => l.task(id).status === 'submitted' && reviewed(1));
   const status = () => w.detail('alice', id).summary.review;
   assert.deepEqual(status(), { maxReports: 1, submitted: 1, stopped: 'budget' });
   const get = () => app.inbox.page('phone').items.filter((i) => i.taskId === id && !i.closed);
-  assert.deepEqual(
-    get().map((i) => i.kind),
-    ['goal'],
-  );
+  assert.deepEqual(get(), []);
   const attempt = await script('alice', 'work_control', {
     key: 'next',
     action: 'rework',
@@ -435,16 +456,42 @@ test('automatic reviews stop at their submission budget or unchanged content. On
   assert.equal(attempt, 'review_limit');
   assert.equal(l.task(id).version, 1);
   control('alice', id, 'rework', 'second check');
-  await until(() => l.task(id).reports.length === 2);
+  await until(() => l.task(id).reports.length === 2 && reviewed(3));
   assert.deepEqual(status(), { maxReports: 2, submitted: 2, stopped: 'budget' });
-  control('alice', id, 'accept');
+  await script('alice', 'work_control', {
+    key: 'accept-last', action: 'accept', taskId: id, version: l.task(id).version,
+  });
+  assert.equal(l.task(id).status, 'accepted');
+  assert.equal(status().stopped, undefined);
   assert.equal(get().length, 0);
   const repeat = task('alice', 'fixed', 'repeat', { maxReports: 4 });
-  await until(() => l.task(repeat).status === 'submitted');
+  await until(() => l.task(repeat).status === 'submitted' && reviewed(5));
   control('alice', repeat, 'rework', 'revise');
-  await until(() => l.task(repeat).reports.length === 2);
+  await until(() => l.task(repeat).reports.length === 2 && reviewed(6));
   assert.equal(l.task(repeat).reviewStop, 'unchanged');
+  const revision = { taskId: repeat, version: l.task(repeat).version };
+  assert.equal(await script('alice','work_control',{
+    ...revision, key:'again', action:'rework', text:'retry'
+  }), 'review_limit');
+  await script('alice','work_control',{ ...revision, key:'verified', action:'accept' });
+  assert.equal(l.task(repeat).status,'accepted');
+  assert.equal(l.task(repeat).reports.length, 2);
   assert.throws(() => task('alice', 'too big', 'repeat', { maxReports: 200 }), /invalid_review_budget/);
+});
+
+test('the last report goes to its owner and only returns to the entry Bot after acceptance', async t => {
+  const { cmd, task, l, script, replies, state } = team(t);
+  for (const name of ['entry','owner']) cmd(name,'bot',{ name });
+  const id = task('entry','last review','deliver',{ ownerId:'owner', maxReports:1 });
+  await until(() => replies('owner').some(m => m.text.includes('Report only')) && !state('owner')?.active);
+  const latest = l.task(id);
+  assert.equal(latest.reviewStop, 'budget');
+  assert.equal(replies('entry').length,0);
+  const accept = { key:'verify', action:'accept', taskId:id, version:latest.version };
+  assert.equal(await script('entry','work_control',accept),'action_unavailable');
+  await script('owner','work_control',accept);
+  await until(() => l.task(id).status === 'accepted' && replies('entry').length === 2);
+  assert.equal(l.task(id).reports.length, 1);
 });
 
 test('a named exclusive resource remains unavailable after an uncertain stop, until the executor is reconciled', async (t) => {
@@ -496,4 +543,57 @@ test('when several human inputs reach one turn only local short previews help th
     version: 1,
   });
   assert.deepEqual(hints(), [ids[0]]);
+});
+
+test('duplicate assignment keys follow the goal and engine, and only humans can explicitly start more copies',async t=>{
+  const {cmd,w,chat,l,state,task,control} = team(t,{chatEngines:engineFixture(t)});
+  cmd('owner','bot',{name:'Owner'});
+  const parentTaskId = task('owner','review','research');
+  await chat('owner','hold','lead');
+  await until(()=>state('owner')?.active?.phase==='running');
+  const run = (id:string, extra: Record<string,unknown>={}) => w.command({
+    sessionId:'owner',kind:'delegate',id,title:id,brief:'review results',parentTaskId,...extra
+  },{turnId:'lead',member:l.bot('owner'),basedOn:[]}).taskId!;
+  const first=run('one');
+  assert.equal(run('one'),first);
+  assert.throws(()=>run('two',{brief:'review   results'}),/duplicate_assignment/);
+  assert.notEqual(run('three',{workerProvider:'claude'}),first);
+  control('owner',first,'cancel');
+  await until(()=>l.task(first).status==='cancelled');
+  const second=run('retry');
+  control('owner',second,'cancel');
+  await until(()=>l.task(second).status==='cancelled');
+  assert.throws(()=>run('again'),/duplicate_assignment/);
+  assert.ok(task('owner','explicit','review results',{parentTaskId}));
+});
+
+test('repeated revision pauses the same instruction only, without blocking acceptance',async t=>{
+  const {cmd,task,l,state,replies,script} = team(t);
+  cmd('owner','bot',{name:'Owner'});
+  const taskId = task('owner','recheck','deliver');
+  for(let version=1;version<=3;version++){
+    await until(()=>replies('owner').some(m=>m.text.endsWith('Report only '+version)) && !state('owner')?.active);
+    const result=await script('owner','work_control',{key:'retry'+version,action:'rework',taskId,version,
+      text:version===2?'check   again':'check again'});
+    assert.equal(result==='repeated_revision',version===3);
+  }
+  assert.equal(l.task(taskId).run,3);
+  await script('owner','work_control',{key:'accept',action:'accept',taskId,version:3});
+  assert.equal(l.task(taskId).status,'accepted');
+});
+
+test('failed shell loop pauses a single Worker and leaves the other task running',async t=>{
+  const {cmd,task,l,worker,state} = team(t);
+  cmd('owner','bot',{name:'Owner'});
+  const other = task('owner','other','research');
+  const id = task('owner','loop','shell-loop');
+  // A failed command can still have side effects. Preserve the native review.
+  await until(()=>l.task(id).status==='needs_check');
+  const slot=state(worker(id).sessionId);
+  assert.equal(slot?.paused,true);
+  assert.equal(slot?.review?.reason,'check_interruption');
+  assert.equal(l.task(other).status,'running');
+  assert.equal(l.db.prepare("SELECT count(*) n FROM dispatches WHERE task=? AND json_extract(data,'$.reason')='repeated_failure'").get(id)!.n,1);
+  assert.equal(l.activity(l.task(id),0).filter(e=>e.kind==='repeated_failure').length,1);
+  assert.equal(l.task(id).checkpoint?.reason,'pause');
 });

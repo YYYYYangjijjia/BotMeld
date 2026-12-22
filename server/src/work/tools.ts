@@ -425,7 +425,7 @@ export function workTools(
     ),
     localTool(
       'work_delegate',
-      'Delegate one focused job. Default to private work. Set ownerId to request another Bot or projectId for an authorized project. Returns immediately.',
+      'Delegate one focused job. On duplicate_assignment check work_list and reuse the existing job. Default to private work. Set ownerId to request another Bot or projectId for an authorized project. Returns immediately.',
       {
         key,
         title: str('Short title'),
@@ -481,7 +481,7 @@ export function workTools(
     ),
     localTool(
       'work_control',
-      'Apply a human instruction or review one task. In a Worker access review use approve_command, deny_command or ask_user for just this operation. Use approve_task_commands only when canGrantTaskCommands is true and repeated routine commands are appropriate. Never use add to answer a review.',
+      'Apply a human instruction or review one task. On repeated_revision or review_limit inspect the report and accept if sufficient. Otherwise explain the gap. Never create a replacement to bypass a stop. In a Worker access review use approve_command, deny_command or ask_user for just this operation. Use approve_task_commands only when canGrantTaskCommands is true and repeated routine commands are appropriate. Never use add to answer a review.',
       {
         key,
         taskId,

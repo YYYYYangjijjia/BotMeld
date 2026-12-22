@@ -849,3 +849,27 @@ test('operator opt-in routes remote and inline commands to the assigning Bot, ke
     assert.equal(l.task(id).status,'waiting');
   }
 });
+
+test('one refusal blocks an identical approval loop, but a changed operation gets a fresh decision',async t=>{
+  const {a,task,app,l,history}=project(t,{harness:{}});
+  const id=task(a,'owner refuses','approval:node --test');
+  await until(()=>l.task(id).status==='submitted');
+  const requests=history(a).filter(v=>v.taskId===id).map(v=>app.decisions.records.get(v.requestId)!);
+  assert.equal(requests.length,3);
+  assert.equal(requests.filter(v=>v.referral?.choice==='decline').length,2);
+  const denied = requests.find(v=>!v.referral)?.declinedOperation;
+  assert.ok(denied);
+  assert.equal(requests.filter(v=>v.declinedOperation===denied).length,2);
+});
+
+test('simultaneous requests share a pending review but never a one-time approval',async t=>{
+  const {a,task,history,l,app}=project(t,{harness:{}});
+  for (const [name,expected] of [['owner refuses',1],['owner approves',2]] as const) {
+    const id=task(a,name,'two-identical');
+    await until(()=>l.task(id).status==='submitted');
+    const items=history(a).filter(v=>v.taskId===id).map(v=>app.decisions.records.get(v.requestId)!);
+    assert.equal(items.length,2);
+    assert.equal(items.filter(v=>v.referral?.choice).length,expected);
+    assert.equal(items.filter(v=>v.declinedOperation).length,expected===1 ? 2 : 0);
+  }
+});

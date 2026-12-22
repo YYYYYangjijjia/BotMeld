@@ -1,3 +1,4 @@
+import { observeShell } from './work/failure-loop.ts';
 import { serverVersion } from './version.ts';
 import { callHelp } from './service-outcome.ts';
 import { maxManagedCommand, needsHuman } from './work/approval.ts';
@@ -224,7 +225,7 @@ export class ManagedTools {
       cwd,
     });
   }
-  activity(id: unknown, name: unknown, status: unknown, raw: unknown) {
+  activity(id: unknown, name: unknown, status: unknown, raw: unknown, output?: unknown) {
     const turnId = this.active();
     if (!turnId || typeof id !== 'string' || !id || id.length > 512) return;
     const previous = this.names.get(id);
@@ -239,7 +240,7 @@ export class ManagedTools {
     const command = input.command ?? input.CommandLine;
     const write = ['Write', 'Edit', 'edit', 'Bash', 'execute', 'Agent', 'Task'].includes(tool);
     if (write) this.effects = true;
-    this.emit({
+    const event: Extract<EngineEvent, {type:'tool.started'|'tool.completed'}> = {
       type: done ? 'tool.completed' : 'tool.started',
       turnId,
       itemId: id,
@@ -248,6 +249,8 @@ export class ManagedTools {
       ...(typeof command === 'string' &&
         ['Bash', 'execute'].includes(tool) && { command: command.slice(0, 2048) }),
       ...(path && write && { files: [{ path, operation: 'update' }] }),
-    });
+    };
+    observeShell(event, command, input.Cwd ?? input.cwd ?? this.config.cwd, status === 'failed' ? output : undefined);
+    this.emit(event);
   }
 }

@@ -43,7 +43,7 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
   const selectable=home.workerSelection && receiver===bot.id && !worker && mode!=='continue';
   const [need, depends] = useState('');
   const [prop, setProp] = useState('none'),
-    [reports, limit] = useState(3);
+    [reports, limit] = useState(10);
   const { run, busy } = useAction();
   const directory = data.desk?.directory;
   const projects = directory?.projects.filter((p) => p.mode === 'join' || p.mode === 'delegate');
@@ -191,7 +191,7 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
                 ))}
             </select>
           </Field>
-          <Field label={tr("自动复核的报告数上限")}>
+          <Field label={tr("自动返工的报告数上限")}>
             <input
               type="number"
               min={1}
@@ -442,9 +442,9 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
       {t.status === 'submitted' && !t.review.stopped && owner && (
         <small>{tr('{0} 负责验收，必要时你可以介入。', owner.name)}</small>
       )}
-      {t.review.stopped && (
+      {t.status === 'submitted' && t.review.stopped && (
         <small className="caution">
-          {t.review.stopped === 'unchanged' ? tr('连续报告内容相同') : tr('已达报告数上限')}{tr("，等你决定。")}
+          {t.review.stopped === 'unchanged' ? tr('连续报告内容相同') : tr('已达报告数上限')}{tr("，已暂停自动返工，负责人仍可验收。")}
         </small>
       )}
       <div className="wrap">
@@ -454,7 +454,7 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
           .map((a) => (
             <button
               className={
-                (a === 'accept' && t.review.stopped) || a === 'resume' ? 'primary' : 'secondary' + (a === 'cancel' ? ' danger' : '')
+                a === 'resume' ? 'primary' : 'secondary' + (a === 'cancel' ? ' danger' : '')
               }
               disabled={busy || !online || (checking && a === 'resume')}
               key={a}
