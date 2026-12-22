@@ -2051,7 +2051,8 @@ export class Runtime {
               reason = 'engine_timeout';
               return;
             }
-            if (latest && !this.threads.checkReading(t, activity, latest)) {
+            if ((activity.idleSince !== undefined && host.advancedSince(activity.idleSince)) ||
+                (latest && !this.threads.checkReading(t, activity, latest))) {
               reason = 'reading_changed';
               return;
             }

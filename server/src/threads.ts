@@ -176,7 +176,6 @@ export class Threads {
       .prepare(
         `
       SELECT m.*,g.used,g.capacity,x.threshold,x.started,x.cache_minutes,
-          json_extract(x.breakdown,'$.messages') AS messages,
           EXISTS(SELECT 1 FROM thread_compactions c WHERE c.key=m.key AND c.turn=m.turn) OR
           EXISTS(SELECT 1 FROM thread_maintenance a WHERE a.key=m.key AND a.turn=m.turn) compacted
       FROM thread_meter m JOIN managed_threads g USING(key) LEFT JOIN thread_context x USING(key,turn) WHERE m.key=? AND g.archived IS NULL
@@ -195,7 +194,6 @@ export class Threads {
       compactAt: row.compact_at === null ? undefined : Number(row.compact_at),
       capacity: Number(row.capacity) || undefined,
       threshold: Number(row.threshold) || undefined,
-      messages: Number(row.messages) || undefined,
       // Keep the handoff cost filter independent of idle compaction settings.
       point: row.capacity
         ? (t.engine==='claude' ? evaluationPoint(t.engine, Number(row.capacity), Number(row.threshold)) : 100_000)
@@ -293,10 +291,8 @@ export class Threads {
   checkReading(t: Target, prior: NonNullable<ReturnType<Threads['activity']>>, live: ContextReading) {
     if (t.engine === 'claude' && !live.threshold) return false;
     const key = binding(t);
-    const messages = live.breakdown?.messages;
-    // Compare like-for-like readings. Tool overhead is not conversation
-    // activity. Legacy snapshots without categories use the latest budget.
-    if (prior.messages && messages && prior.messages !== messages) return false;
+    // Claude activity is checked against its journal, not the category
+    // distribution. ACP only supplies a size for its replayed window.
     if (t.engine !== 'claude' && live.contextTokens !== prior.used) return false;
     if (
       live.capacity === prior.capacity &&
