@@ -1,17 +1,27 @@
 {
   "name": "BotMeld",
   "identifier": "app.botmeld.mobile.source",
-  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.4.2/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.4.3/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   "website": "https://github.com/YYYYYangjijjia/BotMeld",
   "apps": [
     {
       "name": "BotMeld",
       "bundleIdentifier": "app.botmeld.mobile",
       "developerName": "YYYYYangjijjia",
-      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.4.2/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.4.3/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "subtitle": "个人助手、团队与项目",
       "localizedDescription": "连接你自己的 BotMeld Server，查看消息、跟进任务和处理请求。",
       "versions": [
+        {
+          "version": "0.4.3",
+          "buildVersion": "24",
+          "minOSVersion": "15.0",
+          "date": "2026-12-22T07:57:20Z",
+          "localizedDescription": "派工默认允许提交 10 份报告，包含首稿。到达上限或连续两份报告正文相同时，暂停自动返工，负责人仍能验收。Windows 和 iOS 的手动派工表单同步更新，仍可自行设置 1–20 份。",
+          "downloadURL": "https://github.com/YYYYYangjijjia/BotMeld/releases/download/ios-v0.4.3/BotMeld-0.4.3-24-iphoneos-unsigned.ipa",
+          "size": 1474894,
+          "sha256": "a22aaeed1e87f89695f5b68eca1eda3b9b1ec76ec5b6bb7b426c9c53bf53dcf8"
+        },
         {
           "version": "0.4.2",
           "buildVersion": "23",
