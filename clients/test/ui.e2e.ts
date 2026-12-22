@@ -114,6 +114,7 @@ test(
       await p.locator('.tool').filter({ hasText: 'note.md' }).waitFor();
       await p.locator('.tool-bar').last().click();
       await button('派工').click();
+      assert.equal(await sheet.getByLabel('自动返工的报告数上限').inputValue(), '10');
       await sheet.getByLabel('任务名称').fill('样本核查');
       await sheet.getByLabel('要求和交付物').fill('personal');
       await sheet.getByLabel('负责人').selectOption({ index: 1 });

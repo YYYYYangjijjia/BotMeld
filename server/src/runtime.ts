@@ -1,3 +1,4 @@
+import { FailureLoop } from './work/failure-loop.ts';
 import { BackgroundJobs, type JobOptions } from './work/jobs.ts';
 import { DirectoryAccess } from './directory-access.ts';
 import { serverFolders } from './project-files.ts';
@@ -142,6 +143,7 @@ type ResumeCompact = {
 };
 type Slot = {
   compactHosts?: Map<string,ResumeCompact>;
+  failures?: {turnId:string; guard:FailureLoop};
   foreground?: {turnId:string; items:Set<string>};
   state: State;
   host?: CodexSession | ChatSession;
@@ -911,7 +913,7 @@ export class Runtime {
           if (!project || !host || !current || !harness || remember) throw new Fault('invalid_decision', 400);
           this.store.transaction(() => {
             harness.setCommandTrust(project, projectGrant, true, device);
-            Object.assign(receipt, this.decisions.records.start(c));
+            Object.assign(receipt, this.decisions.start(c));
             host.answer(c.requestId, c.answer);
           });
         } else if (remember) {
@@ -922,7 +924,7 @@ export class Runtime {
             throw new Fault('invalid_decision', 400);
           this.store.transaction(() => {
             access.remember(state, dir, device);
-            Object.assign(receipt, this.decisions.records.start(c));
+            Object.assign(receipt, this.decisions.start(c));
             host.answer(c.requestId, c.answer);
           });
         } else {
@@ -932,7 +934,7 @@ export class Runtime {
               if (c.id.startsWith('rule_')) this.directories.remote.acceptReviewed(state, dir, c.requestId);
               else this.directories.check(state, dir, device, c.requestId);
             }
-            Object.assign(receipt, this.decisions.records.start(c));
+            Object.assign(receipt, this.decisions.start(c));
           });
         }
         if (request.via === 'message') {
@@ -1515,6 +1517,7 @@ export class Runtime {
 
   private detach(s: Slot) {
     s.foreground = undefined;
+    s.failures = undefined;
     s.host = undefined;
     s.launchKey = undefined;
     s.noSteer = false;
@@ -1652,7 +1655,33 @@ export class Runtime {
       } else if (event.type === 'tool.completed') {
         if (s.foreground?.items.delete(event.itemId) && !s.foreground.items.size) this.schedule();
       }
-      else if (event.type === 'turn.completed') s.foreground = undefined;
+      else if (event.type === 'turn.completed') {
+        s.foreground = undefined;
+        s.failures = undefined;
+      }
+      if (state.role === 'worker' && active.taskId && (e.type === 'tool.started' || e.type === 'tool.completed')) {
+        if (s.failures?.turnId !== turnId) s.failures = {turnId, guard:new FailureLoop()};
+        const guard = s.failures.guard;
+        const signal = guard.track(e);
+        const taskId = active.taskId;
+        if (signal) queueMicrotask(() => {
+          if (this.closing || s.failures?.guard !== guard || state.active !== active || active.phase !== 'running' ||
+              active.questions.length || state.paused || state.review || state.queue.length || s.finalizing === turnId) return;
+          if (signal === 'pause') {
+            if (guard.stalled() && !s.foreground?.items.size) this.work.pauseLoop(taskId, turnId);
+            return;
+          }
+          const host = s.host;
+          if (host?.activeTurn && !s.noSteer && (!(host instanceof ChatSession) || host.canSteer)) {
+            // Advisory only. Never queue or replay a rejected steer.
+            void host.steer(host.activeTurn,
+              'BotMeld detected five identical failed commands. Stop retrying unchanged. Check the cause, change approach or report the blocker.',
+              localId('rule',turnId,'loop'),this.options.steerTimeoutMs).catch(() => {
+                // The pause safeguard works even if this provider cannot steer.
+              });
+          }
+        });
+      }
       switch (event.type) {
         case 'turn.started':
           if (state.flight?.turnId === turnId) state.flight.nativeTurnId = e.turnId;

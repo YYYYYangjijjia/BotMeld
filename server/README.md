@@ -1,6 +1,6 @@
 # BotMeld Server
 
-**Server 0.4.1 · 协议 1 · 仅正式支持 Linux**　[版本、归档包与升级验证](../docs/versioning.md) · [本轮更新](../docs/release-0.4.1.md) · [宿主平台边界](../docs/platform-architecture.md)。使用独立压缩包时进入解压目录下的 server 操作，保留同级 shared 文件夹。
+**Server 0.4.3 · 协议 1 · 仅正式支持 Linux**　[版本、归档包与升级验证](../docs/versioning.md) · [本轮更新](../docs/release-0.4.3.md) · [宿主平台边界](../docs/platform-architecture.md)。使用独立压缩包时进入解压目录下的 server 操作，保留同级 shared 文件夹。
 
 这是 BotMeld 的单用户本机服务。用户可以连续给常驻 Bot 发消息。Worker 共用引擎适配和消息存储，各有独立执行会话。Server 管理通用派工、项目共享板、原委托对话中的提问与审批、设备配对及重连。先读[协作协议与联调边界](../docs/server-work.md)和[开发计划](../docs/v0.1-plan.md#第一阶段开发与验收)。受管成员可通过 [Codex、Claude Code 或 Antigravity 执行任务](../docs/desktop-v0.3.4.md)。独立对话中的 Claude Code 与 Antigravity 仍仅支持文字。另有[原生会话直连](../docs/desktop-native-sessions.md)，支持 Codex、Claude Code 和只读的 Antigravity。
 
@@ -286,3 +286,19 @@ node scripts/periodic.ts --live --antigravity
 ```
 
 [运行机制与边界](../docs/work-continuity.md) · [Windows 使用说明](../docs/desktop-v0.3.5.md)
+
+## Linux 配对控制台的异常恢复
+
+若已通过独立的 tmux 控制台运行 `node src/main.ts --desktop`，可选用 [desktop-session.py](deploy/desktop-session.py) 监护。要求 Linux pidfd、Python 3、Node、tmux、systemd 用户会话。先核实工作队列与独立作业，备份并正常退出旧服务。专用 tmux 套接字 `botmeld` 不得与其他会话共用。以原服务账号在 server 目录使用原有受保护的环境和工作目录，确保 PATH 可找到相同的 Node 与 tmux。不要将密钥写入命令行。
+
+```sh
+systemd-run --user --unit=botmeld-desktop.service --description="BotMeld Desktop" \
+  --working-directory="$PWD" --property=Type=exec \
+  --property=Restart=on-failure --property=RestartSec=5s \
+  --property=StartLimitIntervalSec=300s --property=StartLimitBurst=5 \
+  -- /usr/bin/python3 -IB deploy/desktop-session.py
+```
+
+上述示例使用用户管理器环境。原安装如需单独环境文件，请在同一服务上保留私有 EnvironmentFile 配置。控制台使用 `tmux -L botmeld attach -t server`。监护脚本在前台监测 tmux 和实际 Node 进程，保留独立后台作业的用户总线。异常退出等待 5 秒，300 秒内最多启动 5 次（含首次），达到限制后停止。控制台正常退出或人工停服不触发重启。临时服务不会自行启用开机启动。故障时先检查用户服务的状态、依赖和目录权限，排除原因后再清除失败状态并启动。恢复服务不代表可以重放结果未知的命令。
+
+验证时使用独立状态目录、工作目录、临时 tmux 目录、测试单元名和本地随机端口。分别验证测试 Node 意外退出后只补一个实例、正常退出不重启、错误目录权限连续启动受限。不要在生产任务上模拟故障。

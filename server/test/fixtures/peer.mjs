@@ -70,6 +70,18 @@ function assigned(text) {
     call('prepare-remote','remote_files',{action:'prepare',nodeId:'gpu',path:'input',scope:'task',mode:assignment.brief.slice(17)});
     return true;
   }
+  if (assignment.brief === 'two-identical') {
+    callbacks.clear();
+    for (const name of ['left','right'])
+      send({id:name,method:'item/commandExecution/requestApproval',params:{
+        threadId,turnId,itemId:name,command:'node --test',cwd:process.cwd(),availableDecisions:['accept','decline']}});
+    return true;
+  }
+  if (assignment.brief === 'shell-loop') {
+    for (let i=1;i<=20;i++) item('completed',{type:'commandExecution', id:'fail'+i,
+      command:'python3 test.py', status:'failed', exitCode:1, aggregatedOutput:'no file'});
+    return true;
+  }
   if (assignment.brief === 'foreground-command') {
     const command = {type:'commandExecution',id:'current',command:'python3 train.py'};
     item('started',command);
@@ -359,6 +371,17 @@ for await (const line of input) {
           markdown: callbacks.get('left') + ' ' + callbacks.get('right'),
         });
       }
+      continue;
+    }
+    if (assignment?.title === 'owner refuses' && value?.decision === 'decline') {
+      if (id === 'needs-decision') send({id:'retry-denied',method:'item/commandExecution/requestApproval',
+        params:{threadId, turnId, itemId:'retry', command:assignment.brief.slice(9),
+          cwd:process.cwd(), availableDecisions:['accept','decline']}});
+      else if (id === 'retry-denied') send({id:'changed',method:'item/commandExecution/requestApproval',
+        params:{threadId, turnId, itemId:'changed', command:'python3 -m pytest',
+          cwd:process.cwd(), availableDecisions:['accept','decline']}});
+      else call('submitted','work_submit',{key:'refused',taskId:assignment.taskId,version:assignment.version,
+        summary:'denied',markdown:'denied'});
       continue;
     }
     if (id === 'needs-decision' && value?.decision === 'accept') {
@@ -656,9 +679,9 @@ for await (const line of input) {
           break;
         }
         if (title === 'hold review') break;
-        if (title === 'check result' || title === 'owner approves' || title === 'ask human') {
+        if (title === 'check result' || title === 'owner approves' || title === 'owner refuses' || title === 'ask human') {
           const fields = title === 'check result' ? {action:'verified',text:'Verified the working directory via pwd receipt'} :
-            {action:title === 'owner approves' ? 'approve_command' : 'ask_user'};
+            {action:title === 'owner approves' ? 'approve_command' : title === 'owner refuses' ? 'deny_command' : 'ask_user'};
           call('reviewed','work_control',{key:'check',taskId,version,...fields});
         } else answer('No proof');
         break;
@@ -972,6 +995,7 @@ for await (const line of input) {
       result(id, { data: [missingSteer], nextCursor: null });
       break;
     case 'turn/steer':
+      if (assignment?.brief==='shell-loop') {result(id,{turnId});break;}
       // The final answer can be in the pipe before the controller sees it.
       // A closed turn must not accept another input or reuse its final item.
       if (p.expectedTurnId === turnId && finishedTurn !== turnId && p.input[0].text === 'ended')
