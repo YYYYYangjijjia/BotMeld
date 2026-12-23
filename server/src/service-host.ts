@@ -123,7 +123,9 @@ export function inspectOperation(registry: Protection, input: Operation, owns?: 
   }));
   if ((translated !== command || files) && !['service', 'builtin'].includes(impact.kind)) {
     const actual = serviceImpact({ ...op, argv: undefined, command: translated || undefined, files }, env);
-    if (actual.kind === 'service' || actual.kind === 'builtin') impact = actual;
+    if (actual.kind === 'service' || actual.kind === 'builtin' ||
+        (actual.kind === 'destructive' || actual.kind === 'credential') &&
+        (impact.kind === 'ordinary' || impact.kind === 'uncertain')) impact = actual;
   }
   const item = services.find((s) => s.id === impact.serviceId);
   if (item) evidence.push([item.id, ...[...(item.configPaths ?? []), ...(item.executables ?? [])].map(info)]);
@@ -136,10 +138,12 @@ export function inspectOperation(registry: Protection, input: Operation, owns?: 
       (item.instructions ?? item.description ?? '')
     : impact.kind === 'builtin'
       ? '内置强制保护 / Built-in protection · ' + impact.reason
-      : impact.kind === 'destructive'
-        ? '可能造成数据损失 / Potential data loss · ' + impact.reason
-        : impact.kind === 'uncertain'
-          ? '需核实操作目标 / Unverified target · ' + impact.reason
-          : '';
+      : impact.kind === 'credential'
+        ? '涉及账号凭据 / Credential access'
+        : impact.kind === 'destructive'
+          ? '可能造成数据损失 / Potential data loss · ' + impact.reason
+          : impact.kind === 'uncertain'
+            ? '需核实操作目标 / Unverified target · ' + impact.reason
+            : '';
   return { ...impact, reason, target: digest([impact, evidence]) };
 }

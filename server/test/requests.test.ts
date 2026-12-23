@@ -922,11 +922,26 @@ test('only the assigning Bot may pre-authorize task commands and human vetoes st
   assert.equal(l.task(risk).status,'waiting');
 });
 
+test('unknown Worker command goes to current owner even with task command permission', async t => {
+  const {app, a, script, l, history} = project(t, {harness:{network:true}, projectCommandReviewer:true});
+  const id = JSON.parse(await script(a,'work_delegate', {
+    key:'analysis', title:'owner approves', brief:'approval:project-inspector --summary', allowTaskCommands:true,
+  })).taskId;
+  await until(() => l.task(id).status === 'submitted', 6000);
+  assert.ok(l.task(id).commandPolicy);
+  const q = history(a).find(x=>x.taskId === id)!;
+  assert.equal(q.viaSession, a);
+  assert.equal(q.routingReason, 'owner_decided');
+  const record = app.decisions.records.get(q.requestId)!;
+  assert.equal(record.referral?.choice, 'accept');
+  assert.ok(record.request.kind === 'approval' && record.request.protectionTarget && !record.request.humanOnly);
+});
+
 test('operator opt-in routes remote and inline commands to the assigning Bot, keeping dangerous approvals human',async t=>{
   const {app,a,b,bob,task,history,pending,l} = project(t,{harness:{},projectCommandReviewer:true});
   const h = app.harness!;
   assert.equal(h.read({projectId:'sleep'}).accountReview,true);
-  for (const command of ['ssh compute hostname', 'python3 -c "import csv; print(42)"']) {
+  for (const command of ['ssh compute hostname', 'python3 -c "import csv; print(42)"', 'project-inspector --summary']) {
     const id = task(a,'owner approves','approval:'+command,{ownerId:bob.memberId});
     await until(()=>l.task(id).status==='submitted',6000);
     const q = history(a).find(x=>x.taskId===id)!;

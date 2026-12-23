@@ -948,13 +948,13 @@ export class Runtime {
         const remember = 'decision' in answer && answer.rememberRead;
         const projectGrant = 'decision' in answer && answer.rememberProject;
         const dir = request.request.kind === 'approval' && request.request.directory;
-        if (request.request.kind === 'approval' && (request.request.job || request.request.reviewScope || request.request.humanOnly) && 'decision' in answer &&
+        if (request.request.kind === 'approval' && (request.request.job || request.request.reviewScope || request.request.protectionTarget || request.request.humanOnly) && 'decision' in answer &&
             answer.decision === 'accept' && !c.id.startsWith('rule_') &&
             (!device || (device !== 'server' && !this.devices.device(device).manage)))
           throw new Fault('device_admin_required',403);
         if(request.request.kind==='approval'&&'decision' in answer&&answer.decision==='accept'){
           const req=request.request;
-          if(req.humanOnly&&(remember||projectGrant))throw new Fault('invalid_decision',400);
+          if((req.humanOnly || req.protectionTarget) && (remember || projectGrant))throw new Fault('invalid_decision',400);
           if(req.protectionTarget && inspectOperation(this.protection,req,pid=>s.host?.ownsChild(pid)===true).target!==req.protectionTarget)
             throw new Fault('stale_settings',409);
         }
@@ -1758,7 +1758,16 @@ export class Runtime {
             const req=event.request;
             try {
               const impact=inspectOperation(this.protection,req,pid=>s.host?.ownsChild(pid)===true);
-              if(impact.kind!=='ordinary')event.request={...req,humanOnly:true,protectionTarget:impact.target,detail:impact.reason+'\n'+req.detail};
+              if (impact.kind !== 'ordinary') {
+                const unresolvedCommand = impact.kind === 'uncertain' && req.operation === 'command' &&
+                  req.command?.trim() && !req.files?.length && !req.grantRoot && !req.nested;
+                event.request = {
+                  ...req,
+                  ...(!unresolvedCommand && { humanOnly: true as const }),
+                  protectionTarget: impact.target,
+                  detail: impact.reason + '\n' + req.detail,
+                };
+              }
             } catch {
               event.request={...req,humanOnly:true,detail:'无法核实保护配置或操作目标 / Unable to verify protection or target\n'+req.detail};
             }

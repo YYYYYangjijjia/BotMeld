@@ -161,7 +161,8 @@ export class Decisions {
     const r = q.request;
     return q.via === 'native' && r.kind === 'approval' && r.operation === 'command' &&
       !!r.command?.trim() && r.command.length <= maxManagedCommand && !r.reviewScope && !r.job && !r.directory && !r.files?.length &&
-      !humanOnly(r) && !r.restriction;
+      // Unresolved targets have a fingerprint but no blanket authorization.
+      !r.protectionTarget && !humanOnly(r) && !r.restriction;
   }
   grantCommands(t: Task, owner: Member) {
     const policy = t.executorId && t.ownerId === owner.id && t.assignedBy === owner.id &&
@@ -439,7 +440,7 @@ export class Decisions {
       );
     if (!manage) for (const item of items) {
       const r = item.request;
-      if (item.available && r.kind === 'approval' && (r.job || r.reviewScope || humanOnly(r))) {
+      if (item.available && r.kind === 'approval' && (r.job || r.reviewScope || r.protectionTarget || humanOnly(r))) {
         item.request = { ...r, choices:r.choices.filter(c => c !== 'accept'),
           detail: r.detail+'\n请在管理设备上批准本次操作。 / Approve on a management device.' };
       }

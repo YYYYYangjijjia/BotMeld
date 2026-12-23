@@ -120,6 +120,23 @@ test('ahead-of-time authorization remains a single scoped decision, not a comman
   decide(expired, true);
   assert.equal(status(), 'expired');
 });
+test('a full-access Bot handles unresolved commands directly, protected services still require a person', async t => {
+  const { app, cmd, chat, replies, l } = team(t, { harness: { network: true } });
+  cmd('alice', 'bot', { name: 'Example' });
+  install(app.protection);
+  const h = app.harness!;
+  const memberId = l.actor('alice')!.id;
+  h.save({memberId, version: h.read({memberId}).accountAccess!.version, accountAccess: true}, 'server');
+  await chat('alice', 'uncertain-gate');
+  await until(() => !l.state('alice')?.active && replies('alice').at(-1)?.text === 'gate accept');
+  assert.equal(app.decisions.records.unresolved().length, 0);
+  await chat('alice', 'service-gate');
+  await until(() => app.decisions.records.unresolved().length === 1);
+  const req = app.decisions.records.unresolved()[0]!.request;
+  assert.ok(req.kind === 'approval' && req.humanOnly);
+  assert.match(req.detail, /Example Web/);
+});
+
 test('only a current exact management instruction or an unambiguous yes matches a protected request', async (t) => {
   const { app, cmd, chat, replies, l } = team(t, { harness: { network: true } });
   cmd('alice', 'bot', { name: 'Example' });

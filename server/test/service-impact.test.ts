@@ -65,6 +65,16 @@ test('diagnostic commands and literal quoted terms do not become mutations', () 
   );
 });
 
+test('a delimited script stays in its shell sequence and preserves higher priority findings', () => {
+  const python = "python3 -B - <<'PY'\nprint('systemctl stop front')\nPY";
+  expect('ordinary', 'cd reports && ' + python, python + '\ndate -u', python + '\n' + python);
+  expect('service', python + '\nsystemctl stop front', 'cd /etc/front && python3 - <<PY\nopen("config","w").write("new")\nPY');
+  expect('builtin', 'sh <<EOF\nreboot\nEOF', 'project-inspector --summary && ' + python + '\nshutdown now');
+  expect('uncertain', 'project-inspector --summary && ' + python, 'ssh worker ' + python);
+  expect('credential', 'cat .env', 'project-inspector && cat ~/.ssh/id_rsa');
+  expect('destructive', 'rm -rf "$target"');
+});
+
 test('account development, task-owned processes and regenerable scratch data', () => {
   expect(
     'ordinary',

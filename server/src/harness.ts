@@ -352,24 +352,33 @@ export class Harness {
     try {
       if (![owner, executor].every((m) => this.view(target(m), false).items[0]!.enabled)) return;
       const cwd = this.work.files.workspace(executor.scope);
-      const impact=this.impact(executor.sessionId,req);
-      if(impact.kind!=='ordinary')return;
+      const impact = this.impact(executor.sessionId, req);
+      const unresolved = impact.kind === 'uncertain';
+      if (impact.kind !== 'ordinary' && !unresolved) return;
+      if (req.protectionTarget && req.protectionTarget !== impact.target) return;
+      if (unresolved && (req.operation !== 'command' || !req.command?.trim() || req.files?.length)) return;
+
       const personal = this.account(owner);
-      if(personal?.enabled && executor.id===owner.id && !req.reviewScope) {
-        if(req.operation==='command' && req.command?.trim() && req.command.length<=128_000 ||
-           req.operation==='file' && req.files?.length && req.files.every(f=>f.path&&f.operation!=='unknown'))return {automatic:true};
+      if (personal?.enabled && executor.id === owner.id && !req.reviewScope) {
+        if ((req.operation === 'command' && req.command?.trim() && req.command.length <= 128_000) ||
+            (req.operation === 'file' && req.files?.length && req.files.every(f => f.path && f.operation !== 'unknown')))
+          return { automatic: true };
         return;
       }
       if (!personal?.enabled && ((req.command && needsHuman(req.command)) || (req.cwd && needsHuman(req.cwd)))) return;
-      if (req.reviewScope) {
-        // A wider operation always needs a fresh decision. Never inherit the
-        // project's automatic approval or turn this call into a standing grant.
-        if (req.operation !== 'command' || !req.choices.includes('decline') || !req.command ||
-            req.command.length > maxManagedCommand) return;
-        const grant = this.taskCommandPolicy(executor, owner);
+      if (unresolved || req.reviewScope) {
+        // Neither uncertainty nor an extension of scope is covered by task trust.
+        // Preserve the current owner's authority for one live Worker call.
+        if (executor.role !== 'worker' || req.operation !== 'command' || !req.choices.includes('decline') ||
+            !req.command || req.command.length > maxManagedCommand) return;
+        const grant = this.taskCommandPolicy(executor, owner) ??
+          (executor.scope.kind === 'private' && personal?.enabled && !req.reviewScope ? personal.version : undefined);
         if (!grant || (req.reviewScope === 'network' &&
           (!this.effective(executor).network || !this.effective(owner).network))) return;
-        return { consult:true, personal:true, commandGrant:digest([grant,req.reviewScope,req.cwd]) };
+        const commandGrant = unresolved
+          ? digest([grant, impact.target, req.reviewScope])
+          : digest([grant, req.reviewScope, req.cwd]);
+        return { consult: true, personal: true, commandGrant };
       }
       if (personal?.enabled) {
         const command = req.operation === 'command' && !!req.command?.trim() && req.command.length <= maxManagedCommand;

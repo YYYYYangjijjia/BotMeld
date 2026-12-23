@@ -347,6 +347,17 @@ test('server account access is per resident Bot, revocable and never a Worker or
   };
   assert.equal(h.evaluate(alice, alice, request)?.automatic, true);
   assert.equal(h.evaluate(worker, alice, request)?.consult, true);
+  const uncertain = { ...request, command: 'project-inspector --summary' };
+  assert.equal(h.impact(alice.sessionId, uncertain).kind, 'uncertain');
+  assert.equal(h.evaluate(alice, alice, uncertain)?.automatic, true);
+  assert.equal(h.evaluate(worker, alice, uncertain)?.consult, true);
+  assert.equal(h.evaluate(worker, alice, uncertain)?.automatic, undefined);
+  assert.equal(h.evaluate(alice, alice, { ...uncertain, humanOnly: true }), undefined);
+  assert.equal(h.evaluate(alice, alice, { ...uncertain, protectionTarget: 'stale' }), undefined);
+  assert.equal(h.evaluate(alice, alice, { ...uncertain, restriction: 'missing_target' }), undefined);
+  assert.equal(h.evaluate(alice, alice, { ...uncertain, nested: true }), undefined);
+  assert.equal(h.evaluate(alice, alice, { ...uncertain, choices: ['decline'] }), undefined);
+  assert.equal(h.evaluate(alice, alice, { ...uncertain, reviewScope: 'network' }), undefined);
   for (const command of ['sudo ls','systemctl --user status sync','git push origin main','cat ~/.codex/skills/demo/SKILL.md',
     "rg 'unlink|exec|rmtree' src", "python3 - <<'PY'\n# "+'x'.repeat(50_000)+"\nprint(42)\nPY"])
     assert.equal(h.evaluate(alice,alice,{...request,command})?.automatic,true,command.slice(0,70));
@@ -355,5 +366,7 @@ test('server account access is per resident Bot, revocable and never a Worker or
   assert.equal(h.approval(true, true, true).approvalPolicy, 'untrusted');
   h.save({ ...grant, accountAccess: false, version: h.read({ memberId }).accountAccess!.version }, 'server');
   assert.ok(!h.effective(alice).account);
+  assert.equal(h.evaluate(alice, alice, uncertain), undefined);
+  assert.equal(h.evaluate(worker, alice, uncertain), undefined);
   assert.equal(h.evaluate(alice, alice, request), undefined);
 });
