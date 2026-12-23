@@ -9,6 +9,9 @@ export type NativeIdentity = {
   account: string;
   profile: string;
   fileIdentity?: string;
+  // Private evidence for verified read-only profile changes, never a write grant.
+  readIdentity?: string;
+  beforeGit?: string;
   // Server-only. A verified alternate cwd permits history reads only.
   readLocation?: { cwd: string; pin: string };
 };

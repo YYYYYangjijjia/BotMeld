@@ -1,7 +1,7 @@
 import { ContextDetails } from './NativeContext.tsx';
 import { ComputePanel } from './Compute.tsx';
 import { tr, translated } from './locale.ts';
-import { knownReason } from './errors.ts';
+import { code, knownReason } from './errors.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import {
   ArrowLeft,
@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Attention, Issue, Results } from './api.ts';
-import { memberName, type Sheet, useAction, useRead, useUI } from './context.ts';
+import { inboxScope, issueText, memberName, type Sheet, useAction, useRead, useUI } from './context.ts';
 import {
   Avatar,
   CopyButton,
@@ -246,16 +246,16 @@ const labels: Record<Attention['kind'], string> = translated({
   goal: '已达复核限制',
 });
 function Mail({ item: i }: { item: Attention }) {
-  const { go, jump, members, api, open, client, home } = useUI();
+  const { go, jump, members, open, client, home } = useUI();
   const external = nativeTarget(i);
-  const reason = i.reason && (i.kind === 'review' || i.kind === 'quota') ? knownReason(i.reason) : i.reason;
+  const reason = i.reason && (i.kind === 'review' || i.kind === 'quota' || i.kind === 'exception')
+    ? knownReason(i.reason) : i.reason;
   const m = members.find((m) => m.sessionId === i.sessionId);
   const monitor = useMonitors().items.find((t) => t.id === i.monitorId);
   const { busy, run } = useAction();
   const mark = async () => {
     if (i.readAt) return;
-    await api.call('mark', { kind: 'read', itemId: i.id, revision: i.revision });
-    client.schedule(0);
+    await client.markInbox([i]);
   };
   return (
     <div className="row mail">
@@ -268,7 +268,8 @@ function Mail({ item: i }: { item: Attention }) {
         detail={
           <>
             {external ? home.projects.find((p) => p.id === external.projectId)?.name ?? tr('外部会话')
-              : i.monitorId ? monitor?.name ?? tr('监控目标') : m?.name} · <Time at={i.at} />
+              : i.monitorId ? monitor?.name ?? tr('监控目标')
+              : [inboxScope(home, i.sessionId, i.projectId), m?.name].filter(Boolean).join(' · ')} · <Time at={i.at} />
             {i.reason === 'routine_invalid' ? tr(' · 来源或项目授权已变更') : reason && !i.monitorId && !external ? ' · ' + reason : ''}
           </>
         }
@@ -284,22 +285,31 @@ function Mail({ item: i }: { item: Attention }) {
           else if (m) go(i.sessionId);
         }}
       />
-      {!i.readAt && (
+      {i.readAt ? <small className="mail-read">{tr('已读')}</small> : (
         <Icon label={tr("标记已读")} icon={Check} size={15} disabled={busy} onClick={() => void run(mark)} />
       )}
     </div>
   );
 }
-function Past() {
-  const { api } = useUI();
+function dayKey(at: Date) {
+  return [at.getFullYear(), String(at.getMonth()+1).padStart(2,'0'), String(at.getDate()).padStart(2,'0')].join('-');
+}
+function Past({ read }: { read: Attention[] }) {
+  const { api, home } = useUI();
+  const today = dayKey(new Date());
+  const [day, setDay] = useState(today);
+  const start = new Date(day + 'T00:00:00');
+  const from = start.getTime();
+  const shift = (n: number) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + n);
+  const until = shift(1).getTime();
   const { value, error, retry } = useRead(
-    'history',
+    'history:' + day,
     async () => {
       const all: Issue[] = [];
       let after = 0;
       for (;;) {
-        const p = await api.call('requests', { scope: 'history', after });
-        all.push(...p.items.filter((q) => q.phase !== 'open'));
+        const p = await api.call('requests', { scope: 'history', after, ...(home.inboxActions && {from, until}) });
+        all.push(...p.items.filter(q => q.phase !== 'open' && q.updatedAt >= from && q.updatedAt < until));
         if (!p.more || p.after <= after) break;
         after = p.after;
       }
@@ -307,18 +317,76 @@ function Past() {
     },
     true,
   );
-  if (!value) return <Loading error={error} retry={retry} />;
-  return value.length ? (
-    value.map((i) => <IssueRow key={i.requestId} issue={i} />)
-  ) : (
-    <Empty>{tr("暂无处理记录")}</Empty>
-  );
+  const reminders = read.filter(i=>i.readAt! >= from && i.readAt! < until);
+  return <>
+    <div className="inbox-day">
+      <button className="subtle" aria-label={tr('前一天')} onClick={()=>setDay(dayKey(shift(-1)))}>‹</button>
+      <input type="date" aria-label={tr('处理日期')} value={day} max={today}
+        onChange={e=>{ if (e.target.value && e.target.validity.valid) setDay(e.target.value); }}/>
+      <button className="subtle" aria-label={tr('后一天')} disabled={day >= today} onClick={()=>setDay(dayKey(shift(1)))}>›</button>
+      <button className="link" disabled={day === today} onClick={()=>setDay(today)}>{tr('今天')}</button>
+    </div>
+    {reminders.length > 0 && <section><h3>{tr('已处理提醒')}</h3>
+      {reminders.map(i=><Mail key={i.id} item={i}/>)}</section>}
+    {!value ? <Loading error={error} retry={retry} /> :
+      value.length ? value.map(i => <IssueRow key={i.requestId} issue={i} />) :
+      !reminders.length && <Empty>{tr("暂无处理记录")}</Empty>}
+  </>;
 }
+
 function Inbox() {
-  const { home, pending, data } = useUI();
+  const { home, pending, data, client, api, online, open, say } = useUI();
+  const { busy, run } = useAction();
   const [history, past] = useState(false);
   const proposals = data.account?.manage && !!home.protectedServices?.pending;
-  const others = data.inbox.filter((i) => !i.requestId);
+  const items = data.inbox.filter(i => !i.requestId);
+  const others = items.filter(i => !i.readAt || i.needsAction);
+  const handled = items.filter(i => i.readAt && !i.needsAction);
+  const unread = others.filter(i => !i.readAt && !i.needsAction);
+  const approvals = pending.filter(i => {
+    const r = i.request;
+    // Only ordinary project commands that already qualify for the server's
+    // stricter project grant. The batch itself never saves a grant.
+    return data.account?.manage && i.phase === 'open' && !i.paused && i.commandGrant &&
+      r.kind === 'approval' && r.choices.includes('accept') && r.operation === 'command' &&
+      !r.nested && !r.humanOnly && !r.restriction && !r.job && !r.directory && !r.protectionTarget &&
+      !r.reviewScope && !r.files?.length && !r.grantRoot;
+  });
+  const all = async (active: () => boolean) => {
+    const valid = () => active() && data.scopeVersion === client.snapshot().scopeVersion &&
+      client.snapshot().status === 'ready';
+    const count = await client.markInbox(unread, 'readMany');
+    let approved = 0;
+    try {
+      for (const i of approvals) {
+        if (!valid()) break;
+        if (!client.snapshot().issues.some(q=>q.requestId === i.requestId && q.revision === i.revision &&
+            q.available && !q.automatic && q.commandGrant === i.commandGrant)) continue;
+        try {
+          await api.post('command', {kind:'answer', sessionId:i.sessionId, requestId:i.requestId,
+            revision:i.revision, answer:{decision:'accept'}});
+          approved++;
+        } catch (e) {
+          if (!['stale_request','request_expired'].includes(code(e))) throw e;
+        }
+      }
+      say(tr('已读 {0} 条，已批准 {1} 项，未处理 {2} 项',count,approved,approvals.length-approved));
+    } finally { await client.refreshAttention(); }
+  };
+  const apply = () => {
+    if (!approvals.length) return void run(()=>all(()=>true));
+    const title = tr('确认批准 {0} 项',approvals.length);
+    open({kind:'confirm', title, action:tr('批准本次'), onConfirm:all,
+      description:[tr('仅批准下列请求本次执行，并标记 {0} 条普通提醒为已读。其他请求仍需单独处理。',unread.length),
+        ...approvals.map(i=>[inboxScope(home,i.executorSession,i.projectId), memberName(home,i.executorSession),
+          i.request.kind === 'approval' ? i.request.command || issueText(i) : ''].join(' · '))].join('\n\n')});
+  };
+  const clear = () => open({kind:'confirm', title:tr('清除 {0} 条已读提醒',handled.length),
+    action:tr('清除所有已处理'), description:tr('清除全部日期的已读提醒，保留审批记录和待处理事项。'),
+    onConfirm:async()=>{
+      const count = await client.markInbox(handled,'clearProcessed');
+      say(tr('已清除 {0} 条提醒',count));
+    }});
   return (
     <div className="form">
       <div className="segments">
@@ -330,8 +398,20 @@ function Inbox() {
           {tr("处理记录")}
         </button>
       </div>
+      {home.inboxActions && (handled.length > 0 || (!history && (unread.length > 0 || approvals.length > 0))) && (
+        <div className="inbox-tools">
+          {!history && (unread.length > 0 || approvals.length > 0) && (
+            <button className="link" disabled={!online || busy} onClick={apply}>
+              {approvals.length ? tr('一键已读并批准') : tr('全部已读')}
+            </button>
+          )}
+          {handled.length > 0 && (
+            <button className="link" disabled={!online || busy} onClick={clear}>{tr('清除所有已处理')}</button>
+          )}
+        </div>
+      )}
       {history ? (
-        <Past />
+        <Past read={handled} />
       ) : (
         <>
           {proposals && <ProtectionLink />}

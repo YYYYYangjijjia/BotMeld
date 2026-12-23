@@ -38,9 +38,11 @@ export function nativeNotice(reason?: string) {
     case 'approval':
       return tr('原生会话等待审批');
     case 'uncertain':
-    case 'native_changed':
-    case 'native_not_found':
       return tr('原生会话需要核对');
+    case 'native_changed':
+      return tr('原生会话绑定已变化');
+    case 'native_not_found':
+      return tr('找不到原生会话');
     case 'failed':
     case 'rejected':
       return tr('原生会话执行失败');

@@ -1,5 +1,6 @@
 import { tr } from './locale.ts';
 import { ProtectionLink } from './ProtectedServices.tsx';
+import { WorkspaceWriteAccess } from './Repositories.tsx';
 import { useState } from 'react';
 import { Minimize2, FolderLock, Blocks, BookOpen, RotateCcw } from 'lucide-react';
 import type { HarnessView } from './api.ts';
@@ -71,14 +72,13 @@ export function HarnessPanel({compaction, ...target}: Target & {compaction?: boo
 }
 
 function Editor({ view, target }: { view: HarnessView; target: Target }) {
-  const { home, back, api, open } = useUI();
+  const { home, data, back, api, open } = useUI();
   const { run, busy } = useAction();
   const { memberId, projectId } = target;
-  const name = memberId
-    ? home.members.find((m) => m.id === memberId)?.name
-    : projectId
-      ? home.projects.find((p) => p.id === projectId)?.name
-      : tr('全部助手与项目');
+  const member = home.members.find((m) => m.id === memberId);
+  const workspaceId = projectId ?? (member?.scope.kind === 'project' ? member.scope.id : undefined);
+  const project = home.projects.find((p) => p.id === workspaceId);
+  const name = memberId ? member?.name : projectId ? project?.name : tr('全部助手与项目');
   const [flags, setFlags] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(
       [...view.items, ...view.extensions]
@@ -218,7 +218,10 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
             </small>
           </>
         )}
-        {view.items.slice(0, 2).map((i) => line(i, ...labels()[i.key]))}
+        {line(write, ...labels().write)}
+        {write.blockedBy === 'directory' && project && home.projectDirectories && data.account?.manage &&
+          <WorkspaceWriteAccess project={project} />}
+        {line(view.items[1], ...labels().web)}
         {view.network && line(view.network, tr('命令联网'),
           tr('允许 Codex 中的 curl、Python 等访问互联网及服务器可达的内网。共用同一原生会话的窗口也会受影响。'))}
         {view.items.slice(2, 4).map((i) => line(i, ...labels()[i.key]))}

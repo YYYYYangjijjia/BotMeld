@@ -254,7 +254,7 @@ export function status(m: Member, s?: Session) {
   if (m.nativeAway) return tr('已交给原生端');
   if (m.checkingResult) return tr('负责人核查中');
   if (m.taskStatus === 'needs_check') return tr('查看异常');
-  const notice = s && recoveryNotice(s);
+  const notice = s && recoveryNotice(s, m.provider);
   if (notice) return notice.short;
   if (m.needsHuman) return tr('等你回复');
   if (m.waitingForJob) return tr('等待后台结果');
@@ -270,6 +270,12 @@ export function ref(m: Message): Ref {
 }
 export function postRef(p: Post): Ref {
   return { messageId: p.messageId, version: p.version };
+}
+export function inboxScope(home: Home, sessionId: string, projectId?: string) {
+  const m = home.members.find(m => m.sessionId === sessionId);
+  const project = projectId ?? (m?.scope.kind === 'project' ? m.scope.id : undefined);
+  if (project) return home.projects.find(p => p.id === project)?.name ?? tr('项目');
+  return m?.scope.kind === 'private' ? 'Global' : undefined;
 }
 export function memberName(home: Home, id?: string) {
   if (id === 'human' || id === 'user') return tr('我');

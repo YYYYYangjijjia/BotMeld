@@ -141,7 +141,8 @@ export async function inspectCodex(launch: Launch) {
     await initialize(wire);
     const account = object(await wire.request('account/read', { refreshToken: false }));
     const models = await catalog(wire);
-    let resetCredits: number | undefined;
+    let resetCredits: number | undefined, resetCreditsExpireAt: number | undefined;
+    let resetCreditsPartial = false;
     let quota = null,
       quotaError: string | undefined;
     try {
@@ -149,15 +150,38 @@ export async function inspectCodex(launch: Launch) {
       quota = limits(result.rateLimits);
       const resets = result.rateLimitResetCredits;
       if (record(resets) && typeof resets.availableCount === 'number' &&
-        Number.isSafeInteger(resets.availableCount) && resets.availableCount >= 0)
+        Number.isSafeInteger(resets.availableCount) && resets.availableCount >= 0) {
         resetCredits = resets.availableCount;
+        // App-server may cap the detail list or return only a count. Never forward credit IDs.
+        if (resetCredits && Array.isArray(resets.credits)) {
+          const now = Date.now();
+          let known = 0;
+          for (const credit of resets.credits) {
+            if (!record(credit) || credit.status !== 'available') continue;
+            const seconds = credit.expiresAt;
+            if (seconds === null) {
+              known++;
+              continue;
+            }
+            if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) ||
+                seconds * 1000 <= now || seconds > 253402300799) continue;
+            known++;
+            resetCreditsExpireAt = Math.min(resetCreditsExpireAt ?? Infinity, seconds * 1000);
+          }
+          resetCreditsPartial = known !== resetCredits;
+        }
+      }
       if (!quota) quotaError = 'unavailable';
     } catch (e) {
       if (!(e instanceof Fault)) throw e;
       quotaError = e.code;
     }
     const plan = record(account.account) ? planName(account.account.planType) : undefined;
-    return { signedIn: !!account.account, models, quota, quotaError, ...(plan && { plan }), ...(resetCredits !== undefined && {resetCredits}) };
+    return {
+      signedIn: !!account.account, models, quota, quotaError, ...(plan && { plan }),
+      ...(resetCredits !== undefined && { resetCredits }),
+      ...(resetCreditsExpireAt && { resetCreditsExpireAt, ...(resetCreditsPartial && { resetCreditsPartial }) }),
+    };
   } finally {
     wire.end();
     await host.close();

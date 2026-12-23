@@ -57,6 +57,7 @@ export type Member = {
 export type Home = Snapshot & {
   speech?: boolean;
   nativeHarness?: boolean;
+  inboxActions?: boolean;
   chatEngines?: boolean;
   managedEngines?: boolean;
   workerSelection?: boolean;

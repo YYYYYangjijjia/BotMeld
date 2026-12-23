@@ -42,6 +42,12 @@ type Attention = {
   readAt?: number;
 };
 const decode = (row: Record<string, unknown>) => JSON.parse(String(row.data)) as Attention;
+// Reading a notification cannot settle a question, a failed delivery or a review.
+function needsAction(a: Attention) {
+  return !!a.requestId || !!a.reviewId || a.kind === 'review' || a.kind === 'exception' ||
+    a.kind === 'approval' || a.kind === 'question' ||
+    (a.kind === 'native' && (a.reason === 'approval' || a.reason === 'uncertain'));
+}
 
 // This projection is independent of models, sockets and push providers. Its
 // checkpoint commits with the rows, so a crash can only repeat an idempotent
@@ -397,6 +403,8 @@ export class Inbox {
     return {
       ...a,
       closed: a.closed || hidden || handledByBot,
+      needsAction: needsAction(a),
+      projectId: a.native?.projectId ?? (task?.scope.kind === 'project' ? task.scope.id : undefined),
       botId,
       reminder: hidden ? undefined : reminder?.text,
       sessionId: destination,
@@ -449,6 +457,31 @@ export class Inbox {
   }
   command(device: string, input: unknown) {
     this.catchUp();
+    if (record(input) && (input.kind === 'readMany' || input.kind === 'clearProcessed')) {
+      fields(input, ['kind', 'items']);
+      const items = input.items;
+      if (!Array.isArray(items) || items.length > 100) throw new Fault('invalid_inbox_action', 400);
+      const clear = input.kind === 'clearProcessed';
+      return this.store.transaction(() => {
+        const changed: string[] = [];
+        for (const ref of items) {
+          fields(ref, ['itemId', 'revision']);
+          const a = this.get(safeId(ref.itemId));
+          if (!a || a.closed || a.revision !== ref.revision || needsAction(a) ||
+              clear !== (a.readAt !== undefined)) continue;
+          if (a.kind === 'message') {
+            if (clear) continue;
+            this.readSession(a.sessionId, a.revision);
+          } else {
+            const event = this.store.append(a.sessionId,
+              { type: 'inbox.read', itemId: a.id, revision: a.revision, cleared: clear }, 'user');
+            this.save({ ...a, seq: event.seq, readAt: a.readAt ?? event.at, closed: clear });
+          }
+          changed.push(a.id);
+        }
+        return { changed };
+      });
+    }
     if (record(input) && input.kind === 'readSession') {
       fields(input, ['kind', 'sessionId', 'through']);
       return this.readSession(safeId(input.sessionId), input.through);

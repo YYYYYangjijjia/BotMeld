@@ -33,7 +33,7 @@ const queries = new Map<string, string[]>([
   ['/v1/board/inbox', ['memberId', 'after']],
   ['/v1/inbox', ['after','messages']],
   ['/v1/device-actions', ['after', 'capability']],
-  ['/v1/requests', ['sessionId', 'projectId', 'scope', 'after', 'taskId', 'requestId']],
+  ['/v1/requests', ['sessionId', 'projectId', 'scope', 'after', 'taskId', 'requestId', 'from', 'until']],
 ]);
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, {
@@ -194,6 +194,10 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
             searchParams.has('taskId') ? safeId(searchParams.get('taskId')) : undefined,
             searchParams.has('requestId') ? safeId(searchParams.get('requestId')) : undefined,
             peer.manage,
+            searchParams.has('from') || searchParams.has('until') ? {
+              from: number(searchParams.get('from'), -1),
+              until: number(searchParams.get('until'), -1),
+            } : undefined,
           ),
         );
       const member = () => safeId(searchParams.get('memberId'));

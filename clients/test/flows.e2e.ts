@@ -2333,6 +2333,65 @@ test(
   },
 );
 
+test('member workspace write respects server policy and refreshes after confirmed project permission',
+  {timeout: 45000}, async (t) => {
+    const base = mkdtempSync(join(tmpdir(), 'bm-write-'));
+    mkdirSync(join(base, '只读主目录'));
+    const previous = {
+      BOTMELD_PROJECT_ROOTS: process.env.BOTMELD_PROJECT_ROOTS,
+      BOTMELD_PROJECT_WRITE: process.env.BOTMELD_PROJECT_WRITE,
+    };
+    process.env.BOTMELD_PROJECT_ROOTS = base;
+    process.env.BOTMELD_PROJECT_WRITE = '1';
+    t.after(() => {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(base, { recursive: true, force: true });
+    });
+    const {p, sheet, button, app, closed, size} = await open(t, [], true);
+    const writable = () => app.work.files.writable({kind:'project', id:'sample'});
+    await p.locator('.project-route').click();
+    await button('项目设置').click();
+    await sheet.getByText('工作目录与 Git').click();
+    await button('绑定服务器目录').click();
+    await sheet.getByText('只读主目录', {exact:true}).click();
+    await button('只读预览此目录').click();
+    await button('确认为主工作目录').click();
+    await sheet.getByText('改为读写').waitFor();
+    await button('关闭窗口').click();
+    await closed();
+    assert.equal(writable(), false);
+    process.env.BOTMELD_PROJECT_WRITE = '0';
+    await button('成员设置').click();
+    await sheet.getByText('工作能力与 Skills').click();
+    const toggle = sheet.getByRole('switch', {name:'工作区写入'});
+    assert.ok(await toggle.isDisabled());
+    const edit = button('将「课题组」主目录改为读写');
+    await sheet.getByText('服务器未开放项目目录写入，请联系管理员。').waitFor();
+    assert.equal(await edit.count(), 0);
+    await button('返回上一页').click();
+    process.env.BOTMELD_PROJECT_WRITE = '1';
+    await sheet.getByText('工作能力与 Skills').click();
+    await edit.click();
+    await sheet.getByText(/影响整个项目的 Bot 和 Worker/).waitFor();
+    await button('返回').click();
+    assert.equal(writable(), false);
+    await size(375,812);
+    await edit.click();
+    await button('确认更改权限').click();
+    await sheet.locator('input[aria-label="工作区写入"]:enabled:checked').waitFor();
+    assert.equal(writable(), true);
+    assert.equal(await edit.count(), 0);
+    assert.equal(await sheet.getByText('撤销全部权限').count(), 0);
+    await toggle.click();
+    await button('保存').click();
+    await sheet.getByText('工作能力与 Skills').click();
+    assert.equal(await toggle.isChecked(), false);
+    assert.equal(writable(), true);
+  });
+
 test(
   'existing team changes its main folder, manages additional folders and restores the removed project',
   { timeout: 50000 },
@@ -2757,4 +2816,34 @@ test('remote cleanup shows the exact manifest in shared desktop and phone approv
   await button('按上述范围授权').click();
   await closed();
   await until(()=>app.directories!.remote.history().some(g=>g.linked&&g.status==='authorized'));
+});
+
+test('inbox reads in place, batches once and filters scoped history by local day', { timeout: 40000 }, async t => {
+  const { sid, p, app, l, task, sheet, button, size } = await open(t, [], true);
+  const id = task(sid, 'two test commands', 'two-identical');
+  await button('查看审批').nth(1).waitFor();
+  app.store.transaction(() => {
+    app.store.append(sid, { type:'inbox.native', key:'passive', projectId:'sample', reason:'native_changed' });
+    app.store.append(sid, { type:'inbox.native', key:'other', projectId:'sample', reason:'updated' });
+  });
+  await p.locator('nav').getByRole('button',{name:/收件箱/}).click();
+  await sheet.getByText('原生会话绑定已变化').waitFor();
+  const row = sheet.locator('.mail').filter({hasText:'原生会话绑定已变化'});
+  await row.getByRole('button',{name:'标记已读'}).click();
+  await row.waitFor({state:'hidden'});
+  await button('一键已读并批准').click();
+  await button('批准本次').click();
+  await until(()=>l.task(id).status==='submitted');
+  assert.notEqual(app.harness!.read({projectId:'sample'}).commandTrust?.enabled, true);
+  await button('处理记录').click();
+  await sheet.getByText('原生会话绑定已变化').waitFor();
+  await sheet.locator('.item-copy').filter({hasText:'node --test'}).filter({hasText:'课题组'}).first().waitFor();
+  await size(390,844);
+  await button('前一天').click();
+  await sheet.getByText('暂无处理记录').waitFor();
+  await button('今天').click();
+  await button('清除所有已处理').click();
+  await button('清除所有已处理').click();
+  await sheet.getByText('原生会话绑定已变化').waitFor({state:'hidden'});
+  await sheet.locator('.item-copy').filter({hasText:'node --test'}).filter({hasText:'课题组'}).first().waitFor();
 });

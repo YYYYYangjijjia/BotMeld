@@ -55,6 +55,7 @@ export function workspace(app: Runtime, device = 'server') {
     ...snapshot,
     protectedServices: app.protection.info(),
     nativeHarness: !!app.harness,
+    inboxActions: true,
     chatEngines: app.chatEngines,
     managedEngines: app.chatEngines,
     workerSelection: app.chatEngines,

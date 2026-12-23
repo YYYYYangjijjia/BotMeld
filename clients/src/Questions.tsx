@@ -3,7 +3,7 @@ import { RemoteApproval } from './RemoteAccess.tsx';
 import { useState } from 'react';
 import { Check, ChevronRight, MessageCircleReply, MessageSquareText, ShieldCheck } from 'lucide-react';
 import type { Issue } from './api.ts';
-import { issueText, memberName, phases, useAction, useRead, useUI } from './context.ts';
+import { inboxScope, issueText, memberName, phases, useAction, useRead, useUI } from './context.ts';
 import { Avatar, Footer, Icon, Row, Time } from './shared.tsx';
 
 function origin(i: Issue, selected?: string) {
@@ -18,6 +18,7 @@ export function IssueRow({ issue: i }: { issue: Issue }) {
       titleText={issueText(i)}
       detail={
         <>
+          {inboxScope(home, i.executorSession, i.projectId) ?? tr('成员')} ·{' '}
           {i.path.map((s) => memberName(home, s)).join(' → ')} ·{' '}
           {i.request.kind === 'approval' ? tr('审批') : tr('提问')} · {phases[i.phase]} <Time at={i.updatedAt} />
         </>

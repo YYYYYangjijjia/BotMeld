@@ -9,6 +9,7 @@ import { execute } from './codex-turn.ts';
 import { withControlHost, type ControlHost } from './codex-socket.ts';
 import type { NativeIdentity, NativeMessage, NativeProvider, NativeThread } from './provider.ts';
 
+import { directory } from './personal.ts';
 import { writerState } from '../codex/writers.ts';
 export { writerState } from '../codex/writers.ts';
 
@@ -78,6 +79,7 @@ function threadInfo(
     cwd,
     account,
     profile,
+    readIdentity: digest([directory(cwd), home, file.file, t.modelProvider, t.originator]),
     title: text,
     model,
     updatedAt: Number(t.updatedAt) * 1000,

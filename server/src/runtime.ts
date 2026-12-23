@@ -2554,6 +2554,7 @@ export class Runtime {
         if (provider) {
           if (!this.options.chatEngines) throw new Fault('native_unsupported', 409);
           params.saved = saved;
+          if (provider === 'antigravity' && fresh) params.rotatingFrom = chatBinding;
           s.host = await ChatSession.open(this.options.chatEngines, provider, params, (e) =>
             this.receive(s, generation, e),
           );

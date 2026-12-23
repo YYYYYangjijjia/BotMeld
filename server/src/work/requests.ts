@@ -109,7 +109,13 @@ export class RequestRecords {
       .all()
       .map(decode);
   }
-  history(after: number) {
+  history(after: number, range?: { from: number; until: number }) {
+    if (range) return this.db
+      .prepare(`SELECT data FROM request_records WHERE seq>?
+        AND json_extract(data,'$.updatedAt')>=? AND json_extract(data,'$.updatedAt')<?
+        ORDER BY seq LIMIT 101`)
+      .all(after, range.from, range.until)
+      .map(decode);
     return this.db
       .prepare('SELECT data FROM request_records WHERE seq>? ORDER BY seq LIMIT 101')
       .all(after)

@@ -606,3 +606,19 @@ kbd {
   gap: 5px;
   margin-block: 10px;
 }
+
+.inbox-tools, .inbox-day {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.inbox-tools .link, .inbox-day button {
+  min-height: 36px;
+  padding-inline: 8px;
+  font-size: 13px;
+}
+.inbox-day button.subtle { min-width: 35px; font-size: 20px; }
+.form .inbox-day input { flex: 1; width: 0; min-width: 118px; padding-inline: 6px; }
+.mail-read { color: var(--dim); flex: none; padding-inline: 6px; }

@@ -415,3 +415,27 @@ test('legacy Windows manager preserves its credential and cursor through migrati
     store.close();
   }
 });
+
+test('inbox batch reads and clears are revision scoped and never resolve pending decisions', async t => {
+  const {server, app, pair, cmd} = await connected(t);
+  try {
+    const { c } = await pair('ios');
+    cmd('alice','bot',{name:'Alice'});
+    const add = (key: string, reason: string) =>
+      app.store.transaction(() => app.store.append('alice', { type:'inbox.native', projectId:'test', key, reason }));
+    add('passive','native_changed');
+    add('active','uncertain');
+    add('newer','updated');
+    const page = async () => (await request<ReturnType<typeof app.inbox.page>>(c,'/inbox')).items.filter(i=>i.kind==='native');
+    const refs = (await page()).map(a=>({itemId:a.id,revision:a.revision}));
+    assert.equal(refs.length,3);
+    add('newer','completed');
+    const mark = (kind:string) => request<{changed:string[]}>(c,'/inbox',{kind,items:refs});
+    assert.equal((await mark('clearProcessed')).changed.length,0);
+    assert.equal((await mark('readMany')).changed.length,1);
+    assert.equal((await page()).filter(i=>i.readAt).length,1);
+    assert.equal((await mark('clearProcessed')).changed.length,1);
+    assert.equal((await mark('clearProcessed')).changed.length,0);
+    assert.deepEqual((await page()).filter(i=>!i.closed).map(i=>i.reason).sort(),['completed','uncertain']);
+  } finally { await server.close(); }
+});

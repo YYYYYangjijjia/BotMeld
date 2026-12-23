@@ -486,22 +486,15 @@ function useLocations(project: Project) {
   });
 }
 
-function ProjectDirectories({ project }: { project: Project }) {
-  const { api, open, online } = useUI();
+function useDirectoryChanges(project: Project) {
+  const { api, open } = useUI();
   const read = useLocations(project);
-  const view = read.value;
-  if (!view) return <Loading error={read.error} retry={read.retry} />;
-  const { main, extras, revision, canWrite, canReplace } = view;
-  const pick = (role: FolderBinding['role']) =>
-    open({
-      kind: 'repositories',
-      binding: { project, revision, role, previous: main.path, refresh: read.retry },
-    });
   const change = (
     folder: Locations['extras'][number] | Locations['main'],
     action: 'read' | 'write' | 'remove',
   ) => {
-    if (!folder.path) return;
+    if (!folder.path || !read.value) return;
+    const {revision} = read.value;
     const remove = action === 'remove';
     open({
       kind: 'confirm',
@@ -511,7 +504,7 @@ function ProjectDirectories({ project }: { project: Project }) {
         ? tr('从「{0}」移除 {1}？服务器上的原文件会保留。', project.name, folder.path)
         : !('id' in folder)
           ? tr(
-              '将「{0}」的主目录 {1} 改为{2}？请先结束项目中的工作。',
+              '将「{0}」的主目录 {1} 改为{2}？这会影响整个项目的 Bot 和 Worker，成员各自的限制仍然生效。请先结束项目中的工作。',
               project.name,
               folder.path,
               action === 'write' ? tr('可读写') : tr('只读'),
@@ -536,6 +529,35 @@ function ProjectDirectories({ project }: { project: Project }) {
       },
     });
   };
+  return {read, change};
+}
+
+// Workspace permission is shared by the project, even when opened from a single Bot.
+export function WorkspaceWriteAccess({ project }: { project: Project }) {
+  const { online, open } = useUI();
+  const { read, change } = useDirectoryChanges(project);
+  if (!read.value) return <Loading error={read.error} retry={read.retry} />;
+  const { main, canWrite } = read.value;
+  if (main.restricted) return <small>{tr('仅最高权限设备可管理')}</small>;
+  if (!main.available) return <button type="button" className="link"
+    onClick={() => open({kind:'repositories', project})}>{tr('目录不可用')} · {tr('工作目录与 Git')}</button>;
+  if (!canWrite) return <small>{tr('服务器未开放项目目录写入，请联系管理员。')}</small>;
+  if (!main.external || !main.path || main.writable) return null;
+  return <button type="button" className="secondary" disabled={!online}
+    onClick={() => change(main, 'write')}>{tr('将「{0}」主目录改为读写', project.name)}</button>;
+}
+
+function ProjectDirectories({ project }: { project: Project }) {
+  const { open, online } = useUI();
+  const { read, change } = useDirectoryChanges(project);
+  const view = read.value;
+  if (!view) return <Loading error={read.error} retry={read.retry} />;
+  const { main, extras, revision, canWrite, canReplace } = view;
+  const pick = (role: FolderBinding['role']) =>
+    open({
+      kind: 'repositories',
+      binding: { project, revision, role, previous: main.path, refresh: read.retry },
+    });
   return (
     <div className="form repo-locations">
       <div className="row">

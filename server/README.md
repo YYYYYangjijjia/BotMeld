@@ -81,6 +81,31 @@ npm run verify
 3. 用新源码和锁文件安装 Server 依赖，保持服务账户、登录、工作目录、启动选项和状态目录一致，启动一份新服务。首次打开会核对旧库身份并更新结构。若提示绑定不匹配，先核对原启动环境与原生注册配置，勿删除数据库或改成空库。
 4. 验证实例身份、已配对设备、既有成员、对话、文件和实时连接，再开放可选的项目根目录和集成。需要回退时先停新服务，保存升级后的状态，用备份恢复旧代码、依赖、配置及对应数据。回退前单独保存升级后的新工作，旧库没有这部分内容。
 
+5. 新备份和升级后的服务都验证成功，再按[回滚点保留流程](#升级备份保留)登记、预演和清理。升级失败或尚在排查时保留现场。
+
+### 升级备份保留
+
+Linux 部署账户可在 `server` 目录使用 `scripts/upgrade_retention.py`。脚本只管理该账户 `~/Codex_Results/BotMeld/runs` 直属的 `upgrade-版本-YYYYMMDD-随机串` 私有目录，使用 Python 3.11+。压缩备份还需 `zstd`。脚本不连接在线服务，不执行归档内的代码，不定时运行。
+
+- 同时保留最近三次验证成功且仍可恢复的升级、本次升级的备份、每个备份月份最后一次验证成功的可用备份、所有升入或可回到 `X.Y.0` 的里程碑。多个规则可以指向同一份备份。按验证成功时间排序，月份取目录名中的备份日期。目录名中的版本表示升级目标，回退使用备份中保存的旧版。
+- 在备份根目录创建空文件 `.milestone` 或 `.keep` 手动保护。恢复期间先标记 `.in-use`，当前升级准备中可标记 `.current`，失败或待排查标记 `.failed` 或 `.investigate`。保留以上所有目录及在用、挂载、不同实例、未知格式、无成功记录、损坏或有变动的目录，不挤占三个可用名额。升级、恢复、清理串行操作。
+- 在新目录中保存 `verification.md`，记录升级前后版本、备份检查、服务身份、配对、数据和功能验证结果。检查通过并结束维护后，移除本次准备标记，最后执行以下命令。只对已实际验证成功的升级登记一次。升级失败、仍在恢复或服务验证未完成时，停止流程。旧目录需逐份核对历史记录，不能仅凭目录名补登记。
+
+```bash
+# 示例，snapshot 使用目录名，不带路径
+snapshot=upgrade-v053-20261223-example
+python3 -IB scripts/upgrade_retention.py --current "$snapshot" --record-success 0.5.1 0.5.3
+python3 -IB scripts/upgrade_retention.py --current "$snapshot"
+# 核对保留项、拟删除项和 ready 后，填入本次 preview 校验值
+python3 -IB scripts/upgrade_retention.py --current "$snapshot" --apply "$preview"
+```
+
+成功记录独立保存在 `runs/.upgrade-receipts`。若宿主限制读取同账户进程的文件描述符，可在预演和执行时都加 `--sudo-lsof`，仅使用 `sudo -n /usr/bin/lsof` 查询打开的文件。清理本身始终使用部署账户。保留运行记录和成功凭据，存放在仓库外，不要上传。
+
+预演只读。核验源码与锁文件、当前格式的服务配置、冷备数据库完整性和实例身份。压缩备份按 `SHA256SUMS` 验证源码、最终停服前快照及 `state-workspace.tar.zst`，同名重试以校验清单为准。未压缩备份读取独立的 `state/server.sqlite` 和 `workspace`。输出中 `keep` 为空的项才拟删除。本次未确认、有更新的未完成升级或可用回滚点不足三份时禁止清理。执行会重新预演，校验值不一致或检测到在用等变动时停止。已移除的目录不会自动恢复，核对执行日志后重新预演。
+
+回退仍按上节顺序操作。先在新的私有空目录中复核所选备份。压缩冷备将 `state` 和 `workspace` 一同恢复，停服前数据库只供单独对账。依赖按备份锁文件重建，勿把 `node_modules` 链接当作独立副本。离线检查无法证明外部依赖、运行环境和当前凭据仍匹配。
+
 ### 后续待办 · Server 更新
 
 当前 Server 由部署者手动升级，Windows 或 iOS 客户端更新不会触发 Server 升级。以下能力尚未上线。
@@ -151,6 +176,7 @@ npm start
 | `BOTMELD_MAX_HOSTS` | 默认 4。上限至少为 2 时给 Bot 留 1 个名额，默认最多 3 个 Worker 同时占用进程。设为 1 时只能串行。机器可用内存不足 256 MiB 时暂停启动新进程 |
 | `BOTMELD_DEFAULT_CODEX_MODEL`、`BOTMELD_DEFAULT_CLAUDE_MODEL`、`BOTMELD_DEFAULT_ANTIGRAVITY_MODEL` | 可选，填写对应引擎目录中的模型 ID。服务重启后，未指定模型的受管 Bot、Worker 和独立对话按各自引擎使用该值。保留手选配置和原生直连会话。留空沿用引擎默认值 |
 | `BOTMELD_DEFAULT_CODEX_EFFORT`、`BOTMELD_DEFAULT_CLAUDE_EFFORT` | 可选，仅为上述对应模型补齐未设置的推理强度。请使用该模型支持的值。Antigravity 直接选择含强度的模型 ID。个人偏好保存在部署环境中 |
+| `BOTMELD_ANTIGRAVITY_WORKSPACE_RESUME` | 默认关闭。设为 `1` 后，Antigravity 登录标记变化时，受管成员可在同一工作目录继续使用原生引擎确认可见、可加载的会话。实际换账号时，当前账号可能看到原会话内容。仅在同一信任范围内启用。外部会话及独立对话保持隔离。 |
 | `BOTMELD_APPROVAL_POLICY` | 未设置时，普通可写 Codex 会话默认使用自动审批，可在管理设备修改。显式指定 `never`、`untrusted` 或 `on-request` 时锁定策略。只读及共用原生进程的受管会话强制 `never` |
 | `BOTMELD_WORKSPACE_WRITE`、`BOTMELD_WEB_SEARCH`、`BOTMELD_NATIVE_MEMORY`、`BOTMELD_NATIVE_SUBAGENTS` | 默认允许，设为 `0` 全局禁用相应能力 |
 | `BOTMELD_COMMAND_NETWORK` | 受管 Codex 的命令联网。设为 `1` 时常驻 Bot 和受管 Worker 默认开启，`0` 锁定关闭。未设置时沿用原默认值，管理设备可在全局开启。联网涵盖服务器可达的内网，共用线程可能保留最近一轮的设置。详见[工作能力](../docs/native-harness.md) |

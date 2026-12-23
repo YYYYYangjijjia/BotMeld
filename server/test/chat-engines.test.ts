@@ -263,3 +263,39 @@ test('managed engine contract errors explain how to correct malformed reports wi
     assert.ok(failure.startsWith('unknown_field') && failure.includes(hint));
   }
 });
+
+test('workspace resume verifies ACP ownership of a managed chat after login scope replacement', async t => {
+  const { ChatSession } = await import('../src/chat-engines.ts');
+  const { digest } = await import('../src/common.ts');
+  const { directory } = await import('../src/native/personal.ts');
+  const { writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const engine = engineFixture(t);
+  const { root } = team(t);
+  const managed = {
+    cwd: root, instructions: '', approvals: false, tools: [],
+    policy: { write: false, web: false, memory: false, apps: false, extensions: [], subagents: false },
+  };
+  const open = (options: Parameters<typeof ChatSession.open>[0], params: Parameters<typeof ChatSession.open>[2]) =>
+    ChatSession.open(options, 'antigravity', params, () => {});
+  const initial = await open(engine, { managed });
+  const saved = { nativeId:initial.threadId, model:initial.model, accountKey:initial.accountKey, workspace:digest(directory(root)) };
+  await initial.close();
+  writeFileSync(join(engine.antigravity.home, '.config/antigravity/credential-user-scope'), 'updated');
+  const opt = { ...engine, antigravityWorkspaceResume:true };
+  const list = (cwd:string, sessionId = saved.nativeId) =>
+    writeFileSync(join(engine.root,'antigravity','listed.json'), JSON.stringify({ sessionId, cwd }));
+  list(root);
+  await assert.rejects(open(engine,{managed,saved}), /profile_changed/);
+  await assert.rejects(open(opt,{saved}), /profile_changed/);
+  await assert.rejects(open(opt,{managed,saved:{...saved,workspace:'changed'}}), /native_changed/);
+  list('/other');
+  await assert.rejects(open(opt,{managed,saved}), /native_changed/);
+  list(root, 'different');
+  await assert.rejects(open(opt,{managed,saved}), /native_not_found/);
+  list(root);
+  const resumed = await open(opt,{managed,saved});
+  assert.equal(resumed.threadId, saved.nativeId);
+  assert.equal(resumed.accountKey, saved.accountKey);
+  await resumed.close();
+});

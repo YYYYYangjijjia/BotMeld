@@ -56,11 +56,11 @@ const launchFlags = [
   'stdio',
 ];
 
-function fingerprint(cwd: string, config: string, version: string) {
+function fingerprint(cwd: string, config: string, version: string, tree = worktree(cwd)) {
   return digest([
     engine,
     version,
-    worktree(cwd),
+    tree,
     directory(config),
     ...[
       join(config, 'settings.json'),
@@ -98,7 +98,13 @@ async function identify(cwd: string, options: PersonalCLI) {
       throw unverified();
     directory(projects);
     const account = digest([engine, apiProvider, orgId, email]);
-    const profile = fingerprint(cwd, config, version);
+    const tree = worktree(cwd);
+    const profile = fingerprint(cwd, config, version, tree);
+    // Initialising git in an existing project preserves its directory. Older
+    // links have only a profile, so reproduce the exact old hash as evidence.
+    const beforeGit = Array.isArray(tree[1]) && tree[1].length === 3
+      ? fingerprint(cwd, config, version, [tree[0]!, null])
+      : undefined;
     return {
       env,
       bin,
@@ -107,6 +113,7 @@ async function identify(cwd: string, options: PersonalCLI) {
       config,
       projects,
       profile,
+      beforeGit,
       account,
       org: digest(orgId),
       login: digest([apiProvider, email, data.orgName]),
@@ -407,6 +414,7 @@ async function journal(c: Context, id: string, scan?: ReturnType<typeof registra
     account,
     profile,
     fileIdentity: digest(file.stamp!.slice(0, 2)),
+    ...(c.beforeGit && { beforeGit: c.beforeGit }),
     title: title.trim().slice(0, 120) || 'Claude Code',
     updatedAt: Math.trunc(file.updatedAt),
     model,

@@ -312,3 +312,15 @@ test('Claude full read accepts a nested work directory omitted by discovery but 
   }
   assert.deepEqual(h.events(), []);
 });
+
+test('Claude verifies the exact profile before git init without treating other setting changes as git init', async t => {
+  const h = isolated(t);
+  const {thread: before} = await h.execution();
+  mkdirSync(join(h.cwd, '.git'));
+  const {thread: after} = await h.execution();
+  assert.equal(after.beforeGit, before.profile);
+  assert.notEqual(after.profile, before.profile);
+  assert.equal(after.fileIdentity, before.fileIdentity);
+  writeFileSync(join(h.home, '.claude/settings.json'), '{}');
+  assert.notEqual((await h.execution()).thread.beforeGit, before.profile);
+});

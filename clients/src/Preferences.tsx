@@ -5,7 +5,7 @@ import { EngineUsage } from './EngineUsage.tsx';
 import { TransportSwitch } from './Connect.tsx';
 import { Language } from './Language.tsx';
 import { sharedInfo } from './recovery.ts';
-import { tr, translated } from './locale.ts';
+import { locale, tr, translated } from './locale.ts';
 import { copyText, connectionLabel } from './platform.ts';
 import { UpdateEntry } from './Updates.tsx';
 import { useEffect, useState } from 'react';
@@ -506,7 +506,16 @@ export function Models({usageOnly = false}: {usageOnly?: boolean}) {
             <div><small>{tr('套餐')}</small><strong>{plan?.replaceAll('_', ' ') || tr('未提供')}</strong></div>
             <div><small>{tr('剩余 credits')}</small><strong>{credit?.unlimited ? tr('不限量') : credit?.balance ?? tr('未提供')}</strong></div>
           </div>
-          {engine.resetCredits !== undefined && <small>{tr('可用额度重置次数')} · {engine.resetCredits}</small>}
+          {engine.resetCredits !== undefined && (
+            <small>
+              {tr('可用额度重置次数')} · {engine.resetCredits}
+              {engine.resetCredits > 0 && engine.resetCreditsExpireAt !== undefined &&
+                ' · ' + tr(engine.resetCreditsPartial ? '已知最早到期 {0}' : '最早到期 {0}',
+                  new Date(engine.resetCreditsExpireAt).toLocaleDateString(locale(), {
+                    year: 'numeric', month: 'short', day: 'numeric',
+                  }))}
+            </small>
+          )}
           {groups?.map((group,i) => <section key={i}>
             <h3><span>{group.label}</span>{group === pool && <small className="accent"> · {tr('所选模型')}</small>}</h3>
             <div className="quota">
