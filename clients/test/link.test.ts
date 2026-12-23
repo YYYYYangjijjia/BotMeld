@@ -82,7 +82,7 @@ test('network failures distinguish DNS and TLS negotiation from a rejected certi
   assert.equal(problem({ code: 'UND_ERR_CONNECT_TIMEOUT' }), 'timeout');
 });
 test('route change retries verification without forgetting the device or replaying drafts on an untrusted route', async t => {
-  const { bridge, grant, w, disconnect, app } = await setup(t);
+  const { bridge, grant, w, disconnect, app, replies } = await setup(t);
   w.register('alice');
   const client = new Client(bridge);
   t.after(client.start());
@@ -102,7 +102,12 @@ test('route change retries verification without forgetting the device or replayi
   assert.equal(client.snapshot().outbox.length, 1);
   await until(() => client.snapshot().status === 'ready' && attempts >= 2 && !client.snapshot().outbox.length, 6500);
   assert.equal(client.snapshot().account?.deviceId, device);
-  assert.equal(app.messages.page('alice').messages.filter(m => m.text === 'after changing routes').length, 1);
+  // The fixture echoes the input verbatim. Include the completed reply in the assertion.
+  await until(() => replies('alice').at(-1)?.status === 'complete');
+  assert.deepEqual(app.messages.page('alice').messages.map(m => [m.direction, m.text]), [
+    ['in', 'after changing routes'],
+    ['out', 'after changing routes'],
+  ]);
 });
 test('only loopback HTTP or HTTPS, one-use grants, no renderer credential or arbitrary endpoints', async (t) => {
   for (const raw of [
