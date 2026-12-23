@@ -1,6 +1,7 @@
 import { tr } from '../src/locale.ts';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { gt } from 'semver';
 import { releaseChannel, sha512, verifyRelease, type Source, type Release } from './release.ts';
 import type { UpdateCommand, UpdatePreferences, UpdateStatus } from '../src/platform.ts';
 
@@ -96,7 +97,7 @@ export class Updates {
   start() {
     if (!this.driver || !this.source || this.state.mode !== 'installed') return;
     const check = () => {
-      if (this.state.autoCheck && this.state.phase !== 'ready') void this.command('check');
+      if (this.state.autoCheck) void this.command('check');
     };
     setTimeout(check, 12000).unref();
     setInterval(check, 6 * 3600000).unref();
@@ -131,7 +132,7 @@ export class Updates {
         this.set({ ...saved, problem: phase === 'error' ? this.state.problem : undefined });
         if (saved.autoDownload && phase === 'available') await this.download();
       }
-    } else if (action === 'check' && phase !== 'ready') {
+    } else if (action === 'check') {
       return this.check();
     } else if (action === 'download' && phase === 'available') {
       await this.download();
@@ -151,13 +152,20 @@ export class Updates {
       this.set({ phase: 'error', problem: tr('无法校验或启动安装包，请重新检查更新。') });
   }
   private async check() {
-    this.release = this.downloaded = undefined;
-    this.set({ phase: 'checking', next: undefined, percent: undefined, problem: undefined });
+    // Checking the feed leaves NSIS's pending installer intact. Starting a
+    // replacement download can clear it, so never fall back after that point.
+    const staged = this.state.phase === 'ready' && this.downloaded && existsSync(this.downloaded)
+      ? this.release : undefined;
+    if (!staged) this.release = this.downloaded = undefined;
+    this.set({ phase: 'checking', next: staged?.version, percent: undefined, problem: undefined });
     try {
       const candidate = await this.driver!.check(this.state.channel);
-      if (!candidate) this.set({ phase: 'current', checked: Date.now() });
+      if (candidate) verifyRelease(this.source!, candidate, this.state.channel, this.state.version);
+      if (staged && (!candidate || !gt(candidate.version, staged.version))) {
+        this.set({ phase: 'ready', percent: 100, checked: Date.now() });
+      } else if (!candidate) this.set({ phase: 'current', checked: Date.now() });
       else {
-        verifyRelease(this.source!, candidate, this.state.channel, this.state.version);
+        this.downloaded = undefined;
         this.release = candidate;
         this.set({ phase: 'available', next: candidate.version, checked: Date.now() });
         if (this.state.autoDownload) await this.download();
@@ -165,7 +173,8 @@ export class Updates {
     } catch (e) {
       const code = e instanceof Error ? e.message : '';
       this.set({
-        phase: 'error',
+        phase: staged ? 'ready' : 'error',
+        percent: staged ? 100 : undefined,
         problem:
           code === 'incompatible_update'
             ? tr('新版本需要不同的 Server 协议，请先查看发布说明。')

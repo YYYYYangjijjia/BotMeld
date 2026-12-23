@@ -114,7 +114,7 @@ export function UpdatesPanel({ client }: { client: Client }) {
                 {message || s.problem}
               </p>
             )}
-            <div className="setting">
+            <div className="setting" style={{ flexWrap: 'wrap' }}>
               <button
                 className="link"
                 disabled={pending}
@@ -124,6 +124,11 @@ export function UpdatesPanel({ client }: { client: Client }) {
               >
                 {tr("版本记录")} <ExternalLink size={13} />
               </button>
+              {(ready || available) && (
+                <button className="link" disabled={frozen} onClick={() => void send('check')}>
+                  <RefreshCw size={15} />{tr('检查更新')}
+                </button>
+              )}
               <button
                 className="primary"
                 disabled={frozen}

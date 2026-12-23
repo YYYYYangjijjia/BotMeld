@@ -1,4 +1,4 @@
-import { operationId, type Api, type Member } from './api.ts';
+import { operationId, type Api, type Member, type Project } from './api.ts';
 import type { Data } from './client.ts';
 import { locale, tr } from './locale.ts';
 
@@ -15,12 +15,44 @@ export function assistant(m: Member) {
   return m.role === 'bot' && !m.quick && !m.direct && !m.archived;
 }
 
-export function byRecent(a: Member, b: Member) {
+type Rank = Pick<Member, 'recent' | 'pinned'>;
+
+function byActivity(a: Rank, b: Rank) {
   return (
-    Number(!!b.pinned) - Number(!!a.pinned) ||
     (b.recent?.at ?? 0) - (a.recent?.at ?? 0) ||
     (b.recent?.seq ?? 0) - (a.recent?.seq ?? 0)
   );
+}
+
+export function byRecent(a: Rank, b: Rank) {
+  return Number(!!b.pinned) - Number(!!a.pinned) || byActivity(a, b);
+}
+
+// Rank the project by its coordinator's pin and the latest human exchange
+// anywhere on the team. A teammate's pin only sorts the nested list.
+export function mobileConversations(members: Member[], projects: Project[], showQuick: boolean) {
+  const leads = new Map(projects.map(p => [p.id, p.coordinatorId]));
+  const heads = new Map<string, Member>();
+  for (const m of members) {
+    if (assistant(m) && m.scope.kind === 'project' && leads.get(m.scope.id) === m.id)
+      heads.set(m.scope.id, m);
+  }
+  const groups = new Map<Member, Rank & { member: Member; others: Member[] }>();
+  for (const m of members) {
+    if (m.quick ? !showQuick || m.hidden || m.archived : !assistant(m)) continue;
+    const member = (!m.quick && m.scope.kind === 'project' && heads.get(m.scope.id)) || m;
+    let group = groups.get(member);
+    if (!group) {
+      group = { member, pinned: member.pinned, others: [] };
+      groups.set(member, group);
+    }
+    if (m !== member) group.others.push(m);
+    if (m.recent && (!group.recent || byActivity(m, group) < 0)) group.recent = m.recent;
+  }
+  // Include teammates without a conversation only inside a recent project.
+  const rows = [...groups.values()].filter(row => row.recent).sort(byRecent);
+  for (const row of rows) row.others.sort(byRecent);
+  return rows;
 }
 
 // Server previews only represent exchanges with the human. An empty chat,

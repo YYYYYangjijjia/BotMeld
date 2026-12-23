@@ -3,6 +3,20 @@ import type { HomePage } from './context.ts';
 
 export const pageOrder: HomePage[] = ['messages', 'projects', 'me'];
 
+// Capacitor supplies pause on iOS. A browser can instead hide the document
+// or put it into the page cache without delivering another pointer event.
+export function onPhoneBackground(cancel: () => void) {
+  const visibility = () => { if (document.hidden) cancel(); };
+  document.addEventListener('visibilitychange', visibility);
+  document.addEventListener('pause', cancel);
+  window.addEventListener('pagehide', cancel);
+  return () => {
+    document.removeEventListener('visibilitychange', visibility);
+    document.removeEventListener('pause', cancel);
+    window.removeEventListener('pagehide', cancel);
+  };
+}
+
 // Keep the trailing actions of an independent conversation separate from page swipes.
 export function rowGesture(row: Element, x: number) {
   return (
@@ -50,9 +64,11 @@ export function usePhoneSwipe(
     const cancel = () => {
       reset();
     };
+    const unsubscribe = onPhoneBackground(cancel);
     window.addEventListener('blur', cancel);
     window.addEventListener('resize', cancel);
     return () => {
+      unsubscribe();
       reset();
       window.removeEventListener('blur', cancel);
       window.removeEventListener('resize', cancel);
