@@ -1,6 +1,7 @@
+import { LocalCacheLink } from './LocalPreviews.tsx';
 import { tr } from './locale.ts';
 import { useEffect, useRef, useState } from 'react';
-import { Download, File, HardDrive, Image, Paperclip, Pin, PinOff, RefreshCw, Trash2, X } from 'lucide-react';
+import { Download, File, Image, Paperclip, Pin, PinOff, RefreshCw, Trash2, X } from 'lucide-react';
 import { value } from './api.ts';
 import { memberName, useAction, useRead, useUI } from './context.ts';
 import { attachmentLimits, maxFile, readFile, sizeLabel, type Part, type Picked, type Stored } from './files.ts';
@@ -224,8 +225,7 @@ export function Cache({ sid }: { sid?: string }) {
   const [filter, setFilter] = useState<'all' | 'cold' | 'keep'>('all');
   const [selected, select] = useState<Record<string, number>>({});
   const { busy, run } = useAction();
-  const local = api.platform.previewCache &&
-    <Row icon={HardDrive} titleText={tr('本机预览缓存')} onClick={() => open({kind:'localCache'})} />;
+  const local = <LocalCacheLink sid={sessionId} />;
   if (!query.value) return <>{local}<Loading {...query} /></>;
   const { items, used, limit, revision } = query.value;
   const { fileLimit, countLimit } = attachmentLimits(home.attachmentLimits);

@@ -101,14 +101,16 @@ function milestone(step: Step, previous?: Step) {
 }
 
 const responses: Record<string, string> = translated({ accept: '批准本次', decline: '拒绝', cancel: '取消执行' });
-export function Question({ issue: i }: { issue: Issue }) {
-  const { home, api, data, pending, back, online, go, reply, current } = useUI();
+export function Question({ issue }: { issue: Issue }) {
+  const { client, home, api, data, pending, back, online, go, reply, current } = useUI();
+  const latest = pending.find((v) => v.requestId === issue.requestId && v.revision === issue.revision);
+  const i = latest ?? issue;
   const [answers, edit] = useState<Map<string, string>>(new Map());
   const [closed, finish] = useState(false);
   const { busy, run } = useAction();
   const target = origin(i, current?.sessionId);
   const q = i.request;
-  const live = pending.some((v) => v.requestId === i.requestId && v.revision === i.revision && !v.automatic);
+  const live = !!latest;
   const disabled = !online || !live || closed || busy;
   const folder = q.kind === 'approval' ? q.directory : undefined;
   const remote = folder?.remote;
@@ -120,13 +122,17 @@ export function Question({ issue: i }: { issue: Issue }) {
   const action = (answer: unknown) => {
     if (disabled) return;
     void run(async () => {
-      await api.post('command', {
-        kind: 'answer',
-        sessionId: target,
-        requestId: i.requestId,
-        revision: i.revision,
-        answer,
-      });
+      try {
+        await api.post('command', {
+          kind: 'answer',
+          sessionId: target,
+          requestId: i.requestId,
+          revision: i.revision,
+          answer,
+        });
+      } finally {
+        client.scheduleAttention();
+      }
       finish(true);
       back();
     }, tr('已提交，可在收件箱查看处理状态'));
@@ -174,7 +180,7 @@ export function Question({ issue: i }: { issue: Issue }) {
             {live && <>
               <p>{tr('批准本次')} · {i.taskId ? tr('仅限本次执行。') : tr('仅限本轮对话及由本轮直接派出的任务。')}</p>
               {subject && canApprove && <small>
-                {tr('始终允许后，{0} 和由它负责的 Worker 可读取此目录及子目录。可在成员设置中撤销。', subject.name)}
+                {tr('始终允许后，{0} 和由它负责的 Worker 可读取此目录及子目录。范围内待审批的只读请求也会通过。可在成员设置中撤销。', subject.name)}
               </small>}
               {!canApprove && <small>{folder?.ownerOnly ? tr('请在最高权限设备上批准主目录访问。') : tr('请在管理设备上批准目录访问。')}</small>}
             </>}
@@ -207,7 +213,7 @@ export function Question({ issue: i }: { issue: Issue }) {
                 ))}
               {i.commandGrant && canApprove && q.choices.includes('accept') && (
                 <div className="form">
-                  <small className="caution">{tr('本项目所有 Bot 和 Worker 的后续命令将自动批准，明显高风险的操作仍会询问你。脚本可能以服务器账号访问其他文件或网络。可在项目的「工作能力与 Skills」中撤销。')}</small>
+                  <small className="caution">{tr('本项目所有 Bot 和 Worker 符合条件的待审批命令和后续命令将自动批准，明显高风险的操作仍会询问你。脚本可能以服务器账号访问其他文件或网络。可在项目的「工作能力与 Skills」中撤销。')}</small>
                   <button type="button" className="secondary" disabled={disabled}
                     onClick={() => action({ decision: 'accept', rememberProject: i.commandGrant })}>
                     {tr('始终允许此项目运行命令')}

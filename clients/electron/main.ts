@@ -6,6 +6,7 @@ import {
   Menu,
   nativeTheme,
   protocol,
+  safeStorage,
   session,
   shell,
   dialog,
@@ -21,7 +22,7 @@ import { previewStore } from './preview-cache.ts';
 import { LocalVault } from './vault.ts';
 import { sshProfile } from './ssh.ts';
 import { desktopUpdates } from './desktop-updates.ts';
-import type { Frame, UpdateCommand } from '../src/platform.ts';
+import type { Frame, PreviewCommand, UpdateCommand } from '../src/platform.ts';
 import type { VoiceInput } from '../src/speech.ts';
 import { Browser } from './browser.ts';
 import type { PageCommand } from '../src/browser.ts';
@@ -83,7 +84,8 @@ async function launch() {
     if (win && !win.isDestroyed() && win.webContents.getURL() === home)
       win.webContents.send('bm:frame', frame);
   };
-  const link = new Link(new LocalVault(app.getPath('userData')), send);
+  const vault = new LocalVault(app.getPath('userData'));
+  const link = new Link(vault, send);
   const recording=(wc:Electron.WebContents|null)=>!!win && !win.isDestroyed() && win.isFocused() &&
     wc===win.webContents && wc.getURL()===home && link.speech.active;
   session.defaultSession.setPermissionCheckHandler((wc,perm,origin,info)=>
@@ -111,11 +113,25 @@ async function launch() {
   let browser: Browser;
   bind('browser', (command: PageCommand) => browser.command(command));
   const cache = previewStore(app.getPath('userData'), () => link.previewScope());
+  const history = previewStore(app.getPath('userData'), () => link.previewScope(), 'HistoryCache');
   bind('previewCache', cache);
+  bind('historyCache', async (q: PreviewCommand, device: string, instance: string) => {
+    const scope = link.previewScope();
+    if (scope.deviceId !== device || scope.instanceId !== instance) throw Error('not_paired');
+    if (!vault.persistent) throw Error('keyring_unavailable');
+    if (q.kind === 'write') {
+      if (!(q.bytes instanceof Uint8Array) || q.bytes.length > 8 * 1024 * 1024) throw Error('invalid_cache');
+      const bytes = safeStorage.encryptString(new TextDecoder('utf8', { fatal: true }).decode(q.bytes));
+      return history({ ...q, bytes });
+    }
+    const result = await history(q.kind === 'list' ? { kind: 'list' } : q);
+    return result instanceof Uint8Array
+      ? new TextEncoder().encode(safeStorage.decryptString(Buffer.from(result))) : result;
+  });
   bind('forget', async () => {
     browser.close();
     try {
-      await cache({kind:'forget'});
+      await Promise.all([cache({kind:'forget'}), history({kind:'forget'})]);
     } catch (error) {
       // Unpairing must remain possible with a missing vault or unavailable disk.
       if ((error as Error).message !== 'not_paired') console.warn('preview_cache_cleanup_failed');

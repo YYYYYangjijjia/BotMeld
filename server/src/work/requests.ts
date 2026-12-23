@@ -118,6 +118,19 @@ export class RequestRecords {
   directoryGrants(session: string, turn: string) {
     return this.db.prepare("SELECT data FROM request_records WHERE session=? AND turn=? AND phase='applied' AND json_extract(data,'$.answer.decision')='accept' AND json_type(data,'$.request.directory')='object'").all(session,turn).map(decode);
   }
+  // A remembered read increments the version for the entire Bot. Renew only
+  // sibling prompts from that exact snapshot. Their pins and scope stay fixed,
+  // and saving the new version changes the revision required by target().
+  renewSiblingPrompts(subject: string, path: string, previous: string, version: string) {
+    for (const q of this.unresolved()) {
+      if (q.via !== 'botmeld_ask' || q.request.kind !== 'approval') continue;
+      const dir = q.request.directory;
+      if (!dir || dir.remote || dir.subject !== subject || dir.version !== previous ||
+          dir.path === path || dir.path.startsWith(path + '/') || path.startsWith(dir.path + '/')) continue;
+      dir.version = version;
+      this.save(q, 'open', q.reason);
+    }
+  }
   declined(q: RequestRecord, key: string) {
     // A received answer may still fail on the wire. Only definite responses count.
     return !!this.db.prepare(`SELECT 1 FROM request_records WHERE session=? AND turn=?

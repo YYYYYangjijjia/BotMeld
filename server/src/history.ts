@@ -140,6 +140,7 @@ export class History {
           'project_visit',
           'native_session',
           'directory_files',
+          'directory_inspect',
           'remote_files',
           'attachment_read',
           'attachment_search',

@@ -24,7 +24,7 @@ import {
 import type { Message, Tool, Timeline } from './api.ts';
 import { providerName } from './api.ts';
 import { useAction, useUI, memberName, openTask, ref, taskStatusLabel } from './context.ts';
-import { Avatar, CopyButton, Icon, Loading, Row, Time, day } from './shared.tsx';
+import { Avatar, CopyButton, Empty, Icon, Loading, Row, Time, day } from './shared.tsx';
 import { copyText } from './platform.ts';
 import { Rich } from './Rich.tsx';
 import { LinkedMedia } from './LinkedMedia.tsx';
@@ -153,10 +153,10 @@ function Bubble({ m }: { m: Message }) {
   const task = m.taskId ? tasks.find((t) => t.taskId === m.taskId) : undefined;
   const worker = who?.role === 'worker';
   const latest = m.delivery === 'received' || m.delivery === 'sending';
-  const canEdit = mine && !m.requestId && !m.taskId && !m.withdrawn;
-  const canQuote = !m.withdrawn && !who?.taskId && m.status !== 'streaming' && !!m.text;
+  const canEdit = !data.historyPending && mine && !m.requestId && !m.taskId && !m.withdrawn;
+  const canQuote = !data.historyPending && !m.withdrawn && !who?.taskId && m.status !== 'streaming' && !!m.text;
   const projectId = who?.scope.kind === 'project' && who.role === 'bot' ? who.scope.id : undefined;
-  const relay = projectId && ui.home.nativeSessions && ui.data.account?.manage && !m.hidden &&
+  const relay = !data.historyPending && projectId && ui.home.nativeSessions && ui.data.account?.manage && !m.hidden &&
     !m.withdrawn && !m.requestId && !who?.nativeAway && m.delivery !== 'refused' && m.delivery !== 'cancelled' &&
     (mine || (m.source === 'bot' && m.direction === 'out' && m.status === 'complete'));
   const [full, setFull] = useState(false);
@@ -545,6 +545,7 @@ export function Messages() {
   const pending = data.outbox.filter(
     (i) => i.sessionId === selected && !timeline?.messages.some((m) => m.id === i.id),
   );
+  const canPage = data.status === 'ready' && !data.historyPending;
   const feedback = useMemo(() => feedbackAnchors(timeline?.messages ?? []), [timeline?.messages]);
   const items = useMemo(() => {
     if (!timeline) return [];
@@ -580,7 +581,7 @@ export function Messages() {
     arrow(!atEnd.current);
   }
   function older() {
-    if (data.moreBusy || !area.current) return;
+    if (!canPage || data.moreBusy || !area.current) return;
     preserve.current = area.current.scrollHeight - area.current.scrollTop;
     void client.older().catch((e) => {
       preserve.current = undefined;
@@ -623,7 +624,7 @@ export function Messages() {
         });
         atEnd.current = false;
         clearJump();
-      } else if (!data.moreBusy) {
+      } else if (canPage && !data.moreBusy) {
         if (timeline.more) older();
         else {
           ui.say(tr('原消息已不可见'));
@@ -631,7 +632,7 @@ export function Messages() {
         }
       }
     } else if (atEnd.current) el.scrollTop = el.scrollHeight;
-  }, [timeline, pending.length, jumpTo, data.moreBusy]);
+  }, [timeline, pending.length, jumpTo, data.moreBusy, canPage]);
   useLayoutEffect(() => {
     const areaNode = area.current;
     if (!areaNode) return;
@@ -656,10 +657,11 @@ export function Messages() {
       >
         <div className="column">
           {!timeline ? (
-            <Loading />
+            data.status === 'offline' ? <Empty>{tr('离线，暂无此会话的本机记录')}</Empty> : <Loading />
           ) : (
             <>
-              {timeline.more && (
+              {data.historyPending && data.status === 'ready' && <small role="status">{tr('正在同步会话…')}</small>}
+              {canPage && timeline.more && (
                 <button className="link earlier" disabled={data.moreBusy} onClick={older}>
                   {data.moreBusy ? tr('正在加载…') : tr('查看更早的消息')}
                 </button>
@@ -679,7 +681,7 @@ export function Messages() {
                     <Tools items={b.items!} />
                   )}
                 </div>,
-                ...((b.message && feedback.get(b.message.id)) ?? []).map((source) => (
+                ...((!data.historyPending && b.message ? feedback.get(b.message.id) : undefined) ?? []).map((source) => (
                   <Fragment key={'feedback:' + source.id}>
                     <BotProposals message={source} />
                     <Agreement message={source} />

@@ -1,3 +1,4 @@
+import { inspectDirectory, inspectSchema } from './directory-inspect.ts';
 import { inspectOperation } from './service-host.ts';
 import {
   closeSync,
@@ -95,6 +96,9 @@ export type DirectoryRequest = {
   remote?: RemotePlan;
 };
 
+function listed({ name, folder, bytes, updatedAt }: { name: string; folder: boolean; bytes: number; updatedAt: number }) {
+  return { name, folder, type: folder ? 'directory' : 'file', bytes, updatedAt };
+}
 const match = (rules: Rule[], path: string) =>
   rules.filter((r) => within(path, r.path)).sort((a, b) => b.path.length - a.path.length)[0];
 export class DirectoryAccess {
@@ -536,6 +540,20 @@ export class DirectoryAccess {
       ownerOnly: this.roots.ownerOnly(path) ? true : undefined,
     };
   }
+  // An outstanding read may now be covered by a standing grant. Resolve the
+  // live task owner and the most specific rule again, without any one-off grants.
+  coversRead(state: State, request: DirectoryRequest) {
+    if (request.remote || request.mode !== 'read' || !request.rememberRead) return false;
+    try {
+      const ctx = this.context(state);
+      if (ctx.bot.id !== request.subject || this.pin(request.path) !== request.pin) return false;
+      const { mode, rule } = this.policy({ ...ctx, grants: [], account: false }, request.path);
+      return !!rule && (mode === 'read' || mode === 'write');
+    } catch (error) {
+      if (error instanceof Fault || (error instanceof Error && 'code' in error)) return false;
+      throw error;
+    }
+  }
   check(state: State, request: DirectoryRequest, device?: string, requestId?:string) {
     if (!device || (device !== 'server' && !this.app.devices.device(device).manage))
       throw new Fault('device_admin_required', 403);
@@ -560,6 +578,9 @@ export class DirectoryAccess {
       device === 'server' ? administrator : this.app.devices.device(device),
     );
     if (this.pin(path) !== request.pin) throw new Fault('stale_settings', 409);
+    this.app.decisions.records.renewSiblingPrompts(
+      memberId, path, request.version, this.settings(this.ledger.bot(memberId)).version,
+    );
   }
   // Resolve opaque project aliases at call time. A previous alias cannot be
   // reused in a different project or after a folder was unlinked and re-added.
@@ -673,7 +694,7 @@ export class DirectoryAccess {
         items: data.items.flatMap((i) => {
           try {
             const p = this.attached(live, id!, [...rest, i.name]);
-            return [{ name: i.name, folder: i.folder, mode: p.write ? 'write' : 'read' }];
+            return [{ ...listed(i), mode: p.write ? 'write' : 'read' }];
           } catch {
             return [];
           }
@@ -682,6 +703,71 @@ export class DirectoryAccess {
     if (!('text' in data)) throw blocked();
     return JSON.stringify({ text: data.text, revision: digest(Buffer.from(data.text).toString('base64')) });
   }
+  private inspect(state: State, a: Dict, signal: AbortSignal) {
+    const ctx = this.context(state);
+    const turn = state.active!.turnId;
+    parts(a.path);
+    const path = this.canonical(String(a.path));
+    const [key, ...rest] = parts(path);
+    const attached = /^dir_[0-9a-f]{18}$/.test(key!);
+    const authorize = (reader: typeof ctx, logical: string) => {
+      if (attached) {
+        const folder = this.attached(reader, key!, parts(logical).slice(1));
+        return { root: folder.path, identity: folder.identity };
+      }
+      const { mode } = this.policy(reader, logical);
+      if (mode === 'ask') throw new Fault('directory_request_required', 403);
+      if (mode === 'none') throw blocked();
+      return this.locate(logical).root;
+    };
+    const root = authorize(ctx, path);
+    const base = join(root.root, ...rest);
+    // Rules apply to subtrees. Resolve only boundaries, not a database query
+    // and a synchronous descriptor walk for every single file.
+    const locations = () => this.db.prepare(
+      'SELECT project,path,identity FROM project_locations ORDER BY path,project',
+    ).all();
+    const linked = locations();
+    const boundaries = new Set([
+      ...linked.map(row => String(row.path)),
+      ...[...this.roots.folders.values()].map(folder => folder.root),
+    ]);
+    for (const rule of [...ctx.settings.global, ...ctx.settings.own, ...ctx.grants]) {
+      const [alias, ...tail] = rule.path.split('/');
+      const folder = this.roots.folders.get(alias!);
+      if (folder) boundaries.add(join(folder.root, ...tail));
+    }
+    const signature = (reader: typeof ctx, links: typeof linked) => digest([
+      reader.settings.version, reader.member.id, reader.bot.id, reader.task?.id,
+      reader.account, reader.grants, links,
+    ]);
+    const initial = signature(ctx, linked);
+    const used = new Set([path]);
+    return inspectDirectory({
+      root: root.root, pin: root.identity, rest,
+      allowed: (relative) => {
+        const logical = path + '/' + relative;
+        if (logical.length > 1300 || logical.split('/').length > 18) return false;
+        const abs = join(base, relative);
+        if (this.roots.denied(abs)) return false;
+        if (!boundaries.has(abs)) return true;
+        try {
+          authorize(ctx, logical);
+          used.add(logical);
+          return true;
+        } catch (e) {
+          if (e instanceof Fault) return false;
+          throw e;
+        }
+      },
+      recheck: () => {
+        const live = this.context(state);
+        if (turn !== state.active?.turnId || signature(live, locations()) !== initial) throw blocked();
+        for (const logical of used) authorize(live, logical);
+      },
+    }, a, signal);
+  }
+
   tools(state: State): LocalTool[] {
     const path = {
       type: 'string',
@@ -721,6 +807,14 @@ export class DirectoryAccess {
         async run() {
           throw blocked();
         },
+      },
+      {
+        name: 'directory_inspect',
+        description:
+          'Read-only local metadata, disk space, and directory usage. Use an authorized server alias from directory_files. No shell needed. usage returns disk, totals, top files/directories and extension breakdown. Check complete, skipped and truncated. Does not follow symlinks or submounts. File filters apply to totals.',
+        tracked: true,
+        inputSchema: schema({ path, ...inspectSchema }, ['path', 'action']),
+        run: async (a, signal) => this.inspect(state, a, signal),
       },
       {
         name: 'directory_files',
@@ -798,7 +892,7 @@ export class DirectoryAccess {
               items: data.items.flatMap((i) => {
                 try {
                   const mode = this.policy(live, path + '/' + i.name).mode;
-                  return mode === 'none' ? [] : [{ name: i.name, folder: i.folder, mode }];
+                  return mode === 'none' ? [] : [{ ...(mode === 'ask' ? { name: i.name, folder: i.folder } : listed(i)), mode }];
                 } catch {
                   return [];
                 }

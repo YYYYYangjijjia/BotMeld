@@ -6,7 +6,7 @@ import type { Ledger } from './ledger.ts';
 import { binding, humanOnly, RequestRecords, type RequestRecord } from './requests.ts';
 import { fields, localId, sameScope, type Member, type Task } from './model.ts';
 import type { Harness } from '../harness.ts';
-import type { RemoteFiles } from './remote-files.ts';
+import type { DirectoryAccess } from '../directory-access.ts';
 
 type Answer = Extract<Command, { kind: 'answer' }>;
 
@@ -17,7 +17,7 @@ export class Decisions {
   readonly clock: () => number;
   readonly records: RequestRecords;
   harness?: Harness;
-  remote?: () => RemoteFiles | undefined;
+  directories?: () => DirectoryAccess | undefined;
   ownerAway?: (session: string) => boolean;
   preapproved?: (q: RequestRecord,consume?:boolean) => 'accept' | 'decline' | undefined;
   constructor(l: Ledger, clock: () => number) {
@@ -131,11 +131,15 @@ export class Decisions {
           q.request.questions.length === 1 && q.request.questions[0]?.id === 'answer')
         return { consult:true, personal:true, commandGrant:'work_preference', sessionId:owner.sessionId };
     }
-    if (!this.harness || q.request.kind !== 'approval') return;
+    if (q.request.kind !== 'approval') return;
+    if (q.via === 'botmeld_ask' && q.request.directory && !q.request.directory.remote &&
+        this.directories?.()?.coversRead(state, q.request.directory))
+      return { automatic: true, sessionId: owner.sessionId };
+    if (!this.harness) return;
     if (q.via === 'botmeld_ask' && worker.role === 'worker') {
       const { directory, job } = q.request;
       const grant = directory?.remote
-        ? this.remote?.()?.review(state, directory)
+        ? this.directories?.()?.remote.review(state, directory)
         : job?.reviewable && this.harness.jobPolicy(worker, owner)?.version === job.policy
           ? job.pin
           : undefined;
@@ -278,6 +282,7 @@ export class Decisions {
           (q.request.kind !== 'approval' && q.via !== 'botmeld_consult')) continue;
       const route = this.route(q);
       if (q.referral) {
+        if (route.available && !route.paused && this.trustedPending(q, route.path)) continue;
         if (!this.referee(q, route.path)) this.records.manual(q.requestId, this.unavailable(q.referral));
         else {
           const key = this.operation(q, route.path, q.referral.grant);
@@ -315,17 +320,26 @@ export class Decisions {
     const decision = this.preapproved?.(q);
     if (decision && r.choices.includes(decision)) return decision;
   }
+  // A project grant can arrive after escalation or while the owner is
+  // reviewing. Re-run today's actual policy, never match command text.
+  private trustedPending(q: RequestRecord, path: string[]) {
+    if (q.referral?.choice === 'decline' || q.routingReason === 'authorization_invalid' ||
+        !this.canGrant(q)) return;
+    const grant = this.approval(q, path);
+    if (grant && 'projectTrusted' in grant && grant.projectTrusted) return grant;
+  }
   private rule(q: RequestRecord, path: string[]) {
     if (q.request.kind === 'approval') {
-      if (q.reason === 'manual_required') return;
+      const trusted = q.reason === 'manual_required' || q.referral ? this.trustedPending(q, path) : undefined;
+      if (q.reason === 'manual_required' && !trusted) return;
       const decision = this.authorized(q);
       if (decision) return { sessionId:q.executorSession, decision, reason:'user_preapproval' as const };
       if (q.request.restriction || humanOnly(q.request) || !q.request.choices.includes('accept')) return;
       const referral = this.referee(q, path);
       if (referral?.choice) return {sessionId:referral.session, decision:referral.choice, reason:'owner_decided' as const};
-      if (q.referral) return;
-      const grant = this.approval(q, path);
-      const key = this.operation(q, path, grant?.commandGrant);
+      if (q.referral && !trusted) return;
+      const grant = trusted ?? this.approval(q, path);
+      const key = this.operation(q, path, grant?.commandGrant ?? q.referral?.grant);
       if (key && this.records.declined(q, key))
         return {sessionId:path[1] ?? q.executorSession, decision:'decline' as const, reason:'previous_refusal' as const};
       if (grant?.automatic) return { sessionId: grant.sessionId, decision: 'accept' as const, reason:'automatic_policy' as const };
@@ -524,7 +538,8 @@ export class Decisions {
           this.approval(q, r.path)?.commandGrant !== c.answer.rememberProject))
         throw new Fault('stale_request', 409);
     } else messageAnswer(q.request, c.answer);
-    return { ...r, executorSession: q.executorSession };
+    return { ...r, executorSession: q.executorSession,
+      directory: q.request.kind === 'approval' ? q.request.directory : undefined };
   }
   // Explicit composer reply. Unaddressed ordinary chat never enters here.
   reply(input: unknown) {

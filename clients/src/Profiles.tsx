@@ -1,3 +1,4 @@
+import { LocalCacheLink } from './LocalPreviews.tsx';
 import {BotPreference} from './DevicePreferences.tsx';
 import { tr,locale } from './locale.ts';
 import { NativeControls, NativeHistory } from './NativeContext.tsx';
@@ -574,6 +575,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
       <div className="form">
         <p>{m.name} {tr("· 独立引擎会话")}</p>
         <small>{tr("保留原有会话，未绑定 BotMeld 成员设置。")}</small>
+        <LocalCacheLink sid={m.sessionId} />
       </div>
     );
   return (
@@ -765,6 +767,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
           )}
         </div>
       )}
+      {m && <LocalCacheLink sid={m.sessionId} />}
       {m && !m.quick && !m.direct && session?.threads && <section>
         <NativeControls m={m} session={session} busy={busy} />
         <NativeHistory session={session} />

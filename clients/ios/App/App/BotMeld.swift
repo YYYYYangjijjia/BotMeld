@@ -75,12 +75,12 @@ private actor PreviewCache {
     static let shared = PreviewCache()
 
     func perform(_ pair: Pair, kind: String, key: String = "", keys: [String] = [],
-                 content: String = "", details: Bool = false) throws -> Any {
+                 content: String = "", details: Bool = false, history: Bool = false) throws -> Any {
         let fm = FileManager.default
         let scope = SHA256.hash(data: Data((pair.instanceId + ":" + pair.deviceId).utf8))
             .prefix(12).map { String(format: "%02x", $0) }.joined()
         let root = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            .appendingPathComponent("BotMeldPreviews", isDirectory: true)
+            .appendingPathComponent(history ? "BotMeldHistory" : "BotMeldPreviews", isDirectory: true)
             .appendingPathComponent(scope, isDirectory: true)
         func valid(_ name: String) -> Bool {
             name.utf8.count == 64 && name.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
@@ -237,6 +237,8 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
                   let key = self.keys[name] else { return }
             self.frame(["kind":"socket", "state":"ready", "key":key, "name":name])
         }
+        observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil, queue: .main) { [weak self] _ in self?.frame(["kind":"memoryWarning"]) })
         for state in [UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: state, object: nil, queue: .main) { [weak self] _ in
                 let active = state == UIScene.willEnterForegroundNotification
@@ -373,6 +375,7 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             stop("events"); stop("speech")
             if let pair = try Pair.load() {
                 _ = try? await PreviewCache.shared.perform(pair, kind: "forget")
+                _ = try? await PreviewCache.shared.perform(pair, kind: "forget", history: true)
                 let path = try pair.draftURL()
                 if FileManager.default.fileExists(atPath: path.path) { try FileManager.default.removeItem(at: path) }
             }
@@ -417,10 +420,14 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
         }
         guard let pair = account else { throw Failure("not_paired") }
         switch action {
-        case "previewCache":
+        case "previewCache", "historyCache":
+            let history = action == "historyCache"
+            if history && (pair.deviceId != text("deviceId") || pair.instanceId != text("instanceId")) {
+                throw Failure("not_paired")
+            }
             let output = try await PreviewCache.shared.perform(pair, kind: text("kind"), key: text("key"),
                 keys: call.getArray("keys", String.self) ?? [], content: text("content"),
-                details: call.getBool("details") == true)
+                details: !history && call.getBool("details") == true, history: history)
             guard generation == epoch else { throw Failure("not_paired") }
             return output
         case "savePhoto", "saveFile":

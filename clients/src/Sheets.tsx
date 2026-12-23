@@ -103,7 +103,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   revisePost: '修改共享板消息',
   confirm: '确认操作',
   paste: '粘贴的文字',
-  localCache: '本机预览缓存',
+  localCache: '本机缓存',
   cache: '附件缓存',
   attachment: '附件详情',
 });
@@ -492,7 +492,7 @@ function View({ page }: { page: Sheet }) {
     case 'search':
       return <Search />;
     case 'localCache':
-      return <LocalPreviews />;
+      return <LocalPreviews key={page.sid} sid={page.sid} />;
     case 'cache':
       return <Cache sid={page.sid} />;
     case 'attachment':
@@ -574,7 +574,7 @@ function View({ page }: { page: Sheet }) {
   }
 }
 export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
-  const { back, close, phone } = useUI();
+  const { back, close, phone, client, online } = useUI();
   const dialog = useRef<HTMLDialogElement>(null);
   const pull = useRef<{ id: number; from: number }>(undefined);
   const settle = (e: PointerEvent, cancel = false) => {
@@ -587,6 +587,9 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
     if (!cancel && e.clientY - drag.from > 72) back();
   };
   const page = stack.at(-1)!;
+  useEffect(() => {
+    if (online && (page.kind === 'inbox' || page.kind === 'issue')) client.scheduleAttention();
+  }, [client, online, page]);
   const anchor = !phone && page.kind === 'nativeContext' && page.anchor;
   useLayoutEffect(() => {
     const el = dialog.current;
@@ -668,6 +671,12 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
           {title(page)}
         </h2>
         <span className="fill" />
+        {(page.kind === 'inbox' || page.kind === 'issue') && (
+          <Icon label={tr('刷新')} icon={RefreshCw} disabled={!online} onClick={() => {
+            client.scheduleAttention();
+            client.schedule(0);
+          }} />
+        )}
         {page.kind === 'protectedServices' && (
           <Icon label={tr('刷新')} icon={RefreshCw} onClick={() => page.controls.current?.refresh()} />
         )}

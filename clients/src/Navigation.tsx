@@ -1,3 +1,4 @@
+import { LocalCacheLink } from './LocalPreviews.tsx';
 import { tr,locale } from './locale.ts';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Empty, Row } from './shared.tsx';
@@ -10,7 +11,6 @@ import {
   Eye,
   EyeOff,
   Folders,
-  HardDrive,
   MessageSquare,
   MessagesSquare,
   Monitor,
@@ -509,7 +509,7 @@ const pages = {
 export function MobileHome({ page, selectPage }: {
   page: HomePage; selectPage: (p: HomePage) => void;
 }) {
-  const { api, members, home, data, open, go, showProject, dark, setDark, online } = useUI();
+  const { members, home, data, open, go, showProject, dark, setDark, online } = useUI();
   const [directory, setDirectory] = useState(false);
   const positions = useRef(new Map<string, number>());
   const deck = useRef<HTMLDivElement>(null);
@@ -755,7 +755,7 @@ export function MobileHome({ page, selectPage }: {
                 titleText={tr('独立对话与归档')}
                 onClick={() => open({ kind: 'history' })}
               />
-              {api.platform.previewCache && <Row icon={HardDrive} titleText={tr('本机预览缓存')} onClick={() => open({ kind: 'localCache' })} />}
+              <LocalCacheLink />
               <Row icon={Paperclip} titleText={tr('附件缓存')} onClick={() => open({ kind: 'cache' })} />
               <Row
                 icon={LayoutDashboard}

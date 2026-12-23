@@ -359,3 +359,47 @@ test(
     await on('messages');
   },
 );
+
+test('recent conversations reopen without a spinner in the desktop sidebar and phone messages', { timeout: 35000 }, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  for (const name of ['Alpha', 'Bravo']) {
+    const id = name.toLowerCase();
+    s.w.register(id, name);
+    await s.chat(id, 'Private ' + name);
+    await until(() => s.replies(id).at(-1)?.status === 'complete');
+  }
+  const { page: p, size, close } = await desktop();
+  t.after(close);
+  await pair(p, s.server.port, await s.invite(s.admin, true));
+  const visible = (name: string) => p.locator('main .mine').filter({hasText:'Private ' + name}).waitFor();
+  const contact = (name: string) => p.locator('nav .identity').filter({hasText:name}).first().click();
+  const observe = () => p.evaluate(() => {
+    delete document.body.dataset.spun;
+    new MutationObserver(() => {
+      if (document.querySelector('main .bubbles .spin')) document.body.dataset.spun = 'yes';
+    }).observe(document.body, {subtree:true,childList:true});
+  });
+  await contact('Alpha');
+  await visible('Alpha');
+  await contact('Bravo');
+  await visible('Bravo');
+  await observe();
+  await contact('Alpha');
+  await visible('Alpha');
+  assert.equal(await p.locator('body').getAttribute('data-spun'), null);
+  await size(390,844);
+  await p.reload();
+  const phone = (name: string) => p.locator('.mobile-home .mobile-record').filter({ hasText:name }).click();
+  const back = () => p.getByRole('button',{name:'返回',exact:true}).click();
+  await phone('Alpha');
+  await visible('Alpha');
+  await back();
+  await phone('Bravo');
+  await visible('Bravo');
+  await back();
+  await observe();
+  await phone('Alpha');
+  await visible('Alpha');
+  assert.equal(await p.locator('body').getAttribute('data-spun'), null);
+});

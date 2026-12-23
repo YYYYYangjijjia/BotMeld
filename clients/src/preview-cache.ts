@@ -21,12 +21,13 @@ function limitMiB() {
 const encoder = new TextEncoder();
 const hash = (bytes: Uint8Array) => bytesToHex(sha256(bytes));
 export const previewTag = (id: string) => hash(encoder.encode(id)).slice(0, 32);
-type Origin = { bot?: string; project?: string };
+type Origin = { bot?: string; project?: string; session?: string };
 
 export function previewOrigin(member?: Member, projectId?: string): Origin {
   const project = projectId ?? (member?.scope.kind === 'project' ? member.scope.id : undefined);
   const bot = member?.role === 'worker' ? (member.managerId ?? member.creatorId) : member?.id;
   return {
+    session: member?.sessionId ? previewTag(member.sessionId) : undefined,
     project: project ? previewTag(project) : undefined,
     bot: bot && !member?.quick && !member?.direct ? previewTag(bot) : undefined,
   };
@@ -36,12 +37,13 @@ export function previewOrigin(member?: Member, projectId?: string): Origin {
 // credentials in the metadata. The first line is followed by the original bytes.
 function metadata(line: string) {
   try {
-    const { name, checksum, key, bot, project } = JSON.parse(line);
+    const { name, checksum, key, bot, project, session } = JSON.parse(line);
     if (typeof name === 'string' && typeof checksum === 'string')
       return {
         name,
         checksum,
         key,
+        session: typeof session === 'string' ? session : undefined,
         bot: typeof bot === 'string' ? bot : undefined,
         project: typeof project === 'string' ? project : undefined,
       };
@@ -58,8 +60,9 @@ export async function previewDirectory(api: Api, details = true) {
   const result = await command(api, { kind: 'list', details });
   if (!result || !('items' in result)) throw Error('cache_unavailable');
   const items = result.items.map(({ header, ...file }) => {
-    const meta = header ? metadata(header) : undefined;
-    return { ...file, name: meta?.name, bot: meta?.bot, project: meta?.project };
+    const parsed = header ? metadata(header) : undefined;
+    const meta = parsed?.key === file.key ? parsed : undefined;
+    return { ...file, name: meta?.name, bot: meta?.bot, project: meta?.project, session: meta?.session };
   });
   if (details) items.sort((a, b) => b.at - a.at);
   return {
@@ -160,8 +163,10 @@ export async function cachedPreview(
         if (epoch === generation) {
           // Upgrade legacy headers on the next authorized hit. Shared project
           // files keep one copy and the first known originating Bot.
-          if ((!origin.bot || head.bot) && (!origin.project || head.project)) return bytes;
-          origin = { bot: head.bot ?? origin.bot, project: head.project ?? origin.project };
+          if (head.session || (head.bot && head.bot !== origin.bot) ||
+              (head.project && head.project !== origin.project) ||
+              (!origin.session && (!origin.bot || head.bot) && (!origin.project || head.project))) return bytes;
+          origin = { ...origin, bot: head.bot ?? origin.bot, project: head.project ?? origin.project };
           reuse = bytes;
         }
       }

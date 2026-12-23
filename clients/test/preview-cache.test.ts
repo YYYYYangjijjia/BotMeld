@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { cacheGroups, localItems } from '../src/local-cache.ts';
 import { previewStore } from '../electron/preview-cache.ts';
 import { Api, type Member } from '../src/api.ts';
 import { mobilePlatform } from '../src/mobile.ts';
@@ -170,12 +171,13 @@ test('authorized legacy hits gain a source and grouped cleanup preserves other p
   const member = (id: string, project: string) =>
     ({
       id,
+      sessionId: 'session-' + id,
       scope: { kind: 'project', id: project },
       role: 'bot',
     }) as Member;
   const a = member('a', 'first'),
     b = member('b', 'second');
-  const worker: Member = { ...a, role: 'worker', id: 'w', managerId: a.id, creatorId: b.id };
+  const worker: Member = { ...a, role: 'worker', id: 'w', sessionId: 'worker-session', managerId: a.id, creatorId: b.id };
   let loads = 0;
   const read = (id: string, source?: Member, allowed = true) =>
     cachedPreview(
@@ -204,6 +206,18 @@ test('authorized legacy hits gain a source and grouped cleanup preserves other p
   await read('uncategorized');
   assert.equal(loads, 4);
   const items = await list();
+  const previews = await previewDirectory(api);
+  const file = items.find(x => x.session === previewTag(worker.sessionId))!;
+  assert.equal(file.bot, previewTag(a.id));
+  const chats = { ...previews, items: [{ ...file, key: 'messages', size: 100 }] };
+  const scoped = localItems(chats, previews, worker.sessionId);
+  assert.deepEqual(scoped.map(i => i.kind), ['history', 'preview']);
+  assert.equal(localItems(chats, previews, a.sessionId).length, 1);
+  const all = localItems(chats, previews);
+  assert.equal(cacheGroups(all,'session').length, 4);
+  assert.equal(cacheGroups(all,'file').length, 4);
+  assert.equal(cacheGroups(all,'bot').find(g=>g.tag===previewTag(a.id))!.items.length, 3);
+  assert.equal(cacheGroups(all,'project').find(g=>g.tag===previewTag('first'))!.history, 100);
   const first = previewGroups(items, 'project').find((g) => g.tag === previewTag('first'))!;
   const bot = previewGroups(items, 'bot').find((g) => g.tag === previewTag(a.id))!;
   assert.equal(bot.keys.length, 2);

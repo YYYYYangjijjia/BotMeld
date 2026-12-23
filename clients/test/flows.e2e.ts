@@ -2464,26 +2464,49 @@ test('server folder manager chooses, edits, replaces and removes a pinned folder
 });
 
 test('project command approval from a paired management device is reused in that project', {timeout:40000}, async t=>{
-  const {sid,button,app,task,l,closed,size,sheet} = await open(t,[],true);
-  const first = task(sid,'run tests','approval:python3 tests.py');
+  const {sid,button,app,task,l,closed,size,sheet,p} = await open(t,[],true);
+  const first = task(sid,'run tests','two-identical');
+  await button('查看审批').nth(1).waitFor();
   await button('查看审批').first().click();
   await size(390,844);
   await sheet.getByText(/本项目所有 Bot/).waitFor();
   await button('始终允许此项目运行命令').click();
   await closed();
   await until(()=>l.task(first).status==='submitted');
+  await button('查看审批').first().waitFor({state:'hidden'});
+  await size(1280,800);
+  await p.locator('nav').getByRole('button',{name:/收件箱/}).click();
+  await p.locator('dialog').getByRole('button',{name:'刷新',exact:true}).click();
+  await sheet.getByText('待办与提醒').waitFor();
+  assert.equal(await sheet.getByText('node --test',{exact:true}).count(),0);
   assert.equal(app.harness!.read({projectId:'sample'}).commandTrust?.enabled,true);
   const second = task(sid,'next','approval:npm test');
   await until(()=>l.task(second).status==='submitted');
 });
 
+test('a grant on another device dismisses an open approval and clears the conversation', {timeout:40000}, async t=>{
+  const {sid,button,app,task,l,closed,sheet} = await open(t,[],true);
+  const id = task(sid,'parallel','two-identical');
+  await button('查看审批').nth(1).waitFor();
+  await button('查看审批').first().click();
+  await sheet.getByText(/本项目所有 Bot/).waitFor();
+  const other = app.decisions.list(sid).items[1]!;
+  await app.store.fromDevice('server', () => app.command({
+    kind:'answer', id:'another-device', sessionId:sid, requestId:other.requestId,
+    revision:other.revision, answer:{decision:'accept',rememberProject:other.commandGrant},
+  }));
+  await closed();
+  await button('查看审批').first().waitFor({state:'hidden'});
+  await until(()=>l.task(id).status==='submitted');
+});
+
 test('device preview limit can be changed on desktop and phone and survives reload', {timeout: 35000}, async t => {
   const {p, button, sheet, size, shot} = await open(t);
-  const panel = sheet.locator('.local-previews');
+  const panel = sheet.locator('.local-previews [data-budget="preview"]');
   const field = panel.getByLabel('本机预览缓存上限（MiB）');
   const save = panel.getByRole('button', {name: '保存', exact: true});
   await button('附件缓存').click();
-  await sheet.getByText('本机预览缓存').click();
+  await sheet.getByText('本机缓存', {exact:true}).click();
   await panel.getByText(/\/ 1 GiB/).waitFor();
   await panel.getByText('修改缓存上限').click();
   assert.equal(await field.inputValue(), '1024');
@@ -2496,7 +2519,7 @@ test('device preview limit can be changed on desktop and phone and survives relo
   await p.reload();
   const home = p.locator('.mobile-home');
   await home.getByRole('button', {name:'我的',exact:true}).click();
-  await home.getByText('本机预览缓存').click();
+  await home.getByText('本机缓存', {exact:true}).click();
   await panel.getByText(/\/ 512 MiB/).waitFor();
   await panel.getByText('修改缓存上限').click();
   assert.equal(await field.inputValue(), '512');
@@ -2589,27 +2612,28 @@ test('workspace media opens grouped pictures and Office files from the original 
     assert.deepEqual(readFileSync(saved),image);
     assert.equal(downloads.length,2);
     await button('附件缓存').click();
-    await sheet.getByText('本机预览缓存').click();
+    await sheet.getByText('本机缓存', {exact:true}).click();
+    await sheet.getByText('按文件', {exact:true}).click();
     await sheet.getByText('原 图.png').waitFor();
     await shot('preview-cache');
     await sheet.getByText('按 Bot', {exact:true}).click();
     await sheet.locator('.cache-entry').filter({hasText:'Alice · 课题组'}).getByRole('checkbox').check();
-    await sheet.getByText('清理所选 · 2').waitFor();
+    await sheet.getByText(/清理所选 · 1 ·/).waitFor();
     await sheet.getByText('按项目', {exact:true}).click();
     const group = sheet.locator('.cache-entry').filter({hasText:'课题组'});
     assert.equal(await group.getByRole('checkbox').isChecked(), false);
     await group.getByRole('checkbox').check();
     await shot('preview-project');
-    await sheet.getByText('清理所选 · 2').click();
-    await sheet.getByText(/将清理本机的 2 份缓存/).waitFor();
+    await sheet.getByText(/清理所选 · 1 ·/).click();
+    await sheet.getByText(/2 份预览文件/).waitFor();
     await sheet.getByRole('button', {name:'返回',exact:true}).click();
     await sheet.getByText('按文件', {exact:true}).click();
     await sheet.getByRole('checkbox').first().check();
     await sheet.getByText(/清理所选/).click();
     await button('确认清理缓存').click();
-    await sheet.getByText('清空本机缓存').waitFor();
+    await sheet.getByText('清空预览缓存').waitFor();
     assert.equal(await sheet.getByRole('checkbox').count(),1);
-    await sheet.getByText('清空本机缓存').click();
+    await sheet.getByText('清空预览缓存').click();
     await button('确认清理缓存').click();
     await sheet.getByText('暂无本机预览缓存').waitFor();
     await close();
