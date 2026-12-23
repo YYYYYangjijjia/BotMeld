@@ -27,15 +27,14 @@ export function useDevice(client: Client, data: Data, visible: boolean) {
     client.setViewing(sid);
     return () => client.setViewing();
   }, [client, sid]);
+  const reply = sid && data.inbox.find(i => i.sessionId === sid && i.kind === 'message' && !i.readAt);
+  // Both the inbox and the rendered page must have reached this reply. They
+  // can arrive in either order, especially when reopening a cached chat.
+  const through = reply && data.timeline && data.timeline.cursor >= reply.revision &&
+    data.timeline.messages.some(m => m.id === reply.messageId && m.status === 'complete')
+    ? reply.revision : undefined;
   useEffect(() => {
-    if (
-      !sid ||
-      !data.timeline ||
-      data.historyPending ||
-      !data.notificationSettings ||
-      !data.inbox.some((i) => i.sessionId === sid && i.kind === 'message' && !i.readAt)
-    )
-      return;
+    if (!sid || through === undefined || data.historyPending || !data.notificationSettings) return;
     const log = document.querySelector<HTMLElement>('main.stage:not([inert]) .bubbles[role="log"]');
     if (!log) return;
     let frame = 0;
@@ -49,7 +48,7 @@ export function useDevice(client: Client, data: Data, visible: boolean) {
           log.scrollHeight - log.scrollTop - log.clientHeight >= 80
         )
           return;
-        void client.readVisible(sid, client.snapshot().timeline?.cursor ?? 0);
+        void client.readVisible(sid, through);
       });
     };
     check();
@@ -62,5 +61,5 @@ export function useDevice(client: Client, data: Data, visible: boolean) {
       window.removeEventListener('focus', check);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [client, sid, data.inbox, !!data.timeline, data.historyPending, data.notificationSettings]);
+  }, [client, sid, through, data.inbox, data.historyPending, data.notificationSettings]);
 }
