@@ -514,6 +514,11 @@ export function Messages() {
     selected = data.selected;
   const area = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
+  const pinnedTop = useRef(0);
+  function pin(el: HTMLElement) {
+    el.scrollTop = el.scrollHeight;
+    pinnedTop.current = el.scrollTop;
+  }
   const preserve = useRef<number>(undefined);
   const [down, arrow] = useState(false);
   const account = data.account;
@@ -573,10 +578,15 @@ export function Messages() {
     }
     return blocks;
   }, [timeline]);
-  function scroll() {
+  function scroll(restoring = false) {
     const el = area.current;
     if (!el) return;
+    // A scroll event from pinning can arrive after the content has grown.
+    // A larger bottom gap alone does not mean the reader scrolled up.
+    if (!restoring && atEnd.current && el.scrollTop >= pinnedTop.current &&
+        el.scrollHeight - el.scrollTop - el.clientHeight >= 80) pin(el);
     atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (atEnd.current) pinnedTop.current = el.scrollTop;
     el.closest('.chat')?.classList.toggle('reading', !atEnd.current);
     arrow(!atEnd.current);
   }
@@ -610,7 +620,7 @@ export function Messages() {
       el.scrollTop = anchor
         ? el.scrollTop + anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - pos.offset
         : pos.top;
-      scroll();
+      scroll(true);
       return;
     }
     if (jumpTo) {
@@ -631,15 +641,17 @@ export function Messages() {
           clearJump();
         }
       }
-    } else if (atEnd.current) el.scrollTop = el.scrollHeight;
+    } else if (atEnd.current) pin(el);
   }, [timeline, pending.length, jumpTo, data.moreBusy, canPage]);
   useLayoutEffect(() => {
     const areaNode = area.current;
     if (!areaNode) return;
     const observer = new ResizeObserver(() => {
-      if (atEnd.current) areaNode.scrollTop = areaNode.scrollHeight;
+      if (atEnd.current) pin(areaNode);
     });
     observer.observe(areaNode);
+    // Markdown, previews and status rows can resize inside a fixed viewport.
+    observer.observe(areaNode.firstElementChild!);
     return () => observer.disconnect();
   }, []);
   const active = session?.active;
@@ -653,7 +665,7 @@ export function Messages() {
         role="log"
         aria-label={tr("消息记录")}
         aria-live="off"
-        onScroll={scroll}
+        onScroll={() => scroll()}
       >
         <div className="column">
           {!timeline ? (
@@ -726,7 +738,7 @@ export function Messages() {
           icon={ArrowDown}
           onClick={() => {
             atEnd.current = true;
-            area.current!.scrollTop = area.current!.scrollHeight;
+            pin(area.current!);
           }}
         />
       )}

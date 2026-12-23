@@ -2146,15 +2146,24 @@ test('phone and desktop views only mark visible replies read and share local Bot
   // Complete the first turn before scrolling. A late frame can otherwise
   // follow its last update between a scripted scrollTop and the scroll event.
   await until(() => !app.work.ledger.state(sid)?.active);
+  // A late preview changes the inner column height without resizing the viewport.
+  const atBottom = () => log.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2);
+  await log.locator('.column').evaluate(el => { el.style.paddingBottom = '133px'; });
+  await p.waitForFunction(() => {
+    const el = document.querySelector('.bubbles[role="log"]')!;
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 2;
+  });
   await log.evaluate(el => {
     el.scrollTop = 0;
     el.dispatchEvent(new Event('scroll'));
   });
   await button('回到最新消息').waitFor();
+  await log.locator('.column').evaluate(el => { el.style.paddingBottom = '0'; });
   await chat(sid,'Second reply');
   await see('Second reply');
   await until(()=>card()?.unreadCount===1);
   await p.waitForTimeout(300);
+  assert.equal(await atBottom(),false);
   assert.equal(card()?.unreadCount,1);
   await log.evaluate(el=>{el.scrollTop=el.scrollHeight});
   await until(()=>!!card()?.readAt);
