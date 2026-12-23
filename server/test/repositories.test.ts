@@ -501,6 +501,7 @@ test('additional directories use scoped tools, live per-folder write controls an
   const run = (sid: string, args: Record<string, unknown>) => s.script(sid, 'directory_files', args);
   assert.match(await run(s.sessionId, {}), /Experiments/);
   assert.match(await run(worker, { path: id + '/note.md' }), /first/);
+  assert.match(await s.script(worker, 'directory_inspect', { path: id, action: 'usage' }), /note.md/);
   assert.match(await run(worker, { path: id + '/worker.md', content: 'hello' }), /saved/);
   assert.equal(readFileSync(join(path, 'worker.md'), 'utf8'), 'hello');
   assert.match(await run(s.sessionId, { path: extras[1]!.id + '/deny.md', content: 'x' }), /denied/);

@@ -396,6 +396,7 @@ export class Harness {
       const trust = this.trust(owner.scope.id);
       const account = this.accountReview();
       return {
+        projectTrusted: trust.enabled,
         automatic: trust.enabled || (account && executor.role === 'bot'),
         consult:
           !trust.enabled &&

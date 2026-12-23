@@ -7,7 +7,8 @@ const valid = (key: string) => typeof key === 'string' && /^[0-9a-f]{64}$/.test(
 const max = 32 * 1024 * 1024 + 1024;
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT';
 
-export function previewStore(root: string, scope: () => { instanceId: string; deviceId: string }) {
+export function previewStore(root: string, scope: () => { instanceId: string; deviceId: string },
+  area: 'PreviewCache' | 'HistoryCache' = 'PreviewCache') {
   let queue = Promise.resolve();
   return (request: PreviewCommand | { kind: 'forget' }) => {
     const { instanceId, deviceId } = scope();
@@ -15,7 +16,7 @@ export function previewStore(root: string, scope: () => { instanceId: string; de
       .update(JSON.stringify([instanceId, deviceId]))
       .digest('hex')
       .slice(0, 24);
-    const parent = join(root, 'PreviewCache');
+    const parent = join(root, area);
     const directory = join(parent, id);
     const run = queue.then(async (): Promise<PreviewResult> => {
       if (request.kind !== 'forget') {

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, CodeXml, Ellipsis, Menu, Orbit, PanelRight, Search, Settings2, Sparkles, X } from 'lucide-react';
+import { ChevronLeft, CodeXml, Ellipsis, HardDrive, Menu, Orbit, PanelRight, Search, Settings2, Sparkles, X } from 'lucide-react';
 import { providerName, type Member } from './api.ts';
 import { caption, status, useUI } from './context.ts';
 import { Avatar, Icon } from './shared.tsx';
@@ -123,6 +123,8 @@ export function PhoneHeader({ m, route, toggleLeft, toggleRight, controls }: {
           {controls}
           <button onClick={() => open({ kind: 'search' })}><Search />{tr('搜索')}</button>
           <button onClick={settings}><Settings2 />{m.quick ? tr('管理独立对话') : tr('成员设置')}</button>
+          {(client.history.persistent || client.api.platform.previewCache) &&
+            <button onClick={() => open({ kind: 'localCache', sid: m.sessionId })}><HardDrive />{tr('本机缓存')}</button>}
           <button onClick={toggleRight}><PanelRight />{tr('切换工作栏')}</button>
           <button onClick={toggleLeft}><Menu />{tr('打开导航')}</button>
         </div>

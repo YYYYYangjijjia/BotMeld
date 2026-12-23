@@ -195,6 +195,8 @@ test('only same-project switches bridge the graph while the new Bot is loading',
   const alice = member('Alice'), bob = member('Bob'), carol = member('Carol');
   await client.select(alice.sessionId);
   await until(() => client.snapshot().desk?.botId === alice.id);
+  await until(() => !!client.snapshot().timeline);
+  const alicePage = client.snapshot().timeline;
   const posts = client.snapshot().board!.items;
   const original = bridge.call;
   const hold = Promise.withResolvers<void>();
@@ -208,9 +210,12 @@ test('only same-project switches bridge the graph while the new Bot is loading',
     const data = client.snapshot();
     assert.equal(data.projectActivity?.posts, posts);
     assert.equal(data.desk, undefined);
-    assert.equal(data.timeline, undefined);
+    if (m === alice) assert.equal(data.timeline, alicePage);
+    else assert.ok(!data.timeline || data.timeline.messages.every(message => message.sessionId === bob.sessionId));
     assert.equal(data.board, undefined);
   }
+  await until(() => !!client.snapshot().timeline);
+  assert.equal(client.snapshot().desk, undefined, 'a delayed desk does not block message rendering');
   await client.select(carol.sessionId);
   assert.equal(client.snapshot().projectActivity, undefined);
   hold.resolve();
@@ -743,4 +748,217 @@ test('foreground resume replays the missed range, retains drafts and handles aut
   await client.refresh();
   assert.equal(banners.filter(x=>x==='test OS notification').length,1);
   assert.equal(banners.length,2);
+});
+
+test('an older inbox read cannot resurrect an approval settled during a slow workspace refresh', async t => {
+  const { bridge, grant, w, app, task } = await setup(t);
+  w.register('alice');
+  const id = task('alice', 'review', 'decision');
+  const client = new Client(bridge);
+  const call = bridge.call;
+  const release = Promise.withResolvers<void>();
+  let hold = false;
+  let waiting = false;
+  bridge.call = async (route, params) => {
+    const reply = await call(route, params);
+    if (hold && (route === 'workspace' || (route === 'requests' && !waiting))) {
+      if (route === 'requests') waiting = true;
+      await release.promise;
+    }
+    return reply;
+  };
+  t.after(() => release.resolve());
+  t.after(client.start());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => client.snapshot().issues.some(i => i.taskId === id) && client.snapshot().refresh > 0);
+  const q = client.snapshot().issues.find(i => i.taskId === id)!;
+  const alert = () => client.snapshot().inbox.some(i => i.requestId === q.requestId);
+  assert.ok(alert());
+  hold = true;
+  const refreshing = client.refresh(false);
+  await until(() => waiting);
+  await app.command({
+    kind: 'answer', id: 'peer-answer', sessionId: 'alice', requestId: q.requestId,
+    revision: q.revision, answer: { decision: 'decline' },
+  });
+  await until(() => !alert() && !client.snapshot().issues.some(i => i.requestId === q.requestId));
+  hold = false;
+  release.resolve();
+  await refreshing;
+  assert.ok(!alert());
+  assert.ok(!client.snapshot().issues.some(i => i.requestId === q.requestId));
+});
+
+test('switch A → B → A uses the first page synchronously, with no redundant timeline HTTP', async t => {
+  const { bridge, grant, w, app, chat } = await setup(t);
+  w.register('alice');
+  w.register('bob');
+  for (const id of ['alice','bob']) {
+    await chat(id, id+'-private');
+    await until(() => app.messages.page(id).messages.some(m => m.status === 'complete'));
+  }
+  const client = new Client(bridge);
+  const original = bridge.call;
+  const pages: string[] = [];
+  bridge.call = (route, params) => {
+    if (route === 'timeline') pages.push(String(params?.sessionId));
+    return original(route, params);
+  };
+  t.after(client.start());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  const first = () => client.snapshot().timeline?.messages[0]?.text;
+  await until(() => first() === 'alice-private');
+  await client.select('bob');
+  await until(() => first() === 'bob-private');
+  const rev = client.snapshot().refresh;
+  const switching = client.select('alice');
+  assert.equal(first(), 'alice-private');
+  await switching;
+  await until(() => client.snapshot().refresh > rev);
+  assert.deepEqual(pages, ['alice','bob']);
+});
+
+test('inactive sessions receive edits, withdrawals and live deltas before HTTP catches up', async t => {
+  const { bridge, grant, w, app, chat, store } = await setup(t);
+  w.register('alice');
+  w.register('bob');
+  await chat('alice','hello');
+  await until(() => app.messages.page('alice').messages.some(m => m.status === 'complete'));
+  await app.command({kind:'pause',id:'pause_a',sessionId:'alice'});
+  await chat('alice','question','editme');
+  await chat('alice','remove me','removeme');
+  let delivered = 0;
+  const subscribe = bridge.subscribe;
+  bridge.subscribe = fn => subscribe(frame => {
+    fn(frame);
+    if (frame.kind === 'batch') delivered = (frame.entries.at(-1) as {seq:number}).seq;
+  });
+  const client = new Client(bridge);
+  t.after(client.start());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => !!client.snapshot().timeline);
+  await client.select('bob');
+  await until(() => !!client.snapshot().timeline);
+  await app.command({kind:'edit',id:'change',sessionId:'alice',messageId:'editme',version:1,text:'revision'});
+  await app.command({kind:'withdraw',id:'remove',sessionId:'alice',messageId:'removeme',version:1});
+  const hold = Promise.withResolvers<void>();
+  t.after(() => hold.resolve());
+  const call = bridge.call;
+  bridge.call = async (route, params) => {
+    if (route === 'timeline' && params?.sessionId === 'alice') await hold.promise;
+    return call(route,params);
+  };
+  store.transaction(() => {
+    store.append('alice', {type:'message.started',messageId:'line',turnId:'task',itemId:'output',text:'one'}, 'codex');
+    store.append('alice', {type:'message.delta',messageId:'line',turnId:'task',itemId:'output',text:' two'}, 'codex');
+  });
+  await until(() => delivered >= store.latest());
+  assert.equal(client.snapshot().timeline!.messages.length, 0);
+  const switching = client.select('alice');
+  const messages = client.snapshot().timeline!.messages.slice(-3);
+  assert.equal(messages[0].text, 'revision');
+  assert.equal(messages[1].withdrawn, true);
+  assert.equal(messages[1].text, '');
+  assert.equal(messages[2].text,'one two');
+  assert.ok(client.snapshot().historyPending);
+  await switching;
+  hold.resolve();
+  await until(() => !client.snapshot().historyPending);
+});
+
+test('a delayed A snapshot cannot overwrite the second visit to A or delay B', async t => {
+  const { bridge, grant, w, app, chat } = await setup(t);
+  w.register('alice');
+  w.register('bob');
+  await chat('alice','initial');
+  await until(() => app.messages.page('alice').messages.some(m => m.status === 'complete'));
+  await app.command({kind:'pause',id:'p',sessionId:'alice'});
+  const client = new Client(bridge);
+  const call = bridge.call;
+  const hold = Promise.withResolvers<void>();
+  let delayed = false;
+  bridge.call = async (route,params) => {
+    const reply = await call(route,params);
+    if (route === 'timeline' && params?.sessionId === 'alice' && !delayed) {
+      delayed = true;
+      await hold.promise;
+    }
+    return reply;
+  };
+  t.after(() => hold.resolve());
+  t.after(client.start());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => delayed);
+  await client.select('bob');
+  await until(() => !!client.snapshot().timeline);
+  await chat('alice','newer');
+  await client.select('alice');
+  await until(() => client.snapshot().timeline?.messages.at(-1)?.text === 'newer');
+  hold.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(client.snapshot().timeline?.messages.filter(m => m.direction === 'in').map(m => m.text), ['initial','newer']);
+});
+
+test('paired restart renders disk history during a stalled read and does not mark cached content read', async t => {
+  const { bridge, grant, w, chat, app, vault } = await setup(t);
+  w.register('alice');
+  await chat('alice','saved before restart');
+  await until(() => app.messages.page('alice').messages.some(m => m.status === 'complete'));
+  const files = new Map<string, Uint8Array<ArrayBuffer>>();
+  const install = (host: Platform) => {
+    host.kind = 'ios';
+    host.historyCache = async (command, device, instance) => {
+      assert.equal(device, vault.value?.deviceId);
+      assert.equal(instance, vault.value?.instanceId);
+      if (command.kind === 'list') return {ok:true, data:{directory:'test',
+        items:[...files].map(([key, bytes])=>({key,size:bytes.length,at:1}))}};
+      if (command.kind === 'read') return {ok:true, data:files.get(command.key) ?? null};
+      if (command.kind === 'remove') for (const key of command.keys) files.delete(key);
+      if (command.kind === 'write') files.set(command.key, new Uint8Array(command.bytes));
+      return {ok:true,data:null};
+    };
+  };
+  install(bridge);
+  const client = new Client(bridge);
+  const stop = client.start();
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => !!client.snapshot().timeline);
+  await client.history.directory(client.snapshot().home!.members);
+  stop();
+  assert.equal(files.size,1);
+  assert.ok(!vault.contents.includes('saved before restart'));
+
+  await chat('alice','after restart');
+  await until(() => app.messages.page('alice').messages.filter(m => m.status === 'complete').length === 2);
+  const next = host(vault);
+  install(next.bridge);
+  const hold = Promise.withResolvers<void>();
+  t.after(() => hold.resolve());
+  const call = next.bridge.call;
+  let marks = 0;
+  next.bridge.call = async (route,params) => {
+    if (route === 'timeline') await hold.promise;
+    if (route === 'mark') marks++;
+    return call(route,params);
+  };
+  const restarted = new Client(next.bridge);
+  t.after(restarted.start());
+  await until(() => restarted.snapshot().status === 'ready' && !!restarted.snapshot().historyPending);
+  assert.equal(restarted.snapshot().timeline?.messages[0].text,'saved before restart');
+  restarted.setViewing('alice');
+  await restarted.readVisible('alice', app.store.latest());
+  assert.equal(marks,0);
+  hold.resolve();
+  await until(() => !!restarted.snapshot().timeline && !restarted.snapshot().historyPending);
+  const messages = restarted.snapshot().timeline!.messages;
+  assert.deepEqual(messages.map(m => m.id), app.messages.page('alice').messages.map(m => m.id));
+  assert.ok(messages.some(m => m.text === 'after restart'));
+  next.disconnect();
+  assert.equal(restarted.snapshot().status, 'offline');
+  assert.ok(restarted.snapshot().timeline?.messages.some(m => m.text === 'after restart'));
 });

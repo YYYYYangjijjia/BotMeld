@@ -183,7 +183,7 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
           <div className="form">
             <strong>{tr('项目命令审批')}</strong>
             {view.accountReview && <small>{tr('派工 Bot 可决定 Worker 的单次命令，包括远程连接。无需为每个 Worker 设置权限。')}</small>}
-            <small>{tr('本项目所有 Bot 和 Worker 的后续命令将自动批准，明显高风险的操作仍会询问你。脚本可能以服务器账号访问其他文件或网络。可在项目的「工作能力与 Skills」中撤销。')}</small>
+            <small>{tr('本项目所有 Bot 和 Worker 符合条件的待审批命令和后续命令将自动批准，明显高风险的操作仍会询问你。脚本可能以服务器账号访问其他文件或网络。可在项目的「工作能力与 Skills」中撤销。')}</small>
             <button type="button" className="secondary"
               disabled={busy || (!view.commandTrust.enabled && (view.review !== 'auto' || !write.enabled))}
               onClick={() => void run(async () => {

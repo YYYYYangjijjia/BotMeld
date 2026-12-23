@@ -31,6 +31,7 @@ export function useDevice(client: Client, data: Data, visible: boolean) {
     if (
       !sid ||
       !data.timeline ||
+      data.historyPending ||
       !data.notificationSettings ||
       !data.inbox.some((i) => i.sessionId === sid && i.kind === 'message' && !i.readAt)
     )
@@ -61,5 +62,5 @@ export function useDevice(client: Client, data: Data, visible: boolean) {
       window.removeEventListener('focus', check);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [client, sid, data.inbox, !!data.timeline, data.notificationSettings]);
+  }, [client, sid, data.inbox, !!data.timeline, data.historyPending, data.notificationSettings]);
 }

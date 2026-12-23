@@ -1,3 +1,4 @@
+import { LocalCacheLink } from './LocalPreviews.tsx';
 import { providerName } from './api.ts';
 import { tr } from './locale.ts';
 import { useEffect, useRef, useState } from 'react';
@@ -103,6 +104,7 @@ export function ContactMenu({ member: m }: { member: Member }) {
   return (
     <section className="form">
       <h3 className="clip">{m.name}</h3>
+      <LocalCacheLink sid={m.sessionId} />
       <Row
         icon={m.pinned ? PinOff : Pin}
         titleText={m.pinned ? tr('取消置顶') : tr('置顶')}
@@ -139,6 +141,7 @@ export function QuickMenu({ member: m }: { member: Member }) {
           disabled={busy || !m.recent}
           onClick={() => open({ kind: 'handoff', sessionId })}
         />
+        <LocalCacheLink sid={sessionId} />
         <Row icon={Pencil} titleText={tr("重命名")} onClick={() => open({ kind: 'quickRename', sessionId })} />
         {!m.archived && (
           <Row

@@ -89,7 +89,7 @@ export type Sheet =
       onConfirm: (active: () => boolean) => Promise<unknown>;
     }
   | { kind: 'paste'; text: string }
-  | { kind: 'localCache' }
+  | { kind: 'localCache'; sid?: string }
   | { kind: 'cache'; sid?: string }
   | { kind: 'attachment'; file: import('./files.ts').Part };
 export type Theme = 'mist' | 'warm' | 'astral';

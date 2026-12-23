@@ -144,7 +144,7 @@ export class Repositories {
       plan && previewBridge(path, plan).state === 'active'
         ? '请遵守当前项目原有规则并先阅读 .botmeld/AGENTS.md。进度快照需按当前状态核对。'
         : guide.trim();
-    return main + '\nUse directory_files without a path to discover extra project folders. Access local extras only via that tool.';
+    return main + '\nUse directory_files without a path to discover extra project folders. Access local extras only via directory_files or read-only directory_inspect.';
   }
 
   fileLocation(key: string, peer: Peer) {

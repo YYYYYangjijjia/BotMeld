@@ -671,6 +671,29 @@ test('revocation during a refused reply returns the same question to the authori
   assert.equal(l.task(id).reports.length, 1);
 });
 
+test('project trust also settles live Worker requests previously handed to the user', async t => {
+  const { app, a, task, pending, l } = project(t, { harness: {}, projectCommandReviewer: true });
+  app.decisions.ownerAway = () => true;
+  const first = task(a, 'suite A', 'approval:python3 tests.py');
+  const second = task(a, 'suite B', 'approval:npm test');
+  const protectedTask = task(a, 'separate decision', 'approval:cat .env');
+  await until(() => pending(a).length === 3);
+  await app.sweep();
+  const q = pending(a).find(i => i.taskId === first)!;
+  const other = pending(a).find(i => i.taskId === second)!;
+  assert.ok(q.commandGrant);
+  assert.equal(other.reason, 'manual_required');
+  await app.store.fromDevice('server', () => app.command({
+    kind: 'answer', id: 'trust-once', requestId: q.requestId, sessionId: a, revision: q.revision,
+    answer: { decision: 'accept', rememberProject: q.commandGrant },
+  }));
+  await app.sweep();
+  await until(() => [first, second].every(id => l.task(id).status === 'submitted'));
+  assert.deepEqual(pending(a).map(i => i.taskId), [protectedTask]);
+  assert.equal(pending(a)[0]!.commandGrant, undefined);
+  assert.equal(app.decisions.get(other.requestId)?.routingReason, 'automatic_policy');
+});
+
 test('only the current assigning Bot handles routine inspections, project trust is explicit and revocable', async t => {
   const { app, a, b, bob, task, l, history, pending, control } = project(t, { harness: {} });
   const h = app.harness!;

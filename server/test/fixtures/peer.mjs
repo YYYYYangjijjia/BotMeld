@@ -118,8 +118,9 @@ function assigned(text) {
     return true;
   }
   if (brief && assignment.brief === 'lose-worker-process') process.exit(42);
-  if (brief && assignment.brief === 'folder-request') {
-    call('folder-grant','directory_request',{path:'Data/Study',mode:'read',reason:'Read notes'});
+  if (brief && ['folder-request', 'other-folder-request'].includes(assignment.brief)) {
+    const path = assignment.brief === 'folder-request' ? 'Data/Study' : 'Data/Other';
+    call('folder-grant','directory_request',{path,mode:'read',reason:'Read notes'});
     return true;
   }
   if (brief && assignment.brief === 'search') {

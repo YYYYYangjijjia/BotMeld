@@ -94,6 +94,18 @@ function Workspace(props: Props) {
   const { narrow, phone, toggleLeft } = panes;
   const [notified, ack] = useState(false);
   const pending = data.issues.filter((i) => i.available && !i.automatic);
+  // A peer can finish the open approval while this device is showing it.
+  // Leave history and in-progress free text answers alone.
+  useEffect(() => {
+    if (data.status !== 'ready') return;
+    stackTo((pages) => {
+      const page = pages.at(-1);
+      if (page?.kind !== 'issue' || page.issue.phase !== 'open' || page.issue.request.kind !== 'approval')
+        return pages;
+      return data.issues.some(i => i.requestId === page.issue.requestId && i.available && !i.automatic &&
+        i.revision === page.issue.revision) ? pages : pages.slice(0, -1);
+    });
+  }, [data.issues, data.status]);
   const api = client.api;
   const ambient = useAmbient(phone || api.platform.kind === 'windows', say);
   const open = (s: Sheet, scoped = false) => {

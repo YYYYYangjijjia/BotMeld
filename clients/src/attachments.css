@@ -143,8 +143,31 @@ pre.file-view {
   -webkit-user-select: text;
   user-select: text;
 }
-.local-previews .cache-entry {
+.local-previews .cache-check {
+  flex: 1;
+  min-width: 0;
+  gap: 10px;
   cursor: pointer;
+}
+.local-previews .cache-entry > strong {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.local-previews .segments button {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 3px;
+}
+.cache-directory summary {
+  color: var(--dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+.cache-breakdown .row {
+  padding-block: 8px;
+  flex-wrap: wrap;
+}
+.local-previews .cache-entry {
   gap: 12px;
   padding-block: 10px;
 }

@@ -30,6 +30,7 @@ import { code, explain, networkProblem } from './errors.ts';
 import type { Pairing, Frame } from './platform.ts';
 import { hasDraft } from './quick.ts';
 import { mergePages, projectEvents } from './timeline.ts';
+import { HistoryCache } from './history-cache.ts';
 import { attachmentLimits, sizeLabel, upload, type Picked, type Part } from './files.ts';
 
 type Draft = { text: string; quote?: Ref; paste?: string };
@@ -49,6 +50,8 @@ export type Data = {
   home?: Home;
   selected?: string;
   timeline?: Timeline;
+  // A disk snapshot or a replay gap is for reading only until reconciled.
+  historyPending?: boolean;
   board?: Board;
   desk?: Desk;
   // Read-only graph inputs while switching conversations within the same project.
@@ -135,6 +138,7 @@ const locked = [
 ];
 export class Client {
   readonly api: Api;
+  readonly history: HistoryCache;
   private data = fresh();
   private listeners = new Set<() => void>();
   private bridge: Platform;
@@ -149,8 +153,12 @@ export class Client {
   private timer?: ReturnType<typeof setTimeout>;
   private saveTimer?: ReturnType<typeof setTimeout>;
   private refreshing = false;
+  private attentionRevision = 0;
+  private attentionTimer?: ReturnType<typeof setTimeout>;
   private dirty = false;
   private collecting?: Entry[];
+  private selection = 0;
+  private pageDirty = true;
   private flushing = false;
   private seen = new Set<string>();
   private presented = new Map<string, string>();
@@ -169,6 +177,7 @@ export class Client {
   constructor(bridge: Platform) {
     this.bridge = bridge;
     this.api = new Api(bridge);
+    this.history = new HistoryCache(bridge);
   }
   snapshot = () => this.data;
   subscribe = (fn: () => void) => {
@@ -196,10 +205,14 @@ export class Client {
     this.draftMarks.clear();
     this.bridge.unwatch();
     clearTimeout(this.timer);
+    clearTimeout(this.attentionTimer);
+    this.attentionTimer = undefined;
     clearTimeout(this.reconnectTimer);
     this.timer = undefined;
     this.dirty = false;
-    this.collecting = undefined;
+    this.changePage();
+    this.history.invalidate();
+    this.history.flush();
   }
   start() {
     this.unbind = this.bridge.subscribe(this.receive);
@@ -237,7 +250,9 @@ export class Client {
         this.patch({ status: 'pair' });
         return;
       }
-      if (this.data.account?.deviceId !== account.deviceId) {
+      if (this.data.account?.deviceId !== account.deviceId ||
+          this.data.account.instanceId !== account.instanceId) {
+        this.history.reset();
         this.inspectedAt.clear();
         const raw = value(await this.bridge.readDrafts());
         if (g !== this.generation) return;
@@ -245,6 +260,10 @@ export class Client {
         const saved = local.device === account.deviceId ? local : {};
         this.patch({
           account,
+          home: undefined,
+          timeline: undefined,
+          desk: undefined,
+          board: undefined,
           engine: undefined,
           engines: undefined,
           selected: saved.selected,
@@ -261,6 +280,7 @@ export class Client {
       }
       const home = await this.api.call('workspace');
       if (g !== this.generation) return;
+      this.history.bind(account, home.members);
       let { presets, pendingLibrary } = this.data;
       if (home.serverPresets) {
         if (
@@ -313,13 +333,17 @@ export class Client {
       this.prune(new Set(pending.filter((id) => !ids.has(id))));
       for (const m of home.members) if (m.quick) this.draftMarks.set(m.sessionId, !!m.deviceDraft);
       const selected = this.choose(home);
+      const keep = selected && selected === this.data.selected && this.data.account?.manage === account.manage &&
+        this.data.timeline && this.data.timeline.cursor <= home.cursor ? this.data.timeline : undefined;
+      this.changePage();
       this.patch({
         account,
         home,
         presets,
         pendingLibrary,
         selected,
-        timeline: undefined,
+        timeline: keep,
+        historyPending: !!keep,
         desk: undefined,
         board: undefined,
         issues: [],
@@ -328,6 +352,7 @@ export class Client {
         scopeVersion: this.data.scopeVersion + 1,
       });
       if (home.serverPresets) this.saveSoon();
+      if (selected && !keep) void this.restorePage(selected);
       await this.watch();
     } catch (e) {
       if (g !== this.generation) return;
@@ -342,12 +367,14 @@ export class Client {
     const keep = <T>(items: Record<string, T>) =>
       Object.fromEntries(Object.entries(items).filter(([id]) => !ids.has(id)));
     for (const id of ids) this.draftMarks.delete(id);
+    this.history.drop(ids);
+    if (selected && ids.has(selected)) this.changePage();
     this.patch({
       drafts: keep(drafts),
       staged: keep(staged),
       transfers: keep(transfers),
       outbox: outbox.filter((item) => !ids.has(item.sessionId)),
-      timeline: selected && ids.has(selected) ? undefined : this.data.timeline,
+      ...(selected && ids.has(selected) && {timeline: undefined, historyPending: false, moreBusy: false}),
       scopeVersion: this.data.scopeVersion + 1,
     });
     this.saveSoon();
@@ -368,6 +395,7 @@ export class Client {
   private lost(error: unknown) {
     this.cancel();
     if (locked.includes(code(error))) {
+      this.history.reset();
       clearTimeout(this.saveTimer);
       this.seen.clear();
       this.presented.clear();
@@ -384,6 +412,7 @@ export class Client {
   async forget() {
     if (this.switching) throw Error('pairing_busy');
     this.cancel();
+    this.history.reset();
     clearTimeout(this.saveTimer);
     value(await this.bridge.forget());
     this.seen.clear();
@@ -400,29 +429,86 @@ export class Client {
     const prior = home?.members.find((m) => m.sessionId === selected);
     let projectActivity: Data['projectActivity'];
     if (next?.scope.kind === 'project' && prior?.scope.kind === 'project' && prior.scope.id === next.scope.id) {
-      // Project tasks and posts are shared. A Bot's commands, subscriptions and
-      // timeline still need a fresh read. Keep the same snapshot through rapid clicks.
+      // Only the read-only graph is shared. Actions and subscriptions are scoped
+      // to the new member and conversation snapshots are keyed by session.
       projectActivity = desk && board
         ? { projectId: next.scope.id, tasks: [...desk.current, ...desk.history], posts: board.items }
         : this.data.projectActivity;
     }
-    this.collecting = undefined;
+    if (selected && this.data.timeline) {
+      this.history.remember(selected, this.data.timeline, !!this.data.historyPending || this.pageDirty || !!this.collecting);
+    }
+    const hit = this.history.take(sessionId);
+    this.changePage();
+    this.pageDirty = !hit || hit.stale;
     this.patch({
       selected: sessionId,
       projectActivity,
-      timeline: undefined,
+      timeline: hit?.page,
+      historyPending: !!hit?.stale,
       desk: undefined,
       board: undefined,
       moreBusy: false,
       outbox: this.data.outbox.filter((i) => i.accepted === undefined),
     });
+    if (!hit && next) void this.restorePage(sessionId);
     this.saveSoon();
     if (this.data.status === 'ready') {
+      void this.readPage();
       this.schedule(0);
       await this.watch();
     }
   }
+  private changePage() {
+    this.selection++;
+    this.pageDirty = true;
+    this.collecting = undefined;
+  }
+  private async restorePage(id: string) {
+    const selection = this.selection;
+    const page = await this.history.read(id);
+    if (!page || selection !== this.selection || id !== this.data.selected || this.data.timeline ||
+        page.cursor > this.cursor) return;
+    // Never splice a live suffix onto an unverified disk snapshot.
+    this.patch({ timeline: page, historyPending: true });
+  }
+  // The visible conversation has its own HTTP lane. A previous Bot's board,
+  // inbox or slow HTTP response must never delay it, including A -> B -> A.
+  private async readPage() {
+    const { home, selected, status } = this.data;
+    if (!selected || status !== 'ready' || this.collecting || !this.pageDirty) return;
+    const m = home?.members.find(m => m.sessionId === selected);
+    if (!m) return;
+    const collected: Entry[] = [];
+    this.collecting = collected;
+    this.pageDirty = false;
+    try {
+      const page = await this.api.call('timeline', { sessionId: selected });
+      if (this.collecting !== collected) return;
+      const prev = this.data.historyPending ? undefined : this.data.timeline;
+      const timeline = projectEvents(
+        prev && page.more && prev.after < page.after ? mergePages(prev, page) : page, collected, m);
+      const outbox = this.data.outbox.filter(item =>
+        item.accepted === undefined || (selected === item.sessionId && item.accepted > page.cursor));
+      this.patch({ timeline, historyPending: false, outbox });
+      this.history.save(selected, timeline);
+      // An event needing server projection may have arrived while this
+      // request was outstanding and already consumed its refresh timer.
+      if (this.pageDirty) this.schedule();
+    } catch (e) {
+      if (this.collecting !== collected) return;
+      this.pageDirty = true;
+      if (networkProblem(e) || locked.includes(code(e))) this.lost(e);
+      else this.warn(e);
+    } finally {
+      if (this.collecting === collected) this.collecting = undefined;
+    }
+  }
   private receive = (frame: Frame) => {
+    if (frame.kind === 'memoryWarning') {
+      this.history.releaseMemory();
+      return;
+    }
     if (frame.kind === 'voice') return;
     if (frame.kind === 'lifecycle') {
       if (this.suspended === !frame.active) return;
@@ -430,7 +516,7 @@ export class Client {
       if (this.suspended) {
         void this.persist();
         this.cancel();
-        if (this.data.account) this.patch({ status: 'offline', savingNotifications: false });
+        if (this.data.account) this.patch({ status: 'offline', savingNotifications: false, moreBusy: false });
       } else if (this.data.home && this.data.account) {
         this.patch({ status: 'connecting' });
         void this.watch();
@@ -450,12 +536,16 @@ export class Client {
     if (frame.kind === 'ready') {
       this.retryDelay = 900;
       this.patch({ status: 'ready', problem: undefined });
+      void this.readPage();
       if (this.data.notificationSettings && !this.registering) void this.register();
       this.schedule(0);
       void this.flush();
       return;
     }
     const current: Entry[] = [];
+    const background = new Map<string, Entry[]>();
+    const changed = new Set<string>();
+    const redactions: Entry[] = [];
     let dirty = false;
     for (const entry of frame.entries as Entry[]) {
       if (entry.seq <= this.cursor) continue;
@@ -465,6 +555,8 @@ export class Client {
       }
       this.cursor = entry.seq;
       const e = entry.event;
+      if (e.type === 'session.request' || e.type === 'session.directories' || e.type === 'session.harness' ||
+          e.type === 'input.answered' || e.type === 'request.closed') this.scheduleAttention();
       if (e.type === 'device.operation') this.checkActions();
       if (e.type === 'session.directories') this.patch({ directoryRevision: entry.seq });
       if (e.type === 'session.connection') this.patch({ connectionRevision: entry.seq });
@@ -479,13 +571,31 @@ export class Client {
         });
         this.prune(new Set([entry.sessionId]));
       }
-      if (e.type === 'task.access' || e.type === 'session.repository')
-        this.patch({ scopeVersion: this.data.scopeVersion + 1, desk: undefined, issues: [], inbox: [] });
+      if (e.type === 'task.access' || e.type === 'session.repository') {
+        this.changePage();
+        void this.history.clear().catch(() => {});
+        this.patch({ scopeVersion: this.data.scopeVersion + 1, desk: undefined, issues: [], inbox: [],
+          timeline: undefined, historyPending: false, moreBusy: false });
+      }
       if (e.type === 'device.revoked' && e.deviceId === this.data.account?.deviceId) {
         this.lost('device_revoked');
         return;
       }
+      if (e.type === 'input.withdrawn' || e.type === 'input.edited' || e.type === 'attachment.removed') {
+        this.history.redact(entry.sessionId);
+        if (entry.sessionId === this.data.selected) redactions.push(entry);
+      }
       if (entry.sessionId === this.data.selected) current.push(entry);
+      else {
+        const list = background.get(entry.sessionId) ?? [];
+        list.push(entry);
+        background.set(entry.sessionId, list);
+      }
+      // Milestones may belong to a different session than the task event's author.
+      if (e.type.startsWith('task.')) {
+        this.history.invalidate();
+        this.pageDirty = true;
+      }
       if (e.type === 'quota.updated') {
         if (entry.source === 'claude' || entry.source === 'antigravity') {
           const engine = this.data.engines?.[entry.source];
@@ -500,16 +610,22 @@ export class Client {
           this.patch({ engine: { ...this.data.engine, quota: e.limits } });
         }
       }
-      if (
-        !['message.delta', 'tool.delta', 'usage.updated', 'tool.started', 'message.started'].includes(e.type)
-      )
+      if (!['message.delta', 'tool.delta', 'usage.updated', 'tool.started', 'message.started'].includes(e.type)) {
         dirty = true;
+        changed.add(entry.sessionId);
+      }
     }
     const { home, selected, timeline } = this.data;
     const member = home?.members.find((m) => m.sessionId === selected);
+    for (const [id, entries] of background) {
+      const other = home?.members.find(m => m.sessionId === id);
+      if (other) this.history.update(other, entries, changed.has(id));
+    }
     if (current.length && member) {
+      if (changed.has(member.sessionId)) this.pageDirty = true;
       this.collecting?.push(...current);
-      if (timeline) this.patch({ timeline: projectEvents(timeline, current, member) });
+      const delta = this.data.historyPending ? redactions : current;
+      if (timeline && delta.length) this.patch({ timeline: projectEvents(timeline, delta, member) });
     }
     if (dirty) this.schedule();
   };
@@ -519,7 +635,7 @@ export class Client {
     if (this.refreshing || this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      void this.refresh();
+      void this.refresh(false);
     }, ms);
   };
   private async loadInbox() {
@@ -536,8 +652,35 @@ export class Client {
     }
     return all.reverse();
   }
-  async refresh() {
+  // A request can be resolved by another device, a Bot or a newly saved
+  // policy. Don't wait for a project board page or let an earlier read win.
+  scheduleAttention() {
     if (this.data.status !== 'ready') return;
+    this.attentionRevision++;
+    this.attentionTimer ??= setTimeout(() => void this.refreshAttention(), 95);
+  }
+  async refreshAttention() {
+    clearTimeout(this.attentionTimer);
+    this.attentionTimer = undefined;
+    if (this.data.status !== 'ready') return;
+    const revision = ++this.attentionRevision, generation = this.generation, scope = this.data.scopeVersion;
+    const stale = () => revision !== this.attentionRevision || generation !== this.generation ||
+      scope !== this.data.scopeVersion || this.data.status !== 'ready';
+    try {
+      const [issues, inbox] = await Promise.all([this.api.call('requests', { scope: 'related' }), this.loadInbox()]);
+      if (stale()) return;
+      this.patch({ issues: issues.items, inbox });
+      this.notifications(inbox);
+    } catch (error) {
+      if (stale()) return;
+      if (networkProblem(error) || locked.includes(code(error))) this.lost(error);
+      else this.warn(error);
+    }
+  }
+  async refresh(force = true) {
+    if (this.data.status !== 'ready') return;
+    if (force) this.pageDirty = true;
+    const reading = this.readPage();
     if (this.refreshing) {
       this.dirty = true;
       return;
@@ -546,20 +689,16 @@ export class Client {
     this.refreshing = true;
     const g = this.generation,
       selected = this.data.selected,
-      scope = this.data.scopeVersion;
+      selection = this.selection, scope = this.data.scopeVersion;
     const stale = () =>
-      g !== this.generation || selected !== this.data.selected || scope !== this.data.scopeVersion;
-    const collected: Entry[] = [];
-    this.collecting = collected;
+      g !== this.generation || selection !== this.selection || selected !== this.data.selected ||
+      scope !== this.data.scopeVersion;
     try {
-      const [home, issues, inbox] = await Promise.all([
-        this.api.call('workspace'),
-        this.api.call('requests', { scope: 'related' }),
-        this.loadInbox(),
-      ]);
+      const [home] = await Promise.all([this.api.call('workspace'), this.refreshAttention()]);
       if (stale()) return;
       const ids = new Set(home.members.map((m) => m.sessionId));
-      const removed = this.data.home!.members.filter((m) => (m.quick || m.scope.kind === 'project') && !ids.has(m.sessionId));
+      for (const m of home.members) this.history.register(m);
+      const removed = this.data.home!.members.filter(m => !ids.has(m.sessionId));
       if (removed.length) {
         this.patch({ home });
         this.prune(new Set(removed.map((m) => m.sessionId)));
@@ -569,8 +708,11 @@ export class Client {
       const pick = this.choose(home);
       const m = home.members.find((m) => m.sessionId === pick);
       const b = m && botFor(m, home);
-      const [page, desk, board, library] = await Promise.all([
-        m ? this.api.call('timeline', { sessionId: pick }) : undefined,
+      if (pick === selected && m && !this.data.home?.members.some(item => item.sessionId === pick)) {
+        this.patch({ home });
+        void this.readPage();
+      }
+      const [desk, board, library] = await Promise.all([
         b ? this.api.call('desk', { botId: b.id, viewing: pick }) : undefined,
         m?.scope.kind === 'project' ? this.loadBoard(m) : undefined,
         home.serverPresets && home.presetsVersion !== this.data.presets.serverVersion
@@ -578,19 +720,7 @@ export class Client {
           : undefined,
       ]);
       if (stale()) return;
-      const prev = pick === selected ? this.data.timeline : undefined;
-      const timeline =
-        page && m
-          ? projectEvents(
-              prev && page.more && prev.after < page.after ? mergePages(prev, page) : page,
-              collected,
-              m,
-            )
-          : undefined;
-      const outbox = this.data.outbox.filter(
-        (item) =>
-          item.accepted === undefined || (pick === item.sessionId && (!page || item.accepted > page.cursor)),
-      );
+      if (selected !== pick) this.changePage();
       this.patch({
         home,
         ...(library && library.version > (this.data.presets.serverVersion ?? -1)
@@ -600,28 +730,26 @@ export class Client {
         desk,
         board,
         projectActivity: undefined,
-        timeline,
-        inbox,
-        issues: issues.items,
+        ...(selected !== pick && {timeline: undefined, historyPending: false, moreBusy: false}),
         ...(this.queuedOpen ? { openItem: this.queuedOpen } : {}),
-        outbox,
         refresh: this.data.refresh + 1,
       });
       if (selected !== pick) {
+        if (pick) void this.restorePage(pick);
+        void this.readPage();
         this.saveSoon();
         void this.watch();
       }
       this.queuedOpen = undefined;
-      this.notifications(inbox);
     } catch (e) {
       if (stale()) return;
       if (networkProblem(e) || locked.includes(code(e))) this.lost(e);
       else this.warn(e);
     } finally {
-      if (this.collecting === collected) this.collecting = undefined;
       this.refreshing = false;
       if (this.dirty) this.schedule(20);
     }
+    await reading;
   }
   async loadBoard(m: Member) {
     const query = { memberId: m.id, projectId: m.scope.id };
@@ -650,15 +778,15 @@ export class Client {
   }
   async older() {
     const { selected, timeline, moreBusy } = this.data;
-    if (!timeline?.more || moreBusy) return;
-    const g = this.generation;
+    if (!timeline?.more || moreBusy || this.data.historyPending || this.data.status !== 'ready') return;
+    const selection = this.selection;
     this.patch({ moreBusy: true });
     try {
       const page = await this.api.call('timeline', { sessionId: selected, before: timeline.after });
-      if (g === this.generation && this.data.selected === selected && this.data.timeline)
+      if (selection === this.selection && this.data.selected === selected && this.data.timeline)
         this.patch({ timeline: mergePages(page, this.data.timeline) });
     } finally {
-      if (g === this.generation && this.data.selected === selected) this.patch({ moreBusy: false });
+      if (selection === this.selection && this.data.selected === selected) this.patch({ moreBusy: false });
     }
   }
   async inspect(provider?: Member['provider'], maxAge = 0) {
@@ -690,6 +818,7 @@ export class Client {
   focused(active: boolean) {
     if (active === this.foreground) return;
     this.foreground = active;
+    if (active) this.scheduleAttention();
     if (this.data.status === 'ready' && this.data.notificationSettings) void this.register();
   }
   hasNotificationTarget() {
@@ -699,6 +828,7 @@ export class Client {
     if (
       !this.data.notificationSettings ||
       this.viewing !== sessionId ||
+      this.data.historyPending ||
       !this.foreground ||
       this.suspended ||
       this.data.status !== 'ready' ||

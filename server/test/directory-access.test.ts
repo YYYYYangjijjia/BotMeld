@@ -171,6 +171,46 @@ test('a write request cannot be turned into a standing grant by an answer', asyn
   );
   await request(admin, '/commands', { ...answer, id: 'declined', answer: { decision: 'decline' } });
 });
+test('remembering a read resolves other live reads for the same Bot, not another Bot', async (t) => {
+  const { app, admin, task, chat } = await suite(t);
+  const first = task('alice', 'study one', 'folder-request');
+  const second = task('alice', 'study two', 'folder-request');
+  await chat('bob', 'Test folder request');
+  const pending = () => app.decisions.list().items;
+  await until(() => pending().length === 3);
+  const q = pending().find(r => r.taskId === first)!;
+  const other = pending().find(r => r.taskId === second)!;
+  const unrelated = pending().find(r => r.executorSession === 'bob')!;
+  await request(admin, '/commands', {
+    id: 'share-read', kind: 'answer', sessionId: 'alice', requestId: q.requestId, revision: q.revision,
+    answer: { decision: 'accept', rememberRead: true },
+  });
+  await app.sweep();
+  await until(() => app.decisions.records.get(other.requestId)?.phase === 'applied');
+  assert.equal(app.decisions.get(other.requestId)?.routingReason, 'automatic_policy');
+  assert.deepEqual(pending().map(r => r.requestId), [unrelated.requestId]);
+  assert.ok(!app.inbox.page('viewer').items.some(r => r.requestId === other.requestId && !r.closed));
+});
+test('a sibling folder is still a separate actionable approval after remembering a read', async t => {
+  const { app, admin, task, root, bot, dir } = await suite(t);
+  mkdirSync(join(root, 'Other'));
+  const first = task('alice', 'study notes', 'folder-request');
+  const second = task('alice', 'read other', 'other-folder-request');
+  const prompt = (id: string) => app.decisions.list('alice').items.find(r => r.taskId === id)!;
+  const remember = (id: string, q: ReturnType<typeof prompt>) => request(admin, '/commands', {
+    id, kind: 'answer', sessionId: 'alice', requestId: q.requestId, revision: q.revision,
+    answer: { decision: 'accept', rememberRead: true },
+  });
+  await until(() => !!prompt(first) && !!prompt(second));
+  const before = prompt(second);
+  await remember('one-read', prompt(first));
+  const next = prompt(second);
+  assert.equal(next.requestId, before.requestId);
+  assert.notEqual(next.revision, before.revision);
+  await assert.rejects(remember('outdated', before), /stale_request/);
+  await remember('two-read', next);
+  assert.equal(dir.read(bot.id).items.find(r => r.path === 'Data/Other')?.custom, 'read');
+});
 test('remembering a Worker read uses the task owner and rejects a stale approval', async (t) => {
   const { task, app, admin, worker, save, bot, dir, script } = await suite(t);
   const id = task('alice', 'study', 'folder-request');
@@ -224,11 +264,17 @@ test('reused project worker follows live rules of its current task owner', async
       .tools(state)
       .find((tool) => tool.name === 'directory_files')!
       .run({ path: 'Data/Study/note.md' }, new AbortController().signal);
+  const inspect = () => dir.tools(state).find(tool=>tool.name==='directory_inspect')!
+    .run({action:'usage',path:'Data'},new AbortController().signal);
   save('Data', 'read', a.memberId);
   await assert.rejects(read(), /request_required/);
+  await assert.rejects(inspect(), /request_required/);
   save('Data', 'read', b.memberId);
   assert.match(await read(), /hello/);
+  assert.match(await inspect(),/note.md/);
+  const inFlight = inspect();
   save('Data', 'none', b.memberId);
+  await assert.rejects(inFlight, /denied/);
   await assert.rejects(read(), /denied/);
   assert.throws(() => app.directories!.read(executor.id), /bot_required/);
 });
@@ -516,4 +562,47 @@ test('personal server account uses an unruled writable root and respects narrowe
   assert.equal(readFileSync(join(sub,'account.txt'),'utf8'),'saved');
   save('Data/Study','read',memberId);
   assert.match(await edit('blocked.txt'),/denied/);
+});
+
+test('read-only directory discovery, disk, metadata and usage respect child rules and links', async t => {
+  const {script,save,root,sub,bot}=await suite(t);
+  const inspect=(action:string,path='Data',options:Record<string,unknown>={})=>
+    script('alice','directory_inspect',{action,path,...options});
+  assert.match(await inspect('disk'),/request_required/);
+  save('Data','read',bot.id);
+  mkdirSync(join(root,'Restricted'));
+  writeFileSync(join(root,'Restricted','unreleased.pdf'),'not for this task');
+  save('Data/Restricted','none',bot.id);
+  symlinkSync('../Restricted',join(sub,'shortcut'));
+  linkSync(join(sub,'note.md'),join(sub,'second.md'));
+  writeFileSync(join(sub,'article.PDF'),'paper text');
+  writeFileSync(join(sub,'.secret'),'hidden');
+  const listing=JSON.parse(await script('alice','directory_files',{path:'Data/Study'}));
+  const pdf=listing.items.find((i:{name:string})=>i.name==='article.PDF');
+  assert.equal(pdf.type,'file');
+  assert.equal(pdf.bytes,10);
+  assert.ok(pdf.updatedAt>0);
+  assert.equal(pdf.mode,'read');
+  assert.equal(JSON.parse(await inspect('stat','Data/Study/shortcut')).type,'symlink');
+  assert.equal(JSON.parse(await inspect('stat','Data/Study/article.PDF')).bytes,10);
+  for(const path of ['Data/Study/shortcut','Data/Study/../Restricted','Data/Restricted','Data/Study/.secret'])
+    assert.doesNotMatch(await inspect('usage',path),/totals|unreleased/);
+  const disk=JSON.parse(await inspect('disk'));
+  assert.ok(disk.totalBytes>disk.availableBytes&&disk.type&&disk.usedBytes>0);
+  const result=JSON.parse(await inspect('usage'));
+  assert.equal(result.totals.files,2);
+  assert.equal(result.totals.directories,1);
+  assert.equal(result.skipped.hardLinkDuplicates,1);
+  assert.equal(result.skipped.symlinks,1);
+  assert.equal(result.complete,false);
+  assert.doesNotMatch(JSON.stringify(result),/Restricted|unreleased|secret/);
+  assert.equal(result.files[0].logicalBytes,10);
+  assert.equal(result.directories[0].path,'Study');
+  const filtered=JSON.parse(await inspect('usage','Data',{extensions:['.pdf'],minBytes:7,modifiedAfter:1,depth:0}));
+  assert.equal(filtered.totals.logicalBytes,10);
+  assert.equal(filtered.directories.length,0);
+  assert.equal(filtered.byExtension[0].extension,'pdf');
+  assert.match(await inspect('stat','Data',{content:'write'}),/unknown_field/);
+  assert.match(await inspect('usage','Data',{top:0}),/invalid/);
+  assert.match(await inspect('disk','Data/Restricted'),/denied/);
 });

@@ -95,6 +95,7 @@ export function connectionLabel(connection: Connection) {
   return connection.sshHost ? 'SSH · ' + connection.sshHost : connection.origin;
 }
 export type Frame =
+  | { kind: 'memoryWarning' }
   | { kind: 'lifecycle'; active: boolean }
   | { kind: 'voice'; event: import('./speech.ts').VoiceOutput }
   | { kind: 'ready'; key: string }
@@ -133,6 +134,7 @@ export type PreviewDirectory = {
 export type PreviewResult = PreviewDirectory | Uint8Array<ArrayBuffer> | null;
 export interface Platform {
   previewCache?(command:PreviewCommand):Promise<Reply<PreviewResult>>;
+  historyCache?(command: PreviewCommand, deviceId: string, instanceId: string): Promise<Reply<PreviewResult>>;
   kind?: 'windows' | 'ios' | 'android';
   notificationPermission?(): Promise<Reply<SystemPermission>>;
   dismiss?(item: string): void;
