@@ -597,6 +597,18 @@ test('a job can fall back to a single human approval, and an edited script canno
   assert.notEqual(app.decisions.records.get(q!.requestId)?.phase, 'applied');
 });
 
+test('an unresolved detached script needs a single owner decision even with project trust', async (t) => {
+  const { starts, app, sid, brief, file, task } = auditProject(t);
+  const { version } = app.harness!.read({ projectId: 'study' }).commandTrust!;
+  app.harness!.save({ projectId: 'study', version, commandTrust: true }, 'server');
+  writeFileSync(file, 'import os\nprint(os.environ.get("LANG"))');
+  const id = task(sid, 'owner approves', brief);
+  await until(() => starts.length === 1);
+  const [q] = app.decisions.records.recent(id);
+  assert.equal(q!.referral?.choice, 'accept');
+  assert.ok(q!.request.kind === 'approval' && q!.request.job?.reviewable && !q!.request.humanOnly);
+});
+
 test('a sensitive script is held for a human even with project trust', async (t) => {
   const { starts, app, sid, brief, file, task } = auditProject(t);
   const { version } = app.harness!.read({ projectId: 'study' }).commandTrust!;

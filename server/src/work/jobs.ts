@@ -462,7 +462,8 @@ export class BackgroundJobs {
         const bytes = readFileSync(fd);
         const sha256 = createHash('sha256').update(bytes).digest('hex');
         const impact=this.protection && inspectOperation(this.protection,{command,cwd,script:bytes.toString()});
-        const sensitive = !!impact && impact.kind!=='ordinary' || (!this.harness?.effective(owner).account && (needsHuman(command) || needsHuman(bytes.toString())));
+        const sensitive = !this.harness?.effective(owner).account &&
+          (needsHuman(command) || needsHuman(bytes.toString()));
         return { cwd, sha256, sensitive,impact };
       } finally {
         closeSync(fd);
@@ -488,6 +489,7 @@ export class BackgroundJobs {
       nodeId: string | undefined,
       command: string,
       launch: NonNullable<Operation['launch']>;
+    let hit: ReturnType<typeof inspectOperation> | undefined;
     let needsReview = false,
       sensitive = false;
     if (a.delegated !== undefined) {
@@ -512,6 +514,7 @@ export class BackgroundJobs {
         const script = this.scriptPlan(m, t, command);
         const trusted = this.harness?.allowsJob(m, owner, command);
         if (!script && !trusted) throw new Fault('job_forbidden', 403);
+        hit = script?.impact;
         sensitive = !!script?.sensitive;
         needsReview = !trusted || sensitive;
         launch = {
@@ -529,8 +532,12 @@ export class BackgroundJobs {
         sensitive = needsHuman(profile.argv.join(' '));
       }
     }
-    const hit=this.protection && 'argv' in launch ? inspectOperation(this.protection,{argv:launch.argv,command:launch.argv.join(' '),cwd:launch.cwd}):undefined;
-    if(hit && hit.kind!=='ordinary'){sensitive=true;needsReview=true;}
+    if (!hit && this.protection && 'argv' in launch)
+      hit = inspectOperation(this.protection, { argv: launch.argv, command: launch.argv.join(' '), cwd: launch.cwd });
+    if (hit && hit.kind !== 'ordinary') {
+      needsReview = true;
+      if (hit.kind !== 'uncertain') sensitive = true;
+    }
     const launchHash = digest([host, 'argv' in launch ? { cwd: launch.cwd, argv: launch.argv } : launch]);
     const row = this.db
       .prepare(
@@ -635,7 +642,7 @@ export class BackgroundJobs {
           cwd: plan.launch.cwd,
           job,
           choices: ['decline', 'accept'],
-          ...(plan.hit&&plan.hit.kind!=='ordinary'&&{humanOnly:true as const}),
+          ...(plan.hit && !['ordinary', 'uncertain'].includes(plan.hit.kind) && { humanOnly: true as const }),
           detail: (plan.hit?.reason??'') + (last
             ? '上次作业已结束（' +
               last.status +

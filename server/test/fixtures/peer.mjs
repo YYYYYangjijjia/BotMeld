@@ -627,9 +627,9 @@ for await (const line of input) {
         break;
       }
       if(text==='ask-service'){answer('是否执行 systemctl reload example-web？');break;}
-      if(['service-gate','可以','授权执行 systemctl reload example-web'].includes(text)){
+      if(['service-gate','uncertain-gate','可以','授权执行 systemctl reload example-web'].includes(text)){
         send({id:'service-gate',method:'item/commandExecution/requestApproval',params:{threadId,turnId,
-          itemId:'service-action',command:'systemctl reload example-web',cwd:process.cwd(),availableDecisions:['accept','decline']}});
+          itemId:'service-action',command:text==='uncertain-gate'?'project-inspector --summary':'systemctl reload example-web',cwd:process.cwd(),availableDecisions:['accept','decline']}});
         break;
       }
       if(text==='probe-policy'){

@@ -26,7 +26,7 @@ type Environment = {
 };
 
 type Request = { argv?: readonly string[]; command?: string; cwd?: string; files?: FileAction[]; script?: string };
-const priority = { ordinary: 0, uncertain: 1, destructive: 2, service: 3, builtin: 4 };
+const priority = { ordinary: 0, uncertain: 1, credential: 2, destructive: 3, service: 4, builtin: 5 };
 type Impact = { kind: keyof typeof priority; reason: string; serviceId?: string };
 const server = /^botmeld(?:-(?:server|desktop))?(?:\.service)?$/i;
 const hostPower = /^(?:halt|poweroff|reboot|shutdown|kexec|soft-reboot|suspend|hibernate|hybrid-sleep)$/;
@@ -54,7 +54,7 @@ const unitName = (s: string) => s.replace(/\.service$/, '');
 
 // Split literal arguments before interpreting them. In particular, text passed
 // to grep/echo must not become a command just because it contains a separator.
-function parse(text: string, run: (words: string[]) => void, write: (path: string) => void, unknown: () => void) {
+function parse(text: string, run: (words: string[], body?: string) => void, write: (path: string) => void, unknown: () => void) {
   let quote = '',
     word = '',
     started = false,
@@ -85,6 +85,28 @@ function parse(text: string, run: (words: string[]) => void, write: (path: strin
     } else if (!quote && c === '#' && !started) {
       const end = text.indexOf('\n', i);
       i = (end < 0 ? text.length : end) - 1;
+    } else if (!quote && c === '<' && text[i + 1] === '<') {
+      // Consume only this heredoc, preserving preceding cd and following commands.
+      // Python operators, strings and comments must not become shell commands.
+      flush();
+      const header = /^<<[ \t]*(['"]?)(\w+)\1[ \t]*\n/.exec(text.slice(i));
+      if (!header || !words.length) {
+        unknown();
+        continue;
+      }
+      const start = i + header[0].length;
+      const end = new RegExp('^' + header[2] + '$', 'gm');
+      end.lastIndex = start;
+      const marker = end.exec(text);
+      if (!marker) {
+        unknown();
+        continue;
+      }
+      const body = text.slice(start, marker.index);
+      if (!header[1] && /[\x60$\\]/.test(body)) unknown();
+      run(words, body);
+      words = [];
+      i = end.lastIndex - 1;
     } else if (!quote && c === '>') {
       if (/^\d+$/.test(word)) {
         word = '';
@@ -136,7 +158,8 @@ export function serviceImpact(input: Request, env: Environment): Impact {
   }
 
   function path(target: string, remove = false, ancestors = true) {
-    if (!target || /[$*?[\]{}~\0]/.test(target) || (!isAbsolute(target) && !cwd)) return unknown();
+    if (!target || /[$*?[\]{}~\0]/.test(target) || (!isAbsolute(target) && !cwd))
+      return remove ? destructive() : unknown();
     const file = resolve(cwd ?? '/', target);
     const affects = (resource: string) => {
       const root = resolve('/', resource);
@@ -255,7 +278,7 @@ export function serviceImpact(input: Request, env: Environment): Impact {
     if (/\b(?:db|conn|cursor)\.execute\(/.test(code)) unknown();
   }
 
-  function run(words: string[], depth: number) {
+  function run(words: string[], depth: number, body?: string) {
     if (depth > 6) return unknown();
     let i = 0;
     while (i < words.length) {
@@ -288,6 +311,15 @@ export function serviceImpact(input: Request, env: Environment): Impact {
       const n = args.findIndex((v) => keys.includes(v) || keys.includes(v.split('=')[0]!));
       return n < 0 ? undefined : (args[n]!.split('=')[1] ?? args[n + 1]);
     };
+    if (body !== undefined) {
+      if ((interpreter.test(cmd) || shell.test(cmd)) && args.every((v) => /^-[BuEIs]*$/.test(v))) {
+        if (shell.test(cmd)) command(body, depth + 1);
+        else script(body, depth + 1);
+        return;
+      }
+      // A remote interpreter or a filter can have different stdin semantics.
+      unknown();
+    }
     if (hostPower.test(cmd) || (/^(?:init|telinit)$/.test(cmd) && /^(?:0|6)$/.test(first)))
       return builtin('host_power');
     if (cmd === 'hostname' && !args.length) return;
@@ -305,12 +337,12 @@ export function serviceImpact(input: Request, env: Environment): Impact {
         /(?:^|\/)(?:id_rsa|id_ed25519|id_ecdsa|credentials\.json|\.credentials\.json|\.netrc|\.env)$/.test(p),
       )
     )
-      unknown();
+      note('credential', 'credential_access');
     if (
       /^(?:cat|cp|less|head|tail|base64)$/.test(cmd) &&
       names.some((p) => /\/(?:\.ssh\/id_[^/]+|\.aws\/credentials)$/.test(p))
     )
-      unknown();
+      note('credential', 'credential_access');
     if (cmd === 'cd') {
       if (!first || /[$~]/.test(first) || (!cwd && !isAbsolute(first))) return unknown();
       cwd = resolve(cwd ?? '/', first);
@@ -485,13 +517,7 @@ export function serviceImpact(input: Request, env: Environment): Impact {
   function command(text: string, depth: number) {
     if (!text.trim() || text.includes('\0') || depth > 6) return unknown();
     const base = cwd;
-    const inline = text.match(
-      /^\s*(python[\d.]*|node|(?:ba)?sh)(?:\s+-[BuEIs]+)*\s*-?\s*<<\s*['"]?(\w+)['"]?\s*\n([\s\S]*?)\n(\w+)\s*$/,
-    );
-    if (inline && inline[2] === inline[4]) {
-      if (shell.test(inline[1]!)) command(inline[3]!, depth + 1);
-      else script(inline[3]!, depth + 1);
-    } else parse(text, (words) => run(words, depth), path, unknown);
+    parse(text, (words, body) => run(words, depth, body), path, unknown);
     cwd = base;
   }
 

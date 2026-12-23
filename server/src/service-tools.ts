@@ -245,7 +245,7 @@ export function serviceTools(app: Runtime, state: State, member: Member): LocalT
               if (typeof a.command !== 'string' || typeof a.cwd !== 'string')
                 throw new Fault('protection_invalid', 400);
               const hit = inspectOperation(registry, { command: a.command, cwd: a.cwd });
-              if (hit.kind === 'uncertain') return 'Target unresolved. Request review at execution time. Continue independent work.';
+              if (hit.kind === 'uncertain') return 'Target unresolved. Use the normal command tool. Existing Bot permissions or a task owner review apply. No advance grant issued.';
               if (hit.kind === 'ordinary') return 'No extra protection approval needed. Use normal permissions.';
               const id = registry.propose(
                 who,
