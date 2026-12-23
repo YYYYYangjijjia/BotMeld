@@ -191,7 +191,7 @@ export function MonitorDock() {
   const list = useRef<HTMLDivElement>(null);
   const drag = useRef<{id:number; y:number; height:number}>(undefined);
   const [moving, resize] = useState<number>();
-  const [bounds, measure] = useState({height:0,max:156});
+  const [max, setMax] = useState(156);
   const adjustable = hasPins && !prefs.collapsed && !phone;
   const sort = usePinOrder(adjustable ? order : [], (a, b) => {
     setPrefs({...prefs, pins:prefs.pins.map(id => id === a ? b : id === b ? a : id)});
@@ -202,28 +202,27 @@ export function MonitorDock() {
     if (!adjustable || !cards || !directory) return;
     const observer = new ResizeObserver(() => {
       // Leave room for the conversation list, even with update notices visible.
-      const max = Math.max(gridHeight(1, minRow), Math.floor(cards.clientHeight + directory.clientHeight - 112));
-      measure({ height:cards.clientHeight, max });
+      setMax(Math.max(gridHeight(1, minRow), Math.floor(cards.clientHeight + directory.clientHeight - 112)));
     });
     observer.observe(cards);
     observer.observe(directory);
     return () => { observer.disconnect(); drag.current=undefined; resize(undefined); };
   }, [adjustable]);
   // Only scroll when even the minimum rows would crowd out the chat list.
-  const min = Math.min(bounds.max, gridHeight(rows, minRow));
-  const clamp = (n:number) => Math.min(bounds.max, Math.max(min,Math.round(n)));
+  const min = Math.min(max, gridHeight(rows, minRow));
+  const clamp = (n:number) => Math.min(max, Math.max(min,Math.round(n)));
   const preferred = gridHeight(rows, rows === 1 ? 82 : rows === 2 ? 73 : 62);
   const height = clamp(moving ?? prefs.height ?? preferred);
   return (
     <section className="mon-dock" aria-label={tr("置顶监控")}>
       {adjustable && <div className="mon-resize" role="separator" aria-orientation="horizontal" tabIndex={0}
         aria-label={tr('调整状态概览高度')} title={tr('上下拖动调整高度，双击恢复默认')}
-        aria-valuemin={min} aria-valuemax={bounds.max} aria-valuenow={clamp(bounds.height)}
+        aria-valuemin={min} aria-valuemax={max} aria-valuenow={height}
         data-dragging={moving !== undefined || undefined}
         onPointerDown={e=>{
           if(e.button!==0 || drag.current) return;
           e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current={id:e.pointerId,y:e.clientY,height:bounds.height};
+          drag.current={id:e.pointerId,y:e.clientY,height};
         }}
         onPointerMove={e=>{
           const start=drag.current;
@@ -241,7 +240,7 @@ export function MonitorDock() {
         onKeyDown={e=>{
           if(!['ArrowUp','ArrowDown','Home','End','Enter'].includes(e.key)) return;
           e.preventDefault();
-          const n = e.key==='Home'?min:e.key==='End'?bounds.max:bounds.height+(e.key==='ArrowUp'?20:-20);
+          const n = e.key==='Home'?min:e.key==='End'?max:height+(e.key==='ArrowUp'?20:-20);
           setPrefs({...prefs,height:e.key==='Enter'?undefined:clamp(n)});
         }} />}
 
