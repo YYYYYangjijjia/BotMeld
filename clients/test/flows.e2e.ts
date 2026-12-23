@@ -218,7 +218,7 @@ test('about and update controls are independent of server pairing', async (t) =>
 });
 
 test(
-  'native window controls follow all six appearances and leave the workbench and dialogs below the caption',
+  'native window controls follow all official palettes and leave the workbench and dialogs below the caption',
   { timeout: 25000, skip: process.platform !== 'win32' && process.platform !== 'linux' },
   async (t) => {
     const { p, instance, size, button } = await open(t);
@@ -231,7 +231,9 @@ test(
     assert.ok(height > 0);
     assert.equal((await p.locator('.shell').boundingBox())!.y, height);
     const seen = new Set<string>();
-    for (const theme of ['暖陶', '星砚雅青', '雾蓝']) {
+    for (const theme of ['暖陶', '星砚雅青', '雾蓝', '绯樱砚', '墨韵白', '紫藤雾', '暮紫青柠', '石绿鎏金']) {
+      await p.locator('.nav-bottom .palette-trigger').click();
+      await button(theme).focus();
       await button(theme).click();
       for (let i = 0; i < 2; i++) {
         await button('切换明暗').click();
@@ -240,10 +242,10 @@ test(
           BrowserWindow.getAllWindows()[0]!.getBackgroundColor(),
         );
         assert.equal(native.toLowerCase(), expected.toLowerCase());
-        seen.add(native);
+        seen.add(await p.evaluate(() => document.body.className));
       }
     }
-    assert.equal(seen.size, 6);
+    assert.equal(seen.size, 16);
     await button('设置').click();
     await size(800, 530);
     const dialog = p.locator('dialog[open]');
@@ -1355,6 +1357,7 @@ test('monitor dock fits even and odd pin counts at compact heights without clipp
     });
     assert.deepEqual(result, {count:n, full:n%2, bad:[]}, mode + ' ' + JSON.stringify(result));
   };
+  await p.locator('.nav-bottom .palette-trigger').click();
   await button('暖陶').click();
   await button('切换明暗').click();
   await dock.locator('.mon-host').waitFor();

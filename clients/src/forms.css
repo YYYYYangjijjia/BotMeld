@@ -380,7 +380,7 @@ kbd {
   overflow: hidden;
 }
 .meter progress::-webkit-progress-value {
-  background: var(--ok);
+  background: var(--bm-progress, var(--ok));
   border-radius: 6px;
 }
 .search-bar {

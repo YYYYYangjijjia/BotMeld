@@ -95,6 +95,7 @@ export type Sheet =
 export const themes = [
   ['mist', '雾蓝'], ['warm', '暖陶'], ['astral', '星砚雅青'],
   ['graphite', '墨韵白'], ['rose', '绯樱砚'], ['wisteria', '紫藤雾'],
+  ['yuzu', '暮紫青柠', '撞色'], ['jade', '石绿鎏金', '撞色'],
 ] as const;
 export type Theme = typeof themes[number][0];
 type Workspace = {

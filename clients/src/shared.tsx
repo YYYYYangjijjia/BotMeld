@@ -1,11 +1,15 @@
 import { tr, locale } from './locale.ts';
 import { copyText } from './platform.ts';
-import { memo, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   BookOpen,
   BriefcaseBusiness,
   Check,
   ChevronRight,
+  ChevronLeft,
+  ChevronUp,
+  Sun,
+  Moon,
   CodeXml,
   Copy,
   FileText,
@@ -20,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { Member, Project, Prop } from './api.ts';
 import { imageFor, pets, type Mood } from './portraits.ts';
+import { paletteRail } from './paletteRail.ts';
 import { themes, useUI } from './context.ts';
 
 export const projectIcons: Record<string, LucideIcon> = {
@@ -242,21 +247,98 @@ export function Footer({
     </footer>
   );
 }
-export function Swatches() {
-  const { theme, setTheme } = useUI();
+export function Swatches({ layout = 'desktop' }: { layout?: 'desktop' | 'mobile' | 'settings' }) {
+  const { theme, setTheme, dark, setDark } = useUI();
+  const floating = layout === 'desktop';
+  const [expanded, expand] = useState(false);
+  const [hovered, hover] = useState<number>();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const rail = useRef<ReturnType<typeof paletteRail>>(undefined);
+  const id = useId();
+  const visible = !floating || expanded;
+  const current = themes.findIndex(([key]) => key === theme);
+  const [, label, kind = '单色'] = themes[floating && hovered != null ? hovered : current]!;
+  const name = tr(themes[current]![1]);
+
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const controls = paletteRail(strip.current!, panel.current!);
+    rail.current = controls;
+    return () => {
+      controls.destroy();
+      rail.current = undefined;
+    };
+  }, [visible]);
+
+  useLayoutEffect(() => {
+    rail.current?.center(current);
+  }, [current]);
+
+  useLayoutEffect(() => {
+    if (!expanded) return;
+    const outside = (e: Event) => {
+      if (!panel.current?.parentElement?.contains(e.target as Node)) expand(false);
+    };
+    const close = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      e.preventDefault();
+      expand(false);
+      trigger.current?.focus({ preventScroll: true });
+    };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', outside, true);
+    document.addEventListener('keydown', close, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('focusin', outside, true);
+      document.removeEventListener('keydown', close, true);
+    };
+  }, [expanded]);
+
   return (
-    <div className="swatches" role="group" aria-label={tr("色系")}>
-      {themes.map(([key, label]) => (
-        <button
-          key={key}
-          type="button"
-          aria-label={tr(label)}
-          title={tr(label)}
-          aria-pressed={theme === key}
-          className={key}
-          onClick={() => setTheme(key)}
-        />
-      ))}
+    <div className={'palette-picker ' + layout} data-open={visible}
+      onKeyDown={e => {
+        if (!visible || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        rail.current?.advance(e.key === 'ArrowLeft' ? -1 : 1, true);
+      }}>
+      {floating && (
+        <button className="palette-trigger" type="button" ref={trigger} aria-expanded={expanded}
+          aria-controls={id} aria-label={tr('色系') + ' · ' + name} title={name}
+          onClick={() => { hover(undefined); expand(!expanded); }}>
+          <i className={'sample ' + theme} /><ChevronUp size={12} />
+        </button>
+      )}
+      <div className="palette-panel" ref={panel} id={id} role="group" aria-label={tr('配色')} inert={!visible}>
+        <div className="palette-caption">
+          {floating ? <><strong>{tr(label)}</strong><span>{tr(kind)}</span></> :
+            <><strong>{layout === 'mobile' ? tr('外观与配色') : tr('配色')}</strong>
+              <span aria-live="polite">{name} · {tr(kind)}</span></>}
+        </div>
+        <div className="palette-controls">
+          {layout === 'mobile' &&
+            <Icon label={tr('切换明暗')} icon={dark ? Sun : Moon} onClick={() => setDark(!dark)} />}
+          <button type="button" className="palette-arrow" aria-label={tr('上一套配色')}
+            onClick={() => rail.current?.advance(-1)}><ChevronLeft size={16} /></button>
+          <div className="swatches" ref={strip} role="group" aria-label={tr('色系')}>
+            {themes.map(([key, text], i) => (
+              <button key={key} type="button" aria-label={tr(text)} title={tr(text)}
+                aria-pressed={theme === key}
+                onPointerEnter={e => { if (floating && e.pointerType === 'mouse') hover(i); }}
+                onPointerLeave={() => hover(undefined)}
+                onClick={() => { if (theme === key) rail.current?.center(i); else setTheme(key); }}>
+                <i className={'sample ' + key} />
+              </button>
+            ))}
+          </div>
+          <button type="button" className="palette-arrow" aria-label={tr('下一套配色')}
+            onClick={() => rail.current?.advance(1)}><ChevronRight size={16} /></button>
+        </div>
+      </div>
     </div>
   );
 }

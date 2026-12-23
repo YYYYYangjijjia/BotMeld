@@ -37,7 +37,7 @@
   flex: none;
 }
 .tabs button[aria-pressed='true'] {
-  color: var(--ink);
+  color: var(--bm-active-tab, var(--ink));
   background: transparent;
   font-weight: 600;
   border-bottom-color: var(--accent);

@@ -509,7 +509,7 @@ const pages = {
 export function MobileHome({ page, selectPage }: {
   page: HomePage; selectPage: (p: HomePage) => void;
 }) {
-  const { members, home, data, open, go, showProject, dark, setDark, online } = useUI();
+  const { members, home, data, open, go, showProject, online } = useUI();
   const [directory, setDirectory] = useState(false);
   const positions = useRef(new Map<string, number>());
   const deck = useRef<HTMLDivElement>(null);
@@ -771,12 +771,8 @@ export function MobileHome({ page, selectPage }: {
                 onClick={() => open({ kind: 'devices' })}
               />
               <Row icon={Settings2} titleText={tr('设置')} onClick={() => open({ kind: 'settings' })} />
-              <div className="mobile-appearance row">
-                <Icon label={tr('切换明暗')} icon={dark ? Sun : Moon} onClick={() => setDark(!dark)} />
-                <span className="fill" />
-                <Swatches />
-              </div>
             </div>
+            <Swatches layout="mobile" />
           </>
         )}
       </>

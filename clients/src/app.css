@@ -69,7 +69,12 @@ body.dark .brand img {
   filter: brightness(1.85) saturate(0.7);
 }
 ::selection {
-  background: var(--ring);
+  background: var(--bm-selection, var(--ring));
+  color: var(--bm-selection-ink, inherit);
+}
+.search-bar + div mark {
+  background: var(--bm-selection, var(--ring));
+  color: var(--bm-selection-ink, inherit);
 }
 :focus-visible {
   outline: 2px solid var(--accent);
@@ -242,7 +247,7 @@ button.subtle {
   border: 1px solid transparent;
 }
 button.primary {
-  background: var(--accent);
+  background: var(--bm-text-button, var(--accent));
   color: var(--bm-accent-ink);
 }
 button.secondary {
@@ -760,7 +765,7 @@ button.primary.wide {
     background-color: var(--hover);
   }
   button.primary:hover:not(:disabled) {
-    background-color: color-mix(in srgb, var(--accent) 90%, var(--ink));
+    background-color: color-mix(in srgb, var(--bm-text-button, var(--accent)) 90%, var(--ink));
   }
   button.subtle:hover:not(:disabled) {
     background-color: var(--ring);

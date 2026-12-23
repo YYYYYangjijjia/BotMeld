@@ -103,6 +103,7 @@ test('project roster aligns add with six avatars, preserves titles and fades the
     if (process.env.BM_SCREENSHOTS)
       await panel.screenshot({path:join(process.env.BM_SCREENSHOTS, 'overview-' + name + '.png'),animations:'disabled'});
   };
+  await p.locator('.nav-bottom .palette-trigger').click();
   await p.getByRole('button',{name:'暖陶',exact:true}).click();
   await p.getByRole('button',{name:'切换明暗',exact:true}).click();
   await checkRow();
@@ -124,7 +125,7 @@ test('project roster aligns add with six avatars, preserves titles and fades the
   await p.locator('dialog[open]').waitFor();
 });
 
-test('six device palettes fit the narrow sidebar and phone, persist and reset invalid choices', { timeout: 35000 }, async t => {
+test('eight device palettes fit the narrow sidebar and phone, persist and reset invalid choices', { timeout: 55000 }, async t => {
   const s = await study(t);
   const { page:p, size, close, shot } = await desktop();
   t.after(close);
@@ -138,7 +139,7 @@ test('six device palettes fit the narrow sidebar and phone, persist and reset in
   const footer = p.locator('.nav-bottom');
   await footer.waitFor();
   assert.equal(await p.evaluate(() => localStorage.getItem('palette')), 'mist');
-  const additions = [['graphite','墨韵白'], ['rose','绯樱砚'], ['wisteria','紫藤雾']];
+  const additions = [['graphite','墨韵白'], ['rose','绯樱砚'], ['wisteria','紫藤雾'], ['yuzu','暮紫青柠'], ['jade','石绿鎏金']];
   for (const phone of [false, true]) {
     const area = phone ? p.locator('.mobile-home') : footer;
     const button = (name:string) => area.getByRole('button', { name, exact:true });
@@ -146,16 +147,105 @@ test('six device palettes fit the narrow sidebar and phone, persist and reset in
       await size(320, 568);
       await p.reload();
       await button('我的').click();
-      await button('紫藤雾').waitFor();
-      assert.equal(await button('紫藤雾').getAttribute('aria-pressed'), 'true');
     }
-    const swatches = area.locator('.swatches:visible');
-    assert.equal(await swatches.locator('button').count(), 6);
+    const trigger = area.locator('.palette-trigger');
+    const row = area.locator('.swatches');
+    const picker = area.locator('.palette-picker');
+    await picker.scrollIntoViewIfNeeded();
+    const position = await picker.boundingBox();
+    if (!phone) await trigger.click();
+    await row.hover();
+    await picker.locator('.palette-panel').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    assert.equal(await row.evaluate(el => {
+      const rail = el.getBoundingClientRect();
+      return Array.from(el.querySelectorAll('.sample')).filter(dot=>{
+        const box=dot.getBoundingClientRect();
+        return box.left >= rail.left && box.right <= rail.right;
+      }).length;
+    }),5);
+    assert.match(await row.evaluate(el => getComputedStyle(el).maskImage), /linear-gradient/);
+    assert.equal(await row.locator('button').count(), 8);
+    if (phone) assert.equal(await button('石绿鎏金').getAttribute('aria-pressed'), 'true');
+    const prefix = phone ? 'phone' : 'desktop';
+    await shot(prefix + '-picker');
+    const activeName = phone ? '石绿鎏金' : '雾蓝';
+    const origin = (await button(activeName).boundingBox())!;
+    const rail = (await row.boundingBox())!;
+    const moves = (name: string) => p.waitForFunction(({name, x}) => {
+      const el = document.querySelector<HTMLElement>('.palette-picker[data-open=true] .swatches button[aria-label="' + name + '"]')!;
+      return Math.abs(el.getBoundingClientRect().x - x) < 0.35;
+    }, {name, x:origin.x});
+    await row.hover();
+    await p.mouse.wheel(0, phone ? 100 : -100);
+    await moves(phone ? '雾蓝' : '石绿鎏金');
+    await p.mouse.wheel(0, phone ? -100 : 100);
+    await moves(activeName);
+    await row.evaluate((el, step) => {
+      for (let i=0; i<10; i++) el.dispatchEvent(new WheelEvent('wheel', {deltaX: -step/10, cancelable:true, bubbles:true}));
+    }, origin.width);
+    await moves(phone ? '暮紫青柠' : '石绿鎏金');
+    await p.mouse.wheel(0, 100);
+    await moves(activeName);
+    await p.mouse.move(origin.x + origin.width / 2, rail.y + rail.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(origin.x - origin.width / 2, rail.y + rail.height / 2, { steps: 6 });
+    await p.mouse.up();
+    await moves(phone ? '雾蓝' : '暖陶');
+    assert.equal(await button(activeName).getAttribute('aria-pressed'), 'true');
+    if (phone) {
+      // Swipe far enough to trigger navigation from "Me" to "Projects" if the deck steals the gesture.
+      const cdp = await p.context().newCDPSession(p);
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled:true });
+      const x = rail.x + origin.width / 2, y = rail.y + rail.height / 2;
+      for (let i=0; i<=8; i++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: i ? 'touchMove' : 'touchStart',
+          touchPoints: [{x:x + i * origin.width / 4, y}],
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+      await moves('暮紫青柠');
+      assert.equal(await area.getAttribute('data-page'), 'me');
+      assert.equal(await trigger.count(), 0);
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled:false });
+      await cdp.detach();
+    }
+    await button('下一套配色').click();
+    await moves(phone ? activeName : '星砚雅青');
+    await button('上一套配色').click();
+    await moves(phone ? '暮紫青柠' : '暖陶');
+    if (!phone) {
+      await button('星砚雅青').hover();
+      assert.equal(await picker.locator('.palette-caption strong').innerText(), '星砚雅青');
+      await trigger.hover();
+      assert.equal(await picker.locator('.palette-caption strong').innerText(), activeName);
+      await p.keyboard.press('ArrowLeft');
+      await moves(activeName);
+      await p.keyboard.press('ArrowRight');
+      await moves('暖陶');
+      await p.keyboard.press('Escape');
+      assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+      assert.deepEqual(await picker.boundingBox(), position);
+      await trigger.click();
+      await button('暖陶').click();
+      await moves('暖陶');
+      await button('星砚雅青').click();
+      await moves('星砚雅青');
+      assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
+      await trigger.click();
+      assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+    }
     for (const [key,label] of additions) {
+      if (!phone) await trigger.click();
+      await button(label).focus();
       await button(label).click();
+      await moves(label);
+      if (!phone) assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
+      else assert.match(await picker.locator('.palette-caption').innerText(), new RegExp(label));
       for (let i=0; i<2; i++) {
         await button('切换明暗').click();
-        const reading = await swatches.evaluate(el => {
+        if (!phone) assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+        const reading = await picker.evaluate(el => {
           const css = getComputedStyle(document.body);
           const color = (name:string) => css.getPropertyValue('--bm-' + name).trim();
           function luminance(name:string) {
@@ -172,10 +262,10 @@ test('six device palettes fit the narrow sidebar and phone, persist and reset in
           const connection = row.querySelector('.connection');
           return {
             id:localStorage.getItem('palette'), mode:document.body.classList.contains('dark')?'dark':'light',
-            overflow:Math.max(row.scrollWidth-row.clientWidth, el.scrollWidth-el.clientWidth),
+            overflow:row.scrollWidth-row.clientWidth,
             clipped:connection && connection.scrollWidth>connection.clientWidth+1,
             ratios:[contrast('ink','bot-bubble'),contrast('user-ink','user-bubble'),
-              contrast('accent-ink','accent'),contrast('ink2','sidebar'),contrast('inline-ink','bot-bubble')],
+              contrast('accent-ink',color('text-button')?'text-button':'accent'),contrast('ink2','sidebar'),contrast('inline-ink','bot-bubble')],
           };
         });
         assert.equal(reading.id,key);
@@ -210,7 +300,9 @@ test('chat palettes keep wrapped code separate from code blocks and fit four-col
   const inline = p.locator('.theirs .bubble p code').last();
   await inline.waitFor();
   const button = (name:string) => p.getByRole('button', {name,exact:true});
-  for (const theme of ['暖陶','星砚雅青','雾蓝','墨韵白','绯樱砚','紫藤雾']) {
+  for (const theme of ['暖陶','星砚雅青','雾蓝','墨韵白','绯樱砚','紫藤雾','暮紫青柠','石绿鎏金']) {
+    await p.locator('.nav-bottom .palette-trigger').click();
+    await button(theme).focus();
     await button(theme).click();
     for (let i=0; i<2; i++) {
       await button('切换明暗').click();
@@ -529,6 +621,8 @@ test(
           if (scale === 1) {
             await d.size(1400, 850);
             for (const theme of ['暖陶', '星砚雅青', '雾蓝']) {
+              await p.locator('.nav-bottom .palette-trigger').click();
+              await button(theme).focus();
               await button(theme).click();
               for (let i = 0; i < 2; ++i) {
                 await button('切换明暗').click();

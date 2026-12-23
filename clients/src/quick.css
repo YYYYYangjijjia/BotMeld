@@ -20,7 +20,7 @@
   min-height: 36px;
 }
 .quick-preview.selected {
-  background: var(--paper);
+  background: var(--bm-nav-choice, var(--paper));
   box-shadow: var(--shadow);
 }
 .quick-preview:hover {
@@ -360,22 +360,6 @@
 .mobile-options .item {
   min-height: 53px;
   font-size: 15px;
-}
-.mobile-appearance {
-  padding: 6px 8px 6px 0;
-}
-.mobile-appearance .icon {
-  width: 38px;
-  height: 38px;
-}
-.mobile-appearance .swatches button {
-  width: 32px;
-  height: 32px;
-}
-.mobile-appearance .swatches button::before {
-  width: 22px;
-  height: 22px;
-  border-bottom-width: 11px;
 }
 .mobile-tabs .tab-mark {
   position: relative;
