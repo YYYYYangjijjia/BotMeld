@@ -47,8 +47,13 @@ export function serverAddress(raw: string) {
 }
 const id = (v: unknown) => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(v);
 export function problem(e: unknown) {
-  const cause = (e as { cause?: { code?: string } })?.cause;
-  if (/CERT|TLS|SELF_SIGNED|UNABLE_TO_VERIFY/.test(String(cause?.code))) return 'certificate_invalid';
+  // Fetch nests the network cause. WebSocket reports it directly.
+  const err = e as { cause?: { code?: string }; code?: string };
+  const code = String(err?.cause?.code ?? err?.code);
+  if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/.test(code)) return 'certificate_invalid';
+  if (/TLS|SSL/.test(code)) return 'handshake_failed';
+  if (code === 'EAI_AGAIN' || code === 'ENOTFOUND') return 'dns_failed';
+  if (code === 'ETIMEDOUT' || code === 'UND_ERR_CONNECT_TIMEOUT') return 'timeout';
   if (e instanceof Error) {
     if (['AbortError', 'TimeoutError'].includes(e.name)) return 'timeout';
     if (/^[a-z][a-z0-9_]{1,64}$/.test(e.message)) return e.message;
@@ -75,7 +80,10 @@ async function json(origin: string, path: string, body?: unknown, token?: string
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (response.status === 401) throw new Error('unauthorized');
-  if (!response.headers.get('content-type')?.startsWith('application/json')) throw new Error('not_botmeld');
+  if (!response.headers.get('content-type')?.startsWith('application/json')) {
+    if ([429,502,503,504].includes(response.status)) throw new Error('gateway_busy');
+    throw new Error('not_botmeld');
+  }
   const data = await response.json();
   if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : 'request_failed');
   return data;
@@ -389,7 +397,7 @@ export class Link {
       batch = [];
     };
     const heartbeat = setInterval(() => {
-      if (!alive) return socket.terminate();
+      if (!alive) return end('stream_lost');
       if (socket.readyState === WebSocket.OPEN) {
         alive = false;
         socket.ping();
@@ -427,11 +435,14 @@ export class Link {
           ? 'unauthorized'
           : res.statusCode === 409
             ? 'invalid_cursor'
-            : 'connection_lost',
+            : [429,502,503,504].includes(res.statusCode ?? 0) ? 'gateway_busy' : 'connection_lost',
       );
     });
-    socket.on('error', () => end('connection_lost'));
-    socket.on('close', () => end('connection_lost'));
+    socket.on('error', e => {
+      const reason = problem(e);
+      end(['dns_failed','handshake_failed','certificate_invalid','timeout'].includes(reason) ? reason : 'stream_lost');
+    });
+    socket.on('close', () => end('stream_lost'));
     return null;
   }
 }

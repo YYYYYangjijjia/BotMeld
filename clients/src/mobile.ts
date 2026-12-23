@@ -22,6 +22,7 @@ type Event =
       key: string;
       state: 'ready' | 'closed' | 'data';
       text?: string;
+      error?: string;
     };
 export interface NativeBridge {
   invoke(args: Params): Promise<{ data: unknown }>;
@@ -192,7 +193,10 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'))
       }
     }
     flush();
-    emit({ kind: 'closed', key: event.key, error: 'connection_lost' });
+    const reason = event.error;
+    emit({ kind: 'closed', key: event.key, error: reason &&
+      ['dns_failed','handshake_failed','certificate_invalid','timeout','gateway_busy'].includes(reason)
+      ? reason : 'stream_lost' });
   });
   async function cache(action: string, command: PreviewCommand, scope: Params = {}) {
     const request = command.kind === 'write'
