@@ -222,6 +222,30 @@
   .sheet[open] {
     animation: sheetSlideUp 0.22s var(--ease-standard);
   }
+  /* The mobile max-height above already accounts for the safe area and keyboard. */
+  .sheet[data-stable-height] {
+    height: var(--content-height);
+  }
+  .sheet[data-stable-height] > .sheet-body {
+    flex: 1;
+  }
+  .sheet-sections {
+    height: 100%;
+  }
+  .sheet-sections > .segments {
+    flex: none;
+  }
+  .sheet-sections > .sheet-section {
+    overflow: auto;
+    flex: 1;
+    margin: -5px;
+    padding: 5px;
+  }
+  .sheet-section .form > .actions:last-child {
+    bottom: -5px;
+    margin-bottom: -5px;
+    padding-bottom: 5px;
+  }
   .sheet.pulling {
     transition: none;
   }

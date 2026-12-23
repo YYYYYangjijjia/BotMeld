@@ -1,4 +1,4 @@
-import { LocalCacheLink } from './LocalPreviews.tsx';
+import { LocalCacheLink, LocalPreviews, useHasLocalCache } from './LocalPreviews.tsx';
 import { tr } from './locale.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Download, File, Image, Paperclip, Pin, PinOff, RefreshCw, Trash2, X } from 'lucide-react';
@@ -217,7 +217,24 @@ export function AttachmentView({ file }: { file: Part }) {
 }
 const age = (item: Stored) => item.accessedAt ?? item.submittedAt ?? item.updated;
 const old = (item: Stored) => !item.pinned && !!item.messageId && Date.now() - age(item) >= 30 * 86400000;
-export function Cache({ sid }: { sid?: string }) {
+export function CacheManager() {
+  const hasLocal = useHasLocalCache();
+  const [server, setServer] = useState(false);
+  if (!hasLocal) return <Cache embedded />;
+  return (
+    <div className="form sheet-sections">
+      <div className="segments" role="group" aria-label={tr('缓存位置')}>
+        <button type="button" aria-pressed={!server} onClick={() => setServer(false)}>{tr('本机缓存')}</button>
+        <button type="button" aria-pressed={server} onClick={() => setServer(true)}>{tr('服务器附件')}</button>
+      </div>
+      <div className="sheet-section scroll" key={server ? 'server' : 'device'}>
+        {server ? <Cache embedded /> : <LocalPreviews />}
+      </div>
+    </div>
+  );
+}
+
+export function Cache({ sid, embedded }: { sid?: string; embedded?: boolean }) {
   const { current, home, data, api, open, online, say } = useUI();
   const [sessionId, scope] = useState(sid);
   const [capacity, setCapacity] = useState<{ value: string; revision: number }>();
@@ -225,7 +242,7 @@ export function Cache({ sid }: { sid?: string }) {
   const [filter, setFilter] = useState<'all' | 'cold' | 'keep'>('all');
   const [selected, select] = useState<Record<string, number>>({});
   const { busy, run } = useAction();
-  const local = <LocalCacheLink sid={sessionId} />;
+  const local = !embedded && <LocalCacheLink sid={sessionId} />;
   if (!query.value) return <>{local}<Loading {...query} /></>;
   const { items, used, limit, revision } = query.value;
   const { fileLimit, countLimit } = attachmentLimits(home.attachmentLimits);

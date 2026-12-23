@@ -2853,8 +2853,54 @@ test('a grant on another device dismisses an open approval and clears the conver
   await until(()=>l.task(id).status==='submitted');
 });
 
+test('phone inbox keeps its frame across tabs and fits the keyboard viewport', {timeout: 30000}, async t => {
+  const {app, sid, p, sheet, size, shot} = await open(t);
+  app.store.transaction(() => {
+    for (let i = 0; i < 18; i++) app.store.append(sid, {
+      type:'inbox.native', key:'notice-' + i, projectId:'sample', reason:'updated',
+    });
+  });
+  await size(375, 667);
+  await p.reload();
+  await p.locator('.mobile-home').getByText('收件箱', {exact:true}).click();
+  const dialog = p.locator('dialog.sheet[open]');
+  const height = () => dialog.evaluate(el => el.getBoundingClientRect().height);
+  const history = sheet.getByRole('button', {name:'处理记录'});
+  await history.waitFor();
+  const full = await dialog.evaluate(el => parseFloat(getComputedStyle(el).maxHeight));
+  assert.equal(await height(), full);
+  const list = sheet.locator('.sheet-section');
+  await sheet.locator('.mail').nth(17).waitFor();
+  await dialog.evaluate(async el => { await Promise.all(el.getAnimations().map(a => a.finished)); });
+  const tabTop = () => history.evaluate(el => el.getBoundingClientRect().top);
+  await shot('phone-inbox-incoming');
+  const y = await tabTop();
+  await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  assert.ok(await list.evaluate(el => el.scrollTop > 0));
+  assert.equal(await tabTop(), y);
+  await history.click();
+  await sheet.getByLabel('处理日期').waitFor();
+  assert.equal(await height(), full);
+  assert.equal(await tabTop(), y);
+  assert.equal(await list.evaluate(el => el.scrollTop), 0);
+  await shot('phone-inbox-history');
+  await p.evaluate(() => {
+    Object.defineProperty(visualViewport!, 'height', {configurable:true, value:320});
+    visualViewport!.dispatchEvent(new Event('resize'));
+  });
+  await p.waitForFunction(() => document.querySelector('dialog[open]')!.getBoundingClientRect().bottom <= 320);
+  await sheet.getByRole('button', {name:'待办与提醒'}).click();
+  assert.equal(await height(), full - (667 - 320));
+  await p.evaluate(() => {
+    Reflect.deleteProperty(visualViewport!, 'height');
+    visualViewport!.dispatchEvent(new Event('resize'));
+  });
+  await p.waitForFunction(() => !document.documentElement.style.getPropertyValue('--viewport-height'));
+  assert.equal(await height(), full);
+});
+
 test('device preview limit can be changed on desktop and phone and survives reload', {timeout: 35000}, async t => {
-  const {p, button, sheet, size, shot} = await open(t);
+  const {app, p, button, sheet, size, shot} = await open(t);
   const panel = sheet.locator('.local-previews [data-budget="preview"]');
   const field = panel.getByLabel('本机预览缓存上限（MiB）');
   const save = panel.getByRole('button', {name: '保存', exact: true});
@@ -2872,10 +2918,34 @@ test('device preview limit can be changed on desktop and phone and survives relo
   await p.reload();
   const home = p.locator('.mobile-home');
   await home.getByRole('button', {name:'我的',exact:true}).click();
-  await home.getByText('本机缓存', {exact:true}).click();
+  assert.equal(await home.getByText(/^(本机缓存|附件缓存)$/).count(), 0);
+  const list = app.uploads.list.bind(app.uploads);
+  let requests = 0;
+  app.uploads.list = (...args) => {
+    requests++;
+    return list(...args);
+  };
+  await home.getByRole('button', {name:'缓存管理', exact:true}).click();
+  await panel.getByText(/\/ 512 MiB/).waitFor();
+  const dialog = p.locator('dialog.sheet[open]');
+  const height = () => dialog.evaluate(el => el.getBoundingClientRect().height);
+  const full = await dialog.evaluate(el => parseFloat(getComputedStyle(el).maxHeight));
+  assert.equal(await height(), full);
+  assert.equal(requests, 0);
+  const locations = sheet.getByRole('group', {name:'缓存位置'});
+  await locations.getByRole('button', {name:'服务器附件'}).click();
+  await sheet.getByText('服务器附件缓存', {exact:true}).waitFor();
+  assert.equal(await height(), full);
+  assert.ok(requests > 0);
+  assert.equal(await sheet.getByText('本机缓存', {exact:true}).count(), 1);
+  assert.equal(await panel.count(), 0);
+  await shot('phone-cache-server');
+  await locations.getByRole('button', {name:'本机缓存'}).click();
+  assert.equal(await sheet.locator('.cache-summary').count(), 0);
   await panel.getByText(/\/ 512 MiB/).waitFor();
   await panel.getByText('修改缓存上限').click();
   assert.equal(await field.inputValue(), '512');
+  assert.equal(await height(), full);
   await field.fill('8193');
   assert.ok(await save.isDisabled());
   await panel.getByText('恢复默认').click();

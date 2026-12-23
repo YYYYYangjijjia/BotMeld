@@ -90,6 +90,7 @@ export type Sheet =
     }
   | { kind: 'paste'; text: string }
   | { kind: 'localCache'; sid?: string }
+  | { kind: 'cacheManager' }
   | { kind: 'cache'; sid?: string }
   | { kind: 'attachment'; file: import('./files.ts').Part };
 export const themes = [

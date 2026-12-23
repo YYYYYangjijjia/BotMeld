@@ -4,6 +4,7 @@ import { providerName, type Member } from './api.ts';
 import { caption, status, useUI } from './context.ts';
 import { Avatar, Icon } from './shared.tsx';
 import { tr } from './locale.ts';
+import { chatTitle } from './quick.ts';
 import { remaining, selectedModel } from './quota.ts';
 
 function Balance({ m, pct, model }: { m: Member; pct?: number; model?: string }) {
@@ -90,7 +91,7 @@ export function PhoneHeader({ m, route, toggleLeft, toggleRight, controls }: {
       <div className="identity">
         <h1 className="chat-name">
           <button className="who" title={caption(m) + ' · ' + status(m, session)}
-            aria-label={bot ? tr('查看 ') + m.name + tr(' 的工作') : tr('管理 ') + m.name}
+            aria-label={bot ? tr('查看 ') + m.name + tr(' 的工作') : tr('管理 ') + chatTitle(m)}
             onPointerDown={e => {
               cancel(); held.current = false;
               if (bot && e.button === 0) timer.current = setTimeout(hold, 480);
@@ -103,7 +104,7 @@ export function PhoneHeader({ m, route, toggleLeft, toggleRight, controls }: {
             }}>
             {!m.quick && <Avatar member={m} size={bot ? 44 : 27} mood={mood}
               prop={bot && working && mood === 'idle' ? 'book' : undefined} />}
-            <span className="clip phone-name">{m.name}</span>
+            <span className="clip phone-name">{chatTitle(m)}</span>
           </button>
         </h1>
         {bot && route && <div className="route-line">{route}</div>}
