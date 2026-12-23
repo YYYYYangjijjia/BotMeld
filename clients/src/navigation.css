@@ -125,6 +125,7 @@
 .nav-title > small {
   flex: 0 1 auto;
   max-width: 48%;
+  color: color-mix(in srgb, var(--dim) 72%, var(--muted));
 }
 .nav-title > span {
   flex: 1 0 40%;
@@ -269,8 +270,9 @@
   font-size: 13px;
 }
 .nav-bottom {
+  container: nav-footer / inline-size;
   border-top: 1px solid var(--line);
-  padding: 10px 13px max(10px, env(safe-area-inset-bottom));
+  padding: 10px 8px max(10px, env(safe-area-inset-bottom));
   margin-top: auto;
 }
 .update-pill {
@@ -319,6 +321,8 @@
   background: var(--soft);
 }
 .swatches button {
+  display: grid;
+  place-items: center;
   width: 20px;
   height: 20px;
   border-radius: 50%;
@@ -348,6 +352,43 @@
 .swatches .astral {
   --sample1: #e1e3ff;
   --sample2: #6266d8;
+}
+.swatches .graphite {
+  --sample1: #ededf0;
+  --sample2: #27272a;
+}
+.swatches .rose {
+  --sample1: #fbeaf0;
+  --sample2: #b64970;
+}
+.swatches .wisteria {
+  --sample1: #f1ebfe;
+  --sample2: #7549c7;
+}
+@container nav-footer (max-width: 304px) {
+  .nav-bottom .connection {
+    gap: 5px;
+    padding-inline: 2px;
+    flex: none;
+  }
+  .nav-bottom .swatches {
+    gap: 0;
+    padding: 2px 3px;
+    min-width: 0;
+  }
+  .nav-bottom .swatches button {
+    padding: 0;
+    min-width: 15px;
+  }
+  .nav-bottom .swatches button::before {
+    width: 12px;
+    height: 12px;
+    border-bottom-width: 6px;
+  }
+}
+@container nav-footer (max-width: 252px) {
+  .nav-bottom .row { gap: 0; }
+  .nav-bottom .icon { width: 24px; flex: none; }
 }
 .swatches [aria-pressed='true'] {
   background: none;

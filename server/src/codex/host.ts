@@ -134,6 +134,9 @@ function birth(pid: number): string | null {
   }
 }
 
+// A reboot also restarts this process.
+let bootId: string | undefined;
+
 // Track descendants while the parent is still alive. Terminal IDs are *not* OS PIDs.
 export class Host {
   readonly child: ChildProcessWithoutNullStreams;
@@ -164,6 +167,17 @@ export class Host {
       this.rootStart = null;
       this.inspectable = false;
     }
+  }
+
+  // Read-only identity for matching monitored GPU descendants. Never expose a
+  // handle for signalling a process through the monitoring API.
+  get processRoot() {
+    if (!this.inspectable || !this.rootStart || this.closing || !this.child.pid ||
+        this.child.exitCode !== null || this.child.signalCode !== null) return;
+    try {
+      bootId ??= readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+      return { pid: this.child.pid, startTicks: this.rootStart, bootId };
+    } catch { return; }
   }
 
   capture() {

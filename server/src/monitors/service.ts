@@ -137,7 +137,7 @@ export class Monitors {
           this.work.messages.sourceCurrent(p.sessionId, p.ref),
       );
   }
-  jobBindings?: (projectId: string) => Binding[];
+  jobBindings?: () => Binding[];
   jobNode(projectId:string,id:string,host:string) {
     const target=this.targets.get(id);
     if (target?.kind!=='gpu'||target.ssh!==host) return;
@@ -161,7 +161,7 @@ export class Monitors {
     if (raw?.kind !== 'gpu') reading = raw;
     else if (t.kind === 'gpu') {
       const host = t.ssh ?? (t.snapshot ? t.id : 'local');
-      reading = projectSample(raw, this.work, host, device?.projectId, device?.jobs);
+      reading = projectSample(raw, this.work, host, device?.projectId, device?.jobs, !!device && !device.projectId);
     }
     if (reading?.kind === 'service') {
       reading = this.work.connections?.observations(reading) ?? reading;
@@ -169,9 +169,12 @@ export class Monitors {
     }
     return {
       ...descriptor(t),
+      // This list gates registered node operations only, never the shared GPU view.
       projectIds: device && t.kind === 'gpu'
-        ? device.projectId ? [device.projectId] : (projectIds ?? []).filter(id => !this.work.ledger.removed(id))
+        ? (projectIds ?? []).filter(id => !this.work.ledger.removed(id))
         : undefined,
+      nodeProjects: device?.manage && t.kind === 'gpu' && t.ssh
+        ? this.work.jobs?.nodeProjects(t.id, t.ssh) : undefined,
       settings,
       revision,
       updatedAt,
@@ -187,9 +190,9 @@ export class Monitors {
     if (projectId !== undefined) this.work.ledger.project(projectId);
     const targets = Array.from(this.targets.values()).filter((t) => {
       if (projectId === undefined) return includeServices || t.kind !== 'service';
-      return t.kind === 'gpu' && this.config(t.id).projectIds?.includes(projectId);
+      return t.kind === 'gpu';
     });
-    const jobs = projectId && targets.length ? this.jobBindings?.(projectId) : undefined;
+    const jobs = targets.some(t => t.kind === 'gpu') ? this.jobBindings?.() : undefined;
     this.watchingUntil = this.clock() + 60_000;
     this.tick();
     return {
@@ -255,6 +258,39 @@ export class Monitors {
     return { ok: true };
   }
 
+  // Scheduling visibility is shared. Never return another project's task
+  // contents, process IDs, routing IDs, credentials or operational permissions.
+  gpuTools(state: State) {
+    const nodes = [...this.targets.values()].filter(t => t.kind === 'gpu');
+    if (!nodes.length) return [];
+    return [localTool('gpu_usage',
+      'Read shared GPU samples before scheduling experiments. Shows node, GPU index, utilization and per-process user, VRAM (MiB and percent of this card) and elapsed seconds at sample time. Processes appear under activities for attributed projects or Global Bots, otherwise unlinked. A sample does not reserve a GPU or authorize launching or stopping work.',
+      {}, [], () => {
+        const actor = this.work.ledger.actor(state.id);
+        if (state.active?.phase !== 'running' || !actor || actor.quick || actor.archived ||
+            actor.departure || this.work.ledger.removedScope(actor.scope)) throw new Fault('stale_turn',409);
+        const jobs = this.jobBindings?.();
+        return nodes.flatMap(t => {
+          const m = this.describe(t, { manage:false, jobs });
+          if (!m.settings) return [];
+          const sample = m.reading?.kind === 'gpu' ? m.reading : undefined;
+          return [{
+            node: t.name, sampledAt: sample?.sampledAt,
+            status: m.settings.paused ? 'paused' : m.issue ?? (sample ? 'ok' : 'pending'),
+            cards: sample?.cards.map(c => ({
+              index: c.index, name: c.name, load: c.load, utilization: c.utilization,
+              usedMiB: c.usedMiB, totalMiB: c.totalMiB, accounts: c.accounts, unlinked: c.unlinked,
+              activities: c.activities?.map(a => ({
+                project: a.project, bot: a.owner, global: !a.projectId, number: a.number, processes: a.processes,
+                title: (actor.scope.kind === 'project' && a.projectId === actor.scope.id) ||
+                  (!a.projectId && a.ownerId === actor.scope.id) ? a.title : undefined,
+              })),
+            })),
+          }];
+        });
+      })];
+  }
+
   // Available to resident assistants only for turns with current, delivered
   // human input. The tool cannot test or install a destination by itself.
   tools(state: State) {
@@ -267,7 +303,7 @@ export class Monitors {
     };
     const list = localTool(
       'monitor_list',
-      'On a human monitoring request, list approved targets, current status and available intervals in seconds. No credentials.',
+      'On a human monitoring request, list approved targets, current status and available intervals in seconds. Use gpu_usage when available for per-card users and tasks. No credentials.',
       {},
       [],
       () => {
@@ -378,6 +414,14 @@ export class Monitors {
           : this.work.connections?.probe(t.provider, signal));
         if (!reading) throw new Fault('service_unconfigured');
         if (reading.state !== 'verified' && reading.state !== 'busy') issue = 'service';
+      } else if (t.kind === 'gpu' && !t.snapshot) {
+        const jobs = this.jobBindings?.() ?? [];
+        reading = await this.probe(t, signal, jobs);
+        if (reading.kind === 'gpu' && !t.ssh) {
+          reading.localTurns = new Map();
+          for (const job of jobs)
+            if (job.host === 'local' && job.turnId) reading.localTurns.set(job.pid, job.turnId);
+        }
       } else reading = await this.probe(t, signal);
       signal.throwIfAborted();
     } catch {

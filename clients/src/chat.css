@@ -191,6 +191,7 @@
 }
 .mine .bubble {
   background: var(--bm-user-bubble);
+  box-shadow: var(--bm-user-highlight, none);
   border-color: var(--bm-user-bubble-line);
   color: var(--bm-user-ink);
   border-radius: 19px 19px 5px 19px;
@@ -309,11 +310,15 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  opacity: 0;
-  transition: opacity 0.16s;
 }
-.message:is(:hover, :focus-within) .inline-actions {
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  .message-meta > :is(.reply, .inline-actions) {
+    transition: opacity 140ms ease;
+  }
+  .message:not(:hover) > .message-meta:not(:has(:focus-visible)) > :is(.reply, .inline-actions) {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 .inline-actions .icon,
 .board-buttons .icon {
@@ -531,6 +536,14 @@
   border-radius: 5px;
   padding: 2px 5px;
 }
+.bubble .rich :not(pre) > code {
+  color: var(--bm-inline-ink);
+  background: var(--bm-inline-fill);
+  border: 1px solid var(--bm-inline-line);
+  padding: 0.07em 0.32em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
 .rich pre code {
   background: none;
   padding: 0;
@@ -571,6 +584,17 @@
 .rich td {
   max-width: 34em;
   overflow-wrap: break-word;
+}
+.bubble .rich td {
+  line-break: strict;
+  text-wrap: pretty;
+}
+.bubble .rich td:first-child { text-wrap: balance; }
+.bubble .rich .cell-unit {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 .rich .inline-report {
   display: inline-flex;

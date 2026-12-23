@@ -1,5 +1,5 @@
 import { tr } from './locale.ts';
-import { memo, type ReactNode } from 'react';
+import { Children, memo, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ExternalLink, FileText, Globe } from 'lucide-react';
@@ -54,6 +54,15 @@ function External({ href, children }: { href?: string; children?: ReactNode }) {
     </a>
   );
 }
+// Give short ordinals and parenthetical labels a chance to wrap as a unit.
+// Preserve the original text for copying, and leave links and code untouched.
+function cellText(child: ReactNode) {
+  if (typeof child !== 'string') return child;
+  const parts = child.split(/(第 *\d{1,4} *\p{Script=Han}|（[^（）\n]{1,6}）)/u);
+  if (parts.length === 1) return child;
+  return parts.map((part, i) => i % 2 ? <span key={i} className="cell-unit">{part}</span> : part);
+}
+
 const components: Components = {
   a: External,
   span: ({ node, children }) => {
@@ -75,6 +84,7 @@ const components: Components = {
   img: ({ src, alt }) => (
     <External href={typeof src === 'string' ? src : undefined}>{alt || tr('图片链接')}</External>
   ),
+  td: ({ children, style }) => <td style={style}>{Children.map(children, cellText)}</td>,
   table: ({ children }) => (
     <div className="table-scroll scroll">
       <table>{children}</table>

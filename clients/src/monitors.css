@@ -193,6 +193,81 @@
     display: none;
   }
 }
+.mon-free > span + span { display: none; }
+/* Only the resizable desktop dock has definite row heights. Keep the first
+   monitor wide for odd counts so the remaining cards always form pairs. */
+.mon-mini[data-fit] {
+  & .mon-cell {
+    container: pin / size;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  & .mon-cell:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+  & .mon-cell:not(:only-child) .mon-card { touch-action: none; }
+  &:has([data-lifted]) { overflow: hidden; }
+  &:has([data-lifted]), &:has([data-lifted]) .mon-card { cursor: grabbing; }
+  & .mon-cell[data-lifted] {
+    z-index: 1;
+    border-radius: 11px;
+    background: var(--active);
+    & .mon-card {
+      pointer-events: none;
+      opacity: .65;
+      border-color: var(--accent);
+      box-shadow: var(--shadow);
+      transition: none;
+    }
+  }
+  & [data-drop] .mon-card {
+    background: var(--tint);
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  & .mon-card {
+    padding: clamp(2px, 8cqh - 2px, 12px) clamp(5px, 6cqw, 12px);
+    gap: clamp(2px, 5cqh - 1px, 8px);
+    justify-content: center;
+    line-height: 1.2;
+    min-height: 0;
+  }
+  & small { line-height: inherit; }
+  & .mon-stats { gap: 2px 6px; }
+  & .mon-card > small, & .mon-stats small {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+@container pin (width < 177px) {
+  .mon-mini .mon-stats { flex-flow: column nowrap; align-items: stretch; }
+  .mon-mini .mon-host > span { line-height: 1.1; }
+}
+@container pin (width < 130px) {
+  .mon-mini .mon-free { font-size: 11px; }
+}
+@container pin (width < 114px) {
+  .mon-free > span:first-child { display: none; }
+  .mon-free > span + span { display: inline; }
+}
+@container pin (height < 72px) {
+  .mon-mini .mon-host {
+    flex-direction: row;
+    gap: 1px;
+  }
+  .mon-mini .mon-host > span {
+    flex-direction: column;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 0;
+  }
+  .mon-mini .mon-host .mon-track { display: none; }
+  .mon-mini .mon-host b, .mon-mini .mon-host small { font-size: 11px; white-space: nowrap; }
+}
+@container pin (height < 60px) {
+  .mon-mini .mon-name, .mon-mini .mon-stats b { font-size: 12px; }
+  .mon-mini .mon-card small { font-size: 11px; }
+  .mon-mini .mon-strips { display: none; }
+  .mon-mini .mon-stats { row-gap: 0; }
+}
 @media (min-width: 760px) {
   .sheet-monitors:has(.mon-grid[data-count='4'], .mon-grid[data-count='3']) {
     width: min(872px, 94vw);

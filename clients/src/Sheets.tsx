@@ -1,5 +1,4 @@
 import { ContextDetails } from './NativeContext.tsx';
-import { ComputePanel } from './Compute.tsx';
 import { tr, translated } from './locale.ts';
 import { code, knownReason } from './errors.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
@@ -66,7 +65,6 @@ const titles: Record<Sheet['kind'], string> = translated({
   library: 'Skill 库',
   monitorAdd: '添加监控',
   monitorDetail: '监控详情',
-  compute: '计算资源',
   inbox: '收件箱',
   search: '搜索',
   engine: '引擎与模型',
@@ -583,8 +581,6 @@ function View({ page }: { page: Sheet }) {
       return <LibraryPanel memberId={page.memberId} projectId={page.projectId} skillId={page.skillId} />;
     case 'monitors':
       return <MonitorCenter connections={page.connections} />;
-    case 'compute':
-      return <ComputePanel projectId={page.projectId} />;
     case 'monitorDetail':
       return <MonitorDetail id={page.id} />;
     case 'monitorAdd':

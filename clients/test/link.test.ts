@@ -215,7 +215,7 @@ test('disconnect after Server commit, offline draft and restart replay only ordi
   assert.equal(JSON.parse(vault.contents).outbox.length, 0);
 });
 
-test('only same-project switches bridge the graph while the new Bot is loading', async (t) => {
+test('only same-project switches bridge read-only project lists while the new Bot is loading', async (t) => {
   const { bridge, grant, cmd } = await setup(t);
   cmd('home', 'project', {
     projectId: 'sample', name: '课题组', coordinatorName: 'Alice', team: [{ name: 'Bob', title: '分析' }],
@@ -232,6 +232,7 @@ test('only same-project switches bridge the graph while the new Bot is loading',
   await until(() => client.snapshot().desk?.botId === alice.id);
   await until(() => !!client.snapshot().timeline);
   const alicePage = client.snapshot().timeline;
+  const { current, history } = client.snapshot().desk!;
   const posts = client.snapshot().board!.items;
   const original = bridge.call;
   const hold = Promise.withResolvers<void>();
@@ -243,7 +244,11 @@ test('only same-project switches bridge the graph while the new Bot is loading',
   for (const m of [bob, alice, bob]) {
     await client.select(m.sessionId);
     const data = client.snapshot();
-    assert.equal(data.projectActivity?.posts, posts);
+    assert.equal(data.projectActivity?.board?.items, posts);
+    assert.equal(data.projectActivity?.board?.subscription, undefined);
+    assert.equal(data.projectActivity?.current, current);
+    assert.equal(data.projectActivity?.history, history);
+    assert.ok(!('members' in data.projectActivity!));
     assert.equal(data.desk, undefined);
     if (m === alice) assert.equal(data.timeline, alicePage);
     else assert.ok(!data.timeline || data.timeline.messages.every(message => message.sessionId === bob.sessionId));
@@ -256,6 +261,43 @@ test('only same-project switches bridge the graph while the new Bot is loading',
   hold.resolve();
   await until(() => client.snapshot().desk?.botId === carol.id);
   assert.equal(client.snapshot().projectActivity, undefined);
+});
+
+test('project board pagination is skipped on unchanged Bot and Worker switches and refreshed on edits', async t => {
+  const { bridge, grant, cmd, app } = await setup(t);
+  const sid = cmd('home', 'project', {
+    projectId: 'sample', name: '课题组', coordinatorName: 'Alice', team: [{ name: 'Bob', title: '分析' }],
+  }).sessionId;
+  const worker = cmd(sid, 'worker', { name: 'Reader' }).sessionId;
+  app.work.board.command({ kind: 'post', id: 'firstPost', sessionId: sid, text: '初稿' });
+  const client = new Client(bridge);
+  t.after(client.start());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => !!client.snapshot().board);
+  const bob = client.snapshot().home!.members.find(m => m.name === 'Bob')!;
+  const original = bridge.call;
+  const posts = client.snapshot().board!.items;
+  let requests = 0, addPost = false;
+  bridge.call = async (key, params) => {
+    if (key === 'board') requests++;
+    if (key === 'workspace' && addPost) {
+      addPost = false;
+      app.work.board.command({ kind: 'post', id: 'secondPost', sessionId: sid, text: '新增交接' });
+    }
+    return original(key, params);
+  };
+  for (const session of [bob.sessionId, worker, sid]) {
+    await client.select(session);
+    await until(() => !!client.snapshot().desk && !!client.snapshot().board);
+    assert.equal(client.snapshot().board!.items, posts);
+    assert.equal(requests, 0);
+  }
+  addPost = true;
+  await client.select(bob.sessionId);
+  await until(() => client.snapshot().board?.items.at(-1)?.text === '新增交接');
+  assert.ok(requests > 0);
+  assert.equal(client.snapshot().desk?.botId, bob.id);
 });
 
 test('late timeline cannot replace the next session, and device revocation closes every surface', async (t) => {

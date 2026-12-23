@@ -55,8 +55,12 @@ export type Data = {
   historyPending?: boolean;
   board?: Board;
   desk?: Desk;
-  // Read-only graph inputs while switching conversations within the same project.
-  projectActivity?: { projectId: string; tasks: Desk['current']; posts: Board['items'] };
+  // Only the common project view survives while the next member's desk loads.
+  projectActivity?: Pick<Desk, 'current' | 'history'> & {
+    projectId: string;
+    tasks: Desk['current'];
+    board?: Board;
+  };
   issues: Issue[];
   inbox: Attention[];
   openItem?: string;
@@ -428,12 +432,17 @@ export class Client {
     if (selected === sessionId) return;
     const prior = home?.members.find((m) => m.sessionId === selected);
     let projectActivity: Data['projectActivity'];
-    if (next?.scope.kind === 'project' && prior?.scope.kind === 'project' && prior.scope.id === next.scope.id) {
-      // Only the read-only graph is shared. Actions and subscriptions are scoped
-      // to the new member and conversation snapshots are keyed by session.
-      projectActivity = desk && board
-        ? { projectId: next.scope.id, tasks: [...desk.current, ...desk.history], posts: board.items }
-        : this.data.projectActivity;
+    if (next?.scope.kind === 'project' && prior?.scope.kind === 'project' && prior.scope.id === next.scope.id &&
+        next.departure !== 'left' && prior.departure !== 'left') {
+      // The legacy subscription belongs to the member, even on a project board.
+      const owner = desk && home?.members.find((m) => m.id === desk.botId);
+      if (desk && owner?.scope.kind === 'project' && owner.scope.id === next.scope.id) {
+        const { current, history } = desk;
+        projectActivity = {
+          projectId: next.scope.id, current, history, tasks: [...current, ...history],
+          board: board && { ...board, subscription: undefined },
+        };
+      } else if (!desk) projectActivity = this.data.projectActivity;
     }
     if (selected && this.data.timeline) {
       this.history.remember(selected, this.data.timeline, !!this.data.historyPending || this.pageDirty || !!this.collecting);
@@ -575,7 +584,7 @@ export class Client {
       if (e.type === 'task.access' || e.type === 'session.repository') {
         this.changePage();
         void this.history.clear().catch(() => {});
-        this.patch({ scopeVersion: this.data.scopeVersion + 1, desk: undefined, issues: [], inbox: [],
+        this.patch({ scopeVersion: this.data.scopeVersion + 1, desk: undefined, board: undefined, issues: [], inbox: [],
           timeline: undefined, historyPending: false, moreBusy: false });
       }
       if (e.type === 'device.revoked' && e.deviceId === this.data.account?.deviceId) {
@@ -757,9 +766,15 @@ export class Client {
         this.patch({ home });
         void this.readPage();
       }
+      // Both cursors come from the same event log. Only skip pagination on
+      // a member switch with an unchanged project and a project-wide rules list.
+      const saved = this.data.projectActivity;
+      const sharedBoard = m?.scope.kind === 'project' && m.departure !== 'left' &&
+        saved?.projectId === m.scope.id && saved.board?.rules && saved.board.cursor === home.cursor
+        ? saved.board : undefined;
       const [desk, board, library] = await Promise.all([
         b ? this.api.call('desk', { botId: b.id, viewing: pick }) : undefined,
-        m?.scope.kind === 'project' ? this.loadBoard(m) : undefined,
+        m?.scope.kind === 'project' ? sharedBoard ?? this.loadBoard(m) : undefined,
         home.serverPresets && home.presetsVersion !== this.data.presets.serverVersion
           ? this.api.call('presets')
           : undefined,

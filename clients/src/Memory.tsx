@@ -323,7 +323,7 @@ export function Memory({ worker }: { worker?: { botId: string; taskId: string } 
   const query = useRead(
     'memory:' + JSON.stringify(subject),
     () => api.call('memory', enabled ? { ...subject, details: '1' } : subject),
-    true,
+    project ? 'workspace' : true,
   );
   const { run, busy } = useAction();
   const [draft, edit] = useState<Draft>();

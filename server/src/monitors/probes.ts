@@ -1,5 +1,5 @@
 import type { Provider, ServiceReading } from './accounts.ts';
-import { collect, gpuSample, validHost, type Sample } from './gpu.ts';
+import { collect, gpuSample, validHost, type Binding, type Sample } from './gpu.ts';
 export { gpuSample } from './gpu.ts';
 import { constants, fstatSync, openSync, closeSync, readFileSync, realpathSync } from 'node:fs';
 import { readFile, statfs } from 'node:fs/promises';
@@ -23,7 +23,7 @@ export type Reading =
   | { kind: 'host'; cpu: number; memory: Usage; disk: Usage }
   | { kind: 'https'; status: number; latencyMs: number }
   | Sample;
-export type Probe = (target: Target, signal: AbortSignal) => Promise<Reading>;
+export type Probe = (target: Target, signal: AbortSignal, jobs?: Binding[]) => Promise<Reading>;
 
 export function outsideWorkspace(path: unknown, cwd: string) {
   if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0') || path.length > 1024)
@@ -218,12 +218,12 @@ async function website(address: string, signal: AbortSignal): Promise<Reading> {
 }
 
 export function probes(cwd: string): Probe {
-  return async (target, signal) => {
+  return async (target, signal, jobs) => {
     signal.throwIfAborted();
     if (target.kind === 'service') throw new Fault('unsupported_service');
     if (target.kind === 'host') return host(cwd, signal);
     if (target.kind === 'https') return website(target.url, signal);
     if (target.snapshot) return gpuSample(protectedJson(target.snapshot));
-    return collect(target.ssh, target.diskPath ?? (target.ssh ? '.' : cwd), signal);
+    return collect(target.ssh, target.diskPath ?? (target.ssh ? '.' : cwd), signal, jobs);
   };
 }

@@ -55,10 +55,8 @@ export function Collaboration({
   leader: Member;
   renderPeer: (active: Member) => ReactNode;
 }) {
-  const { members, tasks: currentTasks, home, data, project, dark, theme } = useUI();
-  const pending = project && project.id === data.projectActivity?.projectId ? data.projectActivity : undefined;
-  const tasks = pending?.tasks ?? currentTasks;
-  const posts = pending?.posts ?? data.board?.items ?? noPosts;
+  const { members, home, dark, theme, tasks, data } = useUI();
+  const posts = data.board?.items ?? noPosts;
   const scene = useMemo(
     () => buildScene(collaboration(members, tasks, posts), members, tasks, leader.id),
     [members, tasks, posts, leader.id],
