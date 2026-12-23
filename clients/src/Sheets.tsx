@@ -46,6 +46,9 @@ import { RoutineEditor, Routines } from './Routines.tsx';
 import { IssueRow, Question } from './Questions.tsx';
 import { Delegate, ReportView, TaskView } from './Work.tsx';
 import { Access, Devices, Models, Reminders, Settings } from './Preferences.tsx';
+import { invalidTags } from './boardRules.ts';
+import { RuleEditor } from './BoardRules.tsx';
+import { AttributeEditor } from './BoardFields.tsx';
 import { Subscription } from './Board.tsx';
 import { LocalPreviews } from './LocalPreviews.tsx';
 import { AttachmentView, Cache } from './Attachments.tsx';
@@ -88,6 +91,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   quickRename: '重命名',
   handoff: '交给 Bot 跟进',
   subscribe: '订阅与唤醒',
+  postAttributes: '消息属性与标签',
   access: '跨项目协作',
   newBot: '新建 Bot',
   newWorker: '新建 Worker',
@@ -444,12 +448,27 @@ function Inbox() {
     </div>
   );
 }
+function PostAttributes({ page }: { page: Extract<Sheet, {kind:'postAttributes'}> }) {
+  const {back}=useUI();
+  const [value,change]=useState(page.value);
+  return <form className="form" onSubmit={e=>{
+    e.preventDefault();
+    if(invalidTags(value.tags))return;
+    page.save(value);
+    back();
+  }}>
+    <AttributeEditor value={value} change={change}/>
+    <Footer disabled={invalidTags(value.tags)}><button type="button" className="link" onClick={()=>{page.save({});back();}}>{tr('清除属性')}</button></Footer>
+  </form>
+}
 function Revise({ page }: { page: Extract<Sheet, { kind: 'revise' | 'revisePost' }> }) {
   const { api, current, back } = useUI(),
     { busy, run } = useAction();
   const board = page.kind === 'revisePost';
   const item = board ? page.post : page.message;
   const [text, edit] = useState(item.text);
+  const [attributes,change]=useState(board ? page.post.attributes : undefined);
+  const editable=!!useUI().data.board?.rules && board && page.post.kind!=='decision' && !page.withdraw;
   const decision = board && page.post.kind === 'decision';
   const withdraw = page.withdraw;
   return (
@@ -468,6 +487,7 @@ function Revise({ page }: { page: Extract<Sheet, { kind: 'revise' | 'revisePost'
                 projectId: page.post.projectId,
                 messageId: page.post.messageId,
                 confirmed: decision ? true : undefined,
+                attributes: editable ? attributes : undefined,
               });
             } else {
               await api.post('postMessage', {
@@ -498,13 +518,14 @@ function Revise({ page }: { page: Extract<Sheet, { kind: 'revise' | 'revisePost'
           />
         </Field>
       )}
+      {editable&&<details><summary>{tr('消息属性与标签')}</summary><AttributeEditor value={attributes??{}} change={change}/></details>}
       <small>
         {decision ? tr('这会更新全队决定。') : ''}{tr("将同步给引用此消息的任务。已经执行的操作无法自动撤销。")}
       </small>
       <Footer
         busy={busy}
         label={withdraw ? tr('确认撤回') : tr('提交更正')}
-        disabled={!withdraw && (!text.trim() || text === item.text)}
+        disabled={!withdraw && (!text.trim() || invalidTags(attributes?.tags) || (text === item.text && (!editable||attributes===page.post.attributes)))}
       />
     </form>
   );
@@ -539,6 +560,7 @@ function Confirm({ page }: { page: Extract<Sheet, { kind: 'confirm' }> }) {
 }
 function View({ page }: { page: Sheet }) {
   const { client, home, current } = useUI();
+  const boardRules = useUI().data.board?.rules;
   switch (page.kind) {
     case 'native':
       return <NativeSessions page={page} />;
@@ -609,8 +631,10 @@ function View({ page }: { page: Sheet }) {
       return <Memory worker={{ botId: page.botId, taskId: page.taskId }} />;
     case 'harness':
       return <HarnessPanel memberId={page.memberId} projectId={page.projectId}/>;
+    case 'postAttributes':
+      return <PostAttributes page={page}/>;
     case 'subscribe':
-      return <Subscription />;
+      return boardRules ? <RuleEditor page={page}/> : <Subscription />;
     case 'create':
       return <StartChat />;
     case 'history':

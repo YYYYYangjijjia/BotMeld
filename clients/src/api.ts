@@ -1,4 +1,6 @@
 // Compile-time contracts only. No Server, SQLite or Node code is shipped to the renderer.
+import type { Attributes, BoardTag, Incident, Rule } from '../../server/src/work/coordination.ts';
+export type { Attributes, BoardTag, Incident, Rule };
 import type { Runtime } from '../../server/src/runtime.ts';
 import type { Entry, Receipt } from '../../server/src/store.ts';
 import type { Project, Scope, WorkReceipt, Prop, Pet } from '../../server/src/work/model.ts';
@@ -96,8 +98,14 @@ export type Desk = ReturnType<Work['desk']>;
 export type Task = Desk['current'][number];
 export type Detail = ReturnType<Work['detail']>;
 export type Report = ReturnType<Work['read']>;
-export type Board = ReturnType<Work['board']['page']>;
-export type Post = Board['items'][number];
+type BoardPage = ReturnType<Work['board']['page']>;
+export type Post = BoardPage['items'][number] & { attributes?: Attributes };
+export type Board = Omit<BoardPage, 'items' | 'rules' | 'incidents' | 'tags'> & {
+  items: Post[];
+  rules?: Rule[];
+  incidents?: Incident[];
+  tags?: BoardTag[];
+};
 export type Notices = ReturnType<Work['board']['inbox']>;
 export type Timeline = ReturnType<typeof timeline>;
 export type Message = Timeline['messages'][number];

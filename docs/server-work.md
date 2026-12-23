@@ -123,16 +123,21 @@ Claude Code Bash 和 Antigravity execute 最长支持 32,768 个 UTF-16 代码�
 
 ## 共享板与唤醒
 
-[共享板](../server/src/work/board.ts)以项目为范围，正文只放摘要，报告使用任务 ID 和版本引用。`POST /v1/board` 接收 `post`、`edit`、`withdraw`、`decision`、`subscribe`、`ack`。`GET /v1/board` 使用 `memberId` 和 `projectId`，`GET /v1/board/inbox` 使用 `memberId`。两者可用 `after` 补齐。消息的发送、送达、阅读与采纳分别记录。
+[共享板](../server/src/work/board.ts)以项目为范围，正文只放摘要，报告使用任务 ID 和版本引用。`POST /v1/board` 接收 `post`、`edit`、`withdraw`、`decision`、`subscribe`、`ack`、`tag`、`incident`。`GET /v1/board` 使用 `memberId` 和 `projectId`，`GET /v1/board/inbox` 使用 `memberId`。两者可用 `after` 补齐。消息的发送、送达、阅读与采纳分别记录。
 
-- 订阅可按作者、类别和有效期筛选，一次、持续或关闭。有人工配置时模型不能改写。点名、订阅和结果回报只触发必要的投递。同项目同一发送者对同一接收者的自动唤醒在 5 分钟内最多 8 次。人工消息不受该自动限额影响。
+- 普通共享板帖子按项目保存。同项目成员可查阅，点名决定主动通知谁，私聊不会自动公开。工具传入 `mentions` 中的成员 ID 才会点名。派工不自动订阅 Worker，任务报告、异常和审批由任务路径回传。
+- [订阅与事件](board-coordination.md)默认不建规则。Bot 通过 `board_directory` 查看项目分工，`board_tags` 查词表，`board_subscribe` 设置或撤销自己的规则，`board_incident` 协作处理。同一项目可按作者、类别、标签、重要性、紧急程度、需求和状态组合过滤。标签可省略。普通关注不旁听发给别人的常规点名，明确主题可独立命中。与 @ 重合时只投递一次，并保留处理指引。手动设置优先。
+- 新建多条规则用 `create=true`，不填类别表示不限类型。更新或关闭用返回的 `ruleId`。旧版单规则槽独立保留。按时间、任务验收或取消、事件解决自动到期。Bot 借正常工作判断语义结束条件，不额外轮询。只记录不启动模型。已解决的事件停止被动唤醒，直接点名仍然送达。
+- Bot 之间可以围绕同一件事多次往返。连续自动通知链内，同一发件人向同一收件人重复发送相同正文和报告引用时只记录。自动链最多 16 次连续投递，同一项目同方向 5 分钟最多自动唤醒 8 次。订阅回声不能反向唤醒此前的发件人。用户直接点名或实际送达的中途指令可启动新交流。
+- 优先用 `work_delegate` 正式派工，核对返回的任务 ID。多条用户输入按 `work_list.inputs` 选择。另一位 Bot 验收后，原请求方在结果轮次可查看 `work_list.followUp`，省略 `parentTaskId` 和 `basedOn`，为原指令尚未完成的步骤另派任务。新任务依赖已验收成果，继续校验来源版本，不自动继承 Worker、命令授权或审批。原指令修改、撤回仍会使相关任务失效。
+- 正式派工失败时，先核对是否已有任务。Bot 可用 `board_post` 定向交接目标、约束和阻碍。收件方查重后在原权限内处理，未满足条件时引用原帖并点名发件人说明。仅告知可调用 `work_silent`，实际落实后可调用 `board_ack`。两者均更新原帖，不单发“收到”。静默读取在现有客户端显示为“静默”，工具可读取 `readAt`。“已处理”由明确采纳产生，两者都不能代替任务验收。发件 Bot 可通过 `board_read` 查询自己点名的收件人状态，普通订阅者身份对它隐藏。
 - 用户在共享板选中并 @ 项目 Bot 后，Server 按原帖版本分别投递请求。每个被点名的 Bot 在自己的会话中回答，受阻也要说明情况。有效请求不能调用 `work_silent` 静默结束。只在正文打出名字不会产生定向通知。点名本身不新建任务，也不授予额外权限。
-- 投递详情展示通知状态，回执详情按原帖版本和接收成员显示待回应、回应中、已回应、待核对或未完整回应。只有该轮成功且有可见的最终答复才显示已回应。0.4.1 的系统回执按原通知合并展示，普通成员的同文留言照常保留。共享板不自动复制会话正文。回执不表示采纳或完成，不唤醒订阅者和等待共享板更新的作业。用户要求共享的项目材料仍可单独发帖。
+- 投递详情展示通知状态，回执详情按原帖版本和接收成员显示待回应、回应中、已回应、待核对或未完整回应。用户点名按成功轮次的可见最终答复标记已回应。Bot 之间还可通过明确引用当前原帖且点回原发送者的回复确认回应。0.4.1 的系统回执按原通知合并展示，普通成员的同文留言照常保留。共享板不自动复制会话正文。回执不表示采纳或完成，不唤醒订阅者和等待共享板更新的作业。用户要求共享的项目材料仍可单独发帖。
 - Bot 在该轮通过 `board_post` 向同一用户请求中被点名的另一位 Bot 交接时，Server 核实双方、来源和版本，附上有效原文。事后引用不具有相同效果。相关轮次派工会自动绑定原帖，撤回或修改后按原有规则处理。工具 `board_read` 默认给最近 12 条，指定 `after: 0` 可从头分页。客户端原有分页保持不变。
 - 私聊来源、共享板引用和任务依赖均带稳定标识。修改或撤回影响已声明的来源及下游工作，等待中的旧内容不得继续投递，已执行的效果需要核对。先决任务全部验收后，才自动启动依赖工作。人工暂停优先。系统无法从自由对话还原未声明的隐性依赖。
 - `remind` 和 `cancelReminder` 管理一次性提醒。`mode=alert` 到时仅进入收件箱，`followup` 到时调用 Bot 处理。后台常规检查可用 `work_silent` 明确静默。不会按正文里碰巧出现的 `NO_REPLY` 删除消息。审批、额度不足和异常独立提醒。
 - 采用 [Agentix 的订阅和自动唤醒限制](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/swarmd/src/board.ts#L54-L56)，参考 [OpenMausBot 的目标停止条件](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/server/group-goal-run.ts#L321-L373)与 [T3 Code 的工作流持久化](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/server/src/workflows/WorkflowStore.ts#L1114-L1136)。本机使用一套有序事件和版本检查，未引入另外的任务运行时或系统定时器服务。
-- 点名路由主要借鉴 Agentix 把明确收件人与一般订阅分开处理的方式。OpenMausBot 的 `team-mentions.ts` 处理群组应答成员，T3 Code 的 `DelegatedTaskQuestionReactor` 处理委派去重。BotMeld 复用已有通知和消息记录，单独核对最终回复与原帖版本。
+- 点名路由主要借鉴 [Agentix 的定向与订阅合并投递](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/swarmd/src/board.ts#L594-L651)。它的 5 分钟 8 次用于纯订阅。BotMeld 的自动链上限是本项目的保护值。OpenMausBot 的 `team-mentions.ts` 区分群组内应答成员，T3 Code 的 `DelegatedTaskQuestionReactor` 用线程和请求标识去重。BotMeld 沿用原有通知与任务记录。
 
 ### 全局助手的周期任务
 

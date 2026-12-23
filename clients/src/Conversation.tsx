@@ -1,3 +1,4 @@
+import { AttributesLine } from './BoardFields.tsx';
 import { ContextButton } from './NativeContext.tsx';
 import { tr, locale } from './locale.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
@@ -7,6 +8,7 @@ import { AmbientPicker } from './Ambient.tsx';
 import {
   ArrowUp,
   AtSign,
+  Tags,
   BellPlus,
   Check,
   ChevronDown,
@@ -585,6 +587,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
             projectId: project.id,
             text: finalText,
             mentions,
+            attributes: data.board?.rules ? draft?.attributes : undefined,
           });
           if (client.snapshot().selected === sid) {
             setMentions([]);
@@ -648,6 +651,14 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
       ? () => open({ kind: 'remind' })
       : undefined;
   const mention = team ? () => setChoosing(!choosing) : undefined;
+  const tagAction = team && data.board?.rules && (
+    <Icon
+      label={tr('消息属性与标签')}
+      icon={Tags}
+      aria-pressed={!!draft?.attributes}
+      onClick={() => open({ kind: 'postAttributes', value: draft?.attributes ?? {}, save: (a) => client.boardAttributes(key, a) })}
+    />
+  );
   const scope = project && !answer && (
     <button
       type="button"
@@ -724,6 +735,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
         <div className="row phone-target">
           {scope}
           {mention && <Icon label={tr('提及成员')} icon={AtSign} onClick={mention} />}
+          {tagAction}
           {offline}
           {viewTask}
         </div>
@@ -763,6 +775,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
           <Icon label={tr("移除粘贴文字")} icon={X} size={14} onClick={() => clip('')} />
         </div>
       )}
+      {tagAction && <AttributesLine attributes={draft?.attributes} />}
       {team && (choosing || !!mentions.length) && (
         <div className="mention-options">
           {recipients
@@ -831,6 +844,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
             )}
             {remind && <Icon label={tr('定时提醒')} icon={BellPlus} onClick={remind} />}
             {mention && <Icon label={tr('提及成员')} icon={AtSign} onClick={mention} />}
+            {tagAction}
             {scope}
             {!project && !answer && bot && !m.quick && (
               <Icon label={tr('工作面板')} icon={Clock3} onClick={() => show('work')} />

@@ -324,21 +324,19 @@ export class Threads {
       a.used > a.capacity ||
       a.idleSince === undefined ||
       a.sampleAt === undefined ||
-      a.started === undefined ||
       (engine === 'claude' && !a.threshold)
     )
       return false;
-    // Only explicit 1h writes carry a known TTL. Never override evidence of a
-    // short/mixed cache. For missing evidence, count inactivity from completion.
+    // Cache duration is evidence about eligibility, not a timestamp. A turn
+    // may span many model calls and tool waits. Only completed work is idle.
     if (a.cacheMinutes !== undefined && a.cacheMinutes !== 60) return false;
     const ttl = policy[engine] * minute;
     const now = this.clock();
-    const remaining = (a.cacheMinutes === 60 ? a.started : a.idleSince) + ttl - now;
+    const remaining = a.idleSince + ttl - now;
     const point = evaluationPoint(engine, a.capacity, a.threshold, policy);
     return (
       remaining <= idleLead &&
       remaining > minute &&
-      now - a.idleSince >= 3 * minute &&
       !this.precompactBlock(t, point, cooldown(ttl), a)
     );
   }

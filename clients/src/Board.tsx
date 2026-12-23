@@ -9,6 +9,7 @@ import {
   FileText,
   Pencil,
   Star,
+  Tags,
   Undo2,
   Workflow,
   X,
@@ -16,6 +17,10 @@ import {
 import type { Post, Ref } from './api.ts';
 import { memberName, postRef, useAction, useUI } from './context.ts';
 import { Avatar, Empty, Field, Footer, Icon, Loading, Time } from './shared.tsx';
+import { AttributesLine } from './BoardFields.tsx';
+import { RulesList } from './BoardRules.tsx';
+import { IncidentList, TagList } from './BoardActivity.tsx';
+import './board.css';
 import { Rich } from './Rich.tsx';
 import { useVoice } from './Voice.tsx';
 
@@ -30,7 +35,7 @@ const states: Record<string, string> = translated({
   expired: '已过期',
   revoked: '访问已撤销',
   cancelled: '已取消',
-  suppressed: '静默',
+  suppressed: '已读',
 });
 const responseLabels = translated({
   pending: '待回应',
@@ -50,7 +55,7 @@ function PostReceipts({ post }: { post: Post }) {
         <summary>{tr('投递详情 ·')} {post.receipts.length}</summary>
         {post.receipts.map(r => (
           <div key={r.memberId}>
-            {memberName(home, r.memberId)} · {states[r.state] ?? r.state}
+            {memberName(home, r.memberId)} · {r.state==='suppressed'&&!r.readAt ? tr('静默') : states[r.state] ?? r.state}
             <Time at={r.at} />
           </div>
         ))}
@@ -111,6 +116,7 @@ function BoardPost({ post: p, quote }: { post: Post; quote: (r: Ref) => void }) 
           {p.mentions.length > 0 && (
             <small className="accent">{p.mentions.map((m) => '@' + memberName(home, m)).join(' ')}</small>
           )}
+          <AttributesLine attributes={p.attributes}/>
           <Rich text={p.text} />
           {p.report && bot && (
             <button className="chip" onClick={() => open({ kind: 'report', botId: bot.id, ...p.report! })}>
@@ -161,23 +167,28 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
   const { busy, run } = useAction();
   const [decision, decide] = useState(false),
     [choose, pick] = useState(false);
+  const [section, view] = useState('posts');
   const [mentions, mention] = useState<string[]>([]);
   const key = (decision ? 'decision:' : 'post:') + project!.id;
   const draft = data.drafts[key];
+  const attributes = draft?.attributes;
   const text = draft?.text ?? '';
   const reply = draft?.quote;
   const quote = (r?: Ref) => client.draft(key, text, r);
   const area = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
-  const voice=useVoice({input:field,draftKey:key,member:current,project,onlyFocused:true,disabled:busy||!b||panel!=='board'});
+  const voice=useVoice({input:field,draftKey:key,member:current,project,onlyFocused:true,disabled:busy||!b||section!=='posts'||panel!=='board'});
   const position = 'board:' + project!.id;
   const follow = useRef(!offsets.has(position));
   const last = b?.items.at(-1)?.seq;
   useLayoutEffect(() => {
-    if (area.current && panel === 'board')
+    if (area.current && panel === 'board' && section === 'posts')
       area.current.scrollTop = follow.current ? area.current.scrollHeight : (offsets.get(position) ?? 0);
-  }, [panel, last, offsets, position]);
+  }, [panel, last, offsets, position,section]);
   if (!b) return <Loading />;
+  const supported = !!b.rules;
+  const hasAttributes = supported && !!attributes;
+  const posts = !supported || section === 'posts';
   const source = b.items.find(
     (i) => i.messageId === reply?.messageId && i.version === reply.version && !i.withdrawn,
   );
@@ -188,7 +199,7 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
       projectId: project!.id,
       text: text.trim(),
       reply,
-      ...(decision ? { confirmed: true, replaces: b?.activeDecision } : { mentions }),
+      ...(decision ? { confirmed: true, replaces: b?.activeDecision } : { mentions, attributes: hasAttributes ? attributes : undefined }),
     });
     if (client.snapshot().drafts[key] === draft) client.draft(key, '');
     follow.current = true;
@@ -210,14 +221,21 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
   }
   return (
     <>
-      <div className="board-scope">
+      {supported ? <div className="board-switch" role="group" aria-label={project!.name}>
+        {[['posts',tr('消息')],['rules',tr('订阅与职责')],['events',tr('事件处理')],['tags',tr('标签')]].map(([id,label])=>
+          <button key={id} aria-pressed={section===id} onClick={()=>view(id)}>{label}</button>)}
+      </div> : <div className="board-scope">
         <span className="clip">{project!.name}</span>
         <button title={tr('管理 ') + current!.name + tr(' 的订阅')} onClick={() => open({ kind: 'subscribe' })}>
           <Bell size={14} />
           {b.subscription && b.subscription.mode !== 'off' ? tr('已订阅') : tr('订阅')}
         </button>
-      </div>
+      </div>}
+      {!posts && <div className="board-manage scroll" key={section}>
+        {section==='rules' ? <RulesList/> : section==='events' ? <IncidentList/> : <TagList/>}
+      </div>}
       <div
+        hidden={!posts}
         className="board-posts scroll"
         ref={area}
         onScroll={(e) => {
@@ -240,7 +258,7 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
         ))}
         {!b.items.length && <Empty>{tr("在这里分享进展或文件结论。用 @ 唤醒需要回应的成员。")}</Empty>}
       </div>
-      <div className="board-footer">
+      <div className="board-footer" hidden={!posts}>
         <div className={'composer' + (decision ? ' mandate-mode' : '')}>
           {reply && (
             <div className="preface">
@@ -276,6 +294,7 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
               {choose && <Icon label={tr("完成提及")} icon={Check} onClick={() => pick(false)} />}
             </div>
           )}
+          {hasAttributes&&!decision&&<AttributesLine attributes={attributes}/>}
           {voice.strip}
           <textarea
             ref={field}
@@ -300,6 +319,8 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
           />
           <div className="row">
             {!decision && <Icon label={tr("提及团队成员")} icon={AtSign} onClick={() => pick(!choose)} />}
+            {supported&&!decision&&<Icon label={tr('消息属性与标签')} icon={Tags} aria-pressed={hasAttributes}
+               onClick={()=>open({kind:'postAttributes',value:attributes??{},save:a=>client.boardAttributes(key,a)})}/>}
             <button className="compact-action" aria-pressed={decision} onClick={() => decide(!decision)}>
               <Star size={14} />
               {decision ? tr('作为全队决定') : tr('全队决定')}

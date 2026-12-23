@@ -47,6 +47,8 @@ export type LocalTool = {
   description: string;
   inputSchema: Dict;
   tracked?: boolean;
+  // Trusted, static advice for the calling engine. Keep server error codes intact.
+  failureHints?: Readonly<Record<string, string>>;
   approval?: (args: Dict) => Extract<Decision, {kind:"approval"}>;
   reviewJob?: (args: Dict) => JobReview | undefined;
   run: (args: Dict, signal: AbortSignal) => Promise<string>;
@@ -206,7 +208,11 @@ export class Requests {
       };
       void tool.run(p.arguments, controller.signal).then(
         (text) => finish(true, text),
-        (e) => finish(false, e instanceof Fault ? e.code : 'Tool failed'),
+        (e) => {
+          const code = e instanceof Fault ? e.code : 'Tool failed';
+          const hint = tool.failureHints?.[code];
+          finish(false, typeof hint === 'string' ? code + '. ' + hint : code);
+        },
       );
       return;
     }

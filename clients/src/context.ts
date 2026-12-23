@@ -38,9 +38,10 @@ export type Sheet =
         | 'search'
         | 'create'
         | 'newProject'
-        | 'history'
-        | 'subscribe';
+        | 'history';
     }
+  | { kind: 'subscribe'; rule?: import('./api.ts').Rule; memberId?: string }
+  | { kind: 'postAttributes'; value: import('./api.ts').Attributes; save: (a: import('./api.ts').Attributes) => void }
   | { kind: 'engine'; usageOnly?: boolean }
   | { kind: 'nativeContext'; sessionId: string; provider?: Member['provider']; anchor?: {top:number;right:number} }
   | { kind: 'monitors'; connections?: boolean }

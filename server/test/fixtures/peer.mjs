@@ -660,6 +660,17 @@ for await (const line of input) {
         break;
       }
       if (assigned(text)) break;
+      if (text.startsWith('The assigned reviewer already accepted') && text.includes('hold accepted step')) break;
+      if (text.startsWith('Board incident update.') && text.includes('hold recovery')) break;
+      if (text.startsWith('Project board update.') && text.includes('hold board')) break;
+      if (text.startsWith('Project board update.') && text.includes('exchange-')) {
+        const { post } = JSON.parse(text.slice(text.indexOf('{')));
+        const count = Number(post.text.split('-')[1]);
+        if (count >= 18) { complete(); break; }
+        call('reviewed', 'board_post', { key: 'next', text: 'exchange-' + (count + 1),
+          reply: { messageId: post.messageId, version: post.version }, mentions: [post.senderId] });
+        break;
+      }
       if (text.startsWith('Project board update.') && text.includes('test-mention-')) {
         const { post, recipientId, humanRequest } = JSON.parse(text.slice(text.indexOf('{')));
         if (post.text === 'test-mention-empty') complete();
@@ -672,7 +683,7 @@ for await (const line of input) {
       }
       if (text.startsWith('Project board update.') && text.includes('auto-ping:')) {
         const {post} = JSON.parse(text.slice(text.indexOf('{')));
-        call('reviewed','board_post',{key:'echo',text:'reply to sender',mentions:[post.text.slice(10)]});
+        call('reviewed','board_post',{key:'echo',text:post.text,mentions:[post.senderId]});
         break;
       }
       if (

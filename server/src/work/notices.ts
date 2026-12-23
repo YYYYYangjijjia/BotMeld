@@ -15,6 +15,11 @@ export type Notice = {
   taskId?: string;
   version?: number;
   subscription?: string;
+  rules?: string[];
+  // For a direct mention matching rules are context only. Its delivery never depends on them.
+  matchedRules?: string[];
+  incidentId?: string;
+  incidentAction?: string;
   timerId?: string;
   epoch?: number;
   state: string;
@@ -22,6 +27,7 @@ export type Notice = {
   at: number;
   updatedAt: number;
   turn?: string;
+  readAt?: number;
   response?: { state: 'replied' | 'incomplete'; at: number };
 };
 export type Timer = {
@@ -73,7 +79,17 @@ export class Notices {
     sourceKey: string,
     item: Pick<
       Notice,
-      'source' | 'native' | 'projectId' | 'post' | 'taskId' | 'version' | 'subscription' | 'timerId'
+      | 'source'
+      | 'native'
+      | 'projectId'
+      | 'post'
+      | 'taskId'
+      | 'version'
+      | 'subscription'
+      | 'rules'
+      | 'incidentId'
+      | 'incidentAction'
+      | 'timerId'
     >,
     state = 'pending',
   ) {
@@ -122,6 +138,17 @@ export class Notices {
     n.state = state;
     if (turn) n.turn = turn;
     this.save(n, '');
+  }
+  attachRules(id: string, ids: string[]) {
+    const n = this.item(id);
+    if (!n) return;
+    n.matchedRules = ids;
+    this.l.db.prepare('UPDATE notices SET data=? WHERE id=?').run(JSON.stringify(n), n.id);
+  }
+  markRead(n: Notice, at: number) {
+    // A deliberate silent read leaves board_ack available for later application.
+    n.readAt = at;
+    this.l.db.prepare('UPDATE notices SET data=? WHERE id=?').run(JSON.stringify(n), n.id);
   }
   finishResponse(n: Notice, replied: boolean, at: number) {
     // Project turn.completed in its transaction. Keep delivery time, cursor

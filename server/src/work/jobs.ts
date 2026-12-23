@@ -864,8 +864,11 @@ export class BackgroundJobs {
       }
       if (t?.status === 'waiting' && !t.pendingQuestions.length && !j.notified && (j.misses ?? 0) >= 6) {
         j.notified = true;
+        this.work.board.jobIssue(t,j.id,'unknown');
         l.post(t, 'exception', t.ownerId, j.worker, { reason: 'job_unknown', requestId: j.id });
       }
+      if(t && previous!==j.status && j.status==='failed' && !j.stopRequestedAt)
+        this.work.board.jobIssue(t,j.id,'failed');
       this.save(j, !!t || !done(j));
       if (t && (previous !== j.status || progress))
         l.record(t, 'job_status', { jobId: j.id, status: j.status });

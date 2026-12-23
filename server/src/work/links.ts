@@ -13,11 +13,13 @@ export class TaskLinks {
       PRIMARY KEY(upstream,downstream,kind)
     ) STRICT`);
   }
-  bind(t: Task, actor: Member, input: Dict) {
+  bind(t: Task, actor: Member, input: Dict, after?: Task) {
     const l = this.ledger;
     const needs = identifiers(input.needs);
     if (needs.length && (input.workerId !== undefined || t.previous))
       throw new Fault('invalid_dependency_worker', 409);
+    // A completed prerequisite never makes an explicitly chosen Worker wait.
+    if (after && !needs.includes(after.id)) needs.push(after.id);
     const link = (upstream: string, kind: 'needs' | 'parent' | 'continue') => {
       if (upstream === t.id) throw new Fault('invalid_dependency', 409);
       const source = l.require(actor, upstream);
