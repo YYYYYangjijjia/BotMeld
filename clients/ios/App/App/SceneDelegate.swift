@@ -52,7 +52,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         const app = document.querySelector('#root .shell, #root .connect');
         return !!app && app.getBoundingClientRect().height > 0;
         """
-        webView.callAsyncJavaScript(probe, in: .page) { [weak self] result in
+        webView.callAsyncJavaScript(probe, arguments: [:], in: nil, in: WKContentWorld.page) { [weak self] result in
             guard let self, self.resumeCheck === check,
                   case .success(let visible) = result, visible as? Bool == true else { return }
             self.endResumeCheck()
