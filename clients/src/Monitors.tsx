@@ -24,7 +24,8 @@ import { useMonitors, useProposals, type Monitor, type Proposal } from './monito
 import type { Message } from './api.ts';
 import './monitors.css';
 import { VoiceLink } from './VoiceSettings.tsx';
-import { ConnectionLink, ConnectionPin, useConnectionPins } from './Connections.tsx';
+import { ConnectionLink, ConnectionPin, connectionPinKey, useConnectionPins } from './Connections.tsx';
+import { usePinOrder } from './usePinOrder.ts';
 
 const monitorName=(m: {id:string;name:string})=>m.id==='host' ? tr('服务器') : m.name;
 const icons = { service:Cloud, host: Server, https: Globe, gpu: Cpu };
@@ -90,8 +91,10 @@ function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }
   const { reading: r } = m;
   const state = status(m, error);
   const idle = r?.kind === 'gpu' ? r.cards.filter(c => c.load === 'idle').length : 0;
+  const free = r?.kind === 'gpu' ? giB(Math.max(...r.cards.map(c => c.totalMiB - c.usedMiB))) : undefined;
   const last = r?.kind === 'gpu' ? r.sampledAt : m.at;
-  const tip = [monitorName(m), state, last && new Date(last).toLocaleString(locale(), { hour12: false })]
+  const tip = [monitorName(m), state, free && tr('单卡空余最多') + ' ' + free,
+    last && new Date(last).toLocaleString(locale(), { hour12: false })]
     .filter(Boolean)
     .join(' · ');
   return (
@@ -138,7 +141,11 @@ function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }
           <>
             <span className="mon-stats">
               <b>{idle ? tr('空闲 {0}/{1} 张', idle, r.cards.length) : <>{r.cards.length} {tr('卡')}</>}</b>
-              <small>{tr("单卡空余最多")} {giB(Math.max(...r.cards.map((c) => c.totalMiB - c.usedMiB)))}</small>
+              <small className="mon-free">
+                <span>{compact ? tr('最大空余') : tr('单卡空余最多')}</span>
+                {compact && <span>{tr('空余')}</span>}
+                {' '}{free}
+              </small>
             </span>
             <span className="mon-strips">
               {r.cards.map((c, i) => (
@@ -161,38 +168,57 @@ function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }
   );
 }
 
+// Two columns, 6px between rows and 2px padding on each side of the grid.
+const gridHeight = (rows: number, rowHeight: number) => rows * rowHeight + (rows - 1) * 6 + 4;
+const minRow = 54;
+
 export function MonitorDock() {
   const { open, phone } = useUI();
   const { items, error, prefs, setPrefs } = useMonitors();
   const pins = items.filter((m) => m.settings && prefs.pins.includes(m.id));
   const services = useConnectionPins(prefs.pins);
-  const hasPins = pins.length + services.length > 0;
+  const pinnedCards = new Map([
+    ...pins.map(m => [m.id, <Card key={m.id} item={m} compact />] as const),
+    ...services.map(s => {
+      const id = connectionPinKey(s.serviceId);
+      return [id, <ConnectionPin key={id} service={s} />] as const;
+    }),
+  ]);
+  const order = prefs.pins.filter(id => pinnedCards.has(id));
+  const rows = Math.ceil(order.length / 2);
+  const hasPins = order.length > 0;
   const alerts = pins.filter(warning).length + services.filter((s) => s.status === 'error').length;
   const list = useRef<HTMLDivElement>(null);
   const drag = useRef<{id:number; y:number; height:number}>(undefined);
   const [moving, resize] = useState<number>();
   const [bounds, measure] = useState({height:0,max:156});
   const adjustable = hasPins && !prefs.collapsed && !phone;
+  const sort = usePinOrder(adjustable ? order : [], (a, b) => {
+    setPrefs({...prefs, pins:prefs.pins.map(id => id === a ? b : id === b ? a : id)});
+  });
   useLayoutEffect(() => {
     const cards = list.current;
     const directory = cards?.closest('nav')?.querySelector<HTMLElement>('.directory');
     if (!adjustable || !cards || !directory) return;
     const observer = new ResizeObserver(() => {
       // Leave room for the conversation list, even with update notices visible.
-      const max = Math.max(48, Math.floor(cards.clientHeight + directory.clientHeight - 112));
+      const max = Math.max(gridHeight(1, minRow), Math.floor(cards.clientHeight + directory.clientHeight - 112));
       measure({ height:cards.clientHeight, max });
     });
     observer.observe(cards);
     observer.observe(directory);
     return () => { observer.disconnect(); drag.current=undefined; resize(undefined); };
   }, [adjustable]);
-  const clamp = (n:number) => Math.min(bounds.max, Math.max(48,Math.round(n)));
-  const height = moving ?? prefs.height;
+  // Only scroll when even the minimum rows would crowd out the chat list.
+  const min = Math.min(bounds.max, gridHeight(rows, minRow));
+  const clamp = (n:number) => Math.min(bounds.max, Math.max(min,Math.round(n)));
+  const preferred = gridHeight(rows, rows === 1 ? 82 : rows === 2 ? 73 : 62);
+  const height = clamp(moving ?? prefs.height ?? preferred);
   return (
     <section className="mon-dock" aria-label={tr("置顶监控")}>
       {adjustable && <div className="mon-resize" role="separator" aria-orientation="horizontal" tabIndex={0}
         aria-label={tr('调整状态概览高度')} title={tr('上下拖动调整高度，双击恢复默认')}
-        aria-valuemin={48} aria-valuemax={bounds.max} aria-valuenow={clamp(bounds.height)}
+        aria-valuemin={min} aria-valuemax={bounds.max} aria-valuenow={clamp(bounds.height)}
         data-dragging={moving !== undefined || undefined}
         onPointerDown={e=>{
           if(e.button!==0 || drag.current) return;
@@ -215,12 +241,14 @@ export function MonitorDock() {
         onKeyDown={e=>{
           if(!['ArrowUp','ArrowDown','Home','End','Enter'].includes(e.key)) return;
           e.preventDefault();
-          const n = e.key==='Home'?48:e.key==='End'?bounds.max:bounds.height+(e.key==='ArrowUp'?20:-20);
+          const n = e.key==='Home'?min:e.key==='End'?bounds.max:bounds.height+(e.key==='ArrowUp'?20:-20);
           setPrefs({...prefs,height:e.key==='Enter'?undefined:clamp(n)});
         }} />}
 
       <div className="row">
-        <button className="mon-entry" aria-label={tr("打开状态概览")} onClick={() => open({ kind: 'monitors' })}>
+        <button className="mon-entry" aria-label={tr("打开状态概览")}
+          title={adjustable && order.length > 1 ? tr('长按卡片并拖到另一张卡片上可交换位置') : undefined}
+          onClick={() => open({ kind: 'monitors' })}>
           <Activity size={15} />
           {tr("状态概览")}
           {error ? (
@@ -241,12 +269,9 @@ export function MonitorDock() {
         )}
       </div>
       {hasPins && !prefs.collapsed && (
-        <div className="mon-mini scroll" ref={list}
-          style={adjustable && height !== undefined ? {height:clamp(height),maxHeight:'none'}:undefined}>
-          {services.map((service) => <ConnectionPin key={service.serviceId} service={service} />)}
-          {pins.map((m) => (
-            <Card key={m.id} item={m} compact />
-          ))}
+        <div className="mon-mini scroll" ref={list} data-fit={adjustable || undefined} {...sort}
+          style={adjustable ? {height, maxHeight:'none', gridAutoRows:`minmax(${minRow}px, 1fr)`} : undefined}>
+          {order.map(id => pinnedCards.get(id))}
         </div>
       )}
     </section>
@@ -432,7 +457,7 @@ function Measurements({ m }: { m: Monitor }) {
     );
   return (
     <>
-      <GPUReading reading={r} />
+      <GPUReading key={m.id} reading={r} />
       <small>{tr("采样只反映当时的资源占用。运行前请另行确认节点连通性、使用权限和调度队列。")}</small>
     </>
   );
@@ -447,7 +472,8 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
   const { busy, run } = useAction();
   const start = proposal ?? initial ?? cfg;
   const [interval, setInterval] = useState(start?.interval ?? (m.kind === 'gpu' && m.intervals.includes(15) ? 15 : 300));
-  const canGrant = m.kind === 'gpu' && m.projectIds !== undefined && !proposal;
+  const registered = home.projects.filter(p => m.nodeProjects?.includes(p.id));
+  const canGrant = registered.length > 0 && !proposal;
   const [projectIds, setProjectIds] = useState(() => m.projectIds ?? []);
   const [notify, setNotify] = useState(start?.notify ?? false);
   const [revision] = useState(m.revision);
@@ -507,12 +533,12 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
           {tr("异常与恢复提醒")}
         </label>
       </div>
-      {canGrant && home.projects.length > 0 && (
+      {canGrant && (
         <>
-          <strong>{tr('授权项目查看计算资源')}</strong>
-          <small>{tr('配对设备可查看节点概览，所选项目可查看对应任务的计算进程。')}</small>
+          <strong>{tr('远程作业与文件访问')}</strong>
+          <small>{tr('所有项目均可查看 GPU 占用。仅勾选的项目可按已有权限使用远程作业和文件工具。')}</small>
           <div className="setting compute-grants">
-            {home.projects.map(p => (
+            {registered.map(p => (
               <label key={p.id} className="check">
                 <input type="checkbox" disabled={disabled} checked={projectIds.includes(p.id)}
                   onChange={e => setProjectIds(e.target.checked ? [...projectIds, p.id] : projectIds.filter(id => id !== p.id))} />
@@ -563,7 +589,6 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
 }
 
 export function MonitorDetail({ id }: { id: string }) {
-  const { open, home } = useUI();
   const { items, ready, error, manage, refresh } = useMonitors();
   const m = items.find((i) => i.id === id);
   if (!ready || error) return <Problem />;
@@ -581,11 +606,6 @@ export function MonitorDetail({ id }: { id: string }) {
         <Icon icon={RefreshCw} size={15} label={tr("同步最新状态")} onClick={refresh} />
       </div>
       <Measurements m={m} />
-      {home.projects.filter(p => m.projectIds?.includes(p.id)).map(p => (
-        <button key={p.id} className="link" onClick={() => open({ kind: 'compute', projectId: p.id })}>
-          {p.name} · {tr('计算资源')}
-        </button>
-      ))}
       <small>
         {m.at ? (
           <>

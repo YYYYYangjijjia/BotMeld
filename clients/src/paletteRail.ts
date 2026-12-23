@@ -1,0 +1,108 @@
+// One button per palette, including for keyboard and screen readers. Move buttons
+// across the seam only when fully outside the visible strip.
+export function paletteRail(row: HTMLElement, panel: HTMLElement) {
+  const colors = Array.from(row.querySelectorAll('button'));
+  const n = colors.length;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let step = 1, slots = 5, start = 0, target = 0, frame = 0;
+  const wrap = (value: number) => ((value % n) + n) % n;
+  const middle = () => (slots - 1) / 2;
+  let drag: { id: number; x: number; start: number; moved: boolean } | undefined;
+
+  function paint(value: number) {
+    start = value;
+    for (let i = 0; i < n; i++) {
+      const slot = wrap(i - start + 1) - 1;
+      colors[i]!.style.transform = 'translateX(' + slot * step + 'px)';
+    }
+  }
+  function move(value: number, animate = true) {
+    cancelAnimationFrame(frame);
+    target = value;
+    if (!animate || reduced.matches) return paint(value);
+    const from = start, time = performance.now();
+    function tick(now: number) {
+      const t = Math.min(1, Math.max(0, now - time) / 180);
+      paint(target + (from - target) * (1 - t) ** 3);
+      if (t < 1) frame = requestAnimationFrame(tick);
+    }
+    frame = requestAnimationFrame(tick);
+  }
+  function fit() {
+    if (!row.clientWidth) return;
+    slots = row.clientWidth < 150 ? 3 : 5;
+    step = row.clientWidth / slots;
+    row.style.setProperty('--step', step + 'px');
+    const active = colors.findIndex(b => b.getAttribute('aria-pressed') === 'true');
+    move(active - middle(), false);
+  }
+  function center(index: number) {
+    const delta = wrap(index - start - middle() + n / 2) - n / 2;
+    move(Math.round(start + delta));
+  }
+  function advance(direction: number, focus = false) {
+    move(Math.round(target) + direction);
+    if (focus) colors[wrap(target + middle())]!.focus({ preventScroll: true });
+  }
+  let travel = 0, lastWheel = 0;
+  function wheel(e: WheelEvent) {
+    if (e.ctrlKey) return;
+    const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (!delta) return;
+    e.preventDefault();
+    // A trackpad gesture delivers many small deltas per detent.
+    if (e.timeStamp - lastWheel > 150 || travel * delta < 0) travel = 0;
+    lastWheel = e.timeStamp;
+    travel += e.deltaMode === 0 ? delta : delta * step;
+    if (Math.abs(travel) < step * 0.65) return;
+    travel = 0;
+    advance(Math.sign(delta));
+  }
+  function down(e: PointerEvent) {
+    if (!e.isPrimary || e.button !== 0) return;
+    drag = { id: e.pointerId, x: e.clientX, start, moved: false };
+  }
+  function slide(e: PointerEvent) {
+    if (!drag || drag.id !== e.pointerId) return;
+    const dx = drag.x - e.clientX;
+    if (!drag.moved) {
+      if (Math.abs(dx) < 5) return;
+      row.setPointerCapture(e.pointerId);
+      drag.moved = true;
+    }
+    move(drag.start + dx / step, false);
+  }
+  function release(e: PointerEvent) {
+    if (drag?.id !== e.pointerId) return;
+    if (drag.moved) move(Math.round(start));
+    drag = undefined;
+  }
+  function reveal(e: FocusEvent) {
+    const i = colors.indexOf(e.target as HTMLButtonElement);
+    if (i < 0) return;
+    if (!drag && wrap(i - target) >= slots) move(i - middle(), false);
+  }
+  fit();
+  const resize = new ResizeObserver(fit);
+  resize.observe(row);
+  panel.addEventListener('wheel', wheel, { passive: false });
+  row.addEventListener('pointerdown', down);
+  row.addEventListener('pointermove', slide);
+  row.addEventListener('pointerup', release);
+  row.addEventListener('pointercancel', release);
+  row.addEventListener('focusin', reveal);
+  return {
+    advance,
+    center,
+    destroy() {
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      panel.removeEventListener('wheel', wheel);
+      row.removeEventListener('pointerdown', down);
+      row.removeEventListener('pointermove', slide);
+      row.removeEventListener('pointerup', release);
+      row.removeEventListener('pointercancel', release);
+      row.removeEventListener('focusin', reveal);
+    },
+  };
+}

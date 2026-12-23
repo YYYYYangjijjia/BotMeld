@@ -109,16 +109,17 @@
     box-shadow: none;
   }
   & .pet-name-line {
-    display: flex;
+    display: grid;
+    grid-template-columns: 12px minmax(0, auto) 12px;
     align-items: center;
     max-width: 100%;
-    padding-left: 12px;
     gap: 2px;
     font-size: 15.5px;
     line-height: 1.25;
     font-weight: 660;
     letter-spacing: -.015em;
-    & svg { flex: none; color: var(--muted); opacity: .72; margin-right: -4px; }
+    & .clip { grid-column: 2; }
+    & svg { color: var(--muted); opacity: .72; }
   }
   & .who:hover { color: var(--accent); }
   @media (prefers-reduced-motion: no-preference) {
@@ -127,11 +128,20 @@
     & .who:hover .pet-name-line svg { transform: translateX(1px); }
   }
   & .route-line { gap: 2px; }
+  & .route-line:has(> .project-route + .state) {
+    display: grid;
+    width: 100%;
+    grid-template-columns: 1fr minmax(0, auto) 1fr;
+    & .project-route { grid-column: 2; }
+    & .state { justify-self: start; }
+  }
   & .project-route {
     padding: 2px 5px;
     border-radius: 999px;
     gap: 4px;
-    & > svg:first-child { display: none; }
+    /* Keep an equal slot opposite the chevron so the text sits under the avatar. */
+    & > svg { flex: none; }
+    & > svg:first-child { visibility: hidden; }
     &:hover { color: var(--ink); background: var(--hover); }
   }
   & .state {
@@ -156,7 +166,7 @@
       radial-gradient(ellipse 85% 39px at 50% 0, transparent 52%, black 100%);
     mask-composite: intersect;
   }
-  & .message .bubble { border-color: transparent; box-shadow: none; border-radius: 18px; }
+  & .message .bubble { border-color: transparent; border-radius: 18px; }
   .pal-mist.dark & { --bm-bot-bubble: #26282e; --bm-user-bubble: #345579; }
   & .milestone {
     border-radius: 16px;

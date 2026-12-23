@@ -353,7 +353,6 @@
   }
 }
 @media (pointer: coarse), (hover: none) {
-  .inline-actions,
   .contact:not(.global) .more {
     opacity: 1;
   }

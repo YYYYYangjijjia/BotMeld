@@ -12,7 +12,8 @@ import {
   trackInactivity,
 } from '../src/monitors/gpu.ts';
 import { monitorTargets } from '../src/monitors/probes.ts';
-import type { Monitors } from '../src/monitors/service.ts';
+import { matchLaunches } from '../src/monitors/ssh-gpu.ts';
+import { Monitors } from '../src/monitors/service.ts';
 import { administrator } from '../src/devices.ts';
 import { connected, request } from './connected.ts';
 import { team } from './team.ts';
@@ -90,24 +91,40 @@ shutil.disk_usage=lambda path:shutil._ntuple_diskusage(200,123,77)
   assert.equal(sample.cards[0]?.index, 1);
   assert.equal(sample.cards[0]?.processes?.[0]?.utilization, 57);
   assert.equal(sample.cards[0]?.processes?.[0]?.memoryMiB, 900);
+  assert.equal(sample.cards[0]?.accounts?.[0]?.login, true);
+  assert.ok(sample.cards[0]?.accounts?.[0]?.name);
+  assert.deepEqual(sample.cards[1]?.accounts, []);
   assert.equal(sample.cards[0]?.temperatureC, 68);
   assert.equal(sample.cards[0]?.powerWatts, 64.13);
   assert.equal(sample.cards[1]?.utilization, null);
   assert.equal(sample.cards[1]?.temperatureC, undefined);
   assert.equal(sample.disk?.available, 77);
+  // Simulate a different login using the test process. Device memory and age
+  // are still visible, but this branch must never return identity or ancestry.
+  const foreign = execFileSync(bin, args, {
+    input: mock + 'os.geteuid=lambda: -1\n' + collectorScript('/disk'),
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  assert.doesNotMatch(foreign, /"pid"|startTicks|ancestors|private_process/);
+  const row = gpuSample({ ...JSON.parse(foreign), sampledAt: now }).cards[0]?.unlinked?.[0];
+  assert.equal(row?.username, sample.cards[0]?.accounts?.[0]?.name);
+  assert.equal(row?.memoryMiB, 900);
+  assert.ok(row?.elapsedSeconds != null && row.elapsedSeconds >= 0);
 });
 
-test('project GPU grants filter real HTTP reads and bind only this host, boot, process, task and run', async (t) => {
+test('shared GPU samples need no grant, process metrics stay scoped and gpu_usage works for all members', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'bm-sample-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'device.json');
-  const { cmd, app, l, server, admin, task, pair } = await connected(t, Date.now, [
+  const { cmd, app, l, w, worker, server, admin, task, pair, script } = await connected(t, Date.now, [
     { id: 'lab', kind: 'gpu', name: 'Node A', snapshot: path },
   ]);
   t.after(() => server.close());
   const guest = (await pair('ios')).c;
   const room = cmd('home', 'project', { name: 'Study', projectId: 'study' });
-  cmd('home', 'project', { name: 'Other', projectId: 'other' });
+  const other = cmd('home', 'project', { name: 'Other', projectId: 'other' });
+  w.register('my-bot', 'Demo');
   const taskId = task(room.sessionId, 'Experiment');
   const job = { taskId, run: l.task(taskId).run, host: 'lab', bootId, ...rootPid };
   let match = job;
@@ -120,6 +137,11 @@ test('project GPU grants filter real HTTP reads and bind only this host, boot, p
       cards: [
         {
           ...gpu,
+          accounts: [{ name: 'alex' }, { name: 'zoe', login: true }, { name: 'zoe' }],
+          unlinked: [
+            { username: 'alex', memoryMiB: 768, elapsedSeconds: 90061 },
+            { username: 'alex', memoryMiB: 0 },
+          ],
           processes: [
             { ...child, utilization: 60 },
             { ...child, pid: 13454, ancestors: [] },
@@ -151,8 +173,44 @@ test('project GPU grants filter real HTTP reads and bind only this host, boot, p
   await until(() => app.monitors.page(administrator).items[1]?.reading);
   const globals = await page();
   assert.deepEqual(globals.items[1]?.projectIds, ['study']);
-  assert.doesNotMatch(JSON.stringify(globals), /"pid"|bootId|startTicks|Experiment|device.json/);
-  assert.equal((await page('other')).items.length, 0);
+  assert.doesNotMatch(JSON.stringify(globals), /"pid"|bootId|startTicks|device.json/);
+  const summary = globals.items[1]?.reading;
+  assert.ok(summary?.kind === 'gpu');
+  assert.deepEqual(summary.cards[0]?.accounts, [{ name: 'zoe', login: true }, { name: 'alex' }]);
+  assert.equal(summary.cards[0]?.activities?.[0]?.title, 'Experiment');
+  assert.deepEqual(summary.cards[0]?.activities?.[0]?.processes, [
+    { username: 'zoe', memoryMiB: 512, memoryPercent: 12.5, elapsedSeconds: 103 },
+  ]);
+  assert.deepEqual(summary.cards[0]?.unlinked, [
+    { username: 'alex', memoryMiB: 768, memoryPercent: 18.75, elapsedSeconds: 90061 },
+    { username: 'alex', memoryMiB: 0, memoryPercent: 0 },
+    { username: 'zoe', memoryMiB: 512, memoryPercent: 12.5, elapsedSeconds: 103 },
+  ]);
+  assert.deepEqual(summary.cards[0]?.allocations, []);
+  const outside = (await page('other')).items[0]?.reading;
+  assert.ok(outside?.kind === 'gpu');
+  assert.deepEqual(outside.cards[0]?.accounts, summary.cards[0]?.accounts);
+  assert.deepEqual(outside.cards[0]?.allocations, []);
+  // Exercise tool discovery and invocation through the isolated engine fixture.
+  assert.match(await script(other.sessionId, 'gpu_usage', {}), /Study/);
+  assert.match(await script('my-bot', 'gpu_usage', {}), /Study/);
+  for (const id of [room.sessionId, worker(taskId).sessionId, other.sessionId, 'my-bot']) {
+    const state = {
+      ...l.state(id)!,
+      id,
+      active: { turnId: 'now', phase: 'running' as const, questions: [] },
+    };
+    const tool = app.monitors.gpuTools(state)[0]!;
+    assert.equal(tool.name, 'gpu_usage');
+    const result = (await tool.run({}, new AbortController().signal)) as string;
+    assert.match(result, /Study/);
+    assert.match(result, /alex/);
+    const card = JSON.parse(result)[0].cards[0];
+    assert.deepEqual(card.unlinked, summary.cards[0]?.unlinked);
+    assert.deepEqual(card.activities[0].processes, summary.cards[0]?.activities?.[0]?.processes);
+    assert.doesNotMatch(result, /pid|bootId|taskId|ownerId|startTicks|device.json/);
+    assert.equal(result.includes('Experiment'), id === room.sessionId || id === worker(taskId).sessionId);
+  }
   const cards = async () => {
     const r = (await page('study')).items[0]?.reading;
     assert.ok(r?.kind === 'gpu');
@@ -178,7 +236,189 @@ test('project GPU grants filter real HTTP reads and bind only this host, boot, p
   await request(admin, '/monitors', save('legacy'));
   assert.deepEqual((await page()).items[1]?.projectIds, ['study']);
   await request(admin, '/monitors', save('revoke', []));
-  assert.equal((await page('study')).items.length, 0);
+  assert.equal((await page('study')).items.length, 1);
+  assert.deepEqual((await page()).items[1]?.projectIds, []);
+});
+
+test('a single GPU can host multiple projects and Global, and a task may span multiple cards', (t) => {
+  const { cmd, task, w, l } = team(t);
+  const first = cmd('home', 'project', { projectId: 'one', name: 'First' });
+  const second = cmd('home', 'project', { projectId: 'two', name: 'Second' });
+  w.register('global', 'Helper');
+  const a = task(first.sessionId, 'A'),
+    b = task(second.sessionId, 'B'),
+    g = task('global', 'G');
+  const root = { host: 'lab', bootId, ...rootPid };
+  const jobs = [
+    { ...root, taskId: a, run: l.task(a).run },
+    { ...root, taskId: b, run: l.task(b).run, pid: 5091 },
+    { ...root, taskId: g, run: l.task(g).run, pid: 5092 },
+  ];
+  const sample = gpuSample({
+    bootId,
+    sampledAt: now,
+    cards: [
+      {
+        ...gpu,
+        processes: [
+          child,
+          { ...child, pid: 4314, memoryMiB: undefined },
+          ...jobs.slice(1).map((j) => ({ ...child, pid: j.pid, startTicks: j.startTicks, ancestors: [] })),
+        ],
+      },
+      { ...gpu, totalMiB: 8192, processes: [child] },
+    ],
+  });
+  const cards = projectSample(sample, w, 'lab', undefined, jobs, true).cards;
+  assert.deepEqual(
+    cards[0]?.activities?.map((a) => a.project ?? a.owner),
+    ['First', 'Second', 'Helper'],
+  );
+  assert.equal(cards[0]?.activities?.[2]?.title, 'G');
+  assert.deepEqual(
+    cards[0]?.activities?.[0]?.processes.map((p) => p.memoryPercent),
+    [12.5, undefined],
+  );
+  assert.deepEqual(
+    cards[1]?.activities?.[0]?.processes.map((p) => p.memoryPercent),
+    [6.25],
+  );
+  assert.deepEqual(
+    cards[1]?.activities?.map((a) => a.title),
+    ['A'],
+  );
+  assert.doesNotMatch(JSON.stringify(cards), /pid|startTicks|ancestors|bootId/);
+  assert.deepEqual(
+    projectSample(sample, w, 'lab', 'two', jobs).cards[0]?.allocations.map((a) => a.pid),
+    [5091],
+  );
+  assert.equal(projectSample(sample, w, 'lab').cards[0]?.activities, undefined);
+});
+
+test('SSH association is summary-only and disappears when the originating turn or run changes', (t) => {
+  const { cmd, task, w, l } = team(t);
+  const room = cmd('home', 'project', { projectId: 'one', name: 'Group' });
+  const id = task(room.sessionId, 'Batch');
+  const job = { host: 'local', bootId, ...rootPid, taskId: id, run: l.task(id).run, turnId: 'original' };
+  const raw = {
+    bootId: 'b'.repeat(32),
+    sampledAt: now,
+    cards: [{ ...gpu, processes: [{ ...child, relay: ['tag', 100, 30] }] }],
+  };
+  assert.throws(() => gpuSample(raw));
+  const sample = gpuSample(raw, {
+    nonce: 'test',
+    match: (rs) => matchLaunches([job], [[0, 'tag', 101]], rs, 2),
+  });
+  const read = (extra: object) => projectSample(sample, w, 'lab', 'one', [{ ...job, ...extra }]).cards[0]!;
+  assert.equal(read({}).activities?.[0]?.title, 'Batch');
+  assert.equal(read({}).activities?.[0]?.processes[0]?.memoryPercent, 12.5);
+  assert.equal(read({}).activities?.[0]?.processes[0]?.elapsedSeconds, 103);
+  assert.deepEqual(read({}).allocations, []);
+  assert.doesNotMatch(JSON.stringify(read({})), /relay|tag|pid|startTicks|original/);
+  for (const stale of [{ pid: 111 }, { turnId: 'later' }, { run: job.run + 1 }, { host: 'different' }])
+    assert.deepEqual(read(stale).activities, []);
+});
+
+test('SSH attribution needs an unambiguous launch and controller, even when sharing cards', () => {
+  const job = { host: 'local', bootId, ...rootPid, taskId: 'one', run: 1 };
+  const second = { ...job, taskId: 'two', pid: 9021 };
+  const match = (...relays: unknown[]) =>
+    matchLaunches(
+      [job, second],
+      [
+        [0, 'same', 101],
+        [1, 'same', 107],
+      ],
+      relays,
+      2,
+    );
+  assert.deepEqual(match(['same', 100, 10]), [undefined]);
+  assert.deepEqual(match(['same', 108, 10], ['same', 108, 10]), [second, second]);
+  assert.deepEqual(match(['same', 108, 10], ['same', 108, 11]), [undefined, undefined]);
+  assert.deepEqual(match(['same', 1, 10], ['other', 101, 11]), [undefined, undefined]);
+});
+
+test('a GPU read does not grant access to registered remote job or file roots', async (t) => {
+  const node = { nodeId: 'gpu', host: 'lab', projectId: 'study', root: 'Lab/Study' };
+  const { cmd, w } = team(t, { jobs: { nodes: [node] } });
+  cmd('home', 'project', { name: 'Study', projectId: 'study' });
+  cmd('home', 'project', { name: 'Other', projectId: 'other' });
+  const m = new Monitors(
+    w,
+    [{ id: 'gpu', kind: 'gpu', name: 'Node', ssh: 'lab' }],
+    async (target) => {
+      if (target.kind !== 'gpu') throw Error('not configured');
+      return gpuSample({ sampledAt: Date.now(), cards: [{ ...gpu, accounts: [{ name: 'lab_user' }] }] });
+    },
+    Date.now,
+  );
+  t.after(() => m.close());
+  w.jobs!.nodeAccess = (n) => m.jobNode(n.projectId, n.nodeId, n.host);
+  const item = () => m.page(administrator).items[1]!;
+  const configure = (id: string, projectIds?: string[]) =>
+    m.command(administrator, {
+      kind: 'save',
+      target: 'gpu',
+      revision: item().revision,
+      id,
+      interval: 15,
+      notify: false,
+      paused: false,
+      projectIds,
+    });
+  configure('enable');
+  await until(() => item().reading);
+  assert.deepEqual(item().nodeProjects, ['study']);
+  assert.deepEqual(w.jobs!.fileNodes('study'), []);
+  assert.equal(m.jobNode('study', 'gpu', 'lab'), undefined);
+  configure('allow', ['study']);
+  assert.equal(w.jobs!.fileNodes('study').length, 1);
+  assert.equal(m.jobNode('other', 'gpu', 'lab'), undefined);
+  configure('revoke', []);
+  await until(() => item().reading);
+  assert.deepEqual(w.jobs!.fileNodes('study'), []);
+  for (const id of ['other', 'study']) {
+    const reading = m.page(administrator, true, id).items[0]?.reading;
+    assert.ok(reading?.kind === 'gpu');
+    assert.equal(reading.cards[0]?.accounts?.[0]?.name, 'lab_user');
+  }
+});
+
+test('cached local GPU activity is not inherited by another turn of a long-lived engine', async (t) => {
+  const { w } = team(t);
+  w.register('global', 'Local');
+  const m = new Monitors(
+    w,
+    [{ id: 'here', kind: 'gpu', name: 'Local Node' }],
+    async (target) => {
+      if (target.kind !== 'gpu') throw Error('not configured');
+      return gpuSample({ sampledAt: Date.now(), bootId, cards: [{ ...gpu, processes: [child] }] });
+    },
+    Date.now,
+  );
+  t.after(() => m.close());
+  let turnId = 'first';
+  m.jobBindings = () => [{ host: 'local', bootId, ...rootPid, memberId: 'global', turnId }];
+  const item = () => m.page(administrator).items[1]!;
+  m.command(administrator, {
+    kind: 'save',
+    id: 'enable',
+    target: 'here',
+    revision: item().revision,
+    interval: 15,
+    notify: false,
+    paused: false,
+  });
+  await until(() => item().reading);
+  const activities = () => {
+    const reading = item().reading;
+    assert.ok(reading?.kind === 'gpu');
+    return reading.cards[0]?.activities;
+  };
+  assert.equal(activities()?.[0]?.owner, 'Local');
+  turnId = 'next';
+  assert.deepEqual(activities(), []);
 });
 
 test('a busy GPU and reserved memory never prove this process is computing or stalled', (t) => {

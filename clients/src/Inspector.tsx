@@ -1,4 +1,4 @@
-import { ProjectComputeLink } from './Compute.tsx';
+import { ComputeLinks } from './Compute.tsx';
 import { tr, translated, locale } from './locale.ts';
 import {ProjectFiles} from './ProjectFiles.tsx';
 import { Memory } from './Memory.tsx';
@@ -56,9 +56,9 @@ function Page({
   const { data, bot, project, current, panel } = useUI();
   const el = useRef<HTMLDivElement>(null);
   const key = (project ? 'project:' + project.id : 'session:' + current?.id) + ':' + panel;
-  const pending = !!bot && !data.desk && !(project && panel === 'members');
-  // The inspector is keyed by project / private scope. Keep only the pixel
-  // offset, never another member's answers or task data, between loads.
+  const shared = project && (panel === 'members' || panel === 'memory' || data.projectActivity);
+  const pending = !!bot && !data.desk && !shared;
+  // Keep the viewport in place when only the selected member changes.
   useLayoutEffect(() => {
     if (visible && !pending && el.current) el.current.scrollTop = offsets.get(key) ?? 0;
   }, [visible, pending, offsets, key]);
@@ -166,11 +166,12 @@ function Roster() {
             key={m.id}
             onClick={() => go(m.sessionId)}
             aria-current={m.sessionId === data.selected}
-            title={tr('与 ') + m.name + tr(' 聊天')}
+            title={[tr('与 ') + m.name + tr(' 聊天'), project.coordinatorId === m.id && tr('协调者'), m.title]
+              .filter(Boolean).join(' · ')}
           >
             <Avatar member={m} size={37} />
             <span className="clip">{m.name}</span>
-            <small className="clip">{project.coordinatorId === m.id ? tr('协调者') : caption(m)}</small>
+            {project.coordinatorId === m.id && <small className="roster-lead">{tr('协调')}</small>}
             <Badge count={home.counts.sessions[m.sessionId]} />
           </button>
         ))}
@@ -181,8 +182,8 @@ function Roster() {
 }
 function Overview({ read }: { read: (t: Task) => void }) {
   const ui = useUI();
-  const { home, project, bot, current, show, open, tasks, data } = ui;
-  const currentTasks = data.desk?.current ?? [];
+  const { home, project, bot, current, show, open, data, tasks } = ui;
+  const currentTasks = (data.desk ?? data.projectActivity)?.current ?? [];
   const files = tasks.filter((t) => t.report).slice(0, 3);
   const active = tasks.toSorted((a, b) => b.updatedAt - a.updatedAt).slice(0, 4);
   const taskLink = (
@@ -193,7 +194,7 @@ function Overview({ read }: { read: (t: Task) => void }) {
   return (
     <>
       <Roster />
-      {project && <ProjectComputeLink projectId={project.id} />}
+      {project && <ComputeLinks />}
       {project && home.nativeSessions && data.account?.manage && (
         <Row icon={SquareTerminal} titleText={tr('外部会话')} detail={tr('查阅或继续原生会话')}
           onClick={() => open({ kind: 'native', projectId: project.id })} />
@@ -411,6 +412,7 @@ function People() {
 }
 function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
   const { data, bot, project, home, open, showProject, go } = useUI();
+  const rows = data.desk ?? data.projectActivity;
   const [scope, choose] = useState('all');
   const desk = data.desk;
   const workers = desk?.members.filter((m) => m.role === 'worker' && (!(m.routineId || m.temporary) || m.pinned) && !m.archived) ?? [];
@@ -427,8 +429,8 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
     (desk?.routines?.filter((r) => r.status === 'active' || r.status === 'paused').length ?? 0);
   const matches = (t: Task) =>
     scope === 'all' || (scope === 'private' && t.scope.kind === 'private') || scope === t.scope.id;
-  const current = desk?.current.filter(matches) ?? [],
-    history = desk?.history.filter(matches) ?? [];
+  const current = rows?.current.filter(matches) ?? [],
+    history = rows?.history.filter(matches) ?? [];
   return (
     <>
       {bot?.scope.kind === 'project' &&
@@ -436,6 +438,7 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
           <Row key={p.id} lead={<ProjectIcon p={p} />} titleText={p.name} onClick={() => showProject(p)} />
         ))}
       <Pending />
+      {!project && bot && !bot.quick && <ComputeLinks />}
       {desk?.directory.projects.some((p) => p.mode !== 'none') && (
         <select aria-label={tr("工作范围")} value={scope} onChange={(e) => choose(e.target.value)}>
           <option value="all">{tr("全部工作")}</option>
@@ -622,7 +625,7 @@ export function Inspector({
   setFull: (value: boolean) => void;
   fallback: ReactNode;
 }) {
-  const { panel, show, project, bot, tasks, current, open, api, data, linkedFile } = useUI();
+  const { panel, show, project, bot, current, open, api, data, linkedFile, tasks } = useUI();
   const [file, select] = useState<{ taskId: string; version: number }>();
   const options: Panel[] = !bot
     ? ['overview', 'files']
@@ -731,7 +734,7 @@ export function Inspector({
                   <ArrowLeft size={15} />
                   {tr("全部成果")}
                 </button>
-                <ReportView key={file.taskId + file.version} {...file} botId={bot.id} />
+                <ReportView key={file.taskId + file.version} {...file} botId={bot.id} projectId={project?.id} />
               </>
             ) : (tab === 'files' || (web && previous.current === 'files')) && (
               <ProjectFiles key={[project?.id ?? current?.sessionId, data.scopeVersion, data.directoryRevision, linkedFile?.memberId, linkedFile?.serial].join(':')} projectId={project?.id}>

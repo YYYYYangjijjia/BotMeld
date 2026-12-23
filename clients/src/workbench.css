@@ -135,13 +135,26 @@
 }
 .mini-team.team-roster {
   flex-wrap: nowrap;
+  align-items: flex-start;
   overflow-x: auto;
-  gap: 6px;
+  gap: clamp(2px, 4cqw - 11px, 6px);
 }
-.team-roster button {
-  flex: none;
+.team-roster > button:not(.icon) {
+  flex: 0 1 61px;
+  min-width: 39px;
   position: relative;
+  padding: 5px 1px 4px;
+  gap: 7px;
+  font-size: clamp(11px, 3.3cqw, 12px);
 }
+.team-roster > .icon {
+  margin-top: 5px;
+  width: 37px;
+  height: 37px;
+  border-radius: 50%;
+  border: 1px dashed var(--line2);
+}
+.team-roster > .icon:hover { border-color: var(--accent); color: var(--accent); }
 .team-roster button[aria-current='true'] {
   background: var(--tint);
 }
@@ -150,8 +163,18 @@
   right: 0;
   top: 0;
 }
-.team-roster small {
-  font-size: 11px;
+.team-roster .roster-lead {
+  position: absolute;
+  top: 36px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10px;
+  line-height: 13px;
+  white-space: nowrap;
+  border-radius: 6px;
+  padding-inline: 4px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--paper));
 }
 .seat .seat-work {
   width: 100%;

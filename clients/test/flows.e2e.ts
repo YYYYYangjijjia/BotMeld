@@ -218,7 +218,7 @@ test('about and update controls are independent of server pairing', async (t) =>
 });
 
 test(
-  'native window controls follow all six appearances and leave the workbench and dialogs below the caption',
+  'native window controls follow all official palettes and leave the workbench and dialogs below the caption',
   { timeout: 25000, skip: process.platform !== 'win32' && process.platform !== 'linux' },
   async (t) => {
     const { p, instance, size, button } = await open(t);
@@ -231,7 +231,9 @@ test(
     assert.ok(height > 0);
     assert.equal((await p.locator('.shell').boundingBox())!.y, height);
     const seen = new Set<string>();
-    for (const theme of ['暖陶', '星砚雅青', '雾蓝']) {
+    for (const theme of ['暖陶', '星砚雅青', '雾蓝', '绯樱砚', '墨韵白', '紫藤雾', '暮紫青柠', '石绿鎏金']) {
+      await p.locator('.nav-bottom .palette-trigger').click();
+      await button(theme).focus();
       await button(theme).click();
       for (let i = 0; i < 2; i++) {
         await button('切换明暗').click();
@@ -240,10 +242,10 @@ test(
           BrowserWindow.getAllWindows()[0]!.getBackgroundColor(),
         );
         assert.equal(native.toLowerCase(), expected.toLowerCase());
-        seen.add(native);
+        seen.add(await p.evaluate(() => document.body.className));
       }
     }
-    assert.equal(seen.size, 6);
+    assert.equal(seen.size, 16);
     await button('设置').click();
     await size(800, 530);
     const dialog = p.locator('dialog[open]');
@@ -420,6 +422,7 @@ test(
     assert.equal(await composer.inputValue(), '私下核对');
     await button('移除粘贴文字').click();
     await p.locator('.scope').click();
+    await p.locator('main .theirs .message-meta').first().hover();
     await p.locator('main .theirs .reply').first().click();
     await button('取消引用').waitFor();
     assert.equal(await composer.inputValue(), '私下核对');
@@ -1082,23 +1085,128 @@ test(
   },
 );
 
-test('GPU project grants connect the dock, project and live task without exposing processes globally',
+test('project overview keeps shared rows and scroll while switching members', { timeout: 30000 }, async t => {
+  const { p, task, sid, l, control, contact, mark, size, tab } = await open(t);
+  await size(1380, 560);
+  const id = task(sid, '项目报告', 'repeat');
+  await until(() => !!l.task(id).reports.length);
+  const panel = p.locator('aside .panel-body:visible');
+  const report = panel.getByText('项目报告.md', {exact: true});
+  await report.waitFor();
+  const nodes = await Promise.all([
+    panel.locator('.team-roster'), panel.locator('.team-roster img').first(),
+    panel.locator('.job').first(), report, panel.locator('.activity-list button').first(),
+  ].map(el => el.elementHandle()));
+  const offset = await panel.evaluate(el => {
+    el.scrollTop = 40;
+    return el.scrollTop;
+  });
+  assert.ok(offset > 0);
+  for (const name of ['Bob', 'Alice']) {
+    await contact(name).click();
+    await mark(name);
+    await panel.locator('.team-roster button[aria-current="true"]').filter({hasText:name}).waitFor();
+    await report.waitFor();
+    for (const node of nodes)
+      assert.ok(await node!.evaluate(el => el.isConnected), 'shared overview row was removed');
+    assert.equal(await panel.evaluate(el => el.scrollTop), offset);
+  }
+  control(sid, id, 'accept');
+  await panel.locator('.activity-list').getByText(/已验收/).waitFor();
+  assert.equal(await panel.locator('.job').count(), 0);
+  assert.ok(await nodes[3]!.evaluate(el => el.isConnected));
+  await tab('工作').click();
+  const accepted = panel.locator('.job').filter({hasText:'已验收'});
+  const history = await accepted.elementHandle();
+  await contact('Bob').click();
+  await mark('Bob');
+  await panel.getByRole('button', { name: '交给 Bob 派工' }).waitFor();
+  assert.ok(await history!.evaluate(el => el.isConnected));
+  await tab('总览').click();
+  await report.waitFor();
+  await contact('论文助手').click();
+  await mark('论文助手');
+  assert.equal(await panel.getByText('项目报告.md').count(), 0);
+});
+
+test('project tabs retain board posts, filters, report and notes across Bot and Worker chats', { timeout: 35000 }, async t => {
+  const { p, sid, cmd, app, task, l, contact, mark, tab, button } = await open(t);
+  cmd(sid, 'worker', { name: 'Reader' });
+  app.work.board.command({ kind: 'post', id: 'sharedPost', sessionId: sid, text: '交接清单' });
+  const id = task(sid, '共同成果', 'repeat');
+  await until(() => !!l.task(id).reports.length);
+  await button('Alice 的 Worker').click();
+  async function switchTo(name: string) {
+    await contact(name).click();
+    await mark(name);
+  }
+  await tab('共享板').click();
+  const post = p.locator('aside .board-post').filter({ hasText: '交接清单' });
+  const article = await post.elementHandle();
+  await switchTo('Reader');
+  await post.waitFor();
+  assert.ok(await article!.evaluate(el => el.isConnected), 'switching to a Worker discarded the board');
+  await button('订阅与职责').click();
+  const filter = p.getByLabel('搜索标签或职责');
+  await filter.fill('磁盘');
+  await switchTo('Bob');
+  await filter.waitFor();
+  assert.equal(await filter.inputValue(), '磁盘');
+  await tab('总览').click();
+  await p.locator('aside').getByText('共同成果.md', {exact: true}).click();
+  const report = p.locator('aside article.report');
+  const content = await report.elementHandle();
+  await switchTo('Alice');
+  await report.waitFor();
+  assert.ok(await content!.evaluate(el => el.isConnected), 'report reloaded from scratch');
+  await tab('记忆').click();
+  await button('添加笔记').click();
+  const draft = p.locator('aside .notes textarea').first();
+  await draft.fill('尚未保存的项目笔记');
+  await switchTo('Reader');
+  assert.equal(await draft.inputValue(), '尚未保存的项目笔记');
+  await tab('成员').click();
+  await button('协作').click();
+  const canvas = await p.locator('aside .orbit canvas').elementHandle();
+  await button('缩小关系图').click();
+  const zoom = p.locator('aside .orbit .zoom-label');
+  await zoom.filter({ hasText: '80%' }).waitFor();
+  await switchTo('Bob');
+  assert.ok(await canvas!.evaluate(el => el.isConnected));
+  assert.equal(await zoom.innerText(), '80%');
+  await switchTo('论文助手');
+  assert.equal(await p.locator('aside .board-post, aside .notes textarea, aside article.report').count(), 0);
+});
+
+test('GPU detail is shared across projects and Global, with process metrics only in the task',
   { timeout: 35000 }, async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'bm-gpu-ui-'));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const snapshot = join(dir, 'sample.json');
-    const { p, app, l, task, sid, sheet, size, shot, button } = await open(t, [
+    const { p, app, l, cmd, task, sid, sheet, size, shot, button, close, closed, contact, mark } = await open(t, [
       { id: 'lab', kind: 'gpu', name: '实验节点', snapshot },
     ]);
     const taskId = task(sid, 'GPU 实验');
+    const second = cmd('home','project',{projectId:'second',name:'数据组',coordinatorName:'Aria'});
+    const secondId = task(second.sessionId, '视频预处理');
     const bootId = 'a'.repeat(32);
     const process = { pid: 2918, startTicks: '4001', memoryMiB: 1024, elapsedSeconds: 3655, utilization: 76 };
     app.monitors.jobBindings = () => [{
       host: 'lab', taskId, run: l.task(taskId).run, bootId, pid: process.pid, startTicks: process.startTicks,
+    }, {
+      host: 'lab', taskId: secondId, run: l.task(secondId).run, bootId, pid: 2919, startTicks: '4001',
+    }, {
+      host: 'lab', memberId: l.actor('papers')!.id, bootId, pid: 2920, startTicks: '4001',
     }];
     writeFileSync(snapshot, JSON.stringify({
       sampledAt: Date.now(), bootId, cards: [
-        { name: 'GPU Test', usedMiB: 4096, totalMiB: 8192, utilization: 90, temperatureC: 59, powerWatts: 52, processes: [process] },
+        { name: 'GPU Test', usedMiB: 4096, totalMiB: 8192, utilization: 90, temperatureC: 59, powerWatts: 52,
+          accounts: [{name:'lab-user',login:true},{name:'user2'}],
+          processes: [process, {...process,pid:2919,elapsedSeconds:7725,memoryMiB:1536},
+            {...process,pid:2920,elapsedSeconds:48,memoryMiB:512}],
+          unlinked: [{username:'user2',memoryMiB:768,elapsedSeconds:90500}] },
+        { name: 'GPU Test', usedMiB: 1024, totalMiB: 8192, utilization: 20, processes: [],
+          unlinked: [{username:'trainer2',memoryMiB:1024,elapsedSeconds:180}] },
         { name: 'GPU Test', usedMiB: 0, totalMiB: 8192, utilization: 0, processes: [] },
       ],
     }), { mode: 0o600 });
@@ -1106,28 +1214,197 @@ test('GPU project grants connect the dock, project and live task without exposin
     await button('添加监控').click();
     await sheet.locator('select').first().selectOption('lab');
     assert.equal(await sheet.locator('select').last().inputValue(), '15');
-    await sheet.getByRole('checkbox', {name:'课题组'}).check();
+    assert.equal(await sheet.getByText('授权项目查看计算资源').count(), 0);
+    assert.equal(await sheet.getByRole('checkbox', {name:'课题组'}).count(), 0);
     await button('确认添加').click();
-    await sheet.getByText('空闲 1/2 张').waitFor();
+    await sheet.getByText('空闲 1/3 张').waitFor();
     await button('置顶到左栏 · 实验节点').click();
     await sheet.getByRole('button', { name: '查看监控详情 · 实验节点' }).click();
     await sheet.getByText('59 °C').waitFor();
     assert.equal(await sheet.locator('.compute-task').count(), 0);
-    await sheet.getByRole('button', { name: '课题组 · 计算资源' }).click();
-    await sheet.getByText('SM 76%').waitFor();
+    const toggle = (i: number) => sheet.locator('.compute-card').nth(i).locator('.compute-toggle');
+    const expand = async () => {
+      await toggle(0).waitFor();
+      assert.equal(await toggle(0).getAttribute('aria-expanded'), 'false');
+      await toggle(0).click();
+      assert.equal(await toggle(0).getAttribute('aria-expanded'), 'true');
+    };
+    assert.equal(await sheet.locator('.compute-process').count(), 0);
+    assert.match(await toggle(0).innerText(), /进程 · 4/);
+    assert.match(await toggle(0).innerText(), /课题组.*数据组.*Global.*论文助手/);
+    assert.equal(await toggle(1).getAttribute('aria-expanded'), 'false');
+    assert.equal(await toggle(2).count(), 0);
+    await shot('gpu-closed');
+    await toggle(1).press('Enter');
+    await sheet.locator('.compute-process').getByText('trainer2').waitFor();
+    await expand();
+    assert.equal(await toggle(1).getAttribute('aria-expanded'), 'true');
+    await toggle(1).click();
+    await sheet.getByText('采样时已运行',{exact:true}).waitFor();
+    const first = sheet.locator('.compute-activity').filter({hasText:'GPU 实验'});
+    await first.getByText('lab-user').waitFor();
+    await first.getByText('1 GiB · 12.5%').waitFor();
+    await first.getByText('1 小时 00 分').waitFor();
+    await sheet.getByText('不足 1 分钟').waitFor();
+    const outside = sheet.locator('.compute-process').filter({hasText:'user2'});
+    await outside.getByText('768 MiB · 9.4%').waitFor();
+    await outside.getByText('25 小时 08 分').waitFor();
+    const global = sheet.locator('.compute-activity').filter({hasText:'Global · 论文助手'});
+    await global.waitFor();
+    await sheet.getByText(/数据组 · Aria · T-/).waitFor();
+    assert.equal(await sheet.getByText(/其他任务|课题组 · 计算资源/).count(), 0);
+    await shot('gpu-users');
+    const bindings = app.monitors.jobBindings;
+    app.monitors.jobBindings = () => bindings().filter(b => b.pid !== 2920);
+    await sheet.getByRole('button', { name: '同步最新状态' }).click();
+    await global.waitFor({state:'hidden'});
+    assert.equal(await toggle(0).getAttribute('aria-expanded'), 'true');
+    assert.equal(await toggle(1).getAttribute('aria-expanded'), 'false');
+    app.monitors.jobBindings = bindings;
+    await sheet.getByRole('button', { name: '同步最新状态' }).click();
+    await global.waitFor();
+    await close();
+    await closed();
+    const node = p.locator('.compute-links button:visible').filter({hasText:'实验节点'});
+    await node.click();
+    await expand();
+    await global.waitFor();
+    await close();
+    await closed();
+    await contact('论文助手').click();
+    await mark('论文助手');
+    await node.click();
+    await expand();
     await sheet.getByRole('button', {name:/GPU 实验/}).click();
     await sheet.locator('summary').filter({hasText:'计算资源'}).click();
-    await sheet.getByText('PID 2918 · 01:00:55').waitFor();
+    await expand();
+    await sheet.getByText('PID 2918 · 采样时已运行 1 小时 00 分').waitFor();
+    await sheet.getByText('进程显存 1 GiB · 12.5%').waitFor();
+    await sheet.getByText('SM 76%').waitFor();
     assert.equal(await p.locator('nav .mon-mini .mon-strips').count(), 1);
-    await size(380, 700);
-    assert.ok(await sheet.locator('.compute-grid').evaluate(el => el.scrollWidth <= el.clientWidth));
     await shot('task-gpu');
-    await sheet.getByRole('button', { name: '查看项目计算资源' }).click();
+    await sheet.getByRole('button', { name: '监控详情 · 实验节点' }).click();
+    await sheet.getByText('59 °C').waitFor();
+    await size(380, 700);
     await sheet.locator('.compute-card').first().waitFor();
-    assert.equal(await sheet.locator('.compute-card').count(), 2);
+    assert.equal(await sheet.locator('.compute-card').count(), 3);
+    await shot('gpu-phone-closed');
+    await expand();
+    await global.waitFor();
+    assert.ok(await sheet.locator('.compute-grid').evaluate(el => el.scrollWidth <= el.clientWidth));
+    await sheet.getByText('1.5 GiB · 18.8%').waitFor();
+    await sheet.getByText('2 小时 08 分').waitFor();
     await shot('project-gpu');
+    await sheet.getByRole('button', {name:/视频预处理/}).click();
+    await sheet.locator('summary').filter({hasText:'计算资源'}).click();
+    await expand();
+    await sheet.getByText('PID 2919 · 采样时已运行 2 小时 08 分').waitFor();
+    assert.equal(await sheet.getByText(/PID 2918/).count(),0);
   },
 );
+
+test('monitor dock fits even and odd pin counts at compact heights without clipping readings', {timeout:35000}, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'bm-pins-'));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const targets: Target[] = [{id:'social', name:'TikHub', kind:'service', provider:'tikhub'}];
+  for (const [id, count, free] of [['gpu-east',4,18.8], ['gpu-us',2,3.4], ['gpu3',1,5], ['gpu4',8,125.5]] as const) {
+    const snapshot = join(root, id + '.json');
+    const card = {name:'GPU Test', usedMiB:1024, totalMiB:1024 + Math.round(free * 1024), utilization:55};
+    writeFileSync(snapshot, JSON.stringify({sampledAt:Date.now(), cards:Array(count).fill(card)}), {mode:0o600});
+    targets.push({id, name:id, kind:'gpu', snapshot});
+  }
+  const {p, app, button, close, closed} = await open(t, targets, false, undefined, {root});
+  app.work.connections!.probe = async provider => ({
+    kind:'service', provider, state:'verified', account:{balance:1.234, freeCredit:0},
+  });
+  const peer = {id:'server', manage:true};
+  for (const item of app.monitors.page(peer).items.filter(m => m.id !== 'host')) {
+    app.monitors.command(peer, {
+      id:'enable' + item.id, kind:'save', target:item.id, revision:item.revision,
+      interval:300, notify:false, paused:false,
+    });
+  }
+  await until(() => app.monitors.page(peer).items.every(m => m.reading));
+  const dock = p.locator('nav .mon-dock');
+  const grip = dock.getByRole('separator', {name:'调整状态概览高度'});
+  const sidebar = p.getByRole('separator', {name:'调整会话栏'});
+  const names = () => dock.locator('.mon-name b').allTextContents();
+  const swap = async (from:number, to:number, cancel = false) => {
+    const cards = dock.locator('.mon-card');
+    await cards.nth(from).hover();
+    await p.mouse.down();
+    await dock.locator('[data-lifted]').waitFor();
+    const dest = (await cards.nth(to).boundingBox())!;
+    await p.mouse.move(dest.x + dest.width / 2, dest.y + dest.height / 2, {steps:4});
+    await dock.locator('[data-drop]').waitFor();
+    if (cancel) await p.keyboard.press('Escape');
+    await p.mouse.up();
+    await closed();
+    assert.equal(await dock.locator('[data-lifted], [data-drop]').count(), 0);
+  };
+  const check = async (n:number, mode:string) => {
+    await p.waitForFunction(() => document.querySelector('nav.left')?.clientWidth ===
+      Number(document.querySelector('.left-split')?.getAttribute('aria-valuenow')));
+    const out = process.env.BM_SCREENSHOTS;
+    if (out) await dock.screenshot({path:join(out, 'pins-' + n + '-' + mode + '.png'), animations:'disabled'});
+    const result = await dock.locator('.mon-mini').evaluate(grid => {
+      const cards = [...grid.querySelectorAll('.mon-card')];
+      const bad = [grid, ...grid.querySelectorAll('.mon-card, .mon-host, .mon-stats, .mon-free, .mon-name, b')]
+        .filter(el => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)
+        .map(el => [el.className, el.textContent, el.clientWidth, el.scrollWidth, el.clientHeight, el.scrollHeight]);
+      const full = cards.filter(c => c.clientWidth > grid.clientWidth * 0.75).length;
+      return {count:cards.length, full, bad};
+    });
+    assert.deepEqual(result, {count:n, full:n%2, bad:[]}, mode + ' ' + JSON.stringify(result));
+  };
+  await p.locator('.nav-bottom .palette-trigger').click();
+  await button('暖陶').click();
+  await button('切换明暗').click();
+  await dock.locator('.mon-host').waitFor();
+  await check(1, 'default');
+  for (const [i, target] of targets.entries()) {
+    await button('打开状态概览').click();
+    await button('同步最新状态').click();
+    await button('置顶到左栏 · ' + target.name).click();
+    await close();
+    await closed();
+    await check(i+2, 'default');
+    await grip.press('Home');
+    await check(i+2, 'compact');
+    assert.equal(await grip.getAttribute('aria-valuenow'), await grip.getAttribute('aria-valuemin'));
+    if (i === 1) {
+      const previous = await names();
+      await swap(2, 0, true);
+      assert.deepEqual(await names(), previous);
+      await swap(2, 0);
+      assert.deepEqual(await names(), ['gpu-east', 'TikHub', '服务器']);
+      await check(3, 'swapped');
+      await swap(0, 2);
+      assert.deepEqual(await names(), previous);
+    }
+    if (i === 2) {
+      await sidebar.press('ArrowLeft');
+      await check(4, 'narrow');
+      await grip.press('ArrowUp');
+      await check(4, 'medium');
+      await sidebar.press('Shift+ArrowRight');
+      await check(4, 'wide');
+      await sidebar.dblclick();
+      await swap(3, 1);
+      await button('收起监控').click();
+      await button('展开监控').click();
+      assert.deepEqual(await names(), ['服务器', 'gpu-us', 'gpu-east', 'TikHub']);
+      const saved = await p.evaluate(() => JSON.parse(localStorage.getItem(
+        Object.keys(localStorage).find(k => k.startsWith('monitors:'))!)!).pins);
+      assert.deepEqual(saved, ['host','gpu-us','gpu-east','social']);
+      await dock.getByRole('button', {name:'查看监控详情 · gpu-us'}).click();
+      await close();
+      await closed();
+      await swap(1, 3);
+    }
+    await grip.press('Enter');
+  }
+});
 
 test(
   'monitor dock shares real readings with settings, retains pins and handles unavailable collectors',
@@ -1350,7 +1627,7 @@ test(
     const folder = join(temp, 'Workspace');
     mkdirSync(folder, {mode:0o700});
     writeFileSync(join(folder, 'draft.md'), '# 服务器草稿', {mode:0o600});
-    const { p, app, root, instance, button, tab, shot, size } = await open(t, [], false, folder);
+    const { p, app, root, instance, button, tab, shot, size, contact, mark } = await open(t, [], false, folder);
     const dir = app.work.files.workspace({ kind: 'project', id: 'sample' });
     const pdf = samplePdf();
     writeFileSync(join(dir, 'chart.pdf'), pdf, { mode: 0o600 });
@@ -1377,6 +1654,11 @@ test(
     await view.getByLabel('下一页').click();
     await view.getByLabel('PDF 第 2 页').waitFor();
     assert.ok((await pixel())[0] > 180);
+    const secondPage = await canvas.elementHandle();
+    await contact('Bob').click();
+    await mark('Bob');
+    await view.getByLabel('PDF 第 2 页').waitFor();
+    assert.ok(await secondPage!.evaluate(el => el.isConnected), 'changing chats reloaded the PDF');
     await shot('project-pdf');
     const saved = join(root, 'chart.pdf');
     await instance.evaluate(({ dialog }, filePath) => {

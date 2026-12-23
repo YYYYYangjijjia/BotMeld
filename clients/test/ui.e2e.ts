@@ -376,6 +376,8 @@ test(
       await button('关闭右栏').click();
       await button('更多会话操作').click();
       await button('打开导航').click();
+      await p.locator('.nav-bottom .palette-trigger').click();
+      await button('星砚雅青').focus();
       await button('星砚雅青').click();
       await p.locator('nav').getByRole('button', { name: '切换明暗' }).click();
       await shot('mobile-nav');

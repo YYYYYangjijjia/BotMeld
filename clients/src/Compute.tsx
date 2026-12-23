@@ -1,18 +1,28 @@
-import { useEffect, useState } from 'react';
-import { Cpu, RefreshCw, Settings2 } from 'lucide-react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { ChevronDown, Cpu } from 'lucide-react';
 import { tr, translated } from './locale.ts';
 import { useUI } from './context.ts';
 import { useMonitors, type Monitor } from './monitorState.tsx';
-import { Empty, Icon, Loading, Row, Time } from './shared.tsx';
+import { Loading, Time } from './shared.tsx';
 import type { Task } from './api.ts';
 import './compute.css';
 
 type Sample = Extract<Monitor['reading'], { kind: 'gpu' }>;
 const gib = (mib: number) => (mib / 1024).toFixed(1) + ' GiB';
-const elapsed = (seconds: number) =>
-  [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-    .map((n) => String(n).padStart(2, '0'))
-    .join(':');
+function elapsed(seconds?: number) {
+  if (seconds == null) return '—';
+  const minutes = Math.floor(seconds / 60);
+  if (!minutes) return tr('不足 1 分钟');
+  if (minutes < 60) return tr('{0} 分钟', minutes);
+  return tr('{0} 小时 {1} 分', Math.floor(minutes / 60), String(minutes % 60).padStart(2, '0'));
+}
+
+function vram(mib?: number, percent?: number) {
+  if (mib == null || percent == null) return '—';
+  const amount = mib < 1024 ? mib + ' MiB' : Number((mib / 1024).toFixed(2)) + ' GiB';
+  const share = percent > 0 && percent < 0.1 ? '<0.1' : percent.toFixed(1);
+  return amount + ' · ' + share + '%';
+}
 const loadLabels = translated({
   busy: '有计算活动',
   idle: '空闲',
@@ -27,16 +37,131 @@ const phaseLabels = translated({
   stalled: '疑似停滞',
 });
 
-export function GPUReading({
-  reading,
-  task,
-  project = false,
+type Card = Sample['cards'][number];
+type Processes = NonNullable<Card['unlinked']>;
+
+function ProcessDetails({
+  index,
+  count,
+  summary,
+  children,
 }: {
-  reading: Sample;
-  task?: Task;
-  project?: boolean;
+  index: number;
+  count?: number;
+  summary?: string;
+  children: ReactNode;
 }) {
+  const [expanded, toggle] = useState(false);
+  const id = useId();
+  const label = count ? tr('进程 · {0}', count) : tr('进程详情');
+  return (
+    <>
+      <button
+        type="button"
+        className="compute-toggle"
+        aria-label={['GPU ' + index, label, summary].filter(Boolean).join(' · ')}
+        aria-expanded={expanded}
+        aria-controls={id}
+        onClick={() => toggle((v) => !v)}
+      >
+        {label}
+        <span className="clip" title={summary}>
+          {summary}
+        </span>
+        <ChevronDown size={15} aria-hidden />
+      </button>
+      <div className="compute-process-body" hidden={!expanded} id={id}>
+        {expanded && children}
+      </div>
+    </>
+  );
+}
+
+function ProcessHeading() {
+  return (
+    <div className="compute-process compute-head">
+      <span>{tr('进程用户')}</span>
+      <span>{tr('显存 · 占整卡')}</span>
+      <span>{tr('采样时已运行')}</span>
+    </div>
+  );
+}
+
+function ProcessRows({ rows }: { rows?: Processes }) {
+  return rows?.map((row, i) => (
+    <span className="compute-process" key={i}>
+      <bdi className="clip" title={row.username}>
+        {row.username ?? '—'}
+      </bdi>
+      <span title={row.memoryMiB == null ? undefined : row.memoryMiB + ' MiB'}>
+        {vram(row.memoryMiB, row.memoryPercent)}
+      </span>
+      <span>{elapsed(row.elapsedSeconds)}</span>
+    </span>
+  ));
+}
+
+function Occupants({ card, index }: { card: Card; index: number }) {
   const { open } = useUI();
+  const rows = [...(card.unlinked ?? []), ...(card.activities?.flatMap((a) => a.processes ?? []) ?? [])];
+  if (!rows.length && !card.activities?.length && !card.accounts?.length) return null;
+  const names = new Set(rows.map((p) => p.username));
+  const extra = card.accounts?.filter((a) => !names.has(a.name));
+  const owners = new Set(card.activities?.map((a) => a.project ?? 'Global · ' + a.owner));
+  const users = [...names, ...(extra ?? []).map((a) => a.name)].filter(Boolean).join(', ');
+  const summary = [[...owners].join(' / '), users].filter(Boolean).join('  |  ');
+  return (
+    <ProcessDetails index={index} count={extra?.length ? undefined : rows.length} summary={summary}>
+      {!!extra?.length && (
+        <div className="compute-accounts">
+          <small>{tr('进程用户')}</small>
+          {extra.map((a) => (
+            <span key={a.name ?? ''} data-login={a.login}>
+              <bdi>{a.name ?? tr('用户名不可用')}</bdi>
+            </span>
+          ))}
+        </div>
+      )}
+      {!!rows.length && <ProcessHeading />}
+      {!!card.unlinked?.length && (
+        <div className="compute-unlinked">
+          <ProcessRows rows={card.unlinked} />
+        </div>
+      )}
+      {card.activities?.map((a) => {
+        const label = [a.project ?? 'Global', a.owner, a.number != null && 'T-' + a.number]
+          .filter(Boolean)
+          .join(' · ');
+        const taskId = a.taskId;
+        return taskId ? (
+          <button
+            className="compute-activity"
+            type="button"
+            key={taskId}
+            title={a.title}
+            onClick={() => open({ kind: 'task', taskId, botId: a.ownerId })}
+          >
+            <strong>{label}</strong>
+            <span className="clip">{a.title}</span>
+            <ProcessRows rows={a.processes} />
+          </button>
+        ) : (
+          <div className="compute-activity" key={a.ownerId}>
+            <strong>{label}</strong>
+            <ProcessRows rows={a.processes} />
+          </div>
+        );
+      })}
+    </ProcessDetails>
+  );
+}
+
+function matches(card: Card, task: Task) {
+  const same = (a: { taskId?: string; run?: number }) => a.taskId === task.taskId && a.run === task.run;
+  return card.allocations?.some(same) || card.activities?.some(same);
+}
+
+export function GPUReading({ reading, task }: { reading: Sample; task?: Task }) {
   return (
     <div className="compute-grid">
       <div className="compute-meta">
@@ -53,7 +178,11 @@ export function GPUReading({
         const allocations = (card.allocations ?? []).filter(
           (a) => !task || (a.taskId === task.taskId && a.run === task.run),
         );
-        if (task && !allocations.length) return null;
+        if (task && !matches(card, task)) return null;
+        const summary =
+          task && !allocations.length
+            ? card.activities?.find((a) => a.taskId === task.taskId && a.run === task.run)?.processes
+            : undefined;
         return (
           <section key={card.index ?? i} className="compute-card">
             <div className="compute-meta">
@@ -88,51 +217,58 @@ export function GPUReading({
                 </span>
               )}
             </div>
-            {allocations.map((a) => (
-              <div key={a.taskId + '/' + a.pid} className="compute-task">
-                {!task && (
-                  <button
-                    type="button"
-                    className="link"
-                    onClick={() => open({ kind: 'task', taskId: a.taskId, botId: a.ownerId })}
-                  >
-                    {a.owner} · T-{a.number} {a.title}
-                  </button>
+            {!task && <Occupants card={card} index={card.index ?? i} />}
+            {task && !!(allocations.length || summary?.length) && (
+              <ProcessDetails index={card.index ?? i} count={allocations.length || summary?.length}>
+                {!!summary?.length && (
+                  <>
+                    <ProcessHeading />
+                    <ProcessRows rows={summary} />
+                  </>
                 )}
-                <div className="compute-meta">
-                  <small className={a.phase === 'stalled' ? 'caution' : ''}>
-                    {a.phase
-                      ? phaseLabels[a.phase]
-                      : a.utilization === 0
-                        ? tr('当前未采到计算活动')
-                        : tr('计算活动未知')}
-                  </small>
-                  <small>
-                    PID {a.pid} · {elapsed(a.elapsedSeconds)}
-                  </small>
-                </div>
-                <div className="compute-meta">
-                  <small>
-                    {tr('进程启动')} <Time at={a.startedAt} full />
-                  </small>
-                  {a.memoryMiB !== undefined && (
-                    <small>
-                      {tr('进程显存')} {gib(a.memoryMiB)}
-                    </small>
-                  )}
-                  {a.utilization !== undefined && <small>SM {a.utilization}%</small>}
-                  {a.total !== undefined && <small>{a.completed} / {a.total}</small>}
-                  {a.workerPaused && <small>{tr('Worker 已暂停')}</small>}
-                  {a.stopping && <small>{tr('等待停止确认')}</small>}
-                  {a.lastProgressAt && (
-                    <small>
-                      {tr('最近进展')} <Time at={a.lastProgressAt} full />
-                    </small>
-                  )}
-                </div>
-              </div>
-            ))}
-            {project && !task && card.other && <small>{tr('其他任务')}</small>}
+                {allocations.map((a) => (
+                  <div key={a.taskId + '/' + a.pid} className="compute-task">
+                    <div className="compute-meta">
+                      <small className={a.phase === 'stalled' ? 'caution' : ''}>
+                        {a.phase
+                          ? phaseLabels[a.phase]
+                          : a.utilization === 0
+                            ? tr('当前未采到计算活动')
+                            : tr('计算活动未知')}
+                      </small>
+                      <small>
+                        PID {a.pid} · {tr('采样时已运行')} {elapsed(a.elapsedSeconds)}
+                      </small>
+                    </div>
+                    <div className="compute-meta">
+                      <small>
+                        {tr('进程启动')} <Time at={a.startedAt} full />
+                      </small>
+                      <small>
+                        {tr('进程显存')}{' '}
+                        {vram(
+                          a.memoryMiB,
+                          a.memoryMiB == null ? undefined : (a.memoryMiB / card.totalMiB) * 100,
+                        )}
+                      </small>
+                      {a.utilization !== undefined && <small>SM {a.utilization}%</small>}
+                      {a.total !== undefined && (
+                        <small>
+                          {a.completed} / {a.total}
+                        </small>
+                      )}
+                      {a.workerPaused && <small>{tr('Worker 已暂停')}</small>}
+                      {a.stopping && <small>{tr('等待停止确认')}</small>}
+                      {a.lastProgressAt && (
+                        <small>
+                          {tr('最近进展')} <Time at={a.lastProgressAt} full />
+                        </small>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </ProcessDetails>
+            )}
           </section>
         );
       })}
@@ -140,55 +276,56 @@ export function GPUReading({
   );
 }
 
-function allowed(items: Monitor[], projectId: string) {
-  return items.filter((m) => m.kind === 'gpu' && m.settings && m.projectIds?.includes(projectId));
+function gpuNodes(items: Monitor[]) {
+  return items.filter((m) => m.kind === 'gpu' && m.settings);
 }
 
-export function ProjectComputeLink({ projectId }: { projectId: string }) {
+export function ComputeLinks() {
   const { open } = useUI();
-  const { items, manage } = useMonitors();
-  const visible = allowed(items, projectId);
-  if (!visible.length && !(manage && items.some((m) => m.kind === 'gpu' && m.projectIds))) return null;
+  const { items } = useMonitors();
+  const nodes = gpuNodes(items);
+  if (!nodes.length) return null;
   return (
-    <Row
-      icon={Cpu}
-      titleText={tr('计算资源')}
-      detail={visible.length ? visible.map((m) => m.name).join(' · ') : tr('选择可用节点')}
-      onClick={() => open({ kind: 'compute', projectId })}
-    />
+    <div className="compute-links">
+      <span>
+        <Cpu size={17} />
+        {tr('计算资源')}
+      </span>
+      {nodes.map((m) => (
+        <button
+          type="button"
+          key={m.id}
+          onClick={() => open({ kind: 'monitorDetail', id: m.id })}
+          aria-label={tr('查看监控详情 · ') + m.name}
+        >
+          {m.name}
+        </button>
+      ))}
+    </div>
   );
 }
 
-// Status reads share the existing monitor poll. Only a visible project or
-// expanded task asks for task attribution, once per new sample or ACL change.
-function Nodes({ projectId, task }: { projectId: string; task?: Task }) {
-  const { api, open, online, home, data } = useUI();
-  const { items, error, manage, refresh, ready } = useMonitors();
+// Only a task drill-down needs project-specific per-process telemetry. The
+// monitor detail and project shortcuts share the normal device poll.
+function TaskNodes({ task }: { task: Task }) {
+  const { api, open, online, data } = useUI();
+  const { items, error, ready, refresh } = useMonitors();
   const [page, setPage] = useState<{ key: string; nodes?: Monitor[] }>();
-  const [retry, setRetry] = useState(0);
-  const project = home.projects.find((p) => p.id === projectId);
-  const visible = allowed(items, projectId);
-  const stamp = JSON.stringify(visible.map((m) => m.at));
-  const key =
-    project && online && !error && visible.length
-      ? JSON.stringify([
-          projectId,
-          data.scopeVersion,
-          data.monitorRevision,
-          retry,
-          visible.map((m) => [m.id, m.revision, m.issue, m.reading?.kind]),
-        ])
-      : '';
+  const projectId = task.scope.kind === 'project' ? task.scope.id : undefined;
+  const visible = gpuNodes(items);
+  const key = JSON.stringify([
+    projectId,
+    data.scopeVersion,
+    data.monitorRevision,
+    visible.map((m) => [m.id, m.revision, m.at, m.issue, m.reading?.kind]),
+  ]);
   useEffect(() => {
-    if (!key) {
-      setPage(undefined);
-      return;
-    }
+    if (!projectId || !ready || !online || error) return;
     let cancelled = false;
     api
       .call('monitors', { projectId })
       .then((r) => {
-        if (!cancelled) setPage({ key, nodes: allowed(r.items, projectId) });
+        if (!cancelled) setPage({ key, nodes: gpuNodes(r.items) });
       })
       .catch(() => {
         if (!cancelled) setPage({ key });
@@ -196,92 +333,36 @@ function Nodes({ projectId, task }: { projectId: string; task?: Task }) {
     return () => {
       cancelled = true;
     };
-  }, [key, stamp, projectId, api]);
-  const reload = () => {
-    refresh();
-    setRetry((x) => x + 1);
-  };
-  if (!project) return <Empty>{tr('项目不可用')}</Empty>;
-  if (!ready || !online || error) return <Loading error={error} retry={online ? reload : undefined} />;
-  if (!visible.length)
-    return (
-      <Empty>
-        {manage ? (
-          <button className="link" onClick={() => open({ kind: 'monitors' })}>
-            {tr('在监控详情中为项目授权 GPU')}
-          </button>
-        ) : (
-          tr('此项目暂无已授权的计算节点')
-        )}
-      </Empty>
-    );
-  if (page?.key !== key) return <Loading />;
-  if (!page.nodes) return <Loading error={tr('暂时无法读取监控')} retry={reload} />;
-  const matches = page.nodes
-    .filter((m) => visible.some((g) => g.id === m.id && g.revision === m.revision))
-    .filter(
-      (m) =>
-        !task ||
-        (m.reading?.kind === 'gpu' &&
-          m.reading.cards.some((c) =>
-            c.allocations?.some((a) => a.taskId === task.taskId && a.run === task.run),
-          )),
-    );
+  }, [key, projectId, api, ready, online, error]);
+  if (!ready || !online || error) return <Loading error={error} retry={online ? refresh : undefined} />;
+  const nodes = projectId && page?.key === key && page.nodes ? page.nodes : visible;
+  const attached = nodes.filter(
+    (m) => m.reading?.kind === 'gpu' && m.reading.cards.some((c) => matches(c, task)),
+  );
+  if (!attached.length && projectId && page?.key !== key) return <Loading />;
   return (
     <div className="form compute-nodes">
-      {!task && (
-        <div className="row">
-          <strong className="fill clip">{project.name}</strong>
-          <Icon icon={RefreshCw} size={15} label={tr('同步最新状态')} onClick={reload} />
-        </div>
-      )}
-      {matches.map((m) => (
+      {attached.map((m) => (
         <section key={m.id}>
-          <div className="row">
-            <h3 className="fill clip">{m.name}</h3>
-            <small>
-              {m.settings?.interval}
-              {tr(' 秒')}
-            </small>
-            {!task && (
-              <Icon
-                icon={Settings2}
-                label={tr('监控详情') + ' · ' + m.name}
-                size={15}
-                onClick={() => open({ kind: 'monitorDetail', id: m.id })}
-              />
-            )}
-          </div>
-          {m.reading?.kind === 'gpu' ? (
-            <GPUReading reading={m.reading} project task={task} />
-          ) : (
-            <small>{m.settings?.paused ? tr('已暂停') : m.issue ? tr('未采集到数据') : tr('采集中…')}</small>
-          )}
+          <button type="button" className="link" onClick={() => open({ kind: 'monitorDetail', id: m.id })}>
+            {tr('监控详情')} · {m.name}
+          </button>
+          {m.reading?.kind === 'gpu' && <GPUReading reading={m.reading} task={task} />}
         </section>
       ))}
-      {!matches.length && <small>{tr('暂无可核实的 GPU 进程关联')}</small>}
-      {task && (
-        <button type="button" className="link" onClick={() => open({ kind: 'compute', projectId })}>
-          {tr('查看项目计算资源')}
-        </button>
-      )}
-      {!task && <small>{tr('整卡繁忙不代表当前任务正在计算。进程活动以 SM 采样为准。')}</small>}
+      {!attached.length && <ComputeLinks />}
     </div>
   );
-}
-
-export function ComputePanel({ projectId }: { projectId: string }) {
-  return <Nodes projectId={projectId} />;
 }
 
 export function TaskCompute({ task }: { task: Task }) {
   const { items } = useMonitors();
   const [expanded, expand] = useState(false);
-  if (task.stale || task.scope.kind !== 'project' || !allowed(items, task.scope.id).length) return null;
+  if (task.stale || !gpuNodes(items).length) return null;
   return (
     <details className="compute-section" onToggle={(e) => expand(e.currentTarget.open)}>
       <summary>{tr('计算资源')}</summary>
-      {expanded && <Nodes projectId={task.scope.id} task={task} />}
+      {expanded && <TaskNodes task={task} />}
     </details>
   );
 }

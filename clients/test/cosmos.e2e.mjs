@@ -240,7 +240,7 @@ try {
     assert.equal(await page.locator('.orbit-hud [aria-label=展开全部休眠环]').count(), narrow ? 0 : 1);
     assert.equal(await page.locator('.orbit-guide').isVisible(), !narrow);
 
-    for (const theme of ['mist', 'warm', 'astral'])
+    for (const theme of ['mist', 'warm', 'astral', 'graphite', 'rose', 'wisteria', 'yuzu', 'jade'])
       for (const dark of [false, true]) {
         await page.evaluate(([t, d]) => window.render(t, d), [theme, dark]);
         await frames();

@@ -121,10 +121,7 @@ export function Settings() {
         <UpdateEntry />
         <NotificationControl/>
         <TrayControl />
-        <div className="setting">
-          {tr("配色")}
-          <Swatches />
-        </div>
+        <Swatches layout="settings" />
         {ambient && (
           <div className="setting">
             {tr('聊天背景')}

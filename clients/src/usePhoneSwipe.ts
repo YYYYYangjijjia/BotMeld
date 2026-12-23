@@ -68,7 +68,7 @@ export function usePhoneSwipe(
         !page ||
         !e.isPrimary ||
         e.button !== 0 ||
-        el.closest('input,textarea,select,.swipe-buttons,.mobile-tabs,[role="slider"]')
+        el.closest('input,textarea,select,.swipe-buttons,.mobile-tabs,.swatches,[role="slider"]')
       )
         return;
       if (!el.closest(drawer ? 'nav.left,.scrim' : '.mobile-home')) return;

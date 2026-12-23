@@ -170,6 +170,10 @@ export class BackgroundJobs {
   hasFileRoot(project: string) {
     return this.nodes.some((n) => n.projectId === project);
   }
+  nodeProjects(nodeId: string, host: string) {
+    return this.nodes.filter(n => n.nodeId === nodeId && n.host === host &&
+      !this.work.ledger.removed(n.projectId)).map(n => n.projectId);
+  }
   fileNodes(project: string) {
     return this.nodes.flatMap((node) => {
       const grant = node.projectId === project && this.nodeAccess?.(node);
@@ -375,10 +379,10 @@ export class BackgroundJobs {
       events,
     };
   }
-  bindings(projectId: string) {
+  bindings(projectId?: string) {
     return this.active().flatMap((j) => {
       if (
-        j.projectId !== projectId ||
+        (projectId !== undefined && j.projectId !== projectId) ||
         j.status !== 'running' ||
         !j.pid ||
         !j.startTicks ||

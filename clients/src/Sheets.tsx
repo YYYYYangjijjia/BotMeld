@@ -1,5 +1,4 @@
 import { ContextDetails } from './NativeContext.tsx';
-import { ComputePanel } from './Compute.tsx';
 import { tr, translated } from './locale.ts';
 import { code, knownReason } from './errors.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
@@ -66,7 +65,6 @@ const titles: Record<Sheet['kind'], string> = translated({
   library: 'Skill 库',
   monitorAdd: '添加监控',
   monitorDetail: '监控详情',
-  compute: '计算资源',
   inbox: '收件箱',
   search: '搜索',
   engine: '引擎与模型',
@@ -131,6 +129,12 @@ function Search() {
   const [text, edit] = useState(''),
     [result, set] = useState<Results['search']>();
   const query = text.trim();
+  function highlight(value: string) {
+    const at = value.toLowerCase().indexOf(query.toLowerCase());
+    if (at < 0) return value;
+    const end = at + query.length;
+    return <>{value.slice(0, at)}<mark>{value.slice(at, end)}</mark>{value.slice(end)}</>;
+  }
   const people = members.filter(
     (m) =>
       (!m.quick || m.recent) && [m.name, m.title].some((t) => t?.toLowerCase().includes(query.toLowerCase())),
@@ -180,11 +184,11 @@ function Search() {
             <Row
               key={m.id}
               lead={m.quick ? <MessageSquare size={18} /> : <Avatar member={m} />}
-              titleText={m.name}
+              titleText={highlight(m.name)}
               detail={
                 m.quick
                   ? [tr('独立对话'), m.archived && tr('已归档'), m.hidden && tr('已隐藏')].filter(Boolean).join(' · ')
-                  : m.title
+                  : m.title && highlight(m.title)
               }
               onClick={() => go(m.sessionId)}
             />
@@ -198,7 +202,7 @@ function Search() {
                   <Row
                     key={p.id}
                     lead={<ProjectIcon p={p} />}
-                    titleText={p.name}
+                    titleText={highlight(p.name)}
                     detail={tr('项目 · ') + c.name}
                     onClick={() => {
                       close();
@@ -216,7 +220,7 @@ function Search() {
               .map((r) => (
                 <Row
                   key={r.messageId}
-                  titleText={r.text}
+                  titleText={highlight(r.text)}
                   detail={
                     <>
                       {memberName(home, r.sessionId)} · <Time at={r.at} />
@@ -583,8 +587,6 @@ function View({ page }: { page: Sheet }) {
       return <LibraryPanel memberId={page.memberId} projectId={page.projectId} skillId={page.skillId} />;
     case 'monitors':
       return <MonitorCenter connections={page.connections} />;
-    case 'compute':
-      return <ComputePanel projectId={page.projectId} />;
     case 'monitorDetail':
       return <MonitorDetail id={page.id} />;
     case 'monitorAdd':

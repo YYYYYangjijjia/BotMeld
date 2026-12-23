@@ -62,7 +62,8 @@ test(
       .getByRole('button', { name: /课题组/ })
       .click();
     await roster.waitFor();
-    assert.match(await roster.locator('button').first().innerText(), /Alice.*协调者/s);
+    assert.match(await roster.locator('button').first().innerText(), /Alice.*协调/s);
+    assert.match(await roster.locator('button').first().getAttribute('title') ?? '', /协调者/);
     await roster.locator('button').filter({ hasText: 'Bob' }).click();
     await who.filter({ hasText: 'Bob' }).waitFor();
     assert.equal(await composer.inputValue(), '');

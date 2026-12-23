@@ -237,7 +237,7 @@ Claude Code Bash 和 Antigravity execute 最长支持 32,768 个 UTF-16 代码�
 
 ### 项目脚本授权
 
-可选环境变量 BOTMELD_JOB_NODES_FILE 指向工作区外的私有 JSON 数组文件（0600）。每一项指定 projectId、nodeId、host 和 root。nodeId 必须引用已给该项目授权且启用的 SSH GPU 监控，host 为该监控相同的 SSH 别名，root 为远端用户主目录下的项目相对路径。只配置可信且允许执行代码的项目。单独授权监控不会授权启动。
+可选环境变量 BOTMELD_JOB_NODES_FILE 指向工作区外的私有 JSON 数组文件（0600）。每一项指定 projectId、nodeId、host 和 root。nodeId 必须引用已启用的 SSH GPU 监控，且在「远程作业与文件访问」中勾选该项目，host 为该监控相同的 SSH 别名，root 为远端用户主目录下的项目相对路径。只配置可信且允许执行代码的项目。所有项目默认可查看 GPU 采样，查看不会授予启动权限。
 
 派工 Bot 在 work_list 的 computeNodes 选择节点。work_delegate 或 work_assign 的 experiment 接受 nodeId、相对项目根的 script（.py 或 .sh）、可选 cwd、args 与项目内 python 解释器路径。Worker 查询 work_job status，再用 start 和 delegated=true 一次性启动，不能改脚本、参数或切换节点。登记与启动之间重新核对授权版本。参数按原样传入，不经 shell 展开。作业脚本和依赖本身在远端账号下运行，请保护它们，参数中不要放凭据。网络中断时保留标识，不从头运行脚本。更换远程脚本或参数请发起新委派。
 

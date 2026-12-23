@@ -35,6 +35,7 @@ const purposes: Record<string, string> = {
   attachment_read: '阅读附件 图片 提取 PDF 文本 extract document image',
   attachment_search: '查找附件 以前的文件 find earlier attachments',
   monitor_list: '服务器监控 服务状态 monitor',
+  gpu_usage: 'GPU 显卡 显存 计算资源 用户名 实验 项目占用 调度 GPU usage compute node',
   quick_search: '独立对话 independent chat',
   service_manage: '服务连接 MCP 配置 connection',
   skill_manage: '技能管理 保存工作方法 skill',
