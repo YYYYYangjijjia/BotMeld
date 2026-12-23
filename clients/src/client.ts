@@ -134,7 +134,6 @@ const locked = [
   'unsupported_version',
   'keyring_unavailable',
   'not_found',
-  'certificate_invalid',
 ];
 export class Client {
   readonly api: Api;
@@ -517,7 +516,7 @@ export class Client {
         void this.persist();
         this.cancel();
         if (this.data.account) this.patch({ status: 'offline', savingNotifications: false, moreBusy: false });
-      } else if (this.data.home && this.data.account) {
+      } else if (this.data.home && this.data.account && !this.data.problem) {
         this.patch({ status: 'connecting' });
         void this.watch();
       } else if (this.data.status !== 'pair' && this.data.status !== 'locked') void this.connect();

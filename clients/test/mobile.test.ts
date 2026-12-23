@@ -81,6 +81,22 @@ test('phone QR round trip is HTTPS-only, contains one invite, never a persistent
   assert.equal(commands[5].body, undefined);
   assert.equal((await platform.call('constructor' as 'mark')).ok, false);
 });
+test('phone ignores the retired route and forwards only known network failures', async () => {
+  const { send, platform } = phone();
+  const frames: Frame[] = [];
+  platform.subscribe(frame => frames.push(frame));
+  const close = (key: string, error: string) => send({ kind: 'socket', name: 'events', key, state: 'closed', error });
+  await platform.watch('old', 22, 'a');
+  await platform.watch('current', 22, 'a');
+  close('old', 'certificate_invalid');
+  close('current', 'handshake_failed');
+  await platform.watch('next', 22, 'a');
+  close('next', 'internal socket diagnostic');
+  assert.deepEqual(frames, [
+    { kind: 'closed', key: 'current', error: 'handshake_failed' },
+    { kind: 'closed', key: 'next', error: 'stream_lost' },
+  ]);
+});
 test('cold inbox tap, stream replacement, background, keyed audio commands and final transcript', async () => {
   const { commands, send, platform } = phone();
   const frames: Frame[] = [];

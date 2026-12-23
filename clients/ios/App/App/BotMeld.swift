@@ -155,8 +155,15 @@ private func validID(_ value: String) -> Bool {
 private func failureCode(_ error: Error) -> String {
     if let failure = error as? Failure { return failure.code }
     if let urlError = error as? URLError {
-        if urlError.code == .timedOut { return "timeout" }
-        if (-1206 ... -1200).contains(urlError.errorCode) { return "certificate_invalid" }
+        switch urlError.code {
+        case .timedOut: return "timeout"
+        case .cannotFindHost, .dnsLookupFailed: return "dns_failed"
+        case .secureConnectionFailed: return "handshake_failed"
+        case .serverCertificateHasBadDate, .serverCertificateUntrusted,
+             .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+             .clientCertificateRejected, .clientCertificateRequired: return "certificate_invalid"
+        default: break
+        }
     }
     return "connection_lost"
 }
@@ -195,6 +202,9 @@ private final class Transport: NSObject, URLSessionWebSocketDelegate, @unchecked
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure("not_botmeld") }
         if http.statusCode == 401 { throw Failure("unauthorized") }
+        if http.mimeType != "application/json", [429,502,503,504].contains(http.statusCode) {
+            throw Failure("gateway_busy")
+        }
         guard http.mimeType == "application/json", data.count <= 32 * 1024 * 1024,
               let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
             throw Failure("not_botmeld")
@@ -217,6 +227,7 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
     private var epoch = 0
     private var pairing = false
     private var sockets = [String: URLSessionWebSocketTask]()
+    private var awaitingPong = false
     private var keys = [String: String]()
     private var observers: [NSObjectProtocol] = []
     static weak var current: BotMeldPlugin?
@@ -236,6 +247,7 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             guard let self = self, let name = self.sockets.first(where: { $0.value === task })?.key,
                   let key = self.keys[name] else { return }
             self.frame(["kind":"socket", "state":"ready", "key":key, "name":name])
+            if name == "events" { self.checkStream(task, key: key) }
         }
         observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil, queue: .main) { [weak self] _ in self?.frame(["kind":"memoryWarning"]) })
@@ -264,8 +276,34 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
         completionHandler([.banner, .sound, .list])
     }
     private func stop(_ name: String) {
+        if name == "events" { awaitingPong = false }
         keys.removeValue(forKey: name)
         sockets.removeValue(forKey: name)?.cancel(with: .goingAway, reason: nil)
+    }
+    // A VPN route change may leave an old TCP stream open without a close frame.
+    // Probe only the active event stream. Switching views or backgrounding retires it.
+    private func checkStream(_ task: URLSessionWebSocketTask, key: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self, weak task] in
+            guard let self = self, let task = task, self.sockets["events"] === task else { return }
+            if self.awaitingPong {
+                self.closeStream("events", key: key, error: nil)
+                return
+            }
+            self.awaitingPong = true
+            task.sendPing { [weak self, weak task] error in
+                DispatchQueue.main.async {
+                    guard let self = self, let task = task, self.sockets["events"] === task else { return }
+                    if let error = error { self.closeStream("events", key: key, error: error) }
+                    else { self.awaitingPong = false }
+                }
+            }
+            self.checkStream(task, key: key)
+        }
+    }
+    private func closeStream(_ name: String, key: String, error: Error?) {
+        stop(name)
+        frame(["kind":"socket","state":"closed","key":key,"name":name,
+               "error":error.map(failureCode) ?? "stream_lost"])
     }
     private func receive(_ task: URLSessionWebSocketTask, name: String, key: String) {
         task.receive { [weak self, weak task] result in
@@ -274,10 +312,9 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
                 if case .success(.string(let text)) = result {
                     self.frame(["kind":"socket","state":"data","key":key,"name":name,"text":text])
                     self.receive(task, name: name, key: key)
-                } else {
-                    self.stop(name)
-                    self.frame(["kind":"socket","state":"closed","key":key,"name":name])
-                }
+                } else if case .failure(let error) = result {
+                    self.closeStream(name, key: key, error: error)
+                } else { self.closeStream(name, key: key, error: nil) }
             }
         }
     }

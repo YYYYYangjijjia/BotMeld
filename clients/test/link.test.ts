@@ -9,7 +9,7 @@ import { feedbackAnchors, projectEvents } from '../src/timeline.ts';
 import { until } from '../../server/test/util.ts';
 import { Client } from '../src/client.ts';
 import { inviteText, parseInvite, type Frame, type Platform, type Route } from '../src/platform.ts';
-import { Link, result, serverAddress, type Credential, type Vault } from '../electron/link.ts';
+import { Link, problem, result, serverAddress, type Credential, type Vault } from '../electron/link.ts';
 
 class MemoryVault implements Vault {
   persistent = true;
@@ -74,6 +74,36 @@ async function setup(t: TestContext) {
   const grant = { origin, name: '设备', invitation: inviteText(await suite.invite(suite.admin, true)) };
   return { ...suite, ...h, origin, grant };
 }
+test('network failures distinguish DNS and TLS negotiation from a rejected certificate', () => {
+  assert.equal(problem({ cause: { code: 'EAI_AGAIN' } }), 'dns_failed');
+  assert.equal(problem({ code: 'ERR_SSL_WRONG_VERSION_NUMBER' }), 'handshake_failed');
+  assert.equal(problem({ code: 'ERR_TLS_CERT_ALTNAME_INVALID' }), 'certificate_invalid');
+  assert.equal(problem({ cause: { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' } }), 'certificate_invalid');
+  assert.equal(problem({ code: 'UND_ERR_CONNECT_TIMEOUT' }), 'timeout');
+});
+test('route change retries verification without forgetting the device or replaying drafts on an untrusted route', async t => {
+  const { bridge, grant, w, disconnect, app } = await setup(t);
+  w.register('alice');
+  const client = new Client(bridge);
+  t.after(client.start());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => client.snapshot().status === 'ready' && !!client.snapshot().timeline);
+  const device = client.snapshot().account!.deviceId;
+  const restore = bridge.restore;
+  let attempts = 0;
+  bridge.restore = async () => ++attempts === 1 ? { ok: false, error: 'certificate_invalid' } : restore();
+  disconnect();
+  client.enqueue('alice', 'after changing routes');
+  await until(() => attempts === 1 && client.snapshot().status === 'offline', 5000);
+  assert.equal(client.snapshot().account?.deviceId, device);
+  assert.ok(client.snapshot().timeline);
+  assert.equal(app.messages.page('alice').messages.length, 0);
+  assert.equal(client.snapshot().outbox.length, 1);
+  await until(() => client.snapshot().status === 'ready' && attempts >= 2 && !client.snapshot().outbox.length, 6500);
+  assert.equal(client.snapshot().account?.deviceId, device);
+  assert.equal(app.messages.page('alice').messages.filter(m => m.text === 'after changing routes').length, 1);
+});
 test('only loopback HTTP or HTTPS, one-use grants, no renderer credential or arbitrary endpoints', async (t) => {
   for (const raw of [
     'http://example.invalid',

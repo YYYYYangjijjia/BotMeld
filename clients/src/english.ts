@@ -2600,6 +2600,10 @@ export const english = {
     'This model doesn’t support that reasoning effort. Choose another level.',
   '暂时连不上服务器。请检查服务器地址、网络和服务状态。':
     'Can’t reach the server. Check the address, network and server status.',
+  '暂时无法解析服务器地址。请检查当前网络或 VPN 线路。': 'Can’t resolve the server address. Check your network or VPN route.',
+  '安全连接暂未建立。切换网络或 VPN 时可能短暂中断。': 'Secure connection interrupted. This can happen when switching networks or VPN routes.',
+  '实时连接中断，正在尝试恢复同步。': 'Live connection interrupted. Trying to resume sync.',
+  '连接入口暂时繁忙，请稍后重试。': 'The gateway is busy. Try again shortly.',
   '请先连接服务器。': 'Connect to a server first.',
   '这台设备已经绑定，请先解除本地连接。': 'This device is already paired. Remove the local connection first.',
   '正在配对，请稍候。': 'Pairing… Please wait.',
