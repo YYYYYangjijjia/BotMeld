@@ -254,6 +254,8 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       if (pathname === '/v1/engine') {
         const result = await app.inspect(searchParams.get('provider') ?? 'codex');
         recheck();
+        if (!peer.manage && result.resetCards)
+          return json(response, 200, { ...result, resetCards: result.resetCards.map(({ selection, ...card }) => card) });
         return json(response, 200, result);
       }
       if (pathname === '/v1/messages')
@@ -307,6 +309,12 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       const data = await body(request);
       // A revoke may race a slow upload. Do not trust the check before await.
       recheck();
+      if (pathname === '/v1/engine/reset') {
+        if (!peer.manage) throw new Fault('device_admin_required', 403);
+        const result = await app.redeemReset(data, recheck);
+        recheck();
+        return json(response, 200, result);
+      }
       if (pathname === '/v1/protected-services') {
         if(!peer.manage)throw new Fault('device_admin_required',403);
         return json(response,200,app.protectionDecision(data,peer.id));

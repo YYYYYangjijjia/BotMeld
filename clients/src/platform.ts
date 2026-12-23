@@ -9,6 +9,7 @@ export const routes = {
   savePresets: 'presets',
   timeline: 'timeline',
   engine: 'engine',
+  redeemReset: 'engine/reset',
   usage: 'usage',
   directories: 'directories',
   saveDirectory: 'directories',
@@ -136,6 +137,7 @@ export interface Platform {
   previewCache?(command:PreviewCommand):Promise<Reply<PreviewResult>>;
   historyCache?(command: PreviewCommand, deviceId: string, instanceId: string): Promise<Reply<PreviewResult>>;
   kind?: 'windows' | 'ios' | 'android';
+  closeToTray?(enabled?: boolean): Promise<Reply<boolean>>;
   notificationPermission?(): Promise<Reply<SystemPermission>>;
   dismiss?(item: string): void;
   haptic?(): void;

@@ -457,6 +457,12 @@ for await (const line of input) {
           },
         });
       break;
+    case 'account/rateLimitResetCredit/consume':
+      if (process.env.RESET_TRACE) appendFileSync(process.env.RESET_TRACE, JSON.stringify(p) + '\n');
+      if (process.env.RESET_OUTCOME === 'disconnect') process.exit(0);
+      else if (process.env.RESET_OUTCOME) result(id, { outcome: process.env.RESET_OUTCOME });
+      else reject(id);
+      break;
     case 'thread/inject_items': {
       const update = p.items?.[0];
       if (p.threadId !== threadId || update?.type !== 'message' || update.role !== 'developer' ||

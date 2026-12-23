@@ -203,6 +203,7 @@ SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按�
 | `GET/POST /v1/protected-services` | 已认证设备可读取[服务保护](../docs/protected-services.md)清单。管理设备可查看和处理申请、按版本批量保存开关 |
 | `POST /v1/speech`、`WebSocket /v1/speech` | [语音状态、凭据、热词和流式转写](../docs/speech-server.md)。音频不进入消息日志 |
 | `GET /v1/engine` | 可选 `provider=codex`、`claude` 或 `antigravity`，省略时查询 Codex。启动探测进程，返回可用模型和可选的套餐、余额及用量窗口。`remainingPercent` 为剩余百分比，`resetsAt` 为 Unix 秒，`measuredAt` 为 Unix 毫秒。详情见[用量说明](../docs/mobile-phase-1.md#ios-039-模型和额度) |
+| `POST /v1/engine/reset` | 仅管理设备手动使用 Codex 重置卡。传入本次确认的 `id`（32 位小写十六进制）和上一接口 `resetCards` 中所选项的 `selection`。卡片时间使用 Unix 毫秒，`expiresAt: null` 表示无到期日。可能仅返回次数或部分明细。提交前复查所选卡，仅 `outcome: reset` 表示成功，结果不明确时先刷新用量。 |
 | `GET /v1/usage?provider=claude&days=7` | 管理设备查看[受管 Bot 与 Worker 的用量明细](../docs/engine-usage.md)，含任务、缓存、恢复与唤醒统计。读取不调用模型 |
 | `GET /v1/snapshot` | 返回全局事件游标与各对话的成员类型、绑定状态、当前轮次、排队 ID、提问、待核对和等待原因。读取快照不唤醒引擎 |
 | `GET /v1/workspace` | 已配对用户的工作台，含尚未启动的项目、成员、配置、最近消息、待办计数、提醒及上述快照。模型工具仍使用成员作用域 |

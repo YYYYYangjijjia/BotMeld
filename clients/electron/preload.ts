@@ -4,6 +4,9 @@ import type { PageState } from '../src/browser.ts';
 
 const platform: Platform = {
   kind:'windows',
+  ...(process.platform === 'win32' && {
+    closeToTray: (enabled?: boolean) => ipcRenderer.invoke('bm:close-to-tray', enabled),
+  }),
   notificationPermission:()=>ipcRenderer.invoke('bm:permission'),
   dismiss:item=>{void ipcRenderer.invoke('bm:dismiss',item)},
   voice: frame=>ipcRenderer.invoke('bm:voice',frame),

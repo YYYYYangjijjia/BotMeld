@@ -237,7 +237,7 @@ test('a network decision cannot silently authorize unrelated permissions',async(
   }
 });
 
-test('available resets expose only the earliest known future expiry in milliseconds', async () => {
+test('available resets summarize the earliest known future expiry without exposing identifiers', async () => {
   const read = (availableCount: number, credits: unknown) =>
     inspectCodex({ ...fixture, env: { RESET_CREDITS: JSON.stringify({ availableCount, credits }) } });
   const later = Math.floor(Date.now() / 1000) + 86400;

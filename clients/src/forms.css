@@ -343,6 +343,15 @@ kbd {
 }
 .engine-balance { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .engine-balance strong { display: block; text-transform: capitalize; overflow-wrap: anywhere; }
+.reset-cards > small { display: block; margin-bottom: 6px; }
+.reset-card {
+  display: grid;
+  gap: 5px;
+  padding-block: 10px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.reset-card .secondary { flex: none; font-size: 13px; padding: 5px 10px; }
 .quota {
   display: flex;
   gap: 14px;

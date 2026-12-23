@@ -1,9 +1,12 @@
 import { tr, setLocale } from '../src/locale.ts';
 import {
   app,
+  autoUpdater,
   BrowserWindow,
   ipcMain,
   Menu,
+  Tray,
+  nativeImage,
   nativeTheme,
   protocol,
   safeStorage,
@@ -22,6 +25,7 @@ import { previewStore } from './preview-cache.ts';
 import { LocalVault } from './vault.ts';
 import { sshProfile } from './ssh.ts';
 import { desktopUpdates } from './desktop-updates.ts';
+import { windowsTray } from './tray.ts';
 import type { Frame, PreviewCommand, UpdateCommand } from '../src/platform.ts';
 import type { VoiceInput } from '../src/speech.ts';
 import { Browser } from './browser.ts';
@@ -101,6 +105,13 @@ async function launch() {
     );
   };
   bind('ssh-profile', () => sshProfile(app.getPath('appData')));
+  const tray = process.platform === 'win32'
+    ? windowsTray({ app, autoUpdater, Menu, Tray }, focus, () => nativeImage.createFromPath(join(__dirname, 'tray.png')))
+    : undefined;
+  if (tray) {
+    tray.start();
+    bind('close-to-tray', tray.preference);
+  }
   bind('restore', () => link.restore());
   const update = desktopUpdates((state) => {
     if (win && !win.isDestroyed() && win.webContents.getURL() === home)
@@ -254,6 +265,7 @@ async function launch() {
         spellcheck: false,
       },
     }));
+    tray?.attach(w);
     browser = new Browser(w, (page) => {
       if (!w.isDestroyed() && !w.webContents.isDestroyed() && w.webContents.getURL() === home)
         w.webContents.send('bm:browser-state', page);

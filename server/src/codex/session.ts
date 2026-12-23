@@ -4,6 +4,7 @@ import { delay, digest, Fault, inputText, object, record, string, type Dict } fr
 import { connectCodexSocket, withControlHost } from '../native/codex-socket.ts';
 import { managedFile, writerState } from './writers.ts';
 import { SharedClaim, SharedWriter } from './shared.ts';
+import { resetCredits } from './reset-credits.ts';
 import { RpcFault } from './rpc-fault.ts';
 import { Host, type Launch } from './host.ts';
 import { Wire, type RpcId } from './wire.ts';
@@ -127,8 +128,7 @@ export async function accountKey(wire: Wire) {
   return digest([account.type, account.email, account.workspaceName ?? null]);
 }
 
-// Inspection never starts a model turn and never returns account identifiers or raw config.
-export async function inspectCodex(launch: Launch) {
+async function withAccount<T>(launch: Launch, run: (wire: Wire, account: unknown) => Promise<T>) {
   const host = new Host(launch);
   const wire: Wire = new Wire(
     host.child,
@@ -139,53 +139,58 @@ export async function inspectCodex(launch: Launch) {
   );
   try {
     await initialize(wire);
-    const account = object(await wire.request('account/read', { refreshToken: false }));
+    const { account } = object(await wire.request('account/read', { refreshToken: false }));
+    return await run(wire, account);
+  } finally {
+    wire.end();
+    await host.close();
+  }
+}
+
+// Inspection never starts a model turn and never returns account identifiers or raw config.
+export async function inspectCodex(launch: Launch) {
+  return withAccount(launch, async (wire, account) => {
     const models = await catalog(wire);
-    let resetCredits: number | undefined, resetCreditsExpireAt: number | undefined;
-    let resetCreditsPartial = false;
+    let summary: ReturnType<typeof resetCredits>['summary'] = {};
     let quota = null,
       quotaError: string | undefined;
     try {
       const result = object(await wire.request('account/rateLimits/read', {}));
       quota = limits(result.rateLimits);
-      const resets = result.rateLimitResetCredits;
-      if (record(resets) && typeof resets.availableCount === 'number' &&
-        Number.isSafeInteger(resets.availableCount) && resets.availableCount >= 0) {
-        resetCredits = resets.availableCount;
-        // App-server may cap the detail list or return only a count. Never forward credit IDs.
-        if (resetCredits && Array.isArray(resets.credits)) {
-          const now = Date.now();
-          let known = 0;
-          for (const credit of resets.credits) {
-            if (!record(credit) || credit.status !== 'available') continue;
-            const seconds = credit.expiresAt;
-            if (seconds === null) {
-              known++;
-              continue;
-            }
-            if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) ||
-                seconds * 1000 <= now || seconds > 253402300799) continue;
-            known++;
-            resetCreditsExpireAt = Math.min(resetCreditsExpireAt ?? Infinity, seconds * 1000);
-          }
-          resetCreditsPartial = known !== resetCredits;
-        }
-      }
+      summary = resetCredits(account, result).summary;
       if (!quota) quotaError = 'unavailable';
     } catch (e) {
       if (!(e instanceof Fault)) throw e;
       quotaError = e.code;
     }
-    const plan = record(account.account) ? planName(account.account.planType) : undefined;
-    return {
-      signedIn: !!account.account, models, quota, quotaError, ...(plan && { plan }),
-      ...(resetCredits !== undefined && { resetCredits }),
-      ...(resetCreditsExpireAt && { resetCreditsExpireAt, ...(resetCreditsPartial && { resetCreditsPartial }) }),
-    };
-  } finally {
-    wire.end();
-    await host.close();
-  }
+    const plan = record(account) ? planName(account.planType) : undefined;
+    return { signedIn: !!account, models, quota, quotaError, ...(plan && { plan }), ...summary };
+  });
+}
+
+export type ResetOutcome = 'reset' | 'nothingToReset' | 'noCredit' | 'alreadyRedeemed' |
+  'selectionChanged' | 'unsupported' | 'unconfirmed';
+
+export function redeemCodexReset(launch: Launch, selection: string, idempotencyKey: string, recheck: () => void) {
+  return withAccount<ResetOutcome>(launch, async (wire, account) => {
+    const result = object(await wire.request('account/rateLimits/read', {}));
+    const creditId = resetCredits(account, result).ids.get(selection);
+    // Omitting creditId would let the provider spend a different card.
+    if (!creditId) return 'selectionChanged';
+    recheck();
+    try {
+      const { outcome } = object(await wire.request('account/rateLimitResetCredit/consume', {
+        creditId, idempotencyKey,
+      }));
+      if (outcome === 'reset' || outcome === 'nothingToReset' || outcome === 'noCredit' ||
+          outcome === 'alreadyRedeemed') return outcome;
+    } catch (error) {
+      if (error instanceof RpcFault && error.code === 'unsupported_method') return 'unsupported';
+      if (!(error instanceof Fault)) throw error;
+    }
+    // A lost reply may follow a successful redemption. Do not replay the operation.
+    return 'unconfirmed';
+  });
 }
 
 type Running = {

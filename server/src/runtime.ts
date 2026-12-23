@@ -43,6 +43,7 @@ import {
   CodexSession,
   discoverSkills,
   inspectCodex,
+  redeemCodexReset,
   type SessionOptions,
   type StopResult,
   type TurnOptions,
@@ -233,10 +234,10 @@ export class Runtime {
   private scheduled = false;
   private closing = false;
   get chatEngines() { return !!this.options.chatEngines; }
-  private readonly probes = new Map<ChatProvider, Promise<EngineInfo>>();
+  private readonly probes = new Map<ModelProvider, Promise<EngineInfo>>();
   private readonly chatUsage = new Map<ChatProvider, { account: string; quota: EngineInfo['quota']; at: number }>();
   private claudeIntent?: Promise<unknown>;
-  private inspection?: ReturnType<typeof inspectCodex>;
+  private redemption?: ReturnType<typeof redeemCodexReset>;
   private discovery?: ReturnType<typeof discoverSkills>;
 
   constructor(store: Store, options: Options) {
@@ -334,7 +335,7 @@ export class Runtime {
     this.notes = new Notes(this.work, this.clock, {
       defaults: options.dreamDefaults,
       available: (automatic) => {
-        if (this.closing || this.options.pressure?.() || this.inspection || this.claudeIntent || this.probes.size || this.discovery) return false;
+        if (this.closing || this.options.pressure?.() || this.redemption || this.claudeIntent || this.probes.size || this.discovery) return false;
         const slots = [...this.slots.values()];
         if (
           slots.some(
@@ -550,7 +551,7 @@ export class Runtime {
       this.pending.size +
       this.probes.size +
       this.stopping.size +
-      Number(!!this.inspection) +
+      Number(!!this.redemption) +
       Number(!!this.claudeIntent) +
       Number(!!this.discovery) +
       Number(this.notes.dreams.busy) +
@@ -569,7 +570,7 @@ export class Runtime {
 
   private probeAvailable() {
     const occupied = [...this.slots.values()].filter((s) => s.host || s.opening).length;
-    const probes = this.probes.size + Number(!!this.claudeIntent) + Number(!!this.discovery) + Number(!!this.inspection);
+    const probes = this.probes.size + Number(!!this.claudeIntent) + Number(!!this.discovery) + Number(!!this.redemption);
     // A selection uses one host and keeps one more available for the next chat.
     const reserved = this.notes.dreams.busy ? 2 : 0;
     return !this.options.pressure?.() && occupied + probes + reserved < this.capacity;
@@ -637,9 +638,10 @@ export class Runtime {
       this.probes.set(key, p);
       return p;
     }
-    if (this.inspection) return this.inspection;
+    const pending = this.probes.get('codex');
+    if (pending) return pending;
     if (!this.probeAvailable()) throw new Fault('server_busy', 503);
-    this.inspection = inspectCodex(this.options.launch)
+    const inspection = inspectCodex(this.options.launch)
       .then((result) => {
         const info = this.managedCatalog('codex', result);
         this.work.models = info.signedIn ? info.models : [];
@@ -650,10 +652,25 @@ export class Runtime {
         throw error;
       })
       .finally(() => {
-        this.inspection = undefined;
+        this.probes.delete('codex');
         this.schedule();
       });
-    return this.inspection;
+    this.probes.set('codex', inspection);
+    return inspection;
+  }
+
+  async redeemReset(data: unknown, recheck: () => void) {
+    if (!record(data) || typeof data.selection !== 'string' || !/^[a-f0-9]{64}$/.test(data.selection) ||
+        typeof data.id !== 'string' || !/^[a-f0-9]{32}$/.test(data.id)) throw new Fault('invalid_query', 400);
+    if (this.closing || this.work.draining || this.redemption || !this.probeAvailable())
+      throw new Fault('server_busy', 503);
+    this.redemption = redeemCodexReset(this.options.launch, data.selection, data.id, recheck);
+    try {
+      return { outcome: await this.redemption };
+    } finally {
+      this.redemption = undefined;
+      this.schedule();
+    }
   }
 
   async skills(input: Record<string, unknown>) {
@@ -3046,7 +3063,7 @@ export class Runtime {
       const occupied = all.filter((s) => s.host || s.opening);
       let count =
         occupied.length +
-        this.probes.size + Number(!!this.inspection) + Number(!!this.claudeIntent) +
+        this.probes.size + Number(!!this.redemption) + Number(!!this.claudeIntent) +
         Number(!!this.discovery) +
         Number(this.notes.dreams.busy);
       let workers = occupied.filter((s) => s.state.role === 'worker').length + Number(this.notes.dreams.busy);
@@ -3326,7 +3343,7 @@ export class Runtime {
       this.work.jobs?.close(),
       this.native?.close(),
       this.work.connections?.close(),
-      this.inspection,
+      this.redemption,
       ...this.probes.values(),
       this.claudeIntent,
       this.discovery,

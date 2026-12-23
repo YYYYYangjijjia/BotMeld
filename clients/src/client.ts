@@ -857,6 +857,14 @@ export class Client {
     this.inspections.set(provider, read);
     return read;
   }
+  async refreshCodexAfterReset() {
+    // A quota read started before the confirmation may still be in flight.
+    const g = this.generation;
+    await this.inspections.get(undefined)?.catch(() => undefined);
+    if (g !== this.generation) return;
+    this.inspectedAt.delete(undefined);
+    return this.inspect();
+  }
   setViewing(session?: string) {
     this.viewing = session;
   }

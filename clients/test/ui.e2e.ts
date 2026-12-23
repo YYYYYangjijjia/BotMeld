@@ -4,6 +4,51 @@ import { connected, request } from '../../server/test/connected.ts';
 import { until } from '../../server/test/util.ts';
 import { desktop, pair } from './desktop.ts';
 
+test('Windows quota card selection and cancellation with a fully simulated account', { timeout: 45000 }, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.w.register('papers', '文献助手');
+  const calls: unknown[] = [];
+  const cards = [
+    { title: '模拟重置卡', selection: 'a'.repeat(64), expiresAt: 1801353600000, grantedAt: 1798761600000 },
+    { title: '模拟重置卡', selection: 'b'.repeat(64), expiresAt: null, description: '仅供模拟' },
+  ];
+  // Both operations are test doubles. No account or native engine is contacted.
+  s.app.inspect = async () => ({
+    signedIn: true, models: [], quota: null, quotaError: undefined,
+    resetCredits: cards.length, resetCards: cards, resetCreditsExpireAt: cards[0].expiresAt!,
+  });
+  s.app.redeemReset = async body => {
+    calls.push(body);
+    cards.pop();
+    return { outcome: 'reset' };
+  };
+  const d = await desktop();
+  t.after(d.close);
+  const p = d.page;
+  const button = (name: string) => p.getByRole('button', { name, exact: true });
+  await d.size(1280, 800);
+  await pair(p, s.server.port, await s.invite(s.admin, true));
+  await button('设置').click();
+  await p.getByText('Codex 与用量', { exact: true }).click();
+  const summary = p.locator('.reset-cards summary');
+  await summary.click();
+  assert.match(await summary.innerText(), /· 2/);
+  const item = p.locator('.reset-card').filter({ hasText: '#2' });
+  assert.match(await item.innerText(), /无到期日/);
+  await d.shot('mock-reset-cards');
+  await item.getByRole('button').click();
+  await p.locator('dialog .plain').filter({ hasText: '模拟重置卡 · #2' }).waitFor();
+  await button('返回').click();
+  assert.equal(calls.length, 0);
+  await item.getByRole('button').click();
+  await button('确认使用 1 次').click();
+  await summary.filter({ hasText: '· 1' }).waitFor();
+  assert.equal(calls.length, 1);
+  assert.equal((calls[0] as { selection: string }).selection, 'b'.repeat(64));
+  assert.equal(await item.count(), 0);
+});
+
 test(
   'Electron desktop → paired Server → real protocol peer: project, conversation, delegation and decisions',
   { timeout: 120000 },
