@@ -820,6 +820,38 @@ test('switch A → B → A uses the first page synchronously, with no redundant 
   assert.deepEqual(pages, ['alice','bob']);
 });
 
+test('library and service changes refresh receipts across conversations and do not evict messages', async t => {
+  const { bridge, grant, w, app, chat, store } = await setup(t);
+  for (const id of ['alice', 'bob']) {
+    w.register(id);
+    await chat(id, id + '-message');
+    await until(() => app.messages.page(id).messages.some(m => m.status === 'complete'));
+  }
+  const client = new Client(bridge);
+  const original = bridge.call;
+  const pages: string[] = [];
+  bridge.call = (route, params) => {
+    if (route === 'timeline') pages.push(String(params?.sessionId));
+    return original(route, params);
+  };
+  t.after(client.start());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  const first = () => client.snapshot().timeline?.messages[0]?.text;
+  await until(() => first() === 'alice-message');
+  await client.select('bob');
+  await until(() => first() === 'bob-message');
+  store.transaction(() => store.append('library', {type:'session.skill',skillId:'sample',version:2}, 'user'));
+  await until(() => pages.filter(p => p === 'bob').length >= 2);
+  const switching = client.select('alice');
+  assert.equal(first(), 'alice-message');
+  await switching;
+  await until(() => pages.filter(p => p === 'alice').length >= 2);
+  const before = pages.length;
+  store.transaction(() => store.append('services', {type:'session.connection',serviceId:'demo',version:2}));
+  await until(() => pages.length > before && pages.at(-1) === 'alice');
+});
+
 test('inactive sessions receive edits, withdrawals and live deltas before HTTP catches up', async t => {
   const { bridge, grant, w, app, chat, store } = await setup(t);
   w.register('alice');

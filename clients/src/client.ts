@@ -591,8 +591,10 @@ export class Client {
         list.push(entry);
         background.set(entry.sessionId, list);
       }
-      // Milestones may belong to a different session than the task event's author.
-      if (e.type.startsWith('task.')) {
+      // A task milestone, Skill receipt or service card may live in another
+      // conversation. In particular, device edits use 'library' and 'services'
+      // as their event origin instead of the conversation that owns the card.
+      if (e.type.startsWith('task.') || e.type === 'session.skill' || e.type === 'session.connection') {
         this.history.invalidate();
         this.pageDirty = true;
       }
