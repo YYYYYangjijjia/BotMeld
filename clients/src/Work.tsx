@@ -572,14 +572,16 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
   );
 }
 
-export function ReportView({ taskId, version, botId }: { taskId: string; version: number; botId: string }) {
+export function ReportView({ taskId, version, botId, projectId }: {
+  taskId: string; version: number; botId: string; projectId?: string;
+}) {
   const { api, online, tasks, say, home } = useUI();
   const { busy, run } = useAction();
   const save = api.platform.saveFile;
   const { value, error, retry } = useRead(
-    [botId, taskId, version].join('.'),
+    [projectId ? 'project:' + projectId : 'bot:' + botId, taskId, version].join('.'),
     () => api.call('report', { taskId, botId, version }),
-    true,
+    projectId ? 'workspace' : true,
   );
   if (!online || !value) return <Loading error={error} retry={retry} />;
   const task = tasks.find((t) => t.taskId === taskId);

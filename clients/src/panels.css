@@ -43,10 +43,11 @@
   border-bottom-color: var(--accent);
 }
 .panel-body {
+  --panel-end: 26px;
   min-height: 0;
   flex: 1;
   overflow: auto;
-  padding: 9px 12px 26px 14px;
+  padding: 9px 12px var(--panel-end) 14px;
 }
 .panel-body > .section-title {
   margin: 3px 0 12px;
@@ -127,10 +128,6 @@
   display: grid;
   justify-items: center;
   grid-template-columns: minmax(0, 1fr);
-  width: 61px;
-  padding: 6px 4px 5px;
-  font-size: 12px;
-  gap: 4px;
 }
 .mini-team .clip {
   max-width: 100%;
@@ -138,6 +135,21 @@
 .activity-list {
   padding: 6px 0 0 8px;
 }
+/* The overview is the scroll container. The fade stays inside the activity
+   list and occupies its trailing space once the final entry is visible. */
+.group:has(> .activity-list) { padding-bottom: 0; }
+.activity-list::after {
+  content: '';
+  display: block;
+  position: sticky;
+  bottom: calc(-1 * var(--panel-end));
+  height: 24px;
+  z-index: 1;
+  margin-left: -8px;
+  background: linear-gradient(transparent, var(--paper));
+  pointer-events: none;
+}
+.activity-list button:last-child { padding-bottom: 2px; }
 .activity-list button {
   display: grid;
   position: relative;
@@ -391,7 +403,8 @@
     font-size: 14px;
   }
   .panel-body {
-    padding: 12px 24px 34px;
+    --panel-end: 34px;
+    padding: 12px 24px var(--panel-end);
   }
   .panel-body .item {
     font-size: 14px;

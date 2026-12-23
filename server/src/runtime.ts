@@ -51,6 +51,7 @@ import {
 import { Store, type State, type Receipt } from './store.ts';
 import { Independent, lookupRules, transferRules } from './independent.ts';
 import { Monitors } from './monitors/service.ts';
+import type { Binding as GpuBinding } from './monitors/gpu.ts';
 import { probes, type Target } from './monitors/probes.ts';
 import { Notes, memoryPolicy } from './notes.ts';
 import { consolidate } from './codex/consolidate.ts';
@@ -357,7 +358,23 @@ export class Runtime {
       probes(options.launch.cwd),
       this.clock,
     );
-    this.monitors.jobBindings = projectId => this.work.jobs?.bindings(projectId) ?? [];
+    this.monitors.jobBindings = () => {
+      const jobs: GpuBinding[] = this.work.jobs?.bindings() ?? [];
+      for (const { state, host } of this.slots.values()) {
+        const turn = state.active;
+        if (!turn || turn.phase !== 'running' || !host?.activeTurn) continue;
+        const root = host.processRoot;
+        if (!root) continue;
+        const member = this.work.ledger.actor(state.id);
+        if (!member || member.archived || member.quick || member.departure) continue;
+        const task = turn.taskId && this.work.ledger.findTask(turn.taskId);
+        if (member.role === 'worker' && (!task || task.executorId !== member.id)) continue;
+        const executing = task && task.executorId === member.id ? task : undefined;
+        jobs.push({ ...root, host: 'local', turnId: turn.turnId, memberId: member.id,
+          taskId: executing?.id, run: executing?.run });
+      }
+      return jobs;
+    };
     this.work.jobs.nodeAccess = node => this.monitors.jobNode(node.projectId,node.nodeId,node.host);
     this.independent = new Independent(this, (member, id, text) => {
       if (this.closing) throw new Fault('shutting_down', 503);
@@ -2297,6 +2314,7 @@ export class Runtime {
       managedTools.push(...nativeTools(this.native, member, state));
     if (member?.role === 'bot' && !member.quick && member.scope.kind === 'private')
       managedTools.push(...this.monitors.tools(state));
+    if (member && !member.quick) managedTools.push(...this.monitors.gpuTools(state));
     const independent = !provider || (provider === 'claude' && !member?.quick);
     const checkChange = async (data:Dict, signal:AbortSignal, policy:string) => {
       if (!independent || !s.host || s.generation !== generation) throw new Fault('explicit_intent_required', 403);

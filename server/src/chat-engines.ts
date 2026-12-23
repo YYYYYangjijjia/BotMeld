@@ -1114,6 +1114,9 @@ export class ChatSession {
   get activeTurn() {
     return this.running?.id;
   }
+  get processRoot() {
+    return this.closed ? undefined : this.host.processRoot;
+  }
   ownsChild(pid: number) {
     return !this.closed && this.host.ownsChild(pid);
   }

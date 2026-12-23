@@ -226,7 +226,8 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
           <button key={id} aria-pressed={section===id} onClick={()=>view(id)}>{label}</button>)}
       </div> : <div className="board-scope">
         <span className="clip">{project!.name}</span>
-        <button title={tr('管理 ') + current!.name + tr(' 的订阅')} onClick={() => open({ kind: 'subscribe' })}>
+        <button disabled={data.projectActivity?.board === b}
+          title={tr('管理 ') + current!.name + tr(' 的订阅')} onClick={() => open({ kind: 'subscribe' })}>
           <Bell size={14} />
           {b.subscription && b.subscription.mode !== 'off' ? tr('已订阅') : tr('订阅')}
         </button>

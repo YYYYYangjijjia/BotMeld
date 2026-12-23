@@ -54,7 +54,10 @@ export function PanelScope({ route, setRoute, visible, open, children, ...contro
         }
       : desk;
   const session = home.sessions.find((s) => s.id === current.sessionId);
-  const activeBoard = sameProject ? data.board : board.value;
+  // Only share project rows inside this inspector. The chat and every action
+  // still use the selected member and the freshly authorized desk.
+  const shared = sameProject && data.projectActivity?.projectId === project.id ? data.projectActivity : undefined;
+  const activeBoard = sameProject ? data.board ?? shared?.board : board.value;
   const changeTab = (tab: PanelRoute['tab']) => setRoute({ ...route, tab, full: true, linkedFile: undefined });
   const error = route.tab === 'board' ? board : remote;
   return (
@@ -69,8 +72,8 @@ export function PanelScope({ route, setRoute, visible, open, children, ...contro
         panel: route.tab,
         linkedFile: route.linkedFile,
         show: changeTab,
-        data: { ...data, desk: scoped, board: activeBoard },
-        tasks: [...(scoped?.current ?? []), ...(scoped?.history ?? [])],
+        data: { ...data, desk: scoped, board: activeBoard, projectActivity: shared },
+        tasks: shared?.tasks ?? [...(scoped?.current ?? []), ...(scoped?.history ?? [])],
       }}
     >
       <Inspector

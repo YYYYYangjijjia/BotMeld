@@ -37,7 +37,7 @@ const sections = translated({
   edit: '编辑连接',
 });
 const scopes = translated({ global: '全局共享', project: '项目专属', bot: 'Bot 专属' });
-const pinKey = (id: string) => 'connection:' + id;
+export const connectionPinKey = (id: string) => 'connection:' + id;
 const toggle = (set: string[], item: string) =>
   set.includes(item) ? set.filter((id) => id !== item) : [...set, item];
 
@@ -78,14 +78,14 @@ export function LibraryLink(target: Target) {
 export function useConnectionPins(pins: string[]) {
   const { api, home, data, online } = useUI();
   const show =
-    online && home.connections && data.account?.manage && pins.some((id) => id.startsWith(pinKey('')));
+    online && home.connections && data.account?.manage && pins.some((id) => id.startsWith(connectionPinKey('')));
   const { value } = useRead(
     'connection-pins:' + data.connectionRevision,
     () => api.call('connections'),
     false,
     !!show,
   );
-  return show ? (value?.services.filter((s) => pins.includes(pinKey(s.serviceId))) ?? []) : [];
+  return show ? (value?.services.filter((s) => pins.includes(connectionPinKey(s.serviceId))) ?? []) : [];
 }
 
 export function ConnectionPin({ service: s }: { service: ServiceView }) {
@@ -119,7 +119,7 @@ export function ConnectionPin({ service: s }: { service: ServiceView }) {
 
 function PinService({ service: s }: { service: ServiceView }) {
   const { prefs, setPrefs } = useMonitors();
-  const id = pinKey(s.serviceId);
+  const id = connectionPinKey(s.serviceId);
   const pinned = prefs.pins.includes(id);
   return (
     <Icon
@@ -890,8 +890,8 @@ export function ConnectionsPanel({ memberId, projectId, serviceId, tab: initial 
         version: s?.version,
         ...changes,
       });
-      if (action === 'remove' && s && prefs.pins.includes(pinKey(s.serviceId)))
-        setPrefs({ ...prefs, pins: toggle(prefs.pins, pinKey(s.serviceId)) });
+      if (action === 'remove' && s && prefs.pins.includes(connectionPinKey(s.serviceId)))
+        setPrefs({ ...prefs, pins: toggle(prefs.pins, connectionPinKey(s.serviceId)) });
       if (action === 'test') {
         const changed = result.services.find((item) => item.serviceId === id);
         if (changed)

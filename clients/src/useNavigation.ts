@@ -124,7 +124,7 @@ export function useNavigation(
     // A creation receipt can arrive before the workspace's member projection.
     request(created && tab && !next ? { sid, tab } : undefined);
     const nextTab = tab ?? (!phone && panel?.tab === 'web' ? 'web' : undefined);
-    setRoute(nextTab && next ? panelFor(next, home, nextTab) : keep ? { ...panel, linkedFile: undefined } : undefined);
+    setRoute(nextTab && next ? panelFor(next, home, nextTab) : keep ? panel : undefined);
     void client.select(sid, created).catch(client.warn);
     if (tab) panes.reveal();
     else if (!narrow) focus();

@@ -7,6 +7,17 @@ import { test, type TestContext } from 'node:test';
 import { connected } from '../../server/test/connected.ts';
 import { until } from '../../server/test/util.ts';
 import { desktop, pair } from './desktop.ts';
+import type { Page } from 'playwright';
+
+async function checkTitleAxis(page: Page) {
+  const centers = await page.locator('.pet-head .identity').evaluate((el) =>
+    ['.avatar', '.who .clip', '.project-route .clip'].map((selector) => {
+      const rect = el.querySelector(selector)!.getBoundingClientRect();
+      return rect.left + rect.width / 2;
+    }),
+  );
+  assert.ok(Math.max(...centers) - Math.min(...centers) < 1, 'avatar, name, project centers: ' + centers);
+}
 
 async function study(t: TestContext) {
   const s = await connected(t);
@@ -25,6 +36,215 @@ async function study(t: TestContext) {
   s.cmd('finance', 'bot', { name: '财经助手', pet: { kind: 'pup', color: '#718DCF' } });
   return { ...s, sid };
 }
+
+test('project chat centers both labels with and without a status', { timeout: 25000 }, async (t) => {
+  const s = await study(t);
+  await s.chat(s.sid, '检查标题');
+  await until(() => s.replies(s.sid).length && !s.state(s.sid)?.active);
+  const { page: p, close, size } = await desktop();
+  t.after(close);
+  await size(1440, 900);
+  await pair(p, s.server.port, await s.invite(s.admin, true));
+  const header = p.locator('.pet-head .identity');
+  await header.locator('.project-route').waitFor();
+  const capture = async (name: string) => {
+    if (process.env.BM_SCREENSHOTS)
+      await header.screenshot({ path: join(process.env.BM_SCREENSHOTS, name + '.png') });
+    await checkTitleAxis(p);
+  };
+  await capture('header-idle');
+  await s.app.command({ kind: 'pause', sessionId: s.sid, id: 'pause' });
+  await header.locator('.state').waitFor();
+  await capture('header-status');
+  await size(390, 844);
+  await p.locator('.phone-head .project-route').waitFor();
+  await p.locator('#message').blur();
+  await capture('header-phone');
+});
+
+test('project roster aligns add with six avatars, preserves titles and fades the activity edge', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const team = [
+    {name:'Morgan',title:'首席科研作者',pet:{kind:'pup',color:'#F8C240',item:'band'}},
+    {name:'Avery',title:'独立科研审查员',pet:{kind:'bot',color:'#EB6299',item:'band'}},
+    {name:'Dana',title:'实验设计与科学复核',pet:{kind:'bear',color:'#91CB68',item:'specs'}},
+    {name:'Blair',title:'主代码与实验负责人',pet:{kind:'cat',color:'#387AE3',item:'leaf'}},
+    {name:'Taylor',title:'文献研究与分析',pet:{kind:'bear',color:'#6FC2C8',item:'specs'}},
+  ];
+  const sid = s.cmd('home','project',{projectId:'study',name:'研究组',coordinatorName:'Alice',
+    coordinator:{pet:{kind:'bunny',color:'#69CB79'}},team}).sessionId!;
+  for (const title of ['分析样本分布','整理对照实验','复核实验结果']) {
+    const task = s.task(sid, title, 'repeat');
+    await until(() => !!s.l.task(task).reports.length);
+    s.control(sid, task, 'accept');
+  }
+  const {page:p, size, close} = await desktop();
+  t.after(close);
+  await size(1440, 760);
+  await pair(p, s.server.port, await s.invite(s.admin,true));
+  const roster = p.locator('aside .team-roster');
+  const panel = p.locator('aside .panel-body:visible');
+  await roster.locator('.avatar').nth(5).waitFor();
+  for (const member of team) {
+    const slot = roster.getByRole('button',{name:member.name,exact:true});
+    assert.equal(await slot.innerText(), member.name);
+    assert.ok((await slot.getAttribute('title'))?.includes(member.title));
+  }
+  const checkRow = async () => {
+    const positions = await roster.locator('.avatar, .icon').evaluateAll(els => els.map(el => {
+      const box = el.getBoundingClientRect();
+      return [box.top, box.width, box.height];
+    }));
+    assert.deepEqual(positions, Array(7).fill(positions[0]));
+    assert.ok(await roster.evaluate(el => el.scrollWidth <= el.clientWidth));
+  };
+  const capture = async (name:string) => {
+    if (process.env.BM_SCREENSHOTS)
+      await panel.screenshot({path:join(process.env.BM_SCREENSHOTS, 'overview-' + name + '.png'),animations:'disabled'});
+  };
+  await p.getByRole('button',{name:'暖陶',exact:true}).click();
+  await p.getByRole('button',{name:'切换明暗',exact:true}).click();
+  await checkRow();
+  await capture('compact');
+  if (process.env.BM_SCREENSHOTS)
+    await p.locator('nav.left .directory').screenshot({path:join(process.env.BM_SCREENSHOTS, 'member-list.png')});
+  const divider = p.getByRole('separator',{name:'调整工作栏'});
+  for (let i=0; i<5; i++) await divider.press('ArrowLeft');
+  await p.waitForFunction(() => document.querySelector('aside.right')?.clientWidth === 450);
+  await checkRow();
+  const activity = panel.locator('.activity-list');
+  assert.equal(await activity.evaluate(el => getComputedStyle(el, '::after').pointerEvents), 'none');
+  await capture('wide');
+  await panel.evaluate(el => {el.scrollTop = el.scrollHeight});
+  await capture('end');
+  const last = activity.locator('button').last();
+  assert.ok((await last.boundingBox())!.y + (await last.boundingBox())!.height < (await panel.boundingBox())!.y + (await panel.boundingBox())!.height);
+  await last.click();
+  await p.locator('dialog[open]').waitFor();
+});
+
+test('six device palettes fit the narrow sidebar and phone, persist and reset invalid choices', { timeout: 35000 }, async t => {
+  const s = await study(t);
+  const { page:p, size, close, shot } = await desktop();
+  t.after(close);
+  await size(1280, 800);
+  await pair(p, s.server.port, await s.invite(s.admin, true));
+  await p.evaluate(() => {
+    localStorage.setItem('leftWidth', '240');
+    localStorage.setItem('palette', 'constructor');
+  });
+  await p.reload();
+  const footer = p.locator('.nav-bottom');
+  await footer.waitFor();
+  assert.equal(await p.evaluate(() => localStorage.getItem('palette')), 'mist');
+  const additions = [['graphite','墨韵白'], ['rose','绯樱砚'], ['wisteria','紫藤雾']];
+  for (const phone of [false, true]) {
+    const area = phone ? p.locator('.mobile-home') : footer;
+    const button = (name:string) => area.getByRole('button', { name, exact:true });
+    if (phone) {
+      await size(320, 568);
+      await p.reload();
+      await button('我的').click();
+      await button('紫藤雾').waitFor();
+      assert.equal(await button('紫藤雾').getAttribute('aria-pressed'), 'true');
+    }
+    const swatches = area.locator('.swatches:visible');
+    assert.equal(await swatches.locator('button').count(), 6);
+    for (const [key,label] of additions) {
+      await button(label).click();
+      for (let i=0; i<2; i++) {
+        await button('切换明暗').click();
+        const reading = await swatches.evaluate(el => {
+          const css = getComputedStyle(document.body);
+          const color = (name:string) => css.getPropertyValue('--bm-' + name).trim();
+          function luminance(name:string) {
+            const hex = color(name).slice(1);
+            const rgb = (hex.length === 3 ? hex.replace(/./g,'$&$&') : hex).match(/../g)!.map(v => parseInt(v,16) / 255)
+              .map(v => v <= .04045 ? v / 12.92 : ((v+.055)/1.055)**2.4);
+            return .2126*rgb[0] + .7152*rgb[1] + .0722*rgb[2];
+          }
+          function contrast(fg:string,bg:string) {
+            const x=luminance(fg), y=luminance(bg);
+            return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);
+          }
+          const row = el.parentElement!;
+          const connection = row.querySelector('.connection');
+          return {
+            id:localStorage.getItem('palette'), mode:document.body.classList.contains('dark')?'dark':'light',
+            overflow:Math.max(row.scrollWidth-row.clientWidth, el.scrollWidth-el.clientWidth),
+            clipped:connection && connection.scrollWidth>connection.clientWidth+1,
+            ratios:[contrast('ink','bot-bubble'),contrast('user-ink','user-bubble'),
+              contrast('accent-ink','accent'),contrast('ink2','sidebar'),contrast('inline-ink','bot-bubble')],
+          };
+        });
+        assert.equal(reading.id,key);
+        assert.ok(!reading.clipped && reading.overflow<=1, JSON.stringify(reading));
+        assert.ok(Math.min(...reading.ratios) >= 4.5, JSON.stringify(reading));
+        await shot((phone?'phone-':'desktop-') + key + '-' + reading.mode);
+      }
+    }
+  }
+});
+
+test('chat palettes keep wrapped code separate from code blocks and fit four-column replies', async t => {
+  const s = await study(t);
+  const text = [
+    '| 层级 | 预期 | 建议 | 影响 |',
+    '| --- | --- | --- | --- |',
+    '| 第 2 层（干预窗口） | 无改动不会进入第 2 层 | 立即跑第 2 层 GPU | 改动后可从头核查两类样本的差异 |',
+    '',
+    '先检查 `readout.py`，再核对指令 `"The blue ball starts moving to the right first. About one second later, the red ball starts moving to the right."` 的时间顺序。',
+    '',
+    '~~~text', 'start = 0', '~~~',
+  ].join('\n');
+  const output = s.app.messages.output.bind(s.app.messages);
+  s.app.messages.output = (state, turn, e) =>
+    output(state, turn, e.type === 'message.completed' ? {...e, text} : e);
+  await s.chat(s.sid, 'test');
+  await until(() => !s.state(s.sid)?.active && s.replies(s.sid).length);
+  const {page:p, close, size} = await desktop();
+  t.after(close);
+  await size(1440, 900);
+  await pair(p, s.server.port, await s.invite(s.admin, true));
+  const inline = p.locator('.theirs .bubble p code').last();
+  await inline.waitFor();
+  const button = (name:string) => p.getByRole('button', {name,exact:true});
+  for (const theme of ['暖陶','星砚雅青','雾蓝','墨韵白','绯樱砚','紫藤雾']) {
+    await button(theme).click();
+    for (let i=0; i<2; i++) {
+      await button('切换明暗').click();
+      const view = await inline.evaluate(code => {
+        const css = getComputedStyle(code);
+        const bubble = code.closest('.bubble')!;
+        const table = bubble.querySelector('.table-scroll')!;
+        return {
+          scheme:document.body.className.replace(' ', '-'),
+          color:css.color, border:css.borderTopWidth, fragments:code.getClientRects().length,
+          ratio:parseFloat(css.fontSize) / parseFloat(getComputedStyle(code.parentElement!).fontSize),
+          blockBorder:getComputedStyle(bubble.querySelector('pre code')!).borderTopWidth,
+          highlight:getComputedStyle(document.querySelector('.mine .bubble')!).boxShadow,
+          tableOverflow:table.scrollWidth - table.clientWidth,
+        };
+      });
+      assert.ok(view.fragments > 1 && Math.abs(view.ratio - .9) < .01);
+      assert.equal(view.border, '1px');
+      assert.equal(view.blockBorder, '0px');
+      assert.equal(view.tableOverflow, 0);
+      const units = p.locator('.theirs td .cell-unit');
+      assert.deepEqual(await units.allTextContents(), ['第 2 层','（干预窗口）','第 2 层','第 2 层']);
+      assert.ok(await units.evaluateAll(els => els.every(el =>
+        el.clientHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)))));
+      if (view.scheme === 'pal-warm-dark') {
+        assert.equal(view.color, 'rgb(239, 230, 213)');
+        assert.match(view.highlight, /inset/);
+      }
+      if (process.env.BM_SCREENSHOTS) await p.locator('.bubbles').screenshot({
+        path:join(process.env.BM_SCREENSHOTS, view.scheme + '.png'), animations:'disabled',
+      });
+    }
+  }
+});
 
 test(
   'companion light, floating header and scroll anchors survive background, history and streaming',
@@ -297,6 +517,7 @@ test(
           const avatar = p.locator('.who .avatar');
           const w = (await avatar.boundingBox())!.width;
           assert.ok(Math.abs(w - 50) < 1);
+          await checkTitleAxis(p);
           await button('聊天背景').click();
           const menu = p.locator('#ambient-options');
           const box = (await menu.boundingBox())!;

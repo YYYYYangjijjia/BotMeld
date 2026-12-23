@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'reac
 import { createRoot } from 'react-dom/client';
 import { ChevronRight, PanelLeft, RefreshCw, X } from 'lucide-react';
 import { botFor, Client, type Data } from './client.ts';
-import { Context, type Sheet, type Theme, useUI } from './context.ts';
+import { Context, themes, type Sheet, type Theme, useUI } from './context.ts';
 import { explain } from './errors.ts';
 import { IOSUpdateNotice } from './IOSUpdate.tsx';
 import { Connect } from './Connect.tsx';
@@ -40,7 +40,7 @@ function App({ client }: { client: Client }) {
   useEffect(() => client.start(), [client]);
   const [theme, setTheme] = useState<Theme>(() => {
     const key = localStorage.getItem('palette');
-    return key === 'warm' || key === 'astral' ? key : 'mist';
+    return themes.find(([id]) => id === key)?.[0] ?? 'mist';
   });
   const [dark, applyDark] = useState(() =>
     localStorage.getItem('dark') === null

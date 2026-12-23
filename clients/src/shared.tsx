@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import type { Member, Project, Prop } from './api.ts';
 import { imageFor, pets, type Mood } from './portraits.ts';
-import { useUI } from './context.ts';
+import { themes, useUI } from './context.ts';
 
 export const projectIcons: Record<string, LucideIcon> = {
   folder: Folder,
@@ -246,18 +246,12 @@ export function Swatches() {
   const { theme, setTheme } = useUI();
   return (
     <div className="swatches" role="group" aria-label={tr("色系")}>
-      {(
-        [
-          ['mist', tr('雾蓝')],
-          ['warm', tr('暖陶')],
-          ['astral', tr('星砚雅青')],
-        ] as const
-      ).map(([key, label]) => (
+      {themes.map(([key, label]) => (
         <button
           key={key}
           type="button"
-          aria-label={label}
-          title={label}
+          aria-label={tr(label)}
+          title={tr(label)}
           aria-pressed={theme === key}
           className={key}
           onClick={() => setTheme(key)}

@@ -48,7 +48,6 @@ export type Sheet =
   | { kind: 'connections'; memberId?: string; projectId?: string; serviceId?: string; tab?: 'details' | 'tools' | 'edit' | 'usage' }
   | { kind: 'library'; memberId?: string; projectId?: string; skillId?: string }
   | { kind: 'monitorDetail'; id: string }
-  | { kind: 'compute'; projectId: string }
   | { kind: 'monitorAdd' }
   | { kind: 'access'; member?: Member }
   | { kind: 'remind'; member?: Member }
@@ -93,7 +92,11 @@ export type Sheet =
   | { kind: 'localCache'; sid?: string }
   | { kind: 'cache'; sid?: string }
   | { kind: 'attachment'; file: import('./files.ts').Part };
-export type Theme = 'mist' | 'warm' | 'astral';
+export const themes = [
+  ['mist', '雾蓝'], ['warm', '暖陶'], ['astral', '星砚雅青'],
+  ['graphite', '墨韵白'], ['rose', '绯樱砚'], ['wisteria', '紫藤雾'],
+] as const;
+export type Theme = typeof themes[number][0];
 type Workspace = {
   phone: boolean;
   ambient?: ReturnType<typeof import('./Ambient.tsx').useAmbient>;
@@ -164,14 +167,15 @@ export function useAction() {
 }
 // Keep the last successful read during a background refresh, but never across
 // resource or authorization changes. Ignore responses to unmounted panels.
-export function useRead<T>(key: string, load: () => Promise<T>, watch = false, enabled = true) {
+export function useRead<T>(key: string, load: () => Promise<T>, watch: boolean | 'workspace' = false, enabled = true) {
   const { data, online } = useUI();
   key = data.scopeVersion + ':' + key;
   const [version, retry] = useState(0);
   const [state, set] = useState<{ key: string; value?: T; error?: string }>();
   const read = useRef(load);
   read.current = load;
-  const stamp = watch ? data.refresh : 0;
+  // Selecting another chat refreshes its desk without changing the workspace.
+  const stamp = watch === 'workspace' ? data.home?.cursor : watch ? data.refresh : 0;
   useEffect(() => {
     if (!online || !enabled) return;
     let gone = false;

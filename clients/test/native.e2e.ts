@@ -335,6 +335,51 @@ test(
   },
 );
 
+test('quote and relay appear per message on hover or keyboard focus without moving receipts', {timeout: 25000}, async (t) => {
+  const { p, shot } = await launch(t);
+  await p.emulateMedia({ reducedMotion: 'no-preference' });
+  const composer = p.locator('#message');
+  await composer.fill('检查消息操作');
+  await composer.press('Enter');
+  await p.locator('.theirs .message-meta .reply').last().waitFor();
+  const mine = p.locator('article.mine').last();
+  const buttons = mine.locator('.message-meta .reply');
+  const expectActions = async (visible: boolean) => {
+    await p.waitForFunction((opacity) => {
+      const actions = document.querySelectorAll('article.mine .message-meta .reply');
+      return actions.length === 2 && [...actions].every((el) => getComputedStyle(el).opacity === opacity);
+    }, visible ? '1' : '0');
+  };
+  await p.mouse.move(5, 5);
+  await expectActions(false);
+  const meta = mine.locator('.message-meta');
+  const stamp = meta.locator('time');
+  const bounds = await stamp.boundingBox();
+  assert.equal(await stamp.evaluate(el => getComputedStyle(el).opacity), '1');
+  assert.equal(await meta.locator('span').first().evaluate(el => getComputedStyle(el).opacity), '1');
+  assert.equal(await buttons.first().evaluate(el => getComputedStyle(el).transitionDuration), '0.14s');
+  await shot('actions-idle');
+  await mine.locator('.bubble').hover();
+  await expectActions(true);
+  assert.deepEqual(await stamp.boundingBox(), bounds);
+  assert.equal(await p.locator('.theirs .reply').first().evaluate(el => getComputedStyle(el).opacity), '0');
+  await shot('actions-hover');
+  await mine.getByLabel('复制消息').click();
+  await p.locator('.theirs .bubble').last().hover();
+  await expectActions(false);
+  await buttons.last().focus();
+  await p.keyboard.press('Shift+Tab');
+  await expectActions(true);
+  await p.keyboard.press('Enter');
+  await p.getByLabel('取消引用').waitFor();
+  await p.mouse.move(5, 5);
+  await expectActions(false);
+  const cdp = await p.context().newCDPSession(p);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await expectActions(true);
+  await cdp.detach();
+});
+
 test(
   'native relay requires a single current message, includes only selected images and keeps direct drafts separate',
   { timeout: 45000 },
