@@ -33,7 +33,7 @@ https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-catalog/source.json
 
 ## 构建与验收
 
-[独立工作流](../.github/workflows/ios-device.yml)只有仓库读取权限，无 Apple 账户或发布密钥。普通提交不运行 macOS 构建。首次在 `codex/mobile-phase-1` 上验证时仅最新提交消息包含 `[build-ios]` 才运行。待工作流进入默认分支后，可用 [Run workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) 手动构建。`ref` 选可信分支、标签或 SHA，默认构建所选工作流提交。`version` 默认读 `clients/package.json`，须为三段数字，`notes` 是更新说明。构建号取 `github.run_number`。
+[独立工作流](../.github/workflows/ios-device.yml)只有仓库读取权限，无 Apple 账户或发布密钥。普通提交不运行 macOS 构建。首次在 `codex/mobile-phase-1` 上验证时仅最新提交消息包含 `[build-ios]` 才运行。待工作流进入默认分支后，可用 [Run workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) 手动构建。`ref` 选可信分支、标签或 SHA，默认构建所选工作流提交。`version` 默认读 `clients/package.json`，须为三段数字，`notes` 是更新说明。构建号取 `github.run_number`。默认使用 macOS 26 arm64 构建机。遇到托管队列容量不足时，可添加 `-f intel=true` 使用 macOS 26 Intel 构建机，保持相同 Xcode 版本与 arm64 iPhoneOS 产物校验。
 
 ```sh
 gh workflow run ios-device.yml --ref main -f ref="$(git rev-parse HEAD)" -f notes='本轮面向 iPhone 用户的更新说明'

@@ -12,6 +12,8 @@ test('the iOS job requires an explicit opt-in, with no release credentials or up
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   assert.deepEqual(workflow.on.push.branches, ['codex/mobile-phase-1']);
   assert.ok(workflow.on.workflow_dispatch.inputs.ref);
+  assert.equal(workflow.on.workflow_dispatch.inputs.intel.default, false);
+  assert.equal(workflow.jobs.ipa['runs-on'], "${{ inputs.intel && 'macos-26-intel' || 'macos-26' }}");
   assert.match(workflow.jobs.ipa.if, /\[build-ios\]/);
   assert.doesNotMatch(file, /secrets\.|gh release/);
   assert.match(file, /actions\/upload-artifact@[a-f0-9]{40}/);
