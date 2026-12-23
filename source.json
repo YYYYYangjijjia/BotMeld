@@ -1,17 +1,27 @@
 {
   "name": "BotMeld",
   "identifier": "app.botmeld.mobile.source",
-  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.5.0/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.5.4/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   "website": "https://github.com/YYYYYangjijjia/BotMeld",
   "apps": [
     {
       "name": "BotMeld",
       "bundleIdentifier": "app.botmeld.mobile",
       "developerName": "YYYYYangjijjia",
-      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.5.0/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.5.4/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "subtitle": "个人助手、团队与项目",
       "localizedDescription": "连接你自己的 BotMeld Server，查看消息、跟进任务和处理请求。",
       "versions": [
+        {
+          "version": "0.5.4",
+          "buildVersion": "32",
+          "minOSVersion": "15.0",
+          "date": "2026-12-23T06:12:09Z",
+          "localizedDescription": "iPhone 会话切换优先使用近期消息，审批、Skill 和服务回执同步刷新。在会话更多菜单管理当前消息和预览缓存，在「我的 → 本机缓存」按会话、Bot、项目批量管理。此为未签名的真机 IPA，沿用现有应用源分发。",
+          "downloadURL": "https://github.com/YYYYYangjijjia/BotMeld/releases/download/ios-v0.5.4/BotMeld-0.5.4-32-iphoneos-unsigned.ipa",
+          "size": 1510256,
+          "sha256": "cd1f9fd20cf33febddeab3ef6dd80b3215b8739c35c8efb7913cf2802939ad31"
+        },
         {
           "version": "0.5.0",
           "buildVersion": "29",
