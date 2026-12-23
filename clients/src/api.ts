@@ -158,6 +158,7 @@ export type Results = {
   workspace: Home;
   timeline: Timeline;
   engine: Engine;
+  redeemReset: Awaited<ReturnType<Runtime['redeemReset']>>;
   usage: ReturnType<Runtime['usage']['page']>;
   devices: { self: Device; devices: ReturnType<Runtime['deviceActions']['registry']['directory']>;
     notifications?:import('./deviceSync.ts').NotificationSettings|null; publicOrigin?:string };

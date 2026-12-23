@@ -11,7 +11,7 @@ import {
   FuseV1Options as Fuse,
 } from '@electron/fuses';
 import { listPackage, getRawHeader, extractFile } from '@electron/asar';
-import { Resvg } from '@resvg/resvg-js';
+import { appIcon } from './app-icon.mjs';
 import { NtExecutable, NtExecutableResource, Resource } from 'resedit';
 import { ZipFile } from 'yazl';
 import assert from 'node:assert/strict';
@@ -51,19 +51,13 @@ if (electronZipDir) {
 
 // One embedded PNG per scale, including a 256px Explorer icon.
 async function iconFile() {
-  const svg = (await readFile(join(root, 'public/mark.svg'), 'utf8'))
-    .replace(
-      '><path',
-      '><rect width="28" height="28" rx="6" fill="#f6f9ff"/><g transform="translate(2 2) scale(.85)"><path',
-    )
-    .replace('</svg>', '</g></svg>');
   const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
   const header = Buffer.alloc(6 + 16 * sizes.length);
   header.writeUInt16LE(1, 2);
   header.writeUInt16LE(sizes.length, 4);
   let offset = header.length;
   const icons = sizes.map((size, index) => {
-    const image = Buffer.from(new Resvg(svg, { fitTo: { mode: 'width', value: size } }).render().asPng());
+    const image = appIcon(size);
     const n = 6 + 16 * index;
     header[n] = header[n + 1] = size % 256;
     header.writeUInt16LE(1, n + 4);

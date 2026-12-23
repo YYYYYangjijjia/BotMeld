@@ -72,7 +72,7 @@ async function json(origin: string, path: string, body?: unknown, token?: string
     method: body === undefined ? 'GET' : 'POST',
     redirect: 'error',
     cache: 'no-store',
-    signal: AbortSignal.timeout(path === 'engine' ? 45000 : 25000),
+    signal: AbortSignal.timeout(path === 'engine' || path === 'engine/reset' ? 45000 : 25000),
     headers: {
       ...(token ? { authorization: 'Bearer ' + token } : {}),
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),

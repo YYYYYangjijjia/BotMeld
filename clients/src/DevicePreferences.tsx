@@ -1,4 +1,4 @@
-import { Bell, Pencil, QrCode } from 'lucide-react';
+import { Bell, PanelBottomClose, Pencil, QrCode } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 import { useUI, useAction, useRead } from './context.ts';
 import { deviceActions, capability } from './deviceSync.ts';
@@ -75,6 +75,45 @@ export function DevicePermission({
       <option value="manager">{levels.manager}</option>
       {device.platform === 'windows' && <option value="owner">{levels.owner}</option>}
     </select>
+  );
+}
+
+export function TrayControl() {
+  const { api, say } = useUI();
+  const preference = api.platform.closeToTray;
+  const [enabled, set] = useState<boolean>();
+  const [busy, pending] = useState(false);
+  useEffect(() => {
+    if (!preference) return;
+    let current = true;
+    void preference().then((reply) => {
+      if (current && reply.ok) set(reply.data);
+    });
+    return () => { current = false; };
+  }, [preference]);
+  if (!preference) return null;
+  async function change(next: boolean) {
+    pending(true);
+    try {
+      const reply = await preference!(next);
+      if (!reply.ok) throw Error();
+      set(reply.data);
+    } catch {
+      say(tr('无法更改托盘设置，请重试。'));
+    } finally {
+      pending(false);
+    }
+  }
+  const label = tr('点击关闭时最小化到托盘');
+  return (
+    <>
+      <div className="setting">
+        <label className="check" htmlFor="close-to-tray"><PanelBottomClose size={16} />{label}</label>
+        <input id="close-to-tray" type="checkbox" role="switch" checked={!!enabled}
+          disabled={enabled === undefined || busy} onChange={(e) => void change(e.target.checked)} />
+      </div>
+      <small>{tr('关闭窗口后保持连接。单击托盘图标打开窗口，右键可退出 BotMeld。')}</small>
+    </>
   );
 }
 

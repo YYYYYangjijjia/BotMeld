@@ -1,4 +1,5 @@
 import { verifyAppFiles } from './app-files.mjs';
+import { appIcon } from './app-icon.mjs';
 import { build } from 'esbuild';
 import { releaseChannel, source } from '../electron/release.ts';
 import { copyFile, mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
@@ -38,6 +39,7 @@ for (const dir of [...modules].sort()) {
 }
 await writeFile('build/ui/THIRD-PARTY.md', notices.join('\n\n'));
 await copyFile('../LICENSE', 'build/LICENSE');
+await writeFile('build/tray.png', appIcon(32));
 await writeFile(
   'build/package.json',
   JSON.stringify({

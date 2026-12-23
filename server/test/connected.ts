@@ -22,7 +22,7 @@ export async function connected(
   clock = Date.now,
   monitorTargets: Target[] = [],
   nativeProviders?: NativeProvider[],
-  engines?: Pick<NonNullable<Parameters<typeof team>[1]>, 'harness' | 'chatEngines' | 'extensions' | 'jobs' | 'projectCommandReviewer'>,
+  engines?: Pick<NonNullable<Parameters<typeof team>[1]>, 'launch' | 'harness' | 'chatEngines' | 'extensions' | 'jobs' | 'projectCommandReviewer'>,
   folders?: Parameters<typeof listen>[1]['folders'],
 ) {
   const suite = team(t, { clock, monitorTargets, nativeProviders, ...engines });
