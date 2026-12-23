@@ -1,6 +1,6 @@
 # BotMeld Server
 
-**Server 0.4.8 · 协议 1 · 仅正式支持 Linux**　[版本、归档包与升级验证](../docs/versioning.md) · [本轮更新](../docs/release-0.4.8.md) · [宿主平台边界](../docs/platform-architecture.md)。使用独立压缩包时进入解压目录下的 server 操作，保留同级 shared 文件夹。
+**Server 0.6.0 · 协议 1 · 仅正式支持 Linux**　[版本、归档包与升级验证](../docs/versioning.md) · [本轮更新](../docs/release-0.6.0.md) · [宿主平台边界](../docs/platform-architecture.md)。使用独立压缩包时进入解压目录下的 server 操作，保留同级 shared 文件夹。
 
 这是 BotMeld 的单用户本机服务。用户可以连续给常驻 Bot 发消息。Worker 共用引擎适配和消息存储，各有独立执行会话。Server 管理通用派工、项目共享板、原委托对话中的提问与审批、设备配对及重连。先读[协作协议与联调边界](../docs/server-work.md)和[开发计划](../docs/v0.1-plan.md#第一阶段开发与验收)。受管成员可通过 [Codex、Claude Code 或 Antigravity 执行任务](../docs/desktop-v0.3.4.md)。独立对话中的 Claude Code 与 Antigravity 仍仅支持文字。另有[原生会话直连](../docs/desktop-native-sessions.md)，支持 Codex、Claude Code 和只读的 Antigravity。
 

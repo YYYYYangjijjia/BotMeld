@@ -19,6 +19,7 @@ import {
   type Desk,
   type Attention,
   type Board,
+  type Attributes,
   type Issue,
   type Home,
   type Platform,
@@ -33,7 +34,7 @@ import { mergePages, projectEvents } from './timeline.ts';
 import { HistoryCache } from './history-cache.ts';
 import { attachmentLimits, sizeLabel, upload, type Picked, type Part } from './files.ts';
 
-type Draft = { text: string; quote?: Ref; paste?: string };
+type Draft = { text: string; quote?: Ref; paste?: string; attributes?: Attributes };
 export type Outgoing = {
   id: string;
   sessionId: string;
@@ -1044,9 +1045,16 @@ export class Client {
     this.patch({ nativeDrafts });
     this.saveSoon();
   }
-  draft(id: string, text: string, quote?: Ref, paste?: string) {
+  boardAttributes(id: string, attributes: Attributes) {
+    const d = this.data.drafts[id];
+    this.draft(id, d?.text ?? '', d?.quote, d?.paste, attributes);
+  }
+  draft(id: string, text: string, quote?: Ref, paste?: string, attributes?: Attributes) {
     const drafts = { ...this.data.drafts };
-    if (text || quote || paste) drafts[id] = { text, quote, paste };
+    const keep = text || quote || paste;
+    const details = attributes ?? (keep ? drafts[id]?.attributes : undefined);
+    if (details && Object.values(details).some(Boolean)) drafts[id] = { text, quote, paste, attributes: details };
+    else if (keep) drafts[id] = { text, quote, paste };
     else delete drafts[id];
     this.patch({ drafts });
     this.saveSoon();

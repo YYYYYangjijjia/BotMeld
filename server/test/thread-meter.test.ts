@@ -10,7 +10,7 @@ import { idleDefaults, workerModes } from '../src/context-policy.ts';
 import { notification } from '../src/codex/events.ts';
 import { PromptMeter } from '../src/usage-meter.ts';
 
-test('Codex Worker rotation needs repeated poor compactions by default, even after days idle', t => {
+test('Codex Worker rotation needs repeated poor compactions by default, even after days idle', (t) => {
   const now = Date.now();
   const store = new Store(':memory:', 'test', () => now);
   t.after(() => store.close());
@@ -18,13 +18,24 @@ test('Codex Worker rotation needs repeated poor compactions by default, even aft
   const target = { sessionId: 'worker', engine: 'codex', accountKey: 'account', nativeId: 'native' };
   const key = binding(target);
   const old = now - 3 * 86_400_000;
-  store.db.prepare('INSERT INTO managed_threads(key,session,engine,account,native,used,capacity) VALUES(?,?,?,?,?,220000,258400)')
+  store.db
+    .prepare(
+      'INSERT INTO managed_threads(key,session,engine,account,native,used,capacity) VALUES(?,?,?,?,?,220000,258400)',
+    )
     .run(key, target.sessionId, target.engine, target.accountKey, target.nativeId);
-  store.db.prepare("INSERT INTO thread_meter(key,turn,requests,completed_at,baseline,baseline_window) VALUES(?,'now',6,?,205000,258400)")
+  store.db
+    .prepare(
+      "INSERT INTO thread_meter(key,turn,requests,completed_at,baseline,baseline_window) VALUES(?,'now',6,?,205000,258400)",
+    )
     .run(key, old);
   assert.equal(threads.workerCandidate(target), false);
-  assert.equal(threads.workerCandidate(target, { ...idleDefaults, codexRotation: workerModes.frequentOrIdle }), true);
-  const insert = store.db.prepare('INSERT INTO thread_compactions(key,turn,item,at,requests) VALUES(?,?,?,?,?)');
+  assert.equal(
+    threads.workerCandidate(target, { ...idleDefaults, codexRotation: workerModes.frequentOrIdle }),
+    true,
+  );
+  const insert = store.db.prepare(
+    'INSERT INTO thread_compactions(key,turn,item,at,requests) VALUES(?,?,?,?,?)',
+  );
   insert.run(key, 'first', 'a', old, 3);
   assert.equal(threads.workerCandidate(target), false);
   insert.run(key, 'second', 'b', old, 4);
@@ -113,7 +124,10 @@ test('native idle and compaction evidence survive restart, switch, replay and a 
   const start = (turnId: string, source: Source = 'codex') => {
     s.active = { turnId, phase: 'running', questions: [] };
     const gap = emit({ type: 'turn.started', turnId }, source);
-    assert.equal(emit({ type: 'input.delivery', delivery: 'delivered', evidence: 'native_item', turnId }, source), undefined);
+    assert.equal(
+      emit({ type: 'input.delivery', delivery: 'delivered', evidence: 'native_item', turnId }, source),
+      undefined,
+    );
     return gap;
   };
   const end = (turnId: string, source: Source = 'codex') => {
@@ -164,7 +178,10 @@ test('native idle and compaction evidence survive restart, switch, replay and a 
   assert.equal(threads.activity(codex)?.idleSince, completed);
   assert.equal(threads.precompactBlock(codex, 90000), 'no_new_work');
   assert.deepEqual(start('short'), {
-    turn: 'short', idleMs: 7 * 86_400_000, modelChanged: false, compacted: true,
+    turn: 'short',
+    idleMs: 7 * 86_400_000,
+    modelChanged: false,
+    compacted: true,
   });
   usage('short', 100010, 258400);
   usage('first', 220000, 258400);
@@ -214,8 +231,7 @@ test('native idle and compaction evidence survive restart, switch, replay and a 
 });
 
 test('idle evaluation has a floor, a ceiling and a cooldown', async () => {
-  const { claudeContext, evaluationPoint, cooldown, minute } =
-    await import('../src/context-policy.ts');
+  const { claudeContext, evaluationPoint, cooldown, minute } = await import('../src/context-policy.ts');
   const data = {
     totalTokens: 2172,
     rawMaxTokens: 1_000_000,
@@ -287,7 +303,7 @@ test('a 1h cache write grants a bounded window and a lost receipt cannot rearm i
     // With no cache telemetry the main conversation uses the estimated idle window.
     assert.equal(threads.due(t), true);
     // Enough measured growth, even if a speculative 50% savings test would reject it.
-    store.db.exec("UPDATE thread_meter SET compact_at=1,baseline=170000,baseline_window=1000000");
+    store.db.exec('UPDATE thread_meter SET compact_at=1,baseline=170000,baseline_window=1000000');
     assert.equal(threads.due(t), true);
     emit({ ...usage, cacheMinutes: 5 });
     assert.equal(threads.due(t), false);
@@ -305,4 +321,48 @@ test('a 1h cache write grants a bounded window and a lost receipt cannot rearm i
   } finally {
     store.close();
   }
+});
+
+test('Claude idle time starts after real work ends even if one tool-heavy turn spans the cache window', (t) => {
+  const minute = 60_000;
+  let now = 1000;
+  const store = new Store(':memory:', 'test', () => now);
+  t.after(() => store.close());
+  const threads = new Threads(store, () => now);
+  const turnId = 'long-turn';
+  const state: State = {
+    id: 'lead',
+    role: 'bot',
+    queue: [],
+    archived: false,
+    paused: false,
+    chatBindings: { claude: { accountKey: 'acct', model: 'model', nativeId: 'id' } },
+    active: { turnId, phase: 'running', questions: [] },
+  };
+  const target = targetOf(state, 'claude')!;
+  let seq = 0;
+  const emit = (event: JournalEvent) =>
+    threads.project({ sessionId: state.id, event, seq: ++seq, at: now, source: 'claude' }, state);
+  emit({ type: 'host.ready', provider: 'claude' });
+  emit({ type: 'turn.started', turnId });
+  emit({ type: 'input.delivery', turnId, evidence: 'native_item', delivery: 'delivered' });
+  now += 70 * minute;
+  emit({ type: 'turn.completed', turnId, status: 'completed' });
+  state.active = undefined;
+  emit({
+    type: 'usage.updated',
+    turnId,
+    contextTokens: 211000,
+    capacity: 1000000,
+    threshold: 967000,
+    cacheMinutes: 60,
+  });
+  now += 54 * minute;
+  assert.equal(threads.due(target), false);
+  now += minute;
+  const restored = new Threads(store, () => now);
+  assert.equal(restored.due(target), true);
+  assert.equal(restored.due(target, { ...idleDefaults, claude: 0 }), false);
+  now += 5 * minute;
+  assert.equal(restored.due(target), false);
 });

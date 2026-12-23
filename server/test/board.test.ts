@@ -415,12 +415,171 @@ test('a later project regrant cannot revive a follow-up registered under the old
   assert.equal(l.task(id).status, 'running');
 });
 
-test('automatic board mentions cannot wake a previous sender again, but a new human message can', async t=>{
-  const {alice,bob,a,b,script,inbox,replies,send,page} = setup(t);
-  await script(alice,'board_post',{key:'initial',text:'auto-ping:'+a,mentions:[b]});
-  await until(()=>inbox(alice).some(n=>n.state==='recorded'));
-  assert.deepEqual(page().map(p=>p.text),['auto-ping:'+a,'reply to sender']);
-  assert.equal(replies(alice).length,1);
-  send(bob,'post',{text:'fresh',mentions:[a]});
-  await until(()=>replies(alice).length===2);
+test('a teammate may answer the sender, repeated identical echoes are only recorded', async (t) => {
+  const { alice, bob, b, script, inbox, replies, send, page } = setup(t);
+  await script(alice, 'board_post', { key: 'initial', text: 'auto-ping:loop', mentions: [b] });
+  await until(() => inbox(bob).some((n) => n.state === 'recorded'));
+  assert.equal(page().length, 3);
+  assert.equal(inbox(alice)[0]?.state, 'delivered');
+  assert.equal(replies(bob).length, 1);
+  send(alice, 'post', { text: 'fresh', mentions: [b] });
+  await until(() => replies(bob).length === 2);
+});
+
+test('distinct peer questions can go back and forth but even slow automated chains stop', async (t) => {
+  let now = 5_000;
+  const { alice, b, script, page } = setup(t, { clock: () => (now += 300_001) });
+  await script(alice, 'board_post', { key: 'start', text: 'exchange-1', mentions: [b] });
+  await until(() => page().length >= 17, 6000);
+  const posts = page();
+  assert.equal(posts.length, 17);
+  assert.ok(posts.slice(0, 16).every((p) => p.receipts?.[0]?.response?.state === 'replied'));
+  assert.equal(posts.at(-1)?.receipts?.[0]?.state, 'recorded');
+  assert.equal(posts.at(-1)?.receipts?.[0]?.response, undefined);
+});
+
+test('silent receipt is visible on the original post to its sender without a reply or false execution claim', async (t) => {
+  const { alice, bob, carol, b, script, page, inbox, state, replies, board } = setup(t);
+  const { post } = JSON.parse(
+    await script(alice, 'board_post', { key: 'update', text: 'routine-silent', mentions: [b] }),
+  );
+  await until(() => page()[0]?.receipts?.[0]?.state === 'suppressed' && !state(bob)?.active);
+  const read = page()[0]!.receipts![0]!;
+  assert.ok(read.readAt);
+  assert.equal(read.response, undefined);
+  assert.equal(replies(bob).length, 0);
+  assert.equal(page().length, 1);
+  assert.match(board.prompt(inbox(bob)[0]!.id)!, /fallback handoff/);
+  const [receipt] = JSON.parse(await script(alice, 'board_read', {})).items[0].receipts;
+  assert.equal(receipt.memberId, b);
+  assert.equal(receipt.state, 'suppressed');
+  assert.equal(receipt.readAt, read.readAt);
+  assert.equal(JSON.parse(await script(carol, 'board_read', {})).items[0].receipts, undefined);
+  await script(bob, 'board_ack', { key: 'applied', ...post });
+  assert.equal(page()[0]?.receipts?.[0]?.state, 'applied');
+  assert.equal(page().length, 1);
+});
+
+test('a peer fallback can start ordinary work with the live post as its source, without human authority', async (t) => {
+  const { alice, bob, b, script, page, l, replies, board, inbox } = setup(t);
+  const { post } = JSON.parse(
+    await script(alice, 'board_post', { key: 'request', text: 'test-mention-delegate', mentions: [b] }),
+  );
+  await until(() => page()[0]?.receipts?.[0]?.response?.state === 'replied');
+  assert.equal(replies(bob)[0]?.text, 'reviewed');
+  const turn = inbox(bob)[0]!.id;
+  assert.deepEqual(board.mentionSources(l.bot(b), turn), []);
+  const [task] = l.list(l.bot(b));
+  assert.deepEqual(task!.boardRefs, [post]);
+  assert.deepEqual(task!.origin.basedOn, []);
+  assert.equal(task!.ownerId, b);
+});
+
+test('a human steer during a peer notice starts fresh routing and cannot be silenced', async (t) => {
+  const { alice, bob, a, b, script, inbox, l, w, chat } = setup(t);
+  const { post } = JSON.parse(
+    await script(alice, 'board_post', { key: 'start', text: 'hold board', mentions: [b] }),
+  );
+  await until(() => inbox(bob)[0]?.state === 'delivered');
+  const turn = inbox(bob)[0]!.id;
+  const run = (tool: string, args: Record<string, unknown>) =>
+    workTools(w, l.bot(b), l.state(bob)!)
+      .find((x) => x.name === tool)!
+      .run(args, new AbortController().signal);
+  await chat(bob, 'multiple');
+  await until(() => w.messages.deliveredInputs(bob, turn).length === 1);
+  await assert.rejects(run('work_silent', {}), /conversation_active/);
+  const reply = JSON.parse(
+    await run('board_post', { key: 'answer', text: 'hold board', reply: post, mentions: [a] }),
+  );
+  assert.equal(reply.notification.status, 'wake_queued');
+  await until(() => inbox(alice)[0]?.state === 'delivered');
+  const next = workTools(w, l.bot(a), l.state(alice)!).find((x) => x.name === 'board_post')!;
+  const result = JSON.parse(
+    await next.run({ key: 'again', text: 'hold board', mentions: [b] }, new AbortController().signal),
+  );
+  assert.equal(result.notification.status, 'wake_queued');
+});
+
+for (const inherit of [true, false])
+  test(
+    'accepted peer result supports a new assignment with ' + (inherit ? 'implicit' : 'original') + ' sources',
+    async (t) => {
+      const { alice, bob, a, b, c, script, l, w, control, app } = setup(t);
+      const { taskId } = JSON.parse(
+        await script(alice, 'work_delegate', {
+          key: 'initial',
+          title: 'hold accepted step',
+          brief: 'deliver',
+          ownerId: b,
+        }),
+      );
+      await until(() => l.task(taskId).status === 'submitted');
+      control(bob, taskId, 'accept');
+      await until(() => l.state(alice)?.active && w.acceptedStep(l.bot(a), l.state(alice)!.active!.turnId));
+      const run = (tool: string, args: Record<string, unknown>) =>
+        workTools(w, l.bot(a), l.state(alice)!)
+          .find((x) => x.name === tool)!
+          .run(args, new AbortController().signal);
+      const { inputs, followUp } = JSON.parse(await run('work_list', {}));
+      assert.deepEqual(inputs, []);
+      assert.equal(followUp.taskId, taskId);
+      assert.equal(followUp.sources.length, 1);
+      const args = { key: 'follow', title: 'next', brief: 'wait', ownerId: c };
+      await assert.rejects(
+        run('work_delegate', { ...args, basedOn: [{ messageId: 'other', version: 1 }] }),
+        /invalid_source/,
+      );
+      const result = JSON.parse(
+        await run('work_delegate', inherit ? args : { ...args, basedOn: followUp.sources }),
+      );
+      const next = l.task(result.taskId);
+      assert.deepEqual(next.needs, [taskId]);
+      assert.equal(next.parentTaskId, undefined);
+      assert.equal(next.ownerId, c);
+      assert.deepEqual(next.origin.basedOn, l.task(taskId).origin.basedOn);
+      assert.equal(l.task(taskId).status, 'accepted');
+      await assert.rejects(run('work_delegate', { ...args, key: 'another' }), /duplicate_assignment/);
+      await app.command({ sessionId: alice, kind: 'withdraw', id: 'retract', ...followUp.sources[0] });
+      assert.ok(l.task(next.id).stale);
+      assert.equal(JSON.parse(await run('work_list', {})).followUp, undefined);
+    },
+  );
+
+test('engine sees actionable advice for a bad source without creating work', async (t) => {
+  const { alice, a, script, l } = setup(t);
+  const failure = await script(alice, 'work_delegate', {
+    key: 'bad',
+    title: 'review',
+    brief: 'wait',
+    basedOn: [{ messageId: 'unrelated', version: 1 }],
+  });
+  assert.match(failure, /invalid_source.*work_list.*followUp/);
+  assert.equal(l.list(l.bot(a)).length, 0);
+});
+
+test('a direct post satisfies an author-specific wait exactly once, unrelated mentions do not consume it', async (t) => {
+  const { alice, bob, carol, a, b, c, script, board, inbox, replies, page } = setup(t);
+  const post = (key: string, mentions: string[]) => script(alice, 'board_post', { key, text: key, mentions });
+  await script(bob, 'board_subscribe', { key: 'wait', mode: 'once', author: a });
+  await post('unrelated', [c]);
+  assert.ok(board.subscriptionState(b, 'paper')?.active);
+  assert.equal(inbox(bob).length, 0);
+  await post('requested', [b, b]);
+  await until(() => replies(bob).length === 2);
+  assert.equal(board.subscriptionState(b, 'paper')?.active, false);
+  assert.equal(page()[1]?.receipts?.length, 1);
+  assert.equal(inbox(bob)[0]?.source, 'mention');
+  await post('later', []);
+  assert.equal(inbox(bob).length, 1);
+  assert.equal(inbox(carol).length, 1);
+  await script(bob, 'board_subscribe', { key: 'watch', mode: 'always', author: a });
+  await post('direct', [b]);
+  await post('general', []);
+  await until(() => replies(bob).length === 5);
+  assert.ok(board.subscriptionState(b, 'paper')?.active);
+  assert.deepEqual(
+    inbox(bob).map((n) => n.source),
+    ['mention', 'mention', 'subscription'],
+  );
 });

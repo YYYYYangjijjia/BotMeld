@@ -130,7 +130,7 @@ export class ManagedTools {
           '. Use only key (string such as final), taskId (string), version (integer), summary (short text), markdown (full evidence as text). Get taskId and version from work_current({}).');
       }
       if (!ok && text === 'action_unavailable' && name === 'work_control')
-        return reply(false, text + '. Read work_read for task status, responsible Bot and allowed actions. Never reopen an accepted report. Use a follow-up task only on a new instruction.');
+        return reply(false, text + '. Read work_read for task status, responsible Bot and allowed actions. Never reopen an accepted report. Check work_list.followUp for a remaining authorized step.');
       reply(ok, text, image);
     };
     this.requests.open(respond, 'item/tool/call', { turnId, tool: name, arguments: args });

@@ -91,7 +91,7 @@ Alice 可以[跨引擎派工](docs/server-work.md)，让三位 Worker 分别审�
 
 - **独立对话**　随手问个问题，单独保留历史。可以隐藏、归档，也可以把值得跟进的讨论交给常驻助手。
 - **全局助手**　让财经助手发简报，让论文助手跟进新文献。各自保留偏好、定时任务和对话记录。
-- **项目团队**　[接入已有目录](docs/project-integration.md)，按授权关联[原生会话](docs/desktop-native-sessions.md)。在[共享板](docs/server-work.md#共享板与唤醒)上一次点名多位成员。原帖显示谁已回应，完整答复留在各自的对话里。
+- **项目团队**　[接入已有目录](docs/project-integration.md)，按授权关联[原生会话](docs/desktop-native-sessions.md)。在[共享板](docs/server-work.md#共享板与唤醒)上一次点名多位成员。原帖显示谁已回应，完整答复留在各自的对话里。可用[项目订阅](docs/board-coordination.md)关注某类消息、协调异常处理并跟踪恢复进度。
 
 ### 离开电脑，工作照常进行
 

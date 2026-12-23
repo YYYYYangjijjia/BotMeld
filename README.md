@@ -91,7 +91,7 @@ Adjust [session policies](docs/work-continuity.md) globally, by project or by me
 
 - **New chat** keeps its own history. Hide or archive the conversation, or pass a promising idea to a regular assistant.
 - **Global Bots** can track markets or find new research papers. Each keeps its own preferences, schedules and conversation.
-- **Project teams** can [pick up an existing folder](docs/project-integration.md) and read [native sessions](docs/desktop-native-sessions.md) you authorize. Mention several Bots on the [shared board](docs/server-work.md#共享板与唤醒). The original post shows who replied. Open each chat for the full answer.
+- **Project teams** can [pick up an existing folder](docs/project-integration.md) and read [native sessions](docs/desktop-native-sessions.md) you authorize. Mention several Bots on the [shared board](docs/server-work.md#共享板与唤醒). The original post shows who replied. Open each chat for the full answer. Use [project subscriptions](docs/board-coordination.md) to follow topics and coordinate incident response.
 
 ### Away from your desk
 

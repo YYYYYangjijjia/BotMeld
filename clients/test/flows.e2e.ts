@@ -602,12 +602,15 @@ test(
     await until(() => !app.work.board.scheduled().length);
     await close();
     await tab('共享板').click();
-    await p.locator('.board-scope button').click();
-    await sheet.getByRole('combobox').first().selectOption('once');
+    await button('订阅与职责').click();
+    await button('新建订阅').click();
+    await sheet.getByLabel('订阅成员').selectOption({ label: 'Alice' });
+    await sheet.getByLabel('接收频率').selectOption('once');
     await sheet.getByLabel(/有匹配消息时/).uncheck();
     await button('保存').click();
     await closed();
-    const sub = app.work.board.page(app.work.ledger.actor(sid)!.id, 'sample').subscription;
+    const subscriber = app.work.ledger.actor(sid)!.id;
+    const sub = app.work.board.page(subscriber, 'sample').rules?.find(rule => rule.memberId === subscriber);
     assert.equal(sub?.mode, 'once');
     assert.equal(sub?.wake, false);
     await contact('论文助手').click();

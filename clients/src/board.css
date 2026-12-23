@@ -1,0 +1,205 @@
+.board-switch,
+.board-manage {
+  width: min(100%, 760px);
+  align-self: center;
+  padding: 8px 14px;
+}
+.board-switch {
+  display: flex;
+  gap: 3px;
+  flex: none;
+  align-items: stretch;
+  font-size: 13px;
+}
+.board-switch button {
+  flex: auto;
+  min-width: 0;
+  border-radius: 9px;
+  padding: 4px 2px;
+  min-height: 36px;
+  color: var(--dim);
+}
+.board-switch button[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--ink);
+  font-weight: 600;
+}
+.board-manage {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding-bottom: max(22px, env(safe-area-inset-bottom));
+  font-size: 14px;
+}
+.board-entry {
+  padding-block: 12px;
+  border-bottom: 1px solid var(--line);
+  display: block;
+  overflow-wrap: anywhere;
+}
+.board-entry p {
+  margin-block: 4px;
+  line-height: 1.5;
+}
+.board-entry small {
+  font-size: 12px;
+  line-height: 1.65;
+  display: block;
+}
+.board-entry .link {
+  min-height: 32px;
+  font-size: 13px;
+}
+.board-entry summary {
+  list-style: none;
+  color: inherit;
+  font-size: 14px;
+}
+.board-entry summary::-webkit-details-marker {
+  display: none;
+}
+.board-entry[open] summary svg {
+  transform: rotate(180deg);
+}
+.board-entry summary strong {
+  display: block;
+  font-weight: 550;
+}
+.board-entry .row {
+  gap: 8px;
+}
+.board-entry .row > :not(.fill, .clip) {
+  flex: none;
+}
+.board-entry .form {
+  margin-top: 10px;
+  gap: 10px;
+}
+.board-tools,
+.board-filters,
+.board-tag-options,
+.board-attributes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.board-tools {
+  margin-bottom: 6px;
+}
+.board-tools button,
+.board-tag-options button {
+  min-height: 34px;
+  font-size: 13px;
+}
+.board-tag-options button {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.board-entry .row > .clip {
+  min-width: 0;
+}
+.board-tools input[type='search'],
+.board-filters input[type='search'] {
+  flex: 1 1 165px;
+  min-width: 0;
+}
+.board-filters select {
+  flex: 1 1 115px;
+  min-width: 0;
+}
+.board-filters {
+  margin-bottom: 6px;
+}
+.board-attributes {
+  font-size: 13px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  margin-bottom: 6px;
+}
+.composer > .board-attributes {
+  max-height: 64px;
+  overflow-y: auto;
+}
+.board-choice legend {
+  font-size: 13px;
+  margin-bottom: 2px;
+}
+.board-choice label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.4;
+  min-height: 32px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.board-log {
+  list-style: none;
+  padding: 0 10px;
+  margin-block: 8px;
+  border-left: 2px solid var(--line2);
+  max-height: min(260px, 36dvh);
+  overflow-y: auto;
+}
+.board-log li + li {
+  margin-top: 8px;
+}
+.board-tasks {
+  max-height: 200px;
+  overflow-y: auto;
+  margin-bottom: 8px;
+}
+.board-tasks .wrap {
+  display: grid;
+}
+.board-rule-editor input[type='datetime-local'] {
+  min-width: 0;
+}
+.board-manage .row > .icon {
+  margin-left: auto;
+}
+.board-manage .board-tools button:disabled {
+  opacity: 0.5;
+}
+@container panel (max-width:370px) {
+  .board-switch,
+  .board-manage {
+    padding-inline: 8px;
+  }
+  .board-switch button {
+    font-size: 12px;
+  }
+  .board-footer .composer > .row {
+    gap: 2px;
+  }
+  .board-footer .composer > .row .compact-action {
+    padding-inline: 4px;
+    min-width: 0;
+  }
+}
+@media (pointer: coarse) {
+  .board-switch button,
+  .board-tools button,
+  .board-entry .link,
+  .board-choice label {
+    min-height: 44px;
+  }
+  .board-entry .row > .icon {
+    width: 44px;
+    height: 44px;
+  }
+  .board-rule-editor input,
+  .board-rule-editor select,
+  .board-fields input,
+  .board-fields select,
+  .board-manage input,
+  .board-manage select,
+  .board-manage textarea {
+    font-size: 16px;
+  }
+}
