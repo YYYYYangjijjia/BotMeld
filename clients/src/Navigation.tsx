@@ -1,4 +1,4 @@
-import { LocalCacheLink } from './LocalPreviews.tsx';
+import { CacheSettingsLink } from './LocalPreviews.tsx';
 import { tr,locale } from './locale.ts';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Empty, Row } from './shared.tsx';
@@ -220,7 +220,7 @@ export function Navigation({ close, collapse }: { close: () => void; collapse?: 
       </div>
       <div className="shortcuts">
         <div className="row">
-          <button className="new-chat" onClick={() => open({ kind: 'create' })}>
+          <button className="new-chat" aria-label={tr("新建独立对话")} onClick={() => open({ kind: 'create' })}>
             <SquarePen size={16} />
             <span className="clip" title={tr("新建独立对话")}>{locale()==='en' ? tr('快速对话') : tr("新建独立对话")}</span>
           </button>
@@ -356,12 +356,17 @@ function MobileContact({ member: m, group, nested }: {
   const { update, busy } = useQuickActions();
   const sid = m.sessionId;
   const folded = group && !group.expanded ? group.others : [];
-  const unread = folded.reduce((sum, v) => sum + unseen(data.inbox, v.sessionId), unseen(data.inbox, sid));
-  const pending = folded.reduce((sum, v) => sum + (home.counts.sessions[v.sessionId] ?? 0), home.counts.sessions[sid] ?? 0);
+  const unread = unseen(data.inbox, sid);
+  const pending = home.counts.sessions[sid] ?? 0;
+  const teamUnread = folded.reduce((sum, v) => sum + unseen(data.inbox, v.sessionId), 0);
+  const teamPending = folded.reduce((sum, v) => sum + (home.counts.sessions[v.sessionId] ?? 0), 0);
+  const count = group?.others.length ?? 0;
+  const teamLabel = count === 1 ? tr('1 位项目成员') : tr('{0} 位项目成员', count);
+  const collapseLabel = count === 1 ? tr('收起其余 1 位成员') : tr('收起其余 {0} 位成员', count);
   const draft = data.drafts[sid];
   const preview = hasDraft(data, sid)
     ? tr('[草稿] ') + (draft?.text || draft?.paste || tr('未发内容'))
-    : m.recent?.text;
+    : m.recent?.text ?? (nested ? tr('暂无消息') : '');
   const project = m.scope.kind === 'project' && home.projects.find((p) => p.id === m.scope.id);
   const [revealed, reveal] = useState(false);
   const touch = useRef<{ id: number; x: number; y: number; row: boolean; timer: ReturnType<typeof setTimeout> }>(undefined);
@@ -473,28 +478,49 @@ function MobileContact({ member: m, group, nested }: {
             <MessageSquare size={20} />
           </span>
         ) : (
-          <Avatar member={m} size={43} />
+          <Avatar member={m} size={nested ? 34 : 43} />
         )}
         <span className="nav-info">
           <span className="nav-title">
             <strong className="clip">{m.name}</strong>
             {m.pinned && <Pin size={13} className="accent" />}
-            {project && <small className="clip scope-tag">{project.name}</small>}
+            {nested ? m.title && <small className="clip">{m.title}</small> :
+              project && <small className="clip scope-tag">{project.name}</small>}
             {m.quick && <small className="clip scope-tag">{tr('独立对话')}</small>}
             {m.archivePending && <small>{tr("待归档")}</small>}
             <Time at={m.recent?.at} short />
           </span>
           <span className="preview">
             <small className={'clip fill' + (hasDraft(data, sid) ? ' accent' : '')}>{preview}</small>
-            <Badge count={unread} unread />
             <Badge count={pending} />
+            <Badge count={unread} unread />
           </span>
         </span>
       </button>
       {project && group && (
-        <Icon className="project-fold" aria-expanded={group.expanded}
-          label={group.expanded ? tr('收起 {0} 的对话', project.name) : tr('展开 {0} 的对话', project.name)}
-          icon={group.expanded ? ChevronDown : ChevronRight} size={18} onClick={group.toggle} />
+        <button type="button" className="project-fold" aria-expanded={group.expanded}
+          aria-label={group.expanded ? tr('收起 {0} 的对话', project.name) : tr('展开 {0} 的对话', project.name)}
+          aria-description={[
+            teamLabel,
+            teamPending > 0 && teamPending + tr(' 项待处理'),
+            teamUnread > 0 && teamUnread + tr(' 条新消息'),
+          ].filter(Boolean).join(' · ')}
+          onClick={event => {
+            event.stopPropagation();
+            group.toggle();
+          }}>
+          <span className="team-stack">
+            {group.others.slice(0, 3).map(v => <Avatar key={v.id} member={v} size={18} mood="idle" />)}
+          </span>
+          <span className="clip fill">{group.expanded ? collapseLabel : teamLabel}</span>
+          {teamPending > 0 && <span className="team-hint pending">
+            {teamPending > 9 ? '9+' : teamPending}<span>{teamUnread ? tr(' 待办') : tr(' 项待处理')}</span>
+          </span>}
+          {teamUnread > 0 && <span className="team-hint unread">
+            {teamUnread > 9 ? '9+' : teamUnread}<span>{teamPending ? tr(' 未读') : tr(' 条新消息')}</span>
+          </span>}
+          <ChevronDown size={14} aria-hidden="true" />
+        </button>
       )}
     </div>
   );
@@ -545,6 +571,12 @@ export function MobileHome({ page, selectPage }: {
     groups.set(id, children);
     return [{ member: lead, others: children }];
   });
+  // A recent project can expose its whole Bot roster inside the fold. An
+  // empty conversation alone must never add a project to the recent list.
+  for (const m of members) {
+    if (!m.recent && assistant(m) && m.scope.kind === 'project' && m.id !== leads.get(m.scope.id))
+      groups.get(m.scope.id)?.push(m);
+  }
   const unread = unseen(data.inbox);
   const pendingCount = home.counts.total + (data.account?.manage ? home.protectedServices?.pending ?? 0 : 0);
   return (
@@ -755,8 +787,7 @@ export function MobileHome({ page, selectPage }: {
                 titleText={tr('独立对话与归档')}
                 onClick={() => open({ kind: 'history' })}
               />
-              <LocalCacheLink />
-              <Row icon={Paperclip} titleText={tr('附件缓存')} onClick={() => open({ kind: 'cache' })} />
+              <CacheSettingsLink />
               <Row
                 icon={LayoutDashboard}
                 titleText={tr('状态概览')}

@@ -1,5 +1,15 @@
 import { operationId, type Api, type Member } from './api.ts';
 import type { Data } from './client.ts';
+import { locale, tr } from './locale.ts';
+
+// Existing servers recognize these two values when enabling automatic titles.
+// Keep them off the UI while the first message is still being delivered.
+export const initialChatName = () => locale() === 'en' ? 'Independent chat' : '独立对话';
+export function chatTitle(m: Member) {
+  return m.quick && !m.recent && (m.name === 'Independent chat' || m.name === '独立对话')
+    ? tr('独立对话')
+    : m.name;
+}
 
 export function assistant(m: Member) {
   return m.role === 'bot' && !m.quick && !m.direct && !m.archived;

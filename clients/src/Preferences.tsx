@@ -1,4 +1,4 @@
-import { LocalCacheLink } from './LocalPreviews.tsx';
+import { CacheSettingsLink } from './LocalPreviews.tsx';
 import { ContextOverview } from './NativeContext.tsx';
 import {NotificationControl,TrayControl,DeviceNotifications,DeviceOperations,InviteQR,DeviceName,DevicePermission} from './DevicePreferences.tsx';
 import { EngineUsage } from './EngineUsage.tsx';
@@ -106,7 +106,7 @@ export function Settings() {
           detail={home.chatEngines ? 'Codex · Claude Code · Antigravity' : tr('查看登录状态与模型')}
           onClick={() => open({ kind: 'engine', usageOnly:true })}
         />
-        <LocalCacheLink />
+        <CacheSettingsLink />
         <HarnessLink />
         {data.account?.manage && home.dreamPolicy && (
           <Row icon={Moon} titleText={tr('批量管理记忆整理')} detail={tr('Dreaming · 全局、项目和成员')}

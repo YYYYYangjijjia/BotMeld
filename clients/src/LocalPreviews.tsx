@@ -27,9 +27,20 @@ import {
 const views = { session: '按会话', bot: '按 Bot', project: '按项目', file: '按文件' } as const;
 const pageSize = 100;
 
+export function useHasLocalCache() {
+  const { client, api } = useUI();
+  return client.history.persistent || !!api.platform.previewCache;
+}
+
+export function CacheSettingsLink() {
+  const { phone, open } = useUI();
+  if (!phone) return <LocalCacheLink />;
+  return <Row icon={HardDrive} titleText={tr('缓存管理')} onClick={() => open({ kind: 'cacheManager' })} />;
+}
+
 export function LocalCacheLink({ sid }: { sid?: string }) {
-  const { client, api, open } = useUI();
-  if (!client.history.persistent && !api.platform.previewCache) return null;
+  const { open } = useUI();
+  if (!useHasLocalCache()) return null;
   return (
     <Row icon={HardDrive} titleText={tr('本机缓存')} onClick={() => open({ kind: 'localCache', sid })} />
   );

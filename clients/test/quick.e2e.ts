@@ -2,6 +2,26 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { connected } from '../../server/test/connected.ts';
 import { desktop, pair } from './desktop.ts';
+
+test('Solo labels preserve automatic titles on the existing server', { timeout: 30000 }, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.w.register('papers', 'Papers');
+  const { page:p, shot, close, size } = await desktop();
+  t.after(close);
+  await size(1280, 800);
+  await pair(p, s.server.port, await s.invite(s.admin, true));
+  await p.evaluate(() => localStorage.setItem('language', 'en'));
+  await p.reload();
+  await p.getByRole('button', { name:'New Solo chat', exact:true }).click();
+  await p.getByLabel('Solo chat · Quick start').fill('A small experiment');
+  await p.getByRole('button', { name:'Send and start' }).click();
+  await p.locator('.quick-preview').getByText('A small experiment').waitFor();
+  await p.getByRole('button', { name:'Solo chats and archives' }).click();
+  await p.locator('dialog').getByText('A small experiment').waitFor();
+  await shot('solo-history');
+});
+
 test('desktop and mobile independent conversations', { timeout: 50000 }, async (t) => {
   const s = await connected(t);
   t.after(() => s.server.close());

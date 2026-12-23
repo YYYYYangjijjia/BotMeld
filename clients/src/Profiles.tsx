@@ -1,4 +1,5 @@
 import { LocalCacheLink } from './LocalPreviews.tsx';
+import { initialChatName } from './quick.ts';
 import {BotPreference} from './DevicePreferences.tsx';
 import { tr,locale } from './locale.ts';
 import { NativeControls, NativeHistory } from './NativeContext.tsx';
@@ -804,7 +805,7 @@ export function StartChat() {
               id: sessionId,
               sessionId,
               ...choice,
-              name: locale()==='en'?'Independent chat':tr('独立对话'),
+              name: initialChatName(),
               pet: shape(pets[1]),
             });
             if (client.snapshot().account?.deviceId !== data.account?.deviceId) return;

@@ -30,7 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Issue, Member, Project, Task } from './api.ts';
-import { changeQuick } from './quick.ts';
+import { changeQuick, chatTitle } from './quick.ts';
 import {
   caption,
   control,
@@ -260,7 +260,7 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
       <div className="identity">
         <h1 className="chat-name">
           {m.quick ? (
-            <span className="who clip">{m.name}</span>
+            <span className="who clip">{chatTitle(m)}</span>
           ) : (
             <button
               className="who"

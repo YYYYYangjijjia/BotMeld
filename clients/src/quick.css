@@ -146,6 +146,16 @@
 .workspace[data-drag] .mobile-home { --settle: none; }
 .mobile-page[data-view='messages'] > .scroll {
   padding-bottom: 86px;
+  --unread: #1a62d6;
+  --unread-ink: white;
+}
+.dark .mobile-page[data-view='messages'] > .scroll {
+  --unread: #68a5ff;
+  --unread-ink: #091322;
+}
+.mobile-page[data-view='messages'] .badge.blue {
+  background: var(--unread);
+  color: var(--unread-ink);
 }
 .mobile-home .item {
   padding: 12px 9px;
@@ -165,16 +175,27 @@
   box-shadow: var(--raised);
 }
 .mobile-contact {
+  --body-start: 61px;
   position: relative;
   isolation: isolate;
   overflow: hidden;
   border-radius: 12px;
 }
+/* On iOS the finger may still be down when the action sheet slides over
+   the row. Both surfaces are controls, including the name under the finger. */
+@media (max-width: 759px) {
+  :is(.mobile-contact, .sheet-contact, .sheet-quick),
+  :is(.mobile-contact, .sheet-contact, .sheet-quick) :is(h2, h3, button, span, strong, small, time, img) {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
 .mobile-contact .mobile-record {
   position: relative;
   z-index: 1;
   border-radius: 0;
-  padding: 10px 7px;
+  padding: 10px 0 10px 7px;
   min-height: 76px;
   width: 100%;
   text-align: left;
@@ -183,22 +204,94 @@
   color: var(--ink);
   justify-content: flex-start;
   touch-action: pan-y;
-  -webkit-touch-callout: none;
   transition: transform var(--t-standard) var(--ease-standard);
 }
 .mobile-contact.project-head .mobile-record {
-  width: calc(100% - 44px);
+  padding-bottom: 4px;
+  min-height: 68px;
 }
 .mobile-contact .project-fold {
-  position: absolute;
-  right: 0;
-  top: calc(50% - 22px);
-  width: 44px;
-  height: 44px;
+  width: calc(100% - var(--body-start));
+  margin: 0 0 6px var(--body-start);
+  min-height: 44px;
+  padding: 4px 10px;
+  background: color-mix(in srgb, var(--soft) 70%, transparent);
+  background-clip: padding-box;
+  border-block: 4px solid transparent;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  text-align: left;
+  font-size: 13px;
+  gap: 6px;
+  color: var(--dim);
+}
+.mobile-contact .project-fold:active {
+  background-color: var(--active);
+}
+.project-fold > svg {
+  flex: none;
   color: var(--muted);
+  transition: transform var(--t-standard) var(--ease-standard);
+}
+.project-fold[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .project-fold > svg { transition: none; }
+}
+.project-fold .team-stack .avatar {
+  background: var(--paper);
+  box-shadow: 0 0 0 1.5px var(--paper);
+  border-radius: 50%;
+}
+.project-fold .team-stack .avatar + .avatar {
+  margin-left: -5px;
+}
+.project-fold .team-hint {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  white-space: pre;
+  font-size: 12px;
+  color: var(--unread);
+}
+.project-fold .team-hint.pending {
+  color: var(--bm-mandate);
+}
+.project-fold .team-hint::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+@media (max-width: 369px) {
+  .project-fold:has(.pending + .unread) .team-hint span { display: none; }
+}
+@media (min-width: 370px) and (max-width: 410px) {
+  .mobile-contact .project-fold:has(.pending + .unread) {
+    gap: 5px;
+    padding-inline: 7px;
+    font-size: 12px;
+  }
 }
 .mobile-contact.nested {
-  margin-inline-start: 24px;
+  --body-start: 59px;
+  margin-inline-start: clamp(20px, 8vw, 40px);
+  border-inline-start: 1.5px solid color-mix(in srgb, var(--accent) 21%, transparent);
+  border-radius: 0;
+}
+.mobile-contact.nested .mobile-record {
+  min-height: 70px;
+  padding-inline-start: 16px;
+  gap: 9px;
+}
+.mobile-contact.nested .nav-title {
+  font-size: 15px;
+}
+.mobile-contact.nested .nav-title small {
+  font-size: 12px;
 }
 .mobile-contact .mobile-record:is(:hover, :active):not(:disabled) {
   background: var(--soft);
@@ -218,13 +311,19 @@
   font-size: 16px;
 }
 .mobile-record .nav-title time {
+  flex: none;
   margin-left: auto;
   white-space: nowrap;
   color: var(--dim);
   font-size: 12px;
 }
 .mobile-record .preview {
-  min-height: 20px;
+  min-height: 21px;
+}
+.mobile-record .badge {
+  min-width: 21px;
+  height: 21px;
+  font-size: 12px;
 }
 .mobile-record .preview small {
   font-size: 14px;
@@ -314,7 +413,7 @@
 .mobile-contact + .mobile-contact .mobile-record::before {
   content: '';
   position: absolute;
-  inset: 0 6px auto 61px;
+  inset: 0 0 auto var(--body-start);
   border-top: 1px solid var(--line);
 }
 .mobile-record .scope-tag {
@@ -397,10 +496,12 @@
   right: -4px;
 }
 @media (max-width: 355px) {
-  .mobile-home .quick-visibility span,
-  .mobile-home .team-stack {
+  .mobile-home .project-card .team-stack {
     display: none;
   }
+  .mobile-home .quick-visibility { padding-inline: 6px; gap: 4px; margin-left: 0; }
+  .mobile-home .project-fold { gap: 4px; font-size: 12px; padding-inline: 6px; }
+  .project-fold .team-hint { font-size: 11px; }
 }
 @media (max-height: 480px) {
   .mobile-page > header {

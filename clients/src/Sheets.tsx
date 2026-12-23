@@ -50,7 +50,7 @@ import { RuleEditor } from './BoardRules.tsx';
 import { AttributeEditor } from './BoardFields.tsx';
 import { Subscription } from './Board.tsx';
 import { LocalPreviews } from './LocalPreviews.tsx';
-import { AttachmentView, Cache } from './Attachments.tsx';
+import { AttachmentView, Cache, CacheManager } from './Attachments.tsx';
 import { MonitorAdd, MonitorCenter, MonitorDetail } from './Monitors.tsx';
 import { useMonitors } from './monitorState.tsx';
 import { UpdatesPanel } from './Updates.tsx';
@@ -106,6 +106,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   confirm: '确认操作',
   paste: '粘贴的文字',
   localCache: '本机缓存',
+  cacheManager: '缓存管理',
   cache: '附件缓存',
   attachment: '附件详情',
 });
@@ -396,7 +397,7 @@ function Inbox() {
       say(tr('已清除 {0} 条提醒',count));
     }});
   return (
-    <div className="form">
+    <div className="form sheet-sections">
       <div className="segments">
         <button aria-pressed={!history} onClick={() => past(false)}>
           {tr("待办与提醒")}
@@ -406,49 +407,51 @@ function Inbox() {
           {tr("处理记录")}
         </button>
       </div>
-      {home.inboxActions && (handled.length > 0 || (!history && (unread.length > 0 || approvals.length > 0))) && (
-        <div className="inbox-tools">
-          {!history && (unread.length > 0 || approvals.length > 0) && (
-            <button className="link" disabled={!online || busy} onClick={apply}>
-              {approvals.length ? tr('一键已读并批准') : tr('全部已读')}
-            </button>
-          )}
-          {handled.length > 0 && (
-            <button className="link" disabled={!online || busy} onClick={clear}>{tr('清除所有已处理')}</button>
-          )}
-        </div>
-      )}
-      {history ? (
-        <Past read={handled} />
-      ) : (
-        <>
-          {proposals && <ProtectionLink />}
-          {home.members.map((m) => {
-            const issues = pending.filter((i) => i.sessionId === m.sessionId);
-            if (!issues.length) return null;
-            return (
-              <section key={m.sessionId}>
-                <h3>
-                  <Avatar member={m} size={24} />
-                  {m.name} · {issues.length}
-                </h3>
-                {issues.map((i) => (
-                  <IssueRow key={i.requestId} issue={i} />
+      <div className="form sheet-section scroll" key={history ? 'history' : 'pending'}>
+        {home.inboxActions && (handled.length > 0 || (!history && (unread.length > 0 || approvals.length > 0))) && (
+          <div className="inbox-tools">
+            {!history && (unread.length > 0 || approvals.length > 0) && (
+              <button className="link" disabled={!online || busy} onClick={apply}>
+                {approvals.length ? tr('一键已读并批准') : tr('全部已读')}
+              </button>
+            )}
+            {handled.length > 0 && (
+              <button className="link" disabled={!online || busy} onClick={clear}>{tr('清除所有已处理')}</button>
+            )}
+          </div>
+        )}
+        {history ? (
+          <Past read={handled} />
+        ) : (
+          <>
+            {proposals && <ProtectionLink />}
+            {home.members.map((m) => {
+              const issues = pending.filter((i) => i.sessionId === m.sessionId);
+              if (!issues.length) return null;
+              return (
+                <section key={m.sessionId}>
+                  <h3>
+                    <Avatar member={m} size={24} />
+                    {m.name} · {issues.length}
+                  </h3>
+                  {issues.map((i) => (
+                    <IssueRow key={i.requestId} issue={i} />
+                  ))}
+                </section>
+              );
+            })}
+            {others.length > 0 && (
+              <section>
+                <h3>{tr("动态与提醒")}</h3>
+                {others.map((i) => (
+                  <Mail key={i.id} item={i} />
                 ))}
               </section>
-            );
-          })}
-          {others.length > 0 && (
-            <section>
-              <h3>{tr("动态与提醒")}</h3>
-              {others.map((i) => (
-                <Mail key={i.id} item={i} />
-              ))}
-            </section>
-          )}
-          {!proposals && !pending.length && !others.length && <Empty>{tr("没有待处理的消息")}</Empty>}
-        </>
-      )}
+            )}
+            {!proposals && !pending.length && !others.length && <Empty>{tr("没有待处理的消息")}</Empty>}
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -597,6 +600,8 @@ function View({ page }: { page: Sheet }) {
       return <Search />;
     case 'localCache':
       return <LocalPreviews key={page.sid} sid={page.sid} />;
+    case 'cacheManager':
+      return <CacheManager />;
     case 'cache':
       return <Cache sid={page.sid} />;
     case 'attachment':
@@ -693,6 +698,10 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
     if (!cancel && e.clientY - drag.from > 72) back();
   };
   const page = stack.at(-1)!;
+  // Keep the same frame when opening details or a confirmation over these pages.
+  const stableHeight = stack.some(({ kind }) =>
+    kind === 'cacheManager' || kind === 'localCache' || kind === 'cache' || kind === 'inbox'
+  );
   useEffect(() => {
     if (online && (page.kind === 'inbox' || page.kind === 'issue')) client.scheduleAttention();
   }, [client, online, page]);
@@ -738,6 +747,7 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
     <dialog
       ref={dialog}
       aria-labelledby="dialog-title"
+      data-stable-height={stableHeight || undefined}
       className={'sheet sheet-' + page.kind + (anchor ? ' anchored' : '')}
       onCancel={(e) => {
         e.preventDefault();

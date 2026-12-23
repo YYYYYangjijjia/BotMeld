@@ -205,6 +205,104 @@ test('phone message actions, WebKit viewport and background navigation', { timeo
   await shot('phone-large');
 });
 
+test('phone project fold separates personal counts and aligns all contact edges', { timeout: 50000 }, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.cmd('papers', 'bot', { name: '论文助手', pet: { kind: 'fox', color: '#DE7751' } });
+  const solo = s.cmd('home', 'project', { projectId:'control', name:'General_Control', coordinatorName:'Iric' });
+  const alice = s.cmd('home', 'project', {
+    projectId:'study', name:'Work4', coordinatorName:'Alice',
+    coordinator:{ title:'项目协调', pet:{ kind:'bunny', color:'#54AD92' } },
+    team:[
+      { name:'Atlas', title:'主代码负责', pet:{ kind:'cat', color:'#558DEB', item:'leaf' } },
+      { name:'Iris', title:'实验与统计', pet:{ kind:'bear', color:'#78BC81', item:'specs' } },
+      { name:'Sophia', title:'科研合作者', pet:{ kind:'pup', color:'#E8AB34' } },
+    ],
+  });
+  const roster = s.l.roster(s.l.actor(alice.sessionId)!);
+  const sid = (name:string) => roster.find(m => m.name === name)!.sessionId;
+  const { page:p, size, close, shot } = await desktop();
+  t.after(close);
+  await pair(p, s.server.port, await s.invite(s.admin, true));
+  await size(390, 844);
+  const home = p.locator('.mobile-home[data-page="messages"]');
+  const fold = home.locator('.project-fold');
+  const lead = home.locator('.project-head .mobile-record');
+  const nested = home.locator('.mobile-contact.nested');
+  const setup = async (lang:string, palette:string, dark:boolean) => {
+    await p.evaluate(values => Object.assign(localStorage, values), { language:lang, palette, dark:String(dark) });
+    await p.reload();
+    await home.locator('.mobile-inbox').waitFor();
+  };
+  await setup('zh-CN','mist',true);
+  for (const [id,text] of [
+    [solo.sessionId,'已更新昨日的检查结果'], [sid('Atlas'),'已经重新上卡，正在复核实验结果。'],
+    [alice.sessionId,'收到，Alice 在线，消息正常。'], ['papers','今天的文献已整理。'],
+  ]) {
+    await s.chat(id,text);
+    await until(() => s.replies(id).at(-1)?.status === 'complete');
+  }
+  await fold.locator('.unread').waitFor();
+  await lead.locator('.badge.blue').waitFor();
+  assert.equal(await fold.count(), 1);
+  assert.equal(await fold.locator('.avatar').count(), 3);
+  assert.match(await fold.innerText(), /3 位项目成员/);
+  assert.equal(await lead.locator('.badge.blue').textContent(), '1');
+  assert.equal(await fold.locator('.unread').textContent(), '1 条新消息');
+  await shot('phone-team-folded');
+  await fold.click();
+  await nested.nth(2).waitFor();
+  assert.equal(await nested.locator('.scope-tag').count(), 0);
+  await nested.getByText('主代码负责').waitFor();
+  await shot('phone-team-open');
+  await fold.click();
+  await s.chat(sid('Sophia'), 'ask');
+  await fold.locator('.pending').waitFor();
+  const check = async () => {
+    const geometry = await home.evaluate(root => {
+      const bar = root.querySelector('.project-fold')!;
+      const lead = root.querySelector('.project-head .mobile-record')!;
+      const right = lead.getBoundingClientRect().right;
+      const edges = Array.from(root.querySelectorAll('.mobile-record time, .mobile-record .badge:last-child, .project-fold'));
+      return {
+        shift:Math.max(...edges.map(e => Math.abs(e.getBoundingClientRect().right - right))),
+        left:bar.getBoundingClientRect().left - lead.querySelector('.nav-info')!.getBoundingClientRect().left,
+        clipped:Array.from(root.querySelectorAll('.quick-visibility span, .project-fold, .project-fold .clip, .nav-title, .preview'))
+          .filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent),
+        height:bar.getBoundingClientRect().height,
+        position:bar.getBoundingClientRect().top,
+      };
+    });
+    assert.ok(geometry.shift < 0.1 && Math.abs(geometry.left) < 0.1 && geometry.height >= 36, JSON.stringify(geometry));
+    assert.deepEqual(geometry.clipped, []);
+    return geometry.position;
+  };
+  for (const [lang, palette] of [['zh-CN','warm'],['en','jade']]) {
+    for (const dark of [true, false]) {
+      await p.emulateMedia({ reducedMotion:dark ? 'reduce' : 'no-preference' });
+      await setup(lang, palette, dark);
+      await fold.locator('.pending').waitFor();
+      await fold.locator('.unread').waitFor();
+      if (lang === 'en') assert.equal(await home.locator('.quick-visibility').innerText(), 'Solo');
+      for (const w of [320, 375, 390]) {
+        await size(w, 844);
+        assert.equal(await fold.getAttribute('aria-expanded'), 'false');
+        const pos = await check();
+        await shot('team-' + palette + '-' + w + (dark ? '-dark' : '-light'));
+        await fold.click();
+        await nested.locator('.badge:not(.blue)').waitFor();
+        await nested.locator('.badge.blue').waitFor();
+        assert.equal(await fold.getAttribute('aria-expanded'), 'true');
+        assert.equal(await fold.locator('.team-hint').count(), 0);
+        assert.equal(await lead.locator('.badge.blue').textContent(), '1');
+        assert.equal(await check(), pos);
+        await fold.click();
+        await nested.first().waitFor({state:'hidden'});
+      }
+    }
+  }
+});
+
 test(
   'phone long press pins and unpins project and global conversations without opening them',
   { timeout: 42000 },
@@ -217,7 +315,7 @@ test(
     await until(() => s.replies('anna').at(-1)?.status === 'complete');
     await s.chat(alice.sessionId, 'Second');
     await until(() => s.replies(alice.sessionId).at(-1)?.status === 'complete');
-    const { page: p, size, close } = await desktop();
+    const { page: p, size, close, shot } = await desktop();
     t.after(close);
     await pair(p, s.server.port, await s.invite(s.admin, true));
     await size(390, 844);
@@ -257,7 +355,26 @@ test(
     await first('Anna');
     await press('Anna', '取消置顶');
     await first('Alice');
-    await press('Alice', '置顶');
+    // Keep a real touch down over the name until the sheet has finished moving.
+    const cdp = await p.context().newCDPSession(p);
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled:true, maxTouchPoints:1 });
+    const name = rows.first().locator('.nav-title strong');
+    assert.equal(await name.evaluate(e => getComputedStyle(e).userSelect), 'none');
+    const box = (await name.boundingBox())!;
+    await cdp.send('Input.dispatchTouchEvent', {
+      type:'touchStart', touchPoints:[{ x:box.x + box.width / 2, y:box.y + box.height / 2 }],
+    });
+    const title = p.locator('dialog.sheet-contact h3').filter({hasText:'Alice'});
+    await title.waitFor();
+    await title.evaluate(async el => { await Promise.all(el.closest('dialog')!.getAnimations().map(a => a.finished)); });
+    assert.equal(await title.evaluate(e => getComputedStyle(e).userSelect), 'none');
+    await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+    await cdp.send('Emulation.setTouchEmulationEnabled', {enabled:false});
+    await cdp.detach();
+    assert.equal(await p.evaluate(() => getSelection()?.toString()), '');
+    await shot('phone-pin-contact');
+    await p.locator('dialog').getByRole('button', {name:'置顶',exact:true}).click();
+    await p.locator('dialog').waitFor({state:'hidden'});
     await rows.first().locator('.nav-title .accent').waitFor();
     await press('Alice', '取消置顶');
     await rows.first().locator('.nav-title .accent').waitFor({ state: 'hidden' });

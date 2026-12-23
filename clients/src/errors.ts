@@ -137,7 +137,7 @@ const errors: Record<string, string> = translated({
   preview_limit_save_failed: '无法保存本机缓存上限，请检查本机存储。',
   preview_limit_cleanup_failed: '上限已保存，但未能清理全部超额缓存。请刷新后重试清理。',
   cache_limit_in_use: '新上限低于已占用空间，请先清理附件。',
-  attachment_quota: '附件空间已满。请先在「附件缓存」中清理不再需要的文件。',
+  attachment_quota: '服务器附件空间已满。请清理不再需要的服务器附件。',
   storage_low: '服务器剩余空间不足，已暂停新增上传。',
   invalid_attachment_target: '请在 Bot 私聊或简短对话中发送附件。',
   attachment_busy: '会话、相关任务或下载仍在使用附件，请稍后再试。',
