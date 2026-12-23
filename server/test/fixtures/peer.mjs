@@ -449,6 +449,7 @@ for await (const line of input) {
       if (process.env.MISSING_LIMITS) reject(id);
       else
         result(id, {
+          ...(process.env.RESET_CREDITS && { rateLimitResetCredits: JSON.parse(process.env.RESET_CREDITS) }),
           rateLimits: {
             planType: 'pro', credits: {hasCredits: true, unlimited: false, balance: '12.50'},
             primary: { usedPercent: 17, windowDurationMins: 300, resetsAt: 1900000000 },

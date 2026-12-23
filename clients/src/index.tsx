@@ -202,10 +202,7 @@ function Workspace(props: Props) {
       return;
     }
     if (!item.readAt) {
-      void api
-        .call('mark', { kind: 'read', itemId: item.id, revision: item.revision })
-        .then(() => client.schedule(0))
-        .catch(client.warn);
+      void client.markInbox([item]).catch(client.warn);
     }
     if (native) open({ kind: 'native', ...native });
     else if (item.monitorId) open({ kind: 'monitorDetail', id: item.monitorId });

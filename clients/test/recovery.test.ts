@@ -106,3 +106,18 @@ test('a known terminal result and the reason are visible before opening technica
   assert.equal(notice('failed').action, undefined);
   assert.doesNotMatch(notice('failed').message, /engine_|untrusted/);
 });
+
+test('a changed binding does not imply logout or name the wrong engine', () => {
+  const login = { ...recovery, status: 'failed', category: 'login' } as const;
+  for (const [provider, name] of [['antigravity','Antigravity'], ['claude','Claude Code'], [undefined,'Codex']] as const) {
+    const notice = (reason: string) => recoveryNotice({ ...base, recovery: { ...login, reason } }, provider)!.message;
+    assert.ok(notice('login_required').includes(name));
+    assert.ok(notice('profile_changed').includes(name));
+    assert.doesNotMatch(notice('profile_changed'), /登录/);
+    try {
+      setLocale('en');
+      assert.match(notice('profile_changed'), /binding/);
+      assert.ok(notice('unidentified_profile').includes(name));
+    } finally { setLocale('zh-CN'); }
+  }
+});

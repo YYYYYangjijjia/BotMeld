@@ -994,3 +994,27 @@ test('paired restart renders disk history during a stalled read and does not mar
   assert.equal(restarted.snapshot().status, 'offline');
   assert.ok(restarted.snapshot().timeline?.messages.some(m => m.text === 'after restart'));
 });
+
+test('an inbox check marks a notification read and stale clears preserve a newer revision', async t => {
+  const {bridge, grant, cmd, app} = await setup(t);
+  cmd('alice','bot',{name:'Alice'});
+  const client = new Client(bridge);
+  t.after(client.start());
+  await until(()=>client.snapshot().status==='pair');
+  await client.connect(grant);
+  await until(()=>client.snapshot().refresh > 0);
+  const add = (reason:string)=>app.store.transaction(()=>app.store.append('alice',{
+    type:'inbox.native',key:'native1',projectId:'project',reason,
+  }));
+  add('native_changed');
+  await client.refreshAttention();
+  await until(()=>client.snapshot().inbox.some(i=>i.kind==='native'));
+  const first = client.snapshot().inbox.find(i=>i.kind==='native')!;
+  assert.equal(first.needsAction, false);
+  await client.markInbox([first]);
+  assert.ok(client.snapshot().inbox.find(i=>i.id===first.id)?.readAt);
+  add('updated');
+  assert.equal(await client.markInbox([first],'clearProcessed'),0);
+  await client.refreshAttention();
+  await until(()=>client.snapshot().inbox.some(i=>i.id===first.id && i.revision>first.revision && !i.readAt));
+});

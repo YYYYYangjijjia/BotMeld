@@ -9,10 +9,10 @@ import { Icon, Time } from './shared.tsx';
 import './recovery.css';
 
 export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
-  const { api, online, open, home, data } = useUI();
+  const { api, online, open, home, data, client } = useUI();
   const { busy, run } = useAction();
   const [expanded, setExpanded] = useState(false);
-  const notice = recoveryNotice(s);
+  const notice = recoveryNotice(s, m.provider);
   if (!notice) return null;
   const r = s.recovery;
   const review = notice.review ? s.review : undefined;
@@ -28,8 +28,13 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
   const execute = async () => {
     if (action === 'recheck' && review)
       return api.post('command', { sessionId: s.id, kind: 'recheck', reviewId: review.id });
-    if (action === 'retry' && r)
-      return api.post('command', { sessionId: s.id, kind: 'retry', recoveryId: r.id });
+    if (action === 'retry' && r) {
+      try {
+        return await api.post('command', { sessionId: s.id, kind: 'retry', recoveryId: r.id });
+      } finally {
+        await client.refreshRecovery(s.id).catch(client.warn);
+      }
+    }
     if (action === 'resume') return api.post('command', { sessionId: s.id, kind: 'resume' });
   };
   const paused = s.paused && !review;
@@ -62,7 +67,7 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
           )}
           {action && (
             <button className="link" disabled={disabled} onClick={() => void run(execute)}>
-              {label}
+              {busy && action === 'retry' ? tr('重试中…') : label}
             </button>
           )}
           {review && (

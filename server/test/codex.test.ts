@@ -236,3 +236,21 @@ test('a network decision cannot silently authorize unrelated permissions',async(
     assert.ok(!req.choices.includes('accept'));
   }
 });
+
+test('available resets expose only the earliest known future expiry in milliseconds', async () => {
+  const read = (availableCount: number, credits: unknown) =>
+    inspectCodex({ ...fixture, env: { RESET_CREDITS: JSON.stringify({ availableCount, credits }) } });
+  const later = Math.floor(Date.now() / 1000) + 86400;
+  const valid = { status: 'available', expiresAt: later, id: 'PRIVATE' };
+  const rows = [valid, { ...valid, expiresAt: later - 30 }, { ...valid, expiresAt: null },
+    { ...valid, status: 'redeemed', expiresAt: later - 60 }, { ...valid, expiresAt: 1 },
+    { ...valid, expiresAt: later * 1000 }, { ...valid, status: 'redeeming', expiresAt: later - 65 }];
+  const info = await read(3, rows);
+  assert.equal(info.resetCredits, 3);
+  assert.equal(info.resetCreditsExpireAt, (later - 30) * 1000);
+  assert.equal(info.resetCreditsPartial, undefined);
+  assert.ok(!JSON.stringify(info).includes('PRIVATE'));
+  assert.equal((await read(5, rows)).resetCreditsPartial, true);
+  assert.equal((await read(1, null)).resetCreditsExpireAt, undefined);
+  assert.equal((await read(0, rows)).resetCreditsExpireAt, undefined);
+});

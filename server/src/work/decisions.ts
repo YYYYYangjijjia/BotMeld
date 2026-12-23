@@ -425,6 +425,7 @@ export class Decisions {
     taskId?: string,
     requestId?: string,
     manage = true,
+    range?: { from: number; until: number },
   ) {
     if (sessionId !== undefined) safeId(sessionId);
     if (projectId !== undefined) safeId(projectId);
@@ -433,11 +434,13 @@ export class Decisions {
     if (!Number.isSafeInteger(after) || after < 0 || after > this.l.store.latest())
       throw new Fault('invalid_cursor', 409);
     const history = scope === 'history';
+    if (range && (!history || requestId !== undefined || range.from < 0 || range.until <= range.from))
+      throw new Fault('invalid_query', 400);
     let rows: RequestRecord[];
     if (requestId !== undefined) {
       const q = this.records.get(safeId(requestId));
       rows = q && (history ? q.seq > after : q.phase === 'open') ? [q] : [];
-    } else rows = history ? this.records.history(after) : this.records.unresolved();
+    } else rows = history ? this.records.history(after, range) : this.records.unresolved();
     // History is scanned in journal order. Even an empty filtered page may
     // have a continuation. A notification deep link bypasses pagination.
     const more = history && rows.length > 100;

@@ -556,7 +556,8 @@ export class Client {
       this.cursor = entry.seq;
       const e = entry.event;
       if (e.type === 'session.request' || e.type === 'session.directories' || e.type === 'session.harness' ||
-          e.type === 'input.answered' || e.type === 'request.closed') this.scheduleAttention();
+          e.type === 'input.answered' || e.type === 'request.closed' || e.type === 'inbox.read' ||
+          e.type === 'session.retry' || e.type === 'session.recovery' || e.type === 'session.recovered') this.scheduleAttention();
       if (e.type === 'device.operation') this.checkActions();
       if (e.type === 'session.directories') this.patch({ directoryRevision: entry.seq });
       if (e.type === 'session.connection') this.patch({ connectionRevision: entry.seq });
@@ -640,6 +641,48 @@ export class Client {
       void this.refresh(false);
     }, ms);
   };
+  // Apply the server receipt only to its own revision, even if an unread
+  // message or a different paired server arrived during this round trip.
+  async markInbox(items: Attention[], kind: 'read' | 'readMany' | 'clearProcessed' = 'read') {
+    const generation = this.generation, scope = this.data.scopeVersion;
+    const valid = () => generation === this.generation && scope === this.data.scopeVersion && this.data.status === 'ready';
+    let count = 0;
+    try {
+      for (let n = 0; n < items.length && valid(); n += 100) {
+        const refs = items.slice(n, n + 100).map(i => ({ itemId:i.id, revision:i.revision }));
+        const result = await this.api.call('mark', kind === 'read' ? { kind, ...refs[0] } : { kind, items:refs });
+        if (!valid()) break;
+        const ids = new Set(kind === 'read' ? [refs[0]!.itemId] : (result as { changed:string[] }).changed);
+        count += ids.size;
+        this.attentionRevision++;
+        this.patch({ inbox:this.data.inbox.flatMap(i => {
+          if (!ids.has(i.id) || !refs.some(r=>r.itemId===i.id && r.revision===i.revision)) return [i];
+          if (i.kind === 'message' || kind === 'clearProcessed') return [];
+          return [{ ...i, readAt:i.readAt ?? Date.now(), notify:false }];
+        }) });
+      }
+      return count;
+    } finally {
+      if (valid()) this.scheduleAttention();
+    }
+  }
+  private recoveryRead = 0;
+  async refreshRecovery(id: string) {
+    const generation = this.generation, scope = this.data.scopeVersion, read = ++this.recoveryRead;
+    // A pending full read also carries boards and membership. Replace it
+    // after applying the faster recovery receipt instead of losing that work.
+    if (this.refreshing) this.dirty = true;
+    const home = await this.api.call('workspace');
+    const prior = this.data.home;
+    if (!prior || read !== this.recoveryRead || generation !== this.generation || scope !== this.data.scopeVersion ||
+        home.cursor < prior.cursor || this.data.status !== 'ready') return;
+    const row = home.sessions.find(s => s.id === id);
+    if (row) {
+      this.recoveryRead++;
+      if (this.refreshing) this.dirty = true;
+      this.patch({home:{...prior, sessions:prior.sessions.map(s=>s.id === id ? row : s)}});
+    }
+  }
   private async loadInbox() {
     let after = 0;
     const all: Attention[] = [];
@@ -691,9 +734,9 @@ export class Client {
     this.refreshing = true;
     const g = this.generation,
       selected = this.data.selected,
-      selection = this.selection, scope = this.data.scopeVersion;
+      selection = this.selection, scope = this.data.scopeVersion, recovery = this.recoveryRead;
     const stale = () =>
-      g !== this.generation || selection !== this.selection || selected !== this.data.selected ||
+      recovery !== this.recoveryRead || g !== this.generation || selection !== this.selection || selected !== this.data.selected ||
       scope !== this.data.scopeVersion;
     try {
       const [home] = await Promise.all([this.api.call('workspace'), this.refreshAttention()]);

@@ -13,7 +13,7 @@ export function engineFixture(t: TestContext, trace?: string, images = false, us
     `#!/usr/bin/env node
 import {createInterface} from 'node:readline';
 import {spawn} from 'node:child_process';
-import {appendFileSync} from 'node:fs';
+import {appendFileSync,readFileSync} from 'node:fs';
 const trace = ${JSON.stringify(trace)};
 const recordInput = (text, blocks) => {
   if(trace) appendFileSync(trace, JSON.stringify({sid,text,blocks})+'\\n');
@@ -48,6 +48,10 @@ for await(const line of createInterface({input:process.stdin})){
   const reply=result=>print({id,jsonrpc:'2.0',result});
   if(acp){
     if(method==='initialize') reply({protocolVersion:1,agentCapabilities:{promptCapabilities:{image:${images}}},agentInfo:{name:'Antigravity ACP Server'}});
+    if(method==='session/list') {
+      const row = JSON.parse(readFileSync('listed.json','utf8'));
+      reply(params.cursor ? {sessions:[row]} : {sessions:[],nextCursor:'second'});
+    }
     if(method==='session/new'||method==='session/load'){
       if(params.sessionId)sid=params.sessionId;
       if(work){

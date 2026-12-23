@@ -884,3 +884,23 @@ test('a guest cannot delegate a project link and revocation while the Worker rea
   assert.equal(l.task(task.id).reports[0]?.summary, 'denied');
   assert.equal(app.native!.forBot(projectId, owner.id).length, 0);
 });
+
+test('passive links accept verified profile refresh and normal compacted history without a review', async t => {
+  const { link, app, snapshots, list, store } = await suite(t);
+  const current = snapshots.get('one')!;
+  const linked = await link();
+  current.readIdentity = 'verified-file';
+  current.version = 'compacted';
+  await list();
+  const get = () => app.native!.journal.get(linked.key)!;
+  assert.equal(get().thread.version, 'compacted');
+  current.profile = 'new-config';
+  await list();
+  assert.equal(get().thread.profile, 'new-config');
+  assert.equal(get().writable, false);
+  assert.ok(!get().invalid);
+  current.account = 'other';
+  await list();
+  assert.equal(get().invalid, 'native_changed');
+  assert.ok(!store.after(0).some(e => e.event.type === 'inbox.native' && e.event.reason === 'native_changed'));
+});

@@ -90,7 +90,10 @@ async function main() {
       oauth:process.env.BOTMELD_MCP_OAUTH ? JSON.parse(process.env.BOTMELD_MCP_OAUTH) : undefined,
       trusted:process.env.BOTMELD_MCP_TRUSTED ? JSON.parse(process.env.BOTMELD_MCP_TRUSTED) : undefined,
     },
-    chatEngines: { root: join(dirname(file), 'chat-engines') },
+    chatEngines: {
+      root: join(dirname(file), 'chat-engines'),
+      antigravityWorkspaceResume: process.env.BOTMELD_ANTIGRAVITY_WORKSPACE_RESUME === '1',
+    },
     sharedCodex: socket
       ? { socket, memberId: safeId(member), workspaceWrite: sharedWrite === '1' }
       : undefined,

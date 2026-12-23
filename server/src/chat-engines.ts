@@ -26,7 +26,12 @@ export type EngineInfo = Awaited<ReturnType<typeof inspectCodex>> & {
   groups?: UsageGroup[];
   measuredAt?: number;
 };
-export type ChatOptions = { root: string; claude?: PersonalCLI; antigravity?: PersonalCLI };
+export type ChatOptions = {
+  root: string;
+  claude?: PersonalCLI;
+  antigravity?: PersonalCLI;
+  antigravityWorkspaceResume?: boolean;
+};
 export type ChatBinding = {
   profileHash?: string;
   ephemeral?: true;
@@ -38,7 +43,7 @@ export type ChatBinding = {
 };
 type Output = (event: EngineEvent) => void;
 type Window = NonNullable<Awaited<ReturnType<typeof inspectCodex>>['quota']>['primary'];
-type Params = { nativeWindow?:number; ephemeral?: boolean; intent?: true | string; managed?: Managed; model?: string; effort?: string; saved?: ChatBinding };
+type Params = { nativeWindow?:number; ephemeral?: boolean; intent?: true | string; managed?: Managed; model?: string; effort?: string; saved?: ChatBinding; rotatingFrom?: ChatBinding };
 type Child = Host['child'];
 
 const agent = `---
@@ -525,8 +530,35 @@ export class ChatSession {
       'antigravity/credential-user-scope',
     );
     if (!existsSync(scope)) throw new Fault('login_required', 409);
-    this.accountKey = digest([directory(cwd), stamp(scope, true)]);
-    if (params.saved && this.accountKey !== params.saved.accountKey) throw new Fault('profile_changed');
+    const login = digest([directory(cwd), stamp(scope, true)]);
+    this.accountKey = login;
+    const previous = params.saved ?? params.rotatingFrom;
+    if (previous && previous.accountKey !== login) {
+      const project = this.tools?.config.cwd;
+      if (!this.options.antigravityWorkspaceResume || !project || previous.legacyCwd ||
+          previous.workspace !== digest(directory(project)))
+        throw new Fault('profile_changed', 409);
+      // ACP may return unrelated projects even when cwd was supplied. Check
+      // the returned pair before attaching any tools or sending instructions.
+      let cursor: string | undefined;
+      const seen = new Set<string>();
+      for (;;) {
+        const page = object(await wire.request('session/list', { cwd: project, cursor }));
+        if (!Array.isArray(page.sessions)) throw new Fault('native_unsupported', 409);
+        const found = page.sessions.find(row => record(row) && row.sessionId === previous.nativeId);
+        if (found) {
+          if (found.cwd !== project) throw new Fault('native_changed', 409);
+          break;
+        }
+        if (typeof page.nextCursor !== 'string' || !page.nextCursor || seen.has(page.nextCursor))
+          throw new Fault('native_not_found', 404);
+        cursor = page.nextCursor;
+        seen.add(cursor);
+      }
+      // Keep the original namespace for history, handoffs and delivery receipts.
+      // Probes have no previous binding and always report the live login.
+      this.accountKey = previous.accountKey;
+    }
     const mcpServers = [];
     const tools = this.tools;
     if (tools) {
@@ -560,6 +592,10 @@ export class ChatSession {
       (params.saved && result.sessionId !== this.threadId)
     )
       throw new Fault('wrong_thread');
+    if (previous && previous.accountKey !== login &&
+        (login !== digest([directory(cwd), stamp(scope, true)]) ||
+         previous.workspace !== digest(directory(this.tools!.config.cwd))))
+      throw new Fault('native_changed', 409);
     this.threadId = result.sessionId;
     if (this.bridge && !this.bridge.connected) throw new Fault('resume_tools_unavailable', 409);
     if (tools) {

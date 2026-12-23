@@ -273,7 +273,28 @@ export class NativeSessions {
     return { items: [...items, ...this.managed.rows(projectId)], issues };
   }
   private observe(l: Link, t: NativeThread) {
-    if (l.invalid || this.runs.busy(l.key)) return;
+    if (this.runs.busy(l.key)) return;
+    const old = l.thread;
+    // Never reinterpret a changed grant or outstanding execution as a harmless
+    // refresh. Only a personal, same-directory read link can be refreshed here.
+    const passive = !limited(l) && !l.writable && !l.controller && !l.allowedBots.length &&
+      !l.following && !l.followers.length && !this.runs.latest(l.key);
+    if (passive && (!l.invalid || l.invalid === 'native_changed') && t.features.read &&
+        !t.readLocation && old.engine === t.engine && old.id === t.id && old.cwd === t.cwd &&
+        old.account === t.account && old.profile !== t.profile &&
+        ((t.engine === 'claude' && old.fileIdentity && old.fileIdentity === t.fileIdentity &&
+          old.profile === t.beforeGit) ||
+         (t.engine === 'codex' && old.readIdentity && old.readIdentity === t.readIdentity))) {
+      this.app.store.transaction(() => {
+        l.thread = t;
+        delete l.invalid;
+        this.journal.put(l);
+        this.journal.touch(l.key);
+        this.changed(l.key, 'closed');
+      });
+      return;
+    }
+    if (l.invalid) return;
     const updated = l.thread.version !== t.version;
     if (limited(l)) {
       try {
@@ -772,6 +793,11 @@ export class NativeSessions {
     if (!link) return;
     const { projectId } = link;
     const run = this.runs.latest(key);
+    // A stale link without subscriptions, delegation or an execution is a
+    // library status, not an unresolved result. Keep the reason on the link.
+    if ((status === 'native_changed' || status === 'native_not_found') && !run &&
+        !link.writable && !link.controller && !link.following && !link.followers.length &&
+        !link.allowedBots.length) return;
     const required = [
       'approval',
       'uncertain',
