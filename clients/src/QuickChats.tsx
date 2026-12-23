@@ -99,7 +99,9 @@ export function ArchiveUndo() {
 }
 
 export function ContactMenu({ member: m }: { member: Member }) {
-  const { api, back, online } = useUI();
+  const { api, back, online, home } = useUI();
+  const nested = m.scope.kind === 'project' &&
+    home.projects.some(p => p.id === m.scope.id && p.coordinatorId !== m.id);
   const { busy, run } = useAction();
   return (
     <section className="form">
@@ -107,7 +109,8 @@ export function ContactMenu({ member: m }: { member: Member }) {
       <LocalCacheLink sid={m.sessionId} />
       <Row
         icon={m.pinned ? PinOff : Pin}
-        titleText={m.pinned ? tr('取消置顶') : tr('置顶')}
+        titleText={nested ? (m.pinned ? tr('取消项目内置顶') : tr('在项目内置顶'))
+          : (m.pinned ? tr('取消置顶') : tr('置顶'))}
         disabled={!online || busy}
         tail={null}
         onClick={() => void run(async () => {

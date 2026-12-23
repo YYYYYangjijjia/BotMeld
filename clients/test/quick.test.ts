@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { type Member, Api } from '../src/api.ts';
-import { assistant, changeQuick, recentConversations } from '../src/quick.ts';
+import { assistant, changeQuick, mobileConversations, recentConversations } from '../src/quick.ts';
 import type { Platform, Params } from '../src/platform.ts';
 
 const member = (id: string, seq: number, obj: Partial<Member> = {}): Member => ({
@@ -34,6 +34,28 @@ test('only human contact enters recent, with the device eye independent of Serve
   assert.deepEqual(ids(recentConversations(members, true, true)), ['pinned', 'latest']);
   assert.deepEqual(ids(recentConversations(members, false, true)), []);
   assert.deepEqual(ids(members.filter(assistant)), ['created', 'assistant', 'older']);
+});
+
+test('a project pin ranks only within its level and does not mask recent team activity', () => {
+  const scope = { kind: 'project', id: 'study' } as const;
+  const projects = [{ id: 'study', name: 'Study', coordinatorId: 'lead' }];
+  const lead = member('lead', 1, { scope });
+  const peer = member('peer', 2, { scope, pinned: true });
+  const members = [
+    member('assistant', 3, { pinned: true }), peer, lead, member('new', 6),
+    member('solo', 8, { pinned: true, quick: true }), member('latest', 5, { scope }),
+    member('empty', 0, { scope, recent: undefined }), member('other', 4),
+    member('worker', 10, { scope, role: 'worker', pinned: true }),
+  ];
+  const list = () => mobileConversations(members, projects, true)
+    .map(r => [r.member.id, ...r.others.map(o => o.id)].join('/'));
+  assert.deepEqual(list(), ['solo', 'assistant', 'new', 'lead/peer/latest/empty', 'other']);
+  peer.pinned = false;
+  assert.deepEqual(list(), ['solo', 'assistant', 'new', 'lead/latest/peer/empty', 'other']);
+  lead.pinned = true;
+  assert.deepEqual(list(), ['solo', 'lead/latest/peer/empty', 'assistant', 'new', 'other']);
+  assert.equal(lead.recent?.at, 1);
+  assert.deepEqual(mobileConversations([member('lead', 0, { scope, recent: undefined, pinned: true })], projects, true), []);
 });
 
 test('a batch is one versioned command with explicit deletion confirmation and no source text', async () => {

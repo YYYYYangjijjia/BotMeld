@@ -22,16 +22,16 @@ const trusted = source(
   publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
 )!;
 const data = Buffer.from('local installer fixture');
-function release(version = '1.1.0', serverProtocol = 1) {
+function release(version = '1.1.0', serverProtocol = 1, bytes = data) {
   const path = setupName(version);
-  const sha512 = createHash('sha512').update(data).digest('base64');
+  const sha512 = createHash('sha512').update(bytes).digest('base64');
   const r: Release = {
     version,
     tag: 'v' + version,
     serverProtocol,
     path,
     sha512,
-    files: [{ url: path, size: data.length, sha512 }],
+    files: [{ url: path, size: bytes.length, sha512 }],
   };
   r.signature = sign(null, signedFields(trusted.repository, r), privateKey).toString('base64');
   return r;
@@ -125,11 +125,48 @@ test(
     assert.equal(states.at(-1)!.phase, 'ready');
     assert.ok(states.some((s) => s.percent === 26));
     t.mock.timers.tick(6 * 3600000);
-    assert.equal(calls.checks, 1);
+    assert.equal(calls.checks, 2);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await updates.command('status')).phase, 'ready');
+    assert.equal(calls.downloads, 1);
     await Promise.all([updates.command('install'), updates.command('install')]);
     assert.equal(calls.installs, 1);
   },
 );
+test('a failed, unchanged or stale feed keeps the verified installer until replacement', async t => {
+  const { create, calls, driver } = fixture(t);
+  const u = create();
+  await u.command('check');
+  driver.check = async () => { throw Error('offline'); };
+  const offline = await u.command('check');
+  assert.equal(offline.phase, 'ready');
+  assert.ok(offline.problem);
+  for (const candidate of [undefined, release('1.0.1'), release(), { ...release('1.2.0'), signature:'bad' }]) {
+    driver.check = async () => candidate;
+    const kept = await u.command('check');
+    assert.equal(kept.phase, 'ready');
+    assert.equal(kept.next, '1.1.0');
+  }
+  assert.equal(calls.downloads, 1);
+  await u.command('install');
+  assert.equal(calls.installs, 1);
+});
+test('manual download preference and failed replacement cannot install a superseded package', async t => {
+  const { create, calls, driver } = fixture(t);
+  const u = create();
+  await u.command('check');
+  await u.command({channel:'stable', autoDownload:false, autoCheck:false});
+  driver.check = async () => release('1.3.0');
+  const newer = await u.command('check');
+  assert.equal(newer.phase, 'available');
+  assert.equal(newer.next, '1.3.0');
+  assert.equal(calls.downloads, 1);
+  await u.command('install');
+  driver.download = async () => { throw Error('interrupted'); };
+  assert.equal((await u.command('download')).phase, 'error');
+  await u.command('install');
+  assert.equal(calls.installs, 0);
+});
 test('channel choices persist locally, invalidate old downloads and reject forged settings', async (t) => {
   const { create, calls } = fixture(t);
   const u = create();
@@ -165,6 +202,9 @@ test('invalid manifest, incompatible server, network error and cache replacement
   assert.equal(calls.installs, 0);
 });
 test('real NSIS GitHub provider resolves stable, beta and beta to stable with offline transport', async (t) => {
+  class TestUpdater extends NsisUpdater {
+    get pendingInstaller() { return this.installerPath; }
+  }
   for (const [version, channel] of [
     ['1.1.0', 'stable'],
     ['1.2.0-beta.1', 'beta'],
@@ -172,7 +212,7 @@ test('real NSIS GitHub provider resolves stable, beta and beta to stable with of
   ] as const) {
     const dir = workspace(t);
     writeFileSync(join(dir, 'app-update.yml'), JSON.stringify({ updaterCacheDirName: 'botmeld-updater' }));
-    const up = new NsisUpdater(null, {
+    const up = new TestUpdater(null, {
       isPackaged: true,
       name: 'BotMeld',
       version: '1.0.0',
@@ -184,24 +224,26 @@ test('real NSIS GitHub provider resolves stable, beta and beta to stable with of
       quit: () => assert.fail(),
       onQuit: () => {},
     });
-    const r = release(version);
+    let offered: string = version;
+    let bytes = data;
+    let r = release(version);
     delete r.tag;
     const requests: string[] = [];
     const root = '/sample/desktop/releases';
-    const base = root + '/download/v' + version + '/';
+    const base = () => root + '/download/v' + offered + '/';
     const manifest = releaseChannel(version) === 'beta' ? 'beta.yml' : 'latest.yml';
     const transport = {
       async request({ path }: { path: string }) {
         requests.push(path);
         if (path === root + '.atom')
-          return `<feed><entry><title>Update</title><link href="https://github.com${root}/tag/v${version}"/><content>Release</content></entry></feed>`;
-        if (path === root + '/latest') return JSON.stringify({ tag_name: 'v' + version });
-        if (path === base + manifest) return JSON.stringify(r);
+          return `<feed><entry><title>Update</title><link href="https://github.com${root}/tag/v${offered}"/><content>Release</content></entry></feed>`;
+        if (path === root + '/latest') return JSON.stringify({ tag_name: 'v' + offered });
+        if (path === base() + manifest) return JSON.stringify(r);
         throw Error('missing');
       },
       async download(url: URL, to: string) {
-        assert.equal(url.href, 'https://github.com' + base + r.path);
-        writeFileSync(to, data);
+        assert.equal(url.href, 'https://github.com' + base() + r.path);
+        writeFileSync(to, bytes);
         return to;
       },
     };
@@ -226,6 +268,15 @@ test('real NSIS GitHub provider resolves stable, beta and beta to stable with of
     assert.deepEqual(errors, []);
     assert.equal(status.phase, 'ready', requests.join(', ') + ' ' + status.problem);
     assert.equal(status.next, version);
+    offered = version.includes('beta') ? '1.3.0-beta.1' : '1.3.0';
+    bytes = Buffer.from('newer installer fixture');
+    r = release(offered, 1, bytes);
+    delete r.tag;
+    const replacement = await u.command('check');
+    assert.deepEqual(errors, []);
+    assert.equal(replacement.phase, 'ready');
+    assert.equal(replacement.next, offered);
+    assert.ok(up.pendingInstaller?.endsWith(setupName(offered)));
     assert.equal(up.autoInstallOnAppQuit, false);
     assert.equal(up.allowDowngrade, false);
   }

@@ -2,6 +2,7 @@ import { ContextDetails } from './NativeContext.tsx';
 import { tr, translated } from './locale.ts';
 import { code, knownReason } from './errors.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { onPhoneBackground } from './usePhoneSwipe.ts';
 import {
   ArrowLeft,
   Bell,
@@ -698,6 +699,28 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
     if (!cancel && e.clientY - drag.from > 72) back();
   };
   const page = stack.at(-1)!;
+  useLayoutEffect(() => {
+    if (!phone || (page.kind !== 'contact' && page.kind !== 'quick')) return;
+    const sheet = dialog.current!;
+    const clearSelection = () => {
+      const selection = window.getSelection();
+      const anchor = selection?.anchorNode;
+      if (anchor && (sheet.contains(anchor) || anchor.parentElement?.closest('.mobile-contact')))
+        selection?.removeAllRanges();
+    };
+    clearSelection();
+    const preventSelection = (event: Event) => event.preventDefault();
+    sheet.addEventListener('selectstart', preventSelection);
+    const unsubscribe = onPhoneBackground(() => {
+      unsubscribe();
+      clearSelection();
+      back();
+    });
+    return () => {
+      unsubscribe();
+      sheet.removeEventListener('selectstart', preventSelection);
+    };
+  }, [page, phone]);
   // Keep the same frame when opening details or a confirmation over these pages.
   const stableHeight = stack.some(({ kind }) =>
     kind === 'cacheManager' || kind === 'localCache' || kind === 'cache' || kind === 'inbox'

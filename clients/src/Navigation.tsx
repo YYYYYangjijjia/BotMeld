@@ -3,8 +3,8 @@ import { tr,locale } from './locale.ts';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Empty, Row } from './shared.tsx';
 import { ArchiveUndo, useQuickActions } from './QuickChats.tsx';
-import { assistant, hasDraft, recentConversations } from './quick.ts';
-import { pageOrder, rowGesture } from './usePhoneSwipe.ts';
+import { assistant, hasDraft, mobileConversations, recentConversations } from './quick.ts';
+import { onPhoneBackground, pageOrder, rowGesture } from './usePhoneSwipe.ts';
 import './quick.css';
 import {
   Archive,
@@ -369,16 +369,29 @@ function MobileContact({ member: m, group, nested }: {
     : m.recent?.text ?? (nested ? tr('暂无消息') : '');
   const project = m.scope.kind === 'project' && home.projects.find((p) => p.id === m.scope.id);
   const [revealed, reveal] = useState(false);
-  const touch = useRef<{ id: number; x: number; y: number; row: boolean; timer: ReturnType<typeof setTimeout> }>(undefined);
+  const touch = useRef<{ id: number; x: number; y: number; row: boolean; timer: ReturnType<typeof setTimeout>; unsubscribe: () => void }>(undefined);
   const ignoreClick = useRef(false);
+  const record = useRef<HTMLButtonElement>(null);
   const cancel = () => {
     clearTimeout(touch.current?.timer);
+    touch.current?.unsubscribe();
     touch.current = undefined;
   };
   useEffect(() => cancel, []);
+  useLayoutEffect(() => {
+    // React's delegated touchend may be passive. Suppress the release click
+    // on the original row even when the sheet now covers the finger.
+    const node = record.current!;
+    const release = (event: TouchEvent) => {
+      if (ignoreClick.current && event.cancelable) event.preventDefault();
+    };
+    node.addEventListener('touchend', release, { passive: false });
+    return () => node.removeEventListener('touchend', release);
+  }, []);
   const menu = () => {
     cancel();
     ignoreClick.current = true;
+    if (document.hidden) return;
     open({ kind: m.quick ? 'quick' : 'contact', sessionId: sid });
     reveal(false);
   };
@@ -410,11 +423,8 @@ function MobileContact({ member: m, group, nested }: {
       )}
       <button
         className="mobile-record"
+        ref={record}
         data-quick={m.quick || undefined}
-        onTouchEnd={(e) => {
-          // After a long press, the synthetic click can land on the newly opened sheet.
-          if (ignoreClick.current && e.cancelable) e.preventDefault();
-        }}
         onClick={(e) => {
           if (ignoreClick.current && e.detail) return;
           if (revealed) reveal(false);
@@ -429,9 +439,18 @@ function MobileContact({ member: m, group, nested }: {
           if ((!m.quick && !home.conversationPins) || !e.isPrimary) return;
           ignoreClick.current = false;
           if (e.button !== 0) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
+          cancel();
+          const node = e.currentTarget;
+          node.setPointerCapture(e.pointerId);
           touch.current = { id: e.pointerId, x: e.clientX, y: e.clientY,
-            row: !!m.quick && rowGesture(e.currentTarget, e.clientX), timer: setTimeout(menu, 450) };
+            row: !!m.quick && rowGesture(node, e.clientX), timer: setTimeout(menu, 450),
+            unsubscribe: onPhoneBackground(() => {
+              ignoreClick.current = true;
+              cancel();
+              node.style.removeProperty('transition');
+              node.style.removeProperty('transform');
+            }),
+          };
         }}
         onPointerMove={(e) => {
           const start = touch.current;
@@ -552,31 +571,7 @@ export function MobileHome({ page, selectPage }: {
     if (list) list.scrollTop = positions.current.get(view) ?? 0;
   }, [view]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const recent = recentConversations(members, data.showQuick);
-  // Keep the position of the highest ranked contact, even when that is a
-  // pinned team member. Opening the head always opens the coordinator.
-  const leads = new Map(home.projects.map(p => [p.id, p.coordinatorId]));
-  const groups = new Map<string, Member[]>();
-  const rows = recent.flatMap(m => {
-    if (m.quick || m.scope.kind !== 'project') return [{ member: m, others: [] as Member[] }];
-    const id = m.scope.id;
-    const others = groups.get(id);
-    const lead = members.find(v => v.id === leads.get(id) && assistant(v) && v.scope.kind === 'project' && v.scope.id === id);
-    if (!lead) return [{ member: m, others: [] as Member[] }];
-    if (others) {
-      if (m.id !== lead.id) others.push(m);
-      return [];
-    }
-    const children = m.id === lead.id ? [] : [m];
-    groups.set(id, children);
-    return [{ member: lead, others: children }];
-  });
-  // A recent project can expose its whole Bot roster inside the fold. An
-  // empty conversation alone must never add a project to the recent list.
-  for (const m of members) {
-    if (!m.recent && assistant(m) && m.scope.kind === 'project' && m.id !== leads.get(m.scope.id))
-      groups.get(m.scope.id)?.push(m);
-  }
+  const rows = mobileConversations(members, home.projects, data.showQuick);
   const unread = unseen(data.inbox);
   const pendingCount = home.counts.total + (data.account?.manage ? home.protectedServices?.pending ?? 0 : 0);
   return (
@@ -724,7 +719,7 @@ export function MobileHome({ page, selectPage }: {
                   </Fragment>
                 );
               })}
-              {!recent.length && <Empty>{tr('点右上角的加号找助手，或从右下角开始独立对话。')}</Empty>}
+              {!rows.length && <Empty>{tr('点右上角的加号找助手，或从右下角开始独立对话。')}</Empty>}
             </>
           ))}
         {page === 'projects' && (

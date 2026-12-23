@@ -1567,6 +1567,8 @@ export const english = {
   'GPU · 本机 NVIDIA': 'GPU · Local NVIDIA',
   'Linux 主机 · 工作目录所在磁盘': 'Linux host · Workspace disk',
   取消置顶: 'Unpin',
+  在项目内置顶: 'Pin within project',
+  取消项目内置顶: 'Unpin within project',
   置顶到左栏: 'Pin to sidebar',
   '已取消置顶，监控设置不变': 'Unpinned. Monitor settings are unchanged.',
   已置顶到此设备的左栏: 'Pinned to the sidebar on this device',

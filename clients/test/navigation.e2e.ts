@@ -303,6 +303,66 @@ test('phone project fold separates personal counts and aligns all contact edges'
   }
 });
 
+test('phone restores a visible home after backgrounding during a pin menu', { timeout: 30000 }, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.w.register('team', 'Alice');
+  await s.chat('team', 'Check the draft');
+  await until(() => s.replies('team').at(-1)?.status === 'complete');
+  const {page:p, size, close, shot} = await desktop();
+  t.after(close);
+  await pair(p, s.server.port, await s.invite(s.admin, true));
+  await size(375, 667);
+  await p.reload();
+  const row = p.locator('.mobile-record').filter({hasText:'Alice'});
+  await row.hover();
+  const normal = await p.locator('.shell').evaluate(el => el.getBoundingClientRect().height);
+  assert.ok(normal > 500);
+  await p.mouse.down();
+  await p.evaluate(() => {
+    document.dispatchEvent(new Event('pause'));
+    document.dispatchEvent(new Event('resume'));
+  });
+  await p.waitForTimeout(500);
+  await p.mouse.up();
+  assert.equal(await p.locator('dialog[open]').count(), 0);
+  await row.click({button:'right'});
+  const menu = p.locator('dialog.sheet-contact');
+  await menu.waitFor();
+  // Simulate a stale native selection, a zero-height frame, then a return
+  // with no final resize. Do not rely on the app being reloaded.
+  await menu.locator('h3').evaluate(el => {
+    getSelection()?.selectAllChildren(el);
+    Object.defineProperty(window, 'sameDocument', {value:true});
+    Object.defineProperty(visualViewport!, 'height', {configurable:true, value:0});
+    visualViewport!.dispatchEvent(new Event('resize'));
+  });
+  await p.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+  await p.evaluate(() => {
+    Object.defineProperty(document, 'hidden', {configurable:true, value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    Reflect.deleteProperty(visualViewport!, 'height');
+    Reflect.deleteProperty(document, 'hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await menu.waitFor({state:'hidden'});
+  await shot('phone-return');
+  const state = await p.evaluate(() => ({
+    shell:document.querySelector('.shell')!.getBoundingClientRect().height,
+    menu:!!document.querySelector('dialog[open]'),
+    selected:getSelection()?.toString(),
+    live:'sameDocument' in window,
+  }));
+  assert.deepEqual(state, {shell:normal, menu:false, selected:'', live:true});
+  await row.click();
+  await p.locator('main #message').fill('Keep my draft');
+  await p.evaluate(() => {
+    document.dispatchEvent(new Event('pause'));
+    document.dispatchEvent(new Event('resume'));
+  });
+  assert.equal(await p.locator('main #message').inputValue(), 'Keep my draft');
+});
+
 test(
   'phone long press pins and unpins project and global conversations without opening them',
   { timeout: 42000 },
@@ -353,22 +413,38 @@ test(
     await first('Anna');
     await p.reload();
     await first('Anna');
+    await expand.click();
+    await press('Bob', '在项目内置顶');
+    await rows.filter({hasText:'Bob'}).locator('.nav-title .accent').waitFor();
+    assert.equal(await rows.first().locator('strong').innerText(), 'Anna');
+    await p.reload();
+    await first('Anna');
+    await expand.click();
+    await press('Bob', '取消项目内置顶');
+    await p.getByRole('button',{name:'收起 Study 的对话'}).click();
     await press('Anna', '取消置顶');
     await first('Alice');
-    // Keep a real touch down over the name until the sheet has finished moving.
+    // Keep a simulated touch down over each text target until the sheet has finished moving.
     const cdp = await p.context().newCDPSession(p);
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled:true, maxTouchPoints:1 });
-    const name = rows.first().locator('.nav-title strong');
-    assert.equal(await name.evaluate(e => getComputedStyle(e).userSelect), 'none');
-    const box = (await name.boundingBox())!;
-    await cdp.send('Input.dispatchTouchEvent', {
-      type:'touchStart', touchPoints:[{ x:box.x + box.width / 2, y:box.y + box.height / 2 }],
-    });
-    const title = p.locator('dialog.sheet-contact h3').filter({hasText:'Alice'});
-    await title.waitFor();
-    await title.evaluate(async el => { await Promise.all(el.closest('dialog')!.getAnimations().map(a => a.finished)); });
-    assert.equal(await title.evaluate(e => getComputedStyle(e).userSelect), 'none');
-    await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+    for (const target of ['.preview small', 'time', '.nav-title strong']) {
+      const label = rows.first().locator(target);
+      assert.equal(await label.evaluate(e => getComputedStyle(e).userSelect), 'none');
+      const box = (await label.boundingBox())!;
+      await cdp.send('Input.dispatchTouchEvent', {
+        type:'touchStart', touchPoints:[{ x:box.x + Math.min(12, box.width / 2), y:box.y + box.height / 2 }],
+      });
+      const title = p.locator('dialog.sheet-contact h3').filter({hasText:'Alice'});
+      await title.waitFor();
+      await title.evaluate(async el => { await Promise.all(el.closest('dialog')!.getAnimations().map(a => a.finished)); });
+      assert.equal(await title.evaluate(e => getComputedStyle(e).userSelect), 'none');
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+      assert.equal(await p.evaluate(() => getSelection()?.toString()), '');
+      if (target !== '.nav-title strong') {
+        await p.keyboard.press('Escape');
+        await title.waitFor({state:'hidden'});
+      }
+    }
     await cdp.send('Emulation.setTouchEmulationEnabled', {enabled:false});
     await cdp.detach();
     assert.equal(await p.evaluate(() => getSelection()?.toString()), '');

@@ -183,9 +183,9 @@
 }
 /* On iOS the finger may still be down when the action sheet slides over
    the row. Both surfaces are controls, including the name under the finger. */
-@media (max-width: 759px) {
+@media (max-width: 759px), (pointer: coarse) {
   :is(.mobile-contact, .sheet-contact, .sheet-quick),
-  :is(.mobile-contact, .sheet-contact, .sheet-quick) :is(h2, h3, button, span, strong, small, time, img) {
+  :is(.mobile-contact, .sheet-contact, .sheet-quick) :is(h2, h3, button, span, strong, small, time, img, .form, .sheet-body) {
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;

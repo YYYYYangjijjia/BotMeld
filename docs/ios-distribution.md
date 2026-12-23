@@ -53,6 +53,10 @@ gh workflow run ios-device.yml --ref main -f ref="$(git rev-parse HEAD)" -f note
 
 [siboot 2.4.0](https://github.com/FrizzleM/siboot/blob/8ca90ee/ashell/siboot/sources.py#L125-L171)优先读取 `versions` 的首项，其[下载校验](https://github.com/FrizzleM/siboot/blob/8ca90ee/ashell/siboot/app.py#L942-L959)支持该条目的 `sha256`，旧式平铺字段会丢失这个校验值。[SideInstaller 2.5.0](https://github.com/FrizzleM/SideInstaller/blob/v2.5.0/ios-app/SourcesView.swift#L43-L158)也读取首项，未据此确认其自动校验 SHA-256。两者的更新检测侧重[原始标识与数字版本](https://github.com/FrizzleM/siboot/blob/8ca90ee/ashell/siboot/app.py#L214-L226)，[单独提高构建号或改变版本后缀](https://github.com/FrizzleM/SideInstaller/blob/v2.5.0/ios-app/UpdateChecker.swift#L60-L74)不能可靠触发更新。每次发布都提高三段数字版本和构建号。
 
+### 消息页前后台回归
+
+真机分别长按头像、姓名、时间和预览，确认没有选字手柄、误入会话或松手误操作。分别在长按未完成和置顶菜单已弹出时切到后台，再返回应用，检查可见窗口、滚动、点按与草稿。正常返回不重新加载页面。若页面长时间无响应，检查约 6 秒后原生的「重新载入 BotMeld」按钮能否手动恢复。手动重载前留意尚未保存的表单。模拟视口测试不覆盖系统选字手柄及 WebKit 进程挂起。
+
 ### 参考取舍
 
 主要借鉴 T3 Code `3694fff9` 的 `.github/actions/eas-local-build/action.yml` 显式选择 Xcode，BotMeld 直接使用 Capacitor 工程，省去 EAS 账户和签名步骤。Agentix `6397058` 的 `app/project.yml` 适合核对 Web 资源与 iOS 配置，其目标版本和应用能力不同。OpenMausBot `d072227` 的 `scripts/regenerate-mac-feed.mjs` 提供按实际文件生成大小与摘要的思路，桌面更新源不能直接用于手机。Matrix Rust SDK `6345082` 的 `bindings/apple/build_crypto_xcframework.sh` 区分真机和模拟器目标，可复用这项验收标准。以上项目均未直接提供本项目的手机安装与应用源流程。

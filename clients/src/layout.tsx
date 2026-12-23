@@ -75,11 +75,14 @@ export function useVisualViewport() {
     let frame = 0;
     const measureView = () => {
       frame = 0;
-      if (innerWidth >= 1080 || Math.abs(view.scale - 1) > 0.01 || innerHeight - view.height < 2) {
+      const height = Math.round(view.height);
+      // A disappearing WebView can report an empty visual viewport. Applying
+      // that as keyboard overlap collapses both the app and its modal sheets.
+      if (document.hidden || height <= 0 || innerWidth >= 1080 ||
+          Math.abs(view.scale - 1) > 0.01 || innerHeight - height < 2) {
         clear();
         return;
       }
-      const height = Math.round(view.height);
       document.documentElement.toggleAttribute('data-soft-keyboard', innerHeight - height > 90);
       const top = Math.min(innerHeight - height, Math.max(0, Math.round(view.offsetTop)));
       style.setProperty('--viewport-height', height + 'px');
@@ -87,18 +90,38 @@ export function useVisualViewport() {
       style.setProperty('--viewport-bottom', innerHeight - top - height + 'px');
     };
     const update = () => {
-      if (!frame) frame = requestAnimationFrame(measureView);
+      if (!document.hidden && !frame) frame = requestAnimationFrame(measureView);
+    };
+    const reset = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      clear();
+    };
+    const restore = () => {
+      // A suspended animation frame and the final resize are not guaranteed
+      // to arrive after a background/foreground transition.
+      reset();
+      update();
     };
     measureView();
+    document.addEventListener('visibilitychange', restore);
+    document.addEventListener('pause', reset);
+    document.addEventListener('resume', restore);
+    window.addEventListener('pagehide', reset);
+    window.addEventListener('pageshow', restore);
     view.addEventListener('resize', update);
     view.addEventListener('scroll', update);
     window.addEventListener('resize', update);
     return () => {
-      cancelAnimationFrame(frame);
+      document.removeEventListener('visibilitychange', restore);
+      document.removeEventListener('pause', reset);
+      document.removeEventListener('resume', restore);
+      window.removeEventListener('pagehide', reset);
+      window.removeEventListener('pageshow', restore);
       view.removeEventListener('resize', update);
       view.removeEventListener('scroll', update);
       window.removeEventListener('resize', update);
-      clear();
+      reset();
     };
   }, []);
 }
