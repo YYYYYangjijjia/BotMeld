@@ -3170,7 +3170,7 @@ test('device preview limit can be changed on desktop and phone and survives relo
   await shot('phone-cache-server');
   await locations.getByRole('button', {name:'本机缓存'}).click();
   await panel.getByText(/\/ 512 MiB/).waitFor();
-  assert.equal(await sheet.locator('.cache-summary').count(), 0);
+  assert.equal(await sheet.getByText('服务器附件缓存', {exact:true}).count(), 0);
   await panel.getByText('修改缓存上限').click();
   assert.equal(await field.inputValue(), '512');
   assert.equal(await height(), full);
