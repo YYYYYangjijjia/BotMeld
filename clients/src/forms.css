@@ -217,6 +217,44 @@ body:has(> #root > .shell[data-caption]) {
 .sheet-confirm {
   width: min(430px, 92vw);
 }
+@media (min-width: 760px) {
+  /* Keep the frame independent of async data, filter results and the
+     active tab. Short prompts and anchored popovers keep their natural size. */
+  .app-sheet:not(.anchored, .sheet-monitors, .sheet-confirm, .sheet-contact, .sheet-quick, .sheet-quickRename, .sheet-removeProject) {
+    height: min(var(--sheet-height, 640px), calc(var(--content-height) - 72px));
+  }
+  .app-sheet:is(.sheet-search, .sheet-updates, .sheet-create, .sheet-revise, .sheet-revisePost) {
+    --sheet-height: 560px;
+  }
+  .app-sheet:is(.sheet-native, .sheet-report) {
+    --sheet-height: 810px;
+  }
+  .app-sheet:not(.anchored) > .sheet-body {
+    flex: 1 1 auto;
+  }
+  .app-sheet > .sheet-body:has(> .sheet-sections),
+  .sheet-search > .sheet-body {
+    overflow: clip;
+  }
+  .sheet-search .form, .app-sheet .sheet-sections {
+    height: 100%;
+  }
+  .sheet-search .search-bar, .app-sheet .sheet-sections > .segments {
+    flex: none;
+  }
+  .sheet-search .search-results, .app-sheet .sheet-sections > .sheet-section {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 5px;
+    margin: -5px;
+  }
+  .app-sheet .sheet-section .form > .actions:last-child {
+    bottom: -5px;
+    margin-bottom: -5px;
+    padding-bottom: 5px;
+  }
+}
 .sheet > header {
   flex: none;
   display: flex;

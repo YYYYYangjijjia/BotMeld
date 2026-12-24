@@ -112,6 +112,9 @@ export function NativeControls({
           {session.threads.cancellable ? tr('取消切换') : tr('换新原生会话')}
         </button>
       </div>
+      {m.provider === 'antigravity' && !session.ephemeral && !session.threads.canCompact && (
+        <small>{tr('Antigravity 尚未为当前会话提供手动压缩命令。')}</small>
+      )}
       {!session.threads.compacting && session.threads.recent.some((v) => v.current && v.unknown) && (
         <small>{tr('引擎未确认压缩结果，不会自动重试。')}</small>
       )}

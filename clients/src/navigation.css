@@ -48,9 +48,6 @@
   min-height: 0;
   padding-bottom: 20px;
 }
-html[data-platform=windows] .directory {
-  scrollbar-gutter: stable;
-}
 .nav-group {
   margin-top: 23px;
 }

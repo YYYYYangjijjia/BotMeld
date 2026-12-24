@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
+import { engineFixture } from '../../server/test/chat-fixture.ts';
 import { connected } from '../../server/test/connected.ts';
 import { until } from '../../server/test/util.ts';
 import { desktop, pair } from './desktop.ts';
@@ -60,6 +61,48 @@ test('project chat centers both labels with and without a status', { timeout: 25
   await p.locator('.phone-head .project-route').waitFor();
   await p.locator('#message').blur();
   await capture('header-phone');
+});
+
+test('fresh-session reminder clears the floating bot header and keeps all actions reachable', async t => {
+  const s = await connected(t, Date.now, [], undefined, { chatEngines: engineFixture(t) });
+  t.after(() => s.server.close());
+  await s.app.inspect('antigravity');
+  const sid = s.cmd('home', 'project', {
+    projectId: 'study', name: 'Work4', coordinatorName: 'Nova',
+    coordinator: { provider: 'antigravity', pet: { kind: 'bot', color: '#EB6299', item: 'band' } },
+  }).sessionId!;
+  const idleSince = Date.now() - 1948 * 60_000;
+  s.app.threads.reminder = () => ({
+    token: 'test', earliest: idleSince, idleSince, used: 220045, capacity: 1048576,
+    estimate: 80000, recent: 0, frequent: false,
+  });
+  await s.chat(sid, '检查会话提醒');
+  await until(() => s.state(sid)?.threads?.reminder);
+  const { page: p, close, size } = await desktop();
+  t.after(close);
+  await size(1340, 820);
+  await pair(p, s.server.port, await s.invite(s.admin, true));
+  await p.evaluate(() => Object.assign(localStorage, { language: 'en', palette: 'inkrose', dark: 'false' }));
+  await p.reload();
+  const reminder = p.locator('.rotation-hint');
+  const header = p.locator('.pet-head');
+  const check = async (name: string) => {
+    if (process.env.BM_SCREENSHOTS)
+      await p.locator('.chat').screenshot({ path: join(process.env.BM_SCREENSHOTS, `reminder-${name}.png`), animations: 'disabled' });
+    const box = (await header.boundingBox())!;
+    assert.ok((await reminder.boundingBox())!.y >= box.y + box.height, `reminder overlaps header at ${name}`);
+    const actions = reminder.getByRole('button');
+    assert.equal(await actions.count(), 4);
+    for (const action of await actions.all()) await action.click({ trial: true });
+  };
+  await reminder.waitFor();
+  for (const width of [1340, 1080, 375]) {
+    await size(width, 780);
+    await p.locator(width === 375 ? '.phone-head .project-route' : '.pet-head .project-route').waitFor();
+    await check(String(width));
+  }
+  await p.locator('#message').focus();
+  await check('phone-focused');
 });
 
 test('project roster aligns add with six avatars, preserves titles and fades the activity edge', async t => {

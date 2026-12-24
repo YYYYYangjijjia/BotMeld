@@ -31,7 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { providerName, type Member, type Task } from './api.ts';
-import { caption, memberName, openTask, status, taskStatusLabel, teamBots, type Panel, useUI } from './context.ts';
+import { caption, memberName, openTask, status, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
 import { TextChevron, Avatar, Badge, Empty, Icon, ProjectIcon, Row, Time } from './shared.tsx';
 import { IssueRow } from './Questions.tsx';
 import { BoardPanel } from './Board.tsx';
@@ -396,12 +396,18 @@ function People({ mode, setMode }: {
   mode: NonNullable<PanelRoute['teamView']>;
   setMode: (mode: NonNullable<PanelRoute['teamView']>) => void;
 }) {
-  const { bot, project, open } = useUI();
+  const { bot, project, open, panel } = useUI();
   const roster = useRoster();
   const members = roster.filter(m => !isTemporary(m));
   const bots = members.filter((m) => m.role === 'bot' && !m.archived);
   const coordinator = bots.find((m) => m.id === project?.coordinatorId) ?? bot;
   if (!bot) return null;
+  const collaboration = (
+    <button aria-pressed={mode === 'live'} onClick={() => setMode('live')}>
+      <Network size={14} />
+      {tr('协作')}
+    </button>
+  );
   return (
     <>
       <div className="section-title">
@@ -419,7 +425,8 @@ function People({ mode, setMode }: {
           </button>
         </div>
       </div>
-      <div className="segments">
+      <div className="segments team-views">
+        {project && collaboration}
         <button aria-pressed={mode === 'seats'} onClick={() => setMode('seats')}>
           <UsersRound size={14} />
           {tr("工位")}
@@ -427,10 +434,7 @@ function People({ mode, setMode }: {
         <button aria-pressed={mode === 'org'} onClick={() => setMode('org')}>
           {tr("组织结构")}
         </button>
-        <button aria-pressed={mode === 'live'} onClick={() => setMode('live')}>
-          <Network size={14} />
-          {tr("协作")}
-        </button>
+        {!project && collaboration}
       </div>
       {mode === 'seats' && (
         <div className="seats">
@@ -441,7 +445,7 @@ function People({ mode, setMode }: {
             ))}
         </div>
       )}
-      {mode !== 'seats' && coordinator && (
+      {mode !== 'seats' && panel === 'members' && coordinator && (
         <Relationships key={mode} stars={mode === 'live'} leader={coordinator} group={members} />
       )}
       <MemberDrawer roster={roster} />
@@ -757,7 +761,7 @@ export function Inspector({
                 <WorkList half={half} expand={() => setFull(true)} />
               </Page>
               <Page offsets={offsets} visible={tab === 'members'}>
-                <People mode={route.teamView ?? 'seats'} setMode={teamView => visit({ tab: 'members', teamView })} />
+                <People mode={teamViewFor(route)} setMode={teamView => visit({ tab: 'members', teamView })} />
               </Page>
               {tab === 'memory' && (
                 <Page offsets={offsets} visible>

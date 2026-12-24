@@ -704,6 +704,7 @@ test(
     await button('更多会话操作').click();
     await button('切换工作栏').click();
     await tab('成员').click();
+    await button('工位').click();
     await p.locator('.right .seat').first().waitFor();
     await p.keyboard.press('Escape');
     await p.locator('.right').waitFor({ state: 'hidden' });
@@ -1194,6 +1195,63 @@ test('desktop panel restores the first frame for projects and global Bots, then 
   assert.equal(await panel.evaluate(el => el.getAnimations().length), 0);
 });
 
+test('project team starts with Collaboration and keeps labels and gutters stable on desktop and phone',
+  { timeout: 40000 }, async t => {
+    const { p, size, shot, app, sid, l } = await open(t);
+    const bob = l.roster(l.actor(sid)!).find(m => m.name === 'Bob')!;
+    app.work.board.command({ kind: 'post', id: 'mention', sessionId: sid, text: '项目进展', mentions: [bob.id] });
+    await p.evaluate(() => Object.assign(localStorage, { language: 'en', dark: 'false', palette: 'inkrose' }));
+    for (const width of [330, 320, 375]) {
+      const phone = width === 375;
+      await size(phone ? width : 1280, phone ? 667 : 620);
+      await p.evaluate(w => localStorage.setItem('rightWidth', String(w)), width);
+      await p.reload();
+      if (phone) {
+        await p.locator('.mobile-tabs button').filter({hasText:'Projects'}).click();
+        await p.locator('.project-card').filter({hasText:'课题组'}).click();
+      }
+      const tabs = p.locator('.right .tabs button');
+      const members = tabs.filter({hasText:'Members'});
+      await members.click();
+      const panel = p.locator('.right .panel-body:visible');
+      const views = panel.locator('.team-views button');
+      await panel.locator('.orbit canvas').waitFor();
+      assert.deepEqual(await views.allTextContents(), ['Collaboration', 'Desks', 'Org chart']);
+      assert.equal(await views.first().getAttribute('aria-pressed'), 'true');
+      if (!phone) {
+        assert.equal(await p.locator('.right').evaluate(el => el.getBoundingClientRect().width), width);
+        assert.equal(await panel.evaluate(el => getComputedStyle(el).scrollbarGutter), 'stable');
+      }
+      const measure = () => views.evaluateAll(els => els.map(el => {
+        const button = el as HTMLElement;
+        const range = document.createRange();
+        range.selectNodeContents(button);
+        const label = range.getBoundingClientRect();
+        const bounds = button.getBoundingClientRect();
+        const row = button.parentElement!;
+        return {
+          x: button.offsetLeft, width: button.offsetWidth,
+          fits: label.left >= bounds.left + 1 && label.right <= bounds.right - 1 &&
+            row.scrollWidth <= row.clientWidth && button.scrollWidth <= button.clientWidth,
+        };
+      }));
+      const initial = await measure();
+      assert.ok(initial.every(b => b.fits), JSON.stringify(initial));
+      if (!phone) assert.ok(await panel.evaluate(el => el.scrollHeight > el.clientHeight));
+      await shot('collaboration-' + width);
+      for (const [index, content] of [[1,'.seats'], [2,'.organization'], [0,'.orbit canvas']] as const) {
+        await views.nth(index).click();
+        await panel.locator(content).first().waitFor();
+        assert.deepEqual(await measure(), initial);
+        if (!phone && index === 1) assert.ok(await panel.evaluate(el => el.scrollHeight === el.clientHeight));
+      }
+      await views.nth(1).click();
+      await tabs.filter({hasText:'Overview'}).click();
+      await members.click();
+      await panel.locator('.orbit canvas').waitFor();
+    }
+  });
+
 test('organization wheel zoom is pointer anchored and does not scroll the inspector', async t => {
   const { p, tab, button, size } = await open(t);
   await size(1310, 574);
@@ -1270,7 +1328,7 @@ test('work panel history revisits a report, folders and the prior scroll without
     await tab('成员').click();
     await button('组织结构').click();
     await back.click();
-    assert.equal(await button('工位').getAttribute('aria-pressed'), 'true');
+    assert.equal(await button('协作').getAttribute('aria-pressed'), 'true');
     await forward.click();
     assert.equal(await button('组织结构').getAttribute('aria-pressed'), 'true');
     await tab('共享板').click();
@@ -1689,7 +1747,7 @@ test('monitor dock fits even and odd pin counts at compact heights without clipp
     writeFileSync(snapshot, JSON.stringify({sampledAt:Date.now(), cards:Array(count).fill(card)}), {mode:0o600});
     targets.push({id, name:id, kind:'gpu', snapshot});
   }
-  const {p, app, button, close, closed} = await open(t, targets, false, undefined, {root});
+  const {p, app, button, close, closed, shot} = await open(t, targets, false, undefined, {root});
   app.work.connections!.probe = async provider => ({
     kind:'service', provider, state:'verified', account:{balance:1.234, freeCredit:0},
   });
@@ -1701,6 +1759,27 @@ test('monitor dock fits even and odd pin counts at compact heights without clipp
     });
   }
   await until(() => app.monitors.page(peer).items.every(m => m.reading));
+  await p.locator('nav .mon-host').waitFor();
+  await button('打开状态概览').click();
+  const center = p.locator('.sheet-monitors[open]');
+  const tabs = center.locator('.segments');
+  await center.locator('.mon-grid .mon-card').nth(5).waitFor();
+  await center.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  const bounds = () => Promise.all([center.boundingBox(), tabs.boundingBox()]);
+  const initial = await bounds();
+  assert.equal(initial[0]?.width, 872);
+  assert.equal(await center.locator('.monitor-overview').evaluate(el => el.scrollWidth > el.clientWidth), false);
+  await shot('monitors-overview');
+  await button('服务连接').click();
+  await center.getByText('服务器连接', {exact:true}).waitFor();
+  assert.equal(await center.getByRole('button', {name:'同步最新状态'}).count(), 0);
+  assert.deepEqual(await bounds(), initial);
+  await shot('monitors-services');
+  await button('状态概览').click();
+  await center.locator('.mon-grid').waitFor();
+  assert.deepEqual(await bounds(), initial);
+  await close();
+  await closed();
   const dock = p.locator('nav .mon-dock');
   const grip = dock.getByRole('separator', {name:'调整状态概览高度'});
   const sidebar = p.getByRole('separator', {name:'调整会话栏'});
@@ -4138,6 +4217,36 @@ test('desktop sheets from the left rail, composer and inspector frost only their
   await p.keyboard.press('Escape');
   await p.locator('.composer-buttons .context-trigger').click();
   await check('nativeContext');
+});
+
+test('desktop search keeps the dialog and input fixed while only results scroll', async t => {
+  const { p, button, size, cmd, shot } = await open(t);
+  for (let i = 0; i < 14; i++)
+    cmd('home', 'project', { projectId: 'lookup' + i, name: '资料组 ' + i, coordinatorName: 'Reader ' + i });
+  await size(1250, 630);
+  await p.emulateMedia({ reducedMotion: 'reduce' });
+  await button('搜索对话').click();
+  const dialog = p.locator('.sheet-search[open]');
+  const input = dialog.getByRole('searchbox');
+  await input.waitFor();
+  const bounds = () => Promise.all([dialog.boundingBox(), input.boundingBox()]);
+  const initial = await bounds();
+  const results = dialog.locator('.search-results');
+  await input.fill('资料组');
+  await results.locator('.item').nth(13).waitFor();
+  await shot('search-many');
+  assert.deepEqual(await bounds(), initial);
+  assert.ok(await results.evaluate(el => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollTop > 0;
+  }));
+  assert.deepEqual(await bounds(), initial);
+  await input.fill('no-matching-results');
+  await results.getByText('没有匹配的对话消息').waitFor();
+  assert.deepEqual(await bounds(), initial);
+  await shot('search-none');
+  await input.clear();
+  assert.deepEqual(await bounds(), initial);
 });
 
 test('desktop caption keeps both navigation and search clickable under the pet lane', async t => {

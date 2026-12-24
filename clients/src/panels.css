@@ -224,6 +224,13 @@
   box-shadow: var(--shadow);
   font-weight: 550;
 }
+/* Reserve each label's full width before distributing extra space.
+   Selection changes the fill and ink, never the measured text width. */
+.team-views button {
+  min-width: max-content;
+  padding-inline: clamp(3px, 2cqw, 7px);
+  font-weight: 550;
+}
 .seats {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));

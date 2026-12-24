@@ -62,9 +62,10 @@ export function usePreview() {
     if (!el || prior.current === undefined) return;
     active.current?.cancel();
     const height = el.getBoundingClientRect().height;
+    // Unlike clip, hidden preserves a stable scrollbar gutter mid-animation.
     active.current = el.animate([
-      { height: prior.current + 'px', opacity: .75, overflow: 'clip' },
-      { height: height + 'px', opacity: 1, overflow: 'clip' },
+      { height: prior.current + 'px', opacity: .75, overflow: 'hidden' },
+      { height: height + 'px', opacity: 1, overflow: 'hidden' },
     ], timing);
     prior.current = undefined;
   }, [full]);

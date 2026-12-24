@@ -366,12 +366,13 @@ function Connections() {
   );
 }
 export function MonitorCenter({ connections = false }: { connections?: boolean }) {
-  const { open } = useUI();
+  const { open, phone } = useUI();
   const { items, ready, manage, error } = useMonitors();
   const [services, switchTo] = useState(connections);
+  const overview = !services && ready && !error;
   const live = items.filter((m) => m.settings);
   return (
-    <div className="form">
+    <div className="form monitor-center">
       <div className="segments">
         <button aria-pressed={!services} onClick={() => switchTo(false)}>
           {tr("状态概览")}
@@ -380,32 +381,35 @@ export function MonitorCenter({ connections = false }: { connections?: boolean }
           {tr("服务连接")}
         </button>
       </div>
-      {services ? (
-        <Connections />
-      ) : !ready || error ? (
-        <Problem />
-      ) : (
-        <>
-          <div className="row">
-            <h3 className="fill">
-              {tr("监控项")} <small>{live.length}</small>
-              <SyncStatus />
-            </h3>
-            {manage && (
-              <button className="link" onClick={() => open({ kind: 'monitorAdd' })}>
-                <Plus size={14} />
-                {tr("添加监控")}
-              </button>
-            )}
-            <SyncButton />
-          </div>
-          <div className="mon-grid" data-count={Math.min(4, live.length)}>
-            {live.map((m) => (
-              <Card item={m} key={m.id} />
-            ))}
-          </div>
-          <small>{tr("图钉只影响此设备的左栏显示。")}{!manage && tr('请使用管理设备更改监控设置。')}</small>
-        </>
+      {(!phone || overview) && (
+        <div className="form scroll monitor-overview" inert={!overview}>
+          {ready && <>
+            <div className="row">
+              <h3 className="fill">
+                {tr("监控项")} <small>{live.length}</small>
+                <SyncStatus />
+              </h3>
+              {manage && (
+                <button className="link" onClick={() => open({ kind: 'monitorAdd' })}>
+                  <Plus size={14} />
+                  {tr("添加监控")}
+                </button>
+              )}
+              <SyncButton />
+            </div>
+            <div className="mon-grid" data-count={Math.min(4, live.length)}>
+              {live.map((m) => (
+                <Card item={m} key={m.id} />
+              ))}
+            </div>
+            <small>{tr("图钉只影响此设备的左栏显示。")}{!manage && tr('请使用管理设备更改监控设置。')}</small>
+          </>}
+        </div>
+      )}
+      {!overview && (
+        <div className="form scroll monitor-overlay" key={services ? 'services' : 'problem'}>
+          {services ? <Connections /> : <Problem />}
+        </div>
       )}
     </div>
   );

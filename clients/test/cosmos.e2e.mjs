@@ -350,7 +350,7 @@ try {
       await records
         .locator('.record-rows > *')
         .evaluateAll((els) => els.slice(0, 3).map((el) => el.className)),
-      ['record-task', 'record-note', 'record-task'],
+      mobile ? ['record-task', 'record-note', 'record-task'] : ['record-task'],
     );
     if (mobile) {
       assert.equal(await toggle.count(), 0);
@@ -358,14 +358,18 @@ try {
       assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
       for (const i of [0, 1, 2]) {
         await click(filter.nth(i));
-        assert.equal(await records.locator('.record-rows > *').count(), 3);
-        assert.equal(await rows.count(), [2, 3, 0][i]);
+        assert.equal(await records.locator('.record-rows > *').count(), 1);
+        assert.equal(await rows.count(), i === 2 ? 0 : 1);
+        const latest = await records.locator('.record-rows > *').innerText();
+        await click(toggle);
+        assert.equal(await records.locator('.record-rows > *').first().innerText(), latest);
+        await click(toggle);
       }
       await click(filter.first());
       await click(toggle);
       assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
       await click(toggle);
-      assert.equal(await records.locator('.record-rows > *').count(), 3);
+      assert.equal(await records.locator('.record-rows > *').count(), 1);
       await click(toggle);
     }
     assert.equal(await rows.count(), 39);
@@ -397,7 +401,7 @@ try {
     );
     assert.equal(await page.locator('.orbit-selection small').innerText(), '归属 Atlas');
     assert.equal(
-      await page.locator('[data-vault=Athena]').getAttribute('title'),
+      await page.locator('[data-vault=Athena]').getAttribute('data-hint'),
       '展开 Athena 的 8 个归档 Worker',
     );
     await page.evaluate(() => window.render('warm', false));

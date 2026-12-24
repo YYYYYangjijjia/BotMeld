@@ -32,6 +32,9 @@ export type PanelRoute = {
   boardView?: string;
   full: boolean;
 };
+export function teamViewFor(route: PanelRoute) {
+  return route.teamView ?? (route.kind === 'project' ? 'live' : 'seats');
+}
 export type HomePage = 'messages' | 'projects' | 'me';
 export type Audience = { team: boolean; mentions: string[] };
 export type Sheet =
