@@ -46,7 +46,7 @@
   z-index: 1;
   left: 14px;
   bottom: 0;
-  width: calc((var(--available) - var(--rail-gap)) * var(--rail-share));
+  width: calc((100% - var(--list-insets) - var(--rail-gap)) * var(--rail-share));
   transform: translateX(calc((100% + var(--rail-gap)) * (var(--rail-progress) - 1)));
   translate: 0 var(--pull);
   transition: translate var(--return);

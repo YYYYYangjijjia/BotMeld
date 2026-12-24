@@ -42,6 +42,7 @@ export function TitlePet({ bar, island }: Props) {
         className="title-pet"
         aria-label={tr('顶栏陪伴小宠')}
         aria-description={tr('点一下唤醒，拖动后松手甩出')}
+        data-hint=""
       >
         <span className="pet-trail" />
         <svg className="pet-body" width="18" height="18" viewBox="-4 -4 108 108" aria-hidden="true">

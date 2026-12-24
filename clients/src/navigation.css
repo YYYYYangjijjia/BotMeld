@@ -454,10 +454,16 @@ html[data-platform=windows] .global:has(> .fold) {
   flex: none;
   width: var(--dot);
   height: var(--dot);
+  position: relative;
+  overflow: hidden;
   border-radius: 50%;
-  border: 1px solid rgb(128 128 128 / 34%);
-  background: linear-gradient(135deg, var(--sample1) 50%, var(--sample2) 50%);
   transition: transform 140ms var(--ease-standard), box-shadow 140ms;
+}
+.sample::before {
+  content: '';
+  position: absolute;
+  inset: -10%;
+  background: linear-gradient(135deg, var(--sample1) calc(50% - .5px), var(--sample2) calc(50% + .5px));
 }
 .swatches [aria-pressed=true] .sample {
   box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--accent);

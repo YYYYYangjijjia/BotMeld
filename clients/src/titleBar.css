@@ -227,6 +227,9 @@
   }
   &[data-kind=pending] i { color: var(--warn); }
   &[data-kind=offline] i { color: var(--muted); }
+  /* Give the descenders in “Connecting” room during the impact squash.
+     Keep the dot, hit box and collision geometry centred. */
+  & > [role=status] > span { line-height: 16px; padding-bottom: 2px; }
 }
 .bar-fiber {
   position: absolute;
