@@ -1,0 +1,172 @@
+/* The inbox remains the first item in the existing scroll view. Only the
+   conversation column gives up space, keeping its right edge stationary. */
+@property --rail-progress {
+  syntax: '<number>';
+  initial-value: 0;
+  inherits: true;
+}
+.mobile-home[data-overview] { --overview: 1; }
+.mobile-page[data-view='messages'] {
+  --rail-progress: var(--overview, 0);
+  --rail-gap: 11px;
+  --rail-share: .381966;
+  --fold: clamp(0, (var(--rail-progress) - .28) / .60, 1);
+  --fade: clamp(0, (var(--rail-progress) - .04) / .41, 1);
+  --team-fade: clamp(0, (var(--rail-progress) - .11) / .51, 1);
+  & > .scroll { position: relative; overflow-anchor: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace:not([data-drag]) .mobile-page[data-view='messages'] {
+    transition: --rail-progress 280ms cubic-bezier(.2, .8, .25, 1);
+  }
+}
+.message-rows {
+  margin-inline-start: calc(((100% - var(--rail-gap)) * var(--rail-share) + var(--rail-gap)) * var(--rail-progress));
+}
+.rail-toggle:not(:focus-visible) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  clip-path: inset(50%);
+}
+.rail-toggle:focus-visible {
+  position: absolute;
+  z-index: 3;
+  right: 104px;
+  top: 20px;
+  width: 26px;
+  min-height: 26px;
+  padding: 0;
+  background: var(--card);
+}
+.message-rail {
+  position: absolute;
+  z-index: 1;
+  left: 14px;
+  bottom: 0;
+  width: calc((var(--available) - var(--rail-gap)) * var(--rail-share));
+  transform: translateX(calc((100% + var(--rail-gap)) * (var(--rail-progress) - 1)));
+  translate: 0 var(--pull);
+  transition: translate var(--return);
+  opacity: clamp(0, var(--rail-progress) * 2, 1);
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  touch-action: pan-y pinch-zoom;
+  container-type: inline-size;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.message-rail[inert] { pointer-events: none; }
+.message-rail .mon-mini {
+  grid-template-columns: minmax(0, 1fr);
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  gap: 7px;
+}
+.message-rail .mon-card {
+  min-height: 68px;
+  padding: 7px 9px;
+  gap: 3px;
+  background: var(--soft);
+  line-height: 16px;
+  font-size: 12px;
+  & small { font-size: 12px; line-height: inherit; }
+  & .mon-stats { flex-direction: column; align-items: stretch; gap: 2px; }
+  & .mon-strips { margin-top: auto; }
+  & .mon-name svg { display: none; }
+  & .mon-host { flex-direction: column; gap: 0; }
+  & .mon-host .mon-track { display: none; }
+}
+[data-duotone] .message-rail :is(.mon-host, .mon-stats) b {
+  color: color-mix(in srgb, var(--bm-text-button, var(--accent)) 85%, var(--ink));
+}
+@container (width < 130px) {
+  .message-rail .mon-card { padding-inline: 6px; }
+  .message-rail .mon-card .mon-free { font-size: 11px; }
+  .message-rail .mon-free > span:first-child { display: none; }
+  .message-rail .mon-free > span + span { display: inline; }
+}
+.rail-balances {
+  margin-top: 12px;
+  padding-bottom: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  & time {
+    display: block;
+    white-space: nowrap;
+    color: var(--dim);
+    font-size: min(12px, 8.5cqi);
+    line-height: 17px;
+    margin-bottom: 4px;
+  }
+}
+.rail-engines {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(32%, 1fr));
+  justify-items: center;
+}
+
+/* Use the existing row geometry and the existing separator at the pin boundary.
+   Short text always stays fully opaque. */
+.message-rows .mobile-contact[data-after-pins] .mobile-record::before {
+  border: 0;
+  height: 1.5px;
+  color: var(--bm-text-button, var(--accent));
+  background: linear-gradient(to right, color-mix(in srgb, currentColor 22%, transparent),
+    currentColor 43%, currentColor 57%, color-mix(in srgb, currentColor 22%, transparent));
+}
+.message-rows .preview:not(:has(.badge)) { padding-inline-end: 28px; }
+.message-rows .preview small[data-overflow] {
+  --tail: min(48%, 3.4em);
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - var(--tail)), #0005);
+  mask-image: linear-gradient(to right, black calc(100% - var(--tail)), #0005);
+}
+.mobile-record .scope-tag.project-tag {
+  position: relative;
+  padding-inline: calc(5px * (1 - var(--fold)));
+  max-width: calc(37% * (1 - var(--fold)) + 21px * var(--fold));
+  min-width: calc(21px * var(--fold));
+  background: color-mix(in srgb, var(--tint) calc(var(--fold) * 100%), var(--bm-tag-fill, var(--soft)));
+  & .clip {
+    color: var(--bm-tag-ink, inherit);
+    display: block;
+    opacity: calc(1 - var(--fade));
+    transform-origin: left center;
+    transform: scale(calc(1 - .12 * var(--fade)));
+  }
+  & svg {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    color: var(--bm-text-button, var(--accent));
+    opacity: clamp(0, (var(--rail-progress) - .24) / .37, 1);
+    transform: scale(calc(.7 + .3 * var(--fold)));
+  }
+}
+.message-rows .nested .nav-title small {
+  max-width: calc(48% * (1 - var(--fold)));
+  margin-inline-end: calc(-7px * var(--fold));
+  opacity: calc(1 - var(--fade));
+}
+.message-rows .project-fold > .clip {
+  opacity: calc(1 - var(--team-fade));
+  transform-origin: left center;
+  transform: translateX(calc(-5px * var(--team-fade))) scale(calc(1 - .06 * var(--team-fade)));
+}
+.message-rows .project-fold .team-hint span {
+  overflow: hidden;
+  max-width: calc(100px * (1 - var(--team-fade)));
+  opacity: calc(1 - var(--team-fade));
+}
+/* Allow room for two 9+ counts as the label disappears on small phones. */
+@media (max-width: 410px) {
+  .message-rows .project-fold:has(.pending + .unread) {
+    & > .clip { margin-inline-end: calc(-4px * var(--team-fade)); }
+    & .avatar + .avatar { margin-left: calc(-5px - 3px * var(--team-fade)); }
+    & .team-hint::before { margin-right: calc(4px - var(--team-fade) * 1px); }
+  }
+}

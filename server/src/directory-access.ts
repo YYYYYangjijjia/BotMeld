@@ -780,9 +780,13 @@ export class DirectoryAccess {
       required,
     });
     const member = this.ledger.actor(state.id);
-    const remote = member?.scope.kind === 'project' && this.app.work.jobs?.hasFileRoot(member.scope.id);
+    // Native sessions can retain their initial tool names and parameter schemas.
+    // Keep the tools stable while the live project/node permissions change.
+    const ssh = member && !member.quick && this.app.monitors.hasSshNodes;
+    const remote = ssh || (member?.scope.kind === 'project' && this.app.work.jobs?.hasFileRoot(member.scope.id));
     return [
       ...(remote ? [this.remote.tool(state)] : []),
+      ...(ssh && member.role === 'bot' ? [this.remote.registrationTool(state)] : []),
       {
         name: 'directory_request',
         description:

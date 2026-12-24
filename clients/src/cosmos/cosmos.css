@@ -360,6 +360,21 @@
   background: var(--soft);
   font-weight: 600;
 }
+.cosmos-records header .record-toggle {
+  color: var(--dim);
+  padding-inline: 4px;
+  flex: none;
+}
+.record-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.cosmos-records:has(.record-toggle) header {
+  gap: 2px;
+  padding-inline: 5px;
+}
+.cosmos-records:has(.record-toggle) header button[aria-pressed] {
+  padding-inline: clamp(2px, 1cqi, 8px);
+}
 .cosmos-records small {
   font-size: 11px;
   color: var(--dim);
@@ -369,6 +384,10 @@
   overflow: auto;
   overscroll-behavior: contain;
   padding: 0 8px;
+}
+.record-rows[data-preview='true'] {
+  max-height: none;
+  overflow: visible;
 }
 .record-rows > * + * {
   border-top: 1px solid var(--line);

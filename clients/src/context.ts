@@ -42,7 +42,7 @@ export type Sheet =
     }
   | { kind: 'subscribe'; rule?: import('./api.ts').Rule; memberId?: string }
   | { kind: 'postAttributes'; value: import('./api.ts').Attributes; save: (a: import('./api.ts').Attributes) => void }
-  | { kind: 'engine'; usageOnly?: boolean }
+  | { kind: 'engine'; usageOnly?: boolean; provider?: Member['provider'] }
   | { kind: 'nativeContext'; sessionId: string; provider?: Member['provider']; anchor?: {top:number;right:number} }
   | { kind: 'monitors'; connections?: boolean }
   | { kind: 'connections'; memberId?: string; projectId?: string; serviceId?: string; tab?: 'details' | 'tools' | 'edit' | 'usage' }
@@ -97,11 +97,13 @@ export const themes = [
   ['mist', '雾蓝'], ['warm', '暖陶'], ['astral', '星砚雅青'],
   ['graphite', '墨韵白'], ['rose', '绯樱砚'], ['wisteria', '紫藤雾'],
   ['yuzu', '暮紫青柠', '撞色'], ['jade', '石绿鎏金', '撞色'],
+  ['berry', '莓粉青柠', '撞色'], ['inkrose', '烟粉墨银', '撞色'],
 ] as const;
 export type Theme = typeof themes[number][0];
 type Workspace = {
   phone: boolean;
   ambient?: ReturnType<typeof import('./Ambient.tsx').useAmbient>;
+  titlePet?: { enabled: boolean; set(enabled: boolean): void };
   client: Client;
   api: Api;
   data: Data;

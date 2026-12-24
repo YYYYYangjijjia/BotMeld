@@ -1,18 +1,24 @@
 import { tr } from './locale.ts';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { useUI } from './context.ts';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRead, useUI } from './context.ts';
 import type { Message, Results } from './api.ts';
 
 export type Monitor = Results['monitors']['items'][number];
 export type Proposal = Results['monitors']['proposals'][number];
 type Page = Results['monitors'];
+type Sync = { busy: boolean; before: Monitor[] };
+const feedbackMs = 2000;
 type Preferences = { pins: string[]; collapsed: boolean; height?: number };
+export const connectionPinKey = (id: string) => 'connection:' + id;
 const MonitorContext = createContext<{
   items: Monitor[];
+  services: Results['connections']['services'];
   error?: string;
   ready: boolean;
   manage: boolean;
+  sync?: Sync;
   refresh: () => void;
+  invalidate: () => void;
   prefs: Preferences;
   setPrefs: (p: Preferences) => void;
 } | null>(null);
@@ -35,6 +41,12 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
   const { api, online, data, say, home } = useUI();
   const key = 'monitors:' + data.account?.instanceId + ':' + data.account?.deviceId;
   const [prefs, change] = useState(() => readPrefs(key));
+  // The navigation drawer and the message rail share one read. Only IDs persist.
+  const showServices = online && home.connections && data.account?.manage &&
+    prefs.pins.some(id => id.startsWith(connectionPinKey('')));
+  const { value: connections } = useRead(
+    'connection-pins:' + data.connectionRevision, () => api.call('connections'), false, !!showServices,
+  );
   function setPrefs(p: Preferences) {
     change(p);
     try {
@@ -46,7 +58,19 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
   const [page, update] = useState<Page & { checked: number }>();
   const [error, fail] = useState<string>();
   const [epoch, reload] = useState(0);
-  const refresh = () => reload((n) => n + 1);
+  const [sync, setSync] = useState<Sync>();
+  const readNow = useRef<(() => void) | undefined>(undefined);
+  // Overview and details share one server snapshot, including any read in flight.
+  function refresh() {
+    if (sync || !readNow.current) return;
+    setSync({ busy: true, before: page?.items ?? [] });
+    readNow.current();
+  }
+  useEffect(() => {
+    if (!sync || sync.busy) return;
+    const timer = window.setTimeout(() => setSync(undefined), feedbackMs);
+    return () => window.clearTimeout(timer);
+  }, [sync]);
   const [visible, show] = useState(() => !document.hidden);
   useEffect(() => {
     const onChange = () => show(!document.hidden);
@@ -55,12 +79,17 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     if (!online || !visible) {
+      setSync(undefined);
       fail(tr('正在同步'));
       return;
     }
     let cancelled = false,
+      reading = false,
       timer = 0;
     async function fetchStatus() {
+      if (reading) return;
+      reading = true;
+      window.clearTimeout(timer);
       const start = performance.now();
       try {
         const next = await api.call('monitors', home.serviceMonitors ? {services: '1'} : undefined);
@@ -92,10 +121,15 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
         const old = e instanceof Error && ['not_found', 'monitor_version'].includes(e.message);
         fail(old ? tr('服务器暂不支持监控，请更新 Server') : tr('暂时无法读取监控'));
         timer = window.setTimeout(fetchStatus, old ? 60_000 : 15_000);
+      } finally {
+        reading = false;
+        if (!cancelled) setSync(s => s?.busy ? { ...s, busy: false } : s);
       }
     }
+    readNow.current = fetchStatus;
     void fetchStatus();
     return () => {
+      readNow.current = undefined;
       cancelled = true;
       window.clearTimeout(timer);
     };
@@ -133,12 +167,17 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
     <MonitorContext
       value={{
         items: items ?? [],
+        services: showServices && connections
+          ? connections.services.filter(s => prefs.pins.includes(connectionPinKey(s.serviceId))) : [],
         ready: !!page,
         error: problem,
         manage: page?.manage === true,
         prefs,
         setPrefs,
+        sync,
         refresh,
+        // A settings write always needs a fresh read, even during manual feedback.
+        invalidate: () => reload(n => n + 1),
       }}
     >
       <Proposals value={problem ? [] : (page?.proposals ?? [])}>{children}</Proposals>

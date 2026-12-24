@@ -156,7 +156,7 @@ export class Client {
   private reconnectTimer?: ReturnType<typeof setTimeout>;
   private timer?: ReturnType<typeof setTimeout>;
   private saveTimer?: ReturnType<typeof setTimeout>;
-  private refreshing = false;
+  private refreshing?: Promise<void>;
   private attentionRevision = 0;
   private attentionTimer?: ReturnType<typeof setTimeout>;
   private dirty = false;
@@ -731,6 +731,16 @@ export class Client {
       else this.warn(error);
     }
   }
+  // Pulling the home list joins a live workspace read without forcing a
+  // timeline reload or queuing a second identical sync behind it.
+  async refreshHome() {
+    if (this.data.status === 'offline') return this.connect();
+    if (this.data.status !== 'ready') return;
+    if (this.refreshing) return this.refreshing;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    return this.refresh(false);
+  }
   async refresh(force = true) {
     if (this.data.status !== 'ready') return;
     if (force) this.pageDirty = true;
@@ -740,7 +750,16 @@ export class Client {
       return;
     }
     this.dirty = false;
-    this.refreshing = true;
+    this.refreshing = this.refreshWorkspace();
+    try {
+      await this.refreshing;
+    } finally {
+      this.refreshing = undefined;
+      if (this.dirty) this.schedule(20);
+    }
+    await reading;
+  }
+  private async refreshWorkspace() {
     const g = this.generation,
       selected = this.data.selected,
       selection = this.selection, scope = this.data.scopeVersion, recovery = this.recoveryRead;
@@ -805,11 +824,7 @@ export class Client {
       if (stale()) return;
       if (networkProblem(e) || locked.includes(code(e))) this.lost(e);
       else this.warn(e);
-    } finally {
-      this.refreshing = false;
-      if (this.dirty) this.schedule(20);
     }
-    await reading;
   }
   async loadBoard(m: Member) {
     const query = { memberId: m.id, projectId: m.scope.id };

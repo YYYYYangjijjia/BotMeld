@@ -467,7 +467,7 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
                 details: !history && call.getBool("details") == true, history: history)
             guard generation == epoch else { throw Failure("not_paired") }
             return output
-        case "savePhoto", "saveFile":
+        case "savePhoto", "saveFile", "shareImage":
             let name = text("name"), content = text("content")
             guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains("\\"),
                   name.utf8.count <= 255, name.rangeOfCharacter(from: .controlCharacters) == nil,
@@ -489,12 +489,22 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             }
             guard let controller = bridge?.viewController, controller.presentedViewController == nil
             else { throw Failure("save_failed") }
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-            defer { try? FileManager.default.removeItem(at: folder) }
-            let file = folder.appendingPathComponent(name)
-            try bytes.write(to: file, options: [.atomic, .completeFileProtection])
-            let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+            var folder: URL?
+            defer { if let folder = folder { try? FileManager.default.removeItem(at: folder) } }
+            let item: Any
+            if action == "shareImage" {
+                // Advertise an image to messaging apps, not a generic file.
+                guard let image = UIImage(data: bytes) else { throw Failure("save_failed") }
+                item = image
+            } else {
+                let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+                folder = temp
+                let file = temp.appendingPathComponent(name)
+                try bytes.write(to: file, options: [.atomic, .completeFileProtection])
+                item = file
+            }
+            let share = UIActivityViewController(activityItems: [item], applicationActivities: nil)
             if let popover = share.popoverPresentationController {
                 popover.sourceView = controller.view
                 popover.sourceRect = CGRect(x: controller.view.bounds.midX, y: controller.view.bounds.midY, width: 1, height: 1)

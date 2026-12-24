@@ -30,6 +30,7 @@ const purposes: Record<string, string> = {
   memory_read: '长期记忆 recall memory',
   memory_write: '写入项目记忆 保存项目决定 save project memory',
   remote_files: '远程目录 SSH 实验盘 权重 清理 授权 文件占用 磁盘 remote files cleanup permissions',
+  remote_register: 'SSH 远程工作目录 自助登记 绑定 改绑 修改 解绑 解除绑定 项目 节点 register change unbind project workspace directory',
   directory_files: '服务器文件目录 server files',
   directory_inspect: '磁盘空间 目录容量 文件大小 大文件 元数据 disk usage storage metadata',
   attachment_read: '阅读附件 图片 提取 PDF 文本 extract document image',

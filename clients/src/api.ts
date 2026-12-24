@@ -112,6 +112,8 @@ export type Message = Timeline['messages'][number];
 export type Tool = Timeline['tools'][number];
 export type Issue = ReturnType<Runtime['decisions']['list']>['items'][number];
 export type Attention = ReturnType<Runtime['inbox']['page']>['items'][number];
+// The default Codex provider is omitted on the wire.
+export const chatProviders = [undefined, 'claude', 'antigravity'] as const;
 export const providerName = (provider?: Member['provider'] | 'codex') => provider === 'claude' ? 'Claude Code' : provider === 'antigravity' ? 'Antigravity' : 'Codex';
 export type Engine = Awaited<ReturnType<Runtime['inspect']>>;
 export type HarnessView = ReturnType<NonNullable<Runtime['harness']>['read']>;

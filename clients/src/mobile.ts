@@ -213,6 +213,7 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'))
     kind: 'ios',
     voice,
     savePhoto: (name, bytes) => call('savePhoto', { name, content: encode(bytes) }),
+    shareImage: (name, bytes) => call('shareImage', { name, content: encode(bytes) }),
     previewCache: command => cache('previewCache', command),
     historyCache: (command, deviceId, instanceId) => cache('historyCache', command, { deviceId, instanceId }),
     saveFile: (name, bytes) => call('saveFile', { name, content: encode(bytes) }),

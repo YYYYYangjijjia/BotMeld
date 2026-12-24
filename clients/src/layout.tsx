@@ -133,6 +133,16 @@ const layoutWidth = () =>
     ? Math.min(innerWidth, 809)
     : innerWidth;
 
+// Closing restores the saved preference, which may differ from the last
+// dragged width. Keep that last layout on screen until it has slid out.
+function useDockContent(width: number, overlay: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (overlay || width) ref.current!.style.minWidth = overlay ? '' : width + 'px';
+  }, [width, overlay]);
+  return ref;
+}
+
 export function useLayout(active: boolean) {
   const [size, setSize] = useState(layoutWidth);
   const [config, update] = useState(initial);
@@ -140,6 +150,8 @@ export function useLayout(active: boolean) {
   const [motion, animate] = useState(true);
   const { left, right, narrow, compact } = measure(size, config, active);
   const expanded = right > 0 && config.right === 'full';
+  const navContent = useDockContent(left, narrow);
+  const panelContent = useDockContent(expanded ? 0 : right, compact);
   const cancel = useRef<() => void>(undefined);
   useEffect(() => {
     const observer = () => {
@@ -195,7 +207,9 @@ export function useLayout(active: boolean) {
       if (ev.pointerId !== key || (!didMove && Math.abs(ev.clientX - from) < 3)) return;
       didMove = true;
       const next = resize(size, config, side, base + sign * (ev.clientX - from), last[side], active);
-      animate(last[side] !== next[side] || next[side] !== 'open');
+      // Pointer moves inside the snap zone must not cut short a reversal.
+      if (last[side] === next[side] && last.width[side] === next.width[side]) return;
+      animate(last[side] !== next[side]);
       update(next);
       last = next;
     };
@@ -273,6 +287,9 @@ export function useLayout(active: boolean) {
   return {
     drawer,
     expanded,
+    tight: !expanded && size - left - right < 560,
+    navContent,
+    panelContent,
     narrow: compact,
     phone: narrow,
     left: !!left || drawer === 'left',
@@ -288,6 +305,9 @@ export function useLayout(active: boolean) {
       (motion ? 'ease ' : '') +
       (drawer ? 'show-' + drawer : '') +
       (expanded ? ' expanded' : ''),
-    style: { '--left': left + 'px', '--right': right + 'px' } as CSSProperties,
+    style: {
+      '--left': left + 'px', '--right': right + 'px',
+      '--chat-min': chat + 'px',
+    } as CSSProperties,
   };
 }

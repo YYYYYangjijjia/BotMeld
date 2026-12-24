@@ -1,3 +1,11 @@
+.mon-sync:disabled {
+  opacity: 1;
+  color: var(--bm-text-button, var(--accent));
+  background: var(--tint);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mon-sync[aria-busy=true] svg { animation: rotate 1s linear infinite; }
+}
 .mon-dock {
   flex: none;
   padding: 3px 14px 6px;

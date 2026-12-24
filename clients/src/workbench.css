@@ -143,12 +143,13 @@
   flex: 0 1 61px;
   min-width: 39px;
   position: relative;
-  padding: 5px 1px 4px;
-  gap: 7px;
+  /* Reserve the crown above the portrait within the original row height. */
+  padding: 12px 1px 2px;
+  gap: 2px;
   font-size: clamp(11px, 3.3cqw, 12px);
 }
 .team-roster > .icon {
-  margin-top: 5px;
+  margin-top: 12px;
   width: 37px;
   height: 37px;
   border-radius: 50%;
@@ -165,16 +166,22 @@
 }
 .team-roster .roster-lead {
   position: absolute;
-  top: 36px;
+  top: 0;
   left: 50%;
   transform: translateX(-50%);
+  height: 12px;
+  color: var(--bm-text-button, var(--accent));
+  fill: color-mix(in srgb, currentColor 22%, transparent);
+  pointer-events: none;
+}
+.team-roster .roster-lead:has(+ .badge) {
+  left: min(50%, 100% - 28px);
+}
+.team-roster .roster-lead + .badge {
+  min-width: 16px;
+  height: 16px;
+  padding-inline: 2px;
   font-size: 10px;
-  line-height: 13px;
-  white-space: nowrap;
-  border-radius: 6px;
-  padding-inline: 4px;
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, var(--paper));
 }
 .seat .seat-work {
   width: 100%;
@@ -379,4 +386,41 @@
     flex: 1;
     min-width: 0;
   }
+}
+
+/* The grid clips each pane from its outside edge. Its contents travel
+   with the divider without collapsing text, cards or container queries. */
+.nav-content, .stage-content, .panel-content { display: contents; }
+@media (width >= 810px) {
+  .workspace > .left > .nav-content {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    align-self: flex-end;
+  }
+}
+@media (width >= 1080px) {
+  .workspace > .stage > .stage-content,
+  .workspace > .right > .panel-content {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+  .stage-content {
+    position: relative;
+    min-width: var(--chat-min);
+    container: stage / inline-size;
+  }
+  .panel-content { container: panel / inline-size; }
+  .workspace { --dock-motion: 220ms cubic-bezier(.22, 1, .36, 1); }
+}
+@media (810px <= width < 1080px) {
+  .workspace > .right, .workspace.show-right > .right {
+    animation: none;
+    transition: transform 210ms var(--ease-standard), opacity 160ms, visibility 210ms;
+  }
+  .workspace > .right[inert] { transform: translateX(36px); opacity: 0; }
 }

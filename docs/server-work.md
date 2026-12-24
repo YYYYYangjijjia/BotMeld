@@ -237,7 +237,14 @@ Claude Code Bash 和 Antigravity execute 最长支持 32,768 个 UTF-16 代码�
 
 ### 项目脚本授权
 
-可选环境变量 BOTMELD_JOB_NODES_FILE 指向工作区外的私有 JSON 数组文件（0600）。每一项指定 projectId、nodeId、host 和 root。nodeId 必须引用已启用的 SSH GPU 监控，且在「远程作业与文件访问」中勾选该项目，host 为该监控相同的 SSH 别名，root 为远端用户主目录下的项目相对路径。只配置可信且允许执行代码的项目。所有项目默认可查看 GPU 采样，查看不会授予启动权限。
+项目的远程工作目录按项目和 SSH 节点登记。同一节点可供多个项目使用。先在[监控详情](monitoring.md)为该项目开启远程访问。所有项目默认可查看 GPU 采样，查看不会授予启动权限。只为可信且允许执行代码的项目开放作业功能。
+
+- 管理端按项目和节点开启「Bot 自助登记」。每个项目在一个节点上有一个共享工作目录。项目 Bot 先调用 `remote_files` 的 `catalog`，从 `registrations` 取出目标的 `nodeId` 和 `revision`，再调用 `remote_register`。无需逐次审批。Bot 不传入 SSH 地址、账号、密钥或项目 ID。
+- Global Bot 在已启用的 SSH 节点上默认可以自助登记，使用相同的目录和作业工具。每个 Global Bot 在每个节点上有一个独立绑定，不继承项目目录。它可以派自己的 Worker 执行远程实验，跟踪并停止自己的受管作业。Worker 只能启动派工时指定的远程实验。
+- 新增或改绑使用 `action=set`（默认），传入 `nodeId` 和 `path`，例如 `~/Lab/Study`。改绑须附最新 `revision`。目录必须已经存在于 SSH 账号主目录下。Server 只读探测目录，检查归属、路径和符号链接，拒绝和同一 SSH 别名下其他项目或 Global Bot 已登记的目录相同或互相包含的路径。
+- 解绑使用 `action=unbind`，传入 `nodeId` 和最新 `revision`，省略 `path`。解绑只移除当前绑定，无需连接 SSH，不删除任何目录或文件，也不停止运行中的作业。重复解绑返回 `already_unbound`。即使原来有配置文件默认值，也会保持未绑定，直到重新登记或移除整个监控配置。
+- 可继续用环境变量 `BOTMELD_JOB_NODES_FILE` 指向工作区外的私有 JSON 数组文件（0600）。每项包含 `projectId`、`nodeId`、`host` 和 `root`。节点应为已启用的 SSH GPU 监控，主机名与监控的 SSH 别名一致，路径相对远端用户主目录。
+- 自助登记保存在监控配置中，优先于同项目同节点的文件默认值。变更即时生效，无需重启。重复登记同一路径保持不变。更换已有目录需使用最新版本，冲突后先刷新目录并核对其他成员的变更。旧目录的授权和未启动作业不会转移到新目录，原有只读限制继续约束对应路径。已启动作业仍按原作业标识跟踪。
 
 派工 Bot 在 work_list 的 computeNodes 选择节点。work_delegate 或 work_assign 的 experiment 接受 nodeId、相对项目根的 script（.py 或 .sh）、可选 cwd、args 与项目内 python 解释器路径。Worker 查询 work_job status，再用 start 和 delegated=true 一次性启动，不能改脚本、参数或切换节点。登记与启动之间重新核对授权版本。参数按原样传入，不经 shell 展开。作业脚本和依赖本身在远端账号下运行，请保护它们，参数中不要放凭据。网络中断时保留标识，不从头运行脚本。更换远程脚本或参数请发起新委派。
 
@@ -267,6 +274,8 @@ Claude Code Bash 和 Antigravity execute 最长支持 32,768 个 UTF-16 代码�
 作业宿主在 `~/.local/state/botmeld-jobs` 下保留状态、进度和最多 1 MiB 的合并输出。原始日志不会自动传回客户端或模型。作业目录不要在执行中清理。监控与命令授权分开设置，关联方式见[计算资源](monitoring.md#项目计算资源)。
 
 ### 设计依据与验证
+
+远程目录登记主要参考 T3 Code 的 `machine-switch-reads-workspace-default.e2e.ts`，同一项目在不同机器上分别选择目录。Agentix 的 `swarmd/src/board.ts` 将机器和目录记录在 Agent 上，Global Bot 的独立绑定主要参考这一点。OpenMausBot 的 `SshHostCombobox.tsx` 提供已知主机选择，也允许自由输入地址。BotMeld 沿用已有 SSH 别名，目录由同项目共享。所查代码未见可直接复用的项目与节点双重授权。自助登记和并发测试见 `server/test/remote-files.test.ts`，管理端联动测试见 `clients/test/flows.e2e.ts`。
 
 主要参考 T3 Code 的 `ProviderRuntimeRecoveryService.ts` 和 `ScheduledTaskService.ts` 对未确认停止与执行结果的区分。Agentix 的 `swarmd/src/board.ts` 和 `runner/runner.py` 提供了主动停止、恢复上限和排队去重的参考。OpenMausBot 的 `server/runtime-coordinator.ts` 有等待与继续处理的先例。共享界面参考 Matrix Rust SDK 的 `sync_service.rs`，从同一份服务端状态恢复展示。沿用 BotMeld 的 SQLite 任务账本、审批、回执、共享板和派工机制。不同节点的进程身份校验、落盘作业回执和升级检查需要单独实现。
 

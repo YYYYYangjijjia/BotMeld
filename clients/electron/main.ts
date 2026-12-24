@@ -113,6 +113,11 @@ async function launch() {
     bind('close-to-tray', tray.preference);
   }
   bind('restore', () => link.restore());
+  bind('window-pin', (action: 'read' | 'toggle') => {
+    const w = win!;
+    if (action === 'toggle') w.setAlwaysOnTop(!w.isAlwaysOnTop());
+    return w.isAlwaysOnTop();
+  });
   const update = desktopUpdates((state) => {
     if (win && !win.isDestroyed() && win.webContents.getURL() === home)
       win.webContents.send('bm:update-status', state);
@@ -229,7 +234,7 @@ async function launch() {
     if (typeof color !== 'string' || typeof symbolColor !== 'string' || !hex.test(color) || !hex.test(symbolColor))
       return;
     win!.setBackgroundColor(color);
-    win!.setTitleBarOverlay({ color, symbolColor });
+    win!.setTitleBarOverlay({ color, symbolColor, height: 34 });
   });
   ipcMain.handle('bm:notify', (e, item: string, title: string, body: string) => {
     if (!allowed(e) || ![item, title, body].every((v) => typeof v === 'string')) return false;
@@ -249,7 +254,7 @@ async function launch() {
       backgroundColor,
       ...(overlay && {
         titleBarStyle: 'hidden',
-        titleBarOverlay: { height: 32, color: backgroundColor, symbolColor: dark ? '#f1f5fc' : '#111622' },
+        titleBarOverlay: { height: 34, color: backgroundColor, symbolColor: dark ? '#f1f5fc' : '#111622' },
       }),
       show: false,
       title: 'BotMeld',
@@ -266,6 +271,10 @@ async function launch() {
       },
     }));
     tray?.attach(w);
+    w.on('always-on-top-changed', (_, pinned) => {
+      if (!w.webContents.isDestroyed() && w.webContents.getURL() === home)
+        w.webContents.send('bm:window-pin-changed', pinned);
+    });
     browser = new Browser(w, (page) => {
       if (!w.isDestroyed() && !w.webContents.isDestroyed() && w.webContents.getURL() === home)
         w.webContents.send('bm:browser-state', page);

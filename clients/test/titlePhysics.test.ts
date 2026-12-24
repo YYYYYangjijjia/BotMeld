@@ -1,0 +1,110 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { advance, fling, hop, motion, overlaps, park, sidestep, type Track } from '../src/titlePhysics.ts';
+
+const track = { min: 24, max: 980, left: 315, right: 475 };
+test('layout shifts preserve clear resting places, push ahead or evacuate a closing lane', () => {
+  const shifted = { ...track, left: 455, right: 615 };
+  assert.equal(park(100, shifted, track), 100);
+  assert.equal(park(800, shifted, track), 800);
+  assert.equal(park(505, shifted, track), 637);
+  assert.equal(park(420, track, shifted), 293);
+  assert.equal(park(505, { ...shifted, max: 658 }, track), 433);
+  assert.equal(park(290, { ...track, min: 272 }), 497);
+  assert.equal(park(290, { ...track, min: 271 }), 290);
+  assert.equal(park(290, { ...track, min: 272, max: 518 }), undefined);
+  for (const b of [track, shifted]) {
+    for (let x = 0; x <= 1000; x += 2) {
+      const next = park(x, b, b === track ? shifted : track)!;
+      assert.ok(next >= b.min && next <= b.max && !overlaps(next, b));
+      assert.equal(park(next, b), next);
+    }
+  }
+});
+
+test('layout sidesteps last 230 ms, reverse continuously and never arm a fling', () => {
+  const p = {...motion(300), boost:1, squeeze:.4, vx:500};
+  const slide = sidestep(p, 510, 0);
+  assert.ok(slide.step(0));
+  assert.deepEqual(p, motion(300));
+  assert.ok(slide.step(115));
+  assert.ok(p.x > 300 && p.x < 510 && p.y === 4.5);
+  const pos = { ...p };
+  const back = sidestep(p, 250, 115);
+  back.step(115);
+  assert.deepEqual(p, pos);
+  for (let t = 116; t < 345; t++) {
+    assert.ok(back.step(t));
+    assert.equal(p.boost, 0);
+    assert.equal(p.squeeze, 0);
+  }
+  assert.equal(back.step(345), false);
+  assert.deepEqual(p, motion(250));
+});
+
+function run(p: ReturnType<typeof motion>, b: Track, fps = 60) {
+  let kicks = 0,
+    height = 0,
+    squeezed = false,
+    stretched = false;
+  for (let i = 0; i < fps * 6; i++) {
+    const more = advance(p, b, 1 / fps, () => kicks++);
+    assert.ok(p.x >= b.min && p.x <= b.max);
+    height = Math.max(height, p.y);
+    squeezed ||= !!p.squeeze;
+    stretched ||= p.sx > 1.25;
+    if (!more) {
+      assert.equal(overlaps(p.x, b), false);
+      assert.deepEqual(p, motion(p.x));
+      return { kicks, height, squeezed, stretched };
+    }
+  }
+  assert.fail('did not settle at ' + JSON.stringify({ p, b, kicks }));
+}
+
+test('an unobstructed click is a short slide and a 4.5–6.5 px hop across refresh rates', () => {
+  for (const fps of [32, 60, 90, 120, 144])
+    for (const r of [0, 0.5, 1]) {
+      const p = motion(685);
+      hop(p, track, () => r);
+      const { kicks, height } = run(p, track, fps);
+      const slide = Math.abs(p.x - 685);
+      assert.ok(slide >= 45 && slide <= 80, String(slide));
+      assert.ok(height >= 4.5 && height <= 6.5, String(height));
+      assert.equal(kicks, 0);
+    }
+});
+
+test('the island kicks across in either direction, the walls bounce and the face relaxes', () => {
+  for (const dir of [-1, 1]) {
+    const p = motion(dir < 0 ? track.right + 28 : track.left - 28);
+    fling(p, dir * 480);
+    const result = run(p, track);
+    assert.equal(result.kicks, 1);
+    assert.ok(result.squeezed && result.stretched);
+    assert.ok(dir < 0 ? p.x < track.left : p.x > track.right);
+    const wall = motion(dir < 0 ? track.min + 1 : track.max - 1);
+    fling(wall, dir * 1000);
+    advance(wall, track, 0.02, () => assert.fail('unexpected island boost'));
+    assert.ok(wall.vx * dir < 0 && wall.squeeze);
+  }
+});
+
+test('resizing and dropping onto an asymmetric island never strand the pet or loop', () => {
+  assert.equal(park(110, { min: 100, max: 124, left: 86, right: 130 }), undefined);
+  for (const b of [
+    track,
+    { ...track, min: 182, left: 160, right: 285 },
+    { ...track, max: 479 },
+    { min: 24, max: 278, left: 160.5, right: 258.5 },
+    { min: 24, max: 301, left: 134, right: 333 },
+    { min: 24, max: 326, left: 84, right: 268 },
+  ])
+    for (const x of [b.min, (b.left + b.right) / 2, b.max])
+      for (const speed of [-1200, 0, 1200]) {
+        const p = motion(x);
+        fling(p, speed);
+        run(p, b);
+        assert.equal(park(p.x, b), p.x);
+      }
+});

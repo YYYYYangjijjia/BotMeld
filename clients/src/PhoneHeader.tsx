@@ -1,30 +1,32 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, CodeXml, Ellipsis, HardDrive, Menu, Orbit, PanelRight, Search, Settings2, Sparkles, X } from 'lucide-react';
+import { ChevronLeft, Ellipsis, HardDrive, Menu, PanelRight, Search, Settings2, X } from 'lucide-react';
 import { providerName, type Member } from './api.ts';
 import { caption, status, useUI } from './context.ts';
-import { Avatar, Icon } from './shared.tsx';
+import { Avatar, EngineIcon, Icon } from './shared.tsx';
 import { tr } from './locale.ts';
 import { chatTitle } from './quick.ts';
 import { remaining, selectedModel } from './quota.ts';
 
-function Balance({ m, pct, model }: { m: Member; pct?: number; model?: string }) {
+export function Balance({ provider, pct, model, usageOnly }: {
+  provider: Member['provider']; pct?: number; model?: string; usageOnly?: boolean;
+}) {
   const { open } = useUI();
-  const Glyph = m.provider === 'claude' ? Sparkles : m.provider === 'antigravity' ? Orbit : CodeXml;
-  const label = providerName(m.provider);
+  const label = providerName(provider);
   const name = pct == null ? tr('额度未知') : !pct ? tr('额度已耗尽') : pct + '%';
   return (
-    <button className="phone-balance" aria-label={tr('查看 {0} 模型与额度', label)}
+    <button className={usageOnly ? 'rail-balance' : 'phone-balance'}
+      aria-label={usageOnly ? tr('查看 {0} 额度', label) : tr('查看 {0} 模型与额度', label)}
       aria-description={[model, name].filter(Boolean).join(' · ')}
       title={[label, model, name].filter(Boolean).join(' · ')}
       data-level={pct == null ? 'unknown' : pct < 10 ? 'low' : pct <= 30 ? 'watch' : 'normal'}
-      onClick={() => open({ kind: 'engine' })}>
+      onClick={() => open(usageOnly ? { kind: 'engine', usageOnly, provider } : { kind: 'engine' })}>
       <span>
         <svg viewBox="0 0 28 28" aria-hidden>
           <circle cx="14" cy="14" r="12" stroke="var(--line2)" />
           {pct != null && <circle cx="14" cy="14" r="12" pathLength={100} stroke="currentColor"
             strokeDasharray={pct + ' 100'} transform="rotate(-90 14 14)" />}
         </svg>
-        <Glyph size={14} aria-hidden />
+        <EngineIcon provider={provider} size={14} />
       </span>
       {pct == null ? '—' : pct + '%'}
     </button>
@@ -111,7 +113,7 @@ export function PhoneHeader({ m, route, toggleLeft, toggleRight, controls }: {
         {m.role === 'worker' && <small className="clip">{status(m, session)}</small>}
       </div>
       <div className="head-tools">
-        <Balance m={m} model={modelName} pct={online && exhausted ? 0 : pct} />
+        <Balance provider={m.provider} model={modelName} pct={online && exhausted ? 0 : pct} />
         <Icon label={tr('更多会话操作')} icon={Ellipsis} size={22}
           onClick={() => show(true)} />
       </div>

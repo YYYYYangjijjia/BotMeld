@@ -18,6 +18,7 @@ import { Sheets } from './Sheets.tsx';
 import { nativeTarget } from './native-state.ts';
 import { useDevice } from './useDevice.ts';
 import { useAmbient } from './Ambient.tsx';
+import { TitleBar } from './TitleBar.tsx';
 import { useLayout, useVisualViewport } from './layout.tsx';
 import './palette.css';
 import './app.css';
@@ -31,6 +32,7 @@ import './workbench.css';
 import './ambient.css';
 import './phoneHeader.css';
 import './native-context.css';
+import './titleBar.css';
 
 setLocale(localStorage.getItem('language') === 'en' ? 'en' : 'zh-CN');
 function App({ client }: { client: Client }) {
@@ -56,6 +58,7 @@ function App({ client }: { client: Client }) {
   },[]);
   useLayoutEffect(() => {
     document.body.className = `pal-${theme} ${dark ? 'dark' : 'light'}`;
+    document.body.toggleAttribute('data-duotone', themes.some(([key, , kind]) => key === theme && kind === '撞色'));
     const colors = getComputedStyle(document.body);
     window.botmeld?.setCaptionColors?.(
       colors.getPropertyValue('--side').trim(),
@@ -108,6 +111,8 @@ function Workspace(props: Props) {
   }, [data.issues, data.status]);
   const api = client.api;
   const ambient = useAmbient(phone || api.platform.kind === 'windows', say);
+  const desktop = !!api.platform.windowPin && !phone;
+  const [petEnabled, setPetEnabled] = useState(() => localStorage.getItem('botmeld.titlePet') !== 'false');
   const open = (s: Sheet, scoped = false) => {
     // Native sessions bind their own project and turn. Keep this modal
     // mounted when a window resize collapses or restores the inspector.
@@ -148,7 +153,7 @@ function Workspace(props: Props) {
     say,
   );
   const onHome = phone && !!page;
-  const swipe = usePhoneSwipe(
+  const { handlers: swipe, overview, toggleOverview } = usePhoneSwipe(
     onHome && !stack.length && panes.drawer !== 'right' ? page : undefined,
     panes.drawer === 'left', selectPage, toggleLeft,
   );
@@ -158,6 +163,14 @@ function Workspace(props: Props) {
     ...props,
     phone,
     ambient,
+    titlePet: api.platform.windowPin ? {
+      enabled: petEnabled,
+      set(value: boolean) {
+        setPetEnabled(value);
+        try { localStorage.setItem('botmeld.titlePet', String(value)); }
+        catch { say(tr('无法保存顶栏偏好，本次更改仅在当前窗口生效。')); }
+      },
+    } : undefined,
     api,
     members,
     current,
@@ -293,22 +306,27 @@ function Workspace(props: Props) {
   const localDialog = panelDialog && !!route && panes.right;
   const half = phone && route?.kind === 'bot' && !route.full;
   const hide = phone ? bindings.navigateBack : panes.toggleRight;
+  const banner = (
+    <>
+      {online && home.maintenance && (
+        <div role="status" className="network">{tr('服务器正在准备升级，消息会保留，恢复后自动投递。')}</div>
+      )}
+      {!online && (
+        <div role="status" className="network">
+          {data.problem ?? tr('正在重新连接…')}
+          <span>{tr("普通私聊可暂存，恢复后自动发送")}</span>
+          {window.botmeld?.switchTransport && <button className="link" onClick={() => open({kind:'devices'})}>{tr('切换连接')}</button>}
+          <button className="link" onClick={() => void client.connect()}>
+            <RefreshCw size={13} /> {tr("重连")}
+          </button>
+        </div>
+      )}
+    </>
+  );
   return (
     <Context value={ui}><MonitorProvider>
-      <div className="shell">
-        {online && home.maintenance && (
-          <div role="status" className="network">{tr('服务器正在准备升级，消息会保留，恢复后自动投递。')}</div>
-        )}
-        {!online && (
-          <div role="status" className="network">
-            {data.problem ?? tr('正在重新连接…')}
-            <span>{tr("普通私聊可暂存，恢复后自动发送")}</span>
-            {window.botmeld?.switchTransport && <button className="link" onClick={() => open({kind:'devices'})}>{tr('切换连接')}</button>}
-            <button className="link" onClick={() => void client.connect()}>
-              <RefreshCw size={13} /> {tr("重连")}
-            </button>
-          </div>
-        )}
+      <div className="shell" data-caption={desktop || undefined}>
+        {!desktop && banner}
         <div
           {...(onHome ? swipe : {})}
           className={panes.classes + (half ? ' half-work' : '')}
@@ -316,9 +334,11 @@ function Workspace(props: Props) {
           data-ambient={ambient?.mode}
           data-paused={ambient && (ambient.paused || panes.expanded || !!panes.drawer || undefined)}
         >
+          {desktop && <TitleBar collapsed={!panes.left} tight={panes.tight} toggleLeft={toggleLeft} />}
+          {desktop && banner}
           {phone && (
             <div className="home-layer" hidden={!onHome} inert={!!panes.drawer}>
-              <MobileHome page={lastPage} selectPage={selectPage} />
+              <MobileHome page={lastPage} selectPage={selectPage} overview={onHome && overview} toggleOverview={toggleOverview} />
             </div>
           )}
           {(panes.drawer || onHome) && (
@@ -330,26 +350,32 @@ function Workspace(props: Props) {
               onClick={panes.drawer === 'right' && phone ? hide : panes.read}
             />
           )}
-          <nav aria-label={tr("会话")} className="left" inert={!panes.left}>
-            <Navigation close={panes.read} collapse={ambient && !phone && panes.left ? toggleLeft : undefined} />
+          <nav aria-label={tr("会话")} className="left" inert={!panes.left} aria-hidden={!panes.left}>
+            <div className="nav-content" ref={panes.navContent}>
+              <Navigation close={panes.read} collapse={ambient && !phone ? toggleLeft : undefined} />
+            </div>
           </nav>
           {panes.separator('left')}
           <main className="stage" inert={onHome || !!panes.drawer || panes.expanded}>
-            {current ? <Conversation {...{ toggleLeft, toggleRight }} /> : <Fresh start={toggleLeft} />}
+            <div className="stage-content">
+              {current ? <Conversation {...{ toggleLeft, toggleRight }} panelOpen={panes.right} /> : <Fresh start={toggleLeft} />}
+            </div>
           </main>
           {panes.separator('right')}
-          <aside className="right" aria-label={tr("工作台侧栏")} inert={!panes.right}>
-            {route && (
-              <PanelScope
-                {...{ route, setRoute, narrow, phone, hide }}
-                visible={panes.right}
-                open={(s) => open(s, true)}
-                expanded={panes.expanded}
-                expand={panes.maximize}
-              >
-                {localDialog && dialog}
-              </PanelScope>
-            )}
+          <aside id="work-panel" className="right" aria-label={tr("工作台侧栏")} inert={!panes.right}>
+            <div className="panel-content" ref={panes.panelContent}>
+              {route && (
+                <PanelScope
+                  {...{ route, setRoute, narrow, phone, hide }}
+                  visible={panes.right}
+                  open={(s) => open(s, true)}
+                  expanded={panes.expanded}
+                  expand={panes.maximize}
+                >
+                  {localDialog && dialog}
+                </PanelScope>
+              )}
+            </div>
           </aside>
         </div>
       </div>

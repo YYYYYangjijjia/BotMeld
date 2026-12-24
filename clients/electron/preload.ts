@@ -4,6 +4,12 @@ import type { PageState } from '../src/browser.ts';
 
 const platform: Platform = {
   kind:'windows',
+  windowPin: action => ipcRenderer.invoke('bm:window-pin', action),
+  onWindowPin: fn => {
+    const listener = (_: unknown, value: boolean) => fn(value);
+    ipcRenderer.on('bm:window-pin-changed', listener);
+    return () => ipcRenderer.removeListener('bm:window-pin-changed', listener);
+  },
   ...(process.platform === 'win32' && {
     closeToTray: (enabled?: boolean) => ipcRenderer.invoke('bm:close-to-tray', enabled),
   }),
