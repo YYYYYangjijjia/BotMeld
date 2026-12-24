@@ -655,9 +655,16 @@ test(
       return rail.inert !== open && Math.abs(parseFloat(getComputedStyle(rail).getPropertyValue('--rail-progress')) - Number(open)) < .001;
     }, open, { timeout: 2500 });
     assert.equal(await p.locator('.mobile-tabs button').count(), 3);
+    const rowColor = () => row.evaluate(el => getComputedStyle(el).backgroundColor);
+    const idle = await rowColor();
+    const released = async () => {
+      assert.equal(await row.getAttribute('data-pressing'), null);
+      assert.equal(await rowColor(), idle);
+    };
     await drag(120, 139, y + 100);
     await on('messages');
     await settled(false);
+    await released();
     await drag(130, 260);
     await settled(true);
     assert.equal(await drawer.isVisible(), false);
@@ -676,6 +683,14 @@ test(
       }));
     const before = await fixed();
     await touch('touchStart', 50, y);
+    await p.locator('.mobile-record[data-pressing]').waitFor({timeout: 400});
+    assert.notEqual(await rowColor(), idle);
+    assert.deepEqual(await fixed(), before);
+    assert.deepEqual(await row.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el, '::after');
+      return [rect.left + parseFloat(style.left), rect.right - parseFloat(style.right)];
+    }), [0, 390]);
     await touch('touchMove', 98, y + 12);
     await touch('touchMove', 160, y + 30);
     await p.waitForFunction(() => {
@@ -683,8 +698,10 @@ test(
       return Math.abs(left - 124) < 1;
     }, undefined, { timeout: 3000 });
     assert.deepEqual(await fixed(), before);
+    await released();
     await touch('touchCancel');
     await settled(false);
+    await released();
     await on('messages');
     // A short deliberate flick also opens the rail. CDP timestamps are seconds.
     const now = Date.now() / 1000;
@@ -693,6 +710,7 @@ test(
     await touch('touchMove', 79, y, now + 0.032);
     await touch('touchEnd', 0, 0, now + 0.04);
     await settled(true);
+    await released();
     await drag(190, 95);
     await settled(false);
     await on('messages');
@@ -735,6 +753,7 @@ test(
     const pin = p.locator('dialog').getByRole('button', { name: '置顶', exact: true });
     await pin.waitFor();
     await touch('touchEnd');
+    await released();
     await pin.click();
     await row.locator('.nav-title .accent').waitFor();
     await on('messages');
