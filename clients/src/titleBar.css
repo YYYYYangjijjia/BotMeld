@@ -1,45 +1,58 @@
 /* Pairing and handset layouts still reserve the native caption above #root. */
+@property --nav-edge {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
 #root:has(> .shell[data-caption])::before { display: none; }
 .shell[data-caption] {
   height: 100%;
   & > .workspace {
     grid-template-rows: 34px auto minmax(0, 1fr);
     background: var(--side);
-    & > nav { grid-row: 1 / -1; box-shadow: none; }
+    & > nav {
+      grid-row: 1 / -1;
+      box-shadow: none;
+      container: nav-space / inline-size;
+      /* No horizontal scroll when a focused row is being covered. */
+      overflow: clip;
+    }
     & > .network { grid-area: 2 / 2 / 3 / -1; }
     & > .stage, & > .right { grid-row: 3; border-top: 1px solid var(--line2); }
-    & > .stage { transition: border-top-left-radius 180ms var(--ease-standard); }
-    & > nav:not([inert]) ~ .stage {
-      border-top-left-radius: 14px;
+    /* Keep the card corners until they actually meet the window edge,
+       even when nav becomes inert at the start of a click-to-close. */
+    & > .left ~ main.stage {
+      --nav-edge: var(--left);
+      border-top-left-radius: min(14px, var(--nav-edge));
+      border-bottom-left-radius: min(16px, var(--nav-edge));
       box-shadow: -1px 0 var(--line2);
     }
+    &.ease > .stage { transition: --nav-edge var(--dock-motion); }
     &.expanded > nav:not([inert]) ~ .right { border-top-left-radius: 14px; }
     & > .split { top: 34px; height: calc(100% - 34px); }
     & > .scrim { top: 34px; }
     & .open-nav { display: none; }
-    & .nav-head {
-      min-height: 48px;
-      padding-inline: 16px 12px;
-      gap: 6px;
-      app-region: drag;
-      user-select: none;
-    }
-    & .nav-head button { app-region: no-drag; }
+    & .nav-content { padding-top: 48px; }
   }
 }
 .title-bar {
   --pet-color: var(--bm-logo-mid, var(--bm-accent));
   --native-controls: calc(100vw - env(titlebar-area-width, calc(100vw - 138px)));
   --right-safe: calc(var(--native-controls) + 40px);
-  --relay-safe: 14px;
   --island-shift: calc(var(--right) * -.5);
   grid-area: 1 / 2 / 2 / -1;
   display: grid;
   grid-template-columns: subgrid;
   position: relative;
   background: var(--side);
-  app-region: drag;
   user-select: none;
+  /* Only an empty strip is draggable. Never include the pin or the OS
+     controls in Electron's hit-test region, even during a pane transition. */
+  & .bar-drag {
+    position: absolute;
+    inset: 0 var(--right-safe) 0 0;
+    app-region: drag;
+  }
   & button { app-region: no-drag; }
   & .icon { width: 26px; height: 26px; min-height: 0; border-radius: 8px; }
 }
@@ -52,14 +65,6 @@
   display: grid;
   place-items: center;
   container: axis / inline-size;
-}
-/* At 560px a 224px island leaves 168px on either side of the chat axis. */
-.title-bar[data-collapsed] { --relay-safe: 168px; }
-.title-bar[data-tight] {
-  --relay-safe: 100px;
-  & .brand { gap: 0; }
-  & .brand-wordmark { max-width: 0; opacity: 0; }
-  & .bar-island small { display: none; }
 }
 .bar-center {
   position: relative;
@@ -84,32 +89,114 @@
   top: 4px;
   right: calc(var(--native-controls) + 4px);
   z-index: 3;
+  &[aria-pressed='true'] svg { fill: currentColor; }
 }
-.bar-relay {
-  display: flex;
+/* The title bar starts where the first grid track ends. Its complement is
+   the actual left rail width, even mid-transition or during a reversal. */
+.shell[data-caption] .workspace .title-bar .bar-corner {
   position: absolute;
-  left: 7px;
-  gap: 5px;
-  align-items: center;
-  & .brand-wordmark { max-width: 62px; }
+  z-index: 4;
+  top: 0;
+  right: 100%;
+  width: calc(100vw - 100%);
+  height: 34px;
+  container: nav-space / inline-size;
+  app-region: drag;
+  /* The divider starts 27px from the button center. Wait for 12px of
+     travel, accelerate over 30px, then track the divider exactly. */
+  --rest: calc(max(100cqw, var(--nav-layout, 240px)) - 42px);
+  --catch: clamp(0, (100cqw - var(--rest)) / 30px, 1);
+  --follow: min(var(--rest), 100cqw - 15px - 15px * var(--catch) * var(--catch));
+  & .icon { width: 30px; height: 30px; flex: none; }
+  & > .fold-nav {
+    position: absolute;
+    z-index: 1;
+    left: max(var(--follow), calc(5px - 100cqw / 10));
+    top: clamp(2px, calc((100cqw - 20px) * .04 + 2px), 9px);
+    margin: 0;
+    /* The pane itself is the progress signal, including on drag reversal. */
+    & .fold-fill { opacity: clamp(0, 1 - 100cqw / var(--nav-layout, 240px), 1); }
+  }
+  & > div {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    min-height: 0;
+    justify-content: space-between;
+    app-region: initial;
+    &[inert] { pointer-events: none; }
+    &[inert] button { app-region: initial; }
+  }
+  & .corner-open {
+    left: 0;
+    width: calc(var(--rest) - 1px);
+    height: 48px;
+    padding: 0 0 0 16px;
+    & .brand { flex: none; }
+    & .icon { position: absolute; right: 0; }
+  }
+  & .corner-compact {
+    left: max(0px, 100cqw - 20px);
+    width: calc(90px + 68px * var(--relay-detail));
+    height: 34px;
+    pointer-events: none;
+    &:not([inert]) button { pointer-events: auto; }
+    padding-left: 38px;
+    /* Wait for the old label to clear. Settle just as the toggle docks. */
+    --enter: clamp(0, (104px - 100cqw) / 84px, 1);
+    opacity: calc(var(--enter) * var(--enter) * (3 - 2 * var(--enter)));
+    & .brand { gap: calc(6px * var(--relay-detail)); }
+    & .brand-wordmark {
+      width: calc(62px * var(--relay-detail));
+      opacity: var(--relay-detail);
+    }
+  }
 }
-/* Give the departing island room before revealing the wordmark again. */
-.workspace.ease .bar-relay {
-  & .brand { transition: gap var(--dock-motion); }
-  & .brand-wordmark { transition: max-width var(--dock-motion), opacity var(--dock-motion); }
+/* Both containers follow the rendered grid track, including midway through
+   a reversal. Keep the toggle sharp and wipe the old header before it. */
+@container nav-space (width > 0px) {
+  .workspace > .left > .nav-content,
+  .bar-corner > .corner-open {
+    --covered: clamp(0, 1 - 100cqw / var(--nav-layout, 240px), 1);
+    filter: blur(calc(5px * var(--covered)));
+    opacity: calc(1 - .7 * var(--covered));
+  }
+  .bar-corner > .corner-open {
+    --feather: min(22px, calc((var(--rest) - var(--follow)) * 2));
+    mask-image: linear-gradient(to right, black calc(var(--follow) - var(--feather)), transparent var(--follow));
+    opacity: clamp(0, (100cqw - 112px) / (var(--nav-layout, 240px) - 112px), 1);
+  }
+}
+@container nav-space (width = 0px) {
+  .bar-corner > .corner-open { opacity: 0; }
+}
+.title-bar .bar-island small {
+  overflow: hidden;
+  max-width: calc(64px * var(--relay-detail));
+  opacity: var(--relay-detail);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace.ease .corner-compact { transition: width var(--dock-motion); }
+  .workspace.ease .corner-compact .brand,
+  .workspace.ease .corner-compact .brand-wordmark,
+  .workspace.ease .bar-island small {
+    transition: width var(--dock-motion), max-width var(--dock-motion),
+      gap var(--dock-motion), opacity var(--dock-motion);
+  }
 }
 .bar-island {
   max-width: min(224px, 100cqw - var(--relay-safe) - var(--right-safe));
   min-width: 0;
-  & > :is(button, span) {
+  & > :is(.bar-main, [role=status]) {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
+    padding: 0 8px;
     color: var(--ink);
-    padding: 0 9px 0 7px;
     max-width: inherit;
-    height: 23px;
+    min-width: 0;
     min-height: 0;
+    height: 23px;
     border-radius: 999px;
     border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
     background: var(--card);
@@ -117,9 +204,18 @@
     font: 500 11px/1.25 var(--face);
     white-space: nowrap;
   }
-  & > button:hover { border-color: var(--accent); }
-  & small { color: var(--dim); font-size: 10px; }
-  & small.clip { max-width: 70px; }
+  & .bar-main:is(:hover,:focus-visible) { border-color: var(--accent); }
+  & .bar-main > :is(.avatar, strong, small) { flex: none; }
+  & strong { max-width: 42%; font-weight: 650; }
+  & small { color: var(--dim); font-size: 10px; font-variant-numeric: tabular-nums; }
+  & .bar-main[data-alert]::after {
+    content: '';
+    flex: none;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--warn);
+  }
   & i {
     flex: none;
     width: 6px;
@@ -142,12 +238,11 @@
   opacity: .25;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .bar-relay { animation: relay-in 180ms var(--ease-standard); }
+  .bar-island .bar-main { transition: border-color 140ms ease, transform var(--t-press); }
   .bar-island:not([data-kind=offline]) i { animation: island-pulse 3s ease-in-out infinite; }
   .bar-island .avatar { animation: worker-hop 1.5s ease-in-out infinite; }
   .bar-fiber[data-busy] { animation: fiber-breathe 3s ease-in-out infinite; }
 }
-@keyframes relay-in { from { opacity: 0; transform: translateX(-6px); } }
 @keyframes island-pulse { 50% { opacity: .58; } }
 @keyframes worker-hop { 45% { transform: translateY(-2px); } }
 @keyframes fiber-breathe {
@@ -169,7 +264,7 @@
   z-index: 2;
   overflow: hidden;
 }
-.title-bar:has([data-avoiding]) :is(.bar-relay, .bar-center) { z-index: 3; }
+.title-bar:has([data-avoiding]) .bar-center { z-index: 3; }
 .title-bar .title-pet {
   position: absolute;
   bottom: 3px;

@@ -23,12 +23,14 @@ export function ResetCredits({ engine, ready }: { engine: Engine; ready: boolean
   const [stale, setStale] = useState<Engine['resetCards']>();
   const { resetCards: cards, resetCredits: count, resetCreditsExpireAt: earliest } = engine;
   if (count === undefined) return null;
-  const summary = <>{tr('可用额度重置次数')} · {count}
-    {count > 0 && earliest !== undefined &&
-      ' · ' + tr(engine.resetCreditsPartial ? '已知最早到期 {0}' : '最早到期 {0}',
-        new Date(earliest).toLocaleDateString(locale(), { year: 'numeric', month: 'short', day: 'numeric' }))}
-  </>;
-  if (api.platform.kind !== 'windows' || !count || !cards?.length) return <small>{summary}</small>;
+  const summary = <>{tr('可用额度重置次数')} · {count}</>;
+  const expiry = count > 0 && earliest !== undefined &&
+    tr(engine.resetCreditsPartial ? '已知最早到期 {0}' : '最早到期 {0}', localTime(earliest));
+  if (!count || !cards?.length) return <small>{summary}
+    {expiry && <><br />{expiry}</>}
+    {count > 0 && <><br />{tr('未获得可指定使用的卡片信息。')}</>}
+  </small>;
+  const canChoose = data.account?.manage && cards.some(card => card.selection);
 
   function confirm(selection: string, label: string) {
     const id = operationId();
@@ -60,7 +62,10 @@ export function ResetCredits({ engine, ready }: { engine: Engine; ready: boolean
     });
   }
   return <details className="reset-cards">
-    <summary>{summary}</summary>
+    <summary>
+      {summary} <span className="accent">{canChoose ? tr('查看并使用') : tr('查看卡片')}</span>
+      {expiry && <small>{expiry}</small>}
+    </summary>
     {engine.resetCreditsPartial && <small>{tr('引擎仅返回部分卡片明细。')}</small>}
     {!data.account?.manage && <small>{tr('仅管理设备可使用重置卡。')}</small>}
     {cards === stale && <small>{tr('用量刷新失败，请手动刷新引擎。')}</small>}

@@ -152,9 +152,10 @@
     padding: 2px 5px;
     border-radius: 999px;
     gap: 4px;
-    /* Keep an equal slot opposite the chevron so the text sits under the avatar. */
+    /* On phones the invisible leading slot balances the trailing chevron. */
     & > svg { flex: none; }
     & > svg:first-child { visibility: hidden; }
+    html[data-platform=windows] & > svg:first-child { display: none; }
     &:hover { color: var(--ink); background: var(--hover); }
   }
   & .state {

@@ -161,14 +161,17 @@ function BoardPost({ post: p, quote }: { post: Post; quote: (r: Ref) => void }) 
   );
 }
 
-export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
+export function BoardPanel({ offsets, section, view }: {
+  offsets: Map<string, number>;
+  section: string;
+  view: (section: string) => void;
+}) {
   const { project, current, members, home, data, client, api, open, online, panel } = useUI();
   const b = data.board,
     sessionId = current!.sessionId;
   const { busy, run } = useAction();
   const [decision, decide] = useState(false),
     [choose, pick] = useState(false);
-  const [section, view] = useState('posts');
   const [mentions, mention] = useState<string[]>([]);
   const key = (decision ? 'decision:' : 'post:') + project!.id;
   const draft = data.drafts[key];

@@ -24,6 +24,18 @@ function phone() {
   });
   return { commands, platform, send: (e: Parameters<typeof send>[0]) => send(e) };
 }
+test('iOS quota inspection stays read-only and only a confirmed selection uses the reset route', async () => {
+  const { platform, commands } = phone();
+  const selection = { selection: 'b'.repeat(64), id: 'a'.repeat(32) };
+  await platform.call('engine');
+  await platform.call('redeemReset', selection);
+  await platform.call('engine');
+  assert.deepEqual(commands, [
+    { action: 'api', path: 'engine' },
+    { action: 'api', path: 'engine/reset', body: JSON.stringify(selection) },
+    { action: 'api', path: 'engine' },
+  ]);
+});
 test('service protection keeps reads separate from versioned settings and one-time approvals', async () => {
   const { platform, commands } = phone();
   const toggles = {version: 7, toggles: [{id:'example', enabled:false}]};

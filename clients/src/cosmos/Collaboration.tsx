@@ -299,28 +299,26 @@ export function Collaboration({
             onClick={() => configure(!config)}
           />
         </div>
-        {config && (
-          <div className="orbit-settings orbit-glass">
-            <strong>{tr('视角')}</strong>
-            {(Object.keys(presets) as (keyof typeof presets)[]).map((k) => (
-              <button
-                key={k}
-                onClick={() => {
-                  stage.current?.setView(presets[k]);
-                  configure(false);
-                }}
-              >
-                {angles[k]}
-              </button>
-            ))}
-            <strong>{tr('星际漫巡')}</strong>
-            {[tr('关闭'), tr('极缓'), tr('舒缓'), tr('标准')].map((label, i) => (
-              <button key={i} aria-pressed={speed === cruise[i]} onClick={() => setSpeed(cruise[i])}>
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="orbit-settings orbit-glass" hidden={!config} inert={!config}>
+          <strong>{tr('视角')}</strong>
+          {(Object.keys(presets) as (keyof typeof presets)[]).map((k) => (
+            <button
+              key={k}
+              onClick={() => {
+                stage.current?.setView(presets[k]);
+                configure(false);
+              }}
+            >
+              {angles[k]}
+            </button>
+          ))}
+          <strong>{tr('星际漫巡')}</strong>
+          {[tr('关闭'), tr('极缓'), tr('舒缓'), tr('标准')].map((label, i) => (
+            <button key={i} aria-pressed={speed === cruise[i]} onClick={() => setSpeed(cruise[i])}>
+              {label}
+            </button>
+          ))}
+        </div>
         <span className="orbit-guide">{tr('拖动旋转 · 双击回正')}</span>
         <div className="orbit-hud orbit-glass">
           {!!archives.length && (!narrow || !!pages.size) && (

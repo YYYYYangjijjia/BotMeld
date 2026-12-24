@@ -1,3 +1,4 @@
+import { Reveal, usePreview } from './Reveal.tsx';
 import { tr, translated, locale } from './locale.ts';
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { feedbackAnchors, receipt } from './timeline.ts';
@@ -7,7 +8,6 @@ import { relayFrom } from './native-state.ts';
 import {
   ArrowDown,
   Check,
-  ChevronDown,
   ChevronRight,
   CornerUpLeft,
   MoreHorizontal,
@@ -23,7 +23,7 @@ import {
 import type { Message, Tool, Timeline } from './api.ts';
 import { providerName } from './api.ts';
 import { useAction, useUI, memberName, openTask, ref, taskStatusLabel } from './context.ts';
-import { Avatar, CopyButton, Empty, Icon, Loading, Time, day } from './shared.tsx';
+import { DialogMark, NavArrow, TextChevron, Avatar, CopyButton, Empty, Icon, Loading, Time, day } from './shared.tsx';
 import { MessageActions, useMessageMenu } from './MessageActions.tsx';
 import { Rich } from './Rich.tsx';
 import { LinkedMedia } from './LinkedMedia.tsx';
@@ -86,9 +86,9 @@ function Tools({ items }: { items: Tool[] }) {
             : ''}
         </span>
         <Time at={latest.at} />
-        {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        <ChevronRight size={14} />
       </button>
-      {expanded &&
+      <Reveal open={expanded}>{() =>
         items.map((t) => (
           <div className="tool" key={t.itemId}>
             <div className="row caption">
@@ -118,7 +118,7 @@ function Tools({ items }: { items: Tool[] }) {
             {t.output && <pre className="scroll">{t.output}</pre>}
             {t.truncated && <small>{tr("仅展示部分输出")}</small>}
           </div>
-        ))}
+        ))}</Reveal>
     </div>
     {!!images.length && (
       <div className="generated-images">
@@ -130,6 +130,17 @@ function Tools({ items }: { items: Tool[] }) {
       </div>
     )}
     </>
+  );
+}
+function LongText({ text }: { text: string }) {
+  const { full, ref, toggle } = usePreview();
+  return (
+    <div className="plain" ref={ref}>
+      {full ? text : text.slice(0, 320) + '…'}
+      <button className="link" aria-expanded={full} onClick={toggle}>
+        {full ? tr('收起') : tr('展开全文')}
+      </button>
+    </div>
   );
 }
 function Bubble({ m }: { m: Message }) {
@@ -159,7 +170,6 @@ function Bubble({ m }: { m: Message }) {
   const relay = !data.historyPending && projectId && ui.home.nativeSessions && ui.data.account?.manage && !m.hidden &&
     !m.withdrawn && !m.requestId && !who?.nativeAway && m.delivery !== 'refused' && m.delivery !== 'cancelled' &&
     (mine || (m.source === 'bot' && m.direction === 'out' && m.status === 'complete'));
-  const [full, setFull] = useState(false);
   const tall = mine && (m.text.length > 1200 || m.text.split('\n').length > 18);
   const menu = useMessageMenu(m.id, m.version, m.withdrawn);
   const forwardNative = relay && projectId && who
@@ -228,15 +238,10 @@ function Bubble({ m }: { m: Message }) {
           })}
         {m.withdrawn ? (
           tr('你撤回了一条消息')
+        ) : tall ? (
+          <LongText text={m.text} />
         ) : mine ? (
-          <div className="plain">
-            {tall && !full ? m.text.slice(0, 320) + '…' : m.text}
-            {tall && (
-              <button className="link" onClick={() => setFull(!full)}>
-                {full ? tr('收起') : tr('展开全文')}
-              </button>
-            )}
-          </div>
+          <div className="plain">{m.text}</div>
         ) : (
           <Rich text={m.text} links={!!ui.home.fileLinks && m.direction === 'out' && m.status === 'complete' && !!who && !who.direct && !who.quick} />
         )}
@@ -260,7 +265,7 @@ function Bubble({ m }: { m: Message }) {
       {forwarded && recipient && (
         <button className="chip provenance" onClick={() => jump(forwarded.sessionId, forwarded.messageId)}>
           {tr("已转交 ·")} {recipient.name}
-          <ChevronRight size={13} />
+          <NavArrow className="entry-mark" aria-hidden size={13} />
         </button>
       )}
       <div className="message-meta">
@@ -357,7 +362,7 @@ function Greeting() {
       </p>
       {!!m && !m.direct && !m.quick && (
         <button className="link" onClick={() => open({ kind: 'profile', member: m })}>
-          {tr("编辑")}{m.role === 'worker' ? ' Worker' : tr('助手')} <ChevronRight size={14} />
+          {tr("编辑")}{m.role === 'worker' ? ' Worker' : tr('助手')} <TextChevron size={14} />
         </button>
       )}
     </div>
@@ -382,7 +387,7 @@ function Milestone({ event: e }: { event: Moment }) {
         : tr('收到任务');
   return (
     <div className="milestone">
-      <button className="milestone-info" onClick={() => openTask(ui, t)}>
+      <button className="milestone-info" aria-haspopup="dialog" onClick={() => openTask(ui, t)}>
         <Avatar size={27} member={person} />
         <span className="milestone-summary">
           <span className="clip">
@@ -394,7 +399,7 @@ function Milestone({ event: e }: { event: Moment }) {
           </small>
         </span>
         {requested && <span className={'job-status ' + t.status}>{taskStatusLabel(t)}</span>}
-        <ChevronRight size={14} />
+        <DialogMark className="entry-mark" aria-hidden size={14} />
       </button>
       {completed && t.report && !t.stale && t.report.version === e.version && ui.bot && (
         <button
@@ -419,9 +424,9 @@ function ReviewGroup({ rows }: { rows: Review[] }) {
         <Check size={15} />
         <span className="clip">{tr('权限审批 · {0} 项', rows.length)}</span>
         <Time at={rows.at(-1)!.at} />
-        {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        <ChevronRight size={14} />
       </button>
-      {expanded && rows.map(r => (
+      <Reveal open={expanded}>{() => rows.map(r => (
         <div className="tool" key={r.turn}>
           <div className="row caption">
             <strong>T-{r.number}</strong>
@@ -429,7 +434,7 @@ function ReviewGroup({ rows }: { rows: Review[] }) {
             <span className="fill" /><Time at={r.at} />
           </div>
         </div>
-      ))}
+      ))}</Reveal>
     </div>
   );
 }

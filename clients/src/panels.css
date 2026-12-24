@@ -49,6 +49,17 @@
   overflow: auto;
   padding: 9px 12px var(--panel-end) 14px;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .shell[data-caption] .panel-body {
+    animation: panel-arrive 150ms var(--ease-standard);
+    & > .group, & .job-status, & .activity-list button > span:last-child {
+      animation: appear 160ms var(--ease-standard);
+    }
+  }
+}
+@keyframes panel-arrive {
+  from { opacity: .72; translate: 0 3px; }
+}
 .panel-body > .section-title {
   margin: 3px 0 12px;
 }

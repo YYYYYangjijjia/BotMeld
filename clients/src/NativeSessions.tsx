@@ -2,7 +2,6 @@ import { useLayoutEffect, useState, useRef } from 'react';
 import {
   ArrowLeft,
   ArrowUp,
-  ChevronRight,
   Eye,
   Link2,
   RefreshCw,
@@ -16,7 +15,7 @@ import { ShareableText } from './MessageActions.tsx';
 import { nativeKeys, nativeReference } from './native-link.ts';
 import { teamBots, useUI, useRead } from './context.ts';
 import { tr, translated } from './locale.ts';
-import { Icon, Loading, Row, Empty, Time } from './shared.tsx';
+import { NavArrow, Icon, Loading, Row, Empty, Time } from './shared.tsx';
 import { explain } from './errors.ts';
 import {
   canWrite,
@@ -450,7 +449,7 @@ function Directory({
                             <small>{row.writable ? tr('已开放写入') : tr('暂不可绑定')}</small>
                           )}
                           {row.following && <small className="accent">{tr('跟进中')}</small>}
-                          <ChevronRight size={15} />
+                          <NavArrow className="entry-mark" aria-hidden size={15} />
                         </>
                       }
                       disabled={

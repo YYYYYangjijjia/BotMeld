@@ -1,3 +1,4 @@
+import { Reveal } from './Reveal.tsx';
 import { CacheSettingsLink } from './LocalPreviews.tsx';
 import { tr,locale } from './locale.ts';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -86,6 +87,8 @@ function Contact({ member: m, large = false, coordinator = false }: {
   const workers = members.filter(
     (w) => w.role === 'worker' && (!(w.routineId || w.temporary) || w.pinned || w.sessionId === current?.sessionId) && (w.managerId ?? w.creatorId) === m.id && (!w.archived || w.sessionId === current?.sessionId),
   );
+  const staysVisible = (w: Member) => !!w.pinned || w.sessionId === current?.sessionId;
+  const canFold = workers.some(w => !staysVisible(w));
   const unread = unseen(data.inbox, m.sessionId);
   const pending = home.counts.sessions[m.sessionId] ?? 0;
   const own = m.role === 'worker',
@@ -135,12 +138,12 @@ function Contact({ member: m, large = false, coordinator = false }: {
           )}
           {projectBot && coordinator && <small className="nav-lead" data-hint={tr('项目协调者')}>{tr('协调')}</small>}
         </span>
-        {workers.length > 0 ? (
+        {canFold ? (
           <Icon
             label={m.name + tr(' 的 Worker')}
             aria-expanded={expanded}
             className="fold"
-            icon={expanded ? ChevronDown : ChevronRight}
+            icon={ChevronRight}
             size={14}
             onClick={() => toggle(!expanded)}
           />
@@ -148,11 +151,11 @@ function Contact({ member: m, large = false, coordinator = false }: {
           <Icon className="more" label={m.name + tr(' 设置')} size={15} icon={MoreHorizontal} onClick={profile} />
         )}
       </div>
-      {workers
-        .filter((w) => expanded || w.pinned || w.sessionId === current?.sessionId)
-        .map((w) => (
-          <Contact key={w.id} member={w} />
-        ))}
+      {workers.map(w => (
+        <Reveal key={w.id} open={expanded || staysVisible(w)}>
+          <Contact member={w} />
+        </Reveal>
+      ))}
     </>
   );
 }
@@ -176,7 +179,7 @@ function Team({ p }: { p: Project }) {
         <Icon
           label={p.name + tr(' 成员')}
           aria-expanded={!collapsed}
-          icon={collapsed ? ChevronRight : ChevronDown}
+          icon={ChevronRight}
           size={14}
           onClick={() => set(!collapsed)}
         />
@@ -187,8 +190,7 @@ function Team({ p }: { p: Project }) {
           onClick={() => open({ kind: 'newBot', project: p })}
         />
       </div>
-      {!collapsed && (
-        <div className="project-list">
+      <Reveal open={!collapsed} className="project-list">{() => (<>
           {bots.map((m) => (
             <Contact key={m.id} member={m} coordinator={m === manager} />
           ))}
@@ -198,12 +200,11 @@ function Team({ p }: { p: Project }) {
               {tr("共享板")}
             </button>
           )}
-        </div>
-      )}
+      </>)}</Reveal>
     </div>
   );
 }
-export function Navigation({ close, collapse }: { close: () => void; collapse?: () => void }) {
+export function Navigation({ close, collapse, caption }: { close: () => void; collapse?: () => void; caption: boolean }) {
   const { data, home, open, members, dark, setDark, online } = useUI();
   const globals = members.filter(
     (m) => (m.role === 'bot' || m.direct) && m.scope.kind === 'private' && !m.archived && !m.quick,
@@ -213,7 +214,7 @@ export function Navigation({ close, collapse }: { close: () => void; collapse?: 
   const pendingCount = home.counts.total + (data.account?.manage ? home.protectedServices?.pending ?? 0 : 0);
   return (
     <>
-      <div className="nav-head">
+      {!caption && <div className="nav-head">
         <Logo />
         <Icon
           label={tr("搜索对话")}
@@ -223,7 +224,7 @@ export function Navigation({ close, collapse }: { close: () => void; collapse?: 
         />
         {collapse && <Icon className="fold-nav" label={tr('切换导航')} icon={PanelLeft} onClick={collapse} />}
         <Icon className="mobile-only" label={tr("关闭导航")} icon={X} onClick={close} />
-      </div>
+      </div>}
       <div className="shortcuts">
         <div className="row">
           <button className="new-chat" aria-label={tr("新建独立对话")} onClick={() => open({ kind: 'create' })}>

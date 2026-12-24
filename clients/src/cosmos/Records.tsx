@@ -1,3 +1,4 @@
+import { usePreview } from '../Reveal.tsx';
 import { useState } from 'react';
 import { ArrowRight, AtSign, ChevronRight, GitBranch } from 'lucide-react';
 import type { Post, Task } from '../api.ts';
@@ -22,7 +23,7 @@ const previewCount = 3;
 export function Records({ mode, selected, tasks, posts, name, focus, leaderId }: Props) {
   const { bot, show, open, phone } = useUI();
   const [filter, tab] = useState(0);
-  const [expanded, expand] = useState(false);
+  const { full: expanded, ref, toggle: togglePreview } = usePreview();
   const colors = edgeColors[mode];
   const jobs = tasks.filter((t) => !selected || participants(t).includes(selected));
   const notes = posts.filter(
@@ -45,7 +46,7 @@ export function Records({ mode, selected, tasks, posts, name, focus, leaderId }:
       <header>
         {!phone && rows.length > previewCount && (
           <button className="record-toggle" aria-expanded={expanded} aria-label={toggle}
-            data-hint={toggle} onClick={() => expand(!expanded)}>
+            data-hint={toggle} onClick={togglePreview}>
             <ChevronRight size={15} />
           </button>
         )}
@@ -56,7 +57,7 @@ export function Records({ mode, selected, tasks, posts, name, focus, leaderId }:
           </button>
         ))}
       </header>
-      <div className="record-rows" data-preview={preview} key={index + '/' + (selected ?? '')}>
+      <div ref={ref} className="record-rows" data-preview={preview} key={index + '/' + (selected ?? '')}>
         {(preview ? rows.slice(0, previewCount) : rows).map((row) => {
           if ('post' in row) {
             const p = row.post;

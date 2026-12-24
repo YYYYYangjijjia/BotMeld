@@ -1,3 +1,4 @@
+import { Reveal } from './Reveal.tsx';
 import { GPUReading } from './Compute.tsx';
 import { amount, health, summary } from './serviceHealth.ts';
 import { tr, translated, locale } from './locale.ts';
@@ -22,7 +23,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useAction, useUI } from './context.ts';
-import { Empty, Field, Icon, Loading, ProjectIcon, Row, Time } from './shared.tsx';
+import { TextChevron, Empty, Field, Icon, Loading, ProjectIcon, Row, Time } from './shared.tsx';
 import { connectionPinKey, useMonitors, useProposals, type Monitor, type Proposal } from './monitorState.tsx';
 import type { Message, Project } from './api.ts';
 import './monitors.css';
@@ -285,7 +286,7 @@ export function MonitorDock() {
         }} />}
 
       <div className="row">
-        <button className="mon-entry" aria-label={tr("打开状态概览")}
+        <button className="mon-entry" aria-haspopup="dialog" aria-label={tr("打开状态概览")}
           aria-description={adjustable && order.length > 1 ? tr('长按卡片并拖到另一张卡片上可交换位置') : undefined}
           onClick={() => open({ kind: 'monitors' })}>
           <Activity size={15} />
@@ -295,24 +296,24 @@ export function MonitorDock() {
           ) : (
             alerts > 0 && <span className="caution">{alerts} {tr("项异常")}</span>
           )}
-          <ChevronRight size={13} />
+          <TextChevron size={13} />
         </button>
         {hasPins && (
           <Icon
             size={15}
-            icon={prefs.collapsed ? ChevronRight : ChevronDown}
+            icon={ChevronRight}
             aria-expanded={!prefs.collapsed}
             label={prefs.collapsed ? tr('展开监控') : tr('收起监控')}
             onClick={() => setPrefs({ ...prefs, collapsed: !prefs.collapsed })}
           />
         )}
       </div>
-      {hasPins && !prefs.collapsed && (
-        <div className="mon-mini scroll" ref={list} data-fit={adjustable || undefined} {...sort}
-          style={adjustable ? {height, maxHeight:'none', gridAutoRows:`minmax(${minRow}px, 1fr)`} : undefined}>
+      <Reveal open={hasPins && !prefs.collapsed}>
+        <div className="mon-mini scroll" ref={list} data-fit={!phone || undefined} {...sort}
+          style={!phone ? {height, maxHeight:'none', gridAutoRows:`minmax(${minRow}px, 1fr)`} : undefined}>
           {cards}
         </div>
-      )}
+      </Reveal>
     </section>
   );
 }
@@ -547,10 +548,10 @@ function ProjectAccess({ m, projects, projectIds, selfRegister, disabled, permis
   const granted = projects.filter(p => projectIds.includes(p.id));
   const term = many ? query.trim().toLowerCase() : '';
   // Keep the saved order while editing so that a row never jumps under the pointer.
-  const matches = expanded ? projects.filter(p =>
+  const matches = () => projects.filter(p =>
     (!term || p.name.toLowerCase().includes(term) || roots.get(p.id)?.toLowerCase().includes(term)) &&
     (!many || filter === 'all' || (filter === 'access' ? projectIds.includes(p.id) : mode(p.id) === filter))
-  ).sort((a, b) => Number(!!m.projectIds?.includes(b.id)) - Number(!!m.projectIds?.includes(a.id))) : [];
+  ).sort((a, b) => Number(!!m.projectIds?.includes(b.id)) - Number(!!m.projectIds?.includes(a.id)));
   return (
     <section ref={section} className="compute-grants">
       <button type="button" className="grant-summary" aria-expanded={expanded} aria-controls={panel}
@@ -566,7 +567,9 @@ function ProjectAccess({ m, projects, projectIds, selfRegister, disabled, permis
         </span>
         <ChevronDown size={16} aria-hidden />
       </button>
-      <div id={panel} hidden={!expanded}>
+      <Reveal id={panel} open={expanded}>{() => {
+        const rows = matches();
+        return <>
         {many && <div className="grant-filters">
           <label>
             <Search size={15} aria-hidden />
@@ -581,7 +584,7 @@ function ProjectAccess({ m, projects, projectIds, selfRegister, disabled, permis
           </select>
         </div>}
         <div className="grant-list">
-          {matches.map(p => (
+          {rows.map(p => (
             <div key={p.id} className="compute-workspace" role="group" aria-label={p.name}>
               <ProjectIcon p={p} size={16} />
               <div>
@@ -596,12 +599,13 @@ function ProjectAccess({ m, projects, projectIds, selfRegister, disabled, permis
               </select>
             </div>
           ))}
-          {!matches.length && <small className="grant-empty" role="status">{tr('没有匹配的项目')}</small>}
+          {!rows.length && <small className="grant-empty" role="status">{tr('没有匹配的项目')}</small>}
         </div>
         <small>{m.nodeWorkspaces
           ? tr('远程访问需已绑定目录。Bot 自助登记包含远程访问，允许项目 Bot 自主管理此节点的目录绑定。文件和作业仍按原权限执行。')
           : tr('所有项目均可查看 GPU。远程访问仍需已有文件和作业权限。')}</small>
-      </div>
+      </>;
+      }}</Reveal>
     </section>
   );
 }

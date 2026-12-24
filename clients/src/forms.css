@@ -191,6 +191,20 @@ kbd {
 .dark .sheet::backdrop {
   background: #03060b66;
 }
+/* Sheets can live beside the shell, inside the inspector or in a portal.
+   Frost only the surface. Full-screen media keeps its own viewing backdrop. */
+body:has(> #root > .shell[data-caption]) {
+  & :is(.sheet, .media-modal:has(.media-menu))::backdrop {
+    background: transparent;
+    backdrop-filter: none;
+  }
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    & :is(.sheet, .media-menu, .palette-picker.desktop .palette-panel, .app-hint) {
+      background: color-mix(in srgb, var(--paper) 76%, transparent);
+      backdrop-filter: blur(24px) saturate(125%);
+    }
+  }
+}
 .sheet-report {
   width: min(820px, 93vw);
 }
@@ -343,6 +357,9 @@ kbd {
 }
 .engine-balance { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .engine-balance strong { display: block; text-transform: capitalize; overflow-wrap: anywhere; }
+.reset-cards > summary .accent { white-space: nowrap; margin-inline-start: 6px; }
+.reset-cards > summary small { display: block; padding-inline-start: 1.4em; }
+.reset-cards[open] > summary :is(.accent, small) { display: none; }
 .reset-cards > small { display: block; margin-bottom: 6px; }
 .reset-card {
   display: grid;
@@ -352,6 +369,10 @@ kbd {
   overflow-wrap: anywhere;
 }
 .reset-card .secondary { flex: none; font-size: 13px; padding: 5px 10px; }
+@media (pointer: coarse) {
+  .reset-cards > summary { padding-block: 10px; }
+  .reset-card .secondary { min-height: 44px; }
+}
 .quota {
   display: flex;
   gap: 14px;

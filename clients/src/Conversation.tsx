@@ -13,7 +13,6 @@ import {
   BellPlus,
   Check,
   ChevronDown,
-  ChevronRight,
   Clock3,
   FileText,
   Link2,
@@ -46,7 +45,7 @@ import {
   useAction,
   useUI,
 } from './context.ts';
-import { Avatar, Badge, EngineIcon, Icon, ProjectIcon, Time } from './shared.tsx';
+import { DialogMark, NavArrow, TextChevron, Avatar, Badge, EngineIcon, Icon, ProjectIcon, Time } from './shared.tsx';
 import { Messages } from './Messages.tsx';
 import { SessionRecovery } from './SessionRecovery.tsx';
 import { sharedInfo } from './recovery.ts';
@@ -57,7 +56,7 @@ import { PhoneActions } from './PhoneActions.tsx';
 import { useVoice } from './Voice.tsx';
 
 function EngineButton() {
-  const { current, open, data, session, online } = useUI();
+  const { current, open, data, session, online, phone } = useUI();
   const m = current!;
   const label = providerName(m.provider);
   const engine = m.provider ? data.engines?.[m.provider] : data.engine;
@@ -65,8 +64,9 @@ function EngineButton() {
   const shared = m.provider ? undefined : sharedInfo(session);
   const model = m.model || session?.model;
   const name = label + (shared?.readOnly ? ' · ' + tr('只读') : '');
-  const hint = [label, model, m.effort, pct != null && online && Math.floor(pct) + '%', shared?.text, tr('切换模型与推理强度')]
+  const details = [label, model, m.effort, pct != null && online && Math.floor(pct) + '%']
     .filter(Boolean).join(' · ');
+  const hint = [details, tr('切换模型与推理强度'), shared?.text].filter(Boolean).join('\n');
   const chooser = (
     <button
       className="engine"
@@ -99,7 +99,7 @@ function EngineButton() {
           <span className="quota-value">{Math.floor(pct)}%</span>
         </>
       )}
-      <ChevronDown size={13} />
+      {phone ? <ChevronDown size={13} /> : <TextChevron size={13} />}
     </button>
   );
   if (m.quick || m.direct) return chooser;
@@ -168,7 +168,7 @@ function ProjectRoute({ project }: { project: Project }) {
       >
         <ProjectIcon p={project} size={13} />
         <span className="clip">{project.name}</span>
-        <ChevronRight size={13} />
+        <TextChevron size={13} />
       </button>
       {visible && (
         <dialog
@@ -287,7 +287,7 @@ function Header({ toggleLeft, toggleRight, panelOpen }: PaneControls) {
               {assistant && ambient ? (
                 <span className="pet-name-line">
                   <span className="clip">{m.name}</span>
-                  <ChevronRight size={12} aria-hidden />
+                  <TextChevron size={12} />
                 </span>
               ) : <span className="clip">{m.name}</span>}
             </button>
@@ -332,11 +332,11 @@ function TaskBar({ t }: { t: Task }) {
   const owner = ui.members.find((m) => m.id === t.ownerId);
   return (
     <div className="taskbar">
-      <button className="task-title" onClick={() => openTask(ui, t)}>
+      <button className="task-title" aria-haspopup="dialog" onClick={() => openTask(ui, t)}>
         <Workflow size={16} />
         <strong>T-{t.number}</strong>
         <span className="clip">{t.title}</span>
-        <ChevronRight size={14} />
+        <DialogMark className="entry-mark" aria-hidden size={14} />
       </button>
       {owner && (
         <button
@@ -920,7 +920,7 @@ export function Conversation(controls: PaneControls) {
               <MessagesSquare size={15} />
               <b>{tr("全队决定")}</b>
               <span className="clip">{decision.text}</span>
-              <ChevronRight size={14} />
+              <NavArrow className="entry-mark" aria-hidden size={14} />
             </button>
           )}
           {questions.length > 0 && <QuestionCards questions={questions} />}

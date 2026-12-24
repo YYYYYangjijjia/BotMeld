@@ -113,6 +113,7 @@ function attach(
   const pupils = pet.querySelector<SVGGElement>('.pet-pupils')!;
   const pop = pet.querySelector<HTMLElement>('.pet-pop')!;
   const pin = bar.querySelector<HTMLElement>('.window-pin')!;
+  const relay = bar.querySelector<HTMLElement>('.corner-compact')!;
   const center = island.parentElement!;
   const workspace = bar.parentElement!;
   const p = motion(0);
@@ -154,12 +155,12 @@ function attach(
   function measure() {
     const base = bar.getBoundingClientRect();
     const rect = island.getBoundingClientRect();
-    const relay = bar.querySelector('.bar-relay');
     origin = base.left;
     top = base.top;
     const left = rect.left - origin,
       right = rect.right - origin;
-    const min = relay ? relay.getBoundingClientRect().right - origin + 16 : 24;
+    const min = Number(getComputedStyle(relay).opacity) > 0
+      ? relay.getBoundingClientRect().right - origin + 16 : 24;
     const max = pin.getBoundingClientRect().left - origin - 14;
     bounds = { min, max, left, right };
     if (drag) return;
@@ -172,9 +173,9 @@ function attach(
       const width = workspace.clientWidth - column('left');
       const work = workspace.classList.contains('expanded') ? 0 : column('right');
       const endMax = max + width - base.width;
-      const endLeft = clamp((width - work - rect.width) / 2,
-        parseFloat(getComputedStyle(bar).getPropertyValue('--relay-safe')), endMax + 4 - rect.width);
-      target = { min, max: endMax, left: endLeft, right: endLeft + rect.width };
+      const safeEdge = parseFloat(getComputedStyle(bar).getPropertyValue('--relay-safe'));
+      const endLeft = clamp((width - work - rect.width) / 2, safeEdge, endMax + 4 - rect.width);
+      target = { min: Math.max(24, safeEdge + 6), max: endMax, left: endLeft, right: endLeft + rect.width };
     }
     const start = previous ? (avoid?.to ?? p.x) : (position ?? right + (max - right) * 0.48);
     const safe = park(start, target, previous);
@@ -329,7 +330,7 @@ function attach(
     if (reduced || !e.detail) click();
   }
   const observer = new ResizeObserver(measure);
-  for (const el of [bar, island, workspace.querySelector('.stage')!]) observer.observe(el);
+  for (const el of [bar, island, relay, workspace.querySelector('.stage')!]) observer.observe(el);
   // Both the grid and the transform transitions bubble here.
   workspace.addEventListener('transitionrun', onTransition);
   workspace.addEventListener('transitionend', onTransition);

@@ -13,7 +13,6 @@ import { useEffect, useState } from 'react';
 import {
   Activity,
   CalendarClock,
-  ChevronRight,
   Clock,
   Cloud,
   Copy,
@@ -34,7 +33,7 @@ import { AmbientOptions } from './Ambient.tsx';
 import { VoiceLink } from './VoiceSettings.tsx';
 import { inviteText } from './platform.ts';
 import { useAction, useRead, useUI } from './context.ts';
-import { Avatar, Empty, Field, Footer, Icon, Loading, ProjectIcon, Row, Swatches, Time } from './shared.tsx';
+import { NavArrow, Avatar, Empty, Field, Footer, Icon, Loading, ProjectIcon, Row, Swatches, Time } from './shared.tsx';
 
 function ArchivePolicy() {
   const { home, api, online } = useUI();
@@ -514,6 +513,7 @@ export function Models({usageOnly = false, initialProvider}: {usageOnly?: boolea
             <div><small>{tr('剩余 credits')}</small><strong>{credit?.unlimited ? tr('不限量') : credit?.balance ?? tr('未提供')}</strong></div>
           </div>
           {!provider && <ResetCredits engine={engine} ready={!!value && !error} />}
+          {provider === 'claude' && <small>{tr('免费重置次数 · 暂不支持查询和使用')}</small>}
           {groups?.map((group,i) => <section key={i}>
             <h3><span>{group.label}</span>{group === pool && <small className="accent"> · {tr('所选模型')}</small>}</h3>
             <div className="quota">
@@ -655,7 +655,7 @@ export function Access({ member }: { member?: Member }) {
                 <ProjectIcon p={project} />
                 <b className="clip fill">{project.name}</b>
                 {joined && (
-                  <Icon label={tr('进入项目会话')} icon={ChevronRight} onClick={() => go(joined.sessionId)} />
+                  <Icon label={tr('进入项目会话')} icon={NavArrow} onClick={() => go(joined.sessionId)} />
                 )}
                 <select
                   disabled={locked}

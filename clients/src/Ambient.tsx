@@ -88,7 +88,7 @@ export function AmbientPicker(preference: Preference) {
         aria-expanded={open}
         onClick={() => show(!open)}
       />
-      <div id="ambient-options" hidden={!open} role="group" aria-label={tr('聊天背景')}>
+      <div id="ambient-options" hidden={!open} inert={!open} role="group" aria-label={tr('聊天背景')}>
         <small>{tr('聊天背景')}</small>
         <AmbientOptions
           {...preference}

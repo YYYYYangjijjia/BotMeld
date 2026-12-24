@@ -235,7 +235,10 @@ test(
     const height = await p.locator('.title-bar').evaluate(bar => {
       const drag = (el: Element) => getComputedStyle(el).getPropertyValue('-webkit-app-region');
       const controls = bar.querySelector('.window-pin')!;
-      return drag(bar)==='drag' && drag(controls)==='no-drag' && controls.getBoundingClientRect().right < innerWidth-60
+      const strip = bar.querySelector('.bar-drag')!;
+      return drag(bar)==='none' && drag(strip)==='drag' && drag(controls)==='no-drag' &&
+        strip.getBoundingClientRect().right < controls.getBoundingClientRect().left &&
+        controls.getBoundingClientRect().right < innerWidth-60
         ? bar.getBoundingClientRect().height : 0;
     });
     assert.equal(height, 34);
@@ -1140,9 +1143,174 @@ test('project overview keeps shared rows and scroll while switching members', { 
   assert.equal(await panel.getByText('项目报告.md').count(), 0);
 });
 
+test('desktop panel restores the first frame for projects and global Bots, then reconciles changes',
+  { timeout: 30000 }, async t => {
+  const { p, sid, cmd, task, contact, mark, l, control, size, tab, app } = await open(t);
+  await size(1394, 584);
+  const other = cmd('home', 'project', {projectId:'other', name:'资料组', coordinatorName:'Carol'}).sessionId;
+  const ids = [task(sid, '论文审查', 'repeat'), task(other, '数据统计', 'repeat'), task('papers', '全局汇总', 'repeat')];
+  app.work.board.command({ kind: 'post', id: 'myPost', sessionId: sid, text: '项目甲的交接' });
+  await until(() => ids.every(id => !!l.task(id).reports.length));
+  const panel = p.locator('aside .panel-body:visible');
+  await panel.getByText('论文审查.md').waitFor();
+  const scroll = await panel.evaluate(el => el.scrollTop = Math.min(30, el.scrollHeight - el.clientHeight));
+  assert.ok(scroll > 0);
+  for (const [name, title] of [['Carol','数据统计'], ['论文助手','全局汇总']]) {
+    await contact(name).click();
+    await mark(name);
+    await panel.locator('.job').filter({hasText: title}).waitFor();
+  }
+  // Record the first DOM commit, before any new desk request can complete.
+  const first = await p.locator('aside').evaluateHandle(aside => {
+    const rows: Record<string, string> = {};
+    new MutationObserver(() => {
+      const title = aside.querySelector('.panel-caption strong')?.textContent;
+      if (title) rows[title] ??= aside.querySelector('.panel-body:not([hidden])')?.textContent ?? '';
+    }).observe(aside, {subtree:true, childList:true});
+    return rows;
+  });
+  for (const name of ['Bob', 'Carol', '论文助手']) {
+    await contact(name).click();
+    await mark(name);
+    if (name === 'Bob') {
+      assert.equal(await panel.evaluate(el => el.scrollTop), scroll);
+      await tab('共享板').click();
+      await p.locator('aside .board-post').filter({hasText:'项目甲的交接'}).waitFor();
+    }
+  }
+  const rows = await first.jsonValue();
+  for (const [scope, title] of [['课题组', '论文审查'], ['资料组', '数据统计'], ['论文助手 的工作', '全局汇总']]) {
+    assert.ok(rows[scope]?.includes(title), JSON.stringify(Object.keys(rows)) + ' missing ' + title);
+    assert.equal(new Set(rows[scope].match(/论文审查|数据统计|全局汇总/g)).size, 1);
+  }
+  await contact('Alice').click();
+  await mark('Alice');
+  control(sid, ids[0], 'accept');
+  await panel.locator('.activity-list').getByText(/已验收/).waitFor();
+  assert.equal(await panel.locator('.job').count(), 0);
+  await p.emulateMedia({ reducedMotion: 'reduce' });
+  await contact('Carol').click();
+  await mark('Carol');
+  assert.equal(await panel.evaluate(el => el.getAnimations().length), 0);
+});
+
+test('organization wheel zoom is pointer anchored and does not scroll the inspector', async t => {
+  const { p, tab, button, size } = await open(t);
+  await size(1310, 574);
+  await tab('成员').click();
+  await button('组织结构').click();
+  const chart = p.locator('.organization');
+  const vertex = chart.locator('[data-vertex]').filter({hasText:'Bob'});
+  const panel = p.locator('aside .panel-body:visible');
+  const value = chart.locator('.zoom-label');
+  await vertex.hover();
+  const offset = await panel.evaluate(el => el.scrollTop);
+  const pt = async () => vertex.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return [r.x + r.width / 2, r.y + r.height / 2];
+  });
+  const [x, y] = await pt();
+  await p.mouse.move(x, y);
+  await p.mouse.wheel(0, -100);
+  await value.filter({hasText:'132%'}).waitFor();
+  const [afterX, afterY] = await pt();
+  assert.ok(Math.hypot(x-afterX, y-afterY) < 1);
+  await p.mouse.wheel(0, 100);
+  await value.filter({hasText:'100%'}).waitFor();
+  assert.equal(await panel.evaluate(el => el.scrollTop), offset);
+  await p.emulateMedia({ reducedMotion:'reduce' });
+  await p.mouse.wheel(0, 100);
+  await value.filter({hasText:'76%'}).waitFor();
+  await value.click();
+  await value.filter({hasText:'100%'}).waitFor();
+});
+
+test('work panel history revisits a report, folders and the prior scroll without navigating the chat or crossing projects',
+  { timeout: 35000 }, async t => {
+    const { p, cmd, sid, task, l, app, button, tab, mark, contact, size, shot, composer } = await open(t);
+    await size(1380, 560);
+    cmd('home', 'project', { projectId:'other', name:'项目二', coordinatorName:'Aria' });
+    const id = task(sid, '实验小结', 'repeat');
+    await until(() => !!l.task(id).reports.length);
+    const dir = app.work.files.workspace({kind:'project', id:'sample'});
+    mkdirSync(join(dir, 'notes'), {mode:0o700});
+    writeFileSync(join(dir, 'notes', 'leaf.md'), '# 试验笔记', {mode:0o600});
+    const back = button('工作栏后退'), forward = button('工作栏前进');
+    const panel = p.locator('aside .panel-body:visible');
+    const result = panel.getByText('实验小结.md', {exact:true});
+    const report = panel.locator('article.report');
+    await result.waitFor();
+    await composer.fill('保留在主对话的草稿');
+    assert.ok(await back.isDisabled() && await forward.isDisabled());
+    assert.ok(await back.evaluate(el => el.nextElementSibling?.nextElementSibling?.getAttribute('aria-label') === '打开网页'));
+    await panel.evaluate(el => el.scrollTop = 50);
+    await result.click();
+    await report.waitFor();
+    assert.ok(await back.isEnabled() && await forward.isDisabled());
+    await shot('work-panel-report');
+    await back.click();
+    await result.waitFor();
+    assert.equal(await panel.evaluate(el => el.scrollTop), 50);
+    assert.ok(await back.isDisabled() && await forward.isEnabled());
+    await shot('work-panel-overview');
+    await forward.click();
+    await report.waitFor();
+    await button('全部成果').click();
+    await result.waitFor();
+    await back.click();
+    await report.waitFor();
+    await back.click();
+    await result.waitFor();
+    await tab('成员').click();
+    assert.ok(await forward.isDisabled());
+    await tab('成员').click();
+    await back.click();
+    await result.waitFor();
+    assert.equal(await composer.inputValue(), '保留在主对话的草稿');
+    await tab('成员').click();
+    await button('组织结构').click();
+    await back.click();
+    assert.equal(await button('工位').getAttribute('aria-pressed'), 'true');
+    await forward.click();
+    assert.equal(await button('组织结构').getAttribute('aria-pressed'), 'true');
+    await tab('共享板').click();
+    await button('订阅与职责').click();
+    await back.click();
+    assert.equal(await button('订阅与职责').getAttribute('aria-pressed'), 'false');
+    await forward.click();
+    assert.equal(await button('订阅与职责').getAttribute('aria-pressed'), 'true');
+    await tab('文件').click();
+    await panel.getByText('notes', {exact:true}).click();
+    const leaf = panel.getByText('leaf.md', {exact:true});
+    await leaf.click();
+    await panel.locator('.project-file').waitFor();
+    await back.click();
+    await leaf.waitFor();
+    await forward.click();
+    await panel.locator('.project-file').waitFor();
+    await contact('Bob').click();
+    await mark('Bob');
+    await back.click();
+    await leaf.waitFor();
+    await mark('Bob');
+    await contact('Aria').click();
+    await mark('Aria');
+    assert.ok(await back.isDisabled() && await forward.isDisabled());
+    await tab('工作').click();
+    await back.click();
+    assert.equal(await tab('总览').getAttribute('aria-pressed'), 'true');
+    assert.ok(await back.isDisabled());
+    await contact('论文助手').click();
+    await mark('论文助手');
+    assert.ok(await back.isDisabled() && await forward.isDisabled());
+    await size(375,667);
+    assert.equal(await p.locator('.panel-travel').count(), 0);
+  });
+
 test('project tabs retain board posts, filters, report and notes across Bot and Worker chats', { timeout: 35000 }, async t => {
   const { p, sid, cmd, app, task, l, contact, mark, tab, button } = await open(t);
-  cmd(sid, 'worker', { name: 'Reader' });
+  const reader = cmd(sid, 'worker', { name: 'Reader' });
+  cmd(reader.sessionId, 'profile', {pinned: false});
   app.work.board.command({ kind: 'post', id: 'sharedPost', sessionId: sid, text: '交接清单' });
   const id = task(sid, '共同成果', 'repeat');
   await until(() => !!l.task(id).reports.length);
@@ -1334,6 +1502,53 @@ test('manual monitor sync shares reads, reports unchanged and failed reads, and 
   },
 );
 
+test('desktop compute shortcuts fold independently and scroll on one line in a narrow inspector', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'bm-resource-row-'));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const targets: Target[] = Array.from({length: 7}, (_, index) => {
+    const id = 'gpu-' + index;
+    const snapshot = join(root, id + '.json');
+    const card = { name:'GPU Test', usedMiB:1024, totalMiB:8192, utilization:55 };
+    writeFileSync(snapshot, JSON.stringify({sampledAt:Date.now(), cards:[card]}), { mode:0o600 });
+    return {id, name:'Compute node ' + index, kind:'gpu', snapshot};
+  });
+  const { p, button, app, shot, sheet } = await open(t, targets);
+  const peer = {id:'server', manage:true};
+  for (const item of app.monitors.page(peer).items.filter(m => m.kind === 'gpu')) {
+    app.monitors.command(peer, {id:'enable' + item.id, kind:'save', target:item.id,
+      revision:item.revision, interval:300, notify:false, paused:false});
+  }
+  await button('打开状态概览').click();
+  await button('同步最新状态').click();
+  await button('关闭窗口').click();
+  await p.locator('.right-split').press('ArrowRight');
+  await p.waitForFunction(() => document.querySelector('aside.right')?.clientWidth === 320);
+  const group = p.locator('.right .compute-shortcuts');
+  const header = group.locator('summary');
+  const row = group.locator('.compute-links');
+  const nodes = row.locator('button');
+  await nodes.nth(6).waitFor();
+  assert.ok(await row.evaluate(el => el.scrollWidth > el.clientWidth &&
+    new Set(Array.from(el.children, child => child.getBoundingClientRect().y)).size === 1 &&
+    el.parentElement!.scrollWidth <= el.parentElement!.clientWidth + 1));
+  await shot('resource-row');
+  await header.click();
+  await row.waitFor({state:'hidden'});
+  await shot('resource-folded');
+  await header.click();
+  await row.waitFor();
+  await row.hover();
+  await p.mouse.wheel(0, 1500);
+  await p.waitForFunction(() => {
+    const el = document.querySelector('.right .compute-links')!;
+    return el.scrollLeft > 0 && el.scrollLeft + el.clientWidth >= el.scrollWidth - 1;
+  });
+  assert.equal(await row.evaluate(el => el.dispatchEvent(new WheelEvent('wheel',{deltaY:80,cancelable:true}))), true);
+  const name = await nodes.last().innerText();
+  await nodes.last().click();
+  await sheet.getByLabel('检查间隔 · ' + name, {exact:true}).waitFor();
+});
+
 test('GPU detail is shared across projects and Global, with process metrics only in the task',
   { timeout: 35000 }, async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'bm-gpu-ui-'));
@@ -1396,6 +1611,9 @@ test('GPU detail is shared across projects and Global, with process metrics only
     await expand();
     assert.equal(await toggle(1).getAttribute('aria-expanded'), 'true');
     await toggle(1).click();
+    const secondCard = sheet.locator('.compute-card').nth(1);
+    assert.equal(await secondCard.locator('.compute-process-body:not([inert])').count(), 0);
+    await secondCard.locator('.compute-process-body').waitFor({state:'detached'});
     await sheet.getByText('采样时已运行',{exact:true}).waitFor();
     const first = sheet.locator('.compute-activity').filter({hasText:'GPU 实验'});
     await first.getByText('lab-user').waitFor();
@@ -2408,6 +2626,11 @@ test('desktop composer folds whole labels during divider drags and shares themed
   const {p, button, shot, closed, sheet} = await open(t, [], true);
   const row = p.locator('main .composer-buttons');
   const engine = row.locator('.engine');
+  const tip=p.getByRole('tooltip');
+  await engine.hover();
+  await tip.filter({hasText:'切换模型与推理强度'}).waitFor();
+  assert.match(await tip.innerText(), /^Codex[^\n]*\n切换模型与推理强度$/);
+  await shot('composer-model-hint-zh');
   await engine.filter({hasText:'0%'}).click();
   await sheet.getByLabel('对话引擎').selectOption('antigravity');
   await sheet.getByLabel('模型',{exact:true}).selectOption('claude-sonnet-5-5-high');
@@ -2456,7 +2679,6 @@ test('desktop composer folds whole labels during divider drags and shares themed
   assert.ok(await scope.locator('img').isVisible());
   assert.equal(await scope.locator('[data-detail]').isVisible(),false);
   await shot('composer-min');
-  const tip=p.getByRole('tooltip');
   for (const [element,text] of [[delegate,'Delegate'],[scope,'Alice'],[engine,'claude-sonnet-5-5-high']] as const) {
     await element.hover();
     await tip.filter({hasText:text}).waitFor();
@@ -2466,6 +2688,11 @@ test('desktop composer folds whole labels during divider drags and shares themed
       return box.left>=row.left-1 && box.right<=row.right+1 && box.bottom<=row.top && getComputedStyle(el).pointerEvents==='none';
     }));
   }
+  assert.match(await tip.innerText(), /^Antigravity[^\n]*81%\nChange model and reasoning effort$/);
+  assert.equal(await tip.evaluate(el => {
+    const css = getComputedStyle(el);
+    return (el.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom)) / parseFloat(css.lineHeight);
+  }), 2);
   await shot('composer-model-hint');
   await p.keyboard.press('Escape');
   await tip.waitFor({state:'detached'});
@@ -2481,6 +2708,7 @@ test('desktop composer folds whole labels during divider drags and shares themed
   assert.equal(await scope.evaluate(el=>el.getAnimations({subtree:true}).filter(a=>a instanceof CSSTransition).length),0);
   await p.locator('.window-pin').hover();
   await tip.waitFor();
+  assert.match(await tip.innerText(), /Keep BotMeld on top/);
   assert.ok(await tip.evaluate(el=>el.getBoundingClientRect().top>=0 && el.getAnimations().length===0));
 });
 
@@ -3270,7 +3498,6 @@ test('device preview limit can be changed on desktop and phone and survives relo
 test('phone can export a Worker reply without a native session or relay permission', {timeout:25000}, async t=>{
   const {p,sid,cmd,button,contact,mark,send,see,size,shot}=await open(t);
   cmd(sid,'worker',{name:'Reader'});
-  await button('Alice 的 Worker').click();
   await contact('Reader').click();
   await mark('Reader');
   await send('**复核**结果已整理');
@@ -3565,9 +3792,202 @@ test('inbox reads in place, batches once and filters scoped history by local day
   await sheet.getByText('原生会话绑定已变化').waitFor({state:'hidden'});
   await sheet.locator('.item-copy').filter({hasText:'node --test'}).filter({hasText:'课题组'}).first().waitFor();
 });
-test('drag snapping slides both rails at their last readable width, even on reversal', async t => {
-  const {p, button} = await open(t);
+test('desktop disclosures ease in both directions, reverse on a second click and respect reduced motion', async t => {
+  const { p, button, sheet } = await open(t);
+  const team = p.locator('.project-title [aria-expanded]').first();
+  const direction = (trigger: typeof team) => trigger.locator('svg').evaluate(async icon => {
+    await Promise.all(icon.getAnimations().map(animation => animation.finished));
+    const matrix = getComputedStyle(icon).transform;
+    const rotation = matrix === 'none' ? 0 : Math.atan2(new DOMMatrix(matrix).b, new DOMMatrix(matrix).a);
+    const start = icon.classList.contains('lucide-chevron-up') ? -90 : 0;
+    return Math.round(rotation * 180 / Math.PI + start);
+  });
+  const heights = async (trigger: typeof team, container: string) =>
+    trigger.evaluate(async (el, selector) => {
+      const parent = el.closest(selector)!;
+      const read = () => parent.getBoundingClientRect().height;
+      const samples = [read()];
+      (el as HTMLElement).click();
+      for (let i = 0; i < 6; i++) {
+        await new Promise(resolve => setTimeout(resolve, 42));
+        samples.push(read());
+      }
+      return samples;
+    }, container);
+  const check = async (trigger: typeof team, container: string) => {
+    for (let i = 0; i < 2; i++) {
+      const samples = await heights(trigger, container);
+      const a = samples[0], b = samples.at(-1)!;
+      assert.ok(Math.abs(a - b) > 18 && samples.some(n => (n - a) * (n - b) < 0), JSON.stringify(samples));
+    }
+  };
+  assert.equal(await p.locator('.mon-entry[aria-haspopup="dialog"] svg').count(), 1); // activity icon only
+  assert.equal(await p.locator('.mon-entry .lucide-activity').count(), 1);
+  assert.equal(await p.locator('.panel-body:visible .link .lucide-corner-down-right').count(), 0);
+  assert.equal(await direction(team), 90);
+  await team.click();
+  assert.equal(await direction(team), 0);
+  await team.click();
+  assert.equal(await direction(team), 90);
+  const swatches = p.locator('.nav-bottom .palette-trigger');
+  assert.equal(await direction(swatches), 0);
+  await swatches.click();
+  assert.equal(await direction(swatches), -90);
+  await swatches.click();
+  await check(team, '.team');
+  await check(p.locator('.mon-dock [aria-expanded]'), '.mon-dock');
+  await team.evaluate(async el => {
+    (el as HTMLElement).click();
+    await new Promise(r => setTimeout(r, 60));
+    (el as HTMLElement).click();
+  });
+  await p.waitForFunction(() => !document.querySelector('.project-list')?.getAnimations().length);
+  assert.equal(await team.getAttribute('aria-expanded'), 'true');
+  await p.locator('.project-list:not([inert])').getByText('Alice', {exact:true}).waitFor();
+  await button('设置').click();
+  await sheet.getByText('服务器与设备', {exact:true}).click();
+  const summary = sheet.locator('summary').filter({hasText:'切换连接'});
+  await check(summary, 'details');
+  await p.keyboard.press('Escape');
+  await p.emulateMedia({ reducedMotion: 'reduce' });
+  await team.evaluate(el => (el as HTMLElement).click());
+  assert.equal(await p.locator('.project-list').count(), 0);
+  await team.evaluate(el => (el as HTMLElement).click());
+  assert.equal(await p.locator('.project-list').evaluate(el => el.getAnimations().length), 0);
+});
+
+test('desktop directory keeps columns fixed when a disclosure adds or removes the scrollbar', async t => {
+  const {p, size, chat, shot} = await open(t);
+  const directory = p.locator('nav.left .directory');
+  const toggle = directory.locator('.project-title [aria-expanded]').first();
+  await chat('papers', '请核对数据');
+  await directory.locator('.global time').first().waitFor();
+  await toggle.click();
+  await directory.locator('.project-list').waitFor({state:'hidden'});
+  // Leave room for the project heading, but not for its members.
+  const height = await directory.evaluate(el => Math.round(innerHeight - el.getBoundingClientRect().bottom
+    + el.querySelector('.project-title')!.getBoundingClientRect().bottom + 64));
+  await size(1280, height);
+  await shot('directory-closed');
+  for (const opening of [true, false]) {
+    const frames = await directory.evaluate(async el => {
+      const read = () => ({
+        overflow: el.scrollHeight > el.clientHeight,
+        columns: ['.global .avatar', '.global time', '.project-title', '.project-title [aria-expanded]',
+          '.project-title button:last-child'].map(selector => {
+            const {x, width} = el.querySelector(selector)!.getBoundingClientRect();
+            return [x, width];
+          }),
+      });
+      const samples = [read()];
+      el.querySelector<HTMLButtonElement>('.project-title [aria-expanded]')!.click();
+      do {
+        await new Promise(requestAnimationFrame);
+        samples.push(read());
+      } while (el.querySelector('.project-list')?.getAnimations().length);
+      return samples;
+    });
+    assert.equal(frames[0].overflow, !opening);
+    assert.equal(frames.at(-1)!.overflow, opening);
+    for (const frame of frames) assert.deepEqual(frame.columns, frames[0].columns);
+    if (opening) await shot('directory-open');
+  }
+});
+
+test('desktop global disclosure only appears for foldable Workers and leaves the unread badge visible', async t => {
+  const {p, cmd, contact, chat, mark, shot} = await open(t);
+  const global = p.locator('.contact.global').filter({hasText: '论文助手'});
+  const toggle = global.locator('.fold');
+  await global.waitFor();
+  assert.equal(await toggle.count(), 0);
+  const worker = cmd('papers', 'worker', {name: 'Reviewer'});
+  await contact('Reviewer').waitFor();
+  assert.equal(await toggle.count(), 0);
+  cmd(worker.sessionId, 'profile', {pinned: false});
+  await toggle.waitFor();
+  assert.equal(await toggle.evaluate(el => getComputedStyle(el).opacity), '1');
+  await chat('papers','请核对数据');
+  const badge = global.locator('.count .badge');
+  await badge.waitFor();
+  const count = (await badge.boundingBox())!;
+  assert.ok(count.x + count.width <= (await toggle.boundingBox())!.x);
+  await shot('worker-disclosure');
+  await toggle.hover();
+  assert.ok(await badge.isVisible());
+  await toggle.click();
+  await contact('Reviewer').click();
+  await mark('Reviewer');
+  assert.equal(await toggle.count(), 0);
+  await contact('Alice').click();
+  await toggle.click();
+  await contact('Reviewer').waitFor({state:'hidden'});
+});
+
+test('desktop row marks respond to hover and keyboard without moving the labels', async t => {
+  const {p, shot} = await open(t);
+  const panel = p.locator('.panel-body:visible');
+  const dialog = panel.locator('button.item[aria-haspopup=dialog]').filter({hasText:'派发工作'});
+  const jump = panel.locator('button.item').filter({hasText:'查看 Alice 的工作'});
+  await dialog.waitFor();
+  await jump.waitFor();
+  assert.ok(await p.evaluate(() => matchMedia('(hover:hover) and (pointer:fine)').matches));
+  assert.equal(await p.locator('.pet-name-line svg, .bar-main .entry-mark').count(), 0);
+  for (const label of ['全部', '任务看板']) {
+    const links = panel.getByRole('button', {name: label, exact: true});
+    assert.ok(await links.count());
+    assert.equal(await links.locator('svg').count(), 0);
+  }
+  assert.equal(await p.locator('.project-route svg:visible').count(), 0);
+  const fold = p.locator('.project-title [aria-expanded] svg').first();
+  const color = () => fold.evaluate(async el => {
+    await Promise.all(el.getAnimations().map(a => a.finished));
+    if (Number(getComputedStyle(el).opacity) === 0) throw Error('hidden disclosure');
+    return getComputedStyle(el).color;
+  });
+  const muted = await color();
+  await fold.hover();
+  assert.notEqual(await color(), muted);
+  await p.mouse.move(500, 450);
+  await shot('entry-rest');
+  for (const [row, icon, name] of [
+    [dialog, '.lucide-app-window', 'popup'], [jump, '.lucide-corner-down-right', 'jump'],
+  ] as const) {
+    const mark = row.locator('.entry-mark' + icon);
+    const copy = row.locator('.item-copy');
+    const style = () => mark.evaluate(async el => {
+      await Promise.all(el.getAnimations().map(a => a.finished));
+      const css = getComputedStyle(el);
+      return {opacity: css.opacity, offset: css.translate, duration: css.transitionDuration};
+    });
+    const bounds = await copy.boundingBox();
+    const before = await style();
+    assert.equal(before.opacity, '0');
+    assert.match(before.duration, /0\.12s/);
+    await copy.hover();
+    const hover = await style();
+    assert.equal(hover.opacity, '1');
+    assert.notEqual(hover.offset, before.offset);
+    assert.deepEqual(await copy.boundingBox(), bounds);
+    await shot('entry-' + name);
+    await p.mouse.move(500, 450);
+    assert.equal((await style()).opacity, '0');
+    await row.focus();
+    await p.keyboard.press('Shift+Tab');
+    await p.keyboard.press('Tab');
+    assert.ok(await row.evaluate(el => el.matches(':focus-visible')));
+    assert.equal((await style()).opacity, '1');
+    assert.deepEqual(await copy.boundingBox(), bounds);
+    await row.evaluate(el => (el as HTMLElement).blur());
+  }
+  await p.emulateMedia({reducedMotion:'reduce'});
+  await jump.hover();
+  assert.equal(await jump.locator('.entry-mark').evaluate(el => getComputedStyle(el).translate), 'none');
+});
+
+test('drag snapping covers the stationary left rail and slides the right one, even on reversal', async t => {
+  const {p, button, shot} = await open(t);
   const settle = () => p.waitForFunction(() => !document.querySelector('.workspace')!.getAnimations().length);
+  const toggle = await p.locator('.bar-corner .fold-nav').elementHandle();
   for (const left of [true, false]) {
     await settle();
     const rail = left ? 'nav.left' : 'aside.right';
@@ -3584,30 +4004,248 @@ test('drag snapping slides both rails at their last readable width, even on reve
         const pane = rect(rail), inner = rect(content), grip = rect(handle);
         const edge = left ? 'right' : 'left';
         const middle = (s:string) => rect(s).left + rect(s).width / 2;
+        const corner = rect('.bar-corner .fold-nav');
+        const style = (s: string) => getComputedStyle(document.querySelector(s)!);
+        const filter = getComputedStyle(document.querySelector(rail)!, '::after');
+        const header = style('.corner-open');
         samples.push({ visible: pane.width, width: inner.width,
+          feedback: left ? 1 - Number(style(content).opacity) : Number(filter.opacity),
+          blur: left ? style(content).filter : filter.backdropFilter, headerBlur: header.filter,
+          logo: rect('.corner-open .brand').left, search: rect('.corner-open .icon').left,
+          clearance: rect('.corner-compact .brand').left - corner.right,
+          radius: parseFloat(style('main.stage').borderTopLeftRadius),
+          seam: Math.abs(rect('main.stage').left - rect('nav.left').right),
+          corner: corner.left, button: corner.width,
+          fill: Number(style('.fold-fill').opacity),
+          large: Number(header.opacity),
+          small: Number(getComputedStyle(document.querySelector('.corner-compact')!).opacity),
           axis: Math.abs(middle('.bar-island') - middle('.pet-head .who .avatar')),
-          offset: Math.abs(pane[edge] - inner[edge]),
+          offset: Math.abs(pane.left - inner.left),
           grip: Math.abs(grip.left + grip.width / 2 - pane[edge]) });
       } while (document.querySelector('.workspace')!.getAnimations().length);
       return samples;
     }, {rail, handle, content, left});
     await move(saved);
     await p.mouse.down();
-    await move(minimum - 10);
-    await p.waitForFunction(({rail, minimum}) => document.querySelector(rail)!.clientWidth === minimum, {rail, minimum});
-    for (const close of [true, false, true]) {
-      // Keep moving in the dead band with the pointer still held.
-      await move(minimum / 2 + (close ? -5 : 20));
-      await move(minimum / 2 + (close ? -12 : 26));
+    const held = async (width: number) => {
+      await move(width);
+      await p.waitForFunction(({rail, width}) => document.querySelector(rail)!.clientWidth === width, {rail, width});
       const frames = await sample();
-      assert.ok(frames.some(f => f.visible > 0 && f.visible < minimum), JSON.stringify(frames));
+      assert.equal(frames.length, 1);
       assert.ok(frames.every(f => f.width === minimum && f.offset <= 1 && f.grip <= 1 && f.axis <= 1), JSON.stringify(frames));
-      assert.equal(frames.at(-1)!.visible, close ? 0 : minimum);
+      const frame = frames[0];
+      const covered = 1 - width / minimum;
+      assert.ok(frame.blur.includes('blur') && Math.abs(frame.feedback - covered * (left ? .7 : 1)) < .01, JSON.stringify(frame));
+      if (left) {
+        assert.ok(Math.abs(frame.fill - covered) < .01, JSON.stringify(frame));
+        assert.equal(frame.headerBlur, frame.blur);
+        assert.ok(Math.abs(parseFloat(frame.blur.slice(5)) - 5 * covered) < .01, JSON.stringify(frame));
+        assert.equal(frame.logo, 16);
+        assert.equal(frame.search, minimum - 43 - 30);
+        assert.equal(frame.radius, Math.min(14, width));
+        assert.ok(frame.seam <= 1 && !(frame.large && frame.small), JSON.stringify(frame));
+        assert.equal(frame.button, 30);
+        if (width >= 228) assert.equal(frame.corner, 198);
+        if (width === 213) assert.ok(Math.abs(frame.corner - 194.25) < .1);
+        if (width >= 20 && width <= 198) assert.ok(Math.abs(frame.corner + 15 - width) < .1);
+        assert.ok(frame.corner >= 3 && (!frame.small || frame.clearance >= 2), JSON.stringify(frame));
+        if (width === 156) assert.ok(frame.large > 0 && frame.large < 1);
+        if (width === 85) assert.ok(frame.small > 0 && frame.small < 1);
+      }
+    };
+    for (const width of [minimum - 10, 213, 198, minimum / 2, 85, 30, 9, 156, minimum - 32]) {
+      await held(width);
+      if (width === minimum / 2) await shot(left ? 'slide-left' : 'slide-right');
     }
+    // Release early in the closing direction, then reverse the gesture from
+    // the collapsed grip. Neither action requires crossing a halfway switch.
+    await held(minimum - 50);
     await p.mouse.up();
+    const frames = await sample();
+    assert.ok(frames.some(f => f.visible > 0 && f.visible < minimum - 50), JSON.stringify(frames));
+    assert.ok(frames.every(f => f.width === minimum && f.offset <= 1 && f.grip <= 1 && f.axis <= 1 && f.button === 30), JSON.stringify(frames));
+    assert.equal(frames.at(-1)!.visible, 0);
+    if (left) {
+      assert.ok(frames.every(f => f.seam <= 1 && Math.abs(f.radius - Math.min(14, f.visible)) <= 1 &&
+        !(f.large && f.small) && f.headerBlur === f.blur), JSON.stringify(frames));
+      assert.ok(frames.at(-1)!.small === 1 && frames.at(-1)!.large === 0);
+      assert.equal(frames.at(-1)!.fill, 1);
+    }
     await button(left ? '切换导航' : '切换工作栏').click();
     await settle();
     assert.equal((await p.locator(rail).boundingBox())!.width, saved);
+    await move(saved);
+    await p.mouse.down();
+    await held(78);
+    await p.keyboard.press('Escape');
+    await p.mouse.up();
+    await settle();
+    assert.equal((await p.locator(rail).boundingBox())!.width, saved);
+    await button(left ? '切换导航' : '关闭右栏').click();
+    if (left) {
+      const click = await sample();
+      assert.ok(click.every(f => f.width === saved && f.offset <= 1 && f.logo === 16 &&
+        f.search === saved - 73 && f.button === 30 && f.seam <= 1 &&
+        Math.abs(f.fill - (1 - f.visible / saved)) < .01 &&
+        (!f.small || f.clearance >= 2) && !(f.large && f.small)), JSON.stringify(click));
+    }
+    await settle();
+    await move(2);
+    await p.mouse.down();
+    await held(67);
+    await p.mouse.up();
+    await settle();
+    assert.equal((await p.locator(rail).boundingBox())!.width, minimum);
+    assert.ok(await toggle.evaluate(el => el.isConnected));
+  }
+});
+
+test('desktop sheets from the left rail, composer and inspector frost only their own surface',
+  { timeout: 30000 }, async t => {
+  const { p, button, contact, shot, closed } = await open(t);
+  const check = async (kind: string) => {
+    const dialog = p.locator('dialog.sheet-' + kind + '[open]');
+    const surface = await dialog.evaluate(el => ({
+      outside: getComputedStyle(el, '::backdrop').backdropFilter,
+      shade: getComputedStyle(el, '::backdrop').backgroundColor,
+      inside: getComputedStyle(el).backdropFilter,
+      glass: matchMedia('(prefers-reduced-transparency: no-preference) and (forced-colors: none)').matches,
+    }));
+    assert.equal(surface.outside, 'none');
+    assert.equal(surface.shade, 'rgba(0, 0, 0, 0)');
+    if (surface.glass) assert.match(surface.inside, /blur/);
+    if (kind === 'inbox' || kind === 'project') await shot('desktop-' + kind);
+    await p.keyboard.press('Escape');
+    await closed();
+  };
+  for (const [name, kind] of [
+    ['搜索对话', 'search'], ['新建独立对话', 'create'], ['独立对话与归档', 'history'],
+    ['收件箱', 'inbox'], ['附件缓存', 'cache'], ['新建全局助手', 'newBot'],
+    ['新建项目', 'newProject'], ['接入已有项目', 'repositories'], ['打开状态概览', 'monitors'],
+    ['已连接', 'devices'], ['设置', 'settings'], ['项目设置', 'project'],
+  ]) {
+    await button(name).click();
+    await check(kind);
+  }
+  await contact('Alice').click({button: 'right'});
+  await check('profile');
+  await p.locator('.nav-bottom .palette-trigger').click();
+  assert.match(await p.locator('.palette-picker.desktop .palette-panel').evaluate(el => getComputedStyle(el).backdropFilter), /blur/);
+  await p.keyboard.press('Escape');
+  await p.locator('.composer-buttons .context-trigger').click();
+  await check('nativeContext');
+});
+
+test('desktop caption keeps both navigation and search clickable under the pet lane', async t => {
+  const { p, button, size, shot, closed } = await open(t);
+  const search = p.locator('.sheet-search[open]');
+  const checkSearch = async () => {
+    await button('搜索对话').click();
+    await search.locator('input:focus').waitFor();
+  };
+  await checkSearch();
+  await shot('desktop-search');
+  await p.keyboard.press('Escape');
+  await closed();
+  for (const width of [1394, 979]) {
+    await size(width, 790);
+    await button('切换导航').click();
+    await p.locator('.bar-relay').waitFor();
+    // Playwright clicks bypass Electron's native drag hit test. Check the
+    // full-width overlay separately, even when the pet itself is hidden.
+    const regions = await p.locator('.title-bar').evaluate(bar => {
+      const region = (el: Element) => getComputedStyle(el).getPropertyValue('-webkit-app-region');
+      return [region(bar.querySelector('.bar-drag')!), region(bar.querySelector('.pet-lane')!), ...Array.from(bar.querySelectorAll('button:not([inert] *)'), region)];
+    });
+    assert.equal(regions[0], 'drag');
+    assert.equal(regions[1], 'none');
+    assert.ok(regions.slice(2).every(value => value === 'no-drag'));
+    await checkSearch();
+    await search.getByRole('searchbox').fill('Bob');
+    await search.locator('.item').filter({ hasText: 'Bob' }).first().waitFor();
+    await p.mouse.click(60, 120);
+    await closed();
+    await button('切换导航').click();
+    await p.locator('.bar-corner .fold-nav[aria-expanded=true]').waitFor();
+  }
+});
+
+test('desktop caption highlights its whole border on hover and restores it on exit', async t => {
+  const {p, shot} = await open(t);
+  const main = p.locator('.bar-island .bar-main');
+  const border = () => main.evaluate(async el => {
+    await Promise.all(el.getAnimations().map(a => a.finished));
+    return getComputedStyle(el).borderColor;
+  });
+  for (const [palette, dark] of [['mist', false], ['yuzu', true]] as const) {
+    await p.evaluate(opts => Object.assign(localStorage, opts), {palette, dark: String(dark)});
+    await p.reload();
+    await main.filter({hasText:'课题组'}).waitFor();
+    await p.mouse.move(400, 200);
+    const rest = await border();
+    const bounds = await main.boundingBox();
+    await shot('island-' + palette + '-rest');
+    await main.hover({position:{x:5, y:11}});
+    const hover = await border();
+    assert.notEqual(hover, rest);
+    assert.deepEqual(await main.boundingBox(), bounds);
+    await shot('island-' + palette + '-hover');
+    await main.locator('span').hover();
+    assert.equal(await border(), hover);
+    await p.mouse.move(400, 200);
+    assert.equal(await border(), rest);
+  }
+});
+
+test('desktop caption remembers the clock without work and switches Workers independently of navigation',
+  { timeout: 25000 }, async t => {
+  const { p, sid, cmd, task, worker, mark, contact, shot } = await open(t);
+  const island = p.locator('.bar-island');
+  const main = island.getByRole('button', {name:'切换顶栏信息'});
+  await main.filter({hasText: '课题组 · 2 位助手'}).waitFor();
+  assert.equal(await island.getByRole('button').count(), 1);
+  assert.deepEqual(await main.boundingBox(), await island.boundingBox());
+  await shot('caption-single');
+  await contact('论文助手').click();
+  await main.filter({hasText: '全局助手 · 1 位助手'}).waitFor();
+  await contact('Alice').click();
+  await mark('Alice');
+  const box = (await main.boundingBox())!;
+  await main.click({position:{x:box.width - 4, y:box.height / 2}});
+  await p.reload();
+  await mark('Alice');
+  await main.filter({hasText: /\d{4}\.\d\d\.\d\d \d\d:\d\d [A-Z][a-z]{2}/}).waitFor();
+  const sid2 = cmd('home', 'project', {projectId:'other', name:'数据组', coordinatorName:'Atlas'}).sessionId;
+  const jobs = new Map([
+    ['Alice', task(sid,'复查当前长时间运行的实验进程和提交记录')],
+    ['Atlas', task(sid2,'复查另一项目里仍然运行的实验记录')],
+  ]);
+  await island.locator('[aria-description*="Worker · 2"]').waitFor();
+  assert.equal(await island.getAttribute('data-kind'), 'clock');
+  for (const count of [2, 1]) {
+    if (count === 2) await main.press('Enter');
+    else await main.locator('.avatar').click();
+    const owner = main.locator('strong');
+    const name = await owner.innerText();
+    const id = jobs.get(name);
+    assert.ok(id);
+    assert.ok(await owner.evaluate(el => el.scrollWidth <= el.clientWidth));
+    jobs.delete(name);
+    await p.mouse.move(400, 200);
+    await main.hover();
+    const hint = p.locator('.app-hint').filter({hasText: worker(id).name});
+    await hint.waitFor();
+    const text = await hint.innerText();
+    assert.ok(text.includes(name) && text.includes('切换顶栏信息') && text.includes('Ctrl + 单击 · 打开工作会话'));
+    assert.equal(text.split(worker(id).name).length, 2);
+    await mark('Alice');
+    if (count === 1) {
+      await shot('caption-multiple');
+      await main.click({modifiers:['Control']});
+      await mark(worker(id).name);
+      await main.click({modifiers:['Control']});
+      await p.locator('dialog.sheet-task[open]').waitFor();
+    }
   }
 });
 
@@ -3710,14 +4348,18 @@ test(
     const pinned = () =>
       instance.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isAlwaysOnTop());
     assert.equal(await pinned(), false);
+    assert.equal(await pin.getAttribute('aria-label'), '将 BotMeld 窗口置顶');
     await pin.click();
     const actual = await pinned();
     t.diagnostic('Electron reports pinned after click: ' + actual);
     assert.equal(actual, true);
     await p.locator('.window-pin[aria-pressed=true]').waitFor();
+    assert.equal(await pin.getAttribute('aria-label'), '取消 BotMeld 窗口置顶');
+    assert.ok(await pin.locator('svg').evaluate(el => getComputedStyle(el).fill === getComputedStyle(el).color));
     await shot('caption-pin');
     await pin.click();
     await p.locator('.window-pin[aria-pressed=false]').waitFor();
+    assert.equal(await pin.getAttribute('aria-label'), '将 BotMeld 窗口置顶');
     assert.equal(await pinned(), false);
     await size(979, 700);
     await settle();
@@ -3814,6 +4456,25 @@ test('caption moves its sleeping pet clear of the island, relay and pin through 
     assert.equal(await p.locator('.bar-island small').first().isVisible(), false);
     assert.ok((await read()).x > 300);
     await shot('caption-narrow');
+    // Revealing a slice of the left dock must not immediately reserve its
+    // entire readable width when the opposite dock has already hit its limit.
+    await p.mouse.move(2, 240);
+    await p.mouse.down();
+    for (const width of [12, 48, 108, 200]) {
+      await p.mouse.move(width, 240);
+      await p.waitForFunction(w => document.querySelector('nav.left')!.clientWidth === w, width);
+      const s = await read();
+      assert.equal(s.chat, 352, JSON.stringify(s));
+      assert.ok(await p.evaluate(() => {
+        const relay = document.querySelector('.corner-compact')!;
+        return !Number(getComputedStyle(relay).opacity) ||
+          document.querySelector('.bar-island')!.getBoundingClientRect().left >=
+          relay.getBoundingClientRect().right + 9;
+      }));
+    }
+    await p.keyboard.press('Escape');
+    await p.mouse.up();
+    await verify(false);
     for (const name of ['展开右栏', '还原右栏']) {
       await button(name).click();
       const frames = await p.evaluate(async () => {
@@ -3852,9 +4513,9 @@ test(
     const id = task(sid, '核查统计');
     await until(() => l.task(id).progress === 'examined 1');
     const w = worker(id);
-    const active = p.locator('.bar-island[data-kind=worker] button');
+    const active = p.locator('.bar-island[data-kind=worker] .bar-main');
     await active.waitFor();
-    assert.ok((await active.getAttribute('aria-label'))!.includes(w.name));
+    assert.ok((await active.getAttribute('aria-description'))!.includes(w.name));
     await active.locator('.avatar.working img').waitFor();
     await shot('caption-worker');
     const clip = { x: 420, y: 0, width: 730, height: 48 };
@@ -3918,12 +4579,20 @@ test(
     await asleep();
     const end = (await pet.boundingBox())!;
     assert.ok(end.x + end.width <= b.x || end.x >= b.x + b.width);
-    await active.click();
+    await active.click({modifiers:['Control']});
     await mark(w.name);
     await contact('Alice').click();
     await mark('Alice');
     await chat(sid, 'ask');
-    await p.locator('.bar-island[data-kind=pending] button').click();
+    const pending = p.locator('.bar-island[data-kind=pending] .bar-main');
+    await pending.locator('span').click();
+    await active.waitFor();
+    assert.equal(await sheet.isVisible(), false);
+    assert.equal(await active.getAttribute('data-alert'), 'true');
+    await active.locator('strong').click();
+    await island.locator('.bar-main').press('Space');
+    await island.locator('.bar-main').click();
+    await pending.click({modifiers:['Control']});
     await sheet.waitFor();
     await shot('caption-pending');
     await button('关闭窗口').click();

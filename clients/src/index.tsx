@@ -1,13 +1,13 @@
 import { tr, setLocale, onLocaleChange, locale } from './locale.ts';
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ChevronRight, PanelLeft, RefreshCw, X } from 'lucide-react';
+import { PanelLeft, RefreshCw, X } from 'lucide-react';
 import { botFor, Client, type Data } from './client.ts';
 import { Context, themes, type Sheet, type Theme, useUI } from './context.ts';
 import { explain } from './errors.ts';
 import { IOSUpdateNotice } from './IOSUpdate.tsx';
 import { Connect } from './Connect.tsx';
-import { Companions, Icon, Logo } from './shared.tsx';
+import { TextChevron, Companions, Icon, Logo } from './shared.tsx';
 import { MobileHome, Navigation } from './Navigation.tsx';
 import { Conversation } from './Conversation.tsx';
 import { PanelScope } from './PanelScope.tsx';
@@ -331,12 +331,13 @@ function Workspace(props: Props) {
         {!desktop && banner}
         <div
           {...(onHome ? swipe : {})}
+          ref={panes.workspace}
           className={panes.classes + (half ? ' half-work' : '')}
           style={panes.style}
           data-ambient={ambient?.mode}
           data-paused={ambient && (ambient.paused || panes.expanded || !!panes.drawer || undefined)}
         >
-          {desktop && <TitleBar collapsed={!panes.left} tight={panes.tight} toggleLeft={toggleLeft} />}
+          {desktop && <TitleBar collapsed={!panes.left} toggleLeft={toggleLeft} />}
           {desktop && banner}
           {phone && (
             <div className="home-layer" hidden={!onHome} inert={!!panes.drawer}>
@@ -353,8 +354,8 @@ function Workspace(props: Props) {
             />
           )}
           <nav aria-label={tr("会话")} className="left" inert={!panes.left} aria-hidden={!panes.left}>
-            <div className="nav-content" ref={panes.navContent}>
-              <Navigation close={panes.read} collapse={ambient && !phone ? toggleLeft : undefined} />
+            <div className="nav-content">
+              <Navigation caption={desktop} close={panes.read} collapse={ambient && !phone ? toggleLeft : undefined} />
             </div>
           </nav>
           {panes.separator('left')}
@@ -398,7 +399,7 @@ function Fresh({ start }: { start: () => void }) {
           <div className="row">
             <button className="primary" onClick={() => open({ kind: 'newBot', starter:true })}>
               {tr("创建全局助手")}
-              <ChevronRight size={15} />
+              <TextChevron size={15} />
             </button>
             <button className="secondary" onClick={() => open({ kind: 'newProject' })}>
               {tr("新建项目")}

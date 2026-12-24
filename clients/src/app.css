@@ -112,7 +112,7 @@ pre {
   border-radius: 9px;
   font: 12px/1.5 var(--face);
   font-variant-numeric: tabular-nums;
-  white-space: normal;
+  white-space: pre-line;
   overflow-wrap: anywhere;
   pointer-events: none;
 }

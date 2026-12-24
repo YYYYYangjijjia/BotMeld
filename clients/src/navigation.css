@@ -48,6 +48,9 @@
   min-height: 0;
   padding-bottom: 20px;
 }
+html[data-platform=windows] .directory {
+  scrollbar-gutter: stable;
+}
 .nav-group {
   margin-top: 23px;
 }
@@ -258,6 +261,12 @@
 }
 .global:is(:hover, :focus-within) .count {
   visibility: hidden;
+}
+/* A Worker disclosure and an unread count can be present together. */
+html[data-platform=windows] .global:has(> .fold) {
+  & > .count:not(:empty) { visibility: visible; right: 34px; }
+  &:has(> .count:not(:empty)) .preview { padding-right: 58px; }
+  & > .fold { right: 7px; opacity: 1; }
 }
 .child {
   margin-left: 27px;
