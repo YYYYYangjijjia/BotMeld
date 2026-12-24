@@ -2587,7 +2587,8 @@ test('session recovery keeps chat available and separates retry, recheck and con
   });
   update({ recovery: busy });
   const notice = p.locator('.chat .recovery');
-  await notice.getByText(/其他客户端/).waitFor();
+  const summary = notice.getByRole('status');
+  await summary.getByText(/其他客户端/).waitFor();
   await send('ping');
   await read('ping').getByText('服务器已接收').waitFor();
   await notice.getByText('已保存 1 条，等待投递').waitFor();
@@ -2601,7 +2602,7 @@ test('session recovery keeps chat available and separates retry, recheck and con
   await button('暂停后续投递').click();
   await notice.getByText(/已暂停新的执行/).waitFor();
   await notice.getByRole('button', { name: '恢复', exact: true }).click();
-  await notice.getByText(/其他客户端/).waitFor();
+  await summary.getByText(/其他客户端/).waitFor();
   await contact('Bob').click();
   await mark('Bob');
   assert.equal(await notice.count(), 0);
@@ -3728,6 +3729,7 @@ test('workspace media opens grouped pictures and Office files from the original 
     await sheet.getByText(/清理所选/).click();
     await button('确认清理缓存').click();
     await sheet.getByText('清空预览缓存').waitFor();
+    await sheet.getByRole('checkbox').nth(1).waitFor({state:'detached'});
     assert.equal(await sheet.getByRole('checkbox').count(),1);
     await sheet.getByText('清空预览缓存').click();
     await button('确认清理缓存').click();

@@ -1,7 +1,8 @@
 import { ContextDetails } from './NativeContext.tsx';
 import { tr, translated } from './locale.ts';
 import { code, knownReason } from './errors.ts';
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { showSheet, useSheetHandle } from './sheet.ts';
 import { onPhoneBackground } from './usePhoneSwipe.ts';
 import {
   ArrowLeft,
@@ -170,7 +171,7 @@ function Search() {
         <input
           type="search"
           aria-label={tr("关键词")}
-          autoFocus
+          autoFocus={api.platform.kind !== 'ios'}
           maxLength={200}
           placeholder={tr("搜索成员、项目和消息")}
           value={text}
@@ -689,16 +690,8 @@ function View({ page }: { page: Sheet }) {
 export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
   const { back, close, phone, client, online } = useUI();
   const dialog = useRef<HTMLDialogElement>(null);
-  const pull = useRef<{ id: number; from: number }>(undefined);
-  const settle = (e: PointerEvent, cancel = false) => {
-    const drag = pull.current,
-      el = dialog.current;
-    if (!drag || drag.id !== e.pointerId || !el) return;
-    pull.current = undefined;
-    el.classList.remove('pulling');
-    el.style.removeProperty('translate');
-    if (!cancel && e.clientY - drag.from > 72) back();
-  };
+  const handle = useSheetHandle(dialog, back);
+  const ios = client.api.platform.kind === 'ios';
   const page = stack.at(-1)!;
   useLayoutEffect(() => {
     if (!phone || (page.kind !== 'contact' && page.kind !== 'quick')) return;
@@ -750,21 +743,22 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
   useLayoutEffect(() => {
     const el = dialog.current!;
     const previous = document.activeElement;
-    el.showModal();
+    showSheet(el);
     return () => {
       el.close();
-      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+      if (!ios && previous instanceof HTMLElement) previous.focus({ preventScroll: true });
     };
   }, []);
   useLayoutEffect(() => {
-    if (phone || page.kind !== 'monitors') return;
+    if (phone || ios || page.kind !== 'monitors') return;
     // Measure after showModal. The opening transform must not affect the size.
     // Sampling can change the number of lines in a card while the sheet is open.
     const el = dialog.current!;
     el.style.height = getComputedStyle(el).height;
     return () => { el.style.height = ''; };
-  }, [phone, page.kind, stack.length]);
+  }, [phone, ios, page.kind, stack.length]);
   useLayoutEffect(() => {
+    if (ios) return;
     const pane = dialog.current?.querySelector<HTMLElement>('.sheet-body:not([hidden])');
     const input = pane?.querySelector<HTMLElement>('input:not([type=checkbox],[type=color]),textarea');
     if (
@@ -780,6 +774,7 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
       ref={dialog}
       aria-labelledby="dialog-title"
       data-stable-height={stableHeight || undefined}
+      data-short={stack.every(s => ['contact', 'quickRename', 'confirm', 'removeProject'].includes(s.kind)) || undefined}
       className={'sheet app-sheet sheet-' + page.kind + (anchor ? ' anchored' : '')}
       onCancel={(e) => {
         e.preventDefault();
@@ -793,27 +788,7 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
         }
       }}
     >
-      <header
-        onPointerDown={(e) => {
-          if (
-            !matchMedia('(max-width:759px)').matches ||
-            !e.isPrimary ||
-            e.button !== 0 ||
-            (e.target as Element).closest('button')
-          )
-            return;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          pull.current = { id: e.pointerId, from: e.clientY };
-          dialog.current?.classList.add('pulling');
-        }}
-        onPointerMove={(e) => {
-          if (pull.current?.id === e.pointerId && dialog.current)
-            dialog.current.style.translate = '0 ' + Math.max(0, e.clientY - pull.current.from) + 'px';
-        }}
-        onPointerUp={(e) => settle(e)}
-        onPointerCancel={(e) => settle(e, true)}
-        onLostPointerCapture={(e) => settle(e, true)}
-      >
+      <header {...handle}>
         {stack.length > 1 && <Icon label={tr("返回上一页")} icon={ArrowLeft} onClick={back} />}
         <h2 className="clip" id="dialog-title">
           {title(page)}

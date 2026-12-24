@@ -5,6 +5,7 @@ import { caption, status, useUI } from './context.ts';
 import { Avatar, EngineIcon, Icon } from './shared.tsx';
 import { tr } from './locale.ts';
 import { chatTitle } from './quick.ts';
+import { showSheet, useSheetHandle } from './sheet.ts';
 import { remaining, selectedModel } from './quota.ts';
 
 export function Balance({ provider, pct, model, usageOnly }: {
@@ -39,8 +40,13 @@ export function PhoneHeader({ m, route, toggleLeft, toggleRight, controls }: {
   const bot = m.role === 'bot' && !m.quick && !m.direct;
   const menu = useRef<HTMLDialogElement>(null);
   const [visible, show] = useState(false);
+  const dismiss = () => show(false);
+  const handle = useSheetHandle(menu, dismiss);
   useLayoutEffect(() => {
-    if (visible) menu.current?.showModal();
+    if (!visible) return;
+    const el = menu.current!;
+    showSheet(el);
+    return () => el.close();
   }, [visible]);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const held = useRef(false);
@@ -116,12 +122,12 @@ export function PhoneHeader({ m, route, toggleLeft, toggleRight, controls }: {
         <Icon label={tr('更多会话操作')} icon={Ellipsis} size={22}
           onClick={() => show(true)} />
       </div>
-      {visible && <dialog onClose={() => show(false)} className="sheet phone-options" ref={menu} aria-label={tr('更多会话操作')}
+      {visible && <dialog onClose={dismiss} className="sheet phone-options" ref={menu} aria-label={tr('更多会话操作')}
         onKeyDown={e => e.stopPropagation()}
-        onClick={e => { if (e.target === e.currentTarget || (e.target as Element).closest('button')) menu.current?.close(); }}>
-        <header><strong className="clip">{m.name}</strong><span className="fill" />
-          <Icon icon={X} label={tr('收起菜单')} /></header>
-        <div className="sheet-body scroll">
+        onClick={e => { if (e.target === e.currentTarget) dismiss(); }}>
+        <header {...handle}><strong className="clip">{m.name}</strong><span className="fill" />
+          <Icon icon={X} label={tr('收起菜单')} onClick={dismiss} /></header>
+        <div className="sheet-body scroll" onClick={e => { if ((e.target as Element).closest('button')) dismiss(); }}>
           {controls}
           <button onClick={() => open({ kind: 'search' })}><Search />{tr('搜索')}</button>
           <button onClick={settings}><Settings2 />{m.quick ? tr('管理独立对话') : tr('成员设置')}</button>

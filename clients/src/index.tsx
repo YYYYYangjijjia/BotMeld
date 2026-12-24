@@ -18,6 +18,7 @@ import { useDirectoryOrder } from './directoryOrder.ts';
 import { Sheets } from './Sheets.tsx';
 import { nativeTarget } from './native-state.ts';
 import { installHints } from './hints.ts';
+import { guardSheetSelection } from './sheet.ts';
 import { useDevice } from './useDevice.ts';
 import { useAmbient } from './Ambient.tsx';
 import { TitleBar } from './TitleBar.tsx';
@@ -33,13 +34,14 @@ import './responsive.css';
 import './workbench.css';
 import './ambient.css';
 import './phoneHeader.css';
+import './iosSheets.css';
 import './native-context.css';
 import './titleBar.css';
 
 setLocale(localStorage.getItem('language') === 'en' ? 'en' : 'zh-CN');
 function App({ client }: { client: Client }) {
   useVisualViewport();
-  useEffect(installHints, []);
+  useEffect(() => client.api.platform.kind === 'ios' ? guardSheetSelection() : installHints(), [client]);
   useSyncExternalStore(onLocaleChange,locale);
   const data = useSyncExternalStore(client.subscribe, client.snapshot);
   useEffect(() => client.start(), [client]);
