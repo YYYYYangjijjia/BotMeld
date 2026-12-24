@@ -45,10 +45,6 @@ test('iOS project panels return by level and sheets stay selectable only where i
   await s.chat(project.sessionId, 'Hello');
   s.cmd('notes', 'chat', {name:'会议笔记'});
   await s.chat('notes', '会议笔记');
-  s.app.work.board.command({kind:'remind',id:'phoneTimer',sessionId:project.sessionId,mode:'alert',
-    text:'查看实验结果', at:Date.now()+100});
-  await until(() => s.app.work.board.scheduled().every(i => i.at <= Date.now()));
-  await s.app.sweep();
   const device = await s.pair('ios', true);
   const browser = await webkit.launch({executablePath: webkit.executablePath()});
   t.after(() => browser.close());
@@ -56,6 +52,11 @@ test('iOS project panels return by level and sheets stay selectable only where i
     write:false, bundle:true, format:'iife', platform:'browser', entryPoints:['./src/mobile.ts'], globalName:'fixture',
   });
   for (const [width, height] of [[375,667], [393,852], [320,568], [430,932]]) {
+    const at = Date.now()+150;
+    const timers = ['核对表格', '整理报告', '核实时间', '检查合成帧边缘清晰度，记录异常帧编号。', '查看实验结果'].map((text,i) =>
+      s.app.work.board.command({kind:'remind',id:'phoneTimer'+width+'t'+i,sessionId:project.sessionId,mode:'alert',text,at}));
+    await until(() => Date.now() >= at);
+    await s.app.sweep();
     const page = await browser.newPage({viewport:{width,height}, isMobile:true, hasTouch:true, deviceScaleFactor:2});
     page.setDefaultTimeout(6500);
     const errors: Error[] = [];
@@ -198,7 +199,27 @@ test('iOS project panels return by level and sheets stay selectable only where i
     await closed();
     await contact.tap();
     await page.locator('main .timer-alert').getByText('查看实验结果').waitFor();
+    const pill = page.locator('.unread-timers');
+    await pill.waitFor();
+    await button('一键已读').waitFor();
+    assert.equal(await page.locator('main .timer-alert').count(),2);
+    await page.locator('.timer-fold[aria-expanded=false]').waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll('main .timer-alert')].some(el=>el.getAttribute('data-unread')==='false'));
+    assert.ok(await pill.evaluate(el => el.scrollWidth <= el.clientWidth+1 &&
+      el.querySelectorAll('button').length===2 && el.getBoundingClientRect().height < 50));
+    await page.waitForFunction(() => {
+      const log = document.querySelector('.bubbles')!;
+      return log.getBoundingClientRect().top >= document.querySelector('.unread-timers')!.getBoundingClientRect().bottom;
+    });
+    await page.evaluate(async () => {
+      await Promise.all(Array.from(document.querySelectorAll('main .timer-alert')).flatMap(el =>
+        el.getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{}))));
+    });
     await shot('reminder');
+    await pill.locator('button').first().tap();
+    await page.locator('.timer-fold[aria-expanded=true]').waitFor();
+    await page.locator('main .timer-alert').nth(4).waitFor();
+    await shot('reminder-open');
     const who = page.locator('.phone-head .who');
     await who.tap();
     await panel.getByLabel('关闭右栏').waitFor();
@@ -406,5 +427,7 @@ test('iOS project panels return by level and sheets stay selectable only where i
     await shot('tabs-en');
     assert.deepEqual(errors, []);
     await page.close();
+    for (const [i,timer] of timers.entries()) s.app.work.board.command({kind:'cancelReminder',
+      sessionId:project.sessionId,id:'clearTimer'+width+'t'+i,reminderId:timer.reminderId});
   }
 });

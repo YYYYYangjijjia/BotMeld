@@ -1,4 +1,3 @@
-import { alertTarget, unreadTimers } from './timeline.ts';
 import { tr } from './locale.ts';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { Home, Issue, Member, Project } from './api.ts';
@@ -115,8 +114,7 @@ export function useNavigation(
     close();
     panes.read();
     setPage(undefined);
-    const first = !tab && home.timelineReminders && unreadTimers(client.snapshot().inbox, sid)[0];
-    target(first ? alertTarget(first) : undefined);
+    target(undefined);
     if (sid !== current?.sessionId) {
       replyTo(undefined);
       setAudience(empty);
