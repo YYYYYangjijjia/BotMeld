@@ -241,6 +241,7 @@ test('silent subscriptions do not require a model, cancelled grants hide live li
   await app.sweep();
   await app.sweep();
   await until(() => replies('global').some((m) => m.text.includes('follow up')));
+  assert.equal(timeline(app, 'global', 0, 50).reminders, undefined);
   assert.ok(timeline(app, 'global', 0, 50).messages.some(m => m.scheduled && m.text.includes('follow up')));
   assert.equal(inbox('global').length, 1);
   assert.equal(l.db.prepare("SELECT COUNT(*) AS n FROM timers WHERE status='fired'").get()?.n, 1);

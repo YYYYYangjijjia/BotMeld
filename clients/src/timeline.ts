@@ -135,8 +135,6 @@ export function projectEvents(
     if (entry.sessionId !== member.sessionId) continue;
     if (reminders && e.type === 'board.reminder' && e.status !== 'fired')
       reminders = reminders.filter(r => r.timerId !== e.id);
-    if (reminders && (e.type === 'input.withdrawn' || e.type === 'input.edited'))
-      reminders = [];
     if (e.type === 'input.accepted' || e.type === 'input.reply') {
       const m = inputMessage(entry);
       if (m && !messages.some((old) => old.id === m.id)) messages.push(m);

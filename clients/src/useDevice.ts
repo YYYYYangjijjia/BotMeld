@@ -53,10 +53,14 @@ export function useDevice(client: Client, data: Data, visible: boolean) {
           const bounds = log.getBoundingClientRect();
           // The theme can mask the edges under the floating conversation header.
           const style = getComputedStyle(log);
-          const top = bounds.top + (parseFloat(style.scrollPaddingTop) || 0);
+          const pill = log.parentElement?.querySelector('.unread-timers');
+          const top = Math.max(bounds.top + (parseFloat(style.scrollPaddingTop) || 0),
+            pill?.getBoundingClientRect().bottom ?? 0);
           const bottom = bounds.bottom - (parseFloat(style.scrollPaddingBottom) || 0);
           const visible = new Set<string>();
           for (const card of log.querySelectorAll<HTMLElement>('[data-timer]')) {
+            const group = card.closest('.timer-history');
+            if (group && (group.hasAttribute('inert') || group.getAnimations().some(a => a.playState === 'running'))) continue;
             const r = card.getBoundingClientRect();
             const height = Math.min(bottom, r.bottom) - Math.max(top, r.top);
             if (height >= Math.min(68, r.height - 1) && r.width && r.right > 0 && r.left < innerWidth)
@@ -69,12 +73,19 @@ export function useDevice(client: Client, data: Data, visible: boolean) {
       });
     };
     check();
+    // Unfolding older reminders can expose a card without any scroll event.
+    const observer = watching ? new ResizeObserver(check) : undefined;
+    if (observer && log.firstElementChild) {
+      observer.observe(log);
+      observer.observe(log.firstElementChild);
+    }
     document.addEventListener('close', check, true);
     log.addEventListener('scroll', check);
     window.addEventListener('focus', check);
     document.addEventListener('visibilitychange', check);
     return () => {
       cancelAnimationFrame(frame);
+      observer?.disconnect();
       document.removeEventListener('close', check, true);
       log.removeEventListener('scroll', check);
       window.removeEventListener('focus', check);

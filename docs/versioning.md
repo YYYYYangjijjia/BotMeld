@@ -96,4 +96,6 @@ v0.4.4、v0.4.5、v0.4.6 未向客户端发布，原标签不再复用。0.4.5 �
 
 [0.6.16](release-0.6.16.md) 通过 Windows 和 Linux Server 构建验证，保留为内部候选。
 
-[0.6.17](release-0.6.17.md) 同步更新 Windows、iOS 和 Linux Server。定时提醒进入对应会话，沿用协议 1 和现有数据库。
+[0.6.17](release-0.6.17.md) 保留为内部候选。
+
+[0.6.18](release-0.6.18.md) 同步更新 Windows、iOS 和 Linux Server。定时提醒支持会话内查看、折叠定位与分会话批量已读，沿用协议 1 和现有数据库。

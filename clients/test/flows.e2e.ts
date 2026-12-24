@@ -3937,7 +3937,7 @@ test('fired reminders stay in their Bot timeline and inbox clicks locate them wi
     const cards = p.locator('main .timer-alert');
     await cards.getByText('核对今日进度').waitFor();
     assert.equal(await cards.count(),1);
-    await cards.first().getByText('已读').waitFor();
+    await p.locator('main .timer-alert[data-unread=false]').first().waitFor();
     await shot('conversation-reminder');
     await contact('Bob').click();
     await mark('Bob');
@@ -3948,13 +3948,99 @@ test('fired reminders stay in their Bot timeline and inbox clicks locate them wi
     await sheet.getByText('另一个提醒',{exact:true}).click();
     await closed();
     await mark('Alice');
-    await cards.last().getByText('已读').waitFor();
-    await cards.first().getByText('已读').waitFor();
+    await p.locator('main .timer-alert[data-unread=false]').nth(1).waitFor();
     assert.deepEqual(await cards.locator('.plain').allTextContents(), ['核对今日进度','另一个提醒']);
     assert.equal(app.store.after(0).filter(e => e.sessionId === sid && e.event.type === 'turn.started').length,0);
     app.work.board.command({kind:'cancelReminder',id:'cancelTimer',sessionId:sid,reminderId:first.reminderId});
     await cards.getByText('核对今日进度').waitFor({state:'hidden'});
     assert.equal(await cards.count(),1);
+  });
+
+test('folded reminders retain unread items until opened and quote into the existing draft',
+  {timeout:40000}, async t => {
+    const {app,sid,p,contact,mark,button,shot,composer} = await open(t);
+    await contact('Bob').click();
+    await mark('Bob');
+    const at = Date.now()+150;
+    const texts = ['检查实验结果\n核对表格', '整理数据', '核对报告', '检查合成帧的边缘清晰度，记录异常帧编号。', '核对显存占用和今晚实验队列，确认空闲卡位。'];
+    for (const [i,text] of texts.entries())
+      app.work.board.command({kind:'remind',id:'fold'+i,sessionId:sid,mode:'alert',text,at});
+    await until(() => Date.now() >= at);
+    await app.sweep();
+    await contact('Alice').locator('..').getByText('5',{exact:true}).waitFor();
+    await p.locator('nav').getByText('[5 条提醒]',{exact:true}).waitFor();
+    await contact('Alice').click();
+    await mark('Alice');
+    const cards = p.locator('main .timer-alert');
+    const unread = () => app.inbox.page('windows').items.filter(i =>
+      i.sessionId === sid && i.reminderId && !i.closed && !i.readAt);
+    await button('3 条未读提醒').waitFor();
+    assert.deepEqual(await cards.locator('.plain').allTextContents(),texts.slice(3));
+    assert.equal(unread().length,3);
+    await shot('five-reminders');
+    await button('3 条未读提醒').click();
+    await p.locator('.timer-fold[aria-expanded=true]').waitFor();
+    await cards.nth(4).waitFor();
+    const oldest = await cards.first().getAttribute('data-timer');
+    await until(() => unread().every(i => i.reminderId !== oldest));
+    await shot('five-expanded');
+    await composer.fill('已有草稿');
+    await cards.first().getByRole('button',{name:'引用交给 Bot'}).click();
+    await p.waitForFunction(() => document.activeElement?.id === 'message');
+    assert.equal(await composer.inputValue(),'已有草稿\n\n> 检查实验结果\n> 核对表格');
+    assert.equal(app.store.after(0).filter(e => e.sessionId === sid && e.event.type === 'turn.started').length,0);
+  });
+
+test('batch read reminders excludes both kinds of routine warning and retains the latest position',
+  {timeout:40000}, async t => {
+    const {app,sid,p,chat,replies,contact,mark,button,shot} = await open(t);
+    await p.evaluate(() => {localStorage.palette='inkrose'; localStorage.dark='true';});
+    await p.reload();
+    await contact('Bob').click();
+    await mark('Bob');
+    const at = Date.now()+150;
+    for (let i=0;i<5;i++)
+      app.work.board.command({kind:'remind',sessionId:sid,mode:'alert',id:'old'+i,text:'核对实验安排 '+i,at});
+    await until(() => Date.now() >= at);
+    await app.sweep();
+    app.store.transaction(() => {
+      app.store.append(sid,{type:'board.routine',id:'blocked',revision:1,status:'active',blocked:true});
+      app.store.append(sid,{type:'board.routine',id:'invalid',revision:1,status:'invalid'});
+    });
+    await chat(sid,'最新进度\n'+'实验结果已记录\n'.repeat(70));
+    await until(() => replies(sid).some(m => m.status==='complete'));
+    await contact('Alice').click();
+    await mark('Alice');
+    const unread = () => app.inbox.page('windows').items.filter(i =>
+      i.sessionId === sid && i.kind==='reminder' && !i.closed && !i.readAt);
+    await button('5 条未读提醒').waitFor();
+    const log = p.getByRole('log',{name:'消息记录'});
+    await button('一键已读').click();
+    await until(() => unread().length === 2);
+    assert.ok(await log.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop < 2));
+    assert.ok(unread().every(i=>i.reason?.startsWith('routine_')));
+    const warnings = log.locator('.timer-alert.caution');
+    assert.equal(await warnings.count(),2);
+    await warnings.first().evaluate(el=>el.scrollIntoView({block:'center'}));
+    await shot('timer-warning');
+    await warnings.first().getByText('知道了').click();
+    await until(()=>unread().length === 1);
+    await warnings.last().getByText('检查定时任务').click();
+    await p.locator('dialog[open]').waitFor();
+    await until(()=>!unread().length);
+  });
+
+test('scheduled reminder followup labels the ordinary reply without a centered card',
+  {timeout:30000}, async t => {
+    const {app,sid,p,replies,shot} = await open(t);
+    const at = Date.now()+150;
+    app.work.board.command({kind:'remind',sessionId:sid,id:'wake',text:'核对今日实验',mode:'followup',at});
+    await until(()=>Date.now() >= at);
+    await app.sweep();
+    await until(()=>replies(sid).some(m=>m.status==='complete'));
+    await p.locator('main .theirs').getByText('定时跟进').waitFor();
+    assert.equal(await p.locator('main .timer-alert').count(),0);
+    await shot('scheduled-reply');
   });
 
 test('same-time Bot alerts keep distinct unread receipts, including identical text and offscreen alerts',
@@ -3981,13 +4067,14 @@ test('same-time Bot alerts keep distinct unread receipts, including identical te
     assert.equal(await cards.getByText('相同的提醒').count(),2);
     await fire('long', '检查清单\n' + '逐项核实\n'.repeat(60));
     await p.getByRole('button',{name:'1 条未读提醒'}).waitFor();
-    await cards.nth(2).getByText('已读').waitFor();
+    assert.equal(await cards.count(),2);
     assert.equal(unread().length,1);
-    assert.equal(unread()[0]!.reminderId, await cards.nth(3).getAttribute('data-timer'));
+    assert.equal(unread()[0]!.reminderId, await cards.first().getAttribute('data-timer'));
     await shot('multiple-reminders');
     await p.getByRole('button',{name:'1 条未读提醒'}).click();
-    await cards.nth(3).getByText('已读').waitFor();
-    assert.equal(unread().length,0);
+    await until(() => !unread().length);
+    await p.locator('.timer-fold').click();
+    await cards.nth(3).waitFor();
     assert.equal(await cards.count(),4);
     assert.equal(app.store.after(0).filter(e => e.sessionId === sid && e.event.type === 'turn.started').length,0);
   });
@@ -4037,10 +4124,15 @@ test('all unread reminders remain reachable beneath later Bot replies, even whil
     await contact('Alice').locator('..').getByText('3',{exact:true}).waitFor();
     await contact('Alice').click();
     await mark('Alice');
+    await button('2 条未读提醒').waitFor();
+    const log = p.getByRole('log',{name:'消息记录'});
+    const distance = () => log.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+    assert.ok(await distance() < 2);
+    assert.equal(unread().length, 2);
+    await button('一键已读').click();
     await until(() => !unread().length);
-    await cards.nth(2).getByText('已读').waitFor();
-    await button('回到最新消息').waitFor();
-    await shot('located-reminders');
+    await button('一键已读').waitFor({state:'hidden'});
+    assert.ok(await distance() < 2);
   });
 
 test('inbox reads in place, batches once and filters scoped history by local day', { timeout: 40000 }, async t => {

@@ -1,3 +1,4 @@
+import { routineIssue, isTimerAlert } from './timeline.ts';
 import { Reveal } from './Reveal.tsx';
 import { CacheSettingsLink } from './LocalPreviews.tsx';
 import { tr,locale } from './locale.ts';
@@ -81,8 +82,23 @@ function Section({
     </section>
   );
 }
-function recentText(m: Member) {
-  return m.recent?.reminder ? tr('[提醒] ') + m.recent.text : m.recent?.text;
+function recentPreview(m: Member, inbox: Attention[]) {
+  const recent = m.recent;
+  let issue: Attention | undefined;
+  let count = 0;
+  for (const i of inbox) {
+    if (i.sessionId !== m.sessionId || i.readAt || i.closed) continue;
+    if (isTimerAlert(i)) count++;
+    if (routineIssue(i) && i.at >= (recent?.at ?? 0) && (!issue || i.revision > issue.revision)) issue = i;
+  }
+  if (issue) return {
+    at: issue.at, prefix: tr('[定时任务异常] '), caution: true,
+    text: issue.reason === 'routine_blocked' ? tr('本次周期任务未执行') : tr('周期任务已停止'),
+  };
+  return {
+    at: recent?.at, text: recent?.text, caution: false,
+    prefix: recent?.reminder ? count >= 2 ? tr('[{0} 条提醒] ', count) : tr('[提醒] ') : '',
+  };
 }
 
 function Contact({ member: m, large = false, coordinator = false }: {
@@ -101,7 +117,11 @@ function Contact({ member: m, large = false, coordinator = false }: {
     active = current?.sessionId === m.sessionId;
   const projectBot = !phone && !own && m.scope.kind === 'project';
   const draft = data.drafts[m.sessionId]?.text || (data.drafts[m.sessionId]?.paste ? tr('粘贴的文字') : '');
-  const subtitle = draft ? tr('[草稿] ') + draft : recentText(m) || caption(m);
+  const recent = recentPreview(m, data.inbox);
+  const subtitle = draft ? tr('[草稿] ') + draft : recent.text || caption(m);
+  const reminderPrefix = !draft && recent.prefix && (
+    <span className={recent.caution ? 'schedule-warning' : 'accent'}>{recent.prefix}</span>
+  );
   const profile = () => open({ kind: 'profile', member: m });
   return (
     <>
@@ -123,16 +143,19 @@ function Contact({ member: m, large = false, coordinator = false }: {
             <span className="nav-title">
               <span className="clip">{m.name}</span>
               {large ? (
-                <Time at={m.recent?.at} short />
+                <Time at={draft ? m.recent?.at : recent.at} short />
               ) : own ? (
                 m.pinned && <Pin size={12} />
               ) : (
-                <small className="clip">{caption(m)}</small>
+                <small className="clip">{projectBot && reminderPrefix ? <>{reminderPrefix}{subtitle}</> : caption(m)}</small>
               )}
             </span>
             {large && (
               <span className="preview">
-                <small className={'clip' + (draft ? ' accent' : '')}>{subtitle}</small>
+                <small className={'clip' + (draft ? ' accent' : '')}>
+                  {reminderPrefix}
+                  {subtitle}
+                </small>
               </span>
             )}
           </span>
@@ -385,9 +408,11 @@ function MobileContact({ member: m, group, nested, afterPins }: {
   const teamLabel = count === 1 ? tr('1 位项目成员') : tr('{0} 位项目成员', count);
   const collapseLabel = count === 1 ? tr('收起其余 1 位成员') : tr('收起其余 {0} 位成员', count);
   const draft = data.drafts[sid];
+  const recent = recentPreview(m, data.inbox);
+  const prefix = hasDraft(data, sid) ? '' : recent.prefix;
   const preview = hasDraft(data, sid)
     ? tr('[草稿] ') + (draft?.text || draft?.paste || tr('未发内容'))
-    : recentText(m) ?? (nested ? tr('暂无消息') : '');
+    : recent.text ?? (nested ? tr('暂无消息') : '');
   const project = m.scope.kind === 'project' && home.projects.find((p) => p.id === m.scope.id);
   const [revealed, reveal] = useState(false);
   const touch = useRef<{ id: number; x: number; y: number; row: boolean; timer?: ReturnType<typeof setTimeout>; unsubscribe: () => void }>(undefined);
@@ -401,7 +426,7 @@ function MobileContact({ member: m, group, nested, afterPins }: {
     const observer = new ResizeObserver(measure);
     observer.observe(text);
     return () => observer.disconnect();
-  }, [preview]);
+  }, [preview, prefix]);
   const cancel = () => {
     record.current?.removeAttribute('data-pressing');
     clearTimeout(touch.current?.timer);
@@ -544,10 +569,13 @@ function MobileContact({ member: m, group, nested, afterPins }: {
               </small>}
             {m.quick && <small className="clip scope-tag">{tr('独立对话')}</small>}
             {m.archivePending && <small>{tr("待归档")}</small>}
-            <Time at={m.recent?.at} short />
+            <Time at={hasDraft(data, sid) ? m.recent?.at : recent.at} short />
           </span>
           <span className="preview">
-            <small ref={summary} className={'clip fill' + (hasDraft(data, sid) ? ' accent' : '')}>{preview}</small>
+            <small ref={summary} className={'clip fill' + (hasDraft(data, sid) ? ' accent' : '')}>
+              {prefix && <span className={recent.caution ? 'schedule-warning' : 'accent'}>{prefix}</span>}
+              {preview}
+            </small>
             <Badge count={pending} />
             <Badge count={unread} unread />
           </span>
