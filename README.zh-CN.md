@@ -1,8 +1,8 @@
 <p align="center">
   <a href="https://yyyyyangjijjia.github.io/BotMeld/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-night.webp">
-      <img src="docs/images/banner-day.webp" width="100%" alt="BotMeld — Keep talking. They'll keep working.">
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/christmas-night.webp">
+      <img src="docs/images/christmas-day.webp" width="100%" alt="BotMeld — Keep talking. They'll keep working.">
     </picture>
   </a>
 </p>
@@ -26,18 +26,30 @@
 
 在自己的 Linux 主机上部署 BotMeld。引擎安装、账号登录和工具授权都由你掌握。**Codex、Claude Code 和 Antigravity** 可以单独用，也可以分工协作。电脑上交代的任务，出门后用手机接着聊。
 
+<details name="botmeld-hero">
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/light-zh.svg"><img src="docs/images/dark-zh.svg" height="24" align="center" alt="切换深浅色"></picture></summary>
 <p align="center">
-  <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">
-    <picture>
-      <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/hero-zh-phone-dark.png">
-      <source media="(max-width: 600px)" srcset="docs/images/hero-zh-phone.png">
-      <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-zh-dark.png">
-      <img src="docs/images/hero-zh.png" width="100%" alt="电脑上查看 Alice 和团队的协作星图，手机上直接回答核对数据的 Worker。">
-    </picture>
-  </a>
-  <br>
-  <sub>示例数据 · <a href="docs/images/hero-zh.png">烟粉墨银</a> / <a href="docs/images/hero-zh-dark.png">石绿鎏金</a> · <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">打开 Alice 的对话</a></sub>
+  <picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/hero-zh-phone.png">
+    <source media="(max-width: 600px)" srcset="docs/images/hero-zh-phone-dark.png">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-zh.png">
+    <img src="docs/images/hero-zh-dark.png" width="100%" alt="电脑上查看 Alice 和团队的协作星图，手机上直接回答核对数据的 Worker。">
+  </picture>
 </p>
+</details>
+<details name="botmeld-hero" open>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/dark-zh.svg"><img src="docs/images/light-zh.svg" height="24" align="center" alt="随页面配色"></picture></summary>
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/hero-zh-phone-dark.png">
+    <source media="(max-width: 600px)" srcset="docs/images/hero-zh-phone.png">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-zh-dark.png">
+    <img src="docs/images/hero-zh.png" width="100%" alt="电脑上查看 Alice 和团队的协作星图，手机上直接回答核对数据的 Worker。">
+  </picture>
+</p>
+</details>
+
+<p align="center"><sub>客户端示例数据 · <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">打开 Alice 的对话</a></sub></p>
 
 [部署 Linux 服务端](docs/install-agent.md) · [下载 Windows 客户端](https://github.com/YYYYYangjijjia/BotMeld/releases/latest) · [iOS 安装](docs/ios-install.zh-CN.md) · [更新记录](https://github.com/YYYYYangjijjia/BotMeld/releases)
 
@@ -59,14 +71,26 @@
 
 Worker 的问题会回到 Alice 的对话里。用手机点「回答」，再接着和她讨论幻灯片。想核对细节时，点开任务就能直接和 Worker 说话。
 
+<details name="botmeld-activity">
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/light-zh.svg"><img src="docs/images/dark-zh.svg" height="24" align="center" alt="切换深浅色"></picture></summary>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/activity-zh.gif">
+    <img src="docs/images/activity-zh-dark.gif" width="100%" alt="点击悬浮状态栏，切换 Bob 和 Clara 的任务。点醒小宠，拖动松手，它会弹过状态栏。">
+  </picture>
+</p>
+</details>
+<details name="botmeld-activity" open>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/dark-zh.svg"><img src="docs/images/light-zh.svg" height="24" align="center" alt="随页面配色"></picture></summary>
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/activity-zh-dark.gif">
     <img src="docs/images/activity-zh.gif" width="100%" alt="点击悬浮状态栏，切换 Bob 和 Clara 的任务。点醒小宠，拖动松手，它会弹过状态栏。">
   </picture>
-  <br>
-  <sub>Windows · 单击顶栏切换任务，Ctrl + 单击进入对应会话。点醒小宠，试着把它甩过状态栏。</sub>
 </p>
+</details>
+
+<p align="center"><sub>Windows · 单击顶栏切换任务，Ctrl + 单击进入对应会话。点醒小宠，试着把它甩过状态栏。</sub></p>
 
 [试试交互原型](https://yyyyyangjijjia.github.io/BotMeld/#chat=a) · 点 Alice 的头像看她的工作，点项目名看团队。原型会在浏览器中保存部分输入，请只用示例数据。
 
@@ -109,14 +133,34 @@ Alice 可以[跨引擎派工](docs/server-work.md)，让三位 Worker 分别审�
 
 把整夜运行的实验设为[独立后台作业](docs/server-work.md#任务恢复与后台作业)。暂停 Worker，实验仍能继续。打开手机的[计算资源面板](docs/monitoring.md#项目计算资源)，就能从 GPU 进程查到关联的项目、负责人和任务。
 
+<details name="botmeld-work">
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/light-zh.svg"><img src="docs/images/dark-zh.svg" height="24" align="center" alt="切换深浅色"></picture></summary>
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/work-zh-dark.png">
-    <img src="docs/images/work-zh.png" width="100%" alt="协作星图显示委托、执行和点名关系。右侧的 GPU 进程关联到 Bob 的分组对比任务。">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/orbit-zh.webp">
+    <img src="docs/images/orbit-zh-dark.webp" width="380" alt="旋转协作星图，拖动 Atlas，缩放后点选 Bob，查看与他有关的 4 条记录。">
   </picture>
-  <br>
-  <sub>协作星图 · 连线来自派工和共享板点名，「+1」代表一位已归档的 Worker。右侧可查看 Bob 的任务占用了多少显存。</sub>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/gpu-zh.png">
+    <img src="docs/images/gpu-zh-dark.png" width="410" alt="GPU 进程对应 Bob 的分组对比任务，占用 12 GiB 显存。">
+  </picture>
 </p>
+</details>
+<details name="botmeld-work" open>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/dark-zh.svg"><img src="docs/images/light-zh.svg" height="24" align="center" alt="随页面配色"></picture></summary>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/orbit-zh-dark.webp">
+    <img src="docs/images/orbit-zh.webp" width="380" alt="旋转协作星图，拖动 Atlas，缩放后点选 Bob，查看与他有关的 4 条记录。">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/gpu-zh-dark.png">
+    <img src="docs/images/gpu-zh.png" width="410" alt="GPU 进程对应 Bob 的分组对比任务，占用 12 GiB 显存。">
+  </picture>
+</p>
+</details>
+
+<p align="center"><sub>星图演示 · 拖动空白处旋转视角，移动 Atlas，滚轮缩放后点选 Bob，筛出他的 4 条协作记录。</sub></p>
 
 <details>
 <summary>更多功能与使用指南</summary>
