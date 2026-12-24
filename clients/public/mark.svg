@@ -1,1 +1,13 @@
-<svg viewBox="0 0 28 28" xmlns="http://www.w3.org/2000/svg"><path d="M2 9Q2 3 8 3h12a5 5 0 010 10h-8l-6 5v-5H2Z" fill="#2265d7"/><path d="M10 15h10q4 0 6-2v5a5 5 0 01-5 5h-1v4l-5-4H9a4 4 0 01-4-3z" fill="#14243d"/></svg>
+<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="core" x1=".1" y1=".08" x2=".92" y2=".92">
+      <stop stop-color="#719ee6"/><stop offset=".52" stop-color="#1a62d6"/><stop offset="1" stop-color="#124596"/>
+    </linearGradient>
+    <radialGradient id="shine" cx=".28" cy=".26" r=".45">
+      <stop stop-color="white" stop-opacity=".42"/><stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <path d="M11.26 20.20 C14.05 20.10 14.67 20.50 15.94 22.65 A6.80 6.80 0 1 0 22.20 12.41 C19.71 12.26 19.06 11.89 17.88 9.37 A7.60 7.60 0 1 0 11.26 20.20 Z" fill="url(#core)"/>
+  <path d="M11.26 20.20 C14.05 20.10 14.67 20.50 15.94 22.65 A6.80 6.80 0 1 0 22.20 12.41 C19.71 12.26 19.06 11.89 17.88 9.37 A7.60 7.60 0 1 0 11.26 20.20 Z" fill="url(#shine)"/>
+  <path d="M16.4 11.4c.42 2.45 1.45 3.48 3.9 3.9-2.45.42-3.48 1.45-3.9 3.9-.42-2.45-1.45-3.48-3.9-3.9 2.45-.42 3.48-1.45 3.9-3.9Z" fill="white" fill-opacity=".96"/>
+</svg>

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -97,6 +97,16 @@ test('project roster aligns add with six avatars, preserves titles and fades the
       return [box.top, box.width, box.height];
     }));
     assert.deepEqual(positions, Array(7).fill(positions[0]));
+    const crown = roster.getByRole('img', { name: '项目协调者' });
+    assert.equal(await crown.count(), 1);
+    assert.ok(await crown.evaluate(el => {
+      const marker = el.getBoundingClientRect();
+      const slot = el.closest('button')!;
+      const pet = slot.querySelector('.avatar')!.getBoundingClientRect();
+      return marker.top >= slot.getBoundingClientRect().top && marker.bottom <= pet.top &&
+        Math.abs(marker.left + marker.width / 2 - pet.left - pet.width / 2) <= 1 &&
+        pet.bottom <= slot.querySelector('.clip')!.getBoundingClientRect().top;
+    }));
     assert.ok(await roster.evaluate(el => el.scrollWidth <= el.clientWidth));
   };
   const capture = async (name:string) => {
@@ -125,7 +135,122 @@ test('project roster aligns add with six avatars, preserves titles and fades the
   await p.locator('dialog[open]').waitFor();
 });
 
-test('eight device palettes fit the narrow sidebar and phone, persist and reset invalid choices', { timeout: 55000 }, async t => {
+test('pink palettes keep the desktop role, lead and unread distinct and tint phone lists and chats', {timeout: 60000}, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const alice = s.cmd('home', 'project', {
+    projectId:'study', name:'Work4', coordinatorName:'Alice',
+    coordinator:{ title:'项目协调', pet:{kind:'bunny', color:'#69CB79', item:'bloom'} },
+    team:[
+      {name:'Nova',title:'独立科研审查员',pet:{kind:'bot',color:'#EB6299',item:'band'}},
+      {name:'Atlas',title:'主代码与实验负责人',pet:{kind:'cat',color:'#387AE3',item:'leaf'}},
+      {name:'Sophia',title:'首席科研合作者',pet:{kind:'pup',color:'#F8C240',item:'band'}},
+    ],
+  }).sessionId!;
+  const roster = s.l.roster(s.l.actor(alice)!);
+  s.cmd(alice, 'worker', {name:'Reader'});
+  const output = s.app.messages.output.bind(s.app.messages);
+  s.app.messages.output = (state, turn, e) => output(state, turn, e.type === 'message.completed'
+    ? {...e, text:'收到，已核对 `sample.csv` 中的记录。'} : e);
+  const send = async (name:string) => {
+    const id = roster.find(m => m.name === name)!.sessionId;
+    await s.chat(id,'请核对最新的实验结果。');
+    await until(() => s.replies(id).at(-1)?.status === 'complete');
+  };
+  await send('Nova');
+  const {page:p, size, close, shot} = await desktop();
+  t.after(close);
+  await size(1280, 800);
+  await pair(p, s.server.port, await s.invite(s.admin,true));
+  const apply = async (palette:string,dark:boolean) => {
+    await p.evaluate(opts => Object.assign(localStorage,opts),{leftWidth:'240',palette,dark:String(dark)});
+    await p.reload();
+  };
+  const bots = p.locator('nav .project-bot');
+  const lead = bots.filter({hasText:'Alice'});
+  const nova = bots.filter({hasText:'Nova'});
+  await nova.locator('.identity').click();
+  await send('Alice');
+  await send('Atlas');
+  const variants = [
+    ['berry', false, '#f5dceb','#f9e5f0','#f7e0ed','#fcebf4','#5c9400','#fef4f9','#f5c4df'],
+    ['berry', true, '#140a11','#1a0e16','#180c14','#281622','#c6f24e','#2d1927','#581e43'],
+    ['inkrose', false, '#f4dde6','#f8e5ed','#f6dfe8','#fbe9f0','#181115','#fdf3f7','#f3c6d6'],
+    ['inkrose', true, '#0b0a0b','#110f11','#0f0d0f','#1a1719','#d9789e','#1e1b1d','#3c1b2a'],
+  ] as const;
+  const rgb = (hex:string) => 'rgb(' + hex.slice(1).match(/../g)!.map(x=>parseInt(x,16)).join(', ') + ')';
+  for (const [palette,dark] of variants) {
+    await apply(palette,dark);
+    await nova.locator('.identity').click();
+    await lead.locator('.badge.blue').waitFor();
+    assert.equal(await p.locator('nav .shortcuts .badge.blue').count(), 1);
+    assert.deepEqual(await bots.locator('.nav-lead').allTextContents(), ['协调']);
+    assert.equal(await lead.locator('.fold').count(),1);
+    assert.ok(await bots.evaluateAll(rows => rows.every(el => {
+      const rect = (s:string) => el.querySelector(s)!.getBoundingClientRect();
+      const name = rect('.nav-title > span'), role = rect('.nav-title > small');
+      return name.bottom <= role.top && name.left === role.left && el.scrollWidth <= el.clientWidth &&
+        (!el.querySelector('.nav-lead') || (rect('.badge').bottom + 4 <= rect('.nav-lead').top &&
+          rect('.badge').height === 16 && getComputedStyle(el.querySelector('.nav-lead')!).fontSize === '10px' &&
+          rect('.nav-lead').right <= rect('.fold').left));
+    })));
+    assert.ok(await nova.evaluate(el => {
+      const role = el.querySelector('.nav-title > small')!;
+      const stripe = getComputedStyle(el, '::before');
+      return role.clientWidth >= role.scrollWidth && stripe.boxShadow.includes('inset') &&
+        parseFloat(stripe.height) === el.clientHeight && stripe.borderRadius === getComputedStyle(el).borderRadius;
+    }));
+    await p.locator('main .theirs .bubble').last().waitFor();
+    await p.mouse.move(400,500);
+    await bots.last().scrollIntoViewIfNeeded();
+    await shot('desktop-team-' + palette + (dark?'-dark':'-light'));
+  }
+  s.cmd('papers','bot',{name:'论文助手',pet:{kind:'fox',color:'#DE7751'}});
+  const solo = s.cmd('home','project',{projectId:'control',name:'General_Control',coordinatorName:'Iric'}).sessionId!;
+  await s.chat(solo,'数据清单有变化吗？');
+  await until(() => s.replies(solo).at(-1)?.status === 'complete');
+  await s.chat('papers','检查一下论文中的实验设计。');
+  await until(() => s.replies('papers').at(-1)?.status === 'complete');
+  const home = p.locator('.mobile-home');
+  for (const width of [320, 360, 375, 390]) {
+    await size(width, width === 320 ? 568 : 844);
+    for (const [palette,dark,list,top,tabs,inbox,action,bot,user] of variants) {
+      await apply(palette,dark);
+      const contact = home.locator('.project-head .mobile-record');
+      await contact.locator('.badge.blue').waitFor();
+      await home.locator('.project-fold .team-hint.unread').waitFor();
+      const name = width + '-' + palette + (dark?'-dark':'-light');
+      const colors = await home.evaluate(el => ['.project-head .mobile-record','[data-view=messages] > header',
+        '.mobile-tabs','.mobile-inbox','.mobile-new','.project-head .badge.blue','.mobile-tabs .badge.blue']
+        .map(s => getComputedStyle(el.querySelector(s)!).backgroundColor));
+      assert.deepEqual(colors, [list,top,tabs,inbox,action,action,action].map(rgb),name);
+      const tagInk = await contact.locator('.project-tag .clip').evaluate(el=>getComputedStyle(el).color);
+      assert.equal(tagInk, rgb(palette==='berry' ? dark?'#f9b8dc':'#8f255f' : dark?'#f4aec9':'#8a2a50'));
+      if (palette==='inkrose' && dark) {
+        assert.deepEqual(await home.locator('.mobile-new, .badge.blue').evaluateAll(els =>
+          [...new Set(els.map(el=>getComputedStyle(el).color))]),[rgb('#1a0810')]);
+      }
+      await shot('messages-' + name);
+      await home.locator('.project-fold').click();
+      await home.locator('.nested .mobile-record').filter({hasText:'Nova'}).click();
+      await p.locator('main .theirs .bubble').last().waitFor();
+      assert.deepEqual(await p.locator('main').evaluate(main => ['.theirs .bubble','.mine .bubble']
+        .map(s => getComputedStyle(main.querySelector(s)!).backgroundColor)),[bot,user].map(rgb));
+      await p.locator('main #message').fill('好，谢谢。');
+      if (palette==='inkrose' && dark) {
+        const send = p.locator('main button.send:enabled');
+        await send.waitFor();
+        await send.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+        assert.equal(await send.evaluate(el=>getComputedStyle(el).backgroundColor),rgb('#e284a8'));
+      }
+      await shot('chat-' + name);
+      await p.locator('main #message').fill('');
+      await p.locator('.phone-head').getByRole('button',{name:'返回',exact:true}).click();
+    }
+  }
+});
+
+test('ten device palettes fit the narrow sidebar and phone, persist and reset invalid choices', { timeout: 65000 }, async t => {
   const s = await study(t);
   const { page:p, size, close, shot } = await desktop();
   t.after(close);
@@ -139,7 +264,12 @@ test('eight device palettes fit the narrow sidebar and phone, persist and reset 
   const footer = p.locator('.nav-bottom');
   await footer.waitFor();
   assert.equal(await p.evaluate(() => localStorage.getItem('palette')), 'mist');
-  const additions = [['graphite','墨韵白'], ['rose','绯樱砚'], ['wisteria','紫藤雾'], ['yuzu','暮紫青柠'], ['jade','石绿鎏金']];
+  const art = await readFile(new URL('../public/mark.svg', import.meta.url), 'utf8');
+  const paths = Array.from(art.matchAll(/<path d="([^"]+)"/g), m => m[1]);
+  const palettes = [['mist','雾蓝'], ['warm','暖陶'], ['astral','星砚雅青'], ['graphite','墨韵白'],
+    ['rose','绯樱砚'], ['wisteria','紫藤雾'], ['yuzu','暮紫青柠'], ['jade','石绿鎏金'],
+    ['berry','莓粉青柠'], ['inkrose','烟粉墨银']];
+  const last = palettes.at(-1)![1]!, previous = palettes.at(-2)![1]!;
   for (const phone of [false, true]) {
     const area = phone ? p.locator('.mobile-home') : footer;
     const button = (name:string) => area.getByRole('button', { name, exact:true });
@@ -164,11 +294,11 @@ test('eight device palettes fit the narrow sidebar and phone, persist and reset 
       }).length;
     }),5);
     assert.match(await row.evaluate(el => getComputedStyle(el).maskImage), /linear-gradient/);
-    assert.equal(await row.locator('button').count(), 8);
-    if (phone) assert.equal(await button('石绿鎏金').getAttribute('aria-pressed'), 'true');
+    assert.equal(await row.locator('button').count(), palettes.length);
+    if (phone) assert.equal(await button(last).getAttribute('aria-pressed'), 'true');
     const prefix = phone ? 'phone' : 'desktop';
     await shot(prefix + '-picker');
-    const activeName = phone ? '石绿鎏金' : '雾蓝';
+    const activeName = phone ? last : '雾蓝';
     const origin = (await button(activeName).boundingBox())!;
     const rail = (await row.boundingBox())!;
     const moves = (name: string) => p.waitForFunction(({name, x}) => {
@@ -177,13 +307,13 @@ test('eight device palettes fit the narrow sidebar and phone, persist and reset 
     }, {name, x:origin.x});
     await row.hover();
     await p.mouse.wheel(0, phone ? 100 : -100);
-    await moves(phone ? '雾蓝' : '石绿鎏金');
+    await moves(phone ? '雾蓝' : last);
     await p.mouse.wheel(0, phone ? -100 : 100);
     await moves(activeName);
     await row.evaluate((el, step) => {
       for (let i=0; i<10; i++) el.dispatchEvent(new WheelEvent('wheel', {deltaX: -step/10, cancelable:true, bubbles:true}));
     }, origin.width);
-    await moves(phone ? '暮紫青柠' : '石绿鎏金');
+    await moves(phone ? previous : last);
     await p.mouse.wheel(0, 100);
     await moves(activeName);
     await p.mouse.move(origin.x + origin.width / 2, rail.y + rail.height / 2);
@@ -204,7 +334,7 @@ test('eight device palettes fit the narrow sidebar and phone, persist and reset 
         });
       }
       await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
-      await moves('暮紫青柠');
+      await moves(previous);
       assert.equal(await area.getAttribute('data-page'), 'me');
       assert.equal(await trigger.count(), 0);
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled:false });
@@ -213,7 +343,7 @@ test('eight device palettes fit the narrow sidebar and phone, persist and reset 
     await button('下一套配色').click();
     await moves(phone ? activeName : '星砚雅青');
     await button('上一套配色').click();
-    await moves(phone ? '暮紫青柠' : '暖陶');
+    await moves(phone ? previous : '暖陶');
     if (!phone) {
       await button('星砚雅青').hover();
       assert.equal(await picker.locator('.palette-caption strong').innerText(), '星砚雅青');
@@ -235,7 +365,10 @@ test('eight device palettes fit the narrow sidebar and phone, persist and reset 
       await trigger.click();
       assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
     }
-    for (const [key,label] of additions) {
+    const mark = p.locator(phone ? '.mobile-account .brand-mark' : '.nav-head .brand-mark');
+    assert.deepEqual(await mark.locator('path').evaluateAll(nodes => nodes.map(el => el.getAttribute('d'))), paths);
+    const colors = new Set<string>();
+    for (const [key,label] of palettes) {
       if (!phone) await trigger.click();
       await button(label).focus();
       await button(label).click();
@@ -243,14 +376,22 @@ test('eight device palettes fit the narrow sidebar and phone, persist and reset 
       if (!phone) assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
       else assert.match(await picker.locator('.palette-caption').innerText(), new RegExp(label));
       for (let i=0; i<2; i++) {
-        await button('切换明暗').click();
+        if (phone) await picker.locator('.palette-mode [aria-pressed=false]').click();
+        else await button('切换明暗').click();
         if (!phone) assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+        if (phone) await p.locator('.mobile-tabs [aria-current]').evaluate(el =>
+          Promise.all(el.getAnimations().map(a => a.finished)));
         const reading = await picker.evaluate(el => {
           const css = getComputedStyle(document.body);
           const color = (name:string) => css.getPropertyValue('--bm-' + name).trim();
+          // The original themes derive some tokens with color-mix().
+          const ctx = document.createElement('canvas').getContext('2d', {willReadFrequently:true})!;
           function luminance(name:string) {
-            const hex = color(name).slice(1);
-            const rgb = (hex.length === 3 ? hex.replace(/./g,'$&$&') : hex).match(/../g)!.map(v => parseInt(v,16) / 255)
+            const token = color(name);
+            if (!CSS.supports('color', token)) throw Error(name + ': ' + token);
+            ctx.fillStyle = token;
+            ctx.fillRect(0,0,1,1);
+            const rgb = Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3), v => v / 255)
               .map(v => v <= .04045 ? v / 12.92 : ((v+.055)/1.055)**2.4);
             return .2126*rgb[0] + .7152*rgb[1] + .0722*rgb[2];
           }
@@ -269,10 +410,34 @@ test('eight device palettes fit the narrow sidebar and phone, persist and reset 
           };
         });
         assert.equal(reading.id,key);
+        const logo = await mark.evaluate(svg => {
+          const [front, back] = Array.from(svg.querySelectorAll('path'), path => path.getAttribute('fill'));
+          const gradients = [...svg.querySelectorAll('defs > *')].map(g => 'url(#'+g.id+')');
+          const word = svg.parentElement!.querySelector('.brand-word-meld')!;
+          const mid = getComputedStyle(svg.querySelectorAll('stop')[1]).stopColor;
+          const active = document.querySelector('.mobile-tabs [aria-current] .tab-mark svg');
+          const accent = getComputedStyle(svg).getPropertyValue('--accent').trim();
+          const rgb = accent.slice(1).match(/../g)!.map(pair => parseInt(pair, 16));
+          return {front, back, gradients, mid, meld:getComputedStyle(word).fill, opacity:getComputedStyle(word).opacity,
+            accent: 'rgb(' + rgb.join(', ') + ')', active: active && getComputedStyle(active).color};
+        });
+        assert.deepEqual([logo.front, logo.back], logo.gradients);
+        const pinkInk = key==='inkrose' && reading.mode==='light';
+        assert.equal(logo.mid, key==='berry' ? 'rgb(224, 93, 155)' : pinkInk ? 'rgb(217, 91, 139)' : logo.accent);
+        assert.equal(logo.meld, pinkInk ? 'rgb(194, 63, 115)' : logo.accent);
+        assert.equal(logo.opacity, key==='graphite' ? '0.64' : '1');
+        if (phone) assert.equal(logo.active, logo.accent);
+        colors.add(logo.mid + logo.meld);
         assert.ok(!reading.clipped && reading.overflow<=1, JSON.stringify(reading));
         assert.ok(Math.min(...reading.ratios) >= 4.5, JSON.stringify(reading));
         await shot((phone?'phone-':'desktop-') + key + '-' + reading.mode);
       }
+    }
+    assert.equal(colors.size, palettes.length * 2);
+    if (phone) {
+      await size(390, 844);
+      await mark.scrollIntoViewIfNeeded();
+      await shot('phone-brand');
     }
   }
 });
@@ -300,7 +465,7 @@ test('chat palettes keep wrapped code separate from code blocks and fit four-col
   const inline = p.locator('.theirs .bubble p code').last();
   await inline.waitFor();
   const button = (name:string) => p.getByRole('button', {name,exact:true});
-  for (const theme of ['暖陶','星砚雅青','雾蓝','墨韵白','绯樱砚','紫藤雾','暮紫青柠','石绿鎏金']) {
+  for (const theme of ['暖陶','星砚雅青','雾蓝','墨韵白','绯樱砚','紫藤雾','暮紫青柠','石绿鎏金','莓粉青柠','烟粉墨银']) {
     await p.locator('.nav-bottom .palette-trigger').click();
     await button(theme).focus();
     await button(theme).click();
@@ -315,6 +480,7 @@ test('chat palettes keep wrapped code separate from code blocks and fit four-col
           color:css.color, border:css.borderTopWidth, fragments:code.getClientRects().length,
           ratio:parseFloat(css.fontSize) / parseFloat(getComputedStyle(code.parentElement!).fontSize),
           blockBorder:getComputedStyle(bubble.querySelector('pre code')!).borderTopWidth,
+          shadow:getComputedStyle(bubble).boxShadow,
           highlight:getComputedStyle(document.querySelector('.mine .bubble')!).boxShadow,
           tableOverflow:table.scrollWidth - table.clientWidth,
         };
@@ -322,6 +488,8 @@ test('chat palettes keep wrapped code separate from code blocks and fit four-col
       assert.ok(view.fragments > 1 && Math.abs(view.ratio - .9) < .01);
       assert.equal(view.border, '1px');
       assert.equal(view.blockBorder, '0px');
+      assert.notEqual(view.shadow, 'none');
+      assert.ok(view.highlight.includes(view.shadow));
       assert.equal(view.tableOverflow, 0);
       const units = p.locator('.theirs td .cell-unit');
       assert.deepEqual(await units.allTextContents(), ['第 2 层','（干预窗口）','第 2 层','第 2 层']);
@@ -574,7 +742,7 @@ test(
     assert.notEqual((await light()).tint, still.tint);
     await button('关闭右栏').click();
     await button('切换导航').click();
-    await p.locator('.pet-head .open-nav').waitFor();
+    await p.locator('.bar-relay .brand-mark').waitFor();
     await p.waitForFunction(() => !document.querySelector('.workspace')!.getAnimations().length);
     await d.shot('bob');
     await button('切换导航').click();

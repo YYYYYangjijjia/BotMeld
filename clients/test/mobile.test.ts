@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import { mobilePlatform, phoneInvitation, type NativeBridge } from '../src/mobile.ts';
+import { imageScale } from '../src/messageImage.ts';
 import { freshNotices, permits } from '../src/deviceSync.ts';
 import type { Attention } from '../src/api.ts';
 import type { Params, Frame } from '../src/platform.ts';
@@ -145,16 +146,26 @@ test('mute wins over overrides and an offline backlog does not trickle in after 
   assert.equal(freshNotices(all, seen, undefined, 201000).length, 0);
 });
 
+test('message image scale preserves the full height within a mobile canvas budget', () => {
+  assert.equal(imageScale(375,800),3);
+  for (const [w,h] of [[375,30000],[1800,11000],[20000,430]]) {
+    const scale = imageScale(w,h);
+    assert.ok(scale > 0 && Math.max(w,h)*scale <= 16_000 && w*h*scale*scale <= 10_000_001);
+  }
+});
+
 test('phone requests thumbnails on the paired server and hands originals to Photos or Files only on demand', async()=>{
   const {platform,commands}=phone();
   const params={memberId:'bot',path:'演示/图片.png',preview:true};
   await platform.call('fileLink',params);
   const bytes=new Uint8Array([0,1,255,128]);
   await platform.savePhoto!('图片.png',bytes);
+  await platform.shareImage!('长图.png',bytes);
   await platform.saveFile!('演示.pptx',bytes);
   assert.deepEqual(commands,[
     {action:'api',path:'file-link',body:JSON.stringify(params)},
     {action:'savePhoto',name:'图片.png',content:'AAH/gA=='},
+    {action:'shareImage',name:'长图.png',content:'AAH/gA=='},
     {action:'saveFile',name:'演示.pptx',content:'AAH/gA=='},
   ]);
 });

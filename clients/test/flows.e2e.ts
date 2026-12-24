@@ -173,17 +173,23 @@ test('phone model meter follows the current engine, its default pool and live re
   const {p, size, sheet, button, closed, send, see, shot} = await open(t, [], true);
   await size(375,667);
   const meter = p.locator('.phone-balance');
+  const expectIcon = async (glyph: string) => {
+    assert.equal(await meter.locator('svg.lucide').count(), 1);
+    assert.equal(await meter.locator('svg.lucide-' + glyph).count(), 1, glyph);
+  };
   const pick = sheet.getByLabel('对话引擎');
   const model = sheet.getByLabel('模型',{exact:true});
   const save = async () => { await button('保存').click(); await closed(); };
   // Codex fixture has 83% left in its short window but no weekly allowance.
   await meter.filter({hasText:/^0%$/}).click();
+  await expectIcon('code-xml');
   await pick.selectOption('claude');
   await model.selectOption('sonnet');
   await sheet.getByText(/剩余 93%/).waitFor();
   await save();
   await meter.filter({hasText:'93%'}).waitFor();
   assert.match(await meter.getAttribute('title') ?? '', /Claude Code · Sonnet/);
+  await expectIcon('asterisk');
   await send('test');
   await see('Claude');
   await meter.filter({hasText:'50%'}).click();
@@ -192,6 +198,7 @@ test('phone model meter follows the current engine, its default pool and live re
   await sheet.getByText(/跟随引擎 · Gemini/).waitFor();
   await save();
   await meter.filter({hasText:'40%'}).click();
+  await expectIcon('sparkles');
   await model.selectOption('claude-sonnet-5-5-high');
   await sheet.locator('section h3').first().filter({hasText:'Claude and GPT models · 所选模型'}).waitFor();
   await sheet.getByText(/剩余 81%/).scrollIntoViewIfNeeded();
@@ -199,12 +206,15 @@ test('phone model meter follows the current engine, its default pool and live re
   await save();
   await meter.filter({hasText:'81%'}).waitFor();
   assert.match(await meter.getAttribute('title') ?? '', /Antigravity · Claude Sonnet/);
+  // A Claude model served through Antigravity still uses Antigravity's pool.
+  await expectIcon('sparkles');
   await p.getByText('已保存，下轮执行生效').waitFor({state:'hidden'});
   await shot('phone-039-balance');
   await meter.click();
   await pick.selectOption('codex');
   await save();
   await meter.filter({hasText:/^0%$/}).waitFor();
+  await expectIcon('code-xml');
 });
 
 test('about and update controls are independent of server pairing', async (t) => {
@@ -222,16 +232,17 @@ test(
   { timeout: 25000, skip: process.platform !== 'win32' && process.platform !== 'linux' },
   async (t) => {
     const { p, instance, size, button } = await open(t);
-    const height = await p.evaluate(() => {
-      const bar = getComputedStyle(document.getElementById('root')!, '::before');
-      return bar.getPropertyValue('-webkit-app-region') === 'drag' && parseFloat(bar.width) < innerWidth
-        ? parseFloat(bar.height)
-        : 0;
+    const height = await p.locator('.title-bar').evaluate(bar => {
+      const drag = (el: Element) => getComputedStyle(el).getPropertyValue('-webkit-app-region');
+      const controls = bar.querySelector('.window-pin')!;
+      return drag(bar)==='drag' && drag(controls)==='no-drag' && controls.getBoundingClientRect().right < innerWidth-60
+        ? bar.getBoundingClientRect().height : 0;
     });
-    assert.ok(height > 0);
-    assert.equal((await p.locator('.shell').boundingBox())!.y, height);
+    assert.equal(height, 34);
+    assert.equal((await p.locator('nav.left').boundingBox())!.y, 0);
+    assert.equal((await p.locator('.stage').boundingBox())!.y, height);
     const seen = new Set<string>();
-    for (const theme of ['暖陶', '星砚雅青', '雾蓝', '绯樱砚', '墨韵白', '紫藤雾', '暮紫青柠', '石绿鎏金']) {
+    for (const theme of ['暖陶', '星砚雅青', '雾蓝', '绯樱砚', '墨韵白', '紫藤雾', '暮紫青柠', '石绿鎏金', '莓粉青柠', '烟粉墨银']) {
       await p.locator('.nav-bottom .palette-trigger').click();
       await button(theme).focus();
       await button(theme).click();
@@ -245,7 +256,7 @@ test(
         seen.add(await p.evaluate(() => document.body.className));
       }
     }
-    assert.equal(seen.size, 16);
+    assert.equal(seen.size, 20);
     await button('设置').click();
     await size(800, 530);
     const dialog = p.locator('dialog[open]');
@@ -1178,6 +1189,151 @@ test('project tabs retain board posts, filters, report and notes across Bot and 
   assert.equal(await p.locator('aside .board-post, aside .notes textarea, aside article.report').count(), 0);
 });
 
+test('SSH workspace controls include projects without a root and save self-registration per project',
+  {timeout: 35000}, async t => {
+    const { p, app, cmd, sheet, size, shot, button } = await open(t, [
+      {id: 'lab', kind: 'gpu', name: '实验节点', ssh: 'test-lab'},
+    ], false, undefined, undefined, {nodes: [
+      {projectId: 'sample', nodeId: 'lab', host: 'test-lab', root: 'Lab/Sample'},
+    ]});
+    app.monitors.close(); // Exercise management only. Do not collect over SSH.
+    const second = cmd('home', 'project', {projectId: 'second', name: '数据组', coordinatorName: 'Aria', icon: 'code', color: '#358567'});
+    await button('打开状态概览').click();
+    await button('添加监控').click();
+    await sheet.locator('select').first().selectOption('lab');
+    const summary = sheet.getByRole('button', {name: /远程作业与文件访问/});
+    const row = (name: string) => sheet.getByRole('group', {name, exact: true});
+    const data = row('数据组').getByRole('combobox');
+    const sample = row('课题组').getByRole('combobox');
+    await summary.waitFor();
+    assert.equal(await summary.getAttribute('aria-expanded'), 'false');
+    assert.equal(await data.count(), 0);
+    await summary.press('Enter');
+    await row('课题组').getByText('~/Lab/Sample').waitFor();
+    await row('数据组').getByText('未登记工作目录').waitFor();
+    assert.equal(await sheet.getByRole('searchbox').count(), 0);
+    assert.equal(await data.inputValue(), 'view');
+    await data.selectOption('self');
+    assert.equal(await sample.inputValue(), 'view');
+    await sample.selectOption('access');
+    await summary.click();
+    assert.match(await summary.innerText(), /2\/2.*自助登记 1.*未保存/);
+    await button('确认添加').click();
+    await sheet.getByRole('button', {name: '查看监控详情 · 实验节点'}).click();
+    await summary.waitFor();
+    assert.equal(await summary.getAttribute('aria-expanded'), 'false');
+    await size(375, 812);
+    await shot('workspace-summary');
+    await summary.click();
+    assert.equal(await sample.inputValue(), 'access');
+    assert.equal(await data.inputValue(), 'self');
+    // Simulate registration by a Bot while the management view stays open.
+    const entry = app.monitors.registrationNodes('second')[0]!;
+    app.monitors.registerRoot('second', entry.nodeId, entry.revision, 'Lab/Data', second.sessionId!);
+    await row('数据组').getByText('~/Lab/Data').waitFor();
+    assert.equal(await data.inputValue(), 'self');
+    assert.equal(await button('保存').isDisabled(), true);
+    const projects = [
+      ['模型评估', 'research'], ['General_Control', 'code'], ['产品设计', 'design'],
+      ['文献研究', 'books'], ['移动端', 'layers'], ['视觉实验与多引擎协作项目长期归档', 'study'],
+    ];
+    for (const [i, [name, icon]] of projects.entries())
+      cmd('home', 'project', {projectId: 'extra' + i, name, icon});
+    const search = sheet.getByRole('searchbox', {name: '搜索项目或目录'});
+    const filter = sheet.getByLabel('筛选项目权限');
+    const list = sheet.locator('.grant-list');
+    await summary.getByText(/2\/8/).waitFor();
+    await search.waitFor();
+    assert.ok(await list.evaluate(el => el.scrollHeight > el.clientHeight));
+    await size(1280, 800);
+    await sheet.locator('.compute-grants').evaluate(el => el.scrollIntoView({block:'center'}));
+    await shot('workspace-desktop');
+    await p.emulateMedia({colorScheme:'dark', reducedMotion:'reduce'});
+    await size(375, 812);
+    await sheet.locator('.compute-grants').evaluate(el => el.scrollIntoView({block:'center'}));
+    await shot('workspace-phone');
+    await filter.selectOption('access');
+    assert.equal(await list.getByRole('group').count(), 2);
+    await filter.selectOption('self');
+    assert.equal(await list.getByRole('group').count(), 1);
+    await filter.selectOption('all');
+    await search.fill('lab/data');
+    assert.equal(await list.getByRole('group').count(), 1);
+    assert.equal(await data.inputValue(), 'self');
+    await search.fill('no-match');
+    await list.getByText('没有匹配的项目').waitFor();
+    await search.fill('general');
+    await row('General_Control').getByRole('combobox').selectOption('self');
+    await search.fill('长期归档');
+    await size(320, 700);
+    assert.ok(await sheet.locator('.compute-grants, .grant-list, .compute-workspace')
+      .evaluateAll(nodes => nodes.every(el => el.scrollWidth <= el.clientWidth)));
+    await search.fill('');
+    await data.selectOption('view');
+    await summary.click();
+    await button('保存').click();
+    await until(() => app.monitors.registrationNodes('second').length === 0);
+    assert.equal(app.monitors.registrationNodes('extra1').length, 1);
+    assert.equal(app.work.jobs!.fileNodes('sample').length, 1);
+  });
+
+test('manual monitor sync shares reads, reports unchanged and failed reads, and unlocks retry',
+  { timeout: 30000 }, async t => {
+    const { app, sheet, button, close, closed, shot } = await open(t);
+    await button('查看监控详情 · 服务器').click();
+    await sheet.getByText('磁盘', { exact: true }).waitFor();
+    const read = app.monitors.page.bind(app.monitors);
+    let calls = 0;
+    let scenario: 'same' | 'new' | 'checking' | 'error' = 'same';
+    app.monitors.page = (...args) => {
+      calls++;
+      if (scenario === 'error') throw Error('simulated_read_failure');
+      const page = read(...args);
+      if (scenario === 'new') page.items[0]!.at = page.now;
+      if (scenario === 'checking') page.items[0]!.checking = true;
+      return page;
+    };
+    const refresh = button('同步最新状态');
+    const clickBurst = () => refresh.evaluate(el => {
+      for (let i=0; i<12; i++) (el as HTMLButtonElement).click();
+    });
+    const sawBusy = await refresh.evaluate(async el => {
+      (el as HTMLButtonElement).click();
+      await Promise.resolve();
+      return el.getAttribute('aria-busy') === 'true' && el.matches(':disabled');
+    });
+    assert.ok(sawBusy);
+    await clickBurst();
+    await sheet.getByText('已同步，暂无新采样').waitFor();
+    assert.equal(await refresh.isDisabled(), true);
+    assert.equal(await refresh.getAttribute('aria-busy'), 'false');
+    await shot('monitor-same');
+    await clickBurst();
+    await close();
+    await closed();
+    await button('打开状态概览').click();
+    assert.equal(await refresh.isDisabled(), true);
+    await clickBurst();
+    assert.equal(calls, 1);
+    await sheet.getByRole('button', {name:'查看监控详情 · 服务器'}).click();
+    scenario = 'new';
+    await refresh.click();
+    await sheet.getByText('已同步',{exact:true}).waitFor();
+    assert.equal(calls, 2);
+    scenario = 'error';
+    await refresh.click();
+    await sheet.getByText(/暂时无法读取监控/).waitFor();
+    assert.equal(await sheet.locator('.mon-sync').count(), 0);
+    scenario = 'same';
+    await sheet.getByRole('button',{name:'重试'}).click();
+    await sheet.getByText('磁盘',{exact:true}).waitFor();
+    assert.equal(calls, 4);
+    scenario = 'checking';
+    await refresh.click();
+    await sheet.getByText('服务器正在采样').waitFor();
+  },
+);
+
 test('GPU detail is shared across projects and Global, with process metrics only in the task',
   { timeout: 35000 }, async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'bm-gpu-ui-'));
@@ -1258,6 +1414,8 @@ test('GPU detail is shared across projects and Global, with process metrics only
     app.monitors.jobBindings = () => bindings().filter(b => b.pid !== 2920);
     await sheet.getByRole('button', { name: '同步最新状态' }).click();
     await global.waitFor({state:'hidden'});
+    await sheet.getByText('已同步，暂无新采样').waitFor();
+    await shot('gpu-refresh');
     assert.equal(await toggle(0).getAttribute('aria-expanded'), 'true');
     assert.equal(await toggle(1).getAttribute('aria-expanded'), 'false');
     app.monitors.jobBindings = bindings;
@@ -2853,6 +3011,76 @@ test('a grant on another device dismisses an open approval and clears the conver
   await until(()=>l.task(id).status==='submitted');
 });
 
+test('phone Me fits three soft cards, routes both identity rows and shares live GPU readings',
+  {timeout: 35000}, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'bm-me-'));
+    t.after(() => rmSync(dir, {recursive:true, force:true}));
+    const snapshot = join(dir, 'sample.json');
+    const { p, app, button, size, sheet, close, shot } = await open(t, [
+      { id: 'lab', kind: 'gpu', name: '实验节点', snapshot },
+    ]);
+    const card = {name:'GPU Test', usedMiB:0, totalMiB:8192, utilization:0, processes:[]};
+    writeFileSync(snapshot, JSON.stringify({
+      sampledAt: Date.now(), bootId:'a'.repeat(32), cards:[card, card],
+    }), {mode:0o600});
+    await button('打开状态概览').click();
+    await button('添加监控').click();
+    await sheet.locator('select').first().selectOption('lab');
+    await button('确认添加').click();
+    await sheet.getByText('空闲 2/2 张').waitFor();
+    await close();
+    await p.emulateMedia({ reducedMotion:'reduce' });
+    await size(375,667);
+    await p.reload();
+    const me = p.locator('[data-view="me"]');
+    await button('我的').click();
+    await me.locator('.account-status').filter({hasText:'1 节点 · 2 GPU'}).waitFor();
+    assert.equal(await me.locator('.mobile-options .item').count(),3);
+    for (const [w,h] of [[375,667],[393,852]] as const) {
+      await size(w,h);
+      for (const [key,name] of [['mist','雾蓝'], ['berry','莓粉青柠']] as const) {
+        const theme = me.getByRole('button',{name,exact:true});
+        await theme.focus();
+        await theme.click();
+        for (const dark of [false,true]) {
+          const mode = me.getByRole('button',{name:dark?'深色':'浅色',exact:true});
+          await mode.click();
+          assert.equal(await mode.getAttribute('aria-pressed'),'true');
+          assert.equal(await theme.getAttribute('aria-pressed'),'true');
+          assert.ok(await me.evaluate(el => {
+            const list = el.querySelector('.scroll')!;
+            const cards = Array.from(list.children);
+            return list.scrollWidth <= list.clientWidth && list.scrollHeight <= list.clientHeight &&
+              cards.length === 3 && new Set(cards.map(c => getComputedStyle(c).backgroundColor)).size === 1 &&
+              cards.every(c => c.scrollWidth <= c.clientWidth && getComputedStyle(c).borderRadius === '16px') &&
+              Array.from(el.querySelectorAll('.mobile-options .item')).every(r => r.clientHeight === 50) &&
+              el.querySelector('.palette-mode')!.getBoundingClientRect().height === 28;
+          }), key + ' ' + w);
+          await shot('me-' + w + '-' + key + (dark ? '-dark' : '-light'));
+        }
+      }
+    }
+    await me.getByRole('button',{name:'状态概览'}).click();
+    await sheet.getByText('空闲 2/2 张').waitFor();
+    await close();
+    await me.getByRole('button',{name:'服务器与设备'}).click();
+    await sheet.getByText('· 当前设备',{exact:true}).waitFor();
+    const read = app.monitors.page.bind(app.monitors);
+    for (const empty of [false, true]) {
+      app.monitors.page = (...args) => {
+        const page = read(...args);
+        if (empty) page.items = [];
+        else page.items[0]!.issue = 'unavailable';
+        return page;
+      };
+      await p.reload();
+      await button('我的').click();
+      await me.locator('.account-status').filter({hasText:empty ? '状态概览' : '监控异常'}).waitFor();
+      await me.getByRole('button',{name:'状态概览'}).click();
+      await button('添加监控').waitFor();
+    }
+  });
+
 test('phone inbox keeps its frame across tabs and fits the keyboard viewport', {timeout: 30000}, async t => {
   const {app, sid, p, sheet, size, shot} = await open(t);
   app.store.transaction(() => {
@@ -2941,8 +3169,8 @@ test('device preview limit can be changed on desktop and phone and survives relo
   assert.equal(await panel.count(), 0);
   await shot('phone-cache-server');
   await locations.getByRole('button', {name:'本机缓存'}).click();
-  assert.equal(await sheet.locator('.cache-summary').count(), 0);
   await panel.getByText(/\/ 512 MiB/).waitFor();
+  assert.equal(await sheet.locator('.cache-summary').count(), 0);
   await panel.getByText('修改缓存上限').click();
   assert.equal(await field.inputValue(), '512');
   assert.equal(await height(), full);
@@ -2954,6 +3182,31 @@ test('device preview limit can be changed on desktop and phone and survives relo
   await shot('phone-preview-limit');
   await save.click();
   await panel.getByText(/\/ 1 GiB/).waitFor();
+});
+
+test('phone can export a Worker reply without a native session or relay permission', {timeout:25000}, async t=>{
+  const {p,sid,cmd,button,contact,mark,send,see,size,shot}=await open(t);
+  cmd(sid,'worker',{name:'Reader'});
+  await button('Alice 的 Worker').click();
+  await contact('Reader').click();
+  await mark('Reader');
+  await send('**复核**结果已整理');
+  await see('结果已整理');
+  await size(390,830);
+  const message = p.locator('main .theirs').filter({hasText:'结果已整理'}).last();
+  await message.locator('.bubble').dispatchEvent('pointerdown',{pointerType:'touch',isPrimary:true,button:0});
+  await button('导出为长图').waitFor();
+  assert.equal(await button('转达给原生会话').count(),0);
+  await button('导出为长图').click();
+  const preview=p.locator('.message-export img');
+  await preview.waitFor();
+  assert.ok(await preview.evaluate(async el=>{
+    const img=el as HTMLImageElement;
+    await img.decode();
+    return img.clientWidth <= img.naturalWidth/3;
+  }));
+  await shot('export-worker');
+  await button('取消').click();
 });
 
 test('workspace media opens grouped pictures and Office files from the original chat on wide and phone layouts', {timeout: 55000}, async t=>{
@@ -3083,6 +3336,24 @@ test('workspace media opens grouped pictures and Office files from the original 
     await p.waitForFunction(()=>document.querySelector<HTMLAudioElement>('audio.media-player')?.duration===1);
     assert.equal(await composer.inputValue(),'草稿保留');
     await size(390,830);
+    await thumbs.nth(1).locator('img').waitFor();
+    const beforeExport=downloads.length;
+    await p.locator('main .theirs').filter({has: p.locator('.chat-thumb')}).locator('.message-more').click();
+    await button('导出为长图').click();
+    const preview=p.locator('.message-export img');
+    await preview.waitFor();
+    assert.ok(await preview.evaluate(async el=>{
+      const img=el as HTMLImageElement;
+      await img.decode();
+      const sample=document.createElement('canvas').getContext('2d')!;
+      sample.drawImage(img,0,0,100,100);
+      const pixels=sample.getImageData(0,0,100,100).data;
+      // The loaded WebP thumbnails have the same teal field as the fixture.
+      return pixels.some((v,i)=>i%4===0 && v<30 && Math.abs(pixels[i+1]-128)<8 && Math.abs(pixels[i+2]-120)<8);
+    }));
+    await shot('export-media');
+    await button('取消').click();
+    assert.equal(downloads.length,beforeExport);
     await thumbs.first().dispatchEvent('pointerdown',{pointerType:'touch',isPrimary:true,button:0});
     await button('另存为').waitFor();
     await p.keyboard.press('Escape');
@@ -3211,3 +3482,389 @@ test('inbox reads in place, batches once and filters scoped history by local day
   await sheet.getByText('原生会话绑定已变化').waitFor({state:'hidden'});
   await sheet.locator('.item-copy').filter({hasText:'node --test'}).filter({hasText:'课题组'}).first().waitFor();
 });
+test('drag snapping slides both rails at their last readable width, even on reversal', async t => {
+  const {p, button} = await open(t);
+  const settle = () => p.waitForFunction(() => !document.querySelector('.workspace')!.getAnimations().length);
+  for (const left of [true, false]) {
+    await settle();
+    const rail = left ? 'nav.left' : 'aside.right';
+    const handle = left ? '.left-split' : '.right-split';
+    const content = left ? '.nav-content' : '.panel-content';
+    const minimum = left ? 240 : 320;
+    const saved = (await p.locator(rail).boundingBox())!.width;
+    const move = (width: number) => p.mouse.move(left ? width : 1440 - width, 250);
+    const sample = () => p.evaluate(async ({rail, handle, content, left}) => {
+      const rect = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+      const samples = [];
+      do {
+        await new Promise(requestAnimationFrame);
+        const pane = rect(rail), inner = rect(content), grip = rect(handle);
+        const edge = left ? 'right' : 'left';
+        const middle = (s:string) => rect(s).left + rect(s).width / 2;
+        samples.push({ visible: pane.width, width: inner.width,
+          axis: Math.abs(middle('.bar-island') - middle('.pet-head .who .avatar')),
+          offset: Math.abs(pane[edge] - inner[edge]),
+          grip: Math.abs(grip.left + grip.width / 2 - pane[edge]) });
+      } while (document.querySelector('.workspace')!.getAnimations().length);
+      return samples;
+    }, {rail, handle, content, left});
+    await move(saved);
+    await p.mouse.down();
+    await move(minimum - 10);
+    await p.waitForFunction(({rail, minimum}) => document.querySelector(rail)!.clientWidth === minimum, {rail, minimum});
+    for (const close of [true, false, true]) {
+      // Keep moving in the dead band with the pointer still held.
+      await move(minimum / 2 + (close ? -5 : 20));
+      await move(minimum / 2 + (close ? -12 : 26));
+      const frames = await sample();
+      assert.ok(frames.some(f => f.visible > 0 && f.visible < minimum), JSON.stringify(frames));
+      assert.ok(frames.every(f => f.width === minimum && f.offset <= 1 && f.grip <= 1 && f.axis <= 1), JSON.stringify(frames));
+      assert.equal(frames.at(-1)!.visible, close ? 0 : minimum);
+    }
+    await p.mouse.up();
+    await button(left ? '切换导航' : '切换工作栏').click();
+    await settle();
+    assert.equal((await p.locator(rail).boundingBox())!.width, saved);
+  }
+});
+
+test(
+  'desktop work panel slides without rewrapping and keeps the caption on the chat axis',
+  { timeout: 30000 },
+  async (t) => {
+    const { p, button, size, shot, instance, send, see } = await open(t);
+    await send('核对新一轮的实验结果');
+    await see('核对新一轮的实验结果');
+    const settle = () =>
+      p.waitForFunction(() => !document.querySelector('.workspace')!.getAnimations().length);
+    await settle();
+    const measure = () =>
+      p.evaluate(() => {
+        const bounds = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        const center = (selector: string) => {
+          const r = bounds(selector);
+          return r.x + r.width / 2;
+        };
+        const x = center('.pet-head .who .avatar');
+        return {
+          error: Math.max(Math.abs(center('.bar-island') - x), Math.abs(center('.bar-fiber') - x)),
+          content: bounds('.panel-content').width,
+          panel: bounds('aside.right').width,
+        };
+      });
+    const start = await measure();
+    assert.ok(start.error <= 1, JSON.stringify(start));
+    assert.equal(start.content, start.panel);
+    await shot('caption-open');
+    for (const action of ['关闭右栏', '切换工作栏']) {
+      await button(action).click();
+      const frames = await p.evaluate(async () => {
+        const get = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+        const center = (sel: string) => get(sel).x + get(sel).width / 2;
+        const samples = [];
+        do {
+          await new Promise(requestAnimationFrame);
+          samples.push({
+            panel: get('aside.right').width,
+            content: get('.panel-content').width,
+            handle: Math.abs(center('.right-split') - get('aside.right').left),
+            error: Math.abs(center('.bar-island') - center('.pet-head .who .avatar')),
+          });
+        } while (document.querySelector('.workspace')!.getAnimations().length);
+        return samples;
+      });
+      assert.ok(
+        frames.every((r) => r.error <= 1 && r.handle <= 1 && r.content === start.content),
+        JSON.stringify(frames),
+      );
+      assert.ok(
+        frames.some((r) => r.panel > 0 && r.panel < start.panel),
+        JSON.stringify(frames),
+      );
+      t.diagnostic(
+        action +
+          ' max axis offset ' +
+          Math.max(...frames.map((r) => r.error)) +
+          ' px, ' +
+          frames.length +
+          ' samples',
+      );
+      if (action === '关闭右栏') {
+        assert.equal((await measure()).panel, 0);
+        await shot('caption-closed');
+      } else assert.equal((await measure()).panel, start.panel);
+    }
+    // Reverse mid-transition without replacing the inspector or its selected tab.
+    const tab = await p.locator('.right .panel-head button[aria-pressed=true]').elementHandle();
+    await button('关闭右栏').evaluate((el) => (el as HTMLButtonElement).click());
+    await p.waitForFunction(() => {
+      const grid = document.querySelector('.workspace')!;
+      if (!grid.getAnimations().length) return false;
+      for (const el of [grid, grid.querySelector('.bar-center')!, grid.querySelector('.open-panel')!]) {
+        for (const transition of el.getAnimations()) {
+          transition.pause();
+          transition.currentTime = 45;
+        }
+      }
+      return true;
+    });
+    const mid = await measure();
+    assert.ok(mid.panel < start.panel && mid.panel > 0 && mid.error <= 1);
+    if (process.env.BM_SCREENSHOTS)
+      await p.screenshot({ path: join(process.env.BM_SCREENSHOTS, 'caption-reveal.png') });
+    await p.locator('.open-panel[aria-expanded=false]').evaluate((el) => (el as HTMLButtonElement).click());
+    await settle();
+    assert.equal((await measure()).panel, start.panel);
+    assert.ok(await tab.evaluate(el => el.isConnected && el.getAttribute('aria-pressed') === 'true'));
+    await button('切换导航').click();
+    await settle();
+    assert.ok((await measure()).error <= 1);
+    await p.locator('.bar-relay .brand-mark').waitFor();
+    await shot('caption-relay');
+    await button('切换导航').click();
+    await settle();
+    const pin = p.locator('.window-pin');
+    const pinned = () =>
+      instance.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isAlwaysOnTop());
+    assert.equal(await pinned(), false);
+    await pin.click();
+    const actual = await pinned();
+    t.diagnostic('Electron reports pinned after click: ' + actual);
+    assert.equal(actual, true);
+    await p.locator('.window-pin[aria-pressed=true]').waitFor();
+    await shot('caption-pin');
+    await pin.click();
+    await p.locator('.window-pin[aria-pressed=false]').waitFor();
+    assert.equal(await pinned(), false);
+    await size(979, 700);
+    await settle();
+    assert.equal(await p.locator('.title-pet').isVisible(), false);
+    await button('切换工作栏').click();
+    await button('关闭右栏').click();
+    await p.locator('aside.right').waitFor({ state: 'hidden' });
+    await size(1100, 750);
+    await settle();
+    assert.ok((await measure()).error <= 1);
+    await p.emulateMedia({ reducedMotion: 'reduce' });
+    await button('关闭右栏').click();
+    assert.equal((await measure()).panel, 0);
+  },
+);
+
+test('caption moves its sleeping pet clear of the island, relay and pin through narrow and full-width layouts',
+  { timeout: 35000 }, async t => {
+    const {p, button, shot, task, sid, l} = await open(t);
+    const id = task(sid, '检查实验数据和样本是否符合入组条件');
+    await until(() => l.task(id).progress === 'examined 1');
+    await p.locator('.bar-island[data-kind=worker]').waitFor();
+    const pet = p.locator('.title-pet');
+    const settle = () => p.waitForFunction(() =>
+      !document.querySelector('.workspace')!.getAnimations().length &&
+      !document.querySelector('.bar-center')!.getAnimations().length &&
+      !document.querySelector('.title-pet[data-avoiding]'));
+    const read = () => p.evaluate(() => {
+      const rect = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+      const island = rect('.bar-island'), pet = rect('.title-pet'), pin = rect('.window-pin');
+      const relay = document.querySelector('.bar-relay')?.getBoundingClientRect().right ?? rect('.title-bar').left;
+      const hero = rect('.pet-head .who .avatar');
+      const axis = document.querySelector('.workspace.expanded') ? rect('.title-bar') : hero;
+      return { width: island.width, gap: island.left - relay, right: pin.left - island.right,
+        error: Math.abs(island.left + island.width / 2 - axis.left - axis.width / 2),
+        parked: pet.width === 20 && pet.left > relay && pet.right < pin.left &&
+          (pet.right < island.left || pet.left > island.right),
+        x: pet.left, chat: rect('main.stage').width };
+    });
+    const verify = async (aligned = true) => {
+      await settle();
+      const s = await read();
+      assert.ok(s.width > 90 && s.gap >= 9 && s.right > 0 && s.parked &&
+        (!aligned || s.error <= 1), JSON.stringify(s));
+    };
+    const parkAt = async (x: number) => {
+      const a = (await pet.boundingBox())!;
+      await p.mouse.move(a.x + 10, a.y + 10);
+      await p.mouse.down();
+      await p.mouse.move(x, 20, {steps: 5});
+      await p.waitForTimeout(100);
+      await p.mouse.up();
+      await p.waitForTimeout(750);
+    };
+    await verify();
+    const bar = (await p.locator('.title-bar').boundingBox())!;
+    await parkAt(bar.x + bar.width / 2);
+    const before = await read();
+    await button('关闭右栏').click();
+    const steps = await p.evaluate(async () => {
+      const el = document.querySelector('.title-pet')!;
+      const frames = [];
+      do {
+        await new Promise(requestAnimationFrame);
+        frames.push({x:el.getBoundingClientRect().x, hop:el.hasAttribute('data-avoiding'),
+          fling:el.hasAttribute('data-squeeze') || el.hasAttribute('data-crossing')});
+      } while (el.hasAttribute('data-avoiding') || document.querySelector('.workspace')!.getAnimations().length);
+      return frames;
+    });
+    await verify();
+    const after = await read();
+    assert.ok(steps.every(f => !f.fling) &&
+      steps.some(f => f.hop && f.x > before.x && f.x < after.x), JSON.stringify(steps));
+    await button('切换工作栏').click();
+    await verify();
+    assert.ok(Math.abs((await read()).x - after.x) <= 1);
+    await button('切换导航').click();
+    await verify();
+    await parkAt(242);
+    const grip = (await p.locator('.right-split').boundingBox())!;
+    await p.mouse.move(grip.x + 5, 210);
+    await p.mouse.down();
+    for (const x of [830, 560, 559, 500, 352]) {
+      await p.mouse.move(x, 210);
+      await p.waitForFunction(w => document.querySelector('main')!.clientWidth === w, x);
+      assert.equal(await p.locator('.bar-center').evaluate(el => el.getAnimations().length),0);
+      const s = await read();
+      assert.equal(await p.locator('.bar-relay .brand-wordmark').isVisible(), x >= 560);
+      if (x >= 500) assert.ok(s.error <= 1, JSON.stringify(s));
+    }
+    await p.mouse.up();
+    await verify(false);
+    assert.equal((await read()).chat, 352);
+    assert.equal(await p.locator('.bar-island small').first().isVisible(), false);
+    assert.ok((await read()).x > 300);
+    await shot('caption-narrow');
+    for (const name of ['展开右栏', '还原右栏']) {
+      await button(name).click();
+      const frames = await p.evaluate(async () => {
+        const frames = [];
+        do {
+          await new Promise(requestAnimationFrame);
+          const island = document.querySelector('.bar-island')!.getBoundingClientRect();
+          const relay = document.querySelector('.bar-relay')!.getBoundingClientRect();
+          const pet = document.querySelector('.title-pet')!;
+          frames.push({width:island.width, gap:island.left-relay.right,
+            fling:pet.hasAttribute('data-squeeze'), chat:document.querySelector('.stage-content')!.clientWidth});
+        } while (document.querySelector('.workspace')!.getAnimations().length);
+        return frames;
+      });
+      assert.ok(frames.length > 1 && frames.every(f => f.gap > 0 && f.width > 90 && !f.fling && f.chat >= 352),
+        JSON.stringify(frames));
+      await verify(name === '展开右栏');
+      if (name === '展开右栏') await shot('caption-full');
+    }
+    await button('切换导航').click();
+    await verify();
+  });
+
+test(
+  'caption pet wakes, follows, springs across real work and releases its listeners at rest',
+  { timeout: 35000 },
+  async (t) => {
+    const { p, button, task, sid, worker, l, mark, chat, contact, shot, sheet } = await open(t);
+    const pet = p.locator('.title-pet');
+    const island = p.locator('.bar-island');
+    const snap = async (name: string, clip: { x: number; y: number; width: number; height: number }) => {
+      if (process.env.BM_SCREENSHOTS)
+        await p.screenshot({ path: join(process.env.BM_SCREENSHOTS, name + '.png'), clip });
+    };
+    await p.locator('.title-pet .pet-zzz').waitFor();
+    const id = task(sid, '核查统计');
+    await until(() => l.task(id).progress === 'examined 1');
+    const w = worker(id);
+    const active = p.locator('.bar-island[data-kind=worker] button');
+    await active.waitFor();
+    assert.ok((await active.getAttribute('aria-label'))!.includes(w.name));
+    await active.locator('.avatar.working img').waitFor();
+    await shot('caption-worker');
+    const clip = { x: 420, y: 0, width: 730, height: 48 };
+    await snap('pet-sleep', clip);
+    const listeners = await p.evaluateHandle(() => {
+      const tracked = new Set<EventListenerOrEventListenerObject>();
+      const add = window.addEventListener.bind(window),
+        remove = window.removeEventListener.bind(window);
+      window.addEventListener = (
+        type: string,
+        fn: EventListenerOrEventListenerObject,
+        options?: boolean | AddEventListenerOptions,
+      ) => {
+        if (type === 'pointermove') tracked.add(fn);
+        add(type, fn, options);
+      };
+      window.removeEventListener = (
+        type: string,
+        fn: EventListenerOrEventListenerObject,
+        options?: boolean | EventListenerOptions,
+      ) => {
+        if (type === 'pointermove') tracked.delete(fn);
+        remove(type, fn, options);
+      };
+      return () => tracked.size;
+    });
+    const count = () => listeners.evaluate((fn) => fn());
+    const asleep = async () => {
+      await p.locator('.title-pet:not([data-awake]) .pet-zzz').waitFor({ timeout: 10000 });
+      assert.equal(await count(), 0);
+    };
+    await pet.click();
+    await p.mouse.move(120, 150);
+    await p.waitForTimeout(200);
+    await snap('pet-heart', clip);
+    assert.equal(await count(), 1);
+    assert.equal(
+      await pet.locator('.eyes-open').evaluate((el) => getComputedStyle(el).animationDuration),
+      '2.6s',
+    );
+    const heart = await pet.locator('.pet-pop[data-kind=heart]').boundingBox();
+    assert.ok(heart && heart.y >= 0 && heart.y + heart.height <= 34);
+    await p.waitForTimeout(720);
+    const look = () => pet.locator('.pet-pupils').evaluate((el) => (el as SVGElement).style.transform);
+    const left = await look();
+    await p.mouse.move(1320, 150);
+    await p.waitForFunction(
+      (prev) => document.querySelector<SVGElement>('.pet-pupils')!.style.transform !== prev,
+      left,
+    );
+    const a = (await pet.boundingBox())!,
+      b = (await island.boundingBox())!;
+    await p.mouse.move(a.x + 10, a.y + 10);
+    await p.mouse.down();
+    await p.mouse.move(b.x + b.width + 52, 20, { steps: 6 });
+    await p.mouse.move(b.x + b.width + 5, 20);
+    await p.mouse.up();
+    await p.locator('.title-pet[data-crossing][data-squeeze]').waitFor({ state: 'attached' });
+    assert.equal(await pet.evaluate((el) => getComputedStyle(el).pointerEvents), 'none');
+    await snap('pet-kick', clip);
+    await asleep();
+    const end = (await pet.boundingBox())!;
+    assert.ok(end.x + end.width <= b.x || end.x >= b.x + b.width);
+    await active.click();
+    await mark(w.name);
+    await contact('Alice').click();
+    await mark('Alice');
+    await chat(sid, 'ask');
+    await p.locator('.bar-island[data-kind=pending] button').click();
+    await sheet.waitFor();
+    await shot('caption-pending');
+    await button('关闭窗口').click();
+    await p.emulateMedia({ reducedMotion: 'reduce' });
+    await p.waitForFunction(
+      () => getComputedStyle(document.querySelector('.title-pet')!).cursor === 'default',
+    );
+    const still = await pet.boundingBox();
+    await pet.click();
+    assert.deepEqual(await pet.boundingBox(), still);
+    assert.equal(await count(), 0);
+    await p.emulateMedia({ reducedMotion: 'no-preference' });
+    await p.waitForFunction(() => getComputedStyle(document.querySelector('.title-pet')!).cursor === 'grab');
+    await pet.click();
+    assert.equal(await count(), 1);
+    await button('设置').click();
+    await sheet.getByRole('switch', { name: '顶栏陪伴小宠' }).uncheck();
+    await pet.waitFor({ state: 'detached' });
+    assert.equal(await count(), 0);
+    await p.reload();
+    await island.waitFor();
+    assert.equal(await pet.count(), 0);
+    await button('设置').click();
+    await sheet.getByRole('switch', { name: '顶栏陪伴小宠' }).check();
+    await p.locator('.title-pet:not([data-awake]) .pet-zzz').waitFor();
+  },
+);

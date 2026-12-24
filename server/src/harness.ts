@@ -1,7 +1,7 @@
 import {idleDefaults, policyOverrides, type IdlePolicy} from './context-policy.ts';
 import { digest, Fault, record, safeId, type Dict } from './common.ts';
 import { registrations, type NativePolicy } from './codex/host.ts';
-import { fields, type Member, type Scope } from './work/model.ts';
+import { fields, sameScope, type Member, type Scope } from './work/model.ts';
 import type { WorkService } from './work/service.ts';
 import { inspectOperation } from './service-host.ts';
 import { Protection } from './protected-services.ts';
@@ -294,10 +294,8 @@ export class Harness {
   jobPolicy(worker: Member, owner: Member) {
     if (
       worker.role !== 'worker' ||
-      worker.scope.kind !== 'project' ||
       owner.role !== 'bot' ||
-      owner.scope.kind !== 'project' ||
-      owner.scope.id !== worker.scope.id ||
+      !sameScope(worker.scope, owner.scope) ||
       worker.archived ||
       owner.archived ||
       worker.departure ||
@@ -308,7 +306,8 @@ export class Harness {
     const views = [worker, owner].map((m) => this.view(target(m), false));
     if (views.some((v) => !v.network?.enabled)) return;
     const personal = this.account(owner);
-    const reviewable = this.accountReview() || !!personal?.enabled;
+    const project = worker.scope.kind === 'project';
+    const reviewable = (project && this.accountReview()) || !!personal?.enabled;
     return {
       reviewable,
       version: digest([
@@ -316,7 +315,7 @@ export class Harness {
         owner.id,
         views.map((v) => v.version),
         personal?.version,
-        this.trust(worker.scope.id).version,
+        project ? this.trust(worker.scope.id).version : undefined,
         reviewable,
       ]),
     };
@@ -325,11 +324,12 @@ export class Harness {
   allowsJob(worker: Member, owner: Member, localCommand?: string) {
     if (
       this.review() !== 'auto' ||
-      worker.scope.kind !== 'project' ||
+      !sameScope(worker.scope, owner.scope) || owner.quick || worker.quick ||
       ![worker, owner].every((m) => this.view(target(m), false).items[0]!.enabled)
     )
       return false;
-    if (!localCommand) return true; // Explicit operator profile pinned to this project.
+    if (!localCommand) return true; // Registered remote experiment or project profile.
+    if (worker.scope.kind !== 'project') return false;
     return (
       this.trust(worker.scope.id).enabled &&
       !needsHuman(localCommand) &&

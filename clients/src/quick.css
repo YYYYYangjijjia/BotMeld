@@ -81,6 +81,7 @@
   background: var(--paper);
 }
 .mobile-page > header {
+  background: var(--bm-phone-top, transparent);
   padding: 10px 12px 8px 20px;
   min-height: 65px;
   gap: 4px;
@@ -102,7 +103,7 @@
 }
 .mobile-home .quick-visibility[aria-pressed='true'] {
   background: var(--tint);
-  color: var(--accent);
+  color: var(--bm-small-accent, var(--accent));
 }
 .mobile-page > header .icon {
   width: 42px;
@@ -133,7 +134,7 @@
   flex: 0 0 100%;
   min-width: 0;
   overflow: hidden;
-  background: var(--paper);
+  background: var(--bm-phone-list, var(--paper));
 }
 .mobile-page > .scroll {
   flex: 1;
@@ -144,18 +145,53 @@
   padding: 4px 14px 16px;
 }
 .workspace[data-drag] .mobile-home { --settle: none; }
+.mobile-page:is([data-view='messages'], [data-view='projects']) {
+  --pull: 0px;
+  --return: 320ms cubic-bezier(.22, .84, .32, 1.1);
+}
+.mobile-page:is([data-view='messages'], [data-view='projects']) > .scroll {
+  overscroll-behavior-y: none;
+}
+.mobile-page[data-pull='busy'] { --pull: 40px; }
+.mobile-page:is([data-pull='drag'], [data-pull='ready']) { --return: 0s; }
+.mobile-page:is([data-view='messages'], [data-view='projects']) > :is(header, .scroll) {
+  translate: 0 var(--pull);
+  transition: translate var(--return);
+}
+.pull-indicator {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  translate: 0 calc(var(--pull) / 2 - 10px);
+  color: var(--dim);
+  opacity: 0;
+  pointer-events: none;
+  transition: translate var(--return), opacity 120ms, color 120ms;
+}
+.pull-indicator span {
+  display: none;
+  position: absolute;
+  clip-path: inset(50%);
+}
+.mobile-page[data-pull='drag'] .pull-indicator { opacity: calc(.8 * var(--pull-ratio)); }
+.mobile-page:is([data-pull='ready'], [data-pull='busy']) .pull-indicator {
+  opacity: 1;
+  color: var(--accent);
+}
+.mobile-page[data-pull='busy'] .pull-indicator span { display: block; }
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-page:is([data-pull='drag'], [data-pull='ready']) .pull-indicator svg {
+    rotate: calc(var(--pull-ratio) * 180deg);
+  }
+  .mobile-page[data-pull='busy'] .pull-indicator svg { animation: rotate 900ms linear infinite; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mobile-page:is([data-view='messages'], [data-view='projects']) { --return: 0s; }
+}
 .mobile-page[data-view='messages'] > .scroll {
   padding-bottom: 86px;
-  --unread: #1a62d6;
-  --unread-ink: white;
-}
-.dark .mobile-page[data-view='messages'] > .scroll {
-  --unread: #68a5ff;
-  --unread-ink: #091322;
-}
-.mobile-page[data-view='messages'] .badge.blue {
-  background: var(--unread);
-  color: var(--unread-ink);
 }
 .mobile-home .item {
   padding: 12px 9px;
@@ -169,8 +205,8 @@
   right: 20px;
   width: 52px;
   height: 52px;
-  color: var(--bm-accent-ink);
-  background: var(--accent);
+  color: var(--bm-phone-action-ink, var(--bm-accent-ink));
+  background: var(--bm-phone-action, var(--accent));
   border-radius: 18px;
   box-shadow: var(--raised);
 }
@@ -200,7 +236,7 @@
   width: 100%;
   text-align: left;
   gap: 11px;
-  background: var(--paper);
+  background: var(--bm-phone-list, var(--paper));
   color: var(--ink);
   justify-content: flex-start;
   touch-action: pan-y;
@@ -240,8 +276,8 @@
   .project-fold > svg { transition: none; }
 }
 .project-fold .team-stack .avatar {
-  background: var(--paper);
-  box-shadow: 0 0 0 1.5px var(--paper);
+  background: var(--bm-phone-list, var(--paper));
+  box-shadow: 0 0 0 1.5px var(--bm-phone-list, var(--paper));
   border-radius: 50%;
 }
 .project-fold .team-stack .avatar + .avatar {
@@ -253,7 +289,7 @@
   align-items: center;
   white-space: pre;
   font-size: 12px;
-  color: var(--unread);
+  color: var(--bm-text-button, var(--accent));
 }
 .project-fold .team-hint.pending {
   color: var(--bm-mandate);
@@ -265,6 +301,14 @@
   margin-right: 4px;
   border-radius: 50%;
   background: currentColor;
+}
+/* Some palettes share an accent and warning hue. Narrow rows omit the words. */
+.project-fold .team-hint.pending::before {
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-radius: 1px;
+  background: transparent;
+  rotate: 45deg;
 }
 @media (max-width: 369px) {
   .project-fold:has(.pending + .unread) .team-hint span { display: none; }
@@ -359,12 +403,15 @@
 }
 .mobile-tabs {
   position: relative;
+  isolation: isolate;
   display: flex;
   padding: 6px 14px max(6px, env(safe-area-inset-bottom));
-  background: var(--paper);
+  background: var(--bm-phone-tabs, var(--paper));
   border-top: 1px solid var(--line);
 }
 .mobile-tabs button {
+  position: relative;
+  z-index: 1;
   flex: 1;
   min-height: 48px;
   flex-direction: column;
@@ -373,6 +420,9 @@
   color: var(--dim);
 }
 .mobile-tabs [aria-current] {
+  color: var(--bm-small-accent, var(--accent));
+}
+.mobile-tabs [aria-current] .tab-mark {
   color: var(--accent);
 }
 
@@ -391,6 +441,7 @@
 .mobile-home .mobile-inbox {
   padding: 9px 12px;
   background: var(--soft);
+  box-shadow: inset 0 0 0 1px var(--bm-inbox-line, transparent);
   border-radius: 15px;
   margin-bottom: 6px;
 }
@@ -416,6 +467,13 @@
   inset: 0 0 auto var(--body-start);
   border-top: 1px solid var(--line);
 }
+/* Keep the list end full-width even when the last contact is nested. */
+.message-rows:has(> .mobile-contact:last-child)::after {
+  content: '';
+  display: block;
+  border-top: 1px solid var(--line);
+  opacity: .8;
+}
 .mobile-record .scope-tag {
   max-width: 37%;
   font-size: 12px;
@@ -434,31 +492,104 @@
   font-size: 16px;
   font-weight: 600;
 }
-.team-stack,
-.mobile-account {
+.team-stack {
   display: flex;
   align-items: center;
 }
 .team-stack .avatar + .avatar {
   margin-left: -6px;
 }
-.mobile-account {
-  padding: 8px 6px 16px;
-  justify-content: space-between;
-}
-.mobile-home .mobile-options {
-  border-radius: 17px;
+.mobile-page[data-view=me] :is(.mobile-account, .mobile-options, .palette-picker.mobile) {
+  border: 1px solid var(--line);
+  border-radius: 16px;
   background: var(--soft);
-  padding: 2px 10px;
-  margin-bottom: 14px;
+  margin: 0 0 12px;
+  overflow: hidden;
+  &.mobile-account {
+    background-image: linear-gradient(140deg, color-mix(in srgb, var(--accent) 7%, transparent), transparent 62%);
+  }
 }
-.mobile-home .mobile-options > * + * {
-  border-top: 1px solid var(--line);
+.mobile-account > button {
+  width: 100%;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px;
   border-radius: 0;
+  text-align: left;
+}
+.account-identity {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  & small {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--dim);
+  }
+  & small.caution { color: var(--warn); font-size: 11px; }
+}
+.account-link {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  font-size: 12px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.mobile-account i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  &.ok { background: var(--ok); }
+  &.warn { background: var(--warn); }
+}
+.mobile-account .account-status {
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--dim);
+  justify-content: flex-start;
+  min-height: 44px;
+  padding-block: 10px;
+  & strong { color: var(--ink); flex: none; }
+  & span { flex: 1; }
+  & small { font-size: inherit; flex: none; }
 }
 .mobile-options .item {
-  min-height: 53px;
-  font-size: 15px;
+  position: relative;
+  min-height: 50px;
+  padding: 0 13px;
+  font-size: 14.5px;
+  border-radius: 0;
+  & > svg:first-child {
+    flex: none;
+    padding: 6px;
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    color: var(--bm-text-button, var(--accent));
+    background: color-mix(in srgb, currentColor 8%, transparent);
+  }
+  & .item-copy {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+  & small { color: var(--dim); font-size: 12px; }
+}
+.mobile-options .item + .item::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 54px;
+  height: 1px;
+  background: var(--line);
 }
 .mobile-tabs .tab-mark {
   position: relative;
@@ -471,6 +602,7 @@
 }
 .mobile-tab-slider {
   position: absolute;
+  z-index: 0;
   pointer-events: none;
   left: 14px;
   top: 6px;
@@ -493,7 +625,9 @@
 .mobile-tabs .badge {
   position: absolute;
   top: -3px;
-  right: -4px;
+  left: calc(50% + 12px);
+  pointer-events: none;
+  box-shadow: 0 0 0 1.5px var(--bm-phone-tabs, var(--paper));
 }
 @media (max-width: 355px) {
   .mobile-home .project-card .team-stack {

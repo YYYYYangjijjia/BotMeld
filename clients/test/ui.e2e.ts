@@ -49,6 +49,83 @@ test('Windows quota card selection and cancellation with a fully simulated accou
   assert.equal(await item.count(), 0);
 });
 
+test('desktop merges temporary and retired Workers, revealing the first row on every expansion',
+  { timeout: 35000 }, async t => {
+    const s = await connected(t);
+    t.after(() => s.server.close());
+    const sid = s.cmd('home','project',{projectId:'study', name:'Study', coordinatorName:'Alice'}).sessionId!;
+    // 16 temporary Workers (one paused) and three older, durable Workers.
+    for (let i=0; i<19; i++) {
+      const w = s.cmd(sid, 'worker', {name:'Reader '+i});
+      const m = s.l.member(w.workerId!);
+      if (i<16) s.store.transaction(() => s.l.putMember({...m,pinned:false,temporary:true}));
+      if (!i) {
+        await s.chat(m.sessionId,'In progress');
+        await until(() => s.replies(m.sessionId).at(-1)?.status === 'complete');
+      }
+      await s.app.command({kind:i===0?'pause':'archive', sessionId:w.sessionId!, id:'state'+i});
+    }
+    s.cmd(sid, 'worker', {name:'Permanent'});
+    for (let i=0; i<5; i++) s.app.work.board.command({
+      sessionId:sid,id:'notice'+i,kind:'post',text:'routine-silent',mentions:[s.l.actor(sid)!.id],
+    });
+    const {page:p,size,close,shot} = await desktop();
+    t.after(close);
+    await size(1280,800);
+    await pair(p,s.server.port,await s.invite(s.admin,true));
+    await p.evaluate(()=>Object.assign(localStorage,{language:'en',dark:'false'}));
+    await p.reload();
+    await p.locator('.right .tabs button').filter({hasText:'Members'}).click();
+    const drawer=p.locator('.right .member-drawer');
+    const header=drawer.locator('summary');
+    const grid=drawer.locator('.seat-scroll');
+    const filters=drawer.locator('.segments button');
+    await header.waitFor();
+    assert.equal(await p.locator('.right .panel-body:visible > .seats .seat').count(),2);
+    await p.locator('.right .segments button').filter({hasText:'Collaboration'}).click();
+    await p.locator('.right .orbit canvas').waitFor();
+    const records=p.locator('.right .record-rows');
+    await records.locator('.record-note').nth(2).waitFor();
+    assert.equal(await records.locator('.record-note').count(),3);
+    await header.scrollIntoViewIfNeeded();
+    await shot('members-folded');
+    assert.match(await header.innerText(),/19/);
+    const reveal = async () => {
+      const chevron = header.locator('svg');
+      await p.emulateMedia({reducedMotion:'reduce'});
+      assert.equal(await chevron.evaluate(el=>getComputedStyle(el).transform),'none');
+      await header.click();
+      await p.waitForFunction(()=>{
+        const d=document.querySelector<HTMLDetailsElement>('.member-drawer')!;
+        const panel=d.closest('.panel-body')!.getBoundingClientRect();
+        const grid=d.querySelector('.seat-scroll')!;
+        return d.open && grid.scrollTop===0 && d.getBoundingClientRect().top>=panel.top-1 &&
+          grid.getBoundingClientRect().bottom<=panel.bottom+1;
+      });
+      assert.notEqual(await chevron.evaluate(el=>getComputedStyle(el).transform),'none');
+    };
+    await reveal();
+    assert.deepEqual(await filters.locator('small').allTextContents(),['19','1','18']);
+    assert.equal(new Set(await grid.locator('strong').allTextContents()).size,19);
+    assert.equal(await grid.locator('.seat').count(),19);
+    assert.ok(await drawer.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await shot('members-merged');
+    await filters.nth(1).click();
+    assert.equal(await grid.locator('.seat').count(),1);
+    assert.match(await grid.innerText(),/Paused/);
+    await filters.nth(2).click();
+    assert.equal(await grid.locator('.seat').count(),18);
+    assert.ok((await grid.locator('strong').allTextContents()).includes('Reader 18'));
+    assert.ok((await grid.locator('strong').allTextContents()).includes('Reader 1'));
+    await grid.evaluate(el=>el.scrollTop=el.scrollHeight);
+    assert.ok(await grid.evaluate(el=>el.scrollTop>0));
+    await header.click();
+    await grid.waitFor({state:'hidden'});
+    await reveal();
+    assert.equal(await grid.locator('.seat').count(),18);
+    await shot('members-archived');
+  });
+
 test(
   'Electron desktop → paired Server → real protocol peer: project, conversation, delegation and decisions',
   { timeout: 120000 },
@@ -314,14 +391,17 @@ test(
       await button('还原右栏').click();
       await button('工位').click();
       cmd(sid,'control',{taskId,version:app.work.ledger.task(taskId).version,action:'accept',from:'panel'});
-      const hide = button('隐藏已归档');
-      await hide.waitFor();
-      const workers = p.locator('.seat-scroll[aria-label="临时 Worker"]');
-      if (!(await workers.isVisible())) await p.locator('.right summary').filter({hasText:'临时 Worker'}).click();
-      await hide.click();
-      await workers.locator('.seat').filter({hasText:'导出审批'}).waitFor({state:'hidden'});
-      await button('显示已归档').click();
-      await workers.locator('.seat').filter({hasText:'导出审批'}).waitFor();
+      const drawer = p.locator('.right .member-drawer');
+      const workers = drawer.locator('.seat-scroll');
+      if (!(await workers.isVisible())) await drawer.locator('summary').click();
+      await workers.locator('.seat').filter({hasText:'导出审批'}).getByText('已归档',{exact:true}).waitFor();
+      const filters = drawer.locator('.segments button');
+      if (await filters.count()) {
+        await filters.nth(1).click();
+        await workers.locator('.seat').filter({hasText:'导出审批'}).waitFor({state:'hidden'});
+        await filters.first().click();
+        await workers.locator('.seat').filter({hasText:'导出审批'}).waitFor();
+      }
       await button('协作').click();
       const archived = stars.locator('[data-vertex]').filter({ hasText: '导出审批' });
       await stars.locator('[data-vault]').first().waitFor();
@@ -340,6 +420,8 @@ test(
       await button('收回当前环').click();
       await archived.waitFor({state:'detached'});
       assert.equal(await p.locator('.zoom-label').innerText(),'80%');
+      const expandRecords = p.locator('.record-toggle[aria-expanded=false]');
+      if (await expandRecords.count()) await expandRecords.click();
       await p.locator('.record-route button').filter({hasText:'导出审批'}).first().click();
       await archived.waitFor();
       assert.equal(await archived.getAttribute('aria-pressed'), 'true');

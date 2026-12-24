@@ -1,16 +1,22 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { connected, request } from './connected.ts';
 import { DirectoryAccess } from '../src/directory-access.ts';
+import { administrator } from '../src/devices.ts';
+import { Monitors } from '../src/monitors/service.ts';
 import { serverFolders } from '../src/project-files.ts';
-import { runPython } from '../src/work/job-runner.ts';
+import { runPython, type Operation } from '../src/work/job-runner.ts';
 import { until } from './util.ts';
 import type { Dict } from '../src/common.ts';
 
 const node = { host: 'lab', root: 'disk/Project', projectId: 'study', nodeId: 'gpu' };
+const sshTargets = [
+  { id: 'gpu', name: 'Lab', kind: 'gpu' as const, ssh: 'lab' },
+  { id: 'spare', name: 'Spare', kind: 'gpu' as const, ssh: 'spare' },
+];
 const base = { nodeId: node.nodeId, path: 'input' };
 const manifest = Array.from({ length: 13 }, (_, i) => ({ name: 'part-' + i + '.bin' }));
 const remove = { ...base, mode: 'delete', files: manifest };
@@ -18,15 +24,22 @@ const program = readFileSync(new URL('../src/work/file-host.py', import.meta.url
 test('Linux file host (isolated directories only)', { skip: process.platform !== 'linux' }, () => {
   execFileSync('python3', ['-I', '-B', join(import.meta.dirname, 'test-file-host.py')], { timeout: 30000 });
 });
-async function setup(t: TestContext, projectCommandReviewer = false) {
+async function setup(t: TestContext, projectCommandReviewer = false, selfService = false) {
   let time = Date.now();
+  const jobs: Operation[] = [];
   const folders = serverFolders('', []);
   const s = await connected(
     t,
     () => time,
-    [],
+    selfService ? sshTargets : [],
     undefined,
-    { harness: { network: true }, jobs: { nodes: [node] }, projectCommandReviewer },
+    { harness: { network: true }, jobs: { runner: async op => {
+      jobs.push(op);
+      return { status: op.action === 'cancel' ? 'cancelled' : 'running', started: 1,
+        bootId: 'b'.repeat(36), startTicks: '42', pid: 500,
+        ...(op.action === 'cancel' && { finished: 2, exitCode: -15 }) };
+    }, nodes: selfService ?
+      [{ ...node, projectId: 'existing', root: 'disk/Existing' }] : [node] }, projectCommandReviewer },
     folders,
   );
   t.after(() => s.server.close());
@@ -50,7 +63,8 @@ async function setup(t: TestContext, projectCommandReviewer = false) {
     return hook.after(args, value);
   };
   const access = (app.directories = new DirectoryAccess(app, folders, run));
-  app.work.jobs!.nodeAccess = () => ({ name: 'Lab', revision: 'a' });
+  if (selfService) app.monitors.close(); // No live SSH polling in these tests.
+  else app.work.jobs!.nodeAccess = () => ({ name: 'Lab', revision: 'a' });
   const sid = cmd('home', 'project', { name: 'Study', projectId: 'study' }).sessionId!;
   const open = async (params: Dict) => {
     await chat(sid, 'Test remote:' + JSON.stringify(params));
@@ -79,6 +93,7 @@ async function setup(t: TestContext, projectCommandReviewer = false) {
     ...s,
     sid,
     calls,
+    jobs,
     folder,
     open,
     wait,
@@ -90,6 +105,258 @@ async function setup(t: TestContext, projectCommandReviewer = false) {
     },
   };
 }
+
+async function registrationFixture(t: TestContext, reviewer = true) {
+  const s = await setup(t, reviewer, true);
+  const { app, cmd, io } = s;
+  const other = cmd('home', 'project', { name: 'Existing', projectId: 'existing' }).sessionId!;
+  const item = () => app.monitors.page(administrator).items.find(m => m.id === 'gpu')!;
+  let command = 0;
+  const save = (extra: Dict = {}) => app.monitors.command(administrator, {
+    kind: 'save', id: 'setup' + ++command, target: 'gpu', revision: item().revision, interval: 15,
+    paused: false, notify: false, projectIds: ['existing', 'study'], ...extra,
+  });
+  save();
+  const catalog = async () => JSON.parse(await io({ action: 'catalog' }));
+  const register = (path: string, extra: Dict = {}) => s.script(s.sid, 'remote_register', { nodeId: 'gpu', path, ...extra });
+  return { ...s, other, item, save, catalog, register };
+}
+
+test('Global Bots on enabled SSH nodes use personal bindings without project opt-in', async t => {
+  const { app, cmd, l, item, save, catalog, script, root, task, worker, access, jobs, calls } =
+    await registrationFixture(t, false);
+  save({ projectIds: [], selfRegister: [] });
+  for (const id of ['study', 'second']) cmd(id, 'bot', { name: id });
+  const h = app.harness!;
+  const full = (enabled: boolean) => h.save({
+    memberId: 'study', version: h.read({memberId: 'study'}).accountAccess!.version, accountAccess: enabled,
+  }, 'server');
+  full(true);
+  const personal = async (id = 'study') => JSON.parse(await script(id, 'remote_files', {action: 'catalog'}));
+  const first = await personal();
+  assert.deepEqual(first.nodes, []);
+  assert.deepEqual(first.registrations.map((r: Dict) => r.nodeId), ['gpu']);
+  assert.equal((await catalog()).registrations, undefined);
+  const bind = (path: string, revision?: string) =>
+    script('study', 'remote_register', {nodeId: 'gpu', path, revision});
+  assert.match(await bind(node.root, first.registrations[0].revision), /"registered"/);
+  assert.deepEqual((await personal('second')).nodes, []);
+  assert.deepEqual((await catalog()).nodes, []);
+  assert.deepEqual(item().projectIds, []);
+  assert.deepEqual(item().nodeWorkspaces?.selfRegister, []);
+  assert.deepEqual(item().nodeProjects, ['existing']);
+  assert.doesNotMatch(JSON.stringify(item()), /disk\/Project|private:/);
+  const list = () => script('study', 'remote_files', {...base, action: 'list'});
+  assert.match(await list(), /keep.txt/);
+  full(false);
+  assert.match(await list(), /approval_required/);
+  full(true);
+  save({ projectIds: ['study'], selfRegister: ['study'] });
+  assert.deepEqual((await catalog()).nodes, []);
+  save({ projectIds: [] });
+  const current = await personal();
+  assert.equal(current.nodes[0].root, '~/' + node.root);
+  const work = JSON.parse(await script('study', 'work_list', {}));
+  assert.equal(work.computeNodes[0].root, node.root);
+  const experiment = {nodeId: 'gpu', script: 'scripts/train.py'};
+  assert.throws(() => task('second', 'No binding', 'test-experiment', {experiment}), /job_forbidden/);
+  const id = task('study', 'Personal', 'test-experiment', {experiment});
+  const read = () => app.work.jobs!.summary(l.task(id));
+  await until(() => l.task(id).status === 'waiting' && read()?.status === 'running');
+  assert.equal(jobs[0]?.host, 'lab');
+  assert.deepEqual(jobs[0]?.launch, {rootDir: node.root, script: experiment.script, args: [], cwd: '', python: undefined});
+  assert.equal(app.work.jobs!.bindings('study').length, 0);
+  assert.equal(app.work.jobs!.bindings().length, 1);
+  assert.ok(!access.tools(l.state(worker(id).sessionId)!).some(tool => tool.name === 'remote_register'));
+  const status = JSON.parse(await script('study', 'work_job', {action: 'status', taskId: id}));
+  assert.equal(status.job.id, read()?.id);
+  mkdirSync(join(root, 'disk/Next'));
+  assert.match(await bind('disk/Next', current.registrations[0].revision), /"registered"/);
+  const revision = (await personal()).registrations[0].revision;
+  const before = calls.length;
+  assert.match(await script('study', 'remote_register', {action: 'unbind', nodeId: 'gpu', revision}), /"unbound"/);
+  assert.equal(calls.length, before);
+  assert.deepEqual((await personal()).nodes, []);
+  assert.equal(read()?.status, 'running');
+  assert.equal(jobs.filter(op => op.action === 'cancel').length, 0);
+  await script('study', 'work_job', {action: 'stop', taskId: id, jobId: status.job.id, version: l.task(id).version, key: 'stop'});
+  await until(() => jobs.some(op => op.action === 'cancel'));
+  assert.equal(jobs.find(op => op.action === 'cancel')!.id, status.job.id);
+  save({ paused: true });
+  assert.equal((await personal()).registrations, undefined);
+});
+
+test('project Bots can register a missing SSH root once enabled, without a new grant on each change', async t => {
+  const { app, sid, other, access, l, w, io, root, item, save, catalog, register, script, calls } = await registrationFixture(t);
+  const exposed = () => access.tools(l.state(sid)!).some(tool => tool.name === 'remote_register');
+  assert.equal((await catalog()).registrations, undefined);
+  assert.match(await register(node.root), /remote_registration_disabled/);
+  assert.deepEqual(item().nodeWorkspaces?.selfRegister, []);
+  const existing = w.jobs!.fileNodes('existing');
+  save({ selfRegister: ['study'] });
+  assert.equal(exposed(), true);
+  assert.deepEqual(JSON.parse(await script(other, 'remote_files', { action: 'catalog' })).registrations, undefined);
+  const first = await catalog();
+  assert.deepEqual(first.nodes, []);
+  assert.deepEqual(first.registrations.map((r: Dict) => r.nodeId), ['gpu']);
+  assert.equal(first.blocked, undefined);
+  assert.equal(calls.length, 0);
+  const revision = first.registrations[0].revision;
+  assert.match(await register('~/disk/Project/', {revision}), /"registered"/);
+  assert.deepEqual(calls, [{action: 'probe', root: node.root}]);
+  assert.deepEqual(item().nodeProjects, ['existing', 'study']);
+  assert.deepEqual(w.jobs!.available(l.actor(sid)!), [{nodeId: 'gpu', name: 'Lab', root: node.root}]);
+  assert.match(await io({ ...base, action: 'list' }), /keep.txt/);
+  const original = w.jobs!.fileNodes('study')[0]!;
+  assert.match(await register(node.root, {revision}), /unchanged/);
+  mkdirSync(join(root, 'disk/Next'));
+  assert.match(await register('disk/Next', {revision}), /remote_registration_changed/);
+  assert.match(await register('disk/Next'), /remote_registration_changed/);
+  assert.match(await register('disk/Next', {revision: (await catalog()).registrations[0].revision}), /"registered"/);
+  assert.equal(w.jobs!.fileNodes('study')[0]?.root, 'disk/Next');
+  assert.match(await register(node.root, {revision: (await catalog()).registrations[0].revision}), /"registered"/);
+  assert.notEqual(w.jobs!.fileNodes('study')[0]?.version, original.version);
+  assert.deepEqual(w.jobs!.fileNodes('existing'), existing);
+  assert.equal(app.decisions.list().items.length, 0);
+  save({ interval: 30 });
+  assert.deepEqual(item().nodeWorkspaces?.selfRegister, ['study']);
+  save({ selfRegister: [] });
+  assert.equal((await catalog()).registrations, undefined);
+  assert.match(await register('disk/Next'), /remote_registration_disabled/);
+  assert.equal(w.jobs!.fileNodes('study')[0]?.root, node.root);
+  save({ projectIds: ['existing'] });
+  assert.equal((await catalog()).registrations, undefined);
+  assert.deepEqual(w.jobs!.fileNodes('study'), []);
+});
+
+test('registration is limited to the project, node, verified home directory and live admin consent', async t => {
+  const { app, sid, l, task, worker, w, access, root, item, save, catalog, register, calls, hook, io } =
+    await registrationFixture(t, false);
+  const guest = { ...administrator, manage: false, owner: false };
+  assert.throws(() => app.monitors.command(guest, { kind: 'save', selfRegister: ['study'] }), /device_admin_required/);
+  assert.throws(() => save({ projectIds: ['existing'], selfRegister: ['study'] }), /invalid_monitor_settings/);
+  save({ selfRegister: ['study'] });
+  assert.equal(app.monitors.page(guest).items.find(m => m.id === 'gpu')?.nodeWorkspaces, undefined);
+  assert.match(await register(node.root, {nodeId: 'spare'}), /remote_registration_disabled/);
+  assert.match(await register(node.root, {projectId: 'other'}), /unknown_field/);
+  assert.match(await register(node.root, {host: 'elsewhere'}), /unknown_field/);
+  for (const path of ['../out', '~/.ssh', '/etc', '~/disk/../outside', '~/'])
+    assert.match(await register(path), /remote_invalid_root|invalid_text/);
+  for (const path of ['disk', 'disk/Existing', 'disk/Existing/sub'])
+    assert.match(await register(path), /remote_root_conflict/);
+  assert.equal(calls.length, 0);
+  symlinkSync(join(root, node.root), join(root, 'link'));
+  assert.match(await register('link'), /remote_unsafe/);
+  assert.match(await register('absent'), /remote_missing/);
+  hook.after = (_, value) => { save({ selfRegister: [] }); return value; };
+  assert.match(await register(node.root), /remote_registration_disabled/);
+  assert.deepEqual(w.jobs!.fileNodes('study'), []);
+  hook.after = (_, value) => value;
+  save({ selfRegister: ['study'] });
+  assert.match(await register(node.root), /"registered"/);
+  assert.match(await io({ ...base, action: 'list' }), /approval_required/);
+  const taskId = task(sid, 'Read only');
+  await until(() => l.task(taskId).status === 'running');
+  const tool = access.remote.tool(l.state(worker(taskId).sessionId)!);
+  const run = (args: Dict) => tool.run(args, new AbortController().signal);
+  assert.equal(JSON.parse(await run({action: 'catalog'})).registrations, undefined);
+  const state = l.state(worker(taskId).sessionId)!;
+  assert.ok(!access.tools(state).some(t => t.name === 'remote_register'));
+  await assert.rejects(access.remote.registrationTool(state).run({nodeId: 'gpu', path: node.root},
+    new AbortController().signal), /remote_registration_disabled/);
+  save({ paused: true });
+  assert.equal((await catalog()).registrations, undefined);
+  assert.deepEqual(w.jobs!.fileNodes('study'), []);
+  save();
+  assert.equal(item().nodeWorkspaces?.roots.find(r => r.projectId === 'study')?.root, node.root);
+});
+
+test('unbinding a workspace is local, scoped and reversible without touching any remote file', async t => {
+  const { sid, l, w, save, item, catalog, script, register, calls, folder, app } = await registrationFixture(t);
+  const unbind = (revision?: string) =>
+    script(sid, 'remote_register', {nodeId: 'gpu', action: 'unbind', revision});
+  save({selfRegister: ['study']});
+  const initial = (await catalog()).registrations[0].revision;
+  await register(node.root, {revision: initial});
+  const {revision} = (await catalog()).registrations[0];
+  assert.match(await unbind(), /remote_registration_changed/);
+  assert.match(await unbind(initial), /remote_registration_changed/);
+  assert.match(await register(node.root, {action: 'unbind', revision}), /remote_invalid_scope/);
+  assert.deepEqual(JSON.parse(await unbind(revision)), {
+    status: 'unbound', nodeId: 'gpu', previousRoot: '~/' + node.root,
+  });
+  assert.match(await unbind(revision), /already_unbound/);
+  assert.deepEqual(calls, [{action: 'probe', root: node.root}]);
+  assert.equal(readFileSync(join(folder, 'keep.txt'), 'utf8'), 'hello');
+  assert.deepEqual(item().nodeProjects, ['existing']);
+  assert.deepEqual(w.jobs!.available(l.actor(sid)!), []);
+  const next = await catalog();
+  assert.deepEqual(next.nodes, []);
+  assert.equal(next.registrations[0].root, undefined);
+  assert.match(await register(node.root, {action: 'set', revision: next.registrations[0].revision}), /"registered"/);
+  assert.match(await unbind(revision), /remote_registration_changed/);
+  save({selfRegister: []});
+  assert.match(await unbind(revision), /remote_registration_disabled/);
+  assert.equal(w.jobs!.fileNodes('study')[0]?.root, node.root);
+  assert.equal(app.decisions.list().items.length, 0);
+});
+
+test('an explicit unbind masks the operator default across saves and does not edit the defaults', async t => {
+  const { other, save, item, w, script, calls } = await registrationFixture(t);
+  save({selfRegister: ['existing']});
+  const catalog = async () => JSON.parse(await script(other, 'remote_files', {action: 'catalog'}));
+  const {revision, root} = (await catalog()).registrations[0];
+  assert.equal(root, '~/disk/Existing');
+  assert.match(await script(other, 'remote_register', {nodeId: 'gpu', action: 'unbind', revision}), /"unbound"/);
+  save({projectIds: ['study']});
+  save({selfRegister: ['existing']});
+  assert.deepEqual(item().nodeWorkspaces?.roots, []);
+  assert.deepEqual((await catalog()).nodes, []);
+  assert.deepEqual(w.jobs!.fileNodes('existing'), []);
+  assert.equal(calls.length, 0);
+  assert.equal(w.jobs!.rootInUse('lab', 'study', 'disk/Existing'), true);
+});
+
+test('two Bots with the same catalog version cannot overwrite one another', async t => {
+  const { cmd, sid, save, root, catalog, script, register } = await registrationFixture(t);
+  const second = cmd(sid, 'bot', {projectId: 'study', name: 'Second'}).sessionId!;
+  save({selfRegister: ['study']});
+  mkdirSync(join(root, 'disk/Other'));
+  const revision = (await catalog()).registrations[0].revision;
+  const results = await Promise.all([
+    register(node.root, {revision}),
+    script(second, 'remote_register', {nodeId: 'gpu', path: 'disk/Other', revision}),
+  ]);
+  const winner = results.map(s => JSON.parse(s)).find(r => r.status === 'registered');
+  assert.ok(winner);
+  assert.equal(results.filter(s => s.includes('remote_registration_changed')).length, 1);
+  assert.equal((await catalog()).nodes[0].root, winner.root);
+});
+
+test('switching a registered root cannot retarget an assignment or bypass a read-only path', async t => {
+  const { save, register, open, admin, wait, sid, task, worker, l, w, catalog, io, calls } =
+    await registrationFixture(t);
+  save({selfRegister: ['study']});
+  await register(node.root);
+  const cap = await open({ ...base, mode: 'read', scope: 'bot', readOnly: true });
+  await request(admin, '/commands', cap.body);
+  await wait();
+  const id = task(sid, 'Check experiment', 'research', {experiment: {nodeId: 'gpu', script: 'train.py'}});
+  await until(() => l.task(id).progress === 'examined 1');
+  const member = worker(id);
+  const tool = w.jobs!.tools(member, () => l.state(member.sessionId)!.active!.turnId)[0]!;
+  const available = async () => JSON.parse(await tool.run({action: 'status'}, new AbortController().signal)).experiment.available;
+  assert.equal(await available(), true);
+  const revision = (await catalog()).registrations[0].revision;
+  assert.match(await register(node.root + '/input', { revision }), /"registered"/);
+  assert.equal(await available(), false);
+  assert.match(await io({action: 'create', nodeId: 'gpu', path: 'output', content: 'no'}), /remote_read_only/);
+  assert.ok(!calls.some(c => c.action === 'create'));
+  const reloaded = new Monitors(w, sshTargets, async () => { throw Error('unexpected probe'); }, Date.now);
+  reloaded.close();
+  assert.equal(reloaded.registeredNodes()[0]?.root, node.root + '/input');
+  assert.equal(reloaded.registrationNodes('study').length, 1);
+});
 
 test('exactly one explicit decision, 13 synthetic parts, changed file skipped, no replay', async (t) => {
   const { open, pair, admin, calls, folder, wait, io, access } = await setup(t);

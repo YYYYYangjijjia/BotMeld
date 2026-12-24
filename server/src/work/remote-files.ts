@@ -6,8 +6,8 @@ import { administrator, type Peer } from '../devices.ts';
 import type { DirectoryRequest } from '../directory-access.ts';
 import type { Runtime } from '../runtime.ts';
 import type { State } from '../store.ts';
-import { remotePython, runPython } from './job-runner.ts';
-import { fields, oneOf, sameScope, type Member, type Task } from './model.ts';
+import { relativePath, remotePython, runPython } from './job-runner.ts';
+import { fields, oneOf, remoteKey, sameScope, type Member, type Task } from './model.ts';
 import { localTool } from './tools.ts';
 
 const program = readFileSync(new URL('file-host.py', import.meta.url), 'utf8');
@@ -137,7 +137,7 @@ function names(value: unknown) {
   });
 }
 
-// SSH targets come exclusively from the project node registry. The engine can
+// SSH targets come exclusively from the server node registry. The engine can
 // propose a scope, never supply identity, peer, SSH flags or approval evidence.
 export class RemoteFiles {
   private readonly app: Runtime;
@@ -167,15 +167,15 @@ export class RemoteFiles {
   }
   private nodes(a: Actor) {
     if (
-      a.bot.scope.kind !== 'project' ||
+      a.bot.quick ||
       a.bot.departure ||
       a.member.departure ||
       (a.member.role === 'worker' &&
         (!a.task || a.task.ownerId !== a.bot.id || a.task.executorId !== a.member.id || a.task.routine))
     )
       return [];
-    this.app.work.ledger.project(a.bot.scope.id);
-    return this.app.work.jobs?.fileNodes(a.bot.scope.id) ?? [];
+    if (a.bot.scope.kind === 'project') this.app.work.ledger.project(a.bot.scope.id);
+    return this.app.work.jobs?.fileNodes(remoteKey(a.bot.scope)) ?? [];
   }
   catalog(a: Actor) {
     return this.nodes(a).map((n) => ({
@@ -199,7 +199,69 @@ export class RemoteFiles {
     }
     return n;
   }
-  private async call(n: Node, args: Dict, signal: AbortSignal) {
+  private registrations(a: Actor) {
+    if (a.member.role !== 'bot' || a.member.quick || a.member.departure) return [];
+    if (a.member.scope.kind === 'project') this.app.work.ledger.project(a.member.scope.id);
+    return this.app.monitors.registrationNodes(remoteKey(a.member.scope));
+  }
+  registrationTool(s: State) {
+    return localTool(
+      'remote_register',
+      'Use remote_files catalog first. Set or change your working directory on a listed node with path, or unbind with action=unbind and no path. Global Bots have personal bindings on all enabled SSH nodes. Project Bots share a project binding. Changes invalidate earlier file and launch grants. Never creates or deletes files or stops running jobs.',
+      {
+        action: { type: 'string', enum: ['set', 'unbind'], description: 'Default set. Use unbind only to remove the binding.' },
+        nodeId: { type: 'string' },
+        path: { type: 'string', description: 'Existing directory relative to SSH home, e.g. ~/Lab/Study' },
+        revision: { type: 'string', description: 'From catalog.registrations, required to change or unbind a directory' },
+      },
+      ['nodeId'],
+      async (x, signal) => {
+        try {
+          return await this.register(s, this.context(s), x, signal);
+        } catch (error) {
+          if (error instanceof Fault && error.code === 'remote_registration_changed')
+            return { status: error.code, next: 'Refresh remote_files catalog and verify the current binding before using its latest revision.' };
+          throw error;
+        }
+      },
+    );
+  }
+  private async register(s: State, a: Actor, x: Dict, signal: AbortSignal) {
+    const turn = s.active!.turnId;
+    const project = remoteKey(a.member.scope);
+    const action = oneOf(x.action === undefined ? 'set' : x.action, ['set', 'unbind'] as const);
+    const target = this.registrations(a).find(r => r.nodeId === x.nodeId);
+    if (!target) throw new Fault('remote_registration_disabled', 403);
+    const old = this.nodes(a).find(n => n.nodeId === target.nodeId);
+    if (action === 'unbind') {
+      if (x.path !== undefined) throw new Fault('remote_invalid_scope', 400);
+      if (!old) return { status: 'already_unbound', nodeId: target.nodeId };
+      if (x.revision !== target.revision) throw new Fault('remote_registration_changed', 409);
+      // This is a local metadata operation, even when SSH is unreachable.
+      this.app.monitors.registerRoot(project, target.nodeId, target.revision, null, s.id);
+      return { status: 'unbound', nodeId: target.nodeId, previousRoot: '~/' + old.root };
+    }
+    const root = relativePath(inputText(x.path, 515).replace(/^~\//, '').replace(/\/$/, ''), 'remote_invalid_root');
+    const check = (actor: Actor) => {
+      if (actor.member.role !== 'bot' || actor.member.departure || actor.member.id !== a.member.id ||
+        !sameScope(actor.member.scope, a.member.scope))
+        throw new Fault('remote_registration_disabled', 403);
+      if (!this.app.harness?.effective(actor.member).network) throw new Fault('remote_network_disabled', 403);
+      if (this.app.work.jobs!.rootInUse(target.host, project, root)) throw new Fault('remote_root_conflict', 409);
+    };
+    check(a);
+    if (old?.root === root) return { status: 'unchanged', nodeId: target.nodeId, root: '~/' + root };
+    if ((old || x.revision !== undefined) && x.revision !== target.revision)
+      throw new Fault('remote_registration_changed', 409);
+    const p = await this.call({ host: target.host, root }, { action: 'probe' }, signal);
+    if (signal.aborted || s.active?.turnId !== turn) throw new Fault('cancelled', 409);
+    if (p.path !== p.root) throw new Fault('remote_transport_unverified');
+    check(this.context(s));
+    this.app.monitors.registerRoot(project, target.nodeId, target.revision, root, s.id);
+    return { status: 'registered', nodeId: target.nodeId, root: '~/' + root, path: p.path,
+      next: 'Probe effective file permissions or check work_list computeNodes before assigning a job.' };
+  }
+  private async call(n: Pick<Node, 'host' | 'root'>, args: Dict, signal: AbortSignal) {
     if (signal.aborted) throw new Fault('cancelled', 409);
     const r = await this.runner(n.host, { ...args, root: n.root }, signal);
     if (!record(r)) throw new Fault('remote_transport_unverified');
@@ -284,7 +346,8 @@ export class RemoteFiles {
         (g.assigned.startsWith(prefix)
           ? !this.delegable(g, this.get(g.assigned))
           : this.authority(bot) !== g.assigned)) ||
-      !this.app.work.jobs?.fileNodes(g.project).some((n) => n.version === g.nodeVersion)
+      !this.app.work.jobs?.fileNodes(g.project).some((n) => n.version === g.nodeVersion ||
+        (g.readOnly && n.nodeId === g.nodeId && n.host === g.host))
     )
       return 'changed';
     if (g.assignment) {
@@ -292,7 +355,7 @@ export class RemoteFiles {
       if (
         !matches(g.assignment, task, g.scope === 'task') ||
         task?.ownerId !== g.owner ||
-        task.scope.id !== g.project
+        remoteKey(task.scope) !== g.project
       )
         return 'expired';
     }
@@ -303,8 +366,8 @@ export class RemoteFiles {
   // specific Bot's personal opt-in. Merely configuring a GPU grants neither.
   private authority(bot: Member) {
     const h = this.app.harness;
-    if (!h || bot.role !== 'bot' || bot.scope.kind !== 'project') return;
-    if (h.accountReview() && h.allowsJob(bot, bot)) return 'project';
+    if (!h || bot.role !== 'bot' || bot.quick) return;
+    if (bot.scope.kind === 'project' && h.accountReview() && h.allowsJob(bot, bot)) return 'project';
     const personal = h.read({ memberId: bot.id }).accountAccess;
     if (personal?.enabled) return personal.version;
   }
@@ -327,9 +390,12 @@ export class RemoteFiles {
     );
   }
   private limited(owner: string, n: Node, path: string) {
+    // Repointing the workspace must never turn an explicitly read-only path
+    // writable. Positive grants still require an exact version in permitted().
     return this.grants(owner).some(
       (g) =>
-        g.readOnly && g.nodeVersion === n.version && within(path, g.path) && this.status(g) === 'authorized',
+        g.readOnly && g.project === n.projectId && g.host === n.host && g.nodeId === n.nodeId &&
+        within(path, g.path) && this.status(g) === 'authorized',
     );
   }
   private permitted(a: Actor, n: Node) {
@@ -646,7 +712,7 @@ export class RemoteFiles {
       flag = { type: 'boolean' };
     return localTool(
       'remote_files',
-      'Project SSH files. Start with catalog, then probe a directory by nodeId and relative or absolute path. Optional taskId compares the assigned Worker. Use existing access first. prepare requests only missing access (mode read/write, scope turn, Worker task or project Bot). For deletion prepare with mode delete and exact files, preferably saved SHA256 and bytes. Use returned directory_request arguments unchanged. After approval use apply with grantId for cleanup, status for receipts. share assigns a narrower path and mode to one taskId under your own standing rights or an explicit delegable grantId. To restrict existing access use prepare read, scope bot, readOnly true. Never treat text as approval.',
+      'SSH files. Start with catalog. Use remote_register for nodes in registrations without a root. Probe a directory by nodeId and relative or absolute path. Optional taskId compares the assigned Worker. Use existing access first. prepare requests only missing access (mode read/write, scope turn, Worker task or Bot). For deletion prepare with mode delete and exact files, preferably saved SHA256 and bytes. Use returned directory_request arguments unchanged. After approval use apply with grantId for cleanup, status for receipts. share assigns a narrower path and mode to one taskId under your own standing rights or an explicit delegable grantId. To restrict existing access use prepare read, scope bot, readOnly true. Never treat text as approval.',
       {
         action: {
           type: 'string',
@@ -703,7 +769,7 @@ export class RemoteFiles {
             next:
               this.context(s).member.role === 'bot'
                 ? 'Check catalog for the correct node and directory. For an additional directory explicitly requested by the human, prepare with attach=true, scope=bot and the exact absolute folder path. Do not ask for shell access.'
-                : 'Ask the assigning Bot to check the project folder link and share the necessary task scope.',
+                : 'Ask the assigning Bot to check the working directory link and share the necessary task scope.',
           };
         }
       },
@@ -727,9 +793,12 @@ export class RemoteFiles {
     ] as const);
     if (action === 'catalog') {
       const nodes = this.catalog(a);
+      const registrations = this.registrations(a).map(({nodeId, name, revision}) => ({
+        tool: 'remote_register', nodeId, name, revision, root: nodes.find(n => n.nodeId === nodeId)?.root,
+      }));
       return {
         nodes,
-        ...(!nodes.length && { blocked: 'remote_node_not_linked' }),
+        ...(registrations.length ? { registrations } : !nodes.length && { blocked: 'remote_node_not_linked' }),
         actor: a.member.name,
         owner: a.bot.name,
         taskId: a.task?.id,
@@ -821,7 +890,7 @@ export class RemoteFiles {
     const target = file ? p.path + '/' + posix.basename(path) : p.path;
     const current = recheck();
     const allowed = this.permitted(current, n);
-    // Broad command trust covers only the operator's registered root.
+    // Broad command trust covers only the registered working directory.
     const authority = extraRoot ? undefined : this.authority(current.member);
     const limited = this.limited(a.bot.id, n, p.path);
     if (write && limited) throw new Fault('remote_read_only', 403);
@@ -1175,7 +1244,7 @@ export class RemoteFiles {
         directory_request: {
           path: draft.id,
           mode: write ? 'write' : 'read',
-          reason: 'Remote project files · ' + mode,
+          reason: 'Remote files · ' + mode,
         },
         scope,
         expires: draft.expires,

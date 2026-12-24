@@ -65,9 +65,6 @@ body.dark {
   color-scheme: dark;
   --red: #fd8992;
 }
-body.dark .brand img {
-  filter: brightness(1.85) saturate(0.7);
-}
 ::selection {
   background: var(--bm-selection, var(--ring));
   color: var(--bm-selection-ink, inherit);
@@ -150,7 +147,7 @@ time {
 a,
 .link,
 .accent {
-  color: var(--accent);
+  color: var(--bm-small-accent, var(--accent));
 }
 a {
   cursor: pointer;
@@ -350,7 +347,7 @@ button.primary.wide {
 }
 .badge.blue {
   color: var(--bm-accent-ink);
-  background: var(--accent);
+  background: var(--bm-unread, var(--bm-text-button, var(--accent)));
   border-color: transparent;
 }
 .empty {
@@ -408,14 +405,13 @@ button.primary.wide {
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   user-select: none;
-  font: 650 19px/1.15 var(--face);
-  letter-spacing: -0.65px;
-  white-space: nowrap;
+  color: var(--ink);
 }
-.brand img {
+.brand-mark {
   display: block;
+  flex: none;
 }
 .avatar {
   position: relative;
@@ -468,6 +464,7 @@ button.primary.wide {
   text-align: center;
 }
 .workspace {
+  --dock-motion: 180ms var(--ease-standard);
   flex: 1;
   display: grid;
   position: relative;
@@ -477,7 +474,7 @@ button.primary.wide {
   isolation: isolate;
 }
 .workspace.ease {
-  transition: grid-template-columns 0.18s var(--ease-standard);
+  transition: grid-template-columns var(--dock-motion);
 }
 .workspace > nav,
 .stage,
@@ -513,16 +510,14 @@ button.primary.wide {
   touch-action: none;
   z-index: 4;
 }
+/* Each grip rides its own grid edge, including when a slide reverses. */
 .left-split {
-  left: calc(var(--left) - 5px);
+  grid-column: 1 / 2;
+  right: -5px;
 }
 .right-split {
-  right: calc(var(--right) - 5px);
-}
-.ease .split {
-  transition:
-    left 0.18s var(--ease-standard),
-    right 0.18s var(--ease-standard);
+  grid-column: 3 / 4;
+  left: -5px;
 }
 .split::after {
   content: '';

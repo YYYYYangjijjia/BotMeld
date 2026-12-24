@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { Member, NativePage, NativeRow, NativeRun } from './api.ts';
 import { operationId } from './api.ts';
+import { ShareableText } from './MessageActions.tsx';
 import { nativeKeys, nativeReference } from './native-link.ts';
 import { teamBots, useUI, useRead } from './context.ts';
 import { tr, translated } from './locale.ts';
@@ -600,7 +601,7 @@ function History({
               <div>{m.text}</div>
             </details>
           ) : (
-            <div className="native-body">{m.text}</div>
+            <ShareableText text={m.text} />
           )}
         </article>
       ))}
@@ -609,14 +610,14 @@ function History({
         <>
           {awaiting && (
             <article className="native-message user">
-              <div className="native-body">{submitted}</div>
+              <ShareableText text={submitted!} />
             </article>
           )}
           <Receipt run={run} bots={bots} />
           {run.phase === 'interrupted' && <small>{tr('已有输出和文件改动仍保留。')}</small>}
           {live && run.text && (
             <article className="native-message assistant">
-              <div className="native-body">{run.text}</div>
+              <ShareableText text={run.text} />
             </article>
           )}
           {!!run.tools?.length && (

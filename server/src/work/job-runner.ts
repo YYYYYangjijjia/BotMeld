@@ -37,15 +37,15 @@ export type Runner = (op: Operation) => Promise<unknown>;
 const alias = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/;
 const supervisor = readFileSync(new URL('job-host.py', import.meta.url), 'utf8');
 
-function relativePath(value: unknown) {
+export function relativePath(value: unknown, code = 'invalid_job') {
   const path = inputText(value, 512);
   if (!path.split('/').every((s) => /^[\p{L}\p{N}_][\p{L}\p{N}_.-]*$/u.test(s)))
-    throw new Fault('invalid_job', 400);
+    throw new Fault(code, 400);
   return path;
 }
 
-// A GPU viewer grant alone never authorizes a remote launch. Roots and SSH aliases
-// come only from a second, operator-owned file. Paths are relative to the remote home.
+// Operator-defined defaults. Explicitly enabled project workspaces can override
+// the home-relative root, never the SSH alias.
 export function jobNodes(file: string | undefined, cwd: string): JobNode[] {
   if (!file) return [];
   const items = protectedJson(outsideWorkspace(file, cwd));

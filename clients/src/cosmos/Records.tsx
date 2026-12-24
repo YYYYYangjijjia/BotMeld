@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, AtSign, GitBranch } from 'lucide-react';
+import { ArrowRight, AtSign, ChevronRight, GitBranch } from 'lucide-react';
 import type { Post, Task } from '../api.ts';
 import { useUI } from '../context.ts';
 import { human, participants } from '../graph.ts';
@@ -17,9 +17,12 @@ type Props = {
   leaderId: string;
 };
 
+const previewCount = 3;
+
 export function Records({ mode, selected, tasks, posts, name, focus, leaderId }: Props) {
-  const { bot, show, open } = useUI();
+  const { bot, show, open, phone } = useUI();
   const [filter, tab] = useState(0);
+  const [expanded, expand] = useState(false);
   const colors = edgeColors[mode];
   const jobs = tasks.filter((t) => !selected || participants(t).includes(selected));
   const notes = posts.filter(
@@ -35,9 +38,17 @@ export function Records({ mode, selected, tasks, posts, name, focus, leaderId }:
     ...(index === 1 ? [] : notes.map((post) => ({ at: post.at, post }))),
   ].sort((a, b) => b.at - a.at);
   if (!counts[0]) return null;
+  const preview = !phone && !expanded;
+  const toggle = expanded ? tr('收起协作记录') : tr('展开协作记录');
   return (
     <section className="cosmos-records" aria-label={tr('协作记录')}>
       <header>
+        {!phone && rows.length > previewCount && (
+          <button className="record-toggle" aria-expanded={expanded} aria-label={toggle}
+            title={toggle} onClick={() => expand(!expanded)}>
+            <ChevronRight size={15} />
+          </button>
+        )}
         {[tr('全部'), tr('任务'), tr('点名')].map((title, i) => (
           <button key={i} disabled={!counts[i]} aria-pressed={index === i} onClick={() => tab(i)}>
             {title}
@@ -45,8 +56,8 @@ export function Records({ mode, selected, tasks, posts, name, focus, leaderId }:
           </button>
         ))}
       </header>
-      <div className="record-rows" key={index}>
-        {rows.map((row) => {
+      <div className="record-rows" data-preview={preview} key={index + '/' + (selected ?? '')}>
+        {(preview ? rows.slice(0, previewCount) : rows).map((row) => {
           if ('post' in row) {
             const p = row.post;
             return (

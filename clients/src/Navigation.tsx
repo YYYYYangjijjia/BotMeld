@@ -4,7 +4,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { Empty, Row } from './shared.tsx';
 import { ArchiveUndo, useQuickActions } from './QuickChats.tsx';
 import { assistant, hasDraft, mobileConversations, recentConversations } from './quick.ts';
-import { onPhoneBackground, pageOrder, rowGesture } from './usePhoneSwipe.ts';
+import { onPhoneBackground, pageOrder, rowGesture, useHomeRefresh } from './usePhoneSwipe.ts';
 import './quick.css';
 import {
   Archive,
@@ -13,7 +13,7 @@ import {
   Folders,
   MessageSquare,
   MessagesSquare,
-  Monitor,
+  Smartphone,
   Paperclip,
   Trash2,
   UserRound,
@@ -22,6 +22,7 @@ import {
   History,
   Inbox,
   LayoutDashboard,
+  LoaderCircle,
   Moon,
   PanelLeft,
   MoreHorizontal,
@@ -35,7 +36,8 @@ import {
 } from 'lucide-react';
 import type { Attention, Member, Project } from './api.ts';
 import { caption, useUI, type HomePage } from './context.ts';
-import { MonitorDock } from './Monitors.tsx';
+import { MonitorDock, MonitorSummary } from './Monitors.tsx';
+import { MessageRail } from './MessageRail.tsx';
 import { UpdateEntry } from './Updates.tsx';
 import { Avatar, Badge, Icon, Logo, ProjectIcon, Swatches, Time } from './shared.tsx';
 
@@ -76,8 +78,10 @@ function Section({
     </section>
   );
 }
-function Contact({ member: m, large = false }: { member: Member; large?: boolean }) {
-  const { go, members, current, open, data, home } = useUI();
+function Contact({ member: m, large = false, coordinator = false }: {
+  member: Member; large?: boolean; coordinator?: boolean;
+}) {
+  const { go, members, current, open, data, home, phone } = useUI();
   const [expanded, toggle] = useState(false);
   const workers = members.filter(
     (w) => w.role === 'worker' && (!(w.routineId || w.temporary) || w.pinned || w.sessionId === current?.sessionId) && (w.managerId ?? w.creatorId) === m.id && (!w.archived || w.sessionId === current?.sessionId),
@@ -86,13 +90,14 @@ function Contact({ member: m, large = false }: { member: Member; large?: boolean
   const pending = home.counts.sessions[m.sessionId] ?? 0;
   const own = m.role === 'worker',
     active = current?.sessionId === m.sessionId;
+  const projectBot = !phone && !own && m.scope.kind === 'project';
   const draft = data.drafts[m.sessionId]?.text || (data.drafts[m.sessionId]?.paste ? tr('粘贴的文字') : '');
   const subtitle = draft ? tr('[草稿] ') + draft : m.recent?.text || caption(m);
   const profile = () => open({ kind: 'profile', member: m });
   return (
     <>
       <div
-        className={`contact${large ? ' global' : ''}${active ? ' selected' : ''}${own ? ' child' : ''}`}
+        className={`contact${large ? ' global' : ''}${active ? ' selected' : ''}${own ? ' child' : ''}${projectBot ? ' project-bot' : ''}`}
         onContextMenu={(e) => {
           e.preventDefault();
           profile();
@@ -104,7 +109,7 @@ function Contact({ member: m, large = false }: { member: Member; large?: boolean
           onClick={() => go(m.sessionId)}
           title={m.name + ' · ' + caption(m)}
         >
-          <Avatar member={m} size={large ? 36 : own ? 23 : 28} />
+          <Avatar member={m} size={large ? 36 : own ? 23 : projectBot ? 24 : 28} />
           <span className="nav-info">
             <span className="nav-title">
               <span className="clip">{m.name}</span>
@@ -128,6 +133,7 @@ function Contact({ member: m, large = false }: { member: Member; large?: boolean
           {!pending && !unread && m.busy && (!m.taskStatus || m.taskStatus === 'running') && (
             <span className="busy-dot" aria-label={tr("工作中")} />
           )}
+          {projectBot && coordinator && <small className="nav-lead" title={tr('项目协调者')}>{tr('协调')}</small>}
         </span>
         {workers.length > 0 ? (
           <Icon
@@ -184,7 +190,7 @@ function Team({ p }: { p: Project }) {
       {!collapsed && (
         <div className="project-list">
           {bots.map((m) => (
-            <Contact key={m.id} member={m} />
+            <Contact key={m.id} member={m} coordinator={m === manager} />
           ))}
           {manager && (
             <button className="board-shortcut" onClick={() => showProject(p, 'board')}>
@@ -232,7 +238,7 @@ export function Navigation({ close, collapse }: { close: () => void; collapse?: 
           <Inbox size={17} />
           {tr("收件箱")}
           <span className="fill" />
-          <Badge count={pendingCount + unread} />
+          <Badge count={pendingCount + unread} unread={!pendingCount} />
         </button>
         <button onClick={() => open({ kind: 'cache' })}>
           <Paperclip size={17} />
@@ -347,10 +353,11 @@ function QuickRow({ member: m }: { member: Member }) {
   );
 }
 
-function MobileContact({ member: m, group, nested }: {
+function MobileContact({ member: m, group, nested, afterPins }: {
   member: Member;
   group?: { others: Member[]; expanded: boolean; toggle: () => void };
   nested?: boolean;
+  afterPins?: boolean;
 }) {
   const { home, go, open, data } = useUI();
   const { update, busy } = useQuickActions();
@@ -372,6 +379,15 @@ function MobileContact({ member: m, group, nested }: {
   const touch = useRef<{ id: number; x: number; y: number; row: boolean; timer: ReturnType<typeof setTimeout>; unsubscribe: () => void }>(undefined);
   const ignoreClick = useRef(false);
   const record = useRef<HTMLButtonElement>(null);
+  const summary = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const text = summary.current!;
+    const measure = () => text.toggleAttribute('data-overflow', text.scrollWidth > text.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(text);
+    return () => observer.disconnect();
+  }, [preview]);
   const cancel = () => {
     clearTimeout(touch.current?.timer);
     touch.current?.unsubscribe();
@@ -396,7 +412,8 @@ function MobileContact({ member: m, group, nested }: {
     reveal(false);
   };
   return (
-    <div className={'mobile-contact' + (nested ? ' nested' : group ? ' project-head' : '') + (revealed ? ' revealed' : '')}>
+    <div className={'mobile-contact' + (nested ? ' nested' : group ? ' project-head' : '') + (revealed ? ' revealed' : '')}
+      data-after-pins={afterPins || undefined}>
       {m.quick && (
         <div className="swipe-buttons" inert={!revealed}>
           <button
@@ -504,13 +521,15 @@ function MobileContact({ member: m, group, nested }: {
             <strong className="clip">{m.name}</strong>
             {m.pinned && <Pin size={13} className="accent" />}
             {nested ? m.title && <small className="clip">{m.title}</small> :
-              project && <small className="clip scope-tag">{project.name}</small>}
+              project && <small className="clip scope-tag project-tag">
+                <span className="clip">{project.name}</span><Folders size={13} aria-hidden />
+              </small>}
             {m.quick && <small className="clip scope-tag">{tr('独立对话')}</small>}
             {m.archivePending && <small>{tr("待归档")}</small>}
             <Time at={m.recent?.at} short />
           </span>
           <span className="preview">
-            <small className={'clip fill' + (hasDraft(data, sid) ? ' accent' : '')}>{preview}</small>
+            <small ref={summary} className={'clip fill' + (hasDraft(data, sid) ? ' accent' : '')}>{preview}</small>
             <Badge count={pending} />
             <Badge count={unread} unread />
           </span>
@@ -551,14 +570,48 @@ const pages = {
   me: { get name(){return tr('我的');}, icon: UserRound },
 };
 
-export function MobileHome({ page, selectPage }: {
+function MobileAccount() {
+  const { data, home, online, open } = useUI();
+  const { account } = data;
+  const status = online ? tr('已连接') : tr('连接中');
+  const quick = home.members.filter(m => m.quick && (m.recent || hasDraft(data, m.sessionId))).length;
+  const language = locale() === 'en' ? 'English' : '中文';
+  return (
+    <>
+      <div className="mobile-account">
+        <button type="button" className="account-device" onClick={() => open({ kind: 'devices' })}
+          aria-label={tr('服务器与设备')} aria-description={[account?.name, status].filter(Boolean).join(' · ')}>
+          <span className="account-identity">
+            <Logo markSize={25} wordHeight={16.5} />
+            <small><Smartphone size={12} /><span className="clip">{account?.name || tr('本机')}</span></small>
+            {!account?.persistent && <small className="caution">{tr('本机未启用安全存储')}</small>}
+          </span>
+          <span className="account-link"><i className={online ? 'ok' : ''} />{status}<ChevronRight size={13} /></span>
+        </button>
+        <MonitorSummary />
+      </div>
+      <div className="mobile-options">
+        <Row icon={History} titleText={tr('独立对话与归档')} aria-label={tr('独立对话与归档')}
+          detail={String(quick)} onClick={() => open({ kind: 'history' })} />
+        <CacheSettingsLink summary />
+        <Row icon={Settings2} titleText={tr('设置')} aria-label={tr('设置')}
+          detail={language} onClick={() => open({ kind: 'settings' })} />
+      </div>
+      <Swatches layout="mobile" />
+    </>
+  );
+}
+
+export function MobileHome({ page, selectPage, overview, toggleOverview }: {
   page: HomePage; selectPage: (p: HomePage) => void;
+  overview: boolean; toggleOverview: () => void;
 }) {
-  const { members, home, data, open, go, showProject, online } = useUI();
+  const { members, home, data, open, go, showProject, client } = useUI();
   const [directory, setDirectory] = useState(false);
   const positions = useRef(new Map<string, number>());
   const deck = useRef<HTMLDivElement>(null);
   const view = page === 'messages' && directory ? 'directory' : page;
+  useHomeRefresh(deck, view, client);
   const navigate = (id: HomePage) => {
     setDirectory(false);
     selectPage(id);
@@ -575,13 +628,20 @@ export function MobileHome({ page, selectPage }: {
   const unread = unseen(data.inbox);
   const pendingCount = home.counts.total + (data.account?.manage ? home.protectedServices?.pending ?? 0 : 0);
   return (
-    <div className="mobile-home" data-page={view}>
+    <div className="mobile-home" data-page={view} data-overview={overview || undefined}>
       <div className="mobile-deck" ref={deck}>
         {pageOrder.map(id => {
           const key = id === 'messages' && directory ? 'directory' : id;
           return (
             <div className="mobile-page" key={id} inert={id !== page} aria-hidden={id !== page} data-view={key}>
+              {(key === 'messages' || key === 'projects') && (
+                <span className="pull-indicator" role="status">
+                  <LoaderCircle size={18} aria-hidden />
+                  <span>{tr('正在刷新')}</span>
+                </span>
+              )}
               {renderHeader(id)}
+              {key === 'messages' && <MessageRail open={overview} active={overview && page === 'messages'} toggle={toggleOverview} />}
               <div className="scroll" key={key} onScroll={e => positions.current.set(key, e.currentTarget.scrollTop)}>
                 {renderPage(id)}
               </div>
@@ -609,7 +669,7 @@ export function MobileHome({ page, selectPage }: {
             >
               <span className="tab-mark">
                 <Glyph size={21} />
-                {id === 'messages' && page !== 'messages' && (
+                {id === 'messages' && (
                   <Badge count={pendingCount + unread} unread={!pendingCount} />
                 )}
               </span>
@@ -702,24 +762,26 @@ export function MobileHome({ page, selectPage }: {
                 }
                 onClick={() => open({ kind: 'inbox' })}
               />
-              {rows.map(({ member, others }) => {
-                const id = member.scope.id;
-                const group = others.length ? {
-                  others, expanded: expanded.has(id),
-                  toggle: () => setExpanded(prev => {
-                    const next = new Set(prev);
-                    if (!next.delete(id)) next.add(id);
-                    return next;
-                  }),
-                } : undefined;
-                return (
-                  <Fragment key={member.sessionId}>
-                    <MobileContact member={member} group={group} />
-                    {group?.expanded && others.map(m => <MobileContact key={m.sessionId} member={m} nested />)}
-                  </Fragment>
-                );
-              })}
-              {!rows.length && <Empty>{tr('点右上角的加号找助手，或从右下角开始独立对话。')}</Empty>}
+              <div className="message-rows">
+                {rows.map(({ member, others }, index) => {
+                  const id = member.scope.id;
+                  const group = others.length ? {
+                    others, expanded: expanded.has(id),
+                    toggle: () => setExpanded(prev => {
+                      const next = new Set(prev);
+                      if (!next.delete(id)) next.add(id);
+                      return next;
+                    }),
+                  } : undefined;
+                  return (
+                    <Fragment key={member.sessionId}>
+                      <MobileContact member={member} group={group} afterPins={!member.pinned && rows[index - 1]?.pinned} />
+                      {group?.expanded && others.map(m => <MobileContact key={m.sessionId} member={m} nested />)}
+                    </Fragment>
+                  );
+                })}
+                {!rows.length && <Empty>{tr('点右上角的加号找助手，或从右下角开始独立对话。')}</Empty>}
+              </div>
             </>
           ))}
         {page === 'projects' && (
@@ -767,40 +829,7 @@ export function MobileHome({ page, selectPage }: {
             )}
           </>
         )}
-        {page === 'me' && (
-          <>
-            <div className="mobile-account">
-              <Logo />
-              <button className="connection" onClick={() => open({ kind: 'devices' })}>
-                <i className={online ? 'ok' : ''} />
-                {online ? tr('已连接') : tr('连接中')}
-              </button>
-            </div>
-            <div className="mobile-options">
-              <Row
-                icon={History}
-                titleText={tr('独立对话与归档')}
-                onClick={() => open({ kind: 'history' })}
-              />
-              <CacheSettingsLink />
-              <Row
-                icon={LayoutDashboard}
-                titleText={tr('状态概览')}
-                onClick={() => open({ kind: 'monitors' })}
-              />
-            </div>
-            <div className="mobile-options">
-              <Row
-                icon={Monitor}
-                titleText={tr('服务器与设备')}
-                detail={data.account?.name}
-                onClick={() => open({ kind: 'devices' })}
-              />
-              <Row icon={Settings2} titleText={tr('设置')} onClick={() => open({ kind: 'settings' })} />
-            </div>
-            <Swatches layout="mobile" />
-          </>
-        )}
+        {page === 'me' && <MobileAccount />}
       </>
     );
   }

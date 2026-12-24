@@ -843,7 +843,7 @@ export class WorkService {
             else check('taskId','version','jobId','confirmed');
             const t=l.require(m,safeId(c.taskId));
             requireVersion(t,c.version);
-            if(m.role!=='bot' || (watch ? !caller : c.confirmed!==true) || !this.jobs || m.id!==t.ownerId || t.scope.kind!=='project' ||
+            if(m.role!=='bot' || (watch ? !caller : c.confirmed!==true) || !this.jobs || m.id!==t.ownerId ||
               !sameScope(m.scope,t.scope))throw new Fault('job_forbidden',403);
             if (caller && (t.routine || this.board.routines.scope(m,caller.turnId)))
               throw new Fault('routine_read_only',403);

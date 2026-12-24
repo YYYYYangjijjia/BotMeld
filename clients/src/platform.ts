@@ -138,6 +138,8 @@ export interface Platform {
   historyCache?(command: PreviewCommand, deviceId: string, instanceId: string): Promise<Reply<PreviewResult>>;
   kind?: 'windows' | 'ios' | 'android';
   closeToTray?(enabled?: boolean): Promise<Reply<boolean>>;
+  windowPin?(action: 'read' | 'toggle'): Promise<Reply<boolean>>;
+  onWindowPin?(listen: (pinned: boolean) => void): () => void;
   notificationPermission?(): Promise<Reply<SystemPermission>>;
   dismiss?(item: string): void;
   haptic?(): void;
@@ -159,6 +161,7 @@ export interface Platform {
   saveDrafts(deviceId: string, value: string): Promise<Reply<null>>;
   copyText?(text: string): Promise<Reply<null>>;
   savePhoto?(name: string, bytes: Uint8Array): Promise<Reply<boolean>>;
+  shareImage?(name: string, bytes: Uint8Array): Promise<Reply<boolean>>;
   saveFile?(name: string, bytes: Uint8Array): Promise<Reply<boolean>>;
   notify(item: string, title: string, body: string): Promise<boolean>;
   testNotification?(): Promise<Reply<boolean>>;

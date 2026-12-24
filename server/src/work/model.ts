@@ -181,6 +181,9 @@ export type WorkReceipt = Receipt & {
 export type Caller = { member: Member; turnId: string; basedOn: Ref[] };
 export const localId = (prefix: string, ...key: unknown[]) => prefix + '_' + digest(key).slice(0, 24);
 export const scopeKey = (s: Scope) => s.kind + ':' + s.id;
+// Preserve existing project grants. ':' is not legal in a project ID, so
+// private bindings cannot collide even when a Bot and a project share an ID.
+export const remoteKey = (s: Scope) => s.kind === 'private' ? scopeKey(s) : s.id;
 export const sameScope = (a: Scope, b: Scope) => a.kind === b.kind && a.id === b.id;
 export const terminal = (t: Task) => t.status === 'accepted' || t.status === 'cancelled';
 export function oneOf<T extends string>(v: unknown, opts: readonly T[]): T {

@@ -10,7 +10,6 @@ import {
   ChevronDown,
   ChevronRight,
   CornerUpLeft,
-  Copy,
   MoreHorizontal,
   Forward,
   FileText,
@@ -24,8 +23,8 @@ import {
 import type { Message, Tool, Timeline } from './api.ts';
 import { providerName } from './api.ts';
 import { useAction, useUI, memberName, openTask, ref, taskStatusLabel } from './context.ts';
-import { Avatar, CopyButton, Empty, Icon, Loading, Row, Time, day } from './shared.tsx';
-import { copyText } from './platform.ts';
+import { Avatar, CopyButton, Empty, Icon, Loading, Time, day } from './shared.tsx';
+import { MessageActions, useMessageMenu } from './MessageActions.tsx';
 import { Rich } from './Rich.tsx';
 import { LinkedMedia } from './LinkedMedia.tsx';
 import type { Outgoing } from './client.ts';
@@ -52,6 +51,7 @@ const tools: Record<string, string> = translated({
   directory_request: '申请目录权限',
   directory_files: '访问服务器目录',
   remote_files: '访问远程项目目录',
+  remote_register: '管理远程工作目录',
   work_delegate: '委派任务',
   work_assign: '分配执行者',
   work_control: '调整任务',
@@ -161,26 +161,9 @@ function Bubble({ m }: { m: Message }) {
     (mine || (m.source === 'bot' && m.direction === 'out' && m.status === 'complete'));
   const [full, setFull] = useState(false);
   const tall = mine && (m.text.length > 1200 || m.text.split('\n').length > 18);
-  const [menuVersion, showMenu] = useState<number>();
-  const menu = useRef<HTMLDialogElement>(null);
-  const press = useRef<{ timer: number; x: number; y: number }>(undefined);
-  const cancelPress = () => {
-    clearTimeout(press.current?.timer);
-    press.current = undefined;
-  };
-  useLayoutEffect(() => cancelPress, [m.id, m.version]);
-  const showing = menuVersion === m.version && !m.withdrawn;
-  useLayoutEffect(() => {
-    if (!showing) return;
-    const dialog = menu.current!;
-    dialog.showModal();
-    const dismiss = () => { if (document.hidden) dialog.close(); };
-    document.addEventListener('visibilitychange', dismiss);
-    return () => {
-      document.removeEventListener('visibilitychange', dismiss);
-      dialog.close();
-    };
-  }, [showing]);
+  const menu = useMessageMenu(m.id, m.version, m.withdrawn);
+  const forwardNative = relay && projectId && who
+    ? () => open({ kind: 'native', projectId, relay: relayFrom(m, who.id) }) : undefined;
   function quote() {
     ui.reply();
     const draft = data.drafts[m.sessionId];
@@ -209,36 +192,7 @@ function Bubble({ m }: { m: Message }) {
           T-{task.number} · {task.title}
         </button>
       )}
-      <div
-        className="bubble"
-        onPointerDown={(e) => {
-          if (!e.isPrimary || e.button !== 0 || m.withdrawn ||
-            (e.pointerType === 'mouse' && innerWidth >= 810) ||
-            (e.target as Element).closest('a, button, input, video, audio')) return;
-          cancelPress();
-          press.current = {
-            x: e.clientX,
-            y: e.clientY,
-            timer: window.setTimeout(() => {
-              window.getSelection()?.removeAllRanges();
-              showMenu(m.version);
-            }, 480),
-          };
-        }}
-        onPointerMove={(e) => {
-          const start = press.current;
-          if (start && Math.hypot(start.x - e.clientX, start.y - e.clientY) > 9) cancelPress();
-        }}
-        onPointerCancel={cancelPress}
-        onPointerUp={cancelPress}
-        onPointerLeave={cancelPress}
-        onContextMenu={(e) => {
-          if (!press.current) return;
-          e.preventDefault();
-          cancelPress();
-          showMenu(m.version);
-        }}
-      >
+      <div className="bubble" ref={menu.bubble} {...menu.events}>
         {mine && !m.withdrawn && !!m.questions?.length && m.questions.map((text,i) => (
           text.length > 85 || text.split('\n').length > 2
             ? <details className="citation question-quote" key={i}>
@@ -327,15 +281,14 @@ function Bubble({ m }: { m: Message }) {
             {tr("引用")}
           </button>
         )}
-        {relay && projectId && who && (
-          <button className="reply" title={tr('转达给原生会话')}
-            onClick={() => open({ kind: 'native', projectId, relay: relayFrom(m, who.id) })}>
+        {!ui.phone && ui.api.platform.kind !== 'ios' && forwardNative && (
+          <button className="reply" title={tr('转达给原生会话')} onClick={forwardNative}>
             <Forward size={13} />{tr('转达')}
           </button>
         )}
         {!m.withdrawn && (
           <Icon className="mobile-only message-more" label={tr('消息') + '…'} aria-haspopup="dialog"
-            icon={MoreHorizontal} onClick={() => showMenu(m.version)} />
+            icon={MoreHorizontal} onClick={menu.open} />
         )}
         {!m.withdrawn && (
           <div className="inline-actions">
@@ -359,44 +312,19 @@ function Bubble({ m }: { m: Message }) {
           </div>
         )}
       </div>
-      {showing && (
-        <dialog className="sheet message-sheet" ref={menu} aria-label={tr('消息')}
-          onClose={() => showMenu(undefined)}
-          onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation(); }}
-          onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close(); }}>
-          <div className="sheet-body">
-            {canQuote && <Row icon={CornerUpLeft} titleText={tr('引用')} tail={null} onClick={() => {
-              menu.current?.close();
-              quote();
-            }} />}
-            {m.text && <Row icon={Copy} titleText={tr('复制消息')} tail={null} onClick={() => {
-              menu.current?.close();
-              void copyText(m.text).then(() => ui.say(tr('已复制')), () => ui.say(tr('无法访问剪贴板，可选中文字后复制')));
-            }} />}
-            {canEdit && <>
-              <Row icon={Pencil} titleText={tr('修改消息')} tail={null} onClick={() => {
-                menu.current?.close();
-                open({ kind: 'revise', message: m });
-              }} />
-              <Row className="withdraw" icon={Undo2} titleText={tr('撤回消息')} tail={null} onClick={() => {
-                menu.current?.close();
-                open({ kind: 'revise', message: m, withdraw: true });
-              }} />
-            </>}
-            <Row icon={X} titleText={tr('取消')} tail={null} onClick={() => menu.current?.close()} />
-          </div>
-        </dialog>
-      )}
+      {menu.source && <MessageActions source={menu.source} close={menu.close} text={m.text} mine={mine}
+        quote={canQuote ? quote : undefined} relay={forwardNative} edit={canEdit ? m : undefined} />}
     </article>
   );
 }
 function LocalMessage({ m }: { m: Outgoing }) {
-  const { client, online } = useUI();
+  const { client, online, phone, api } = useUI();
+  const mobile = phone || api.platform.kind === 'ios';
+  const menu = useMessageMenu(m.id, 0);
   return (
     <article className="message mine">
-      <div className="bubble plain">
-        {m.text.slice(0, 1000)}
-        {m.text.length > 1000 && '…'}
+      <div className="bubble" ref={menu.bubble} {...(mobile ? menu.events : {})}>
+        <div className="plain">{m.text.slice(0, 1000)}{m.text.length > 1000 && '…'}</div>
         <Chips files={m.attachments} pending />
       </div>
       <div className="message-meta">
@@ -406,7 +334,10 @@ function LocalMessage({ m }: { m: Outgoing }) {
         {!m.accepted && (m.error || !online) && (
           <Icon label={tr("移出待发送列表")} icon={X} size={14} onClick={() => client.discard(m.id)} />
         )}
+        {mobile && <Icon className="mobile-only message-more" label={tr('消息') + '…'} aria-haspopup="dialog"
+          icon={MoreHorizontal} onClick={menu.open} />}
       </div>
+      {menu.source && <MessageActions source={menu.source} close={menu.close} text={m.text} mine />}
     </article>
   );
 }

@@ -626,7 +626,8 @@ function View({ page }: { page: Sheet }) {
     case 'nativeContext':
       return <ContextDetails page={page}/>;
     case 'engine':
-      return <Models key={page.usageOnly ? 'usage' : current?.sessionId + ':' + current?.provider} usageOnly={page.usageOnly} />;
+      return <Models key={page.usageOnly ? 'usage:' + page.provider : current?.sessionId + ':' + current?.provider}
+        usageOnly={page.usageOnly} initialProvider={page.provider} />;
     case 'protectedServices':
       return <ProtectedServices controls={page.controls} />;
     case 'directories':

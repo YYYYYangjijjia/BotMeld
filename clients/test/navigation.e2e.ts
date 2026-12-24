@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { connected } from '../../server/test/connected.ts';
+import { engineFixture } from '../../server/test/chat-fixture.ts';
 import { until } from '../../server/test/util.ts';
 import { desktop, pair } from './desktop.ts';
 
@@ -62,7 +66,8 @@ test(
       .getByRole('button', { name: /课题组/ })
       .click();
     await roster.waitFor();
-    assert.match(await roster.locator('button').first().innerText(), /Alice.*协调/s);
+    assert.equal(await roster.locator('button').first().innerText(), 'Alice');
+    await roster.locator('button').first().getByRole('img', {name:'项目协调者'}).waitFor();
     assert.match(await roster.locator('button').first().getAttribute('title') ?? '', /协调者/);
     await roster.locator('button').filter({ hasText: 'Bob' }).click();
     await who.filter({ hasText: 'Bob' }).waitFor();
@@ -123,7 +128,7 @@ test('phone message actions, WebKit viewport and background navigation', { timeo
   await shot('phone-small');
   await home.getByRole('button', { name: '我的', exact: true }).click();
   await home.getByRole('button', { name: '状态概览' }).waitFor();
-  await home.getByRole('button', { name: '切换明暗' }).click();
+  await home.locator('.palette-mode [aria-pressed=false]').click();
   await shot('phone-me');
   await home.getByRole('button', { name: '消息', exact: true }).click();
   await contact.click();
@@ -283,6 +288,11 @@ test('phone project fold separates personal counts and aligns all contact edges'
       await setup(lang, palette, dark);
       await fold.locator('.pending').waitFor();
       await fold.locator('.unread').waitFor();
+      const unread = await lead.locator('.badge.blue').evaluate(el => getComputedStyle(el).backgroundColor);
+      assert.equal(await fold.locator('.unread').evaluate(el => getComputedStyle(el).color), unread);
+      const marks = await fold.locator('.team-hint').evaluateAll(nodes =>
+        nodes.map(el => getComputedStyle(el, '::before').backgroundColor));
+      assert.deepEqual(marks, ['rgba(0, 0, 0, 0)', unread]);
       if (lang === 'en') assert.equal(await home.locator('.quick-visibility').innerText(), 'Solo');
       for (const w of [320, 375, 390]) {
         await size(w, 844);
@@ -298,6 +308,30 @@ test('phone project fold separates personal counts and aligns all contact edges'
         assert.equal(await check(), pos);
         await fold.click();
         await nested.first().waitFor({state:'hidden'});
+        if (w === 320 || lang === 'zh-CN' && !dark) {
+          const toggle = home.locator('.rail-toggle');
+          await toggle.press('Enter');
+          await p.waitForFunction(() => getComputedStyle(document.querySelector('.message-rail')!).getPropertyValue('--rail-progress') === '1');
+          const fit = await fold.evaluate(bar => {
+            // Stress the two capped labels without adding live requests.
+            const copy = bar.cloneNode(true) as HTMLElement;
+            for (const hint of copy.querySelectorAll('.team-hint')) hint.firstChild!.textContent = '9+';
+            bar.after(copy);
+            const result = [bar, copy].every(item => {
+              const box = item.getBoundingClientRect();
+              return [...item.querySelectorAll('.team-stack,.team-hint,svg')].every(node => {
+                const r = node.getBoundingClientRect();
+                return r.left >= box.left && r.right <= box.right;
+              });
+            });
+            copy.remove();
+            return result;
+          });
+          assert.ok(fit, 'member hints fit at ' + w);
+          if (w === 320) await shot('team-rail-'+palette+'-'+(dark?'dark':'light'));
+          await toggle.press('Enter');
+          await p.waitForFunction(() => getComputedStyle(document.querySelector('.message-rail')!).getPropertyValue('--rail-progress') === '0');
+        }
       }
     }
   }
@@ -416,6 +450,10 @@ test(
     await expand.click();
     await press('Bob', '在项目内置顶');
     await rows.filter({hasText:'Bob'}).locator('.nav-title .accent').waitFor();
+    const boundary = p.locator('.mobile-contact[data-after-pins] .mobile-record');
+    assert.equal(await boundary.count(),1);
+    assert.ok(await boundary.evaluate(el => el.textContent?.includes('Alice') &&
+      getComputedStyle(el,'::before').backgroundImage.includes('linear-gradient')));
     assert.equal(await rows.first().locator('strong').innerText(), 'Anna');
     await p.reload();
     await first('Anna');
@@ -424,6 +462,7 @@ test(
     await p.getByRole('button',{name:'收起 Study 的对话'}).click();
     await press('Anna', '取消置顶');
     await first('Alice');
+    assert.equal(await boundary.count(),0);
     // Keep a simulated touch down over each text target until the sheet has finished moving.
     const cdp = await p.context().newCDPSession(p);
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled:true, maxTouchPoints:1 });
@@ -458,8 +497,95 @@ test(
   },
 );
 
+test('phone home pull refreshes only at the top on messages and projects, with no tap or swipe through', {timeout: 35000}, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const alice = s.cmd('home', 'project', {projectId: 'study', name: 'Study', coordinatorName: 'Alice'}).sessionId!;
+  await s.chat(alice, 'First');
+  await until(() => s.replies(alice).at(-1)?.status === 'complete');
+  const {page:p, close, size, shot} = await desktop();
+  t.after(close);
+  await pair(p, s.server.port, await s.invite(s.admin,true));
+  await size(375,812);
+  await p.evaluate(() => Object.assign(localStorage,{palette:'rose', dark:'true'}));
+  await p.reload();
+  const page = p.locator('.mobile-page:not([inert])');
+  const tabs = p.locator('.mobile-tabs');
+  const list = page.locator('.scroll');
+  await page.getByText('Study', {exact:true}).waitFor();
+  const cdp = await p.context().newCDPSession(p);
+  await cdp.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  const touch = (type:'touchStart'|'touchEnd'|'touchMove'|'touchCancel', y?:number) =>
+    cdp.send('Input.dispatchTouchEvent', {type, touchPoints: y ? [{x:150,y}] : []});
+  const pull = async (distance:number, top=320) => {
+    await touch('touchStart',top);
+    for (let i=1;i<=6;i++) await touch('touchMove',top+distance*i/6);
+  };
+  const settled = () => p.waitForFunction(() => {
+    const page = document.querySelector('.mobile-page:not([inert])')!;
+    const header = page.querySelector('header')!.getBoundingClientRect();
+    return !page.hasAttribute('data-pull') && Math.abs(header.left)<1 &&
+      Math.abs(header.top - page.getBoundingClientRect().top)<1;
+  });
+  // Simulate a missed change without emitting a websocket event.
+  const rename = (name:string) =>
+    s.l.db.prepare("UPDATE projects SET data=json_set(data,'$.name',?) WHERE id='study'").run(name);
+  await settled();
+  await page.evaluate(el => {
+    new MutationObserver(changes => {
+      if (changes.some(change => change.oldValue === 'ready' && el.getAttribute('aria-busy')))
+        el.setAttribute('data-started', 'true');
+    }).observe(el, {attributes:true, attributeOldValue:true, attributeFilter:['data-pull']});
+  });
+  await pull(42);
+  assert.equal(await page.getAttribute('data-pull'), 'drag');
+  await touch('touchEnd');
+  await settled();
+  await pull(124);
+  assert.equal(await page.getAttribute('data-pull'), 'ready');
+  await touch('touchMove',337);
+  await touch('touchEnd');
+  await settled();
+  await pull(124);
+  await touch('touchCancel');
+  await settled();
+  assert.equal(await page.getAttribute('data-started'), null);
+  rename('Reconnected');
+  await pull(124);
+  await shot('phone-pull-messages');
+  await touch('touchEnd');
+  await page.getByText('Reconnected', {exact:true}).waitFor({timeout:4000});
+  assert.equal(await page.getAttribute('data-started'),'true');
+  await settled();
+  assert.equal(await list.evaluate(el=>el.scrollTop),0);
+  await tabs.getByRole('button',{name:'项目'}).click();
+  await settled();
+  rename('Revised');
+  await pull(126);
+  await shot('phone-pull-projects');
+  await touch('touchEnd');
+  await page.getByText('Revised', {exact:true}).waitFor({timeout:4000});
+  await settled();
+  await pull(126);
+  await p.evaluate(()=>document.dispatchEvent(new Event('pause')));
+  await touch('touchEnd');
+  await settled();
+  // A list scrolled away from the top retains native vertical panning.
+  await list.evaluate(el=>{(el.firstElementChild as HTMLElement).style.marginBottom='1200px';el.scrollTop=250;});
+  await pull(100);
+  assert.equal(await page.getAttribute('data-pull'), null);
+  await touch('touchEnd');
+  assert.ok(await list.evaluate(el=>el.scrollTop < 250 && el.scrollTop > 0));
+  await tabs.getByRole('button',{name:'我的'}).click();
+  await settled();
+  await pull(120);
+  assert.equal(await page.getAttribute('data-pull'), null);
+  await touch('touchEnd');
+  await cdp.detach();
+});
+
 test(
-  'phone swipes across three tabs, left edge opens the existing drawer without activating a row',
+  'phone swipes across three tabs, right swipe reveals pinned status without activating a row',
   { timeout: 40000 },
   async (t) => {
     const s = await connected(t);
@@ -473,6 +599,40 @@ test(
     await p.reload();
     const row = p.locator('.mobile-record').filter({ hasText: 'Anna' });
     await row.waitFor();
+    await p.evaluate(() => Object.assign(localStorage, { palette: 'rose', dark: 'true' }));
+    await p.reload();
+    await row.waitFor();
+    await s.chat('a', 'Unread while on the home screen');
+    const tabs = p.locator('.mobile-tabs');
+    const badge = tabs.locator('.badge');
+    await badge.waitFor({timeout: 5000});
+    await row.locator('.badge.blue').waitFor();
+    const unreadColors = await p.locator('.mobile-home .badge.blue').evaluateAll(nodes =>
+      nodes.map(el => getComputedStyle(el).backgroundColor));
+    assert.ok(unreadColors.length >= 3);
+    assert.equal(new Set(unreadColors).size, 1);
+    const mark = await badge.elementHandle();
+    const checkBadge = async () => {
+      assert.ok(await mark!.evaluate(el => {
+        if (!el.isConnected) return false;
+        const button = el.closest('button')!;
+        const slider = document.querySelector('.mobile-tab-slider')!;
+        const r = el.getBoundingClientRect();
+        const b = button.getBoundingClientRect();
+        const glyph = button.querySelector('svg')!.getBoundingClientRect();
+        const bar = button.parentElement!.getBoundingClientRect();
+        return r.top >= bar.top && r.right <= b.right && r.left >= glyph.right &&
+          Number(getComputedStyle(button).zIndex) > Number(getComputedStyle(slider).zIndex) &&
+          document.elementFromPoint(r.left + r.width/2, r.top + r.height/2)?.closest('button') === button;
+      }));
+    };
+    await checkBadge();
+    await shot('phone-badge-messages');
+    await tabs.getByRole('button', {name:'项目'}).click();
+    await checkBadge();
+    await tabs.getByRole('button', {name:'消息'}).click();
+    await checkBadge();
+    await p.waitForFunction(() => Math.abs(document.querySelector('[data-view="messages"]')!.getBoundingClientRect().x) < 1);
     const y = (await row.boundingBox())!.y + 24;
     // Mouse drags miss touch-action cancellation and clicks synthesized on release.
     const cdp = await p.context().newCDPSession(p);
@@ -489,35 +649,58 @@ test(
     };
     const on = (id: string) => p.locator('.mobile-home[data-page="' + id + '"]:visible').waitFor();
     const drawer = p.locator('nav.left');
+    const rail = p.locator('.message-rail');
+    const settled = (open: boolean) => p.waitForFunction(open => {
+      const rail = document.querySelector<HTMLElement>('.message-rail')!;
+      return rail.inert !== open && Math.abs(parseFloat(getComputedStyle(rail).getPropertyValue('--rail-progress')) - Number(open)) < .001;
+    }, open, { timeout: 2500 });
     assert.equal(await p.locator('.mobile-tabs button').count(), 3);
     await drag(120, 139, y + 100);
     await on('messages');
+    await settled(false);
     await drag(130, 260);
+    await settled(true);
     assert.equal(await drawer.isVisible(), false);
-    // In the wider edge strip, the drawer should follow the finger 1:1 before release.
+    await rail.locator('.mon-card').first().click();
+    await p.locator('dialog .mon-metric').first().waitFor();
+    await p.keyboard.press('Escape');
+    await p.locator('dialog[open]').waitFor({state:'hidden'});
+    await drag(282, 111);
+    await settled(false);
+    await on('messages');
+    // The list follows a partial drag. The inbox, header, tab bar and dates stay put.
+    const fixed = () => p.locator('.mobile-inbox,.mobile-page[data-view=messages] header,.mobile-tabs,.mobile-record time')
+      .evaluateAll(nodes => nodes.map(n => {
+        const {right,top} = n.getBoundingClientRect();
+        return [right,top];
+      }));
+    const before = await fixed();
     await touch('touchStart', 50, y);
     await touch('touchMove', 98, y + 12);
     await touch('touchMove', 160, y + 30);
     await p.waitForFunction(() => {
-      const right = document.querySelector('nav.left')!.getBoundingClientRect().right;
-      return right > 105 && right < 115;
+      const left = document.querySelector('.message-rows')!.getBoundingClientRect().left;
+      return Math.abs(left - 124) < 1;
     }, undefined, { timeout: 3000 });
+    assert.deepEqual(await fixed(), before);
     await touch('touchCancel');
-    await drawer.waitFor({ state: 'hidden' });
+    await settled(false);
     await on('messages');
-    // A short deliberate flick also opens the drawer. CDP timestamps are seconds.
+    // A short deliberate flick also opens the rail. CDP timestamps are seconds.
     const now = Date.now() / 1000;
     await touch('touchStart', 45, y, now);
     await touch('touchMove', 63, y, now + 0.016);
     await touch('touchMove', 79, y, now + 0.032);
     await touch('touchEnd', 0, 0, now + 0.04);
-    await p.locator('.show-left > nav.left').waitFor();
+    await settled(true);
     await drag(190, 95);
-    await drawer.waitFor({ state: 'hidden' });
+    await settled(false);
     await on('messages');
     await drag(12, 172);
-    await drawer.waitFor();
-    await p.getByRole('button', { name: '关闭导航' }).click();
+    await settled(true);
+    assert.deepEqual(await fixed(), before);
+    await drag(112, 12);
+    await settled(false);
     await on('messages');
     await touch('touchStart', 242, y);
     await touch('touchMove', 192, y);
@@ -532,16 +715,20 @@ test(
         Math.abs(action.right - (left.right - 20)) < 1 &&
         Math.abs(slider.left - (14 + slider.width / 2)) < 1;
     }, undefined, {timeout: 3000});
+    await checkBadge();
     await shot('phone-between-pages');
     await touch('touchEnd');
     await on('projects');
     await p.waitForFunction(() => Math.abs(document.querySelector('[data-view="projects"]')!.getBoundingClientRect().x) < 1);
+    await checkBadge();
+    await shot('phone-badge-projects');
     await drag(263, 74);
     await on('me');
     await drag(76, 267);
     await on('projects');
     await drag(15, 210);
     await on('messages');
+    await checkBadge();
     assert.equal(await drawer.isVisible(), false);
     assert.equal(await p.locator('dialog[open]').count(), 0);
     await touch('touchStart', 120, y);
@@ -553,6 +740,162 @@ test(
     await on('messages');
   },
 );
+
+test('message rail keeps the inbox in flow, conversation scroll, indents and per-engine usage', {timeout:40000}, async t => {
+  const root = mkdtempSync(join(tmpdir(),'bm-rail-'));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const nodes = ['gpu-east','gpu-west'].map((id,i) => {
+    const snapshot = join(root,id+'.json');
+    const card = {name:'GPU Test',usedMiB:1024,totalMiB:20480,utilization:55};
+    writeFileSync(snapshot,JSON.stringify({sampledAt:Date.now(),cards:Array(i ? 2 : 4).fill(card)}),{mode:0o600});
+    return {id,kind:'gpu' as const,name:id,snapshot};
+  });
+  const s = await connected(t, Date.now, [{id:'social',name:'TikHub',kind:'service',provider:'tikhub'},...nodes],
+    undefined, {chatEngines:engineFixture(t), harness:{},extensions:{root}});
+  t.after(() => s.server.close());
+  const peer = {id:'server',manage:true};
+  s.app.work.connections!.probe = async provider => ({
+    kind:'service',provider,state:'verified',account:{balance:1.234,freeCredit:0},
+  });
+  for (const m of s.app.monitors.page(peer).items.filter(m=>m.id!=='host')) {
+    s.app.monitors.command(peer, {id:'enable'+m.id,kind:'save',target:m.id,revision:m.revision,
+      interval:300,notify:false,paused:false});
+  }
+  await until(() => s.app.monitors.page(peer).items.every(m=>m.reading));
+  const project = s.cmd('home','project',{
+    projectId:'study', name:'Work4', coordinatorName:'Alice',
+    team:['Atlas','Sophia','Iris','Nova','Athena'].map(name => ({name,title:'项目成员的完整分工'})),
+  });
+  const team = s.l.roster(s.l.actor(project.sessionId)!);
+  const solo = s.cmd('other','project',{projectId:'control',name:'General_Control',coordinatorName:'Iric'});
+  const message = '长消息的末尾需要给角标留出空间，即使没有未读数也应该从相同的位置开始渐隐。';
+  for (const sid of [solo.sessionId, ...['Sophia','Atlas'].map(name => team.find(m => m.name === name)!.sessionId)]) {
+    await s.chat(sid, message);
+    await until(() => s.replies(sid).at(-1)?.status === 'complete');
+  }
+  const {page:p, size, close, shot} = await desktop();
+  t.after(close);
+  await pair(p, s.server.port, await s.invite(s.admin,true));
+  for (const name of ['TikHub','gpu-west','gpu-east']) {
+    await p.getByRole('button',{name:'打开状态概览'}).click();
+    await p.getByRole('button',{name:'置顶到左栏 · '+name}).click();
+    await p.keyboard.press('Escape');
+    await p.locator('dialog[open]').waitFor({state:'hidden'});
+  }
+  await p.evaluate(() => Object.assign(localStorage,{palette:'yuzu',dark:'true'}));
+  await size(375, 600);
+  await p.reload();
+  const view = p.locator('.mobile-page[data-view=messages]');
+  const list = view.locator(':scope > .scroll');
+  const rail = view.locator('.message-rail');
+  const contact = (name:string) => view.locator('.mobile-record').filter({hasText:name});
+  await view.locator('.project-fold').click();
+  await contact('Sophia').click();
+  await p.locator('main .theirs').filter({hasText:message}).waitFor();
+  await p.locator('.phone-head').getByRole('button',{name:'返回',exact:true}).click();
+  await contact('Sophia').locator('.badge').waitFor({state:'detached'});
+  await contact('Atlas').locator('.badge').waitFor();
+  const swipe = async (open:boolean) => {
+    const x = open ? 92 : 245;
+    await p.mouse.move(x,237);
+    await p.mouse.down();
+    await p.mouse.move(open ? 245 : 92,237,{steps:8});
+    await p.mouse.up();
+    await p.waitForFunction(open => {
+      const el = document.querySelector<HTMLElement>('.message-rail')!;
+      return el.inert !== open && parseFloat(getComputedStyle(el).getPropertyValue('--rail-progress')) === Number(open);
+    },open);
+  };
+  const check = async (open:boolean) => {
+    const stats = await view.evaluate(el => {
+      const rail = el.querySelector('.message-rail')!;
+      const inbox = el.querySelector('.mobile-inbox')!.getBoundingClientRect();
+      const rows = [...el.querySelectorAll('.mobile-record')];
+      const lines = rows.slice(1).map(row => {
+        const line = getComputedStyle(row,'::before');
+        return line.borderTopWidth === '1px' &&
+          Math.abs(parseFloat(line.left) + row.getBoundingClientRect().left -
+            row.querySelector('.nav-info')!.getBoundingClientRect().left) < .5;
+      });
+      const ends = rows.slice(1,3).map(r=>r.querySelector('.preview small')!.getBoundingClientRect().right);
+      return {width: rail.clientWidth, available: inbox.width - 11,
+        top:rail.getBoundingClientRect().top, inbox:inbox.bottom, lines, ends,
+        overflow:rows.slice(1,3).every(r=>getComputedStyle(r.querySelector('.preview small')!).maskImage!=='none'),
+        clipped:[...el.querySelectorAll('.nav-title,.project-fold,.preview,.message-rail,.mon-card,.mon-stats,.mon-name,.rail-balances time')]
+          .filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className),
+        shift:rows[0].getBoundingClientRect().left-inbox.left};
+    });
+    assert.ok(Math.abs(stats.width-stats.available*.381966)<1, JSON.stringify(stats));
+    assert.ok(Math.abs(stats.shift-(open ? stats.width+11 : 0)) < 1, JSON.stringify(stats));
+    assert.ok(stats.lines.length === 6 && stats.lines.every(Boolean));
+    assert.ok(stats.overflow && Math.abs(stats.ends[0] - stats.ends[1]) < .1, JSON.stringify(stats));
+    assert.deepEqual(stats.clipped, []);
+    return stats;
+  };
+  const checkEnd = async () => {
+    const edges = await view.locator('.message-rows').evaluate(el => {
+      const line = getComputedStyle(el, '::after');
+      const left = parseFloat(line.marginInlineStart);
+      return {width:line.borderTopWidth, left, right:left+parseFloat(line.width)-el.getBoundingClientRect().width};
+    });
+    assert.ok(edges.width==='1px' && Math.abs(edges.left)<.5 && Math.abs(edges.right)<.5, JSON.stringify(edges));
+  };
+  await check(false);
+  await p.mouse.move(259,294);
+  await p.mouse.wheel(0,108);
+  await p.waitForFunction(() => document.querySelector('.mobile-page[data-view=messages] > .scroll')!.scrollTop >= 100);
+  const top = await list.evaluate(el=>el.scrollTop);
+  assert.ok(top >= 100);
+  await swipe(true);
+  await rail.locator('.rail-balance').filter({hasText:'40%'}).waitFor();
+  await shot('message-rail-scrolled');
+  const scrolled = await check(true);
+  assert.equal(await list.evaluate(el=>el.scrollTop),top);
+  assert.ok(scrolled.top>scrolled.inbox+20);
+  assert.deepEqual(await rail.locator('.mon-name b').allTextContents(),['服务器','TikHub','gpu-west','gpu-east']);
+  assert.deepEqual(await rail.locator('.rail-balance').allTextContents(),['0%','93%','40%']);
+  for (const [i, provider] of ['codex','claude','antigravity'].entries()) {
+    await rail.locator('.rail-balance').nth(i).click();
+    assert.equal(await p.locator('dialog').getByLabel('对话引擎').inputValue(), provider);
+    assert.equal(await p.locator('dialog').getByLabel('模型',{exact:true}).count(),0);
+    await p.keyboard.press('Escape');
+    await p.locator('dialog[open]').waitFor({state:'hidden'});
+    assert.equal(await list.evaluate(el=>el.scrollTop),top);
+  }
+  await list.evaluate(el=>{el.scrollTop=0});
+  for (const width of [320,375,390]) {
+    await size(width,800);
+    const first=await check(true);
+    await checkEnd();
+    assert.ok(Math.abs(first.top-first.inbox-6)<1);
+    await shot('message-rail-'+width);
+  }
+  await swipe(false);
+  await check(false);
+  await shot('message-rail-closed');
+  await size(390, 870);
+  await checkEnd();
+  await shot('end-contact-closed');
+  await swipe(true);
+  await checkEnd();
+  await shot('end-contact-open');
+  // Move the single-member project above the team, then check both possible endings.
+  await s.chat(solo.sessionId, '检查结果已同步。');
+  await until(() => s.replies(solo.sessionId).at(-1)?.status === 'complete');
+  await view.locator('.mobile-contact.nested:last-child').waitFor();
+  for (const state of ['expanded', 'folded']) {
+    await checkEnd();
+    await shot('end-' + state + '-open');
+    await swipe(false);
+    await checkEnd();
+    await shot('end-' + state + '-closed');
+    if (state === 'expanded') {
+      await view.locator('.project-fold').click();
+      await view.locator('.project-head:last-child').waitFor();
+      await swipe(true);
+    }
+  }
+});
 
 test('recent conversations reopen without a spinner in the desktop sidebar and phone messages', { timeout: 35000 }, async t => {
   const s = await connected(t);
@@ -597,3 +940,103 @@ test('recent conversations reopen without a spinner in the desktop sidebar and p
   await visible('Alpha');
   assert.equal(await p.locator('body').getAttribute('data-spun'), null);
 });
+
+test('phone exports one full message, keeps Markdown and prepares a private Bot draft without sending',
+  { timeout: 45000 }, async t => {
+    const s = await connected(t);
+    t.after(() => s.server.close());
+    s.w.register('anna', 'Anna');
+    const bob = s.cmd('home', 'project', { projectId: 'group', name:'Study', coordinatorName: 'Bob' });
+    const text = [
+      '## 实验摘要', '', '保留 **对照组**，比较 `score` 和不同条件。', '',
+      '| 条件 | 第一轮 | 第二轮 |', '| --- | --- | --- |', '| 对照 | 89% | 90% |', '| 改进 | 94% | 96% |',
+      '', '1. 保留原始记录', '2. 复核结果', '', '```ts',
+      ...Array.from({length:32}, (_, i) => 'const sample' + i + ' = ' + i + ';'),
+      '```', '', '**末行 · 全部完成**',
+    ].join('\n');
+    await s.chat('anna',text);
+    await until(() => s.replies('anna').at(-1)?.status === 'complete');
+    const cells = (cell:string) => '| ' + Array(8).fill(cell).join(' | ') + ' |';
+    await s.chat(bob.sessionId!,[cells('条件'),cells('---'),cells('已完成')].join('\n'));
+    await until(() => s.replies(bob.sessionId!).at(-1)?.status === 'complete');
+    const { page:p, instance, size, close, shot } = await desktop();
+    t.after(close);
+    await pair(p, s.server.port, await s.invite(s.admin, true));
+    await p.evaluate(() => Object.assign(localStorage,{palette:'warm',dark:'true'}));
+    await size(320,660);
+    await p.reload();
+    const sheet = p.locator('.message-sheet[open]');
+    const own = p.locator('main .mine').last();
+    const reply = p.locator('main .theirs').last();
+    const menu = (name:string) => sheet.getByRole('button',{name,exact:true});
+    const preview = sheet.locator('.export-preview img');
+    const composer = p.locator('main #message');
+    await p.locator('.mobile-record').filter({hasText:'Bob'}).click();
+    const table = reply.locator('table');
+    await table.waitFor();
+    const tableWidth = await table.evaluate(el => el.getBoundingClientRect().width);
+    assert.ok(tableWidth > 320);
+    await reply.locator('.message-more').click();
+    await menu('导出为长图').click();
+    await preview.waitFor();
+    assert.ok(await preview.evaluate(async (el,width) => {
+      const img = el as HTMLImageElement;
+      await img.decode();
+      return img.naturalWidth > width * 3;
+    },tableWidth));
+    await shot('export-wide-table');
+    await menu('取消').click();
+    await sheet.waitFor({state:'hidden'});
+    await composer.fill('已有草稿');
+    await p.locator('.phone-head').getByRole('button',{name:'返回',exact:true}).click();
+    await size(375,812);
+    await p.locator('.mobile-record').filter({hasText:'Anna'}).click();
+    await reply.locator('table').waitFor();
+    // The sent text is collapsed to a short prefix in the conversation.
+    await own.getByText('展开全文').waitFor();
+    await own.locator('.bubble').hover();
+    await p.mouse.down();
+    await sheet.waitFor();
+    await p.mouse.up();
+    await menu('导出为长图').click();
+    await preview.waitFor();
+    assert.ok(await preview.evaluate(async el => {
+      const img = el as HTMLImageElement;
+      await img.decode();
+      return img.naturalHeight > 3500;
+    }));
+    await menu('取消').click();
+    await sheet.waitFor({state:'hidden'});
+    await own.getByText('展开全文').waitFor();
+    await reply.locator('.message-more').click();
+    await shot('export-actions');
+    await menu('导出为长图').click();
+    await preview.waitFor({timeout:10000});
+    const dimensions = await preview.evaluate(async el => {
+      const image = el as HTMLImageElement;
+      await image.decode();
+      return [image.naturalWidth,image.naturalHeight];
+    });
+    assert.ok(dimensions[0] >= 800 && dimensions[1] > 3000, JSON.stringify(dimensions));
+    await shot('export-preview');
+    await sheet.locator('.export-preview').evaluate(el => el.scrollTop = el.scrollHeight);
+    await shot('export-bottom');
+    const dest = join(s.root, 'export-image.png');
+    await instance.evaluate(({dialog},filePath) => {
+      dialog.showSaveDialog = async () => ({canceled:false, filePath});
+    },dest);
+    await menu('另存为').click();
+    await sheet.waitFor({state:'hidden'});
+    const png = readFileSync(dest);
+    assert.equal(png.toString('hex',0,8),'89504e470d0a1a0a');
+    assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],dimensions);
+    if (process.env.BM_SCREENSHOTS) copyFileSync(dest, join(process.env.BM_SCREENSHOTS, 'export-image.png'));
+    assert.equal(await p.locator('.message-print,iframe').count(),0);
+    await reply.locator('.message-more').click();
+    await menu('转发给其他 Bot').click();
+    await sheet.locator('select').selectOption(bob.sessionId);
+    await menu('打开草稿').click();
+    await p.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('#message')?.value.includes('末行'));
+    assert.match(await composer.inputValue(), /^已有草稿\n\n转发自 Anna\n> /);
+    assert.equal(s.replies(bob.sessionId!).length,1);
+  });

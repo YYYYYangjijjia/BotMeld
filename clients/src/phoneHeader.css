@@ -27,25 +27,6 @@
   &.pet-head .who { gap: 0; padding: 1px 4px 0; }
   & .phone-name { font-size: 15px; line-height: 21px; letter-spacing: -.015em; }
   & .project-route { font-size: 12px; min-height: 22px; padding: 0 4px; }
-  & .phone-balance {
-    gap: 1px;
-    display: flex;
-    flex-direction: column;
-    width: 44px;
-    min-height: 44px;
-    flex: none;
-    font-size: 10.5px;
-    line-height: 13px;
-    font-weight: 600;
-    color: var(--accent);
-    background: none;
-    padding: 0;
-    & span { display: grid; place-items: center; position: relative; width: 28px; height: 28px; }
-    & span > svg:first-child { position: absolute; inset: 0; fill: none; stroke-width: 2; stroke-linecap: round; }
-    &[data-level=watch] { color: var(--warn); }
-    &[data-level=low] { color: var(--red); }
-    &[data-level=unknown] { color: var(--dim); }
-  }
   & .phone-attention {
     position: absolute;
     top: 43px;
@@ -58,6 +39,26 @@
     color: var(--warn);
     background: var(--warning);
   }
+}
+:is(.workspace[data-ambient] .phone-head.conversation-head .phone-balance, .message-rail .rail-balance) {
+  gap: 1px;
+  display: flex;
+  flex-direction: column;
+  width: 44px;
+  &.rail-balance { width: min(44px, 100%); outline-offset: -2px; }
+  min-height: 44px;
+  flex: none;
+  font-size: 10.5px;
+  line-height: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  background: none;
+  padding: 0;
+  & span { display: grid; place-items: center; position: relative; width: 28px; height: 28px; }
+  & span > svg:first-child { position: absolute; inset: 0; fill: none; stroke-width: 2; stroke-linecap: round; }
+  &[data-level=watch] { color: var(--warn); }
+  &[data-level=low] { color: var(--red); }
+  &[data-level=unknown] { color: var(--dim); }
 }
 .phone-options .sheet-body button {
   width: 100%;

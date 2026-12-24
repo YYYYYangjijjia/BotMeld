@@ -165,10 +165,99 @@ button.compute-activity:hover {
   background: color-mix(in srgb, var(--accent) 15%, transparent);
 }
 .compute-grants {
-  max-height: 185px;
+  min-width: 0;
+  border-block: 1px solid var(--line);
+  font-size: 13px;
+}
+.grant-summary {
+  width: 100%;
+  min-height: 60px;
+  text-align: start;
+  padding: 8px 4px;
+  gap: 10px;
+}
+.grant-summary > span {
+  flex: 1;
+  min-width: 0;
+}
+.grant-summary strong {
+  font-size: 14px;
+}
+.grant-summary small {
+  font-variant-numeric: tabular-nums;
+}
+.grant-summary svg {
+  color: var(--dim);
+}
+.grant-summary:hover, .grant-summary:focus-visible {
+  background: var(--hover);
+}
+.grant-summary[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .grant-summary svg:last-child {
+    transition: transform var(--t-quick);
+  }
+}
+.compute-grants small {
+  display: block;
+  font-size: 12px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.compute-grants > div > small {
+  margin-block: 8px 12px;
+}
+.grant-filters,
+.compute-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 4px;
+}
+.grant-filters label {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+.grant-filters svg {
+  position: absolute;
+  left: 9px;
+  pointer-events: none;
+  color: var(--dim);
+}
+.grant-filters input[type='search'] {
+  padding: 5px 8px 5px 29px;
+}
+.grant-filters input, .compute-grants select {
+  min-height: 36px;
+}
+.grant-list {
+  max-height: min(224px, 36dvh);
   overflow: auto;
 }
-.compute-grants .check {
-  min-height: 36px;
+.grant-empty {
+  padding-block: 15px;
+  text-align: center;
+}
+.compute-workspace {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  min-height: 56px;
   overflow-wrap: anywhere;
+}
+.compute-workspace + .compute-workspace {
+  border-top: 1px solid var(--line);
+}
+.compute-workspace b {
+  font-weight: 550;
+}
+@media (pointer: coarse) {
+  .grant-filters input, .compute-grants select {
+    min-height: 44px;
+  }
+  .grant-filters input[type='search'] {
+    font-size: 16px;
+  }
 }

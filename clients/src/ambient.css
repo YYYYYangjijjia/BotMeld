@@ -14,7 +14,6 @@
     box-shadow: -1px 0 0 var(--line);
     & .open-nav { display: none; }
   }
-  &:has(> aside:not([inert])) .open-panel { display: none; }
   & .nav-head {
     min-height: 68px;
     padding-inline: 22px 14px;
@@ -35,6 +34,20 @@
   & :is(.head-tools, .nav-head) .icon:is(:hover, [aria-expanded=true]) {
     background: var(--hover);
     color: var(--ink);
+  }
+  & .head-tools .open-panel {
+    overflow: hidden;
+    flex: none;
+    padding: 0;
+    transition: width 180ms var(--ease-standard), opacity 120ms, visibility 120ms, margin 180ms var(--ease-standard);
+    & svg { flex: none; }
+  }
+  & .head-tools .open-panel[aria-expanded=true] {
+    pointer-events: none;
+    visibility: hidden;
+    opacity: 0;
+    width: 0;
+    margin-left: -4px;
   }
 }
 
@@ -166,7 +179,8 @@
       radial-gradient(ellipse 85% 39px at 50% 0, transparent 52%, black 100%);
     mask-composite: intersect;
   }
-  & .message .bubble { border-color: transparent; border-radius: 18px; }
+  & .message .bubble { border-radius: 18px; }
+  body:not(.pal-berry, .pal-inkrose) & .message .bubble { border-color: transparent; }
   .pal-mist.dark & { --bm-bot-bubble: #26282e; --bm-user-bubble: #345579; }
   & .milestone {
     border-radius: 16px;

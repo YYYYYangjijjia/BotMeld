@@ -185,13 +185,14 @@
   border-radius: 19px 19px 19px 5px;
   border: 1px solid var(--bm-bot-bubble-line);
   background: var(--bm-bot-bubble);
+  box-shadow: var(--bm-bubble-shadow);
 }
 .bubble:has(table, pre) {
   max-width: 100%;
 }
 .mine .bubble {
   background: var(--bm-user-bubble);
-  box-shadow: var(--bm-user-highlight, none);
+  box-shadow: var(--bm-user-shadow, var(--bm-bubble-shadow));
   border-color: var(--bm-user-bubble-line);
   color: var(--bm-user-ink);
   border-radius: 19px 19px 5px 19px;
@@ -199,6 +200,7 @@
 }
 .worker .theirs .bubble {
   border: none;
+  box-shadow: none;
   border-radius: 0;
   background: transparent;
   max-width: 100%;

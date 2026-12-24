@@ -1,0 +1,41 @@
+/* Render only a detached copy of the selected bubble behind the app. */
+.message-print {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  width: max-content;
+  padding: 14px;
+  background: var(--paper);
+  pointer-events: none;
+}
+.message-print .message { margin: 0; }
+.message-print .native-message.user { margin: 0; }
+.message-print .native-message.user .native-body,
+.message-print .board-text,
+.message-print .native-body { max-width: 100%; width: 100%; }
+.message-print .board-text .rich { font-size: 14px; line-height: 1.65; }
+.board-text, .native-body, .message-sheet { -webkit-touch-callout: none; }
+.message-sheet button { user-select: none; -webkit-user-select: none; }
+.message-print .message .bubble { width: 100%; max-width: none; }
+.message-print .rich pre { max-height: none; overflow: visible; padding-right: 12px; }
+.message-print .table-scroll { overflow: visible; }
+.message-print .file-link .clip { white-space: normal; }
+.message-print .chat-thumb .clip { white-space: normal; }
+.message-export {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  & .export-preview {
+    max-height: min(52dvh, calc(var(--content-height) - 200px));
+    overflow: auto;
+    border-radius: 12px;
+    background: var(--paper);
+    overscroll-behavior: contain;
+    touch-action: pan-y pinch-zoom;
+  }
+  & img { display: block; width: 100%; margin: auto; -webkit-touch-callout: none; }
+  & .row button { flex: 1; min-height: 44px; }
+  & small { color: var(--dim); }
+}
