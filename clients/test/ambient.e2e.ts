@@ -231,7 +231,11 @@ test('pink palettes keep the desktop role, lead and unread distinct and tint pho
     assert.deepEqual(await bots.locator('.nav-lead').allTextContents(), ['协调']);
     assert.equal(await lead.locator('.fold').count(),1);
     assert.ok(await bots.evaluateAll(rows => rows.every(el => {
-      const rect = (s:string) => el.querySelector(s)!.getBoundingClientRect();
+      const rect = (s:string) => {
+        const part = el.querySelector(s);
+        if (!part) throw Error('Missing desktop team element ' + s + ' in ' + el.className);
+        return part.getBoundingClientRect();
+      };
       const name = rect('.nav-title > span'), role = rect('.nav-title > small');
       return name.bottom <= role.top && name.left === role.left && el.scrollWidth <= el.clientWidth &&
         (!el.querySelector('.nav-lead') || (rect('.badge').bottom + 4 <= rect('.nav-lead').top &&
@@ -307,6 +311,35 @@ test('pink palettes keep the desktop role, lead and unread distinct and tint pho
   }
 });
 
+test('palette retains focus across initial observer delivery and a 5 to 3 slot resize', async t => {
+  const s = await study(t);
+  const { page:p, size, close } = await desktop();
+  t.after(close);
+  await size(1280, 800);
+  await pair(p, s.server.port, await s.invite(s.admin, true));
+  const footer = p.locator('.nav-bottom');
+  await footer.locator('.palette-trigger').evaluate(async trigger => {
+    (trigger as HTMLElement).click();
+    await Promise.resolve();
+    trigger.parentElement!.querySelector<HTMLButtonElement>('.swatches button[aria-label="绯樱砚"]')!.focus();
+  });
+  const rose = footer.getByRole('button', { name:'绯樱砚', exact:true });
+  const centered = () => rose.evaluate(async el => {
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const box = el.getBoundingClientRect();
+    const rail = el.parentElement!.getBoundingClientRect();
+    return document.activeElement === el && Math.abs(box.left + box.width / 2 - rail.left - rail.width / 2) < 1;
+  });
+  await footer.locator('.palette-panel').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  assert.ok(await centered());
+  const row = footer.locator('.swatches');
+  await row.evaluate(el => { el.style.flex = '0 0 138px'; });
+  assert.ok(await row.evaluate(el => el.clientWidth < 150));
+  assert.ok(await centered());
+  await rose.click();
+  assert.equal(await rose.getAttribute('aria-pressed'), 'true');
+});
+
 test('ten device palettes fit the narrow sidebar and phone, persist and reset invalid choices', { timeout: 65000 }, async t => {
   const s = await study(t);
   const { page:p, size, close, shot } = await desktop();
@@ -359,8 +392,8 @@ test('ten device palettes fit the narrow sidebar and phone, persist and reset in
     const origin = (await button(activeName).boundingBox())!;
     const rail = (await row.boundingBox())!;
     const moves = (name: string) => p.waitForFunction(({name, x}) => {
-      const el = document.querySelector<HTMLElement>('.palette-picker[data-open=true] .swatches button[aria-label="' + name + '"]')!;
-      return Math.abs(el.getBoundingClientRect().x - x) < 0.35;
+      const el = document.querySelector<HTMLElement>('.palette-picker[data-open=true] .swatches button[aria-label="' + name + '"]');
+      return !!el && Math.abs(el.getBoundingClientRect().x - x) < 0.35;
     }, {name, x:origin.x});
     await row.hover();
     await p.mouse.wheel(0, phone ? 100 : -100);

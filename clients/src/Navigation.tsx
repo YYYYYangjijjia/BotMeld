@@ -703,7 +703,7 @@ export function MobileHome({ page, selectPage, overview, toggleOverview }: {
         <span className="fill" />
         {page === 'projects' && data.account?.manage && (
           <button
-            className="link"
+            className="link project-connect"
             aria-label={tr('接入已有项目')}
             onClick={() => open({ kind: 'repositories' })}
           >
@@ -800,46 +800,20 @@ export function MobileHome({ page, selectPage, overview, toggleOverview }: {
           ))}
         {page === 'projects' && (
           <>
-            {home.projects.map((p) => {
-              const bots = members.filter(
-                (m) => assistant(m) && m.scope.kind === 'project' && m.scope.id === p.id,
-              );
-              const manager = bots.find((m) => m.id === p.coordinatorId);
-              return (
-                <Row
-                  key={p.id}
-                  className="project-card"
-                  lead={
-                    <span className="mobile-icon">
-                      <ProjectIcon p={p} size={22} />
-                    </span>
-                  }
-                  titleText={p.name}
-                  detail={bots.length + tr(' 位助手') + (manager ? tr(' · 协调者 ') + manager.name : '')}
-                  tail={
-                    <>
-                      <span className="team-stack">
-                        {bots
-                          .sort((a, b) => Number(b === manager) - Number(a === manager))
-                          .slice(0, 3)
-                          .map((m) => (
-                            <Avatar key={m.id} member={m} size={27} />
-                          ))}
-                      </span>
-                      <Badge count={home.counts.projects[p.id]} />
-                      <ChevronRight size={16} />
-                    </>
-                  }
-                  onClick={() => showProject(p)}
-                />
-              );
-            })}
+            {home.projects.map(p => (
+              <ProjectCard key={p.id} project={p} onOpen={() => showProject(p)} />
+            ))}
             {!home.projects.length && (
-              <Row
-                icon={Plus}
-                titleText={tr('创建第一个项目')}
-                onClick={() => open({ kind: 'newProject' })}
-              />
+              <div className="project-empty">
+                <Folders size={32} aria-hidden />
+                <strong>{tr('创建第一个项目')}</strong>
+                <button className="primary" onClick={() => open({ kind: 'newProject' })}>
+                  <Plus size={16} />{tr('新建项目')}
+                </button>
+                {data.account?.manage && <button className="link" onClick={() => open({ kind: 'repositories' })}>
+                  {tr('接入已有项目')}
+                </button>}
+              </div>
             )}
           </>
         )}
@@ -847,4 +821,39 @@ export function MobileHome({ page, selectPage, overview, toggleOverview }: {
       </>
     );
   }
+}
+
+function ProjectCard({ project, onOpen }: { project: Project; onOpen: () => void }) {
+  const { home, members, data } = useUI();
+  const team = members.filter(m => !m.archived && m.scope.kind === 'project' && m.scope.id === project.id);
+  const bots = team.filter(assistant);
+  const lead = bots.find(m => m.id === project.coordinatorId);
+  const portraits = lead ? [lead, ...bots.filter(m => m !== lead)] : bots;
+  const latest = team.reduce((at, m) => Math.max(at, m.recent?.at ?? 0), 0);
+  const pending = home.counts.projects[project.id] ?? 0;
+  const running = team.filter(m => m.role === 'worker' && (m.taskStatus === 'running' || m.waitingForJob)).length;
+  const sessions = new Set(team.map(m => m.sessionId));
+  const unread = unseen(data.inbox.filter(item => sessions.has(item.sessionId)));
+  const state = pending ? 'pending' : running ? 'running' : unread ? 'unread' : 'idle';
+  const label = pending ? pending + tr(' 项待处理') : running ? tr('{0} 项运行中', running)
+    : unread ? unread + tr(' 条未读') : bots.length + tr(' 位助手');
+  return (
+    <button className="project-card" onClick={onOpen}>
+      <span className="project-heading">
+        <span className="mobile-icon" style={{color: project.color}}><ProjectIcon p={project} size={20} /></span>
+        <strong className="clip">{project.name}</strong>
+        <Time at={latest} short />
+        <Badge count={pending} />
+        <ChevronRight size={15} aria-hidden />
+      </span>
+      <span className="project-summary">
+        <span className="team-stack" aria-hidden>
+          {portraits.slice(0, 4).map(m => <Avatar key={m.id} member={m} size={24} />)}
+          {bots.length > 4 && <span className="stack-extra">+{bots.length - 4}</span>}
+        </span>
+        {lead && <span className="clip" aria-label={tr('协调者') + ' ' + lead.name}>{lead.name}</span>}
+        <span className="project-pulse" data-state={state}>{label}</span>
+      </span>
+    </button>
+  );
 }

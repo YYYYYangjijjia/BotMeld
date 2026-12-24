@@ -177,7 +177,10 @@ export function LocalPreviews({ sid }: { sid?: string }) {
   const [version, refresh] = useState(0);
   const [result, set] = useState<Directories>();
   const [failed, fail] = useState(false);
-  const retry = () => refresh((n) => n + 1);
+  const retry = () => {
+    set(undefined);
+    refresh((n) => n + 1);
+  };
   const reset = () => {
     select(new Set());
     show(pageSize);

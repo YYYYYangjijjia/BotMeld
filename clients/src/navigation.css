@@ -430,6 +430,8 @@ html[data-platform=windows] .global:has(> .fold) {
   transform-origin: bottom center;
   transition: opacity 160ms ease, transform 180ms var(--ease-standard), visibility 180ms;
 }
+/* Accept keyboard focus on the opening frame. Defer visibility only on exit. */
+.palette-picker[data-open=true] .palette-panel { transition-property: opacity, transform; }
 .palette-picker[data-open=false] .palette-panel {
   opacity: 0;
   transform: translateY(6px) scale(.96);

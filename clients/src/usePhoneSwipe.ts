@@ -27,7 +27,7 @@ export function rowGesture(row: Element, x: number) {
 }
 
 // Use the same dividing line for pull-to-refresh and page swipes.
-const verticalPan = (dx: number, dy: number) => Math.abs(dy) > Math.abs(dx) * 1.2;
+export const verticalPan = (dx: number, dy: number) => Math.abs(dy) > Math.abs(dx) * 1.2;
 const horizontalPan = (dx: number, dy: number) => Math.abs(dx) >= 8 && !verticalPan(dx, dy);
 
 // Vertical native scrolling cancels pointer events in WKWebView. Claim only

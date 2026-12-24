@@ -122,7 +122,7 @@ export function PanelScope({ route: requested, setRoute, visible, open, children
         visit={page => setRoute({ ...base, ...page, directoryScope: page.directory ? access : undefined })}
         offsets={offsets.current}
         full={route.full}
-        setFull={(full) => setRoute({ ...route, full, tab: full ? route.tab : 'work' })}
+        setFull={(full) => setRoute({ ...route, full })}
         fallback={
           error.error && !cached && !sameProject ? <Loading error={error.error} retry={error.retry} /> : null
         }

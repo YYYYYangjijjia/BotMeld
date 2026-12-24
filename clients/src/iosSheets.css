@@ -96,7 +96,7 @@ html[data-platform=ios] {
     margin: 0;
     & .item { min-height: 44px; padding-block: 8px; }
   }
-  & dialog:is(.phone-options, .message-sheet:has(.sheet-body > .item)) > .sheet-body {
+  & dialog.message-sheet:has(.sheet-body > .item) > .sheet-body {
     display: flex;
     flex-direction: column;
     padding-block: 10px;

@@ -102,6 +102,7 @@ test(
       await button('修改语音快捷键').click();
       await p.keyboard.press('F8');
       await button('保存').click();
+      await p.locator('dialog[open]').waitFor({state:'detached'});
       await field.fill('左旧右');
       await field.evaluate((e: HTMLTextAreaElement) => e.setSelectionRange(1, 2));
       await p.keyboard.down('F8');
@@ -124,6 +125,7 @@ test(
       await sheet.getByRole('switch', { name: '定稿后自动发送' }).check();
       await shot('voice-options');
       await button('保存').click();
+      await p.locator('dialog[open]').waitFor({state:'detached'});
       await field.focus();
       await p.keyboard.down('F8');
       await wait('初稿');
@@ -134,6 +136,7 @@ test(
       await button('语音输入').click({ button: 'right' });
       await sheet.getByLabel('触发方式').selectOption('toggle');
       await button('保存').click();
+      await p.locator('dialog[open]').waitFor({state:'detached'});
       await field.focus();
       await p.keyboard.press('F8');
       await wait('初稿');

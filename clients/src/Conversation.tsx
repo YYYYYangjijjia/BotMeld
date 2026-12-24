@@ -259,7 +259,7 @@ function Header({ toggleLeft, toggleRight, panelOpen }: PaneControls) {
         )}
     </>
   );
-  if (phone) return <PhoneHeader key={m.sessionId} {...{ m, controls, toggleLeft, toggleRight }}
+  if (phone) return <PhoneHeader key={m.sessionId} {...{ m, controls }}
     route={project && assistant && <ProjectRoute project={project} />} />;
   return (
     <header className={'chat-head conversation-head' + (assistant ? ' pet-head' : '')}>
@@ -403,7 +403,7 @@ function SessionNotice({ m }: { m: Member }) {
   const { session, api, online } = useUI();
   const { busy, run } = useAction();
   if (session?.review || session?.recovery)
-    return <SessionRecovery key={session.recovery?.id ?? session.review?.id} m={m} s={session} />;
+    return <SessionRecovery key={session.id + ':' + (session.recovery?.id ?? session.review?.id ?? '')} m={m} s={session} />;
   const archive = m.archived;
   if (!archive && !session?.paused) return session?.threads?.reminder ? <RotationHint key={m.sessionId} m={m} /> : null;
   return (

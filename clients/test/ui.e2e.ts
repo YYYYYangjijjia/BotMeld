@@ -516,14 +516,13 @@ test(
       await p.waitForFunction(() => document.querySelector('main.stage')?.clientWidth === innerWidth);
       assert.ok((await composer.boundingBox())!.height < 50);
       await shot('mobile');
-      await button('更多会话操作').click();
-      await button('切换工作栏').click();
+      await p.locator('.phone-head .project-route').click();
       await p.locator('.right .panel-head').waitFor();
       await shot('mobile-panel');
       assert.ok((await p.locator('aside.right').boundingBox())!.width >= 380);
-      await button('关闭右栏').click();
-      await button('更多会话操作').click();
-      await button('打开导航').click();
+      await p.locator('.right .panel-caption').getByRole('button', {name:'返回',exact:true}).click();
+      await p.locator('.right').waitFor({state:'hidden'});
+      await p.keyboard.press('Control+b');
       await p.locator('.nav-bottom .palette-trigger').click();
       await button('星砚雅青').focus();
       await button('星砚雅青').click();
