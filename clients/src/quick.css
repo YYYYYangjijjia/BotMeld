@@ -140,12 +140,13 @@
   background: var(--bm-phone-list, var(--paper));
 }
 .mobile-page > .scroll {
+  --list-gutter: 14px;
   flex: 1;
   overflow: auto;
   /* Touch panning is resolved at the nearest scroll container. */
   touch-action: pan-y pinch-zoom;
   min-height: 0;
-  padding: 4px 14px 16px;
+  padding: 4px var(--list-gutter) 16px;
 }
 .workspace[data-drag] .mobile-home { --settle: none; }
 .mobile-page:is([data-view='messages'], [data-view='projects']) {
@@ -340,8 +341,32 @@
 .mobile-contact.nested .nav-title small {
   font-size: 12px;
 }
-.mobile-contact .mobile-record:is(:hover, :active):not(:disabled) {
+/* WKWebView can retain :hover after the finger leaves a scrolled row. */
+.mobile-contact .mobile-record[data-pressing] {
   background: var(--soft);
+}
+/* Extend only the paint into the gutters. Keep the tree, rail and hit targets intact. */
+.mobile-contact:has(> .mobile-record[data-pressing]:not([data-quick])) {
+  overflow: visible;
+}
+.mobile-record[data-pressing]:not([data-quick])::after {
+  content: '';
+  position: absolute;
+  inset: 0 calc(-1 * var(--list-gutter)) 0 calc((var(--rail-progress) - 1) * var(--list-gutter));
+  pointer-events: none;
+  z-index: -1;
+  background: var(--soft);
+}
+.mobile-contact.nested .mobile-record[data-pressing]::after {
+  left: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .mobile-contact .mobile-record:hover:not(:disabled) {
+    background: var(--soft);
+  }
+}
+.mobile-contact:not(.revealed) .mobile-record:active {
+  transform: none;
 }
 .mobile-home .mobile-icon {
   display: grid;

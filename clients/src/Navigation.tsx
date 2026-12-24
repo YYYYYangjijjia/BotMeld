@@ -377,7 +377,7 @@ function MobileContact({ member: m, group, nested, afterPins }: {
     : m.recent?.text ?? (nested ? tr('暂无消息') : '');
   const project = m.scope.kind === 'project' && home.projects.find((p) => p.id === m.scope.id);
   const [revealed, reveal] = useState(false);
-  const touch = useRef<{ id: number; x: number; y: number; row: boolean; timer: ReturnType<typeof setTimeout>; unsubscribe: () => void }>(undefined);
+  const touch = useRef<{ id: number; x: number; y: number; row: boolean; timer?: ReturnType<typeof setTimeout>; unsubscribe: () => void }>(undefined);
   const ignoreClick = useRef(false);
   const record = useRef<HTMLButtonElement>(null);
   const summary = useRef<HTMLElement>(null);
@@ -390,6 +390,7 @@ function MobileContact({ member: m, group, nested, afterPins }: {
     return () => observer.disconnect();
   }, [preview]);
   const cancel = () => {
+    record.current?.removeAttribute('data-pressing');
     clearTimeout(touch.current?.timer);
     touch.current?.unsubscribe();
     touch.current = undefined;
@@ -454,14 +455,16 @@ function MobileContact({ member: m, group, nested, afterPins }: {
           if (!ignoreClick.current) menu();
         }}
         onPointerDown={(e) => {
-          if ((!m.quick && !home.conversationPins) || !e.isPrimary) return;
+          if (!e.isPrimary) return;
           ignoreClick.current = false;
           if (e.button !== 0) return;
           cancel();
           const node = e.currentTarget;
           node.setPointerCapture(e.pointerId);
+          if (e.pointerType !== 'mouse') node.setAttribute('data-pressing', '');
           touch.current = { id: e.pointerId, x: e.clientX, y: e.clientY,
-            row: !!m.quick && rowGesture(node, e.clientX), timer: setTimeout(menu, 450),
+            row: !!m.quick && rowGesture(node, e.clientX),
+            timer: m.quick || home.conversationPins ? setTimeout(menu, 450) : undefined,
             unsubscribe: onPhoneBackground(() => {
               ignoreClick.current = true;
               cancel();
@@ -475,7 +478,8 @@ function MobileContact({ member: m, group, nested, afterPins }: {
           if (!start || e.pointerId !== start.id) return;
           const dx = start.x - e.clientX;
           const dy = start.y - e.clientY;
-          if (Math.max(Math.abs(dx), Math.abs(dy)) <= 8) return;
+          if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
+          e.currentTarget.removeAttribute('data-pressing');
           clearTimeout(start.timer);
           ignoreClick.current = true;
           if (!start.row || Math.abs(dy) > Math.abs(dx)) {
