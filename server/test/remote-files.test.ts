@@ -123,7 +123,7 @@ async function registrationFixture(t: TestContext, reviewer = true) {
 }
 
 test('Global Bots on enabled SSH nodes use personal bindings without project opt-in', async t => {
-  const { app, cmd, l, item, save, catalog, script, root, task, worker, access, jobs, calls } =
+  const { app, cmd, l, item, save, catalog, script, root, task, worker, access, jobs, calls, state } =
     await registrationFixture(t, false);
   save({ projectIds: [], selfRegister: [] });
   for (const id of ['study', 'second']) cmd(id, 'bot', { name: id });
@@ -148,8 +148,11 @@ test('Global Bots on enabled SSH nodes use personal bindings without project opt
   assert.doesNotMatch(JSON.stringify(item()), /disk\/Project|private:/);
   const list = () => script('study', 'remote_files', {...base, action: 'list'});
   assert.match(await list(), /keep.txt/);
+  // The tool reply can complete just before its turn releases the session.
+  await until(() => !state('study')?.active);
   full(false);
   assert.match(await list(), /approval_required/);
+  await until(() => !state('study')?.active);
   full(true);
   save({ projectIds: ['study'], selfRegister: ['study'] });
   assert.deepEqual((await catalog()).nodes, []);

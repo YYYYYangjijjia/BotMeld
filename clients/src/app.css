@@ -84,9 +84,9 @@ pre {
   scrollbar-color: color-mix(in srgb, var(--dim) 32%, transparent) transparent;
   overscroll-behavior: contain;
 }
-/* Windows uses space-consuming scrollbars. Vertical viewports opt in via
-   .scroll by default. Horizontal strips shouldn't pay for a vertical rail. */
-:where(html[data-platform=windows]) :where(
+/* Reserve space for vertical scrollbars only in the desktop layout. The
+   phone layout uses full-width swipe and press surfaces even in Electron. */
+:where(html[data-platform=windows] body:has(> #root > .shell[data-caption])) :where(
   .scroll:not(.tabs, .team-roster, .compute-links, .pick-strip, .table-scroll),
   textarea, pre, .welcome, .rotation-hint, .recovery-details, .citation,
   .composer-area, .mention-options, .composer > .board-attributes, .board-log,
