@@ -26,6 +26,10 @@ export function rowGesture(row: Element, x: number) {
   );
 }
 
+// Use the same dividing line for pull-to-refresh and page swipes.
+const verticalPan = (dx: number, dy: number) => Math.abs(dy) > Math.abs(dx) * 1.2;
+const horizontalPan = (dx: number, dy: number) => Math.abs(dx) >= 8 && !verticalPan(dx, dy);
+
 // Vertical native scrolling cancels pointer events in WKWebView. Claim only
 // the initial downward touch at the top. Leave taps, pinches, horizontal
 // swipes and scrolls started further down to their existing handlers.
@@ -61,7 +65,7 @@ export function useHomeRefresh(deck: RefObject<HTMLDivElement | null>, view: Hom
       const dx = Math.abs(event.touches[0].clientX - start.clientX);
       if (!page.dataset.pull) {
         if (Math.max(dx, Math.abs(dy)) < 6) return;
-        if (dy < dx * 1.2 || dy <= 0 || list.scrollTop > 0) return cancel();
+        if (!verticalPan(dx, dy) || dy <= 0 || list.scrollTop > 0) return cancel();
       }
       event.preventDefault();
       // Diminishing travel keeps even a long pull close to the top edge.
@@ -113,10 +117,11 @@ type Drag = {
   lastX: number;
   lastTime: number;
   velocity: number;
-  mode?: 'overview' | 'close' | HomePage;
+  mode?: 'overview' | 'close' | 'edge' | HomePage;
 };
 
 export function usePhoneSwipe(
+  workspace: RefObject<HTMLDivElement | null>,
   page: HomePage | undefined,
   drawer: boolean,
   select: (page: HomePage) => void,
@@ -135,30 +140,53 @@ export function usePhoneSwipe(
     s.nav.style.removeProperty('--drawer-x');
     drag.current = undefined;
   }
+  function finish(id: number, time: number, x?: number) {
+    const s = drag.current;
+    if (!s || s.id !== id) return;
+    reset();
+    if (!page || !s.mode || s.mode === 'edge' || document.hidden || document.querySelector('dialog[open]')) return;
+    // Cancel/lost-capture can report (0, 0). Settle from the last tracked
+    // position, never from those coordinates or a timeout while holding.
+    const distance = (s.mode === 'close' ? -1 : s.sign) * ((x ?? s.lastX) - s.x);
+    const speed = time - s.lastTime <= 90 ? s.sign * s.velocity : 0;
+    const threshold = s.mode === 'close' ? 40 : Math.min(48, s.deck.clientWidth * .1);
+    if (distance < 16 || (speed <= .38 && distance < threshold)) return;
+    if (s.mode === 'overview') setOverview(s.sign > 0);
+    else if (s.mode === 'close') toggle();
+    else select(s.mode);
+  }
   useLayoutEffect(() => {
     if (!page) return;
-    const cancel = () => {
-      reset();
+    const root = workspace.current!;
+    // A pan-y scroller may take over a diagonal drag and cancel pointer
+    // events. Reserve only deliberate single-finger horizontal gestures.
+    const move = (e: TouchEvent) => {
+      const s = drag.current;
+      if (!s || !e.cancelable || e.touches.length !== 1) return;
+      const finger = e.touches[0];
+      if (s.mode || horizontalPan(finger.clientX - s.x, finger.clientY - s.y))
+        e.preventDefault();
     };
+    root.addEventListener('touchmove', move, { passive: false });
+    const cancel = () => reset();
     const unsubscribe = onPhoneBackground(cancel);
     window.addEventListener('blur', cancel);
-    window.addEventListener('resize', cancel);
     return () => {
       unsubscribe();
       reset();
+      root.removeEventListener('touchmove', move);
       window.removeEventListener('blur', cancel);
-      window.removeEventListener('resize', cancel);
     };
-  }, [page, drawer, overview]);
+  }, [workspace, page, drawer, overview]);
 
   const handlers: HTMLAttributes<HTMLDivElement> = {
     onPointerDownCapture(e) {
+      if (!e.isPrimary) return;
       reset();
       swiped.current = false;
       const el = e.target as Element;
       if (
         !page ||
-        !e.isPrimary ||
         e.button !== 0 ||
         el.closest('input,textarea,select,.swipe-buttons,.mobile-tabs,.swatches,[role="slider"]')
       )
@@ -186,24 +214,30 @@ export function usePhoneSwipe(
     onPointerMoveCapture(e) {
       const s = drag.current;
       if (!page || !s || s.id !== e.pointerId) return;
-      const dx = e.clientX - s.x,
-        dy = e.clientY - s.y;
+      const dx = e.clientX - s.x;
       if (!s.mode) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
-        if (Math.abs(dy) > Math.abs(dx) * 1.2) return reset();
-        if (Math.abs(dx) < Math.abs(dy) * 1.1) return;
-        s.sign = dx > 0 ? 1 : -1;
+        const dy = e.clientY - s.y;
+        if (!horizontalPan(dx, dy)) {
+          // Give a curved thumb stroke room to turn before ruling out a swipe.
+          if (Math.abs(dy) >= 18) reset();
+          return;
+        }
         swiped.current = true;
         s.root.setPointerCapture(s.id);
-        if (drawer && dx < 0) s.mode = 'close';
-        else if (!drawer && s.deck.dataset.page === 'messages' && (dx > 0 || overview)) {
+      }
+      // Lock the axis, not the initial direction. Crossing the starting
+      // point can switch between the rail and Projects in the same drag.
+      if (!s.mode || dx * s.sign < 0) {
+        s.sign = dx > 0 ? 1 : -1;
+        s.deck.style.removeProperty('--swipe');
+        s.deck.style.removeProperty('--overview');
+        if (drawer) s.mode = 'close';
+        else if (s.deck.dataset.page === 'messages' && (dx > 0 || overview)) {
           // Use the same distance as the rendered column, including its gutter.
           s.mode = 'overview';
           s.width = s.deck.querySelector<HTMLElement>('.message-rail')!.offsetWidth + 11;
-        }
-        else if (!drawer) s.mode = pageOrder[pageOrder.indexOf(page) + (dx > 0 ? -1 : 1)];
-        if (!s.mode) return reset();
-        if (s.mode !== 'overview' && s.mode !== 'close') {
+        } else {
+          s.mode = pageOrder[pageOrder.indexOf(page) - s.sign] ?? 'edge';
           s.width = s.root.clientWidth;
         }
         s.root.dataset.drag = s.mode;
@@ -212,37 +246,28 @@ export function usePhoneSwipe(
       if (dt > 0) {
         const speed = (e.clientX - s.lastX) / dt;
         s.velocity = dt > 90 ? speed : speed * 0.7 + s.velocity * 0.3;
-        s.lastX = e.clientX;
-        s.lastTime = e.timeStamp;
       }
-      const offset = s.sign * Math.max(0, Math.min(s.width, dx * s.sign));
+      s.lastX = e.clientX;
+      s.lastTime = e.timeStamp;
+      const offset = Math.max(-s.width, Math.min(s.width, dx));
       if (s.mode === 'overview') {
         const progress = Math.max(0, Math.min(1, Number(overview) + dx / s.width));
         s.deck.style.setProperty('--overview', String(progress));
       } else if (s.mode === 'close') {
-        s.nav.style.setProperty('--drawer-x', (drawer ? s.width : 0) + offset + 'px');
-        s.shade.style.setProperty('--shade', String(Number(drawer) + offset / s.width));
-      } else s.deck.style.setProperty('--swipe', String(offset / s.width));
+        const remaining = s.width + Math.min(0, offset);
+        s.nav.style.setProperty('--drawer-x', remaining + 'px');
+        s.shade.style.setProperty('--shade', String(remaining / s.width));
+      } else if (s.mode !== 'edge') s.deck.style.setProperty('--swipe', String(offset / s.width));
     },
     onPointerUpCapture(e) {
-      const s = drag.current;
-      if (!s || s.id !== e.pointerId) return;
-      reset();
-      if (!page || !s.mode || document.querySelector('dialog[open]')) return;
-      const distance = s.sign * (e.clientX - s.x);
-      const speed = e.timeStamp - s.lastTime <= 90 ? s.sign * s.velocity : 0;
-      if (s.mode === 'overview') {
-        const travel = distance + Math.max(-1, Math.min(1, speed)) * 50;
-        if (distance >= 16 && (travel >= s.width / 2 || speed > .38)) setOverview(s.sign > 0);
-        return;
-      }
-      const commit = distance >= 16 && (speed > 0.38 || distance >= (s.mode === 'close' ? 40 : 48));
-      if (s.mode === 'close') {
-        if (commit) toggle();
-      } else if (commit) select(s.mode);
+      finish(e.pointerId, e.timeStamp, e.clientX);
     },
-    onPointerCancelCapture() {
-      reset();
+    onPointerCancelCapture(e) {
+      finish(e.pointerId, e.timeStamp);
+    },
+    onLostPointerCapture(e) {
+      // Ignore the row losing its capture to the workspace.
+      if (e.target === e.currentTarget) finish(e.pointerId, e.timeStamp);
     },
     onTouchEndCapture(e) {
       if (swiped.current && e.cancelable) e.preventDefault();

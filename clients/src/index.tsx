@@ -156,6 +156,7 @@ function Workspace(props: Props) {
   );
   const onHome = phone && !!page;
   const { handlers: swipe, overview, toggleOverview } = usePhoneSwipe(
+    panes.workspace,
     onHome && !stack.length && panes.drawer !== 'right' ? page : undefined,
     panes.drawer === 'left', selectPage, toggleLeft,
   );

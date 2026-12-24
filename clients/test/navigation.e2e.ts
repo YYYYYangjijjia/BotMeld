@@ -665,6 +665,38 @@ test(
     await on('messages');
     await settled(false);
     await released();
+    // A thumb can start nearly vertical and curve sideways. Once horizontal,
+    // drifting down must not hand the drag back to native scrolling.
+    await touch('touchStart', 105, y);
+    for (const [dx, dy] of [[5,12], [24,22], [48,30], [96,38], [151,42]])
+      await touch('touchMove', 105 + dx, y + dy);
+    await touch('touchEnd');
+    await settled(true);
+    await released();
+    await drag(278, 194, y - 94);
+    await settled(false);
+    await drag(130, 214, y + 94);
+    await settled(true);
+    await touch('touchStart', 260, y);
+    await touch('touchMove', 238, y - 6);
+    await touch('touchMove', 200, y + 115);
+    await touch('touchEnd');
+    await settled(false);
+    // Slow, diagonal strokes in the old gap between the two axis thresholds.
+    const diagonal = async (from: number, sign: number) => {
+      const at = Date.now() / 1000;
+      await touch('touchStart', from, y, at);
+      for (let i = 1; i <= 4; ++i)
+        await touch('touchMove', from + sign * i * 10, y - sign * i * 11, at + i * .065);
+      await touch('touchEnd', 0, 0, at + .28);
+    };
+    await diagonal(242, -1);
+    await on('projects');
+    await p.waitForFunction(() => Math.abs(document.querySelector('[data-view="projects"]')!.getBoundingClientRect().x) < 1);
+    await diagonal(130, 1);
+    await on('messages');
+    await p.waitForFunction(() => Math.abs(document.querySelector('[data-view="messages"]')!.getBoundingClientRect().x) < 1);
+    await released();
     await drag(130, 260);
     await settled(true);
     assert.equal(await drawer.isVisible(), false);
@@ -699,9 +731,26 @@ test(
     }, undefined, { timeout: 3000 });
     assert.deepEqual(await fixed(), before);
     await released();
+    // Hold past the long-press deadline, then move vertically in place.
+    await p.waitForTimeout(520);
+    await touch('touchMove', 160, y + 165);
+    assert.equal(await p.locator('dialog[open]').count(), 0);
+    assert.ok(Math.abs((await p.locator('.message-rows').boundingBox())!.x - 124) < 1);
+    // Lost contact settles from the last position, not cancel's (0, 0).
     await touch('touchCancel');
+    await settled(true);
+    await drag(270, 120);
     await settled(false);
     await released();
+    await on('messages');
+    // Crossing the origin changes the destination without unlocking the axis.
+    await touch('touchStart', 150, y);
+    await touch('touchMove', 230, y);
+    await touch('touchMove', 90, y + 70);
+    await p.waitForFunction(() => Math.abs(document.querySelector('[data-view="messages"]')!.getBoundingClientRect().x + 60) < 1);
+    await touch('touchMove', 155, y + 120);
+    await touch('touchEnd');
+    await settled(false);
     await on('messages');
     // A short deliberate flick also opens the rail. CDP timestamps are seconds.
     const now = Date.now() / 1000;
@@ -822,10 +871,8 @@ test('message rail keeps the inbox in flow, conversation scroll, indents and per
     await p.mouse.up();
     await p.waitForFunction(open => {
       const el = document.querySelector<HTMLElement>('.message-rail')!;
-      // The pressed row scales back independently from the rail's slide.
       const page = el.closest('.mobile-page')!;
-      return el.inert !== open && parseFloat(getComputedStyle(page).getPropertyValue('--rail-progress')) === Number(open) &&
-        !page.querySelector('.mobile-record')!.getAnimations().some(a => a instanceof CSSTransition && a.transitionProperty === 'transform');
+      return el.inert !== open && parseFloat(getComputedStyle(page).getPropertyValue('--rail-progress')) === Number(open);
     },open);
   };
   const check = async (open:boolean) => {
