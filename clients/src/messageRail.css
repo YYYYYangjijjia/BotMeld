@@ -110,15 +110,33 @@
   justify-items: center;
 }
 
-/* Use the existing row geometry and the existing separator at the pin boundary.
-   Short text always stays fully opaque. */
-.message-rows .mobile-contact[data-after-pins] .mobile-record::before {
-  border: 0;
-  height: 1.5px;
-  color: var(--bm-text-button, var(--accent));
-  background: linear-gradient(to right, color-mix(in srgb, currentColor 22%, transparent),
-    currentColor 43%, currentColor 57%, color-mix(in srgb, currentColor 22%, transparent));
+/* Only the pin boundary spans the avatar. Do not clip the 1px ends at the corners. */
+.message-rows .mobile-contact[data-after-pins] {
+  margin-top: 3px;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
 }
+.message-rows .mobile-contact[data-after-pins] .mobile-record { padding-top: 13px; }
+.message-rows .mobile-contact[data-after-pins] .mobile-record::before,
+.message-rows .mobile-contact[data-after-pins]:has(> .mobile-record[data-quick])::before {
+  inset: 0 0 auto 0;
+  border: 0;
+  height: 1px;
+  color: var(--bm-text-button, var(--accent));
+  background: linear-gradient(to right,
+    color-mix(in srgb, currentColor 10%, transparent),
+    color-mix(in srgb, currentColor 38%, transparent) 14%,
+    color-mix(in srgb, currentColor 38%, transparent) 86%,
+    color-mix(in srgb, currentColor 10%, transparent));
+}
+/* A Solo row translates to expose actions. Keep its one separator on the stationary wrapper. */
+.message-rows .mobile-contact[data-after-pins]:has(> .mobile-record[data-quick])::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+}
+.message-rows .mobile-contact[data-after-pins] .mobile-record[data-quick]::before { content: none; }
 .message-rows .preview:not(:has(.badge)) { padding-inline-end: 28px; }
 .message-rows .preview small[data-overflow] {
   --tail: min(48%, 3.4em);
