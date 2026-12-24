@@ -17,14 +17,14 @@
 </p>
 
 <p align="center">
-  <a href="https://yyyyyangjijjia.github.io/BotMeld/"><strong>Live demo</strong></a> &nbsp;·&nbsp;
+  <a href="https://yyyyyangjijjia.github.io/BotMeld/"><strong>Demo</strong></a> &nbsp;·&nbsp;
   <a href="#get-started">Get started</a> &nbsp;·&nbsp;
-  <a href="README.zh-CN.md">简体中文</a>
+  <a href="README.zh-CN.md">Chinese</a>
 </p>
 
-<p align="center"><strong>Your Bots stay. Models, engines, and sessions can change.</strong></p>
+<p align="center"><img src="clients/public/mark.svg" width="24" height="24" align="center" alt=""> <strong>Your server. Your AI team.</strong></p>
 
-Build a personal AI team with **Codex, Claude Code and Antigravity**. Run one or more engines on your Linux server. Start a task at your desk and pick it up on your phone.
+Host BotMeld on Linux. You control engine installation, account sign-in and tool permissions. Use **Codex, Claude Code and Antigravity** individually or together. Start work at your desk and pick it up on your phone.
 
 <p align="center">
   <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">
@@ -32,14 +32,14 @@ Build a personal AI team with **Codex, Claude Code and Antigravity**. Run one or
       <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/hero-en-phone-dark.png">
       <source media="(max-width: 600px)" srcset="docs/images/hero-en-phone.png">
       <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-en-dark.png">
-      <img src="docs/images/hero-en.png" width="100%" alt="Alice helps plan a presentation while a Worker asks how to handle three incomplete records.">
+      <img src="docs/images/hero-en.png" width="100%" alt="Desktop and mobile views of Alice’s chat. A Worker asks about three incomplete records while the project map shows the team at work.">
     </picture>
   </a>
   <br>
-  <sub>Client with sample data · <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">Try Alice’s chat in the Chinese demo</a></sub>
+  <sub>Sample data · <a href="docs/images/hero-en.png">Rose Noir</a> / <a href="docs/images/hero-en-dark.png">Jade</a> · <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">Try Alice’s chat in the Chinese demo</a></sub>
 </p>
 
-[Linux server & Windows client](https://github.com/YYYYYangjijjia/BotMeld/releases/latest) · [Install on iOS](docs/ios-install.md) · [Release notes](https://github.com/YYYYYangjijjia/BotMeld/releases)
+[Set up the Linux server](docs/install-agent.md) · [Download for Windows](https://github.com/YYYYYangjijjia/BotMeld/releases/latest) · [Install on iOS](docs/ios-install.md) · [Release notes](https://github.com/YYYYYangjijjia/BotMeld/releases)
 
 ## One conversation, three teammates
 
@@ -57,11 +57,20 @@ Build a personal AI team with **Codex, Claude Code and Antigravity**. Run one or
 <strong>Bob · Data analyst</strong><br>
 “I’ll run the analysis with and without those records and post the comparison on the board.”</p>
 
-You can keep planning the slides with Alice. The Worker’s question comes back to that same conversation. Tap **Answer** on your phone, or open **Work** to step in. Alice brings you the findings. The full report stays in the project folder.
+The Worker’s question comes back to Alice’s chat. Tap **Answer** on your phone and keep planning the slides. Open the task to talk to the Worker directly.
 
-[Explore the demo](https://yyyyyangjijjia.github.io/BotMeld/#chat=a) · Tap Alice’s portrait to see her work, then the project name to see the team. The prototype simulates interactions and stores some input in your browser. Use sample data only.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/activity-en-dark.gif">
+    <img src="docs/images/activity-en.gif" width="100%" alt="A click switches the floating status bar from Bob’s analysis to Clara’s search. A tap wakes the pet, then a drag and release sends it bouncing over the bar.">
+  </picture>
+  <br>
+  <sub>Windows · Click the bar to cycle through tasks. Ctrl-click to open a task’s chat. Wake the pet with a click, then drag and release it.</sub>
+</p>
 
-## One Bot, multiple engines
+[Try the Chinese demo](https://yyyyyangjijjia.github.io/BotMeld/#chat=a) · Select Alice’s portrait to see her work or the project name to see the team. The demo saves some input in your browser. Use sample data only.
+
+## Switch engines, keep the same Bot
 
 Plan an experiment with Alice in Claude Code. Switch to Codex for the analysis script. When you switch back, BotMeld resumes the original session when available and shares what changed. Alice can [look up earlier decisions](docs/work-continuity.md).
 
@@ -80,7 +89,7 @@ Alice can [assign one Worker per engine](docs/server-work.md), check the reports
 
 [Set a default model per engine](server/README.md) and override it for a member or task. Codex and Claude Code support separate reasoning effort settings. For Antigravity, choose a model variant that includes the effort level.
 
-- **Idle compaction.** BotMeld can compact idle sessions automatically when the expected savings justify it. This is on by default for Claude Code and off for Codex and Antigravity.
+- **Idle compaction.** When usage and idle time meet the configured thresholds, BotMeld can request compaction once per completed turn. This is on by default for Claude Code and off for Codex and Antigravity.
 - **Fresh Worker sessions.** BotMeld considers a switch if context usage stays high after repeated compactions. For Claude Code and Antigravity, it also checks after 24 hours of inactivity.
 
 Adjust [session policies](docs/work-continuity.md) globally, by project or by member. Each engine keeps its own context safeguards.
@@ -89,21 +98,31 @@ Adjust [session policies](docs/work-continuity.md) globally, by project or by me
 
 ## Chats, Bots and teams
 
-- **New chat** keeps its own history. Hide or archive the conversation, or pass a promising idea to a regular assistant.
+- **Solo chats** keep a separate history. Hide or archive a chat, or pass a promising idea to a regular assistant.
 - **Global Bots** can track markets or find new research papers. Each keeps its own preferences, schedules and conversation.
-- **Project teams** can [pick up an existing folder](docs/project-integration.md) and read [native sessions](docs/desktop-native-sessions.md) you authorize. Mention several Bots on the [shared board](docs/server-work.md#共享板与唤醒). The original post shows who replied. Open each chat for the full answer. Use [project subscriptions](docs/board-coordination.md) to follow topics and coordinate incident response.
+- **Project teams** can [work in an existing folder](docs/project-integration.md). Give selected members read-only access to [native sessions](docs/desktop-native-sessions.md). Sending messages requires separate permission.
+- **Shared boards** let you [mention several teammates](docs/server-work.md#共享板与唤醒) and see who replied. Bots can [subscribe to project updates](docs/board-coordination.md), post findings and link to full reports in the project folder.
 
 ### Away from your desk
 
 [Schedule a Monday reading list](docs/work-continuity.md). The schedule survives engine changes, fresh sessions and server restarts. Simple reminders run without calling a model.
 
-An overnight experiment can run as an [independent background job](docs/server-work.md#任务恢复与后台作业). Pause the Worker while the experiment keeps running. Check [remote GPU activity and task progress](docs/monitoring.md#项目计算资源) on your phone before deciding whether to stop the job.
+Run an overnight experiment as an [independent background job](docs/server-work.md#任务恢复与后台作业). You can pause the Worker and leave the experiment running. On your phone, [inspect a GPU process](docs/monitoring.md#项目计算资源) to see its linked project, owner and task.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/work-en-dark.png">
+    <img src="docs/images/work-en.png" width="100%" alt="The collaboration map shows delegations, assignments and mentions. The GPU panel links a running process to Bob’s analysis task.">
+  </picture>
+  <br>
+  <sub>The map traces assignments and mentions. A +1 marks one archived Worker. The GPU panel shows how much memory Bob’s task is using.</sub>
+</p>
 
 <details>
 <summary>More features and guides</summary>
 
 - [Skills and MCP](docs/capability-discovery.md) · Find a shared method, an authorized tool or a teammate with the right expertise.
-- [Task permissions](docs/server-work.md) · Bots can approve actions within their authority. Task-specific command access expires on reassignment or acceptance.
+- [Task permissions](docs/server-work.md) · A Bot can approve actions within its authority. Workers can ask in advance and continue independent work. A blocked native tool call still has to wait.
 - [Protected services](docs/protected-services.md) · Ask a Bot to identify critical services and their dependencies on your server. Review the changes on a management device. Read-only status checks stay available.
 - [Usage](docs/engine-usage.md) · Inspect tokens, cache reads and writes, and session restores by engine, member or task.
 - [Dictation](docs/speech-server.md) and [file previews](docs/file-previews.md) · Watch your words appear as you speak. Open reports, spreadsheets and images in the client.
@@ -130,7 +149,7 @@ https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/main/docs/install-agent
 
 **[PC · Download Windows x64](https://github.com/YYYYYangjijjia/BotMeld/releases/latest)**
 
-Choose Setup for updates or extract the portable ZIP. Use SSH without a domain, connect over HTTPS, or select Local for a port already forwarded to this PC. Windows preview packages are unsigned. [Check the source and SHA-256 digest](clients/README.md#第一次在-windows-上使用).
+Choose the Setup installer for updates or extract the portable ZIP. Use SSH without a domain, connect over HTTPS, or select Local for a port already forwarded to this PC. Windows preview packages are unsigned. [Check the source and SHA-256 digest](clients/README.md#第一次在-windows-上使用).
 
 **[Mobile · Install the iOS developer build](docs/ios-install.md)**
 
