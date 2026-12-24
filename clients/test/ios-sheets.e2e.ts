@@ -1,7 +1,7 @@
 // Run after build:ui with Playwright WebKit installed. Exercise the iOS adapter
 // against a loopback fixture without loading a Keychain or contacting a device.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { until } from '../../server/test/util.ts';
 import { join } from 'node:path';
@@ -29,34 +29,14 @@ async function swipe(target: Locator, dx: number, dy: number, from = 40) {
   }, [dx,dy,from]);
 }
 
-test('iOS project panels return by level and sheets stay selectable only where intended', {timeout: 230000}, async t => {
-  const s = await connected(t, Date.now, [], undefined, {chatEngines:engineFixture(t), harness:{}});
-  t.after(() => s.server.close());
-  const project = s.cmd('home', 'project', {
-    projectId:'study', name:'Study', coordinatorName:'Alice',
-    team:['Atlas','Sophia','Iris','Nova','Athena'].map(name => ({name, title:'项目成员的完整分工'})),
-  });
-  s.cmd('home', 'project', {projectId:'long', name:'General_Control', coordinatorName:'Iric'});
-  const root = s.w.files.workspace({kind:'project', id:'study'});
-  mkdirSync(join(root,'drafts','notes'), {recursive:true});
-  writeFileSync(join(root,'drafts','notes','test.md'), '# Hello');
-  const report = s.task(project.sessionId!, '项目报告', 'deliver');
-  await until(() => !!s.l.task(report).reports.length);
-  await s.chat(project.sessionId, 'Hello');
-  s.cmd('notes', 'chat', {name:'会议笔记'});
-  await s.chat('notes', '会议笔记');
+async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connected>>) {
   const device = await s.pair('ios', true);
   const browser = await webkit.launch({executablePath: webkit.executablePath()});
   t.after(() => browser.close());
   const adapter = await build({
     write:false, bundle:true, format:'iife', platform:'browser', entryPoints:['./src/mobile.ts'], globalName:'fixture',
   });
-  for (const [width, height] of [[375,667], [393,852], [320,568], [430,932]]) {
-    const at = Date.now()+150;
-    const timers = ['核对表格', '整理报告', '核实时间', '检查合成帧边缘清晰度，记录异常帧编号。', '查看实验结果'].map((text,i) =>
-      s.app.work.board.command({kind:'remind',id:'phoneTimer'+width+'t'+i,sessionId:project.sessionId,mode:'alert',text,at}));
-    await until(() => Date.now() >= at);
-    await s.app.sweep();
+  return async (width:number, height:number, palette:string, dark:boolean) => {
     const page = await browser.newPage({viewport:{width,height}, isMobile:true, hasTouch:true, deviceScaleFactor:2});
     page.setDefaultTimeout(6500);
     const errors: Error[] = [];
@@ -83,8 +63,8 @@ test('iOS project panels return by level and sheets stay selectable only where i
           return {data: await window.respond(args)};
         }
       });
-      localStorage.setItem('dark', '${height === 852}');
-      localStorage.setItem('palette', '${width === 430 ? 'berry' : width === 320 ? 'mist' : 'inkrose'}');
+      localStorage.setItem('dark', '${dark}');
+      localStorage.setItem('palette', '${palette}');
     `});
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
@@ -95,6 +75,108 @@ test('iOS project panels return by level and sheets stay selectable only where i
     const shot = async (name:string) => {
       if (process.env.BM_SCREENSHOTS) await page.screenshot({path:join(process.env.BM_SCREENSHOTS, width+'-'+name+'.png')});
     };
+    return {page,shot,errors};
+  };
+}
+
+test('iOS pin boundary spans the full list while Solo slides and project members expand', {timeout:90000}, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.w.register('anna', '我的小助手');
+  const project = s.cmd('home','project',{projectId:'work', name:'Work4', coordinatorName:'Alice',
+    team:['Atlas','Sophia','Nova'].map(name=>({name,title:'项目成员'}))});
+  await s.chat('anna','新的文献摘要已经整理好了。');
+  await s.chat(project.sessionId,'已和大家对齐，下午继续推进。');
+  await until(() => s.replies(project.sessionId).at(-1)?.status === 'complete');
+  s.cmd('anna','pinConversation',{pinned:true});
+  s.cmd('notes','chat',{name:'会议笔记'});
+  await s.chat('notes','明天的会议议程');
+  await until(() => s.replies('notes').at(-1)?.status === 'complete');
+  const phone = await phoneFixture(t,s);
+  for (const [width,height] of [[375,667],[393,852]]) {
+    for (const palette of ['inkrose','mist','berry']) {
+      const {page,shot,errors} = await phone(width,height,palette,palette==='mist');
+      const boundary = page.locator('.message-rows > [data-after-pins]');
+      const solo = boundary.locator('.mobile-record[data-quick]');
+      await solo.waitFor();
+      const check = async () => {
+        assert.equal(await boundary.count(),1);
+        const layout = await boundary.evaluate(el => {
+          const inbox = document.querySelector('.mobile-inbox')!.getBoundingClientRect();
+          const list = el.parentElement!;
+          const end = getComputedStyle(list,'::after');
+          const record = el.querySelector('.mobile-record')!;
+          const line = getComputedStyle(record.hasAttribute('data-quick') ? el : record,'::before');
+          return {
+            edges:[el,list].every(n => {
+              const box = n.getBoundingClientRect();
+              return Math.abs(box.left-inbox.left)<.5 && Math.abs(box.right-inbox.right)<.5;
+            }),
+            end:end.borderTopWidth, width:parseFloat(line.width), expected:inbox.width,
+            left:line.left,height:line.height,border:line.borderTopWidth,gradient:line.backgroundImage,
+            count:[el,record].filter(n=>!['none','normal'].includes(getComputedStyle(n,'::before').content)).length,
+          };
+        });
+        assert.ok(layout.edges && Math.abs(layout.width-layout.expected)<.5, JSON.stringify(layout));
+        assert.equal(layout.end,'1px');
+        assert.equal(layout.left,'0px');
+        assert.equal(layout.height,'1px');
+        assert.equal(layout.border,'0px');
+        assert.equal(layout.count,1);
+        assert.ok(layout.gradient.includes('linear-gradient'));
+      };
+      await check();
+      const pos=(await solo.boundingBox())!;
+      await page.mouse.move(pos.x+pos.width-20,pos.y+24);
+      await page.mouse.down();
+      await page.mouse.move(pos.x+pos.width-112,pos.y+24,{steps:8});
+      await check();
+      await page.mouse.up();
+      await page.locator('.mobile-contact.revealed').waitFor();
+      await solo.evaluate(async el=>{await Promise.all(el.getAnimations().map(a=>a.finished));});
+      await check();
+      await shot(palette+'-swipe');
+      await solo.tap();
+      await page.getByRole('button',{name:'展开 Work4 的对话'}).tap();
+      await page.locator('.mobile-contact.nested').first().waitFor();
+      await check();
+      await shot(palette+'-expanded');
+      // Hide Solo chats. The project row now owns the pin boundary.
+      await page.getByRole('button',{name:'隐藏独立对话',exact:true}).tap();
+      await boundary.locator('.mobile-record:not([data-quick])').waitFor();
+      await check();
+      await shot(palette+'-boundary');
+      assert.deepEqual(errors,[]);
+      await page.close();
+    }
+  }
+});
+
+test('iOS project panels return by level and sheets stay selectable only where intended', {timeout: 230000}, async t => {
+  const s = await connected(t, Date.now, [], undefined, {chatEngines:engineFixture(t), harness:{}});
+  t.after(() => s.server.close());
+  const project = s.cmd('home', 'project', {
+    projectId:'study', name:'Study', coordinatorName:'Alice',
+    team:['Atlas','Sophia','Iris','Nova','Athena'].map(name => ({name, title:'项目成员的完整分工'})),
+  });
+  s.cmd('home', 'project', {projectId:'long', name:'General_Control', coordinatorName:'Iric'});
+  const root = s.w.files.workspace({kind:'project', id:'study'});
+  mkdirSync(join(root,'drafts','notes'), {recursive:true});
+  writeFileSync(join(root,'drafts','notes','test.md'), '# Hello');
+  const report = s.task(project.sessionId!, '项目报告', 'deliver');
+  await until(() => !!s.l.task(report).reports.length);
+  await s.chat(project.sessionId, 'Hello');
+  s.cmd('notes', 'chat', {name:'会议笔记'});
+  await s.chat('notes', '会议笔记');
+  const phone = await phoneFixture(t,s);
+  for (const [width, height] of [[375,667], [393,852], [320,568], [430,932]]) {
+    const at = Date.now()+150;
+    const timers = ['核对表格', '整理报告', '核实时间', '检查合成帧边缘清晰度，记录异常帧编号。', '查看实验结果'].map((text,i) =>
+      s.app.work.board.command({kind:'remind',id:'phoneTimer'+width+'t'+i,sessionId:project.sessionId,mode:'alert',text,at}));
+    await until(() => Date.now() >= at);
+    await s.app.sweep();
+    const {page,shot,errors} = await phone(width,height,
+      width === 430 ? 'berry' : width === 320 ? 'mist' : 'inkrose', height === 852);
     const sheet = page.locator('dialog.sheet[open]');
     const button = (name: string) => page.getByRole('button', {name, exact:true});
     const expectSheet = async (fraction: number) => {
