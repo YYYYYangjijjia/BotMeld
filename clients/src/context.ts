@@ -111,6 +111,7 @@ export const themes = [
 export type Theme = typeof themes[number][0];
 type Workspace = {
   phone: boolean;
+  directory?: ReturnType<typeof import('./directoryOrder.ts').useDirectoryOrder>;
   ambient?: ReturnType<typeof import('./Ambient.tsx').useAmbient>;
   titlePet?: { enabled: boolean; set(enabled: boolean): void };
   client: Client;

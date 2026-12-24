@@ -24,6 +24,7 @@ import {
   Inbox,
   LayoutDashboard,
   LoaderCircle,
+  LockKeyhole,
   Moon,
   PanelLeft,
   MoreHorizontal,
@@ -38,6 +39,7 @@ import {
 import type { Attention, Member, Project } from './api.ts';
 import { caption, useUI, type HomePage } from './context.ts';
 import { MonitorDock, MonitorSummary } from './Monitors.tsx';
+import { ordered, useDirectoryDrag, useProjectBots } from './directoryOrder.ts';
 import { MessageRail } from './MessageRail.tsx';
 import { UpdateEntry } from './Updates.tsx';
 import { Avatar, Badge, Icon, Logo, ProjectIcon, Swatches, Time } from './shared.tsx';
@@ -136,7 +138,9 @@ function Contact({ member: m, large = false, coordinator = false }: {
           {!pending && !unread && m.busy && (!m.taskStatus || m.taskStatus === 'running') && (
             <span className="busy-dot" aria-label={tr("工作中")} />
           )}
-          {projectBot && coordinator && <small className="nav-lead" data-hint={tr('项目协调者')}>{tr('协调')}</small>}
+          {projectBot && coordinator && <small className="nav-lead" data-hint={tr('项目协调者')}>
+            <LockKeyhole size={12} aria-hidden="true" />{tr('协调')}
+          </small>}
         </span>
         {canFold ? (
           <Icon
@@ -160,16 +164,14 @@ function Contact({ member: m, large = false, coordinator = false }: {
   );
 }
 function Team({ p }: { p: Project }) {
-  const { open, home, members, showProject, current } = useUI();
+  const { open, home, showProject, current, directory } = useUI();
   const [collapsed, set] = useState(false);
-  const bots = members.filter(
-    (m) => m.role === 'bot' && m.scope.kind === 'project' && m.scope.id === p.id && !m.archived,
-  );
+  const bots = useProjectBots(p);
   const manager = bots.find((m) => m.id === p.coordinatorId);
   const active = current?.scope.kind === 'project' && current.scope.id === p.id;
 
   return (
-    <div className={'team' + (active ? ' current' : '')}>
+    <div className={'team' + (active ? ' current' : '')} data-order-group="projects" data-order-id={directory && p.id}>
       <div className="project-title">
         <button onClick={() => showProject(p)} aria-description={p.name + tr(' · 项目工作面板')}>
           <ProjectIcon p={p} />
@@ -192,7 +194,9 @@ function Team({ p }: { p: Project }) {
       </div>
       <Reveal open={!collapsed} className="project-list">{() => (<>
           {bots.map((m) => (
-            <Contact key={m.id} member={m} coordinator={m === manager} />
+            <div key={m.id} data-order-group={'team:' + p.id} data-order-id={directory && m !== manager ? m.id : undefined}>
+              <Contact member={m} coordinator={m === manager} />
+            </div>
           ))}
           {manager && (
             <button className="board-shortcut" onClick={() => showProject(p, 'board')}>
@@ -205,7 +209,8 @@ function Team({ p }: { p: Project }) {
   );
 }
 export function Navigation({ close, collapse, caption }: { close: () => void; collapse?: () => void; caption: boolean }) {
-  const { data, home, open, members, dark, setDark, online } = useUI();
+  const { data, home, open, members, dark, setDark, online, directory } = useUI();
+  const drag = useDirectoryDrag();
   const globals = members.filter(
     (m) => (m.role === 'bot' || m.direct) && m.scope.kind === 'private' && !m.archived && !m.quick,
   );
@@ -246,7 +251,7 @@ export function Navigation({ close, collapse, caption }: { close: () => void; co
           {tr("附件缓存")}
         </button>
       </div>
-      <div className="directory scroll">
+      <div className="directory scroll" {...drag}>
         {conversations.length > 0 && (
           <div className="quick-shortlist">
             {conversations.slice(0, 5).map((m) => (
@@ -256,7 +261,11 @@ export function Navigation({ close, collapse, caption }: { close: () => void; co
         )}
         <Section title={tr("全局助手")} label={tr("新建全局助手")} add={() => open({ kind: 'newBot' })}>
           {globals.length ? (
-            globals.map((m) => <Contact key={m.id} large member={m} />)
+            ordered(globals, directory?.orders.globals).map((m) => (
+              <div key={m.id} data-order-group="globals" data-order-id={directory && m.id}>
+                <Contact large member={m} />
+              </div>
+            ))
           ) : (
             <button className="placeholder" onClick={() => open({ kind: 'newBot' })}>
               <Plus size={14} />
@@ -271,7 +280,7 @@ export function Navigation({ close, collapse, caption }: { close: () => void; co
           connect={data.account?.manage ? () => open({ kind: 'repositories' }) : undefined}
         >
           {home.projects.length ? (
-            home.projects.map((p) => <Team key={p.id} p={p} />)
+            ordered(home.projects, directory?.orders.projects).map((p) => <Team key={p.id} p={p} />)
           ) : (
             <button className="placeholder" onClick={() => open({ kind: 'newProject' })}>
               <Plus size={14} />

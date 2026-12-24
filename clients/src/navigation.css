@@ -51,6 +51,37 @@
 .nav-group {
   margin-top: 23px;
 }
+.directory :is(.nav-group, .project-list, [data-order-id]) { position: relative; }
+.directory [data-lifted] {
+  z-index: 3;
+  border-radius: 11px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--accent), 0 7px 20px color-mix(in srgb, var(--ink) 16%, transparent);
+}
+.directory [data-lifted] button { cursor: grabbing; }
+.nav-lead svg {
+  position: absolute;
+  right: calc(100% + 3px);
+  top: 1px;
+  opacity: 0;
+  color: var(--accent);
+}
+.project-list[data-sorting] .nav-lead svg { opacity: 1; }
+.project-list[data-sorting] .nav-lead {
+  background: var(--accent);
+  color: var(--bm-accent-ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .directory [data-sorting] > [data-order-id]:not([data-lifted]) {
+    transition: translate 165ms var(--ease-standard);
+  }
+  .directory [data-lifted] { animation: nav-lift 160ms var(--ease-standard); }
+  .nav-lead, .nav-lead svg { transition: color 140ms, background 140ms, opacity 140ms; }
+}
+@keyframes nav-lift {
+  from { scale: .985; box-shadow: 0 0 0 transparent; }
+  70% { scale: 1.012; }
+}
 .nav-group > .label {
   display: flex;
   align-items: center;
@@ -187,6 +218,7 @@
   display: none;
 }
 .nav-lead {
+  position: relative;
   color: var(--bm-text-button, var(--accent));
   background: var(--tint);
   border-radius: 10px;

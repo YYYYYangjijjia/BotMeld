@@ -34,6 +34,7 @@ import { providerName, type Member, type Task } from './api.ts';
 import { caption, memberName, openTask, status, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
 import { TextChevron, Avatar, Badge, Empty, Icon, ProjectIcon, Row, Time } from './shared.tsx';
 import { IssueRow } from './Questions.tsx';
+import { useProjectBots } from './directoryOrder.ts';
 import { BoardPanel } from './Board.tsx';
 import { ReportView } from './Work.tsx';
 import { AttachmentShelf } from './Attachments.tsx';
@@ -174,7 +175,8 @@ function Pending() {
   );
 }
 function Roster() {
-  const { home, data, project, go, open, show } = useUI();
+  const { home, data, project, go, open, show, directory } = useUI();
+  const bots = useProjectBots(project);
   if (!project) return null;
   return (
     <Group
@@ -185,10 +187,11 @@ function Roster() {
         </button>
       }
     >
-      <div className="mini-team team-roster scroll">
-        {teamBots(home, project).map((m) => (
+      <div className="mini-team team-roster scroll" ref={directory?.roster} data-order-group={'team:' + project.id}>
+        {bots.map((m) => (
           <button
             key={m.id}
+            data-roster-id={m.id}
             onClick={() => go(m.sessionId)}
             aria-current={m.sessionId === data.selected}
             aria-description={[tr('与 ') + m.name + tr(' 聊天'), project.coordinatorId === m.id && tr('协调者'), m.title]
