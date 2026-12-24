@@ -500,7 +500,6 @@
   content: '';
   display: block;
   border-top: 1px solid var(--line);
-  opacity: .8;
 }
 .mobile-record .scope-tag {
   max-width: 37%;

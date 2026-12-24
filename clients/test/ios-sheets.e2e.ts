@@ -105,6 +105,7 @@ test('iOS pin boundary spans the full list while Solo slides and project members
           const inbox = document.querySelector('.mobile-inbox')!.getBoundingClientRect();
           const list = el.parentElement!;
           const end = getComputedStyle(list,'::after');
+          const regular = list.querySelector('.mobile-contact + .mobile-contact:not([data-after-pins]) > .mobile-record')!;
           const record = el.querySelector('.mobile-record')!;
           const line = getComputedStyle(record.hasAttribute('data-quick') ? el : record,'::before');
           return {
@@ -112,13 +113,17 @@ test('iOS pin boundary spans the full list while Solo slides and project members
               const box = n.getBoundingClientRect();
               return Math.abs(box.left-inbox.left)<.5 && Math.abs(box.right-inbox.right)<.5;
             }),
-            end:end.borderTopWidth, width:parseFloat(line.width), expected:inbox.width,
+            end:end.borderTopWidth, opacity:end.opacity, color:end.borderTopColor,
+            regular:getComputedStyle(regular,'::before').borderTopColor,
+            width:parseFloat(line.width), expected:inbox.width,
             left:line.left,height:line.height,border:line.borderTopWidth,gradient:line.backgroundImage,
             count:[el,record].filter(n=>!['none','normal'].includes(getComputedStyle(n,'::before').content)).length,
           };
         });
         assert.ok(layout.edges && Math.abs(layout.width-layout.expected)<.5, JSON.stringify(layout));
         assert.equal(layout.end,'1px');
+        assert.equal(layout.opacity,'1');
+        assert.equal(layout.color,layout.regular);
         assert.equal(layout.left,'0px');
         assert.equal(layout.height,'1px');
         assert.equal(layout.border,'0px');
