@@ -2,6 +2,7 @@
 // sessions receive workspace tools. Discovery and quick chats remain isolated.
 import { claudeContext, compactSilenceMs, type ContextReading, type CompactResult } from './context-policy.ts';
 import { claudeAdvanced, watchClaudeBoundary } from './native/claude.ts';
+import { compactAgy } from './native/agy-compact.ts';
 import { PromptMeter } from './usage-meter.ts';
 import type { InlineImage } from './materials.ts';
 import { intentPolicy, parseIntent, type Intent } from './codex/intent.ts';
@@ -275,6 +276,7 @@ export class ChatSession {
   private nativeCompact?: string;
   private cacheMinutes?: number;
   private acpReading?: ContextReading;
+  private agyLogin?: string;
   private meter = new PromptMeter();
   private closed = false;
   private closing?: Promise<boolean>;
@@ -532,6 +534,7 @@ export class ChatSession {
     );
     if (!existsSync(scope)) throw new Fault('login_required', 409);
     const login = digest([directory(cwd), stamp(scope, true)]);
+    this.agyLogin = login;
     this.accountKey = login;
     const previous = params.saved ?? params.rotatingFrom;
     if (previous && previous.accountKey !== login) {
@@ -773,6 +776,31 @@ export class ChatSession {
 
   get canCompact() {
     return this.compactCommand === true && !this.closed && !this.maintenance;
+  }
+
+  async compactInTerminal(project: string, beforeSubmit: () => void) {
+    if (!this.wire || this.busy || this.closed || this.canCompact || !this.tools || !this.options.antigravityWorkspaceResume)
+      throw new Fault('native_unsupported', 409);
+    const cli = this.options.antigravity ?? {};
+    const env = personalEnv(cli);
+    const work = this.tools.config.cwd;
+    const scope = join(env.XDG_CONFIG_HOME || join(env.HOME!, '.config'), 'antigravity/credential-user-scope');
+    const verify = () => {
+      if (digest(directory(work)) !== project) throw new Fault('native_changed', 409);
+      if (existsSync(join(env.HOME!, '.gemini/config/hooks.json'))) throw new Fault('native_unverified');
+    };
+    if (!await this.close()) throw new Fault('exit_unconfirmed', 409);
+    const base = workspace(this.options.root, 'antigravity');
+    if (digest([directory(base), stamp(scope, true)]) !== this.agyLogin) throw new Fault('profile_changed', 409);
+    verify();
+    const cwd = workspace(join(this.options.root, 'compact'), 'antigravity');
+    return compactAgy(cli, cwd, this.threadId, () => {
+      // agy recreates the scope file during startup. Never read it or
+      // replace the account key that owns this thread's history.
+      stamp(scope, true);
+      verify();
+      beforeSubmit();
+    });
   }
 
   // A maintenance-only host has no user turn to wait for. Give session/load

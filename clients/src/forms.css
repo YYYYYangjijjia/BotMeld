@@ -308,6 +308,33 @@ body:has(> #root > .shell[data-caption]) {
   padding-bottom: 17px;
   background: var(--paper);
 }
+/* Let the dialog provide a single glass surface. Only shield content that
+   scrolls behind pinned actions, including forms inside tabbed sheets. */
+@media (min-width: 760px) {
+  body:has(> #root > .shell[data-caption]) .sheet .form > .actions:last-child {
+    /* Leave a pixel for fractional scroll rounding at the natural end. */
+    bottom: -21px;
+    container-type: scroll-state;
+    background: transparent;
+    border-top-color: transparent;
+  }
+  body:has(> #root > .shell[data-caption]) .sheet-section .form > .actions:last-child {
+    bottom: -6px;
+  }
+  @container scroll-state(stuck: bottom) {
+    .sheet .form > .actions:last-child::before {
+      content: '';
+      position: absolute;
+      inset: -6px -16px 0;
+      z-index: -1;
+      pointer-events: none;
+      background: var(--paper);
+      mask-image: linear-gradient(transparent, black 17px),
+        linear-gradient(to right, transparent, black 16px, black calc(100% - 16px), transparent);
+      mask-composite: intersect;
+    }
+  }
+}
 .update-panel progress {
   width: 100%;
   accent-color: var(--accent);

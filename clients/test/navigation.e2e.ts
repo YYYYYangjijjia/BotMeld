@@ -126,6 +126,26 @@ test('desktop directory reorders each group locally and animates Overview only o
   const keyboard = [...initial];
   keyboard.splice(-2, 2, last, initial.at(-2)!);
   await check(keyboard);
+  await p.emulateMedia({ reducedMotion: 'no-preference' });
+  await p.locator('aside .tabs button').filter({ hasText: '文件' }).click();
+  await roster.first().waitFor({ state: 'hidden' });
+  await roster.evaluateAll(els => {
+    for (const el of els) {
+      const measure = el.getBoundingClientRect.bind(el);
+      el.getBoundingClientRect = () => { el.setAttribute('data-measured', ''); return measure(); };
+    }
+  });
+  const hiddenOrder = await overview.allTextContents();
+  await start(bot(last));
+  await move(bot('Alice'));
+  await p.mouse.up();
+  await p.waitForFunction(() => document.querySelectorAll('.project-bot .nav-title > span').length > 0);
+  assert.deepEqual(await bots.allTextContents(), reordered);
+  assert.deepEqual(await overview.allTextContents(), hiddenOrder);
+  assert.equal(await roster.evaluateAll(els => els.some(el => el.hasAttribute('data-measured'))), false);
+  await p.locator('aside .tabs button').filter({ hasText: '总览' }).click();
+  await check(reordered);
+  assert.ok(!(await moving()).some(Boolean));
 });
 
 test(

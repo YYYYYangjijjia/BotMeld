@@ -176,7 +176,7 @@ npm start
 | `BOTMELD_MAX_HOSTS` | 默认 4。上限至少为 2 时给 Bot 留 1 个名额，默认最多 3 个 Worker 同时占用进程。设为 1 时只能串行。机器可用内存不足 256 MiB 时暂停启动新进程 |
 | `BOTMELD_DEFAULT_CODEX_MODEL`、`BOTMELD_DEFAULT_CLAUDE_MODEL`、`BOTMELD_DEFAULT_ANTIGRAVITY_MODEL` | 可选，填写对应引擎目录中的模型 ID。服务重启后，未指定模型的受管 Bot、Worker 和独立对话按各自引擎使用该值。保留手选配置和原生直连会话。留空沿用引擎默认值 |
 | `BOTMELD_DEFAULT_CODEX_EFFORT`、`BOTMELD_DEFAULT_CLAUDE_EFFORT` | 可选，仅为上述对应模型补齐未设置的推理强度。请使用该模型支持的值。Antigravity 直接选择含强度的模型 ID。个人偏好保存在部署环境中 |
-| `BOTMELD_ANTIGRAVITY_WORKSPACE_RESUME` | 默认关闭。设为 `1` 后，Antigravity 登录标记变化时，受管成员可在同一工作目录继续使用原生引擎确认可见、可加载的会话。实际换账号时，当前账号可能看到原会话内容。仅在同一信任范围内启用。外部会话及独立对话保持隔离。 |
+| `BOTMELD_ANTIGRAVITY_WORKSPACE_RESUME` | 默认关闭。设为 `1` 后，Antigravity 登录标记变化时，受管成员可在同一工作目录继续使用原生引擎确认可见、可加载的会话。实际换账号时，当前账号可能看到原会话内容。仅在同一信任范围内启用。外部会话及独立对话保持隔离。启用后，若 ACP 未公布压缩命令，受管会话可使用[交互终端手动压缩](../docs/engine-usage.md)，需要 /usr/bin/python3、标准库 sqlite3 和 PTY。 |
 | `BOTMELD_APPROVAL_POLICY` | 未设置时，普通可写 Codex 会话默认使用自动审批，可在管理设备修改。显式指定 `never`、`untrusted` 或 `on-request` 时锁定策略。只读及共用原生进程的受管会话强制 `never` |
 | `BOTMELD_WORKSPACE_WRITE`、`BOTMELD_WEB_SEARCH`、`BOTMELD_NATIVE_MEMORY`、`BOTMELD_NATIVE_SUBAGENTS` | 默认允许，设为 `0` 全局禁用相应能力 |
 | `BOTMELD_COMMAND_NETWORK` | 受管 Codex 的命令联网。设为 `1` 时常驻 Bot 和受管 Worker 默认开启，`0` 锁定关闭。未设置时沿用原默认值，管理设备可在全局开启。联网涵盖服务器可达的内网，共用线程可能保留最近一轮的设置。详见[工作能力](../docs/native-harness.md) |

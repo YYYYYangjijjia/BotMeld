@@ -100,6 +100,7 @@ export function PanelScope({ route: requested, setRoute, visible, open, children
     <Context
       value={{
         ...ui,
+        directory: visible && route.tab === 'overview' ? ui.directory : undefined,
         project,
         current,
         bot,

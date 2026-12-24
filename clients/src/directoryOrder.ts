@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type HTMLAttributes } from 'react';
 import { teamBots, useUI } from './context.ts';
 import { tr } from './locale.ts';
 import type { Project } from './api.ts';
@@ -27,21 +27,34 @@ export function ordered<T extends { id: string }>(rows: T[], ids?: string[], lea
 }
 
 export function useDirectoryOrder(key: string | undefined, say: (text: string) => void) {
-  const [orders, update] = useState(() => read(key));
+  // A local sort should not re-render the chat and every cached panel.
+  const [store] = useState(() => {
+    const listeners = new Set<() => void>();
+    return {
+      orders: read(key), listeners,
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+    };
+  });
   const roster = useRef<HTMLDivElement>(null);
   function save(group: string, ids: string[]) {
-    const next = { ...orders, [group]: ids };
-    update(next);
+    store.orders = { ...store.orders, [group]: ids };
+    for (const notify of store.listeners) notify();
     try {
-      if (key) localStorage.setItem(key, JSON.stringify(next));
+      if (key) localStorage.setItem(key, JSON.stringify(store.orders));
     } catch { say(tr('本次已生效，无法保存此设备的显示偏好')); }
   }
-  return { orders, save, roster };
+  return { store, save, roster };
 }
 
+const inactive = () => () => {};
 export function useProjectBots(project?: Project) {
   const { home, directory } = useUI();
-  return project ? ordered(teamBots(home, project), directory?.orders['team:' + project.id], project.coordinatorId) : [];
+  const ids = useSyncExternalStore(directory?.store.subscribe ?? inactive,
+    () => project && directory?.store.orders['team:' + project.id]);
+  return project ? ordered(teamBots(home, project), ids, project.coordinatorId) : [];
 }
 
 type Drag = {
@@ -97,13 +110,14 @@ function settle(before: ReturnType<typeof positions>) {
 
 export function useDirectoryDrag(): HTMLAttributes<HTMLDivElement> {
   const { directory } = useUI();
+  const orders = useSyncExternalStore(directory?.store.subscribe ?? inactive, () => directory?.store.orders);
   const drag = useRef<Drag>(undefined);
   const suppress = useRef(false);
   const landing = useRef<ReturnType<typeof positions>>([]);
   useLayoutEffect(() => {
     settle(landing.current);
     landing.current = [];
-  }, [directory?.orders]);
+  }, [orders]);
 
   function clear() {
     const d = drag.current;

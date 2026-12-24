@@ -34,6 +34,7 @@ import { reconcileCodex, type NativeReceipt } from './codex/reconcile.ts';
 import { parseCommand, type Command } from './commands.ts';
 import { UsageLedger } from './usage.ts';
 import { agyUsage, ChatSession, type ChatOptions, type ChatProvider, type EngineInfo } from './chat-engines.ts';
+import { hasAgyTerminal } from './native/agy-compact.ts';
 import type { EngineEvent } from './codex/events.ts';
 import { messageAnswer } from './codex/requests.ts';
 import { directory } from './native/personal.ts';
@@ -137,10 +138,11 @@ const refused = (reason: string) =>
     'engine_overloaded',
   ].includes(reason);
 type ResumeCompact = {
+  manualOnly?: boolean;
   completed?: { local: string; native: string };
   skipped?: { token: string; reason: string; retryAt?: number };
   key:string;
-  profile:string;
+  profile?: string;
   model?: string;
   effort?: string;
 };
@@ -1862,6 +1864,8 @@ export class Runtime {
     if (event.type === 'turn.started' || event.type === 'request.opened' || event.type === 'request.closed')
       this.schedule();
     if (event.type === 'turn.completed') {
+      if (s.host instanceof ChatSession && s.host.provider === 'antigravity' && !s.host.canCompact)
+        this.registerTerminal(s);
       // The public journal and meter use the local delivery ID. Keep the
       // native ID private, alongside the matching reopen capability.
       const resume = s.compactHosts?.get('codex');
@@ -1961,6 +1965,7 @@ export class Runtime {
       else {
         s.compactHosts?.delete(engine);
         this.store.db.prepare('DELETE FROM thread_reopen WHERE key=?').run(key);
+        if (engine === 'antigravity') this.registerTerminal(s);
       }
     };
     sync(host.canCompact);
@@ -1973,6 +1978,27 @@ export class Runtime {
         this.store.append(s.state.id, { type: 'session.compactCapability', engine, available });
       });
     };
+  }
+
+  // A terminal is a manual fallback, not a capability advertised by ACP.
+  // Re-discover it on restart for existing bindings without thread_reopen.
+  private terminalWorkspace(s: Slot) {
+    const options = this.options.chatEngines;
+    const binding = s.state.chatBindings?.antigravity;
+    // agy rewrites its login marker on interactive startup. The next
+    // ACP load must be allowed to verify this exact workspace and ID.
+    if (options?.antigravityWorkspaceResume && binding?.workspace && !binding.legacyCwd &&
+        !binding.ephemeral && hasAgyTerminal(options.antigravity, binding.nativeId)) return binding.workspace;
+  }
+
+  private registerTerminal(s: Slot) {
+    const t = targetOf(s.state, 'antigravity');
+    if (!t || !this.terminalWorkspace(s)) return;
+    const actor = this.work.ledger.actor(s.state.id);
+    if (!actor || actor.quick || actor.archived || actor.departure) return;
+    const key = threadKey(t);
+    if (s.compactHosts?.get(t.engine)?.key === key) return;
+    (s.compactHosts ??= new Map()).set(t.engine, { key, manualOnly: true });
   }
 
   private restoreMaintenance(s: Slot) {
@@ -1995,6 +2021,7 @@ export class Runtime {
       };
       (s.compactHosts ??= new Map()).set(t.engine, resume);
     }
+    this.registerTerminal(s);
   }
 
   private openMaintenance(s: Slot, t: NonNullable<ReturnType<typeof targetOf>>, resume: ResumeCompact) {
@@ -2136,11 +2163,12 @@ export class Runtime {
         if (s.host && (!(await this.checkBackground(s)) || !ready())) return;
         const actor = this.work.ledger.actor(state.id)!;
         const sameEngine = actor.provider === provider;
-        // A policy change retires the old host, never the native conversation.
+        // Reopen before a terminal handoff to check ACP commands and the
+        // current workspace/login. A policy change also retires the old host.
         if (
           s.host &&
           sameEngine &&
-          this.compactProfile(this.work.ledger.effective(actor)) !== resume.profile
+          (resume.manualOnly || this.compactProfile(this.work.ledger.effective(actor)) !== resume.profile)
         ) {
           if (!(await this.closeHost(s, 'settings_changed')) || !ready()) return;
         }
@@ -2155,7 +2183,9 @@ export class Runtime {
         if (host.accountKey !== t.accountKey || host.threadId !== t.nativeId)
           throw new Fault('native_changed', 409);
         if (reopening && host instanceof ChatSession) await host.waitForCompactCommand();
-        if (!host.canCompact) throw new Fault('native_unsupported', 409);
+        const terminal = !host.canCompact && mode === 'manual' && host instanceof ChatSession &&
+          host.provider === 'antigravity' && this.terminalWorkspace(s);
+        if (!host.canCompact && !terminal) throw new Fault('native_unsupported', 409);
         if ((await host.idleCheck()) !== 'clear' || !ready()) return;
         if (host instanceof ChatSession) {
           // Manual requests target this exact binding regardless of estimates.
@@ -2186,19 +2216,22 @@ export class Runtime {
             return;
           }
         }
-        result = await host.compact(() => {
+        const claim = () => {
           // The adapter has finished its read-only checks. A failed login or
           // an incoming message must not consume the single paid attempt.
           if (!ready()) throw new Fault('not_idle', 409);
           turn = this.threads.claim(t, token, mode, policy());
-        });
+        };
+        result = terminal && host instanceof ChatSession
+          ? await host.compactInTerminal(terminal, claim)
+          : await host.compact(claim);
       } catch (error) {
         reason = codeOf(error);
         this.store.record(state, { type: 'session.compactFailed', reason }, 'server', false);
       } finally {
         const exited = !host || (await host.close().catch(() => false));
         s.compacting = false;
-        if (!exited) this.review(s, 'exit_unconfirmed');
+        if (!exited || reason === 'exit_unconfirmed') this.review(s, 'exit_unconfirmed');
         this.store.transaction(() => {
           if (turn) this.threads.finish(t, turn, result);
           else {
@@ -3354,7 +3387,8 @@ export class Runtime {
         const actor=this.work.ledger.actor(s.state.id);
         if (!actor || actor.quick || actor.archived || actor.departure) continue;
         const policy = this.harness?.idlePolicy(actor);
-        for (const engine of s.compactHosts.keys()) {
+        for (const [engine, resume] of s.compactHosts) {
+          if (resume.manualOnly) continue;
           const t = targetOf(s.state,engine === 'codex' ? undefined : engine as ChatProvider);
           if (!t || !this.threads.due(t,policy)) continue;
           try {

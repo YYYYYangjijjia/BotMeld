@@ -261,7 +261,7 @@ export function Navigation({ close, collapse, caption }: { close: () => void; co
         )}
         <Section title={tr("全局助手")} label={tr("新建全局助手")} add={() => open({ kind: 'newBot' })}>
           {globals.length ? (
-            ordered(globals, directory?.orders.globals).map((m) => (
+            ordered(globals, directory?.store.orders.globals).map((m) => (
               <div key={m.id} data-order-group="globals" data-order-id={directory && m.id}>
                 <Contact large member={m} />
               </div>
@@ -280,7 +280,7 @@ export function Navigation({ close, collapse, caption }: { close: () => void; co
           connect={data.account?.manage ? () => open({ kind: 'repositories' }) : undefined}
         >
           {home.projects.length ? (
-            ordered(home.projects, directory?.orders.projects).map((p) => <Team key={p.id} p={p} />)
+            ordered(home.projects, directory?.store.orders.projects).map((p) => <Team key={p.id} p={p} />)
           ) : (
             <button className="placeholder" onClick={() => open({ kind: 'newProject' })}>
               <Plus size={14} />

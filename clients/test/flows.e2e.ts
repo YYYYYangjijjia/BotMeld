@@ -48,6 +48,37 @@ async function open(t: TestContext, monitors: Target[] = [], engines = false, fo
   return { ...s, ...d, sid, p, sheet, button, composer, send, tab, see, contact, close, closed, mark, read };
 }
 
+test('desktop form footers share dialog glass and shield scrolling fields only while pinned', async t => {
+  const { p, button, sheet, size, shot, close, closed } = await open(t, [], true);
+  await size(1080, 580);
+  for (const dark of [true, false]) {
+    await p.evaluate(dark => Object.assign(localStorage, { palette: 'inkrose', dark: String(dark) }), dark);
+    await p.reload();
+    await button('查看 Codex 模型与额度').click();
+    await sheet.getByLabel('对话引擎').selectOption('antigravity');
+    const actions = sheet.locator('form > footer.actions').last();
+    await actions.waitFor();
+    await sheet.getByText('Gemini Models').waitFor();
+    await sheet.evaluate(el => { el.scrollTop = 0; });
+    await p.waitForFunction(() => {
+      const el = document.querySelector('.sheet-engine footer.actions');
+      return el && getComputedStyle(el, '::before').content !== 'none';
+    });
+    await shot('engine-pinned-' + (dark ? 'dark' : 'light'));
+    await sheet.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await p.waitForFunction(() => getComputedStyle(document.querySelector('.sheet-engine footer.actions')!, '::before').content === 'none');
+    assert.equal(await actions.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+    await shot('engine-footer-' + (dark ? 'dark' : 'light'));
+    await close();
+    await closed();
+    await button('成员设置').click();
+    await sheet.locator('footer.actions').first().waitFor();
+    assert.equal(await sheet.locator('footer.actions').first().evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+    await close();
+    await closed();
+  }
+});
+
 test('member permissions lead to editable global grants and chat engines use separate model catalogs', {timeout: 40000}, async t => {
   const {app, sid, p, button, sheet, send, see, closed, close, l} = await open(t, [], true);
   await button('设置').click();
