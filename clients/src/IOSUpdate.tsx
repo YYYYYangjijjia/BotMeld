@@ -4,6 +4,7 @@ import { iosUpdate, updateDue, catalogUrl, type IOSUpdate } from './iosUpdates.t
 import { onLocaleChange, locale, tr } from './locale.ts';
 import { useSyncExternalStore } from 'react';
 import { ArrowUpRight, X } from 'lucide-react';
+import { showSheet, useSheetHandle } from './sheet.ts';
 
 // Independent of pairing and connection retries. No device or server information
 // is sent to the public catalog. Avoid interrupting dictation and task approvals.
@@ -11,6 +12,7 @@ export function IOSUpdateNotice({ platform }: { platform: Platform }) {
   useSyncExternalStore(onLocaleChange, locale);
   const [release, set] = useState<IOSUpdate>();
   const dialog = useRef<HTMLDialogElement>(null);
+  const handle = useSheetHandle(dialog, () => dialog.current?.close());
   const [failed, fail] = useState(false);
   useEffect(() => {
     let active = true, busy = false;
@@ -40,11 +42,12 @@ export function IOSUpdateNotice({ platform }: { platform: Platform }) {
   }, [platform]);
   if (!release) return null;
   return <>
-    <button className="ios-update" onClick={() => dialog.current?.showModal()}>
+    <button className="ios-update" onClick={() => showSheet(dialog.current!)}>
       {tr('有新版本 {0}', release.next)} <ArrowUpRight size={14} />
     </button>
-    <dialog ref={dialog} className="sheet" aria-label={tr('版本说明')}>
-      <header><strong>BotMeld {release.installed} → {release.next}</strong>
+    <dialog ref={dialog} className="sheet" aria-label={tr('版本说明')}
+      onClick={e => { if (e.target === e.currentTarget) dialog.current?.close(); }}>
+      <header {...handle}><strong>BotMeld {release.installed} → {release.next}</strong>
         <span className="fill" /><button className="icon" aria-label={tr('收起菜单')} onClick={() => dialog.current?.close()}><X size={18}/></button>
       </header>
       <div className="sheet-body scroll form">

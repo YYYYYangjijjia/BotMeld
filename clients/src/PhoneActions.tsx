@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
 import { AtSign, BellPlus, Camera, Clipboard, Folder, Images, Plus, Workflow } from 'lucide-react';
 import { tr } from './locale.ts';
 import { useUI } from './context.ts';
+import { showSheet } from './sheet.ts';
 
 type Actions = {
   disabled: boolean;
@@ -20,7 +21,7 @@ export function PhoneActions({ disabled, files, paste, delegate, remind, mention
   const gallery = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
-    if (visible) menu.current?.showModal();
+    if (visible) showSheet(menu.current!);
   }, [visible]);
   function picked(e: ChangeEvent<HTMLInputElement>) {
     const items = Array.from(e.target.files ?? []);
@@ -77,6 +78,7 @@ export function PhoneActions({ disabled, files, paste, delegate, remind, mention
       {visible && (
         <dialog
           className="sheet phone-actions"
+          data-short
           onClose={() => show(false)}
           aria-label={tr('消息操作')}
           ref={menu}

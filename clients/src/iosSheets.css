@@ -1,0 +1,189 @@
+/* A sheet chooses a screen fraction once, independent of its data. Safe
+   area padding counts toward the height. Keep room for the iOS keyboard. */
+html[data-platform=ios] {
+  & dialog:focus { outline: none; }
+  & .media-menu {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  & dialog.sheet {
+    width: 100%;
+    margin: auto 0 0;
+    border-radius: 24px 24px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    height: 61.8034dvh;
+    max-height: calc(var(--content-height) - env(safe-area-inset-top) - 12px);
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    & > .sheet-body {
+      flex: 1 1 0;
+      margin-right: 0;
+      padding: 14px 17px 18px;
+      scroll-padding-block: 14px 72px;
+    }
+    & > header .icon { width: 44px; height: 44px; flex: none; }
+    & > header { padding-block: 12px 5px; touch-action: none; }
+    & :is(input, textarea, [contenteditable=true], pre, code, .rich, .native-body, .board-text),
+    &:not(.sheet-confirm, .sheet-removeProject) .plain {
+      -webkit-touch-callout: default;
+      -webkit-user-select: text;
+      user-select: text;
+    }
+    & :is(input, select, textarea) { font-size: 16px; }
+    & .segments button { min-width: 0; white-space: normal; }
+    & .form > .actions:last-child {
+      bottom: -18px;
+      margin-bottom: -18px;
+      padding-block: 9px 12px;
+    }
+    & .sheet-section .form > .actions:last-child {
+      bottom: -5px;
+      margin-bottom: -5px;
+      padding-bottom: 5px;
+    }
+  }
+  & dialog.sheet[data-short], &[data-soft-keyboard] dialog.sheet {
+    height: 38.1966dvh;
+  }
+
+  /* Up to six composer actions. Reserve Cancel first, then divide the
+     actual remaining space between rows, including on a 320px phone. */
+  & .sheet.phone-actions {
+    overflow: hidden;
+    padding-top: 8px;
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+    & > div {
+      container-type: size;
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-auto-rows: minmax(60px, 1fr);
+      padding: 0 0 6px;
+      gap: 0 6px;
+    }
+    & > div:has(> button:nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    & > div:not(:has(> button:nth-child(3))) { display: flex; justify-content: center; }
+    & > div button {
+      min-width: 0;
+      min-height: 0;
+      flex: 0 1 36%;
+      padding: 0;
+      gap: clamp(3px, 3cqh, 8px);
+      line-height: 1.3;
+    }
+    & > div button svg {
+      height: clamp(32px, 50cqh - 32px, 54px);
+      width: auto;
+      aspect-ratio: 1;
+      padding: clamp(7px, 15cqh - 14px, 14px);
+      border-radius: 32%;
+    }
+    & > button { flex: none; min-height: 44px; padding-block: 8px; }
+    @media (orientation: landscape) and (max-height: 539px) {
+      & > div { display: flex; justify-content: space-evenly; }
+      & > div button { flex: 1; }
+    }
+  }
+
+  /* Short commands and contact pickers shouldn't stretch into giant rows. */
+  & .sheet-contact > .sheet-body > .form {
+    min-height: 100%;
+    justify-content: space-evenly;
+    gap: 4px;
+    margin: 0;
+    & .item { min-height: 44px; padding-block: 8px; }
+  }
+  & dialog:is(.phone-options, .message-sheet:has(.sheet-body > .item)) > .sheet-body {
+    display: flex;
+    flex-direction: column;
+    padding-block: 10px;
+    & > button {
+      flex: 1 0 44px;
+      min-height: 44px;
+      max-height: 56px;
+      padding-block: 5px;
+    }
+  }
+  & dialog.quick-members {
+    & > .sheet-body { padding-block: 8px; }
+    & .item {
+      min-height: clamp(44px, 10.3dvh - 14px, 62px);
+      padding-block: 3px;
+      line-height: 1.3;
+    }
+    & .item-copy { gap: 1px; }
+  }
+  & .monitor-overlay .item {
+    min-height: 44px;
+    line-height: 1.3;
+    padding-block: clamp(4px, 4dvh - 19px, 12px);
+    & .item-copy { gap: 2px; }
+  }
+  @media (max-height: 600px) {
+    & .monitor-center > .monitor-overlay h3 { margin-block: 0 3px; }
+    & dialog.sheet-monitors > .sheet-body { padding-block: 10px; }
+  }
+  & dialog.sheet-quick > .sheet-body { padding-block: 10px; }
+  & .sheet-quick > .sheet-body > .form {
+    min-height: 100%;
+    gap: 6px;
+    & .item { min-height: 44px; padding-block: 7px; }
+    & > section:first-child {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      & h3 { margin: 0; }
+      & small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    }
+    & > section + section {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      padding-top: 6px;
+      flex: 1;
+      & .item { gap: 6px; font-size: 13px; padding: 4px; line-height: 1.3; }
+      & .item-copy > span { white-space: normal; overflow-wrap: anywhere; }
+      & .entry-mark { display: none; }
+      & .item:last-child:nth-child(odd) { grid-column: 1 / -1; }
+    }
+    & > .danger { border-top: 1px solid var(--line); border-radius: 0; }
+  }
+  & .sheet-create > .sheet-body .form {
+    gap: 10px;
+    & textarea { height: 4.5em; }
+    & .field { gap: 5px; }
+    & .primary { min-height: 44px; }
+  }
+  & .message-export {
+    height: 100%;
+    & > :not(.export-preview) { flex: none; }
+    & .export-preview { min-height: 70px; flex: 1; }
+  }
+  & .sheet-native .native-detail { height: 100%; }
+
+  /* Keep search, tabs and actions reachable while results scroll. */
+  & .sheet-body > :is(.sheet-sections, .monitor-center),
+  & .sheet-search > .sheet-body > .form {
+    height: 100%;
+    gap: 12px;
+    & > :is(.segments, .search-bar) { flex: none; }
+    & > :is(.sheet-section, .monitor-overview, .monitor-overlay, .search-results) {
+      min-height: 0;
+      flex: 1;
+      overflow-y: auto;
+      margin: -5px;
+      padding: 5px;
+    }
+    & > .empty { flex: 1; }
+  }
+  & .sheet-search .search-bar input { font-size: 16px; }
+  & :is(.sheet-confirm, .sheet-quickRename, .sheet-removeProject) > .sheet-body > .form {
+    min-height: 100%;
+    gap: 8px;
+    & > .plain { margin: 0; overflow-wrap: anywhere; }
+    & > .actions { margin-top: auto; }
+  }
+  & .sheet-quickRename .field { gap: 4px; }
+}

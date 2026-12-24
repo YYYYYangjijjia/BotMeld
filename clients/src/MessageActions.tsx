@@ -8,6 +8,7 @@ import { tr } from './locale.ts';
 import { renderMessage } from './messageImage.ts';
 import { copyText } from './platform.ts';
 import { assistant } from './quick.ts';
+import { showSheet } from './sheet.ts';
 import { Field, Row } from './shared.tsx';
 import './messageImage.css';
 
@@ -164,7 +165,7 @@ export function MessageActions({ source, close, text, mine, quote, relay, edit }
   const dismiss = () => dialog.current?.close();
   useLayoutEffect(() => {
     const node = dialog.current!;
-    node.showModal();
+    showSheet(node);
     const hide = () => { if (document.hidden) node.close(); };
     document.addEventListener('visibilitychange', hide);
     return () => {

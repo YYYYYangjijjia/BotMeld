@@ -5,6 +5,7 @@ import { tr, locale } from './locale.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { remaining } from './quota.ts';
 import { PhoneHeader } from './PhoneHeader.tsx';
+import { showSheet, useSheetHandle } from './sheet.ts';
 import { AmbientPicker } from './Ambient.tsx';
 import {
   ArrowUp,
@@ -109,6 +110,7 @@ function EngineButton() {
 function ProjectRoute({ project }: { project: Project }) {
   const { home, data, go, showProject } = useUI();
   const dialog = useRef<HTMLDialogElement>(null);
+  const handle = useSheetHandle(dialog, () => dialog.current?.close());
   const [visible, show] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const held = useRef(false);
@@ -116,7 +118,7 @@ function ProjectRoute({ project }: { project: Project }) {
   const cancel = () => clearTimeout(timer.current);
   useEffect(() => cancel, []);
   useLayoutEffect(() => {
-    if (visible) dialog.current?.showModal();
+    if (visible) showSheet(dialog.current!);
   }, [visible]);
   const picker = () => {
     cancel();
@@ -181,7 +183,7 @@ function ProjectRoute({ project }: { project: Project }) {
             if (e.target === dialog.current) dialog.current?.close();
           }}
         >
-          <header>
+          <header {...handle}>
             <strong className="clip">{project.name}</strong>
             <span className="fill" />
             <Icon label={tr("关闭成员列表")} icon={X} onClick={() => dialog.current?.close()} />
