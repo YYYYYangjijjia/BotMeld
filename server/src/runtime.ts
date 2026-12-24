@@ -1618,6 +1618,7 @@ export class Runtime {
   }
 
   private detach(s: Slot) {
+    if (s.host instanceof ChatSession) s.host.onCompactChange = undefined;
     s.foreground = undefined;
     s.failures = undefined;
     s.host = undefined;
@@ -1952,6 +1953,28 @@ export class Runtime {
     (s.compactHosts ??= new Map()).set(t.engine, { key, profile, model: m.model, effort: m.effort });
   }
 
+  private watchCompact(s: Slot, m: Member, host: ChatSession, catalog: string) {
+    const engine = m.provider!;
+    const key = threadKey(targetOf(s.state, engine)!);
+    const sync = (available: boolean) => {
+      if (available) this.rememberCompact(s, m, catalog);
+      else {
+        s.compactHosts?.delete(engine);
+        this.store.db.prepare('DELETE FROM thread_reopen WHERE key=?').run(key);
+      }
+    };
+    sync(host.canCompact);
+    if (engine !== 'antigravity') return;
+    host.onCompactChange = available => {
+      const current = targetOf(s.state, engine);
+      if (s.host !== host || !current || threadKey(current) !== key) return;
+      this.store.transaction(() => {
+        sync(available);
+        this.store.append(s.state.id, { type: 'session.compactCapability', engine, available });
+      });
+    };
+  }
+
   private restoreMaintenance(s: Slot) {
     for (const provider of [undefined, 'claude', 'antigravity'] as const) {
       const t = targetOf(s.state, provider);
@@ -2129,9 +2152,10 @@ export class Runtime {
         } else {
           host = await this.openMaintenance(s, t, resume);
         }
-        if (!host.canCompact) throw new Fault('native_unsupported', 409);
         if (host.accountKey !== t.accountKey || host.threadId !== t.nativeId)
           throw new Fault('native_changed', 409);
+        if (reopening && host instanceof ChatSession) await host.waitForCompactCommand();
+        if (!host.canCompact) throw new Fault('native_unsupported', 409);
         if ((await host.idleCheck()) !== 'clear' || !ready()) return;
         if (host instanceof ChatSession) {
           // Manual requests target this exact binding regardless of estimates.
@@ -2608,8 +2632,8 @@ export class Runtime {
             ...(!member?.quick && { workspace: digest(directory(cwd)) }),
             ...(!fresh && chatBinding && (!chatBinding.workspace || chatBinding.legacyCwd) && { legacyCwd: true as const }),
           };
-          if (member && !member.quick && !ephemeral && s.host.canCompact)
-            this.rememberCompact(s, member, catalog);
+          if (member && !member.quick && !ephemeral)
+            this.watchCompact(s, member, s.host, catalog);
           else s.compactHosts?.delete(provider);
         } else {
           const resumeTools =

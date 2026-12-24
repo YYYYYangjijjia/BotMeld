@@ -262,7 +262,8 @@ export class ChatSession {
   private usageRequest?: { id: string; finish: (quota: EngineInfo['quota']) => void };
   private usageProbe = false;
   private contextRequest?: { id: string; finish: (reading?: ContextReading) => void };
-  private compactCommand = false;
+  private compactCommand?: boolean;
+  onCompactChange?: (available: boolean) => void;
   private claudeJournal?: { config: string; cwd: string };
   private maintenance?: {
     id: string;
@@ -274,7 +275,6 @@ export class ChatSession {
   private nativeCompact?: string;
   private cacheMinutes?: number;
   private acpReading?: ContextReading;
-  private commandSession?: string;
   private meter = new PromptMeter();
   private closed = false;
   private closing?: Promise<boolean>;
@@ -417,6 +417,8 @@ export class ChatSession {
   }
 
   private async initializeAgy(cwd: string, env: NodeJS.ProcessEnv, params: Params) {
+    // ACP can announce commands before session/new returns the authoritative ID.
+    let opening: Map<string, boolean> | undefined = new Map();
     const wire: Wire = new Wire(
       this.proc,
       (method, value, id) => {
@@ -460,16 +462,15 @@ export class ChatSession {
         }
         if (method !== 'session/update' || !record(value) || !record(value.update)) return;
         const update = value.update;
-        // Discovery can precede the reply to session/new.
-        if (
-          update.sessionUpdate === 'available_commands_update' &&
-          typeof value.sessionId === 'string' &&
-          (!this.ready || value.sessionId === this.threadId)
-        ) {
-          this.commandSession = value.sessionId;
-          this.compactCommand =
-            Array.isArray(update.availableCommands) &&
-            update.availableCommands.some((c) => record(c) && c.name === 'compact');
+        if (update.sessionUpdate === 'available_commands_update') {
+          if (this.closed || typeof value.sessionId !== 'string' || !Array.isArray(update.availableCommands)) return;
+          const available = update.availableCommands.some((c) => record(c) && c.name === 'compact');
+          if (opening) opening.set(value.sessionId, available);
+          else if (value.sessionId === this.threadId && this.compactCommand !== available) {
+            this.compactCommand = available;
+            this.onCompactChange?.(available);
+          }
+          return;
         }
         if (value.sessionId !== this.threadId) return;
         if (
@@ -597,6 +598,8 @@ export class ChatSession {
          previous.workspace !== digest(directory(this.tools!.config.cwd))))
       throw new Fault('native_changed', 409);
     this.threadId = result.sessionId;
+    this.compactCommand = opening.get(this.threadId);
+    opening = undefined;
     if (this.bridge && !this.bridge.connected) throw new Fault('resume_tools_unavailable', 409);
     if (tools) {
       const mode = Array.isArray(result.configOptions) && result.configOptions.find((o) => o.id === 'mode');
@@ -769,12 +772,22 @@ export class ChatSession {
   }
 
   get canCompact() {
-    return (
-      this.compactCommand &&
-      (!this.wire || this.commandSession === this.threadId) &&
-      !this.closed &&
-      !this.maintenance
-    );
+    return this.compactCommand === true && !this.closed && !this.maintenance;
+  }
+
+  // A maintenance-only host has no user turn to wait for. Give session/load
+  // a short discovery window without delaying normal conversation startup.
+  async waitForCompactCommand() {
+    if (!this.wire || this.closed || this.compactCommand !== undefined) return;
+    await new Promise<void>(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        this.onCompactChange = undefined;
+        resolve();
+      };
+      const timer = setTimeout(finish, 2000);
+      this.onCompactChange = finish;
+    });
   }
 
   // Never send a slash command to a provider that hasn't advertised it.
@@ -1313,6 +1326,7 @@ export class ChatSession {
   close() {
     if (this.closing) return this.closing;
     this.closed = true;
+    this.onCompactChange = undefined;
     clearTimeout(this.running?.continuation);
     this.tools?.end();
     this.bridge?.close();

@@ -2,7 +2,7 @@ import type { TestContext } from 'node:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-export function engineFixture(t: TestContext, trace?: string, images = false, usage = true) {
+export function engineFixture(t: TestContext, trace?: string, images = false, usage = true, lateCommands = false) {
   const home = mkdtempSync(join(tmpdir(), 'bm-provider-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(home, '.config/antigravity'), { recursive: true });
@@ -43,6 +43,8 @@ if(args.includes('/usage')) {
 let sid = acp ? crypto.randomUUID() : args[args.indexOf(args.includes('--resume')?'--resume':'--session-id')+1];
 let last, selectedModel, pending, gap;
 const print=v=>console.log(JSON.stringify(v));
+const commands=(sessionId,enabled)=>print({method:'session/update',params:{sessionId,update:{
+  sessionUpdate:'available_commands_update',availableCommands:enabled?[{name:'compact'}]:[]}}});
 for await(const line of createInterface({input:process.stdin})){
   const {method,params,id,type,request,request_id,message,uuid,response,priority}=JSON.parse(line);
   const reply=result=>print({id,jsonrpc:'2.0',result});
@@ -61,7 +63,8 @@ for await(const line of createInterface({input:process.stdin})){
         await rpc(1,'initialize',{protocolVersion:'2025-03-26'});
         if(!(await rpc(2,'tools/list')).tools.length)process.exit(1);
       }else if(params.mcpServers.length)process.exit(1);
-      print({method:'session/update',params:{sessionId:sid,update:{sessionUpdate:'available_commands_update',availableCommands:[{name:'compact'}]}}});
+      if(!${lateCommands}) commands(sid,true);
+      else if(method==='session/load') setTimeout(()=>commands(sid,true),100);
       reply({sessionId:sid,configOptions:[{id:'mode',currentValue:'default'}],models:{currentModelId:'gem',availableModels:[{modelId:'gem',name:'Gemini'},{modelId:'gem-high',name:'Gemini High'},
           {modelId:'claude-sonnet-5-5-high',name:'Claude Sonnet 5.5 (High)'}]},
         _meta:{antigravity:{tier:{name:'Test plan',upgradeUri:'PRIVATE'}}}});
@@ -75,6 +78,12 @@ for await(const line of createInterface({input:process.stdin})){
       last=id;
       const send=(sessionUpdate,text)=>print({method:'session/update',params:{sessionId:sid,update:{sessionUpdate,content:{type:'text',text}}}});
       const text=params.prompt[0].text;
+      if(text.includes('late-compact')) {
+        commands(sid,true);
+        commands(sid,true);
+        commands('unrelated',false);
+      }
+      if(text.includes('revoke-compact')) commands(sid,false);
       if(text==='/compact'){
         print({method:'session/update',params:{sessionId:sid,update:{sessionUpdate:'usage_update',used:54,size:100}}});
         reply({stopReason:'end_turn'});continue;

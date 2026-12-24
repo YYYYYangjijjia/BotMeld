@@ -400,6 +400,37 @@ test('idle readings use the same native generation across host reclamation and s
   assert.equal(store.db.prepare('SELECT count(*) n FROM engine_idle').get()?.n, 0);
 });
 
+test('ACP updates compact eligibility on the bound session and rediscovers it after idle release', async t => {
+  let now = Date.now();
+  const { app, cmd, state, chat, store } = team(t, {
+    clock: () => now, idleMs: { bot: 1000 }, chatEngines: engineFixture(t, undefined, false, true, true),
+  });
+  await app.inspect('antigravity');
+  cmd('boss', 'bot', { name: 'Boss', provider: 'antigravity' });
+  const view = () => state('boss')!.threads!;
+  const send = async (text: string, available: boolean) => {
+    const prev = state('boss')?.threads?.compactToken;
+    await chat('boss', text);
+    await until(() => !state('boss')?.active && !!view()?.compactToken && view().compactToken !== prev);
+    assert.equal(view().canCompact, available);
+    assert.equal(!!store.db.prepare('SELECT 1 FROM thread_reopen').get(), available);
+  };
+  await send('meter-fixture', false);
+  await send('late-compact', true);
+  await send('revoke-compact', false);
+  await send('late-compact', true);
+  assert.equal(store.db.prepare(
+    "SELECT count(*) n FROM events WHERE json_extract(payload,'$.type')='session.compactCapability'",
+  ).get()?.n, 3);
+  now += 5000;
+  await app.sweep();
+  assert.equal(state('boss')?.loaded, false);
+  await app.command({ kind: 'compact', id: 'reopen', sessionId: 'boss', revision: view().compactToken! });
+  await until(() => !view().compacting);
+  assert.equal(view().recent[0]?.unknown, true);
+  assert.equal(view().compactToken, undefined);
+});
+
 test('ACP end_turn and a context reading are not a compaction confirmation', async (t) => {
   const { app, cmd, state, chat, replies } = team(t, { chatEngines: engineFixture(t) });
   await app.inspect('antigravity');
