@@ -390,7 +390,7 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
                 const item = options.find(o => o.id === id);
                 const checked = dependencies.includes(id);
                 return <label key={id} className="setting">
-                  <span className="fill clip" title={item?.name}>
+                  <span className="fill clip" data-hint={item?.name}>
                     {id.startsWith('skill:') ? 'Skill' : id.startsWith('tool:') ? 'MCP' : tr('原生扩展')}
                     {' · '}{item?.name ?? tr('不可用，取消勾选可移除') + ' · ' + id.split(':').at(-1)?.slice(0,30)}
                     {!!item?.requires?.length && <small>{tr('所需工具')} · {item.requires.join(' · ')}</small>}

@@ -430,7 +430,7 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
           {(d.reports ?? [t.report]).map((r) => (
             <Row
               icon={FileText}
-              title={r.name}
+              aria-description={r.name}
               titleText={t.title + '.md'}
               detail={'v' + r.version + ' · ' + r.bytes.toLocaleString(locale()) + tr(' 字节')}
               key={r.version}

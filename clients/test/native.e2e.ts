@@ -386,9 +386,9 @@ test('phone native relay is secondary and external session bodies can be exporte
   await composer.fill('给外部会话的资料');
   await composer.press('Enter');
   const row = p.locator('main .theirs').last();
-  await row.getByTitle('转达给原生会话').waitFor();
+  await row.locator('button[aria-description="转达给原生会话"]').waitFor();
   await size(375,812);
-  assert.equal(await row.getByTitle('转达给原生会话').count(),0);
+  assert.equal(await row.locator('button[aria-description="转达给原生会话"]').count(),0);
   const menu = p.locator('dialog.message-sheet[open]');
   await row.locator('.message-more').click();
   await menu.getByText('转达给原生会话').click();

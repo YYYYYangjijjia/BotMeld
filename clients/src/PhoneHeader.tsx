@@ -16,8 +16,7 @@ export function Balance({ provider, pct, model, usageOnly }: {
   return (
     <button className={usageOnly ? 'rail-balance' : 'phone-balance'}
       aria-label={usageOnly ? tr('查看 {0} 额度', label) : tr('查看 {0} 模型与额度', label)}
-      aria-description={[model, name].filter(Boolean).join(' · ')}
-      title={[label, model, name].filter(Boolean).join(' · ')}
+      aria-description={[label, model, name].filter(Boolean).join(' · ')}
       data-level={pct == null ? 'unknown' : pct < 10 ? 'low' : pct <= 30 ? 'watch' : 'normal'}
       onClick={() => open(usageOnly ? { kind: 'engine', usageOnly, provider } : { kind: 'engine' })}>
       <span>
@@ -92,7 +91,7 @@ export function PhoneHeader({ m, route, toggleLeft, toggleRight, controls }: {
       </div>
       <div className="identity">
         <h1 className="chat-name">
-          <button className="who" title={caption(m) + ' · ' + status(m, session)}
+          <button className="who" aria-description={caption(m) + ' · ' + status(m, session)}
             aria-label={bot ? tr('查看 ') + m.name + tr(' 的工作') : tr('管理 ') + chatTitle(m)}
             onPointerDown={e => {
               cancel(); held.current = false;

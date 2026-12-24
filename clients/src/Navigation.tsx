@@ -107,7 +107,7 @@ function Contact({ member: m, large = false, coordinator = false }: {
           className="identity"
           aria-current={active ? 'page' : undefined}
           onClick={() => go(m.sessionId)}
-          title={m.name + ' · ' + caption(m)}
+          aria-description={m.name + ' · ' + caption(m)}
         >
           <Avatar member={m} size={large ? 36 : own ? 23 : projectBot ? 24 : 28} />
           <span className="nav-info">
@@ -133,7 +133,7 @@ function Contact({ member: m, large = false, coordinator = false }: {
           {!pending && !unread && m.busy && (!m.taskStatus || m.taskStatus === 'running') && (
             <span className="busy-dot" aria-label={tr("工作中")} />
           )}
-          {projectBot && coordinator && <small className="nav-lead" title={tr('项目协调者')}>{tr('协调')}</small>}
+          {projectBot && coordinator && <small className="nav-lead" data-hint={tr('项目协调者')}>{tr('协调')}</small>}
         </span>
         {workers.length > 0 ? (
           <Icon
@@ -168,7 +168,7 @@ function Team({ p }: { p: Project }) {
   return (
     <div className={'team' + (active ? ' current' : '')}>
       <div className="project-title">
-        <button onClick={() => showProject(p)} title={p.name + tr(' · 项目工作面板')}>
+        <button onClick={() => showProject(p)} aria-description={p.name + tr(' · 项目工作面板')}>
           <ProjectIcon p={p} />
           <strong className="clip">{p.name}</strong>
           <Badge count={home.counts.projects[p.id]} />
@@ -228,7 +228,7 @@ export function Navigation({ close, collapse }: { close: () => void; collapse?: 
         <div className="row">
           <button className="new-chat" aria-label={tr("新建独立对话")} onClick={() => open({ kind: 'create' })}>
             <SquarePen size={16} />
-            <span className="clip" title={tr("新建独立对话")}>{locale()==='en' ? tr('快速对话') : tr("新建独立对话")}</span>
+            <span className="clip" data-hint={tr("新建独立对话")}>{locale()==='en' ? tr('快速对话') : tr("新建独立对话")}</span>
           </button>
           <QuickEye />
           <Icon label={tr("独立对话与归档")} icon={History} size={16} onClick={() => open({ kind: 'history' })} />
@@ -339,7 +339,7 @@ function QuickRow({ member: m }: { member: Member }) {
         menu();
       }}
     >
-      <button className="fill" title={m.name} onClick={() => go(m.sessionId)}>
+      <button className="fill" aria-description={m.name} onClick={() => go(m.sessionId)}>
         {m.pinned ? <Pin className="accent" size={15} /> : <MessageSquare size={15} />}
         <span className="clip">{m.name}</span>
         {hasDraft(data, m.sessionId) && <small className="accent">{tr("草稿")}</small>}

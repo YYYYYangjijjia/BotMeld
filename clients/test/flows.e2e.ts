@@ -188,7 +188,7 @@ test('phone model meter follows the current engine, its default pool and live re
   await sheet.getByText(/剩余 93%/).waitFor();
   await save();
   await meter.filter({hasText:'93%'}).waitFor();
-  assert.match(await meter.getAttribute('title') ?? '', /Claude Code · Sonnet/);
+  assert.match(await meter.getAttribute('aria-description') ?? '', /Claude Code · Sonnet/);
   await expectIcon('asterisk');
   await send('test');
   await see('Claude');
@@ -205,7 +205,7 @@ test('phone model meter follows the current engine, its default pool and live re
   await shot('phone-039-model');
   await save();
   await meter.filter({hasText:'81%'}).waitFor();
-  assert.match(await meter.getAttribute('title') ?? '', /Antigravity · Claude Sonnet/);
+  assert.match(await meter.getAttribute('aria-description') ?? '', /Antigravity · Claude Sonnet/);
   // A Claude model served through Antigravity still uses Antigravity's pool.
   await expectIcon('sparkles');
   await p.getByText('已保存，下轮执行生效').waitFor({state:'hidden'});
@@ -2404,6 +2404,86 @@ test('directory access settings, one-time and persistent read approval work at d
 });
 
 
+test('desktop composer folds whole labels during divider drags and shares themed hints', {timeout:35000}, async t=>{
+  const {p, button, shot, closed, sheet} = await open(t, [], true);
+  const row = p.locator('main .composer-buttons');
+  const engine = row.locator('.engine');
+  await engine.filter({hasText:'0%'}).click();
+  await sheet.getByLabel('对话引擎').selectOption('antigravity');
+  await sheet.getByLabel('模型',{exact:true}).selectOption('claude-sonnet-5-5-high');
+  await button('保存').click();
+  await closed();
+  await p.evaluate(()=>Object.assign(localStorage,{language:'en',palette:'jade',dark:'true'}));
+  await p.reload();
+  await engine.click();
+  await sheet.getByText(/81%/).first().waitFor();
+  await p.keyboard.press('Escape');
+  await closed();
+  await engine.filter({hasText:'81%'}).waitFor();
+  const input=p.locator('#message');
+  await input.fill('Keep this draft');
+  const scope=row.locator('.scope');
+  assert.equal(await scope.textContent(),'Current Only');
+  const delegate=row.getByRole('button',{name:'Delegate',exact:true});
+  assert.equal(await delegate.innerText(),'');
+  const stage = p.locator('main.stage');
+  const grip = (await p.locator('.right-split').boundingBox())!;
+  const left = (await stage.boundingBox())!.x;
+  await p.mouse.move(grip.x+5,210);
+  await p.mouse.down();
+  const drag=async (width:number)=>{
+    await p.mouse.move(left+width,210);
+    await p.waitForFunction(w=>document.querySelector('main')!.clientWidth===w,width);
+    return row.evaluate(el=>{
+      const labels=['recipient','provider','context','model'].map(key=>el.querySelector<HTMLElement>('[data-detail="'+key+'"]')!);
+      return {
+        overflow:el.scrollWidth-el.clientWidth,
+        order:labels.map(part=>Number(part.hasAttribute('data-shown'))).join(''),
+        clipped:labels.some(part=>part.hasAttribute('data-clipped') && getComputedStyle(part).visibility!=='hidden'),
+      };
+    });
+  };
+  let previous='1111';
+  for(const width of [800,720,640,580,540,505,483,450,410,398,375,352]) {
+    const state=await drag(width);
+    assert.match(state.order,/^1*0*$/);
+    assert.ok(state.order<=previous && state.overflow<=1 && !state.clipped,JSON.stringify({width,...state}));
+    previous=state.order;
+  }
+  assert.equal(previous,'0000');
+  await p.mouse.up();
+  await p.waitForFunction(()=>document.querySelector('[data-detail="recipient"]')!.getBoundingClientRect().width===0);
+  assert.ok(await scope.locator('img').isVisible());
+  assert.equal(await scope.locator('[data-detail]').isVisible(),false);
+  await shot('composer-min');
+  const tip=p.getByRole('tooltip');
+  for (const [element,text] of [[delegate,'Delegate'],[scope,'Alice'],[engine,'claude-sonnet-5-5-high']] as const) {
+    await element.hover();
+    await tip.filter({hasText:text}).waitFor();
+    assert.equal(await element.getAttribute('title'),null);
+    assert.ok(await tip.evaluate(el=>{
+      const box=el.getBoundingClientRect(), row=document.querySelector('.composer-buttons')!.getBoundingClientRect();
+      return box.left>=row.left-1 && box.right<=row.right+1 && box.bottom<=row.top && getComputedStyle(el).pointerEvents==='none';
+    }));
+  }
+  await shot('composer-model-hint');
+  await p.keyboard.press('Escape');
+  await tip.waitFor({state:'detached'});
+  await scope.click();
+  assert.equal(await scope.getAttribute('aria-pressed'),'true');
+  await scope.click();
+  assert.equal(await input.inputValue(),'Keep this draft');
+  await p.emulateMedia({reducedMotion:'reduce'});
+  await p.mouse.move(left+352,210);
+  await p.mouse.down();
+  assert.match((await drag(800)).order,/^111/);
+  await p.mouse.up();
+  assert.equal(await scope.evaluate(el=>el.getAnimations({subtree:true}).filter(a=>a instanceof CSSTransition).length),0);
+  await p.locator('.window-pin').hover();
+  await tip.waitFor();
+  assert.ok(await tip.evaluate(el=>el.getBoundingClientRect().top>=0 && el.getAnimations().length===0));
+});
+
 test('native context controls show only the selected binding, retain drafts and open management', {timeout:50000}, async t => {
   const { p, size, button, sheet, composer, send, see, shot, app, sid, closed, close } = await open(t,[],true);
   const trigger = p.locator('.context-trigger');
@@ -2415,7 +2495,7 @@ test('native context controls show only the selected binding, retain drafts and 
   await composer.fill('保留这条草稿');
   await trigger.filter({hasText:'211K / 258K'}).waitFor();
   await trigger.focus();
-  await trigger.locator('.context-tooltip').filter({hasText:'211,111 / 258,400'}).waitFor();
+  await p.getByRole('tooltip').filter({hasText:'211,111 / 258,400'}).waitFor();
   const top = await p.locator('.bubbles').evaluate(el=>el.scrollTop);
   await trigger.press('Enter');
   const panel = p.locator('.context-panel');
@@ -2437,7 +2517,10 @@ test('native context controls show only the selected binding, retain drafts and 
   await sheet.getByText('近期原生会话').waitFor();
   await close();await closed();
   for (const width of [695,571,493,399,398,355,335]) {
-    await p.locator('.stage').evaluate((el,w)=>{el.style.width=w+'px';el.style.maxWidth=w+'px'},width);
+    await p.locator('.stage').evaluate(async (el,w)=>{
+      el.style.width=w+'px';el.style.maxWidth=w+'px';
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    },width);
     const row=p.locator('.composer-buttons');
     assert.ok(await row.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'no overflow at '+width);
     if(width===355) await shot('context-narrow');

@@ -265,11 +265,11 @@ function Bubble({ m }: { m: Message }) {
       )}
       <div className="message-meta">
         {(mine || !worker) && <Time at={m.at} />}
-        {m.version > 1 && !m.withdrawn && <span title={new Date(m.updatedAt).toLocaleString(locale())}>{tr("已编辑")}</span>}
+        {m.version > 1 && !m.withdrawn && <span data-hint={new Date(m.updatedAt).toLocaleString(locale())}>{tr("已编辑")}</span>}
         {!m.withdrawn && (
           <span
             className={latest ? 'accent' : ''}
-            title={m.deliveredAt ? tr('投递于 ') + new Date(m.deliveredAt).toLocaleString(locale()) : undefined}
+            data-hint={m.deliveredAt ? tr('投递于 ') + new Date(m.deliveredAt).toLocaleString(locale()) : undefined}
           >
             {receipt(m, ui.session)}
           </span>
@@ -282,7 +282,7 @@ function Bubble({ m }: { m: Message }) {
           </button>
         )}
         {!ui.phone && ui.api.platform.kind !== 'ios' && forwardNative && (
-          <button className="reply" title={tr('转达给原生会话')} onClick={forwardNative}>
+          <button className="reply" aria-description={tr('转达给原生会话')} onClick={forwardNative}>
             <Forward size={13} />{tr('转达')}
           </button>
         )}

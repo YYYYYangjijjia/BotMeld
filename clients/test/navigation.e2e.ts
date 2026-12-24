@@ -68,7 +68,7 @@ test(
     await roster.waitFor();
     assert.equal(await roster.locator('button').first().innerText(), 'Alice');
     await roster.locator('button').first().getByRole('img', {name:'项目协调者'}).waitFor();
-    assert.match(await roster.locator('button').first().getAttribute('title') ?? '', /协调者/);
+    assert.match(await roster.locator('button').first().getAttribute('aria-description') ?? '', /协调者/);
     await roster.locator('button').filter({ hasText: 'Bob' }).click();
     await who.filter({ hasText: 'Bob' }).waitFor();
     assert.equal(await composer.inputValue(), '');
@@ -803,7 +803,10 @@ test('message rail keeps the inbox in flow, conversation scroll, indents and per
     await p.mouse.up();
     await p.waitForFunction(open => {
       const el = document.querySelector<HTMLElement>('.message-rail')!;
-      return el.inert !== open && parseFloat(getComputedStyle(el).getPropertyValue('--rail-progress')) === Number(open);
+      // The pressed row scales back independently from the rail's slide.
+      const page = el.closest('.mobile-page')!;
+      return el.inert !== open && parseFloat(getComputedStyle(page).getPropertyValue('--rail-progress')) === Number(open) &&
+        !page.querySelector('.mobile-record')!.getAnimations().some(a => a instanceof CSSTransition && a.transitionProperty === 'transform');
     },open);
   };
   const check = async (open:boolean) => {

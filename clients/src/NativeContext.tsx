@@ -230,10 +230,7 @@ export function ContextButton({ m }: { m: Member }) {
           strokeDasharray={Math.min(100, usage.percent ?? 0) + ' 100'}
         />
       </svg>
-      <span>{usage.short}</span>
-      <span aria-hidden className="context-tooltip">
-        {hint}
-      </span>
+      <span data-detail="context"><span>{usage.short}</span></span>
     </button>
   );
 }

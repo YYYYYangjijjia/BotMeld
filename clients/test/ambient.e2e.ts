@@ -89,7 +89,7 @@ test('project roster aligns add with six avatars, preserves titles and fades the
   for (const member of team) {
     const slot = roster.getByRole('button',{name:member.name,exact:true});
     assert.equal(await slot.innerText(), member.name);
-    assert.ok((await slot.getAttribute('title'))?.includes(member.title));
+    assert.ok((await slot.getAttribute('aria-description'))?.includes(member.title));
   }
   const checkRow = async () => {
     const positions = await roster.locator('.avatar, .icon').evaluateAll(els => els.map(el => {

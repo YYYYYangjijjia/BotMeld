@@ -112,7 +112,7 @@ export function TagField({ value = [], change }: { value?: string[]; change: (ta
             <button
               key={t.name}
               type="button"
-              title={t.description}
+              aria-description={t.description}
               onClick={() => update([...value, t.name].join(', '))}
             >
               #{t.name}

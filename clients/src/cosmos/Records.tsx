@@ -45,7 +45,7 @@ export function Records({ mode, selected, tasks, posts, name, focus, leaderId }:
       <header>
         {!phone && rows.length > previewCount && (
           <button className="record-toggle" aria-expanded={expanded} aria-label={toggle}
-            title={toggle} onClick={() => expand(!expanded)}>
+            data-hint={toggle} onClick={() => expand(!expanded)}>
             <ChevronRight size={15} />
           </button>
         )}
@@ -81,7 +81,7 @@ export function Records({ mode, selected, tasks, posts, name, focus, leaderId }:
                 {participants(t).map((id, n) => (
                   <span key={id}>
                     {n > 0 && <ArrowRight size={12} />}
-                    <button className="clip" title={name(id)} onClick={() => focus(id)}>
+                    <button className="clip" aria-description={name(id)} onClick={() => focus(id)}>
                       {name(id)}
                     </button>
                   </span>
@@ -89,7 +89,7 @@ export function Records({ mode, selected, tasks, posts, name, focus, leaderId }:
               </div>
               <button
                 onClick={() => open({ kind: 'task', taskId: t.taskId, botId: bot?.id ?? leaderId })}
-                title={t.title}
+                aria-description={t.title}
               >
                 <small>T-{t.number}</small>
                 <span className="clip">{t.title}</span>

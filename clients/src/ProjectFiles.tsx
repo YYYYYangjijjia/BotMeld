@@ -75,7 +75,7 @@ function Document({ source }: { source: Source }) {
             type="button"
             className="link"
             disabled={added || Object.hasOwn(data.transfers, current.sessionId)}
-            title={tr('添加到与 ') + current.name + tr(' 的对话草稿')}
+            aria-description={tr('添加到与 ') + current.name + tr(' 的对话草稿')}
             onClick={() => {
               const file = new File([bytes], name);
               remember(file);

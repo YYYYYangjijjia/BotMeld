@@ -83,7 +83,6 @@
   flex-shrink: 0;
 }
 .composer-buttons > .icon,
-.composer-buttons .compact-action,
 .composer-buttons .send {
   flex-shrink: 0;
   white-space: nowrap;
@@ -230,42 +229,8 @@
   .head-tools .icon {
     width: 29px;
   }
-  .composer-buttons .engine {
-    gap: 4px;
-    padding-inline: 6px;
-    max-width: 32%;
-  }
-  .composer-buttons .scope {
-    padding-inline: 4px;
-    max-width: 32%;
-  }
-  .composer-buttons .scope > span {
-    gap: 3px;
-  }
-  .composer-buttons .compact-action {
-    padding-inline: 4px;
-    gap: 2px;
-  }
 }
 @container stage (max-width:398px) {
-  .composer-buttons .compact-action svg,
-  .composer-buttons .scope .avatar,
-  .composer-buttons .engine svg:first-of-type:not(:last-of-type) {
-    display: none;
-  }
-  .composer-buttons > .icon {
-    width: 29px;
-  }
-  .composer-buttons > small {
-    display: none;
-  }
-  .composer-buttons .scope {
-    max-width: 23%;
-  }
-  .composer-buttons .engine {
-    padding-inline: 5px;
-    max-width: 34%;
-  }
   .identity .engine svg:first-of-type:not(:last-of-type) {
     display: none;
   }
@@ -277,27 +242,6 @@
   }
 }
 @container stage (max-width:355px) {
-  .composer-buttons .engine {
-    flex: 0 0 auto;
-    max-width: 86px;
-  }
-  .composer-buttons .engine > svg:last-child {
-    display: none;
-  }
-  .composer-buttons .scope {
-    max-width: 26%;
-    padding-inline: 3px;
-    font-size: 12px;
-  }
-  .composer-buttons .scope > span {
-    font-size: 12px;
-  }
-  .composer-buttons > .icon {
-    width: 26px;
-  }
-  .composer-buttons .compact-action {
-    padding-inline: 2px;
-  }
   .chat-head.conversation-head {
     grid-template-columns: 76px minmax(0, 1fr) 76px;
   }

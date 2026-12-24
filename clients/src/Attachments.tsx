@@ -47,7 +47,7 @@ export function Picks({ sid, files, progress }: { sid: string; files: Picked[]; 
     <div className="staged">
       <div className="pick-strip scroll">
         {files.map((p) => (
-          <div className="pick" key={p.id} title={p.file.name}>
+          <div className="pick" key={p.id} data-hint={p.file.name}>
             <Thumbnail file={p.file} />
             <span className="item-copy">
               <span>{p.file.name}</span>
@@ -78,7 +78,7 @@ export function Chips({ files, pending }: { files?: Part[]; pending?: boolean })
     <button
       key={f.id}
       className="file-link"
-      title={f.name}
+      aria-description={f.name}
       disabled={pending}
       onClick={() => open({ kind: 'attachment', file: f })}
     >

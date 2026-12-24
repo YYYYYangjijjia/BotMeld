@@ -22,14 +22,14 @@ export function Appearance({ pet, set, prop }: { pet: Pet; set: (pet: Pet) => vo
           key={p.kind}
           type="button"
           aria-label={p.name}
-          title={p.name}
+          data-hint={p.name}
           aria-pressed={samePet(pet, p)}
           onClick={() => set(shape(p))}
         >
           <Avatar pet={p} prop={prop} size={36} />
         </button>
       ))}
-      <label className="tint" title={tr("自定义颜色")}>
+      <label className="tint" data-hint={tr("自定义颜色")}>
         <span style={{ backgroundColor: pet.color }} />
         <input
           type="color"
@@ -150,7 +150,7 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
                 <button
                   type="button"
                   key={p.name}
-                  title={p.name}
+                  aria-description={p.name}
                   aria-pressed={p === match}
                   onClick={() => choose(p, p.name)}
                 >
@@ -201,14 +201,14 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
                   key={color}
                   type="button"
                   aria-label={tr('毛色 ') + color}
-                  title={color}
+                  aria-description={color}
                   aria-pressed={color === draft.color.toUpperCase()}
                   onClick={() => change({ color })}
                 >
                   <span style={{ backgroundColor: color }} />
                 </button>
               ))}
-              <label className="tint" title={tr("自选颜色")}>
+              <label className="tint" data-hint={tr("自选颜色")}>
                 <Pipette size={15} />
                 <span style={{ backgroundColor: draft.color }} />
                 <code>{draft.color.toUpperCase()}</code>
