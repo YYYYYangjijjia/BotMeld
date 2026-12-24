@@ -32,10 +32,13 @@ export function useHasLocalCache() {
   return client.history.persistent || !!api.platform.previewCache;
 }
 
-export function CacheSettingsLink() {
+export function CacheSettingsLink({ summary = false }: { summary?: boolean }) {
   const { phone, open } = useUI();
+  const local = useHasLocalCache();
   if (!phone) return <LocalCacheLink />;
-  return <Row icon={HardDrive} titleText={tr('缓存管理')} onClick={() => open({ kind: 'cacheManager' })} />;
+  return <Row icon={HardDrive} titleText={tr('缓存管理')} aria-label={tr('缓存管理')}
+    detail={summary && (local ? tr('本机与服务器') : tr('服务器'))}
+    onClick={() => open({ kind: 'cacheManager' })} />;
 }
 
 export function LocalCacheLink({ sid }: { sid?: string }) {

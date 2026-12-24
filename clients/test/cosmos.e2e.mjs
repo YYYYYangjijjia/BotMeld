@@ -22,7 +22,7 @@ const res = await build({
           return `
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {Context} from './context.ts';
+import {Context, themes} from './context.ts';
 import {setLocale} from './locale.ts';
 import {Relationships} from './Relationships.tsx';
 import {imageFor} from './portraits.ts';
@@ -83,9 +83,10 @@ const workers=[...active,...archives,...Array.from({length:8},(_,i)=>member('补
 const members=[...bots,...workers]
 const tasks=workers.map((m,i)=>({taskId:'t'+i,number:101+i,originalRequester:i===0?'Nova':i%2?'Iris':'Alice',ownerId:i===1?'Sophia':m.creatorId,executor:{id:m.id},updatedAt:now-60000*i,title:jobs[i%jobs.length]+' · '+(i+1)}))
 const items=Array.from({length:13},(_,i)=>({messageId:'p'+i,at:now-30000-120000*i,senderId:'user',mentions:[labels[i%6]],text:'请核对近期实验结果并整理报告 '+i}))
-const base={members,home:{members,sessions:[]},tasks,data:{board:{items}},go:()=>{},open:()=>{},show:()=>{}}
+const base={phone:innerWidth<810,members,home:{members,sessions:[]},tasks,data:{board:{items}},go:()=>{},open:()=>{},show:()=>{}}
 window.render=(theme='mist',dark=false,stars=true,locale='zh-CN')=>{
  setLocale(locale);document.body.className='pal-'+theme+' '+(dark?'dark':'light');
+ document.body.toggleAttribute('data-duotone',themes.some(([id,,kind])=>id===theme && kind==='撞色'));
  root.render(<Context.Provider value={{...base,theme,dark}}><div id="stage" style={{margin:'0 auto',width:'100%',background:'var(--paper)',padding:'1px 14px 12px',container:'panel / inline-size',height:'100%',overflow:'auto'}}>
  <Relationships key={String(stars)} stars={stars} leader={bots[3]} group={members}/>
  </div></Context.Provider>)
@@ -240,7 +241,7 @@ try {
     assert.equal(await page.locator('.orbit-hud [aria-label=展开全部休眠环]').count(), narrow ? 0 : 1);
     assert.equal(await page.locator('.orbit-guide').isVisible(), !narrow);
 
-    for (const theme of ['mist', 'warm', 'astral', 'graphite', 'rose', 'wisteria', 'yuzu', 'jade'])
+    for (const theme of ['mist', 'warm', 'astral', 'graphite', 'rose', 'wisteria', 'yuzu', 'jade', 'berry', 'inkrose'])
       for (const dark of [false, true]) {
         await page.evaluate(([t, d]) => window.render(t, d), [theme, dark]);
         await frames();
@@ -342,8 +343,8 @@ try {
     await frames();
     const rows = page.locator('.record-task');
     const records = page.locator('.cosmos-records');
-    assert.equal(await rows.count(), 39);
-    const filter = records.locator('header button');
+    const filter = records.locator('header button[aria-pressed]');
+    const toggle = records.locator('.record-toggle');
     assert.deepEqual(await filter.locator('small').allTextContents(), ['52', '39', '13']);
     assert.deepEqual(
       await records
@@ -351,6 +352,23 @@ try {
         .evaluateAll((els) => els.slice(0, 3).map((el) => el.className)),
       ['record-task', 'record-note', 'record-task'],
     );
+    if (mobile) {
+      assert.equal(await toggle.count(), 0);
+    } else {
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+      for (const i of [0, 1, 2]) {
+        await click(filter.nth(i));
+        assert.equal(await records.locator('.record-rows > *').count(), 3);
+        assert.equal(await rows.count(), [2, 3, 0][i]);
+      }
+      await click(filter.first());
+      await click(toggle);
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+      await click(toggle);
+      assert.equal(await records.locator('.record-rows > *').count(), 3);
+      await click(toggle);
+    }
+    assert.equal(await rows.count(), 39);
     assert.ok(await records.locator('.record-rows').evaluate((el) => el.scrollHeight > el.clientHeight));
     await click(filter.last());
     await frames();
@@ -386,6 +404,7 @@ try {
     await frames();
     await shot('color-ring');
     assert.deepEqual(await filter.locator('small').allTextContents(), ['1', '1', '0']);
+    assert.equal(await toggle.count(), 0);
     const vault = page.locator('[data-vault=Athena]');
     if (narrow) {
       // Transparent touch areas overlap in this view. Exercise Stage's projected hit test
@@ -460,6 +479,7 @@ try {
     await frames();
 
     await shot('en');
+    assert.ok(await records.locator('header').evaluate(el => el.scrollWidth <= el.clientWidth));
     assert.equal(await page.locator('.orbit-legend button').count(), 3);
     await page.evaluate(() => window.render('warm', true, true));
     await frames();

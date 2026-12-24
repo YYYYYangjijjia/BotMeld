@@ -211,7 +211,8 @@ function ProjectRoute({ project }: { project: Project }) {
 
 const isCompanion = (m: Member) => m.role === 'bot' && !m.quick && !m.direct;
 
-function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRight: () => void }) {
+type PaneControls = { toggleLeft(): void; toggleRight(): void; panelOpen: boolean };
+function Header({ toggleLeft, toggleRight, panelOpen }: PaneControls) {
   const ui = useUI();
   const { current, project, open, session, online, showBot, phone, api, ambient } = ui;
   const tracked = current?.taskStatus === 'needs_check' && ui.tasks.find(t => t.taskId === current.taskId);
@@ -311,7 +312,8 @@ function Header({ toggleLeft, toggleRight }: { toggleLeft: () => void; toggleRig
         ) : (
           assistant && <Icon label={tr("成员设置")} icon={Settings2} onClick={profile} />
         )}
-        <Icon label={tr("切换工作栏")} className="open-panel" icon={PanelRight} onClick={toggleRight} />
+        <Icon label={tr("切换工作栏")} aria-expanded={panelOpen} aria-controls="work-panel"
+          className="open-panel" icon={PanelRight} onClick={toggleRight} />
       </div>
     </header>
   );
@@ -876,13 +878,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     </div>
   );
 }
-export function Conversation({
-  toggleLeft,
-  toggleRight,
-}: {
-  toggleLeft: () => void;
-  toggleRight: () => void;
-}) {
+export function Conversation(controls: PaneControls) {
   const { current, data, session, pending, tasks, answer, show, api, online, open, home, ambient } = useUI();
   const { busy, run } = useAction();
   const m = current!;
@@ -898,7 +894,7 @@ export function Conversation({
         ? { '--companion-tint': m.pet.color } as CSSProperties
         : undefined}
     >
-      <Header {...{ toggleLeft, toggleRight }} />
+      <Header {...controls} />
       {task && <TaskBar t={task} />}
       {task?.status === 'needs_check' && task.audit ? (
         <div className="notice">

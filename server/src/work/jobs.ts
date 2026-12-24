@@ -4,7 +4,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs
 import { resolve } from 'node:path';
 import { digest, Fault, inputText, record, safeId, type Dict } from '../common.ts';
 import { localTool } from './tools.ts';
-import { fields, localId, oneOf, positive, type Member, type Task } from './model.ts';
+import { fields, localId, oneOf, positive, remoteKey, sameScope, type Member, type Task } from './model.ts';
 import { needsHuman, projectRun } from './approval.ts';
 import type { LocalTool } from '../codex/requests.ts';
 import type { WorkService } from './service.ts';
@@ -112,7 +112,8 @@ export class BackgroundJobs {
   private readonly schedule: () => void;
   private readonly runner: Runner;
   private readonly profiles: Profile[];
-  private readonly nodes: JobNode[];
+  private readonly defaults: JobNode[];
+  registeredNodes?: () => JobNode[];
   nodeAccess?: (node: JobNode) => { name: string; revision: string } | undefined;
   private readonly harness?: Harness;
   private readonly busy = new Map<string, Promise<void>>();
@@ -130,7 +131,7 @@ export class BackgroundJobs {
     this.harness = harness;
     this.runner = options.runner ?? linuxRunner();
     this.profiles = options.profiles ?? [];
-    this.nodes = options.nodes ?? [];
+    this.defaults = options.nodes ?? [];
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS work_jobs(id TEXT PRIMARY KEY,task TEXT,op TEXT,pending INTEGER,data TEXT,UNIQUE(task,op)); CREATE INDEX IF NOT EXISTS jobs_pending ON work_jobs(pending)',
     );
@@ -165,14 +166,33 @@ export class BackgroundJobs {
       !!this.db.prepare('SELECT 1 FROM work_jobs WHERE task=? AND id=? AND pending=1').get(t.id, t.jobId)
     );
   }
-  // Only operator-registered project roots with a live node ACL may be probed.
+  // Defaults and Bot registrations both require a live node grant.
+  // Resolve at use time, including the recheck before starting an assigned job.
+  private get nodes() {
+    const registered = this.registeredNodes?.() ?? [];
+    if (!registered.length) return this.defaults;
+    return [...this.defaults.filter(n => !registered.some(r =>
+      r.nodeId === n.nodeId && r.projectId === n.projectId)), ...registered];
+  }
+  rootInUse(host: string, project: string, root: string) {
+    return [...this.defaults, ...(this.registeredNodes?.() ?? [])].some(n =>
+      n.host === host && n.projectId !== project &&
+      (n.root === root || n.root.startsWith(root + '/') || root.startsWith(n.root + '/')));
+  }
   // File authorizations and job launch rights are checked separately.
   hasFileRoot(project: string) {
     return this.nodes.some((n) => n.projectId === project);
   }
-  nodeProjects(nodeId: string, host: string) {
-    return this.nodes.filter(n => n.nodeId === nodeId && n.host === host &&
-      !this.work.ledger.removed(n.projectId)).map(n => n.projectId);
+  nodeRoots(nodeId: string, host: string, overrides: {key: string; root?: string | null}[] = []) {
+    // Monitor pages already read this node's config. Avoid re-reading every
+    // other monitor for every row in a polling response.
+    const roots = new Map(this.defaults.filter(n => n.nodeId === nodeId && n.host === host)
+      .map(n => [n.projectId, n.root]));
+    for (const w of overrides) {
+      if (w.root === null) roots.delete(w.key);
+      else if (w.root) roots.set(w.key, w.root);
+    }
+    return [...roots].flatMap(([projectId, root]) => this.work.ledger.removed(projectId) ? [] : [{projectId, root}]);
   }
   fileNodes(project: string) {
     return this.nodes.flatMap((node) => {
@@ -183,14 +203,13 @@ export class BackgroundJobs {
   available(owner: Member) {
     if (
       owner.role !== 'bot' ||
-      owner.scope.kind !== 'project' ||
       owner.quick ||
       !this.harness?.allowsJob(owner, owner) ||
       !this.harness.effective(owner).network
     )
       return [];
     return this.nodes.flatMap((n) => {
-      if (n.projectId !== owner.scope.id) return [];
+      if (n.projectId !== remoteKey(owner.scope)) return [];
       const grant = this.nodeAccess?.(n);
       return grant ? [{ nodeId: n.nodeId, name: grant.name, root: n.root }] : [];
     });
@@ -199,18 +218,17 @@ export class BackgroundJobs {
     if (
       !record(input) ||
       owner.id !== t.ownerId ||
-      t.scope.kind !== 'project' ||
-      owner.scope.id !== t.scope.id ||
+      !sameScope(owner.scope, t.scope) ||
       t.routine ||
       !this.available(owner).some((x) => x.nodeId === input.nodeId)
     )
       throw new Fault('job_forbidden', 403);
-    const node = this.nodes.find((n) => n.projectId === t.scope.id && n.nodeId === input.nodeId)!;
+    const node = this.nodes.find((n) => n.projectId === remoteKey(t.scope) && n.nodeId === input.nodeId)!;
     t.experiment = experiment(input, node, this.nodeAccess!(node)!.revision);
   }
   private authorizedNode(t: Task, worker: Member) {
     const spec = t.experiment;
-    const node = this.nodes.find((n) => n.projectId === t.scope.id && n.nodeId === spec?.nodeId);
+    const node = this.nodes.find((n) => n.projectId === remoteKey(t.scope) && n.nodeId === spec?.nodeId);
     const grant = node && this.nodeAccess?.(node);
     const owner = this.work.ledger.member(t.ownerId);
     if (
@@ -221,7 +239,7 @@ export class BackgroundJobs {
       !this.harness?.allowsJob(worker, owner) ||
       !this.harness.effective(worker).network ||
       !this.harness.effective(owner).network ||
-      owner.scope.id !== t.scope.id
+      !sameScope(owner.scope, t.scope)
     )
       return;
     return node;
@@ -419,7 +437,7 @@ export class BackgroundJobs {
       t.stale ||
       t.jobId !== j.id ||
       t.run !== j.run ||
-      t.scope.id !== j.projectId ||
+      remoteKey(t.scope) !== j.projectId ||
       t.executorId !== j.worker ||
       t.ownerId !== j.owner ||
       !worker ||
@@ -512,7 +530,7 @@ export class BackgroundJobs {
       command = 'Delegated experiment · ' + nodeId + ' · ' + spec.script;
       sensitive = needsHuman([spec.script, ...spec.args].join(' '));
     } else {
-      if (t.experiment) throw new Fault('job_forbidden', 403);
+      if (t.experiment || t.scope.kind !== 'project') throw new Fault('job_forbidden', 403);
       if (a.command !== undefined) {
         command = inputText(a.command, 1024);
         const script = this.scriptPlan(m, t, command);
@@ -578,27 +596,31 @@ export class BackgroundJobs {
     return { host, nodeId, command, launch, launchHash, job,hit };
   }
   tools(m: Member, current: () => string): LocalTool[] {
-    if (m.role !== 'worker' || m.scope.kind !== 'project') return [];
+    if (m.role !== 'worker' || (m.scope.kind === 'private' && !this.work.ledger.current(m.id)?.experiment)) return [];
+    const personal = m.scope.kind === 'private';
     const tool = localTool(
       'work_job',
+      personal ? 'Check status first. Start only the assigned remote experiment with delegated=true, taskId, version, key and next. End on finishTurn without work_submit. Your owner can watch or stop this job. Never poll.' :
       'Check status first. existing_job means no second launch. Your owner handles batch changes via work_job. Start the assigned experiment with delegated=true, a fixed profile, or command such as python3 reports/audit.py. A single project script can request one-time review from your assigning Bot even when profiles is empty. No board post needed. wait is a timer only. Use a stable key. On finishTurn end immediately WITHOUT work_submit. Never poll. Reuse a key only for retries. A justified rerun after exit needs a new key and fresh review.',
       {
-        action: { type: 'string', enum: ['list', 'start', 'wait', 'status'] },
+        action: { type: 'string', enum: personal ? ['list', 'start', 'status'] : ['list', 'start', 'wait', 'status'] },
         taskId: { type: 'string' },
         version: { type: 'integer' },
         key: { type: 'string' },
-        profileId: { type: 'string' },
         delegated: {
           type: 'boolean',
-          description: 'Start the assigned project experiment. A rerun after exit requires fresh review. No command, profile or other arguments.',
+          description: 'Start the assigned experiment. A rerun after exit requires fresh review. No command, profile or other arguments.',
         },
-        boardAfter: {
-          type: 'integer',
-          minimum: 0,
-          description: 'Optional board_read cursor. Wake on a new project post or timeout.',
-        },
-        command: { type: 'string' },
-        seconds: { type: 'integer', minimum: 30, maximum: 86400 },
+        ...(!personal && {
+          profileId: { type: 'string' },
+          boardAfter: {
+            type: 'integer',
+            minimum: 0,
+            description: 'Optional board_read cursor. Wake on a new project post or timeout.',
+          },
+          command: { type: 'string' },
+          seconds: { type: 'integer', minimum: 30, maximum: 86400 },
+        }),
         next: { type: 'string', description: 'What to verify after waking.' },
       },
       ['action'],
@@ -665,14 +687,13 @@ export class BackgroundJobs {
       t = this.work.execution(m, turn);
     if (
       t.routine ||
-      t.scope.kind !== 'project' ||
-      m.scope.kind !== 'project' ||
-      t.scope.id !== m.scope.id ||
+      !sameScope(m.scope, t.scope) ||
+      (t.scope.kind === 'private' && (!t.experiment || a.action === 'wait')) ||
       !l.visible(m, t) ||
       !l.visible(l.member(t.ownerId), t)
     )
       throw new Fault('job_forbidden', 403);
-    const profiles = this.profiles.filter((p) => p.projectId === t.scope.id);
+    const profiles = this.profiles.filter((p) => p.projectId === remoteKey(t.scope));
     if (a.action === 'list' || a.action === 'status')
       return {
         profiles: (this.harness?.allowsJob(m, l.member(t.ownerId)) ? profiles : []).map(
@@ -756,7 +777,7 @@ export class BackgroundJobs {
       taskId: t.id,
       worker: m.id,
       owner: t.ownerId,
-      projectId: t.scope.id,
+      projectId: remoteKey(t.scope),
       hash,
       host,
       nodeId,

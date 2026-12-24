@@ -26,7 +26,7 @@ import {
   Sun,
   Trash2,
 } from 'lucide-react';
-import { operationId, providerName, type Engine, type Member } from './api.ts';
+import { chatProviders, operationId, providerName, type Engine, type Member } from './api.ts';
 import { quotaGroup, remaining, selectedModel, validMeter } from './quota.ts';
 import { HarnessLink } from './Harness.tsx';
 import { LibraryLink } from './Connections.tsx';
@@ -82,7 +82,7 @@ function ArchivePolicy() {
 }
 
 export function Settings() {
-  const { data, open, dark, setDark, home, api, ambient } = useUI();
+  const { data, open, dark, setDark, home, api, ambient, titlePet } = useUI();
   return (
     <div className="form">
       <section><Language /></section>
@@ -121,6 +121,16 @@ export function Settings() {
         <UpdateEntry />
         <NotificationControl/>
         <TrayControl />
+        {titlePet && (
+          <>
+            <h3>{tr('外观')}</h3>
+            <div className="setting">
+              <label htmlFor="title-pet">{tr('顶栏陪伴小宠')}</label>
+              <input id="title-pet" type="checkbox" role="switch" checked={titlePet.enabled}
+                onChange={event => titlePet.set(event.target.checked)} />
+            </div>
+          </>
+        )}
         <Swatches layout="settings" />
         {ambient && (
           <div className="setting">
@@ -405,9 +415,7 @@ function ProviderPicker({ provider, change }: { provider: Member['provider']; ch
     <Field label={tr('对话引擎')}>
       <select value={provider ?? 'codex'} onChange={e => change(e.target.value === 'codex'
           ? undefined : e.target.value as Member['provider'])}>
-        <option value="codex">Codex</option>
-        <option value="claude">Claude Code</option>
-        <option value="antigravity">Antigravity</option>
+        {chatProviders.map(p => <option key={p ?? 'codex'} value={p ?? 'codex'}>{providerName(p)}</option>)}
       </select>
       {provider && <small>{home.managedAttachments ? tr('常驻助手支持上传附件，实际解析能力因引擎而异。此引擎的独立对话仅支持文字。') : home.managedEngines ? tr('Bot 和 Worker 用所选引擎执行工作。独立对话仅支持文字，附件请使用 Codex。') : tr('文字私聊使用独立的引擎上下文。附件和派工工具仅在 Codex 可用，后台任务仍由 Codex 处理。')}</small>}
     </Field>
@@ -430,10 +438,10 @@ export function ChatChoice({ value, change, ready }: {
   </>;
 }
 
-export function Models({usageOnly = false}: {usageOnly?: boolean}) {
+export function Models({usageOnly = false, initialProvider}: {usageOnly?: boolean; initialProvider?: Member['provider']}) {
   const { data, client, current: selectedMember, api, session, back, home, phone, online, answer, audience, project } = useUI();
   const m = usageOnly ? undefined : selectedMember;
-  const [provider, pick] = useState(m?.provider);
+  const [provider, pick] = useState(usageOnly ? initialProvider : m?.provider);
   const { busy, run } = useAction();
   const [model, setModel] = useState(m?.model ?? ''),
     [effort, setEffort] = useState(m?.effort ?? '');

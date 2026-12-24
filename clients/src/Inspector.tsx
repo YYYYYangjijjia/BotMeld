@@ -10,7 +10,7 @@ import {
   BellPlus,
   ChevronUp,
   ChevronRight,
-  ChevronDown,
+  Crown,
   FileText,
   Globe,
   History,
@@ -171,7 +171,10 @@ function Roster() {
           >
             <Avatar member={m} size={37} />
             <span className="clip">{m.name}</span>
-            {project.coordinatorId === m.id && <small className="roster-lead">{tr('协调')}</small>}
+            {project.coordinatorId === m.id && (
+              <Crown className="roster-lead" size={13} strokeWidth={2.2}
+                role="img" aria-label={tr('项目协调者')} />
+            )}
             <Badge count={home.counts.sessions[m.sessionId]} />
           </button>
         ))}
@@ -314,22 +317,58 @@ function Seat({ m }: { m: Member }) {
     </div>
   );
 }
+function isTemporary(m: Member) {
+  return !!(m.temporary || m.routineId) && !m.pinned;
+}
+
+function MemberDrawer({ roster }: { roster: Member[] }) {
+  const [filter, setFilter] = useState<'all' | 'current' | 'archived'>('all');
+  // Reuse can clear the temporary flag. Archive status takes precedence,
+  // so a retired temporary Worker and a retired regular Worker appear together.
+  const all = roster.filter(m => m.archived || isTemporary(m)).reverse();
+  if (!all.length) return null;
+  const archived = all.filter(m => m.archived);
+  const current = all.filter(m => !m.archived);
+  const mixed = current.length > 0 && archived.length > 0;
+  const name = mixed ? tr('临时 Worker 与归档') : current.length ? tr('临时 Worker') : tr('已归档');
+  const selected = mixed ? filter : 'all';
+  const groups = { all, current, archived };
+  return (
+    <details className="more-options member-drawer" onToggle={e => {
+      const drawer = e.currentTarget;
+      if (!drawer.open) return;
+      const grid = drawer.querySelector('.seat-scroll');
+      if (grid) grid.scrollTop = 0;
+      drawer.scrollIntoView({ block: 'nearest' });
+    }}>
+      <summary><ChevronRight size={14} />{name} · {all.length}</summary>
+      {mixed && (
+        <div className="segments">
+          {([['all', tr('全部')], ['current', tr('未归档')], ['archived', tr('已归档')]] as const).map(([key, label]) => (
+            <button key={key} aria-pressed={selected === key} onClick={() => setFilter(key)}>
+              {label} <small>{groups[key].length}</small>
+            </button>
+          ))}
+        </div>
+      )}
+      <div key={selected} className="seats seat-scroll scroll" tabIndex={0} aria-label={name}>
+        {groups[selected].map(m => <Seat key={m.id} m={m} />)}
+      </div>
+    </details>
+  );
+}
+
 function People() {
   const { bot, data, project, home, open } = useUI();
   const [mode, setMode] = useState<'seats' | 'org' | 'live'>('seats');
-  const [hideArchived, setHideArchived] = useState(false);
   // The project roster belongs to the workspace, not to whichever Bot is loading.
   // Both sources are in creation order, including pre-upgrade Workers.
   const roster = project
     ? home.members.filter((m) => m.scope.kind === 'project' && m.scope.id === project.id)
     : data.desk?.members ?? [];
-  const temporary = roster.filter(m => (m.temporary || m.routineId) && !m.pinned).reverse();
-  const visibleWorkers = hideArchived ? temporary.filter(m => !m.archived) : temporary;
-  const members = roster.filter((m) => !(m.routineId || m.temporary) || m.pinned);
+  const members = roster.filter(m => !isTemporary(m));
   const bots = members.filter((m) => m.role === 'bot' && !m.archived);
-  const archived = members.filter((m) => m.archived);
   const coordinator = bots.find((m) => m.id === project?.coordinatorId) ?? bot;
-  const [showPast, setPast] = useState(false);
   if (!bot) return null;
   return (
     <>
@@ -373,40 +412,7 @@ function People() {
       {mode !== 'seats' && coordinator && (
         <Relationships key={mode} stars={mode === 'live'} leader={coordinator} group={members} />
       )}
-      {temporary.length > 0 && (
-        <details className="more-options">
-          <summary>
-            {tr('临时 Worker')} · {visibleWorkers.length}{hideArchived && ` / ${temporary.length}`}
-            {(hideArchived || temporary.some(m => m.archived)) && (
-              <button className="link worker-filter" onClick={(e) => {
-                e.preventDefault();
-                setHideArchived(v => !v);
-              }}>{hideArchived ? tr('显示已归档') : tr('隐藏已归档')}</button>
-            )}
-          </summary>
-          {visibleWorkers.length ? <div className="seats seat-scroll scroll" tabIndex={0} aria-label={tr('临时 Worker')}>
-            {visibleWorkers.map(m => <Seat key={m.id} m={m} />)}
-          </div> : <Empty>{tr('暂无未归档的临时 Worker')}</Empty>}
-        </details>
-      )}
-      {archived.length > 0 && (
-        <Group
-          name={
-            <button onClick={() => setPast(!showPast)}>
-              <ChevronDown size={13} />
-              {tr("已归档 ·")} {archived.length}
-            </button>
-          }
-        >
-          {showPast && (
-            <div className="seats seat-scroll scroll" tabIndex={0} aria-label={tr('已归档')}>
-              {archived.map((m) => (
-                <Seat key={m.id} m={m} />
-              ))}
-            </div>
-          )}
-        </Group>
-      )}
+      <MemberDrawer roster={roster} />
     </>
   );
 }
@@ -415,7 +421,7 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
   const rows = data.desk ?? data.projectActivity;
   const [scope, choose] = useState('all');
   const desk = data.desk;
-  const workers = desk?.members.filter((m) => m.role === 'worker' && (!(m.routineId || m.temporary) || m.pinned) && !m.archived) ?? [];
+  const workers = desk?.members.filter((m) => m.role === 'worker' && !isTemporary(m) && !m.archived) ?? [];
   const relatedProjects =
     !bot || project
       ? []

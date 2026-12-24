@@ -1,9 +1,10 @@
 import { GPUReading } from './Compute.tsx';
 import { amount, health, summary } from './serviceHealth.ts';
 import { tr, translated, locale } from './locale.ts';
-import { useState, useLayoutEffect, useRef } from 'react';
+import { useId, useState, useLayoutEffect, useRef } from 'react';
 import {
   Activity,
+  Check,
   ChevronDown,
   ChevronRight,
   Cloud,
@@ -15,16 +16,18 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Search,
+  FolderKey,
   Server,
   Trash2,
 } from 'lucide-react';
 import { useAction, useUI } from './context.ts';
-import { Empty, Field, Icon, Loading, Row, Time } from './shared.tsx';
-import { useMonitors, useProposals, type Monitor, type Proposal } from './monitorState.tsx';
-import type { Message } from './api.ts';
+import { Empty, Field, Icon, Loading, ProjectIcon, Row, Time } from './shared.tsx';
+import { connectionPinKey, useMonitors, useProposals, type Monitor, type Proposal } from './monitorState.tsx';
+import type { Message, Project } from './api.ts';
 import './monitors.css';
 import { VoiceLink } from './VoiceSettings.tsx';
-import { ConnectionLink, ConnectionPin, connectionPinKey, useConnectionPins } from './Connections.tsx';
+import { ConnectionLink, ConnectionPin } from './Connections.tsx';
 import { usePinOrder } from './usePinOrder.ts';
 
 const monitorName=(m: {id:string;name:string})=>m.id==='host' ? tr('服务器') : m.name;
@@ -84,6 +87,33 @@ function PinButton({ item: m }: { item: Monitor }) {
 
 const warning = (m: Monitor) =>
   !!m.issue || (m.reading?.kind === 'service' && !['busy', 'verified'].includes(m.reading.state));
+
+export function MonitorSummary() {
+  const { online, open } = useUI();
+  const { items, error } = useMonitors();
+  const active = items.filter(m => !m.settings?.paused);
+  const issue = active.some(warning);
+  const available = online && !error && (issue || active.some(m => m.reading));
+  const waiting = active.some(m => !m.reading || (m.reading.kind === 'service' && m.reading.state === 'busy'));
+  const nodes = active.filter(m => m.kind === 'gpu');
+  const cards = nodes.reduce((n, m) => n + (m.reading?.kind === 'gpu' ? m.reading.cards.length : 0), 0);
+  const state = issue ? tr('监控异常') : waiting ? tr('采集中…') : tr('服务正常');
+  const totals = nodes.length ? (nodes.length === 1 ? tr('1 节点') : tr('{0} 节点', nodes.length)) +
+    (nodes.every(m => m.reading?.kind === 'gpu') ? ' · ' + cards + ' GPU' : '') : '';
+  return (
+    <button className="account-status" type="button" onClick={() => open({kind:'monitors'})}
+      aria-label={tr('状态概览')} aria-description={available ? state + ' ' + totals : undefined}>
+      {available ? <>
+        <i className={issue ? 'warn' : waiting ? '' : 'ok'} />
+        <strong>{state}</strong>
+        <span className="clip">{totals}</span>
+        <small>{tr('概览')}</small>
+      </> : <><Activity size={15} /><span>{tr('状态概览')}</span></>}
+      <ChevronRight size={14} />
+    </button>
+  );
+}
+
 function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }) {
   const { open } = useUI();
   const { error } = useMonitors();
@@ -172,11 +202,9 @@ function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }
 const gridHeight = (rows: number, rowHeight: number) => rows * rowHeight + (rows - 1) * 6 + 4;
 const minRow = 54;
 
-export function MonitorDock() {
-  const { open, phone } = useUI();
-  const { items, error, prefs, setPrefs } = useMonitors();
+function usePinnedCards() {
+  const { items, services, prefs } = useMonitors();
   const pins = items.filter((m) => m.settings && prefs.pins.includes(m.id));
-  const services = useConnectionPins(prefs.pins);
   const pinnedCards = new Map([
     ...pins.map(m => [m.id, <Card key={m.id} item={m} compact />] as const),
     ...services.map(s => {
@@ -185,9 +213,21 @@ export function MonitorDock() {
     }),
   ]);
   const order = prefs.pins.filter(id => pinnedCards.has(id));
+  const alerts = pins.filter(warning).length + services.filter((s) => s.status === 'error').length;
+  return { order, cards: order.map(id => pinnedCards.get(id)), alerts };
+}
+
+export function PhonePins() {
+  const { cards } = usePinnedCards();
+  return cards.length ? <div className="mon-mini">{cards}</div> : null;
+}
+
+export function MonitorDock() {
+  const { open, phone } = useUI();
+  const { error, prefs, setPrefs } = useMonitors();
+  const { order, cards, alerts } = usePinnedCards();
   const rows = Math.ceil(order.length / 2);
   const hasPins = order.length > 0;
-  const alerts = pins.filter(warning).length + services.filter((s) => s.status === 'error').length;
   const list = useRef<HTMLDivElement>(null);
   const drag = useRef<{id:number; y:number; height:number}>(undefined);
   const [moving, resize] = useState<number>();
@@ -270,16 +310,37 @@ export function MonitorDock() {
       {hasPins && !prefs.collapsed && (
         <div className="mon-mini scroll" ref={list} data-fit={adjustable || undefined} {...sort}
           style={adjustable ? {height, maxHeight:'none', gridAutoRows:`minmax(${minRow}px, 1fr)`} : undefined}>
-          {order.map(id => pinnedCards.get(id))}
+          {cards}
         </div>
       )}
     </section>
   );
 }
 function Problem() {
-  const { error, refresh } = useMonitors();
+  const { error, refresh, sync } = useMonitors();
   const { online } = useUI();
-  return <Loading error={error} retry={online ? refresh : undefined} />;
+  return <Loading error={sync?.busy ? undefined : error} retry={online && !sync ? refresh : undefined} />;
+}
+function SyncButton() {
+  const { refresh, sync } = useMonitors();
+  return <Icon className="mon-sync" icon={sync && !sync.busy ? Check : RefreshCw} size={15}
+    label={tr('同步最新状态')} disabled={!!sync} aria-busy={!!sync?.busy} onClick={refresh} />;
+}
+function SyncStatus({ item }: { item?: Monitor }) {
+  const { sync } = useMonitors();
+  let text = item ? source(item) : '';
+  if (sync?.busy) text = tr('正在同步');
+  else if (sync) {
+    text = tr('已同步');
+    if (item?.checking) text = tr('服务器正在采样');
+    else if (item?.reading) {
+      // A GPU snapshot can be read several times without a new sample.
+      const sampled = (m?: Monitor) => m?.reading?.kind === 'gpu' ? m.reading.sampledAt : m?.at;
+      if (sampled(item) === sampled(sync.before.find(m => m.id === item.id)))
+        text = tr('已同步，暂无新采样');
+    }
+  }
+  return <small role="status" className={sync ? 'accent' : undefined}>{text}</small>;
 }
 function Connections() {
   const { home, data, open, online } = useUI();
@@ -305,7 +366,7 @@ function Connections() {
 }
 export function MonitorCenter({ connections = false }: { connections?: boolean }) {
   const { open } = useUI();
-  const { items, ready, manage, error, refresh } = useMonitors();
+  const { items, ready, manage, error } = useMonitors();
   const [services, switchTo] = useState(connections);
   const live = items.filter((m) => m.settings);
   return (
@@ -327,6 +388,7 @@ export function MonitorCenter({ connections = false }: { connections?: boolean }
           <div className="row">
             <h3 className="fill">
               {tr("监控项")} <small>{live.length}</small>
+              <SyncStatus />
             </h3>
             {manage && (
               <button className="link" onClick={() => open({ kind: 'monitorAdd' })}>
@@ -334,7 +396,7 @@ export function MonitorCenter({ connections = false }: { connections?: boolean }
                 {tr("添加监控")}
               </button>
             )}
-            <Icon icon={RefreshCw} size={15} label={tr("同步最新状态")} onClick={refresh} />
+            <SyncButton />
           </div>
           <div className="mon-grid" data-count={Math.min(4, live.length)}>
             {live.map((m) => (
@@ -462,18 +524,106 @@ function Measurements({ m }: { m: Monitor }) {
   );
 }
 
+function ProjectAccess({ m, projects, projectIds, selfRegister, disabled, permissionsChanged, onChange }: {
+  m: Monitor;
+  projects: Project[];
+  projectIds: string[];
+  selfRegister: string[];
+  disabled: boolean;
+  permissionsChanged: boolean;
+  onChange: (project: string, mode: string) => void;
+}) {
+  const [expanded, expand] = useState(false);
+  const [query, search] = useState('');
+  const [filter, select] = useState('all');
+  const panel = useId();
+  const section = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (expanded) section.current?.scrollIntoView({ block: 'nearest' });
+  }, [expanded]);
+  const roots = new Map(m.nodeWorkspaces?.roots.map(r => [r.projectId, '~/' + r.root]));
+  const many = projects.length > 4;
+  const mode = (id: string) => selfRegister.includes(id) ? 'self' : projectIds.includes(id) ? 'access' : 'view';
+  const granted = projects.filter(p => projectIds.includes(p.id));
+  const term = many ? query.trim().toLowerCase() : '';
+  // Keep the saved order while editing so that a row never jumps under the pointer.
+  const matches = expanded ? projects.filter(p =>
+    (!term || p.name.toLowerCase().includes(term) || roots.get(p.id)?.toLowerCase().includes(term)) &&
+    (!many || filter === 'all' || (filter === 'access' ? projectIds.includes(p.id) : mode(p.id) === filter))
+  ).sort((a, b) => Number(!!m.projectIds?.includes(b.id)) - Number(!!m.projectIds?.includes(a.id))) : [];
+  return (
+    <section ref={section} className="compute-grants">
+      <button type="button" className="grant-summary" aria-expanded={expanded} aria-controls={panel}
+        onClick={() => expand(!expanded)}>
+        <FolderKey size={18} aria-hidden />
+        <span>
+          <strong>{tr('远程作业与文件访问')}</strong>
+          <small>
+            {tr('已授权 {0}/{1} 个项目', granted.length, projects.length)}
+            {m.nodeWorkspaces && tr(' · 自助登记 {0}', granted.filter(p => selfRegister.includes(p.id)).length)}
+            {permissionsChanged && <span className="caution">{tr(' · 未保存')}</span>}
+          </small>
+        </span>
+        <ChevronDown size={16} aria-hidden />
+      </button>
+      <div id={panel} hidden={!expanded}>
+        {many && <div className="grant-filters">
+          <label>
+            <Search size={15} aria-hidden />
+            <input type="search" aria-label={tr('搜索项目或目录')} placeholder={tr('搜索项目或目录')}
+              value={query} onChange={e => search(e.target.value)} />
+          </label>
+          <select aria-label={tr('筛选项目权限')} value={filter} onChange={e => select(e.target.value)}>
+            <option value="all">{tr('全部项目')}</option>
+            <option value="access">{tr('已授权')}</option>
+            {m.nodeWorkspaces && <option value="self">{tr('Bot 自助登记')}</option>}
+            <option value="view">{tr('仅查看 GPU')}</option>
+          </select>
+        </div>}
+        <div className="grant-list">
+          {matches.map(p => (
+            <div key={p.id} className="compute-workspace" role="group" aria-label={p.name}>
+              <ProjectIcon p={p} size={16} />
+              <div>
+                <b>{p.name}</b>
+                {m.nodeWorkspaces && <small>{roots.get(p.id) ?? tr('未登记工作目录')}</small>}
+              </div>
+              <select aria-label={tr('{0} 的远程权限', p.name)} disabled={disabled} value={mode(p.id)}
+                onChange={e => onChange(p.id, e.target.value)}>
+                <option value="view">{tr('仅查看 GPU')}</option>
+                <option value="access">{tr('远程访问')}</option>
+                {m.nodeWorkspaces && <option value="self">{tr('Bot 自助登记')}</option>}
+              </select>
+            </div>
+          ))}
+          {!matches.length && <small className="grant-empty" role="status">{tr('没有匹配的项目')}</small>}
+        </div>
+        <small>{m.nodeWorkspaces
+          ? tr('远程访问需已绑定目录。Bot 自助登记包含远程访问，允许项目 Bot 自主管理此节点的目录绑定。文件和作业仍按原权限执行。')
+          : tr('所有项目均可查看 GPU。远程访问仍需已有文件和作业权限。')}</small>
+      </div>
+    </section>
+  );
+}
+
 // Same validator, editor and confirmation path for a catalog entry and a Bot draft.
 type Initial = Pick<Proposal, 'interval' | 'notify'>;
 function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; initial?: Initial }) {
   const { api, open, back, online, home } = useUI();
-  const { manage, refresh, error } = useMonitors();
+  const { manage, invalidate, error } = useMonitors();
   const cfg = m.settings;
   const { busy, run } = useAction();
   const start = proposal ?? initial ?? cfg;
   const [interval, setInterval] = useState(start?.interval ?? (m.kind === 'gpu' && m.intervals.includes(15) ? 15 : 300));
-  const registered = home.projects.filter(p => m.nodeProjects?.includes(p.id));
-  const canGrant = registered.length > 0 && !proposal;
+  const workspaces = m.nodeWorkspaces;
+  const projects = workspaces ? home.projects : home.projects.filter(p => m.nodeProjects?.includes(p.id));
+  const canGrant = projects.length > 0 && !proposal;
   const [projectIds, setProjectIds] = useState(() => m.projectIds ?? []);
+  const [selfRegister, setSelfRegister] = useState(() => workspaces?.selfRegister ?? []);
+  const change = (ids: string[], id: string, on: boolean) =>
+    on ? [...new Set([...ids, id])] : ids.filter(v => v !== id);
+  const permissionsChanged = projects.some(p => projectIds.includes(p.id) !== !!m.projectIds?.includes(p.id) ||
+    selfRegister.includes(p.id) !== !!workspaces?.selfRegister.includes(p.id));
   const [notify, setNotify] = useState(start?.notify ?? false);
   const [revision] = useState(m.revision);
   if (!manage) return null;
@@ -487,10 +637,13 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
         revision,
         proposalId: proposal?.id,
         ...(kind === 'save' && { interval, notify, paused }),
-        ...(kind === 'save' && canGrant && { projectIds: projectIds.filter(id => home.projects.some(p => p.id === id)) }),
+        ...(kind === 'save' && canGrant && {
+          projectIds: projectIds.filter(id => home.projects.some(p => p.id === id)),
+          ...(workspaces && { selfRegister: selfRegister.filter(id => home.projects.some(p => p.id === id)) }),
+        }),
       });
     } finally {
-      refresh();
+      invalidate();
     }
   };
   const save = (paused: boolean) =>
@@ -503,7 +656,7 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
     );
   const paused = proposal?.paused ?? cfg?.paused ?? false;
   const dirty = !cfg || cfg.interval !== interval || cfg.notify !== notify || paused !== cfg.paused ||
-    (canGrant && JSON.stringify(m.projectIds) !== JSON.stringify(projectIds));
+    (canGrant && permissionsChanged);
   return (
     <div className="mon-editor">
       <div className="setting">
@@ -533,19 +686,11 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
         </label>
       </div>
       {canGrant && (
-        <>
-          <strong>{tr('远程作业与文件访问')}</strong>
-          <small>{tr('所有项目均可查看 GPU 占用。仅勾选的项目可按已有权限使用远程作业和文件工具。')}</small>
-          <div className="setting compute-grants">
-            {registered.map(p => (
-              <label key={p.id} className="check">
-                <input type="checkbox" disabled={disabled} checked={projectIds.includes(p.id)}
-                  onChange={e => setProjectIds(e.target.checked ? [...projectIds, p.id] : projectIds.filter(id => id !== p.id))} />
-                {p.name}
-              </label>
-            ))}
-          </div>
-        </>
+        <ProjectAccess m={m} projects={projects} disabled={disabled} projectIds={projectIds}
+          selfRegister={selfRegister} permissionsChanged={permissionsChanged} onChange={(id, mode) => {
+            setProjectIds(change(projectIds, id, mode !== 'view'));
+            setSelfRegister(change(selfRegister, id, mode === 'self'));
+          }} />
       )}
       <small>{tr("服务器全局 · 所有已配对设备可见")}{notify && tr('，状态变化时发送收件箱提醒')}</small>
       {stale && <small className="caution">{tr("设置已有变化，请返回后重新打开。")}</small>}
@@ -588,7 +733,7 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
 }
 
 export function MonitorDetail({ id }: { id: string }) {
-  const { items, ready, error, manage, refresh } = useMonitors();
+  const { items, ready, error, manage } = useMonitors();
   const m = items.find((i) => i.id === id);
   if (!ready || error) return <Problem />;
   if (!m?.settings) return <Empty>{tr("该监控已移除")}</Empty>;
@@ -599,10 +744,10 @@ export function MonitorDetail({ id }: { id: string }) {
           <h3>
             {monitorName(m)} <small className={warning(m) ? 'caution' : ''}>{status(m)}</small>
           </h3>
-          <small>{source(m)}</small>
+          <SyncStatus item={m} />
         </div>
         <PinButton item={m} />
-        <Icon icon={RefreshCw} size={15} label={tr("同步最新状态")} onClick={refresh} />
+        <SyncButton />
       </div>
       <Measurements m={m} />
       <small>

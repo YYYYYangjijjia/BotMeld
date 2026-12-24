@@ -11,7 +11,16 @@ import { projectSample, trackInactivity, type Binding, type PublicSample } from 
 import type { Probe, Reading, Target } from './probes.ts';
 
 type Preferences = { interval: number; notify: boolean; paused: boolean };
-type Config = { projectIds?: string[]; revision: string; settings?: Preferences; updatedAt: number; incident: boolean };
+// An omitted root inherits the operator's default. null is an explicit unbind.
+type Workspace = { key: string; selfRegister: boolean; root?: string | null; version: string };
+type Config = {
+  projectIds?: string[];
+  workspaces?: Workspace[];
+  revision: string;
+  settings?: Preferences;
+  updatedAt: number;
+  incident: boolean;
+};
 type Proposal = {
   id: string;
   target: string;
@@ -33,6 +42,8 @@ type Check = {
   issue?: 'service' | 'http' | 'timeout' | 'unavailable' | 'stale';
 };
 const revision = () => randomBytes(12).toString('hex');
+const personal = (key: string) => key.startsWith('private:');
+const registrationRevision = (config: Config, key: string, w?: Workspace) => digest([config.revision, key, w?.version]);
 const day = 24 * 3600_000;
 function intervals(t: Target) {
   if (t.kind === 'service') return [300, 900, 3600];
@@ -138,11 +149,57 @@ export class Monitors {
       );
   }
   jobBindings?: () => Binding[];
-  jobNode(projectId:string,id:string,host:string) {
+  jobNode(key:string,id:string,host:string) {
     const target=this.targets.get(id);
     if (target?.kind!=='gpu'||target.ssh!==host) return;
     const c=this.config(id);
-    if(c.projectIds?.includes(projectId) && !c.settings?.paused)return {name:target.name,revision:c.revision};
+    const w = c.workspaces?.find(w => w.key === key);
+    if (!c.settings || c.settings.paused) return;
+    if (personal(key) ? w?.root : c.projectIds?.includes(key) && w?.root !== null)
+      return { name: target.name, revision: w?.version ?? c.revision };
+  }
+  get hasSshNodes() {
+    return Array.from(this.targets.values()).some(t => t.kind === 'gpu' && t.ssh);
+  }
+  registeredNodes() {
+    return Array.from(this.targets.values()).flatMap(t => {
+      if (t.kind !== 'gpu' || !t.ssh) return [];
+      const host = t.ssh;
+      return (this.config(t.id).workspaces ?? []).flatMap(w =>
+        w.root ? [{ nodeId: t.id, host, projectId: w.key, root: w.root }] : []);
+    });
+  }
+  registrationNodes(key: string) {
+    return Array.from(this.targets.values()).flatMap(t => {
+      if (t.kind !== 'gpu' || !t.ssh) return [];
+      const c = this.config(t.id);
+      const w = c.workspaces?.find(w => w.key === key);
+      if (!c.settings || c.settings.paused || (!personal(key) && !w?.selfRegister)) return [];
+      return [{ nodeId: t.id, name: t.name, host: t.ssh, revision: registrationRevision(c, key, w) }];
+    });
+  }
+  registerRoot(key: string, nodeId: string, expected: string, root: string | null, session: string) {
+    this.store.transaction(() => {
+      const c = this.config(nodeId);
+      const w = c.workspaces?.find(w => w.key === key);
+      if ((!personal(key) && !w?.selfRegister) || !c.settings || c.settings.paused)
+        throw new Fault('remote_registration_disabled', 403);
+      if (w?.root === root) return;
+      if (registrationRevision(c, key, w) !== expected) throw new Fault('remote_registration_changed', 409);
+      // Rotate only this workspace's file and launch grants. A later change back
+      // to the old path must not resurrect approvals made for that path.
+      if (w) {
+        w.root = root;
+        w.version = revision();
+      } else {
+        (c.workspaces ??= []).push({ key, selfRegister: true, root, version: revision() });
+      }
+      this.save(nodeId, { ...c, updatedAt: this.clock() });
+      this.store.append(session, {
+        type: 'session.monitor', kind: root === null ? 'workspace_unbound' : 'workspace', target: nodeId,
+        ...(!personal(key) && { projectId: key }),
+      });
+    });
   }
   speechProbe?: (signal: AbortSignal) => Promise<ServiceReading>;
   invalidate(provider: Provider) {
@@ -153,7 +210,10 @@ export class Monitors {
     }
   }
   private describe(t: Target, device?: { manage: boolean; projectId?: string; jobs?: Binding[] }) {
-    const { settings, revision, updatedAt, projectIds } = this.config(t.id);
+    const { settings, revision, updatedAt, projectIds, workspaces } = this.config(t.id);
+    const projects = device?.manage ? (workspaces ?? []).filter(w => !personal(w.key)) : undefined;
+    const roots = projects && t.kind === 'gpu' && t.ssh
+      ? this.work.jobs?.nodeRoots(t.id, t.ssh, projects) : undefined;
     const check = this.checks.get(t.id);
     const expired = check?.expiresAt !== undefined && check.expiresAt <= this.clock();
     const raw = expired ? undefined : check?.reading;
@@ -173,8 +233,11 @@ export class Monitors {
       projectIds: device && t.kind === 'gpu'
         ? (projectIds ?? []).filter(id => !this.work.ledger.removed(id))
         : undefined,
-      nodeProjects: device?.manage && t.kind === 'gpu' && t.ssh
-        ? this.work.jobs?.nodeProjects(t.id, t.ssh) : undefined,
+      nodeProjects: roots?.map(r => r.projectId),
+      nodeWorkspaces: roots && {
+        roots,
+        selfRegister: (projects ?? []).filter(w => w.selfRegister && !this.work.ledger.removed(w.key)).map(w => w.key),
+      },
       settings,
       revision,
       updatedAt,
@@ -208,7 +271,7 @@ export class Monitors {
 
   command(peer: Peer, data: unknown) {
     if (!peer.manage) throw new Fault('device_admin_required', 403);
-    fields(data, ['id', 'kind', 'target', 'revision', 'interval', 'notify', 'paused', 'proposalId', 'projectIds']);
+    fields(data, ['id', 'kind', 'target', 'revision', 'interval', 'notify', 'paused', 'proposalId', 'projectIds', 'selfRegister']);
     const kind = oneOf(data.kind, ['save', 'remove', 'dismiss'] as const);
     const id = safeId(data.id),
       target = safeId(data.target);
@@ -233,14 +296,39 @@ export class Monitors {
           throw new Fault('invalid_monitor_settings', 400);
         projectIds = [...new Set(data.projectIds.map((p: unknown) => this.work.ledger.project(safeId(p)).id))];
       }
+      if (data.selfRegister !== undefined && (
+        proposal || kind !== 'save' || t.kind !== 'gpu' || !t.ssh || !Array.isArray(data.selfRegister) ||
+        data.selfRegister.length > 128 || data.selfRegister.some(p => !projectIds?.includes(safeId(p)))
+      )) throw new Fault('invalid_monitor_settings', 400);
+      const selfRegister = data.selfRegister as string[] | undefined;
       if (proposal) this.store.db.prepare('DELETE FROM monitor_proposals WHERE id=?').run(proposal.id);
       if (kind !== 'dismiss') {
         const settings = kind === 'save' ? preferences(t, data) : undefined;
         const reset = !settings?.notify || settings.paused;
+        // Legacy GPU visibility is never consent to let Bots choose a root.
+        // Older clients and monitor proposals do not edit this opt-in.
+        const workspaces: Workspace[] | undefined = settings && t.kind === 'gpu' && t.ssh ? (projectIds ?? []).map(projectId => {
+          const old = before.workspaces?.find(w => w.key === projectId);
+          const retained = !settings.paused && !before.settings?.paused && before.projectIds?.includes(projectId);
+          return {
+            key: projectId,
+            selfRegister: selfRegister?.includes(projectId) ?? old?.selfRegister ?? false,
+            root: old?.root,
+            version: retained ? old?.version ?? before.revision : revision(),
+          };
+        }) : undefined;
+        // Toggling access must not silently restore a default the Bot unbound.
+        for (const old of before.workspaces ?? []) {
+          if (personal(old.key))
+            workspaces?.push(settings?.paused ? { ...old, version: revision() } : old);
+          else if (old.root === null && !projectIds?.includes(old.key) && !this.work.ledger.removed(old.key))
+            workspaces?.push({ ...old, selfRegister: false });
+        }
         if (reset && before.settings?.notify) this.alert(target, 'closed');
         this.save(target, {
           settings,
           projectIds: settings ? projectIds : undefined,
+          workspaces,
           revision: revision(),
           updatedAt: this.clock(),
           incident: !reset && before.incident,

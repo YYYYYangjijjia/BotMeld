@@ -380,6 +380,33 @@ test('quote and relay appear per message on hover or keyboard focus without movi
   await cdp.detach();
 });
 
+test('phone native relay is secondary and external session bodies can be exported without sending', async t => {
+  const { p, size, entry, fixture, shot } = await launch(t);
+  const composer = p.locator('main #message');
+  await composer.fill('给外部会话的资料');
+  await composer.press('Enter');
+  const row = p.locator('main .theirs').last();
+  await row.getByTitle('转达给原生会话').waitFor();
+  await size(375,812);
+  assert.equal(await row.getByTitle('转达给原生会话').count(),0);
+  const menu = p.locator('dialog.message-sheet[open]');
+  await row.locator('.message-more').click();
+  await menu.getByText('转达给原生会话').click();
+  await entry().click();
+  await p.getByRole('button',{name:'关联只读',exact:true}).click();
+  const text = p.locator('.native-body').filter({hasText:'4 份记录均已校准。'});
+  await text.hover();
+  await p.mouse.down();
+  await menu.waitFor();
+  await p.mouse.up();
+  await menu.getByText('导出为长图').click();
+  await menu.locator('.export-preview img').waitFor();
+  await shot('export-native');
+  await menu.getByText('取消').click();
+  await text.waitFor();
+  assert.deepEqual(fixture.sent,[]);
+});
+
 test(
   'native relay requires a single current message, includes only selected images and keeps direct drafts separate',
   { timeout: 45000 },

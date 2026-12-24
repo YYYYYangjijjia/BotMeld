@@ -1,0 +1,244 @@
+/* Pairing and handset layouts still reserve the native caption above #root. */
+#root:has(> .shell[data-caption])::before { display: none; }
+.shell[data-caption] {
+  height: 100%;
+  & > .workspace {
+    grid-template-rows: 34px auto minmax(0, 1fr);
+    background: var(--side);
+    & > nav { grid-row: 1 / -1; box-shadow: none; }
+    & > .network { grid-area: 2 / 2 / 3 / -1; }
+    & > .stage, & > .right { grid-row: 3; border-top: 1px solid var(--line2); }
+    & > .stage { transition: border-top-left-radius 180ms var(--ease-standard); }
+    & > nav:not([inert]) ~ .stage {
+      border-top-left-radius: 14px;
+      box-shadow: -1px 0 var(--line2);
+    }
+    &.expanded > nav:not([inert]) ~ .right { border-top-left-radius: 14px; }
+    & > .split { top: 34px; height: calc(100% - 34px); }
+    & > .scrim { top: 34px; }
+    & .open-nav { display: none; }
+    & .nav-head {
+      min-height: 48px;
+      padding-inline: 16px 12px;
+      gap: 6px;
+      app-region: drag;
+      user-select: none;
+    }
+    & .nav-head button { app-region: no-drag; }
+  }
+}
+.title-bar {
+  --pet-color: var(--bm-logo-mid, var(--bm-accent));
+  --native-controls: calc(100vw - env(titlebar-area-width, calc(100vw - 138px)));
+  --right-safe: calc(var(--native-controls) + 40px);
+  --relay-safe: 14px;
+  --island-shift: calc(var(--right) * -.5);
+  grid-area: 1 / 2 / 2 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  position: relative;
+  background: var(--side);
+  app-region: drag;
+  user-select: none;
+  & button { app-region: no-drag; }
+  & .icon { width: 26px; height: 26px; min-height: 0; border-radius: 8px; }
+}
+.pal-mist.light .title-bar { --pet-color: #3b82f6; }
+.pal-graphite .title-bar { --pet-color: #a5a5b0; }
+.bar-axis {
+  grid-column: 1 / -1;
+  position: relative;
+  min-width: 0;
+  display: grid;
+  place-items: center;
+  container: axis / inline-size;
+}
+/* At 560px a 224px island leaves 168px on either side of the chat axis. */
+.title-bar[data-collapsed] { --relay-safe: 168px; }
+.title-bar[data-tight] {
+  --relay-safe: 100px;
+  & .brand { gap: 0; }
+  & .brand-wordmark { max-width: 0; opacity: 0; }
+  & .bar-island small { display: none; }
+}
+.bar-center {
+  position: relative;
+  width: fit-content;
+  max-width: calc(100cqw - var(--relay-safe) - var(--right-safe));
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: translate3d(clamp(
+    calc(-50cqw + var(--relay-safe) + 50%),
+    var(--island-shift),
+    calc(50cqw - var(--right-safe) - 50%)
+  ), 0, 0);
+  transition: none;
+}
+.workspace.ease .bar-center { transition: transform var(--dock-motion); }
+.workspace.expanded .title-bar { --island-shift: 0px; }
+.workspace.expanded .bar-fiber { opacity: .12; }
+.title-bar .window-pin {
+  position: absolute;
+  top: 4px;
+  right: calc(var(--native-controls) + 4px);
+  z-index: 3;
+}
+.bar-relay {
+  display: flex;
+  position: absolute;
+  left: 7px;
+  gap: 5px;
+  align-items: center;
+  & .brand-wordmark { max-width: 62px; }
+}
+/* Give the departing island room before revealing the wordmark again. */
+.workspace.ease .bar-relay {
+  & .brand { transition: gap var(--dock-motion); }
+  & .brand-wordmark { transition: max-width var(--dock-motion), opacity var(--dock-motion); }
+}
+.bar-island {
+  max-width: min(224px, 100cqw - var(--relay-safe) - var(--right-safe));
+  min-width: 0;
+  & > :is(button, span) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink);
+    padding: 0 9px 0 7px;
+    max-width: inherit;
+    height: 23px;
+    min-height: 0;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+    background: var(--card);
+    box-shadow: 0 2px 8px -4px rgb(0 0 0 / .2);
+    font: 500 11px/1.25 var(--face);
+    white-space: nowrap;
+  }
+  & > button:hover { border-color: var(--accent); }
+  & small { color: var(--dim); font-size: 10px; }
+  & small.clip { max-width: 70px; }
+  & i {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    color: var(--ok);
+    background: currentColor;
+    box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 20%, transparent);
+  }
+  &[data-kind=pending] i { color: var(--warn); }
+  &[data-kind=offline] i { color: var(--muted); }
+}
+.bar-fiber {
+  position: absolute;
+  width: min(320px, 80cqw);
+  height: 1px;
+  bottom: 0;
+  background: linear-gradient(90deg, transparent, var(--aura, var(--accent)), transparent);
+  pointer-events: none;
+  opacity: .25;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bar-relay { animation: relay-in 180ms var(--ease-standard); }
+  .bar-island:not([data-kind=offline]) i { animation: island-pulse 3s ease-in-out infinite; }
+  .bar-island .avatar { animation: worker-hop 1.5s ease-in-out infinite; }
+  .bar-fiber[data-busy] { animation: fiber-breathe 3s ease-in-out infinite; }
+}
+@keyframes relay-in { from { opacity: 0; transform: translateX(-6px); } }
+@keyframes island-pulse { 50% { opacity: .58; } }
+@keyframes worker-hop { 45% { transform: translateY(-2px); } }
+@keyframes fiber-breathe {
+  0%,100% { opacity: .36; transform: scaleX(.625); }
+  50% { opacity: .88; transform: scaleX(1); }
+}
+/* In overlay mode the native controls also share the chat column. */
+@media (810px <= width < 1080px) {
+  .title-bar .window-pin { right: calc(var(--native-controls) + 1px); }
+  @container axis (width < 464px) {
+    .bar-island small { display: none; }
+  }
+}
+
+.pet-lane {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  overflow: hidden;
+}
+.title-bar:has([data-avoiding]) :is(.bar-relay, .bar-center) { z-index: 3; }
+.title-bar .title-pet {
+  position: absolute;
+  bottom: 3px;
+  left: 0;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  background: none;
+  border: 0;
+  cursor: grab;
+  touch-action: none;
+  transition: none;
+  & > * { pointer-events: none; }
+  &[data-held] { cursor: grabbing; }
+  &:not([style]) { visibility: hidden; }
+  &[hidden] { display: none; }
+  &[data-crossing], &[data-avoiding] { pointer-events: none; }
+  & .pet-body { display: block; transform-origin: center bottom; }
+  & .pet-trail {
+    position: absolute;
+    inset: 2px -8px;
+    border-radius: 99px;
+    background: linear-gradient(90deg, transparent, var(--pet-color), transparent);
+    opacity: 0;
+    filter: blur(2.5px);
+    transition: opacity 90ms;
+  }
+  &[data-crossing] .pet-trail { opacity: .55; }
+  & .pet-pupils { transition: transform 45ms linear; }
+  & .pet-zzz {
+    position: absolute;
+    right: -13px;
+    top: -5px;
+    font: 700 8.5px/1 var(--face);
+    color: var(--bm-text-button, var(--accent));
+    opacity: .75;
+  }
+  &[data-flip-zzz] .pet-zzz { right: auto; left: -13px; }
+  & .eyes-open, & .eyes-squeeze, &[data-awake] :is(.eyes-sleep,.pet-zzz) { display:none; }
+  &[data-squeeze] .eyes-squeeze { display: block; }
+  &[data-awake]:not([data-squeeze]) .eyes-open {
+    display: block;
+    transform-origin: 50px 50px;
+    animation: title-blink 2.6s ease-in-out infinite;
+  }
+  & .pet-pop {
+    position: absolute;
+    top: -1px;
+    left: 19px;
+    display: grid;
+    place-items: center;
+    width: 11px;
+    height: 11px;
+    opacity: 0;
+    &[data-left] { left:auto; right:19px; }
+    &[data-kind=heart] { filter: drop-shadow(0 1px 2px #f472b675); }
+    &[data-kind=heart] svg:last-child, &:not([data-kind=heart]) svg:first-child { display:none; }
+  }
+}
+@keyframes title-blink {
+  0%, 89%, 96%, 100% { transform: scaleY(1); }
+  92.5% { transform: scaleY(.12); }
+}
+@media (width < 980px) { .pet-lane { display:none; } }
+@media (prefers-reduced-motion: reduce) {
+  .title-bar .title-pet { cursor: default; }
+  .title-bar .title-pet[data-awake]:not([data-squeeze]) .eyes-open { animation:none; }
+}

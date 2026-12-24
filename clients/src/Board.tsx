@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Post, Ref } from './api.ts';
+import { ShareableText } from './MessageActions.tsx';
 import { memberName, postRef, useAction, useUI } from './context.ts';
 import { Avatar, Empty, Field, Footer, Icon, Loading, Time } from './shared.tsx';
 import { AttributesLine } from './BoardFields.tsx';
@@ -117,7 +118,7 @@ function BoardPost({ post: p, quote }: { post: Post; quote: (r: Ref) => void }) 
             <small className="accent">{p.mentions.map((m) => '@' + memberName(home, m)).join(' ')}</small>
           )}
           <AttributesLine attributes={p.attributes}/>
-          <Rich text={p.text} />
+          <ShareableText text={p.text}><Rich text={p.text} /></ShareableText>
           {p.report && bot && (
             <button className="chip" onClick={() => open({ kind: 'report', botId: bot.id, ...p.report! })}>
               <FileText size={14} />

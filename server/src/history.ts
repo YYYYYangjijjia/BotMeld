@@ -142,6 +142,7 @@ export class History {
           'directory_files',
           'directory_inspect',
           'remote_files',
+          'remote_register',
           'attachment_read',
           'attachment_search',
           'quick_read',

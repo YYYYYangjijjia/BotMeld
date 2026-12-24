@@ -6,7 +6,7 @@ import { value, type Home } from './api.ts';
 import { memberName, type Sheet, useAction, useRead, useUI } from './context.ts';
 import { explain } from './errors.ts';
 import { locale, tr, translated } from './locale.ts';
-import { useMonitors } from './monitorState.tsx';
+import { connectionPinKey, useMonitors } from './monitorState.tsx';
 import { Field, Icon, Loading, Row, Spin } from './shared.tsx';
 import './connections.css';
 
@@ -37,7 +37,6 @@ const sections = translated({
   edit: '编辑连接',
 });
 const scopes = translated({ global: '全局共享', project: '项目专属', bot: 'Bot 专属' });
-export const connectionPinKey = (id: string) => 'connection:' + id;
 const toggle = (set: string[], item: string) =>
   set.includes(item) ? set.filter((id) => id !== item) : [...set, item];
 
@@ -72,20 +71,6 @@ export function LibraryLink(target: Target) {
       onClick={() => open({ kind: 'library', ...target })}
     />
   );
-}
-
-// Reuse the device's monitor preferences. Never cache service metadata or credentials on disk.
-export function useConnectionPins(pins: string[]) {
-  const { api, home, data, online } = useUI();
-  const show =
-    online && home.connections && data.account?.manage && pins.some((id) => id.startsWith(connectionPinKey('')));
-  const { value } = useRead(
-    'connection-pins:' + data.connectionRevision,
-    () => api.call('connections'),
-    false,
-    !!show,
-  );
-  return show ? (value?.services.filter((s) => pins.includes(connectionPinKey(s.serviceId))) ?? []) : [];
 }
 
 export function ConnectionPin({ service: s }: { service: ServiceView }) {

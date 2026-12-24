@@ -37,7 +37,7 @@
   flex: none;
 }
 .tabs button[aria-pressed='true'] {
-  color: var(--bm-active-tab, var(--ink));
+  color: var(--bm-small-accent, var(--bm-active-tab, var(--ink)));
   background: transparent;
   font-weight: 600;
   border-bottom-color: var(--accent);
@@ -220,10 +220,37 @@
   padding: 14px 0;
 }
 .seat-scroll {
-  max-height: min(52dvh, 522px);
+  max-height: clamp(172px, 100dvh - 250px, 522px);
   overflow-y: auto;
   align-content: start;
   scroll-padding-block: 12px;
+}
+.member-drawer {
+  margin: 10px auto 0;
+  max-width: 1050px;
+  scroll-margin-block: 6px;
+  overflow-anchor: none;
+}
+.member-drawer > summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  list-style: none;
+}
+.member-drawer > summary::-webkit-details-marker { display: none; }
+.member-drawer[open] > summary svg { transform: rotate(90deg); }
+.member-drawer .segments button {
+  font-size: 12px;
+  flex: auto;
+  gap: 4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .member-drawer > summary svg,
+  .record-toggle svg { transition: transform 140ms ease; }
+}
+@media (max-width: 809px) {
+  .member-drawer .seat-scroll { max-height: min(52dvh, 522px); }
 }
 .seat {
   position: relative;
@@ -320,10 +347,6 @@
 .board-buttons {
   margin: 9px -4px -4px;
   gap: 3px;
-}
-.worker-filter {
-  margin-inline-start: 12px;
-  min-height: 32px;
 }
 .board-receipts {
   color: var(--dim);

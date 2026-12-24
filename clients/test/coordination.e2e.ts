@@ -64,6 +64,16 @@ test(
       await size(390, 844);
       await p.locator('.project-route').first().click();
       await p.locator('.tabs').getByRole('button', { name: '共享板', exact: true }).click();
+      await button('消息').click();
+      const post = side.locator('.board-text').filter({hasText:'实验因磁盘配额不足'});
+      await post.hover();
+      await p.mouse.down();
+      const exportMenu = p.locator('dialog.message-sheet[open]');
+      await exportMenu.waitFor();
+      await p.mouse.up();
+      await exportMenu.getByText('导出为长图').click();
+      await exportMenu.locator('.export-preview img').waitFor();
+      await exportMenu.getByText('取消').click();
       await button('订阅与职责').click();
       await shot('board-phone-rules');
       const fits = async () =>
