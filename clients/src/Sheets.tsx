@@ -181,7 +181,7 @@ function Search() {
         />
       </div>
       {query ? (
-        <div>
+        <div key={query} className="search-results scroll">
           {people.map((m) => (
             <Row
               key={m.id}
@@ -757,6 +757,14 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
     };
   }, []);
   useLayoutEffect(() => {
+    if (phone || page.kind !== 'monitors') return;
+    // Measure after showModal. The opening transform must not affect the size.
+    // Sampling can change the number of lines in a card while the sheet is open.
+    const el = dialog.current!;
+    el.style.height = getComputedStyle(el).height;
+    return () => { el.style.height = ''; };
+  }, [phone, page.kind, stack.length]);
+  useLayoutEffect(() => {
     const pane = dialog.current?.querySelector<HTMLElement>('.sheet-body:not([hidden])');
     const input = pane?.querySelector<HTMLElement>('input:not([type=checkbox],[type=color]),textarea');
     if (
@@ -772,7 +780,7 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
       ref={dialog}
       aria-labelledby="dialog-title"
       data-stable-height={stableHeight || undefined}
-      className={'sheet sheet-' + page.kind + (anchor ? ' anchored' : '')}
+      className={'sheet app-sheet sheet-' + page.kind + (anchor ? ' anchored' : '')}
       onCancel={(e) => {
         e.preventDefault();
         back();

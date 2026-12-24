@@ -14,6 +14,7 @@ import { PanelScope } from './PanelScope.tsx';
 import { usePhoneSwipe } from './usePhoneSwipe.ts';
 import { useNavigation } from './useNavigation.ts';
 import { MonitorProvider } from './monitorState.tsx';
+import { useDirectoryOrder } from './directoryOrder.ts';
 import { Sheets } from './Sheets.tsx';
 import { nativeTarget } from './native-state.ts';
 import { installHints } from './hints.ts';
@@ -114,6 +115,8 @@ function Workspace(props: Props) {
   const api = client.api;
   const ambient = useAmbient(phone || api.platform.kind === 'windows', say);
   const desktop = !!api.platform.windowPin && !phone;
+  const directory = useDirectoryOrder(api.platform.windowPin && data.account
+    ? 'directory:' + data.account.instanceId + ':' + data.account.deviceId : undefined, say);
   const [petEnabled, setPetEnabled] = useState(() => localStorage.getItem('botmeld.titlePet') !== 'false');
   const open = (s: Sheet, scoped = false) => {
     // Native sessions bind their own project and turn. Keep this modal
@@ -165,6 +168,7 @@ function Workspace(props: Props) {
   const ui = {
     ...props,
     phone,
+    directory: desktop ? directory : undefined,
     ambient,
     titlePet: api.platform.windowPin ? {
       enabled: petEnabled,

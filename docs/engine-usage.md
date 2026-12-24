@@ -34,7 +34,11 @@
 | --- | --- | --- |
 | Codex 0.177.3 | [App Server](https://developers.openai.com/codex/app-server/) 的 `thread/compact/start` 只确认受理。相同线程和同一维护轮次需同时有 `contextCompaction` 完成及轮次成功 | 13,457 → 15,545 / 258,400，原生自动压缩线未报告 |
 | Claude Code 2.1.328 | 仅在注册了 [会话压缩命令](https://code.claude.com/docs/en/commands) 时调用 `/compact`。要求本会话的 `compact_boundary` 和该请求的成功结果 | 4,989 → 5,313 / 1,000,000，自动压缩线 967,000 |
-| Antigravity 1.6.1 | 仅在 ACP 发布 [压缩命令](https://antigravity.google/docs/commands/compact/) 后发送。独立探针只观察到 `end_turn` 和新读数，未公布 `/context`。保留结果未确认，不增加压缩次数 | 13,089 → 14,667 / 1,048,576，该 ACP 事件没有报告自动压缩线 |
+| Antigravity 1.6.1 | ACP 路径仅在引擎发布[压缩命令](https://antigravity.google/docs/commands/compact/) 后发送。独立探针只观察到 `end_turn` 和新读数，未公布 `/context`。保留结果未确认，不增加压缩次数 | 13,089 → 14,667 / 1,048,576，该 ACP 事件没有报告自动压缩线 |
+
+从 0.6.13 起，受管 Antigravity 会话手动压缩时会重新检查 ACP 命令。若未公布命令，且已启用受管工作区恢复，Server 可在私有空目录中用 Linux PTY 恢复同一原生 ID，确认内置菜单后才提交。交互启动会重写登录标记，所以必须能按原工作目录和会话 ID 复核归属。此路径不用于闲置压缩、独立对话、外部会话或临时无历史绑定。
+
+终端输出不转发给客户端。仅在 CLI 完成提示和原会话数据库新增的已完成压缩步骤一致时计数。CLI 可能记下这条斜杠命令，普通问答或旧记录均不能证明本次成功。提交前不满足条件会跳过，提交后未确认则保留未确认状态。隔离的 1.6.1 受管会话已验证手动压缩计数增加一次，随后能在原会话复述测试短语。
 
 短样本表明小窗口占用下可能负收益，不能外推长期节省比例。Codex、Claude Code 通过本地适配器隔离调用，Antigravity 通过原生 ACP 探针及适配器协议测试。Claude 闲置策略参照[缓存说明](https://code.claude.com/docs/en/prompt-caching)，具体参数见[工作连续性](work-continuity.md#参考项目与评估参数)。
 

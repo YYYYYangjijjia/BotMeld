@@ -7,6 +7,146 @@ import { connected } from '../../server/test/connected.ts';
 import { engineFixture } from '../../server/test/chat-fixture.ts';
 import { until } from '../../server/test/util.ts';
 import { desktop, pair } from './desktop.ts';
+import type { Locator } from 'playwright';
+
+test('desktop directory reorders each group locally and animates Overview only on drop', { timeout: 45000 }, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const alice = s.cmd('home', 'project', {
+    projectId: 'study', name: 'Work4', coordinatorName: 'Alice',
+    coordinator: { title: '项目协调', pet: { kind: 'bunny', color: '#54AD92' } },
+    team: [
+      { name: 'Sophia', title: '科研合作者', pet: { kind: 'pup', color: '#E8AB34' } },
+      { name: 'Nova', title: '独立评审', pet: { kind: 'bear', color: '#E35481' } },
+      { name: 'Atlas', title: '主代码负责', pet: { kind: 'cat', color: '#558DEB', item: 'leaf' } },
+    ],
+  });
+  const nova = s.l.roster(s.l.actor(alice.sessionId)!).find(m => m.name === 'Nova')!;
+  s.cmd(nova.sessionId, 'worker', { name: 'Reader' });
+  s.cmd('home', 'project', { projectId: 'control', name: 'Control', coordinatorName: 'Iric' });
+  s.w.register('desk', 'Desk');
+  s.w.register('paper', 'Paper');
+  const { page: p, size, shot, close } = await desktop();
+  t.after(close);
+  await size(1440, 970);
+  await pair(p, s.server.port, await s.invite(s.admin, true));
+  const area = p.locator('nav .directory');
+  const team = area.locator('.team').filter({ has: p.locator('.project-title strong', { hasText: 'Work4' }) });
+  const bots = team.locator('.project-bot .nav-title > span');
+  const globals = area.locator('.global .nav-title > span');
+  const projects = area.locator('.project-title strong');
+  const roster = p.locator('aside .team-roster > button:not(.icon)');
+  const overview = roster.locator('span.clip');
+  const moving = () => roster.evaluateAll(els => els.map(el => el.getAnimations().some(a => a.id === 'directory-settle')));
+  const bot = (name: string) => team.locator('.project-bot .identity').filter({ hasText: name });
+  const start = async (el: Locator) => {
+    await el.hover();
+    await p.mouse.down();
+  };
+  const move = async (el: Locator, fraction = .2) => {
+    const box = (await el.boundingBox())!;
+    await p.mouse.move(box.x + box.width / 2, box.y + box.height * fraction, { steps: 8 });
+  };
+  const lifted = area.locator('[data-lifted]');
+  const check = async (names: string[]) => {
+    assert.deepEqual(await bots.allTextContents(), names);
+    assert.deepEqual(await overview.allTextContents(), names);
+    assert.equal(await lifted.count(), 0);
+  };
+  await bot('Alice').click();
+  await roster.first().waitFor();
+  await team.locator('.child').waitFor();
+  const initial = await bots.allTextContents();
+  assert.equal(initial[0], 'Alice');
+  await check(initial);
+  const last = initial.at(-1)!;
+  const reordered = ['Alice', last, ...initial.slice(1, -1)];
+  await start(bot(last));
+  await lifted.waitFor();
+  await p.waitForFunction(() => getComputedStyle(document.querySelector('.nav-lead svg')!).opacity === '1');
+  await shot('sorting-held');
+  await move(bot('Alice'));
+  await p.waitForFunction(() => document.querySelector('.project-list [data-order-id]')!.getBoundingClientRect().top >
+    document.querySelector('[data-lifted]')!.getBoundingClientRect().bottom);
+  assert.deepEqual(await overview.allTextContents(), initial);
+  assert.ok(!(await moving()).some(Boolean));
+  await shot('sorting-drag');
+  await p.mouse.up();
+  await p.waitForFunction(() => document.querySelectorAll('.team-roster > button')[1].getAnimations()
+    .some(a => a.id === 'directory-settle'));
+  assert.deepEqual(await moving(), [false, true, true, true]);
+  await check(reordered);
+  await shot('sorting-dropped');
+  assert.equal(await bot('Alice').getAttribute('aria-current'), 'page');
+  assert.ok(await bot('Nova').locator('../..').locator('.child').filter({ hasText: 'Reader' }).isVisible());
+
+  await start(bot('Alice'));
+  await move(bot(last));
+  assert.equal(await lifted.count(), 0);
+  await p.mouse.up();
+  await check(reordered);
+  await start(bot(last));
+  await move(bot(reordered.at(-1)!), .85);
+  await p.keyboard.press('Escape');
+  await p.mouse.up();
+  await check(reordered);
+  await start(bot(last));
+  await move(projects.filter({ hasText: 'Control' }));
+  await p.mouse.up();
+  await check(reordered);
+
+  const swappedGlobals = (await globals.allTextContents()).reverse();
+  const swappedProjects = (await projects.allTextContents()).reverse();
+  // Start with the first global Bot offscreen and scroll it into reach while dragging.
+  await area.evaluate(el => el.scrollTop = 105);
+  await start(globals.last());
+  const bounds = (await area.boundingBox())!;
+  await p.mouse.move(bounds.x + 90, bounds.y + 9, { steps: 4 });
+  await p.waitForFunction(() => document.querySelector('nav .directory')!.scrollTop === 0);
+  await p.mouse.up();
+  assert.deepEqual(await globals.allTextContents(), swappedGlobals);
+  await start(projects.last());
+  await move(projects.first());
+  await p.mouse.up();
+  assert.deepEqual(await projects.allTextContents(), swappedProjects);
+  await p.reload();
+  await bot('Alice').click();
+  await roster.first().waitFor();
+  await check(reordered);
+  assert.deepEqual(await globals.allTextContents(), swappedGlobals);
+  assert.deepEqual(await projects.allTextContents(), swappedProjects);
+  await p.emulateMedia({ reducedMotion: 'reduce' });
+  await bot(reordered.at(-1)!).scrollIntoViewIfNeeded();
+  await start(bot(last));
+  await move(bot(reordered.at(-1)!), .85);
+  await p.mouse.up();
+  await check(initial);
+  assert.ok(!(await moving()).some(Boolean));
+  await bot(last).press('Alt+Shift+ArrowUp');
+  const keyboard = [...initial];
+  keyboard.splice(-2, 2, last, initial.at(-2)!);
+  await check(keyboard);
+  await p.emulateMedia({ reducedMotion: 'no-preference' });
+  await p.locator('aside .tabs button').filter({ hasText: '文件' }).click();
+  await roster.first().waitFor({ state: 'hidden' });
+  await roster.evaluateAll(els => {
+    for (const el of els) {
+      const measure = el.getBoundingClientRect.bind(el);
+      el.getBoundingClientRect = () => { el.setAttribute('data-measured', ''); return measure(); };
+    }
+  });
+  const hiddenOrder = await overview.allTextContents();
+  await start(bot(last));
+  await move(bot('Alice'));
+  await p.mouse.up();
+  await p.waitForFunction(() => document.querySelectorAll('.project-bot .nav-title > span').length > 0);
+  assert.deepEqual(await bots.allTextContents(), reordered);
+  assert.deepEqual(await overview.allTextContents(), hiddenOrder);
+  assert.equal(await roster.evaluateAll(els => els.some(el => el.hasAttribute('data-measured'))), false);
+  await p.locator('aside .tabs button').filter({ hasText: '总览' }).click();
+  await check(reordered);
+  assert.ok(!(await moving()).some(Boolean));
+});
 
 test(
   'narrow navigation restores the project, Bot sheet, audience, draft and staged file',

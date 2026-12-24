@@ -18,7 +18,7 @@ type Props = {
   leaderId: string;
 };
 
-const previewCount = 3;
+const previewCount = 1;
 
 export function Records({ mode, selected, tasks, posts, name, focus, leaderId }: Props) {
   const { bot, show, open, phone } = useUI();

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from 'react';
-import type { PanelRoute } from './context.ts';
+import { teamViewFor, type PanelRoute } from './context.ts';
 
 // This history belongs to the inspector only. Chat, browser and dialog
 // navigation each have their own stacks. Do not store report or file bodies.
@@ -8,7 +8,7 @@ const limit = 40;
 
 function samePage(a: PanelRoute | undefined, b: PanelRoute) {
   if (a?.kind !== b.kind || a.id !== b.id || a.tab !== b.tab) return false;
-  if (b.tab === 'members') return (a.teamView ?? 'seats') === (b.teamView ?? 'seats');
+  if (b.tab === 'members') return teamViewFor(a) === teamViewFor(b);
   if (b.tab === 'board') return (a.boardView ?? 'posts') === (b.boardView ?? 'posts');
   if (b.tab !== 'files') return true;
   const x = a.directory, y = b.directory;

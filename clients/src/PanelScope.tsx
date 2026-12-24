@@ -91,12 +91,16 @@ export function PanelScope({ route: requested, setRoute, visible, open, children
   const activeBoard = liveBoard ?? shared?.board ?? saved?.board;
   const rows = scoped ?? shared ?? panelPreview;
   const base = { kind: route.kind, id: route.id, teamView: route.teamView, boardView: route.boardView, full: true };
-  const changeTab = (tab: PanelRoute['tab']) => setRoute(tab === 'web' ? { ...route, tab } : { ...base, tab });
+  const changeTab = (tab: PanelRoute['tab']) => {
+    if (project && tab === 'members' && route.tab !== tab) setRoute({ ...base, tab, teamView: undefined });
+    else setRoute(tab === 'web' ? { ...route, tab } : { ...base, tab });
+  };
   const error = route.tab === 'board' ? board : remote;
   return (
     <Context
       value={{
         ...ui,
+        directory: visible && route.tab === 'overview' ? ui.directory : undefined,
         project,
         current,
         bot,

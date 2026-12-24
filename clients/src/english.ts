@@ -716,6 +716,7 @@ export const english = {
   "取消切换": "Cancel switch",
   "换新原生会话": "Start a new native session",
   "压缩上下文": "Compact context",
+  'Antigravity 尚未为当前会话提供手动压缩命令。': 'Antigravity has not advertised manual compaction for this session.',
   "正在压缩上下文": "Compacting context",
   "下一轮继续使用当前原生会话。": "Continue in the current native session on the next turn.",
   "下次发言时新建原生会话，带入最近对话和工作变化。聊天记录、任务和记忆保留。旧会话归档后不再接收任务。": "Start a fresh session on the next message with recent exchanges and work updates. History, tasks and memory stay intact. The archived session stops receiving tasks.",

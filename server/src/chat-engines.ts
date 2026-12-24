@@ -2,6 +2,7 @@
 // sessions receive workspace tools. Discovery and quick chats remain isolated.
 import { claudeContext, compactSilenceMs, type ContextReading, type CompactResult } from './context-policy.ts';
 import { claudeAdvanced, watchClaudeBoundary } from './native/claude.ts';
+import { compactAgy } from './native/agy-compact.ts';
 import { PromptMeter } from './usage-meter.ts';
 import type { InlineImage } from './materials.ts';
 import { intentPolicy, parseIntent, type Intent } from './codex/intent.ts';
@@ -262,7 +263,8 @@ export class ChatSession {
   private usageRequest?: { id: string; finish: (quota: EngineInfo['quota']) => void };
   private usageProbe = false;
   private contextRequest?: { id: string; finish: (reading?: ContextReading) => void };
-  private compactCommand = false;
+  private compactCommand?: boolean;
+  onCompactChange?: (available: boolean) => void;
   private claudeJournal?: { config: string; cwd: string };
   private maintenance?: {
     id: string;
@@ -274,7 +276,7 @@ export class ChatSession {
   private nativeCompact?: string;
   private cacheMinutes?: number;
   private acpReading?: ContextReading;
-  private commandSession?: string;
+  private agyLogin?: string;
   private meter = new PromptMeter();
   private closed = false;
   private closing?: Promise<boolean>;
@@ -417,6 +419,8 @@ export class ChatSession {
   }
 
   private async initializeAgy(cwd: string, env: NodeJS.ProcessEnv, params: Params) {
+    // ACP can announce commands before session/new returns the authoritative ID.
+    let opening: Map<string, boolean> | undefined = new Map();
     const wire: Wire = new Wire(
       this.proc,
       (method, value, id) => {
@@ -460,16 +464,15 @@ export class ChatSession {
         }
         if (method !== 'session/update' || !record(value) || !record(value.update)) return;
         const update = value.update;
-        // Discovery can precede the reply to session/new.
-        if (
-          update.sessionUpdate === 'available_commands_update' &&
-          typeof value.sessionId === 'string' &&
-          (!this.ready || value.sessionId === this.threadId)
-        ) {
-          this.commandSession = value.sessionId;
-          this.compactCommand =
-            Array.isArray(update.availableCommands) &&
-            update.availableCommands.some((c) => record(c) && c.name === 'compact');
+        if (update.sessionUpdate === 'available_commands_update') {
+          if (this.closed || typeof value.sessionId !== 'string' || !Array.isArray(update.availableCommands)) return;
+          const available = update.availableCommands.some((c) => record(c) && c.name === 'compact');
+          if (opening) opening.set(value.sessionId, available);
+          else if (value.sessionId === this.threadId && this.compactCommand !== available) {
+            this.compactCommand = available;
+            this.onCompactChange?.(available);
+          }
+          return;
         }
         if (value.sessionId !== this.threadId) return;
         if (
@@ -531,6 +534,7 @@ export class ChatSession {
     );
     if (!existsSync(scope)) throw new Fault('login_required', 409);
     const login = digest([directory(cwd), stamp(scope, true)]);
+    this.agyLogin = login;
     this.accountKey = login;
     const previous = params.saved ?? params.rotatingFrom;
     if (previous && previous.accountKey !== login) {
@@ -597,6 +601,8 @@ export class ChatSession {
          previous.workspace !== digest(directory(this.tools!.config.cwd))))
       throw new Fault('native_changed', 409);
     this.threadId = result.sessionId;
+    this.compactCommand = opening.get(this.threadId);
+    opening = undefined;
     if (this.bridge && !this.bridge.connected) throw new Fault('resume_tools_unavailable', 409);
     if (tools) {
       const mode = Array.isArray(result.configOptions) && result.configOptions.find((o) => o.id === 'mode');
@@ -769,12 +775,47 @@ export class ChatSession {
   }
 
   get canCompact() {
-    return (
-      this.compactCommand &&
-      (!this.wire || this.commandSession === this.threadId) &&
-      !this.closed &&
-      !this.maintenance
-    );
+    return this.compactCommand === true && !this.closed && !this.maintenance;
+  }
+
+  async compactInTerminal(project: string, beforeSubmit: () => void) {
+    if (!this.wire || this.busy || this.closed || this.canCompact || !this.tools || !this.options.antigravityWorkspaceResume)
+      throw new Fault('native_unsupported', 409);
+    const cli = this.options.antigravity ?? {};
+    const env = personalEnv(cli);
+    const work = this.tools.config.cwd;
+    const scope = join(env.XDG_CONFIG_HOME || join(env.HOME!, '.config'), 'antigravity/credential-user-scope');
+    const verify = () => {
+      if (digest(directory(work)) !== project) throw new Fault('native_changed', 409);
+      if (existsSync(join(env.HOME!, '.gemini/config/hooks.json'))) throw new Fault('native_unverified');
+    };
+    if (!await this.close()) throw new Fault('exit_unconfirmed', 409);
+    const base = workspace(this.options.root, 'antigravity');
+    if (digest([directory(base), stamp(scope, true)]) !== this.agyLogin) throw new Fault('profile_changed', 409);
+    verify();
+    const cwd = workspace(join(this.options.root, 'compact'), 'antigravity');
+    return compactAgy(cli, cwd, this.threadId, () => {
+      // agy recreates the scope file during startup. Never read it or
+      // replace the account key that owns this thread's history.
+      stamp(scope, true);
+      verify();
+      beforeSubmit();
+    });
+  }
+
+  // A maintenance-only host has no user turn to wait for. Give session/load
+  // a short discovery window without delaying normal conversation startup.
+  async waitForCompactCommand() {
+    if (!this.wire || this.closed || this.compactCommand !== undefined) return;
+    await new Promise<void>(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        this.onCompactChange = undefined;
+        resolve();
+      };
+      const timer = setTimeout(finish, 2000);
+      this.onCompactChange = finish;
+    });
   }
 
   // Never send a slash command to a provider that hasn't advertised it.
@@ -1313,6 +1354,7 @@ export class ChatSession {
   close() {
     if (this.closing) return this.closing;
     this.closed = true;
+    this.onCompactChange = undefined;
     clearTimeout(this.running?.continuation);
     this.tools?.end();
     this.bridge?.close();

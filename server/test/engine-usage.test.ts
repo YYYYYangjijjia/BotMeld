@@ -10,9 +10,11 @@ import { team } from './team.ts';
 import { until } from './util.ts';
 import { engineFixture } from './chat-fixture.ts';
 import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { claudeAdvanced, watchClaudeBoundary } from '../src/native/claude.ts';
+import { compactAgy } from '../src/native/agy-compact.ts';
 
 test('Claude fallback accepts only a fresh root compaction boundary on the original journal', t => {
   const config = engineFixture(t).claude.home;
@@ -398,6 +400,89 @@ test('idle readings use the same native generation across host reclamation and s
   now += 31 * 86_400_000;
   new UsageLedger(store, () => now);
   assert.equal(store.db.prepare('SELECT count(*) n FROM engine_idle').get()?.n, 0);
+});
+
+test('ACP updates compact eligibility on the bound session and rediscovers it after idle release', async t => {
+  let now = Date.now();
+  const { app, cmd, state, chat, store } = team(t, {
+    clock: () => now, idleMs: { bot: 1000 }, chatEngines: engineFixture(t, undefined, false, true, true),
+  });
+  await app.inspect('antigravity');
+  cmd('boss', 'bot', { name: 'Boss', provider: 'antigravity' });
+  const view = () => state('boss')!.threads!;
+  const send = async (text: string, available: boolean) => {
+    const prev = state('boss')?.threads?.compactToken;
+    await chat('boss', text);
+    await until(() => !state('boss')?.active && !!view()?.compactToken && view().compactToken !== prev);
+    assert.equal(view().canCompact, available);
+    assert.equal(!!store.db.prepare('SELECT 1 FROM thread_reopen').get(), available);
+  };
+  await send('meter-fixture', false);
+  await send('late-compact', true);
+  await send('revoke-compact', false);
+  await send('late-compact', true);
+  assert.equal(store.db.prepare(
+    "SELECT count(*) n FROM events WHERE json_extract(payload,'$.type')='session.compactCapability'",
+  ).get()?.n, 3);
+  now += 5000;
+  await app.sweep();
+  assert.equal(state('boss')?.loaded, false);
+  await app.command({ kind: 'compact', id: 'reopen', sessionId: 'boss', revision: view().compactToken! });
+  await until(() => !view().compacting);
+  assert.equal(view().recent[0]?.unknown, true);
+  assert.equal(view().compactToken, undefined);
+});
+
+test('Antigravity terminal compaction is manual only, with no ACP prompt and one verified checkpoint', async t => {
+  let now = Date.now();
+  const chatEngines = { ...engineFixture(t, undefined, false, true, 'terminal'), antigravityWorkspaceResume: true };
+  const { app, cmd, state, chat, replies, store } = team(t, {
+    chatEngines, clock: () => now, idleMs: { bot: 1000 },
+  });
+  await app.inspect('antigravity');
+  cmd('boss', 'bot', { name: 'Boss', provider: 'antigravity' });
+  await chat('boss', 'idle-budget');
+  const view = () => state('boss')!.threads!;
+  await until(() => replies('boss').length && !state('boss')?.active);
+  assert.equal(view().canCompact, true);
+  assert.equal(store.db.prepare('SELECT 1 FROM thread_reopen').get(), undefined);
+  const h = app.harness!;
+  h.save({ version: h.read({}).compaction!.version, compaction: { antigravity: 45 } }, 'server');
+  now += 40 * 60000;
+  await app.sweep();
+  assert.equal(view().compacting, false);
+  assert.equal(state('boss')?.loaded, false);
+  const revision = view().compactToken!;
+  await app.command({ kind: 'compact', id: 'manual', sessionId: 'boss', revision });
+  await until(() => !view().compacting, 10000);
+  assert.equal(view().recent[0]?.compactions, 1);
+  assert.equal(view().recent[0]?.manual, 1);
+  assert.equal(replies('boss').length, 1);
+  assert.equal(view().compactToken, undefined);
+  assert.equal(store.db.prepare('SELECT count(*) n FROM thread_maintenance').get()?.n, 1);
+});
+
+test('terminal compaction rejects the wrong conversation before submit and an ordinary reply after submit', async t => {
+  const { antigravity: cli } = engineFixture(t, undefined, false, true, 'terminal');
+  const cwd = join(cli.home, 'private');
+  mkdirSync(join(cwd, '.agents/agents'), { recursive: true });
+  writeFileSync(join(cwd, '.agents/agents/botmeld-chat.md'), 'fixture');
+  const sid = randomUUID();
+  const db = new DatabaseSync(join(cli.home, '.gemini/antigravity-cli/conversations', sid + '.db'));
+  db.exec(`CREATE TABLE trajectory_meta(cascade_id TEXT);
+    INSERT INTO trajectory_meta VALUES ('other');
+    CREATE TABLE steps(idx INTEGER,step_type INTEGER,status INTEGER,step_payload BLOB);
+    INSERT INTO steps VALUES(1,23,3,NULL);
+    CREATE TRIGGER ordinary AFTER INSERT ON steps WHEN NEW.step_type=14
+    BEGIN INSERT INTO steps VALUES(4,15,3,NULL); END;`);
+  let submits = 0;
+  const run = () => compactAgy(cli, cwd, sid, () => { submits++; });
+  await assert.rejects(run(), /native_unverified/);
+  assert.equal(submits, 0);
+  db.prepare('UPDATE trajectory_meta SET cascade_id=?').run(sid);
+  db.close();
+  await assert.rejects(run(), /native_unverified/);
+  assert.equal(submits, 1);
 });
 
 test('ACP end_turn and a context reading are not a compaction confirmation', async (t) => {

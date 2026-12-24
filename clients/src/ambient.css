@@ -95,8 +95,12 @@
 }
 
 .workspace[data-ambient] .pet-head {
-  position: absolute;
-  inset: 0 0 auto;
+  /* Float over the masked message list only. Banners need the header's actual height. */
+  position: relative;
+  &:has(+ .thread) {
+    position: absolute;
+    inset: 0 0 auto;
+  }
   z-index: 3;
   grid-template-columns: 1fr minmax(0, min(440px, 100% - 216px)) 1fr;
   padding: 10px 14px 8px;
@@ -170,8 +174,6 @@
 
 .workspace[data-ambient] .chat:has(> .pet-head) {
   & > .pet-head + .thread { margin-top: calc(var(--pet-inset) - 32px); }
-  /* Session recovery, pause and review controls must remain fully clickable. */
-  & > .pet-head + :is(.notice, .recovery) { margin-top: var(--pet-inset); }
   & .bubbles {
     padding-block: 60px 28px;
     scroll-padding: 60px 0 28px;

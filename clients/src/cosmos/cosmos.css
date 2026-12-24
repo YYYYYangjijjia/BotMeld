@@ -387,7 +387,8 @@
 }
 .record-rows[data-preview='true'] {
   max-height: none;
-  overflow: visible;
+  /* Keep the same scrollport in preview, but let the outer panel scroll. */
+  overscroll-behavior-y: auto;
 }
 .record-rows > * + * {
   border-top: 1px solid var(--line);

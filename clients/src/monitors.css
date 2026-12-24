@@ -277,9 +277,31 @@
   .mon-mini .mon-stats { row-gap: 0; }
 }
 @media (min-width: 760px) {
-  .sheet-monitors:has(.mon-grid[data-count='4'], .mon-grid[data-count='3']) {
+  .sheet-monitors:has(.mon-grid[data-count='4'], .mon-grid[data-count='3'], .monitor-overview:empty) {
     width: min(872px, 94vw);
   }
+  /* Size both tabs from the original overview. The other page shares its
+     grid cell but cannot resize it when connection details arrive. */
+  .sheet-monitors > .sheet-body:not([hidden]) {
+    display: grid;
+    overflow: clip;
+  }
+  .sheet-monitors .monitor-center {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    min-height: 0;
+  }
+  .monitor-center > .scroll {
+    grid-area: 2 / 1;
+    overflow-y: auto;
+    padding: 5px;
+    margin: -5px;
+  }
+  .monitor-overview[inert] { visibility: hidden; }
+  /* Take the thin rail out of the existing end padding, not the card grid. */
+  html[data-platform=windows] .monitor-center > .scroll { margin-right: -15px; }
+  .monitor-overview:empty { min-height: 400px; }
+  .monitor-overview + .monitor-overlay { contain: size; }
   .mon-grid[data-count='3'] {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }

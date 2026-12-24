@@ -633,6 +633,14 @@
   flex-direction: column;
   gap: 10px;
 }
+/* Use the existing margins for the thin gutters and keep both columns
+   centered under the chat header, even when just one of them overflows. */
+@media (min-width: 810px) {
+  html[data-platform=windows] .chat :is(.bubbles, .composer-area) {
+    scrollbar-gutter: stable both-edges;
+    padding-inline: calc(var(--gutter) - 9px);
+  }
+}
 .composer {
   display: flex;
   flex-direction: column;

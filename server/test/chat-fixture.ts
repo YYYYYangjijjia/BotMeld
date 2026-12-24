@@ -2,12 +2,13 @@ import type { TestContext } from 'node:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-export function engineFixture(t: TestContext, trace?: string, images = false, usage = true) {
+export function engineFixture(t: TestContext, trace?: string, images = false, usage = true, lateCommands: boolean | 'terminal' = false) {
   const home = mkdtempSync(join(tmpdir(), 'bm-provider-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(home, '.config/antigravity'), { recursive: true });
   writeFileSync(join(home, '.config/antigravity/credential-user-scope'), 'test');
   const bin = join(home, 'driver');
+  if (lateCommands === 'terminal') mkdirSync(join(home, '.gemini/antigravity-cli/conversations'), { recursive: true });
   writeFileSync(
     bin,
     `#!/usr/bin/env node
@@ -19,6 +20,29 @@ const recordInput = (text, blocks) => {
   if(trace) appendFileSync(trace, JSON.stringify({sid,text,blocks})+'\\n');
 };
 const args=process.argv, acp=args.includes('acp');
+const terminal=${lateCommands === 'terminal'};
+async function database(id) {
+  const {DatabaseSync}=await import('node:sqlite');
+  return new DatabaseSync(process.env.HOME+'/.gemini/antigravity-cli/conversations/'+id+'.db');
+}
+if(terminal && args.includes('--conversation')){
+  if(!process.stdin.isTTY || !args.includes('--sandbox') || !args.includes('--no-server'))process.exit(1);
+  const db=await database(args[args.indexOf('--conversation')+1]);
+  process.stdin.setRawMode(true);
+  console.log('> ? for shortcuts Gemini');
+  let typed='';
+  for await(const chunk of process.stdin){
+    typed+=chunk;
+    if(typed==='/compac')console.log('> /compac > /compact Compact the conversation now (summarize history)');
+    else if(typed==='/compact')console.log('/compact');
+    else if(typed==='/compact\\r'){
+      db.prepare('INSERT INTO steps VALUES(2,14,3,?)').run(Buffer.from([18,8,...Buffer.from('/compact')]));
+      db.exec('INSERT INTO steps VALUES(3,23,3,NULL)');
+      console.log('Conversation compacted 2 steps summarized');
+    }else process.exit(1);
+  }
+  process.exit(0);
+}
 const classifier=args.includes('--system-prompt');
 if(classifier&&(!args.includes('--no-session-persistence')||!args.includes('--safe-mode')||
   !args.includes('--session-id')||args.includes('--resume')||args.includes('--mcp-config')||
@@ -43,6 +67,8 @@ if(args.includes('/usage')) {
 let sid = acp ? crypto.randomUUID() : args[args.indexOf(args.includes('--resume')?'--resume':'--session-id')+1];
 let last, selectedModel, pending, gap;
 const print=v=>console.log(JSON.stringify(v));
+const commands=(sessionId,enabled)=>print({method:'session/update',params:{sessionId,update:{
+  sessionUpdate:'available_commands_update',availableCommands:enabled?[{name:'compact'}]:[]}}});
 for await(const line of createInterface({input:process.stdin})){
   const {method,params,id,type,request,request_id,message,uuid,response,priority}=JSON.parse(line);
   const reply=result=>print({id,jsonrpc:'2.0',result});
@@ -61,7 +87,17 @@ for await(const line of createInterface({input:process.stdin})){
         await rpc(1,'initialize',{protocolVersion:'2025-03-26'});
         if(!(await rpc(2,'tools/list')).tools.length)process.exit(1);
       }else if(params.mcpServers.length)process.exit(1);
-      print({method:'session/update',params:{sessionId:sid,update:{sessionUpdate:'available_commands_update',availableCommands:[{name:'compact'}]}}});
+      if(terminal){
+        commands(sid,false);
+        if(!params.sessionId){
+          const db=await database(sid);
+          db.exec('CREATE TABLE trajectory_meta(cascade_id TEXT); CREATE TABLE steps(idx INTEGER,step_type INTEGER,status INTEGER,step_payload BLOB); INSERT INTO steps VALUES(1,15,3,NULL)');
+          db.prepare('INSERT INTO trajectory_meta VALUES(?)').run(sid);
+          db.close();
+        }
+      }
+      else if(!${!!lateCommands}) commands(sid,true);
+      else if(method==='session/load') setTimeout(()=>commands(sid,true),100);
       reply({sessionId:sid,configOptions:[{id:'mode',currentValue:'default'}],models:{currentModelId:'gem',availableModels:[{modelId:'gem',name:'Gemini'},{modelId:'gem-high',name:'Gemini High'},
           {modelId:'claude-sonnet-5-5-high',name:'Claude Sonnet 5.5 (High)'}]},
         _meta:{antigravity:{tier:{name:'Test plan',upgradeUri:'PRIVATE'}}}});
@@ -75,6 +111,12 @@ for await(const line of createInterface({input:process.stdin})){
       last=id;
       const send=(sessionUpdate,text)=>print({method:'session/update',params:{sessionId:sid,update:{sessionUpdate,content:{type:'text',text}}}});
       const text=params.prompt[0].text;
+      if(text.includes('late-compact')) {
+        commands(sid,true);
+        commands(sid,true);
+        commands('unrelated',false);
+      }
+      if(text.includes('revoke-compact')) commands(sid,false);
       if(text==='/compact'){
         print({method:'session/update',params:{sessionId:sid,update:{sessionUpdate:'usage_update',used:54,size:100}}});
         reply({stopReason:'end_turn'});continue;

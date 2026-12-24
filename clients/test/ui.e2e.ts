@@ -111,12 +111,37 @@ test('desktop merges temporary and retired Workers, revealing the first row on e
     const grid=drawer.locator('.seat-scroll');
     const filters=drawer.locator('.segments button');
     await header.waitFor();
+    await p.locator('.right .team-views button').filter({hasText:'Desks'}).click();
     assert.equal(await p.locator('.right .panel-body:visible > .seats .seat').count(),2);
     await p.locator('.right .segments button').filter({hasText:'Collaboration'}).click();
     await p.locator('.right .orbit canvas').waitFor();
     const records=p.locator('.right .record-rows');
-    await records.locator('.record-note').nth(2).waitFor();
-    assert.equal(await records.locator('.record-note').count(),3);
+    await records.locator('.record-note').first().waitFor();
+    assert.equal(await records.locator('.record-note').count(),1);
+    const recordFrame = () => records.evaluate(el => {
+      const left = el.getBoundingClientRect().left;
+      const row = el.querySelector('.record-note')!;
+      return [row, row.querySelector('.fill')!, row.querySelector('time')!].map(node => {
+        const box = node.getBoundingClientRect();
+        return [box.left - left, box.width];
+      });
+    });
+    const preview = await recordFrame();
+    const toggle = p.locator('.right .record-toggle');
+    for (const expanded of [true, false]) {
+      await toggle.click();
+      await records.evaluate(el => {
+        for (const animation of el.getAnimations()) {
+          animation.pause();
+          animation.currentTime = 90;
+        }
+      });
+      assert.deepEqual(await recordFrame(), preview);
+      await records.evaluate(el => el.getAnimations().forEach(a => a.finish()));
+      assert.equal(await records.evaluate(el => el.scrollHeight > el.clientHeight), expanded);
+      assert.deepEqual(await recordFrame(), preview);
+      await shot(expanded ? 'records-expanded' : 'records-preview');
+    }
     await header.scrollIntoViewIfNeeded();
     await shot('members-folded');
     assert.match(await header.innerText(),/19/);
@@ -339,6 +364,7 @@ test(
       assert.equal(await receipt.locator('button').count(), 2);
       assert.equal(await p.locator('.board-post').filter({hasText:'已回复，详见'}).count(), 0);
       await tab('成员').click();
+      await button('工位').click();
       assert.equal(await p.locator('nav .identity').filter({hasText: '样本核查'}).count(), 0);
       await p.locator('.right summary').filter({hasText:'临时 Worker'}).click();
       await p.locator('.seat').filter({ hasText: '样本核查' }).waitFor();
@@ -366,13 +392,22 @@ test(
       await execution.click();
       assert.equal(await execution.getAttribute('aria-pressed'), 'false');
       await execution.click();
+      // The most recent event in this project is a mention, not a task.
+      await p.locator('.record-note').filter({hasText:'routine-silent'}).waitFor();
+      assert.equal(await p.locator('.record-rows > *').count(), 1);
+      const taskTab = p.locator('.cosmos-records header button').filter({hasText:'任务'});
+      await taskTab.click();
       await p.locator('.record-task').first().waitFor();
+      assert.equal(await p.locator('.record-rows > *').count(), 1);
       await shot('orbit');
       const node = stars.getByRole('button', { name: 'Bob', exact: true });
       // The cruise is continuous; target the projected centre without waiting for a stationary frame.
       const initial=(await node.boundingBox())!;
       await p.mouse.click(initial.x+initial.width/2,initial.y+initial.height/2);
       await p.locator('.selected-peer').getByText('Bob').waitFor();
+      // A new star has its own record filter. Pick Bob's tasks before switching chats.
+      await taskTab.click();
+      const bobTask = await p.locator('.record-task').innerText();
       const sky = await stars.locator('canvas').elementHandle();
       const scale = p.locator('.orbit .zoom-label');
       await stars.locator('canvas').press('Equal');
@@ -382,6 +417,7 @@ test(
       await p.locator('nav .identity').filter({ hasText: 'Alice' }).first().click();
       await p.locator('main .who').filter({ hasText: 'Alice' }).waitFor();
       await p.locator('.record-task').first().waitFor();
+      assert.equal(await p.locator('.record-task').innerText(), bobTask);
       assert.ok(await sky!.evaluate((el) => el.isConnected));
       await p.locator('.selected-peer').getByText('Bob').waitFor();
       assert.equal(await scale.innerText(), '125%');
