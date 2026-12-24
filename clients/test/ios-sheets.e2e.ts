@@ -2,19 +2,46 @@
 // against a loopback fixture without loading a Keychain or contacting a device.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { until } from '../../server/test/util.ts';
 import { join } from 'node:path';
 import { build } from 'esbuild';
-import { webkit } from 'playwright';
+import { webkit, type Locator } from 'playwright';
 import { connected, request } from '../../server/test/connected.ts';
 import { engineFixture } from '../../server/test/chat-fixture.ts';
 
-test('iOS sheets keep two heights, leave labels unselected and remain dismissible', {timeout: 90000}, async t => {
+// WebKit's Playwright touchscreen exposes tap only. Replay the panel's
+// cancelable touch stream and verify that competing scrollers keep ownership.
+async function swipe(target: Locator, dx: number, dy: number) {
+  return target.evaluate((el, [x,y]) => {
+    function send(type:string, fraction:number) {
+      const event = new Event(type, {bubbles:true,cancelable:true});
+      Object.defineProperty(event, 'touches', {value: type === 'touchend' ? [] :
+        [{clientX: 40+x*fraction, clientY: 180+y*fraction}]});
+      el.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+    send('touchstart',0);
+    const claimed = send('touchmove',.35);
+    send('touchmove',1);
+    send('touchend',1);
+    return claimed;
+  }, [dx,dy]);
+}
+
+test('iOS project panels return by level and sheets stay selectable only where intended', {timeout: 150000}, async t => {
   const s = await connected(t, Date.now, [], undefined, {chatEngines:engineFixture(t), harness:{}});
   t.after(() => s.server.close());
   const project = s.cmd('home', 'project', {
     projectId:'study', name:'Study', coordinatorName:'Alice',
     team:['Atlas','Sophia','Iris','Nova','Athena'].map(name => ({name, title:'项目成员的完整分工'})),
   });
+  s.cmd('home', 'project', {projectId:'long', name:'General_Control', coordinatorName:'Iric'});
+  const root = s.w.files.workspace({kind:'project', id:'study'});
+  mkdirSync(join(root,'drafts','notes'), {recursive:true});
+  writeFileSync(join(root,'drafts','notes','test.md'), '# Hello');
+  const report = s.task(project.sessionId!, '项目报告', 'deliver');
+  await until(() => !!s.l.task(report).reports.length);
   await s.chat(project.sessionId, 'Hello');
   s.cmd('notes', 'chat', {name:'会议笔记'});
   await s.chat('notes', '会议笔记');
@@ -60,6 +87,9 @@ test('iOS sheets keep two heights, leave labels unselected and remain dismissibl
       return route.fulfill({path: join('build/ui', url.pathname === '/' ? 'index.html' : url.pathname)});
     });
     await page.goto('http://127.0.0.1/');
+    const shot = async (name:string) => {
+      if (process.env.BM_SCREENSHOTS) await page.screenshot({path:join(process.env.BM_SCREENSHOTS, width+'-'+name+'.png')});
+    };
     const sheet = page.locator('dialog.sheet[open]');
     const button = (name: string) => page.getByRole('button', {name, exact:true});
     const expectSheet = async (fraction: number) => {
@@ -88,6 +118,56 @@ test('iOS sheets keep two heights, leave labels unselected and remain dismissibl
       await sheet.waitFor({state:'hidden'});
       assert.equal(await page.locator('.app-hint').count(), 0);
     };
+    const panel = page.locator('#work-panel');
+    const panelBack = panel.locator('.panel-caption').getByRole('button',{name:'返回',exact:true});
+    const tabs = panel.locator('.panel-head .tabs');
+    const settle = () => panel.evaluate(async el => { await Promise.all(el.getAnimations().map(a => a.finished)); });
+    await button('项目').tap();
+    const card = page.locator('.project-card').filter({hasText:'Study'});
+    const longName = page.locator('.project-card strong').filter({hasText:'General_Control'});
+    await longName.waitFor();
+    assert.ok(await longName.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.equal(await card.locator('.team-stack .avatar').count(), 4);
+    assert.equal(await card.locator('.stack-extra').innerText(), '+2');
+    await page.locator('.mobile-deck').evaluate(async el => { await Promise.all(el.getAnimations().map(a => a.finished)); });
+    await shot('projects');
+    await card.tap();
+    await panelBack.waitFor();
+    await settle();
+    assert.equal(await panel.getByLabel('关闭右栏').count(),0);
+    assert.equal(await tabs.locator('button').count(),6);
+    if (width >= 375) assert.ok(await tabs.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    assert.equal(await swipe(tabs, 145, 25), false);
+    const file = panel.getByText('项目报告.md',{exact:true});
+    await file.waitFor();
+    await shot('workbench');
+    await file.tap();
+    await panel.locator('.report .rich').waitFor();
+    await shot('report');
+    const code = panel.locator('.report .rich');
+    await code.evaluate(el => {
+      const pre = document.createElement('pre');
+      pre.style.cssText = 'width:100px;white-space:pre;overflow:auto';
+      pre.textContent = 'A'.repeat(120);
+      pre.className = 'wide-test';
+      el.append(pre);
+    });
+    assert.equal(await swipe(code.locator('.wide-test'), 145, 25), false);
+    await panelBack.tap();
+    const folder = (name:string) => panel.locator('.panel-body:visible .item').getByText(name,{exact:true});
+    await folder('drafts').tap();
+    await folder('notes').tap();
+    await folder('test.md').tap();
+    await panel.locator('.project-file').waitFor();
+    await page.keyboard.press('Escape');
+    await folder('test.md').waitFor();
+    assert.ok(await swipe(panel.locator('.panel-body:visible'), 156, -70));
+    await folder('notes').waitFor();
+    await panelBack.tap();
+    await folder('drafts').waitFor();
+    assert.ok(await swipe(panel.locator('.panel-body:visible'), 156, 60));
+    await panel.waitFor({state:'hidden'});
+    await button('消息').tap();
     await page.locator('.mobile-record').filter({hasText:'会议笔记'}).click({button:'right'});
     await expectSheet(.618);
     await fits();
@@ -107,6 +187,24 @@ test('iOS sheets keep two heights, leave labels unselected and remain dismissibl
     await button('关闭窗口').tap();
     await closed();
     await contact.tap();
+    const who = page.locator('.phone-head .who');
+    await who.tap();
+    await panel.getByLabel('关闭右栏').waitFor();
+    await settle();
+    assert.ok(Math.abs((await panel.boundingBox())!.height - height * .618) < 1);
+    await shot('bot');
+    const work = panel.locator('.panel-body:visible');
+    assert.ok(await swipe(work, 15, 120));
+    await panel.waitFor({state:'hidden'});
+    await who.tap();
+    await button('展开工作面板').tap();
+    await panelBack.waitFor();
+    await settle();
+    assert.equal(await panel.getByLabel('关闭右栏').count(),0);
+    await shot('bot-full');
+    assert.ok(await swipe(work, 160, 50));
+    await panel.waitFor({state:'hidden'});
+    await who.waitFor();
     await page.locator('.phone-head .project-route').click({button:'right'});
     await expectSheet(.618);
     assert.equal(await sheet.locator('.item').count(), 6);
@@ -115,9 +213,12 @@ test('iOS sheets keep two heights, leave labels unselected and remain dismissibl
     await closed();
     for (const action of ['close', 'backdrop', 'pull', 'search']) {
       await button('更多会话操作').tap();
-      await expectSheet(.618);
+      await expectSheet(.382);
+      assert.equal(await sheet.getAttribute('data-tier'), 'sm');
+      assert.equal(await sheet.getByText(/切换工作栏|打开导航/).count(), 0);
       await fits();
-      if (action === 'close') await sheet.getByLabel('收起菜单').tap();
+      if (action === 'close') await shot('menu');
+      if (action === 'close') await sheet.getByRole('button', {name:'取消'}).tap();
       if (action === 'backdrop') await page.touchscreen.tap(8, 40);
       if (action === 'pull') {
         const header = (await sheet.locator('header').boundingBox())!;
@@ -204,6 +305,14 @@ test('iOS sheets keep two heights, leave labels unselected and remain dismissibl
     await page.reload();
     await contact.tap();
     await checkActions('Camera');
+    await page.locator('.phone-head .project-route').tap();
+    await tabs.waitFor();
+    await settle();
+    assert.ok(await tabs.evaluate(el => el.scrollWidth > el.clientWidth && el.hasAttribute('data-after')));
+    const memory = tabs.getByRole('button', {name:'Memory', exact:true});
+    await memory.tap();
+    await page.waitForFunction(() => document.querySelector('.panel-head .tabs[data-before]:not([data-after])'));
+    await shot('tabs-en');
     assert.deepEqual(errors, []);
     await page.close();
   }

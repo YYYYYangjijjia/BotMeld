@@ -826,6 +826,7 @@ export const english = {
   "提醒已开启": "Alerts on",
   "提醒已关闭": "Alerts off",
   "运行中": "Running",
+  '{0} 项运行中': '{0} running',
   "当前设置": "Current settings",
   "确认修改": "Confirm changes",
   "调整监控 ·": "Edit monitor ·",

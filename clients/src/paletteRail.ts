@@ -4,7 +4,7 @@ export function paletteRail(row: HTMLElement, panel: HTMLElement) {
   const colors = Array.from(row.querySelectorAll('button'));
   const n = colors.length;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  let step = 1, slots = 5, start = 0, target = 0, frame = 0;
+  let width = 0, step = 1, slots = 5, start = 0, target = 0, frame = 0;
   const wrap = (value: number) => ((value % n) + n) % n;
   const middle = () => (slots - 1) / 2;
   let drag: { id: number; x: number; start: number; moved: boolean } | undefined;
@@ -29,12 +29,16 @@ export function paletteRail(row: HTMLElement, panel: HTMLElement) {
     frame = requestAnimationFrame(tick);
   }
   function fit() {
-    if (!row.clientWidth) return;
-    slots = row.clientWidth < 150 ? 3 : 5;
-    step = row.clientWidth / slots;
+    const next = row.clientWidth;
+    if (!next || next === width) return;
+    // The initial observer notification can follow a keyboard focus change.
+    // Only the first layout uses selection. Resizing retains the viewed slot.
+    const center = width ? target + middle() : colors.findIndex(b => b.getAttribute('aria-pressed') === 'true');
+    width = next;
+    slots = width < 150 ? 3 : 5;
+    step = width / slots;
     row.style.setProperty('--step', step + 'px');
-    const active = colors.findIndex(b => b.getAttribute('aria-pressed') === 'true');
-    move(active - middle(), false);
+    move(center - middle(), false);
   }
   function center(index: number) {
     const delta = wrap(index - start - middle() + n / 2) - n / 2;

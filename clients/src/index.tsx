@@ -11,6 +11,7 @@ import { TextChevron, Companions, Icon, Logo } from './shared.tsx';
 import { MobileHome, Navigation } from './Navigation.tsx';
 import { Conversation } from './Conversation.tsx';
 import { PanelScope } from './PanelScope.tsx';
+import { usePhonePanel } from './usePhonePanel.ts';
 import { usePhoneSwipe } from './usePhoneSwipe.ts';
 import { useNavigation } from './useNavigation.ts';
 import { MonitorProvider } from './monitorState.tsx';
@@ -160,6 +161,8 @@ function Workspace(props: Props) {
     say,
   );
   const onHome = phone && !!page;
+  const panelOpen = phone && panes.drawer === 'right';
+  const panelBack = usePhonePanel(panes.workspace, route, panelOpen, setRoute, bindings.navigateBack);
   const { handlers: swipe, overview, toggleOverview } = usePhoneSwipe(
     panes.workspace,
     onHome && !stack.length && panes.drawer !== 'right' ? page : undefined,
@@ -248,8 +251,8 @@ function Workspace(props: Props) {
       back();
       return true;
     }
-    if (panes.drawer === 'right' && phone) {
-      bindings.navigateBack();
+    if (panelOpen) {
+      panelBack();
       return true;
     }
     if (panes.drawer || panes.expanded) {
@@ -314,7 +317,7 @@ function Workspace(props: Props) {
   const dialog = stack.length ? <Sheets stack={stack} snack={snack} /> : null;
   const localDialog = panelDialog && !!route && panes.right;
   const half = phone && route?.kind === 'bot' && !route.full;
-  const hide = phone ? bindings.navigateBack : panes.toggleRight;
+  const hide = phone ? panelBack : panes.toggleRight;
   const banner = (
     <>
       {online && home.maintenance && (
@@ -341,6 +344,7 @@ function Workspace(props: Props) {
           ref={panes.workspace}
           className={panes.classes + (half ? ' half-work' : '')}
           style={panes.style}
+          data-phone-panel={panelOpen || undefined}
           data-ambient={ambient?.mode}
           data-paused={ambient && (ambient.paused || panes.expanded || !!panes.drawer || undefined)}
         >

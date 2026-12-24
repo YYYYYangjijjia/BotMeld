@@ -18,6 +18,18 @@ export function Reveal({ open, children, id, className }: {
   const box = useRef<HTMLDivElement>(null);
   const running = useRef<Animation>(undefined);
   const [present, keep] = useState(open);
+  // Keep the final frame until React commits the hidden placeholder. An id
+  // preserves this DOM node across closes, including its filling animations.
+  const settled = useRef<Animation>(undefined);
+  useLayoutEffect(() => {
+    if (present && !open) return;
+    settled.current?.cancel();
+    settled.current = undefined;
+  }, [present, open]);
+  useLayoutEffect(() => () => {
+    running.current?.cancel();
+    settled.current?.cancel();
+  }, []);
   useLayoutEffect(() => {
     const el = box.current;
     const previous = running.current;
@@ -40,8 +52,11 @@ export function Reveal({ open, children, id, className }: {
     animation.onfinish = () => {
       if (running.current !== animation) return;
       running.current = undefined;
-      if (!open) keep(false);
-      else animation.cancel();
+      if (open) animation.cancel();
+      else {
+        settled.current = animation;
+        keep(false);
+      }
     };
   }, [open]);
   if (!present && !open) return id ? <div id={id} hidden /> : null;
@@ -57,6 +72,7 @@ export function usePreview() {
   const ref = useRef<HTMLDivElement>(null);
   const prior = useRef<number>(undefined);
   const active = useRef<Animation>(undefined);
+  useLayoutEffect(() => () => active.current?.cancel(), []);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || prior.current === undefined) return;

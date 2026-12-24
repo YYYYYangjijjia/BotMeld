@@ -728,12 +728,10 @@ test(
       );
       if (width === 1024 || width === 768) await shot('width-' + width);
     }
-    await button('更多会话操作').click();
-    await button('打开导航').click();
-    await contact('Bob').click();
+    await p.locator('.phone-head .project-route').click({button:'right'});
+    await p.locator('dialog.quick-members .item').filter({hasText:'Bob'}).click();
     await mark('Bob');
-    await button('更多会话操作').click();
-    await button('切换工作栏').click();
+    await p.locator('.phone-head .project-route').click();
     await tab('成员').click();
     await button('工位').click();
     await p.locator('.right .seat').first().waitFor();
@@ -2595,19 +2593,62 @@ test('session recovery keeps chat available and separates retry, recheck and con
   assert.doesNotMatch(await p.locator('.chat').innerText(), /需核对|条待投递|RPC|thread_busy/);
   assert.equal(await button('核对结果').count(), 0);
   await shot('recovery-wait');
-  await button('恢复详情').click();
+  const toggle = button('恢复详情');
+  const details = notice.locator('.recovery-details');
+  const freeze = () => toggle.evaluate(async el => {
+    (el as HTMLElement).click();
+    await Promise.resolve();
+    const box = document.getElementById(el.getAttribute('aria-controls')!)!;
+    const animation = box.getAnimations()[0]!;
+    animation.pause();
+    animation.currentTime = 90;
+    return { inert: box.inert, hidden: box.getAttribute('aria-hidden'), height: box.offsetHeight };
+  });
+  const finish = () => details.evaluate(el => el.parentElement!.getAnimations()[0]!.finish());
+  const closedDetails = async () => {
+    await details.waitFor({state:'detached'});
+    assert.deepEqual(await toggle.evaluate(el => {
+      const box = document.getElementById(el.getAttribute('aria-controls')!)!;
+      return [box.hidden, box.getAnimations().length];
+    }), [true, 0]);
+  };
+  await toggle.click();
+  await details.evaluate(el => Promise.all(el.parentElement!.getAnimations().map(a => a.finished)));
   assert.match(await notice.innerText(), /已重试 2 次[\s\S]*RPC 代码 · -32001/);
   assert.doesNotMatch(await notice.innerText(), /private|thread_busy/);
-  await button('恢复详情').click();
+  assert.equal(await notice.getByText(/其他客户端/).count(), 1);
+  const exit = await freeze();
+  assert.equal(exit.inert, true);
+  assert.equal(exit.hidden, 'true');
+  assert.equal(await summary.count(), 1);
+  assert.doesNotMatch(await notice.ariaSnapshot(), /RPC 代码|已重试/);
   await button('暂停后续投递').click();
   await notice.getByText(/已暂停新的执行/).waitFor();
   await notice.getByRole('button', { name: '恢复', exact: true }).click();
   await summary.getByText(/其他客户端/).waitFor();
+  assert.equal(await summary.count(), 1);
+  assert.doesNotMatch(await notice.ariaSnapshot(), /RPC 代码|已重试/);
+  await finish();
+  await closedDetails();
+  assert.ok((await freeze()).height > 0);
+  await finish();
+  await toggle.click();
+  await closedDetails();
+  await p.emulateMedia({reducedMotion:'reduce'});
+  await toggle.click();
+  assert.ok(await details.evaluate(el => el.parentElement!.offsetHeight > 0 &&
+    getComputedStyle(el.parentElement!).opacity === '1' && el.parentElement!.getAnimations().length === 0));
+  await p.emulateMedia({reducedMotion:'no-preference'});
+  await freeze();
+  const leaving = await details.evaluateHandle(el => el.parentElement!.getAnimations()[0]!);
   await contact('Bob').click();
   await mark('Bob');
   assert.equal(await notice.count(), 0);
   await contact('Alice').click();
   await mark('Alice');
+  assert.equal(await leaving.evaluate(a => a.playState), 'idle');
+  await leaving.dispose();
+  await closedDetails();
   await notice.getByRole('button', { name: '重试', exact: true }).click();
   await until(() => calls.length === 1);
   assert.equal(calls[0].sessionId, sid);
@@ -2767,7 +2808,11 @@ test('desktop composer folds whole labels during divider drags and shares themed
   await p.mouse.down();
   const drag=async (width:number)=>{
     await p.mouse.move(left+width,210);
-    await p.waitForFunction(w=>document.querySelector('main')!.clientWidth===w,width);
+    await p.waitForFunction(w=>document.querySelector('main')?.clientWidth===w,width);
+    // Cross the ResizeObserver delivery for this width before measuring.
+    // Do not wait on overflow itself, which is the invariant under test.
+    await row.evaluate(() => new Promise<void>(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     return row.evaluate(el=>{
       const labels=['recipient','provider','context','model'].map(key=>el.querySelector<HTMLElement>('[data-detail="'+key+'"]')!);
       return {
@@ -3371,10 +3416,11 @@ test('server folder manager chooses, edits, replaces and removes a pinned folder
   await until(()=>app.directories!.read().items[0]?.mode==='write');
   const choose=async(path:string)=>{
     const address = sheet.getByLabel('服务器绝对路径');
+    await sheet.getByLabel('筛选服务器目录').waitFor();
     await address.fill(path);
     await address.press('Enter');
     await button('选择此目录').click();
-    await sheet.locator('code').filter({hasText:path}).first().waitFor();
+    await sheet.getByText(path, { exact:true }).waitFor();
   };
   await sheet.getByText('One',{exact:true}).click();
   await button('更换目录').click();
@@ -3952,11 +3998,24 @@ test('desktop disclosures ease in both directions, reverse on a second click and
   await swatches.click();
   await check(team, '.team');
   await check(p.locator('.mon-dock [aria-expanded]'), '.mon-dock');
-  await team.evaluate(async el => {
+  const reversal = await team.evaluate(async el => {
+    const box = document.querySelector('.project-list')!;
     (el as HTMLElement).click();
-    await new Promise(r => setTimeout(r, 60));
+    await Promise.resolve();
+    const closing = box.getAnimations()[0]!;
+    closing.pause();
+    closing.currentTime = 90;
+    const from = box.getBoundingClientRect().height;
     (el as HTMLElement).click();
+    await Promise.resolve();
+    const opening = box.getAnimations()[0]!;
+    opening.pause();
+    opening.currentTime = 0;
+    const to = box.getBoundingClientRect().height;
+    opening.play();
+    return { from, to, cancelled: closing.playState === 'idle' };
   });
+  assert.ok(reversal.cancelled && reversal.from > 0 && Math.abs(reversal.from - reversal.to) < 1);
   await p.waitForFunction(() => !document.querySelector('.project-list')?.getAnimations().length);
   assert.equal(await team.getAttribute('aria-expanded'), 'true');
   await p.locator('.project-list:not([inert])').getByText('Alice', {exact:true}).waitFor();

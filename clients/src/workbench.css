@@ -284,7 +284,6 @@
     animation: sheetSlideUp var(--t-standard) var(--ease-standard);
   }
   .workspace.show-right.half-work > .right {
-    top: 42%;
     border-radius: 24px 24px 0 0;
   }
   .grip {
@@ -480,4 +479,28 @@ html[data-platform=windows] {
       @starting-style { opacity: 0; translate: 0 -4px; }
     }
   }
+}
+
+/* Entry and interactive return share the same mobile translation. The
+   desktop overlay and its native window controls keep their own motion. */
+.workspace[data-phone-panel].show-right > .right {
+  animation: none;
+  width: 100%;
+  top: 0;
+  transition: top 220ms var(--ease-standard), border-radius 220ms var(--ease-standard);
+  & .panel-head { padding-inline: 8px; height: 44px; }
+  & .panel-head .tabs {
+    gap: 2px;
+    justify-content: flex-start;
+    mask-image: linear-gradient(to right, var(--tab-start, #000), #000 18px, #000 calc(100% - 18px), var(--tab-end, #000));
+    &[data-before] { --tab-start: transparent; }
+    &[data-after] { --tab-end: transparent; }
+    & button { flex: 1 0 auto; padding-inline: 9px; }
+    &:lang(zh) button { padding-inline: 5px; }
+  }
+  @media (prefers-reduced-motion: reduce) { transition: none; }
+}
+.workspace[data-phone-panel].show-right.half-work > .right {
+  top: max(0px, 100% - 61.8034dvh);
+  & .panel-body { overscroll-behavior-y: contain; }
 }

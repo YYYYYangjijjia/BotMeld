@@ -509,16 +509,79 @@
   border-radius: 5px;
   padding-inline: 5px;
 }
-.mobile-home .project-card {
-  border-radius: 17px;
+.mobile-page > header .project-connect {
+  background: var(--soft);
   border: 1px solid var(--line);
-  gap: 10px;
-  padding: 16px 12px;
-  margin-bottom: 10px;
+  border-radius: 999px;
+  padding: 5px 11px;
+  margin-right: 6px;
+  font-size: 13px;
 }
-.mobile-home .project-card .item-copy > span {
-  font-size: 16px;
-  font-weight: 600;
+.mobile-home :is(.project-card, .project-empty) {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  margin-bottom: 12px;
+  padding: 12px 13px;
+  gap: 11px;
+}
+.mobile-home .project-empty {
+  align-items: center;
+  padding: 28px 12px;
+  & > svg { color: var(--dim); }
+  & button { min-height: 44px; }
+}
+.project-card {
+  & .project-heading, & .project-summary {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    font-size: 13px;
+    text-align: left;
+    gap: 8px;
+    color: var(--dim);
+  }
+  & .project-heading > .mobile-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+  }
+  & strong { font-size: 16px; font-weight: 600; color: var(--ink); margin-right: auto; }
+  & time, & .project-pulse { white-space: nowrap; font-size: 12px; flex: none; }
+  & .team-stack { flex: none; }
+  & .team-stack .avatar { border-radius: 50%; background: var(--soft); box-shadow: 0 0 0 1px var(--soft); }
+  & .stack-extra {
+    padding: 2px 5px;
+    margin-left: 3px;
+    border-radius: 99px;
+    background: var(--line);
+    font-size: 11px;
+  }
+  & .project-pulse {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    &[data-state=pending] { color: var(--warn); }
+    &[data-state=unread] { color: var(--accent); }
+    &[data-state=running]::before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ok);
+      @media (prefers-reduced-motion: no-preference) {
+        animation: project-running 1.9s ease-in-out infinite alternate;
+      }
+    }
+  }
+}
+@keyframes project-running {
+  to { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 14%, transparent); }
 }
 .team-stack {
   display: flex;
@@ -658,9 +721,7 @@
   box-shadow: 0 0 0 1.5px var(--bm-phone-tabs, var(--paper));
 }
 @media (max-width: 355px) {
-  .mobile-home .project-card .team-stack {
-    display: none;
-  }
+  .project-card .project-summary { gap: 5px; }
   .mobile-home .quick-visibility { padding-inline: 6px; gap: 4px; margin-left: 0; }
   .mobile-home .project-fold { gap: 4px; font-size: 12px; padding-inline: 6px; }
   .project-fold .team-hint { font-size: 11px; }

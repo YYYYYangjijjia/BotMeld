@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, Ellipsis, HardDrive, Menu, PanelRight, Search, Settings2, X } from 'lucide-react';
+import { ChevronLeft, Ellipsis, HardDrive, Search, Settings2 } from 'lucide-react';
 import { providerName, type Member } from './api.ts';
 import { caption, status, useUI } from './context.ts';
 import { Avatar, EngineIcon, Icon } from './shared.tsx';
@@ -33,8 +33,8 @@ export function Balance({ provider, pct, model, usageOnly }: {
   );
 }
 
-export function PhoneHeader({ m, route, toggleLeft, toggleRight, controls }: {
-  m: Member; route: ReactNode; toggleLeft: () => void; toggleRight: () => void; controls: ReactNode;
+export function PhoneHeader({ m, route, controls }: {
+  m: Member; route: ReactNode; controls: ReactNode;
 }) {
   const { open, showBot, session, pending, data, client, online, navigateBack } = useUI();
   const bot = m.role === 'bot' && !m.quick && !m.direct;
@@ -122,20 +122,18 @@ export function PhoneHeader({ m, route, toggleLeft, toggleRight, controls }: {
         <Icon label={tr('更多会话操作')} icon={Ellipsis} size={22}
           onClick={() => show(true)} />
       </div>
-      {visible && <dialog onClose={dismiss} className="sheet phone-options" ref={menu} aria-label={tr('更多会话操作')}
+      {visible && <dialog onClose={dismiss} className="sheet phone-options" data-tier="sm" ref={menu} aria-label={tr('更多会话操作')}
         onKeyDown={e => e.stopPropagation()}
         onClick={e => { if (e.target === e.currentTarget) dismiss(); }}>
-        <header {...handle}><strong className="clip">{m.name}</strong><span className="fill" />
-          <Icon icon={X} label={tr('收起菜单')} onClick={dismiss} /></header>
+        <header {...handle} aria-hidden />
         <div className="sheet-body scroll" onClick={e => { if ((e.target as Element).closest('button')) dismiss(); }}>
           {controls}
           <button onClick={() => open({ kind: 'search' })}><Search />{tr('搜索')}</button>
           <button onClick={settings}><Settings2 />{m.quick ? tr('管理独立对话') : tr('成员设置')}</button>
           {(client.history.persistent || client.api.platform.previewCache) &&
             <button onClick={() => open({ kind: 'localCache', sid: m.sessionId })}><HardDrive />{tr('本机缓存')}</button>}
-          <button onClick={toggleRight}><PanelRight />{tr('切换工作栏')}</button>
-          <button onClick={toggleLeft}><Menu />{tr('打开导航')}</button>
         </div>
+        <button className="cancel-options" onClick={dismiss}>{tr('取消')}</button>
       </dialog>}
     </header>
   );

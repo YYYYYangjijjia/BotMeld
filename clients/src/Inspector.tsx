@@ -687,6 +687,42 @@ export function Inspector({
     if (!web) previous.current = tab;
   }, [tab, web]);
   const half = phone && !full && !!bot && !project;
+  const strip = useRef<HTMLDivElement>(null);
+  const language = locale();
+  useLayoutEffect(() => {
+    const row = strip.current;
+    if (!phone || !row || half || web) return;
+    const edges = () => {
+      row.toggleAttribute('data-before', row.scrollLeft > 1);
+      row.toggleAttribute('data-after', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+    };
+    const center = (smooth: boolean) => {
+      const active = row.querySelector<HTMLElement>('[aria-pressed=true]');
+      if (!active || !row.clientWidth) return;
+      const selected = active.getBoundingClientRect();
+      const bounds = row.getBoundingClientRect();
+      row.scrollBy({
+        left: selected.left - bounds.left + (selected.width - bounds.width) / 2,
+        behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant',
+      });
+      edges();
+    };
+    center(true);
+    let width = row.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (width === row.clientWidth) return;
+      width = row.clientWidth;
+      center(false);
+    });
+    observer.observe(row);
+    row.addEventListener('scroll', edges, { passive:true });
+    return () => {
+      observer.disconnect();
+      row.removeEventListener('scroll', edges);
+      row.removeAttribute('data-before');
+      row.removeAttribute('data-after');
+    };
+  }, [phone, half, web, tab, language]);
   const reports = tasks.filter((t) => t.report);
   const read = (t: Task) => visit({ tab: 'files', report: { taskId: t.taskId, version: t.report!.version } });
   const controls = (
@@ -699,7 +735,7 @@ export function Inspector({
             onClick={expand}
           />
         )}
-        <Icon label={tr("关闭右栏")} size={16} icon={X} onClick={hide} />
+        {(!phone || half) && <Icon label={tr("关闭右栏")} size={16} icon={X} onClick={hide} />}
     </>
   );
   return (
@@ -708,7 +744,7 @@ export function Inspector({
       {!web && (
         <div className="panel-top">
           <header className="panel-caption">
-            {phone && project && <Icon label={tr("返回")} icon={ArrowLeft} onClick={hide} />}
+            {phone && !half && <Icon label={tr("返回")} icon={ArrowLeft} onClick={hide} />}
             {project ? <ProjectIcon p={project} /> : bot && <Avatar member={bot} size={28} />}
             <strong className="clip">
               {project ? project.name : bot ? bot.name + tr(' 的工作') : current?.name}
@@ -738,7 +774,7 @@ export function Inspector({
             {controls}
           </header>
           <header className="panel-head" hidden={half}>
-            <div className="tabs scroll" role="group" aria-label={tr("工作栏页面")}>
+            <div className="tabs scroll" ref={strip} role="group" aria-label={tr("工作栏页面")}>
               {options.map((p) => (
                 <button
                   key={p}

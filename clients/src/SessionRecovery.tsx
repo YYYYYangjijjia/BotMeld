@@ -1,5 +1,5 @@
 import { Reveal } from './Reveal.tsx';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { ChevronDown, CircleAlert, Clock3, LoaderCircle, Pause } from 'lucide-react';
 import type { Member, Session } from './api.ts';
 import { useAction, useUI } from './context.ts';
@@ -12,6 +12,7 @@ import './recovery.css';
 export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
   const { api, online, open, home, data, client } = useUI();
   const { busy, run } = useAction();
+  const detailsId = useId();
   const [expanded, setExpanded] = useState(false);
   const notice = recoveryNotice(s, m.provider);
   if (!notice) return null;
@@ -20,7 +21,9 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
   const diagnostic = review ? review.diagnostic : r;
   const details = diagnostic && recoveryDetails(diagnostic);
   const category = diagnostic?.category;
-  const reason = details?.reason ?? (review && knownReason(review.reason));
+  const repeatsBusy = !review && !s.paused && r?.reason === 'thread_busy' &&
+    (r.status === 'waiting' || (r.category === 'busy' && notice.action === 'retry'));
+  const reason = !repeatsBusy && (details?.reason ?? (review && knownReason(review.reason)));
   const account = category === 'quota' || category === 'login';
   const harness = category === 'permission' && home.nativeHarness && data.account?.manage && !m.direct;
   const disabled = busy || !online;
@@ -105,13 +108,14 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
               label={tr('恢复详情')}
               icon={ChevronDown}
               aria-expanded={expanded}
+              aria-controls={detailsId}
               size={15}
               onClick={() => setExpanded(!expanded)}
             />
           )}
         </div>
       </div>
-      <Reveal open={expanded}>
+      <Reveal open={expanded} id={detailsId}>
         <div className="recovery-details">
           {reason && reason !== notice.message && <span>{reason}</span>}
           {details?.stage && <span>{tr('阶段 · {0}', details.stage)}</span>}
