@@ -176,7 +176,7 @@ test('pink palettes keep the desktop role, lead and unread distinct and tint pho
   const variants = [
     ['berry', false, '#f5dceb','#f7e0ed','#fcebf4','#5c9400','#fef4f9','#f5c4df'],
     ['berry', true, '#140a11','#180c14','#281622','#c6f24e','#2d1927','#581e43'],
-    ['inkrose', false, '#f4dde6','#f6dfe8','#fbe9f0','#181115','#fdf3f7','#f3c6d6'],
+    ['inkrose', false, '#f4dde6','#f6dfe8','rgba(186, 66, 112, 0.12)','#181115','#fdf3f7','#f3c6d6'],
     ['inkrose', true, '#0b0a0b','#0f0d0f','#1a1719','#d9789e','#1e1b1d','#3c1b2a'],
   ] as const;
   const rgb = (hex:string) => 'rgb(' + hex.slice(1).match(/../g)!.map(x=>parseInt(x,16)).join(', ') + ')';
@@ -224,7 +224,7 @@ test('pink palettes keep the desktop role, lead and unread distinct and tint pho
       const colors = await home.evaluate(el => ['.project-head .mobile-record',
         '.mobile-tabs','.mobile-inbox','.mobile-new','.project-head .badge.blue','.mobile-tabs .badge.blue']
         .map(s => getComputedStyle(el.querySelector(s)!).backgroundColor));
-      assert.deepEqual(colors, [list,tabs,inbox,action,action,action].map(rgb),name);
+      assert.deepEqual(colors, [list,tabs,inbox,action,action,action].map(c => c.startsWith('#') ? rgb(c) : c),name);
       const surfaces = await home.evaluate(el => [el.closest('.shell')!, el.parentElement!, el,
         ...el.querySelectorAll('.mobile-page, .mobile-page > header')].map(n => getComputedStyle(n).backgroundColor));
       assert.deepEqual([...new Set(surfaces)], [rgb(list)], name);
@@ -235,7 +235,17 @@ test('pink palettes keep the desktop role, lead and unread distinct and tint pho
           [...new Set(els.map(el=>getComputedStyle(el).color))]),[rgb('#1a0810')]);
       }
       await shot('messages-' + name);
-      await home.locator('.project-fold').click();
+      const fold = home.locator('.project-fold');
+      const fill = () => fold.evaluate(async el => {
+        await Promise.all(el.getAnimations().map(animation => animation.finished));
+        return getComputedStyle(el).backgroundColor;
+      });
+      if (palette === 'inkrose' && !dark) assert.equal(await fill(), inbox);
+      await fold.click();
+      if (palette === 'inkrose' && !dark) {
+        await p.mouse.move(0, 0); // Measure the resting fill, not desktop hover.
+        assert.equal(await fill(), inbox);
+      }
       await home.locator('.nested .mobile-record').filter({hasText:'Nova'}).click();
       await p.locator('main .theirs .bubble').last().waitFor();
       assert.deepEqual(await p.locator('main').evaluate(main => ['.theirs .bubble','.mine .bubble']

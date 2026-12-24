@@ -776,6 +776,7 @@ body.pal-astral.dark {
   --bm-phone-list: #f4dde6;
   --bm-phone-tabs: #f6dfe8;
   --bm-tag-fill: rgba(186, 66, 112, 0.12);
+  --bm-phone-group: var(--bm-tag-fill);
   --bm-tag-ink: #8a2a50;
   --bm-inbox-line: rgba(156, 54, 94, 0.16);
   --bm-active-line: rgba(24, 17, 21, 0.28);
