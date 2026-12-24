@@ -111,6 +111,9 @@ export class Routines {
       )
     );
   }
+  timerTitle(timer: Timer) {
+    return timer.routineId ? this.get(timer.routineId)?.title : undefined;
+  }
   validTimer(timer: Timer) {
     const r = timer.routineId && this.get(timer.routineId);
     return (

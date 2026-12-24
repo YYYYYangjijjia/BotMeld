@@ -410,7 +410,7 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
             ? tr('写清目标、范围、信息来源和交付要求。每次独立执行，可参考上次成果。')
             : follow
               ? tr('写清检查范围、来源和输出格式，换会话后也能继续。结果会回到这条对话。')
-              : tr('到时由服务器将提醒送到收件箱。')
+              : tr('到时可在收件箱和该助手会话中查看提醒。')
         }
       >
         <textarea

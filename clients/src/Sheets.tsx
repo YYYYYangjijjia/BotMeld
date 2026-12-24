@@ -1,8 +1,9 @@
+import { alertTarget, isTimerAlert, routineIssue } from './timeline.ts';
 import { ContextDetails } from './NativeContext.tsx';
 import { tr, translated } from './locale.ts';
 import { code, knownReason } from './errors.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { showSheet, useSheetHandle } from './sheet.ts';
+import { backdrop, closeSheet, sheetPortal, showSheet, useSheetHandle } from './sheet.ts';
 import { onPhoneBackground } from './usePhoneSwipe.ts';
 import {
   ArrowLeft,
@@ -290,8 +291,9 @@ function Mail({ item: i }: { item: Attention }) {
           else if (external) open({ kind: 'native', ...external });
           else if (i.monitorId) open({ kind: 'monitorDetail', id: i.monitorId });
           else if (i.kind === 'quota') open({ kind: 'engine' });
-          else if (m && (i.reason === 'routine_invalid'||i.reason === 'routine_blocked')) open({ kind: 'routines', member: m });
+          else if (m && routineIssue(i)) open({ kind: 'routines', member: m });
           else if (m && i.taskId && m.role === 'bot') open({ kind: 'task', botId: m.id, taskId: i.taskId });
+          else if (m && home.timelineReminders && isTimerAlert(i)) jump(i.sessionId, alertTarget(i));
           else if (m && i.messageId && !i.closed) jump(i.sessionId,i.messageId);
           else if (m) go(i.sessionId);
         }}
@@ -687,10 +689,18 @@ function View({ page }: { page: Sheet }) {
       );
   }
 }
+function sheetTier(stack: Sheet[]) {
+  const long = ['report', 'native', 'search', 'settings', 'devices', 'history', 'cacheManager', 'localCache',
+    'cache', 'profile', 'petStudio', 'project', 'newProject', 'repositories', 'directories', 'protectedServices',
+    'connections', 'library', 'harness', 'compaction', 'dreamPolicy', 'workerNotes', 'routines', 'routineEdit'];
+  if (stack.some(s => long.includes(s.kind))) return 'lg';
+  return stack.every(s => ['contact', 'quickRename', 'confirm', 'removeProject'].includes(s.kind)) ? 'sm' : 'md';
+}
+
 export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
   const { back, close, phone, client, online } = useUI();
   const dialog = useRef<HTMLDialogElement>(null);
-  const handle = useSheetHandle(dialog, back);
+  useSheetHandle(dialog, back, true, stack.at(-1));
   const ios = client.api.platform.kind === 'ios';
   const page = stack.at(-1)!;
   useLayoutEffect(() => {
@@ -745,7 +755,7 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
     const previous = document.activeElement;
     showSheet(el);
     return () => {
-      el.close();
+      closeSheet(el);
       if (!ios && previous instanceof HTMLElement) previous.focus({ preventScroll: true });
     };
   }, []);
@@ -769,26 +779,20 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
       input.focus({ preventScroll: true });
     else pane?.focus({ preventScroll: true });
   }, [stack.length]);
-  return (
+  return sheetPortal(
     <dialog
       ref={dialog}
       aria-labelledby="dialog-title"
       data-stable-height={stableHeight || undefined}
-      data-short={stack.every(s => ['contact', 'quickRename', 'confirm', 'removeProject'].includes(s.kind)) || undefined}
+      data-tier={sheetTier(stack)}
       className={'sheet app-sheet sheet-' + page.kind + (anchor ? ' anchored' : '')}
       onCancel={(e) => {
         e.preventDefault();
         back();
       }}
-      onClick={(e) => {
-        if (e.target === dialog.current) {
-          const box = dialog.current.getBoundingClientRect();
-          if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom)
-            back();
-        }
-      }}
+      onClick={e => { if (backdrop(e)) back(); }}
     >
-      <header {...handle}>
+      <header>
         {stack.length > 1 && <Icon label={tr("返回上一页")} icon={ArrowLeft} onClick={back} />}
         <h2 className="clip" id="dialog-title">
           {title(page)}

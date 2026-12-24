@@ -1,3 +1,4 @@
+import { timeline, workspace } from '../src/workspace.ts';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { workTools } from '../src/work/tools.ts';
@@ -240,6 +241,7 @@ test('silent subscriptions do not require a model, cancelled grants hide live li
   await app.sweep();
   await app.sweep();
   await until(() => replies('global').some((m) => m.text.includes('follow up')));
+  assert.ok(timeline(app, 'global', 0, 50).messages.some(m => m.scheduled && m.text.includes('follow up')));
   assert.equal(inbox('global').length, 1);
   assert.equal(l.db.prepare("SELECT COUNT(*) AS n FROM timers WHERE status='fired'").get()?.n, 1);
 });
@@ -258,8 +260,40 @@ test('an ordinary alert belongs to the inbox, survives disconnect and never star
   assert.deepEqual(app.inbox.page('phone').items, items);
   assert.equal(store.after(0).filter((e) => e.event.type === 'turn.started').length, 0);
   assert.equal(state(alice), undefined);
+  const history = () => timeline(app, alice, 0, 50);
+  const card = history().reminders![0]!;
+  const preview = () => workspace(app).members.find(m => m.sessionId === alice)?.recent;
+  assert.equal(preview()?.text, 'meeting');
+  assert.equal(card.seq, items[0]!.revision);
+  assert.equal(card.text, 'meeting');
+  assert.equal(history().messages.length, 0);
+  assert.equal(timeline(app, alice, card.seq, 50).reminders, undefined);
+  const refs = [{ itemId: items[0]!.id, revision: card.seq }];
+  app.inbox.command('phone', {kind:'readMany', items:refs});
+  app.inbox.command('phone', {kind:'clearProcessed', items:refs});
+  assert.deepEqual(history().reminders, [card]);
   send(alice, 'cancelReminder', { reminderId: alarm.reminderId });
+  assert.equal(history().reminders, undefined);
+  assert.equal(preview(), undefined);
   assert.equal(app.inbox.page('windows').items[0]?.closed, true);
+});
+
+test('alert-only pages keep identical firings separate and page past the newest hundred', async t => {
+  let clock = 1000;
+  const { alice, bob, send, app } = setup(t, { clock: () => clock });
+  for (let i = 0; i < 102; i++) send(alice, 'remind', { at:1100, text:'same', mode:'alert' });
+  clock = 1200;
+  await app.sweep();
+  await app.sweep();
+  clock += 86400000;
+  const latest = timeline(app, alice, 0, 50);
+  assert.ok(latest.more);
+  assert.equal(latest.reminders?.length, 100);
+  const prev = timeline(app, alice, latest.after, 50);
+  assert.equal(prev.more, false);
+  assert.equal(prev.reminders?.length, 2);
+  assert.equal(new Set([...prev.reminders!, ...latest.reminders!].map(r => r.timerId)).size, 102);
+  assert.equal(timeline(app, bob, 0, 50).reminders, undefined);
 });
 
 test('a Bot can explicitly end a background check silently without swallowing subsequent human input or a literal NO_REPLY', async (t) => {

@@ -2,18 +2,29 @@
    area padding counts toward the height. Keep room for the iOS keyboard. */
 html[data-platform=ios] {
   & dialog:focus { outline: none; }
-  & .media-menu {
+  & :is(.media-menu, .mobile-home, .phone-head, button) {
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
   }
+  & :is(.mobile-home, .phone-head) :is(input, textarea, [contenteditable=true], pre, code, .rich) {
+    -webkit-touch-callout: default;
+    -webkit-user-select: text;
+    user-select: text;
+  }
   & dialog.sheet {
+    --sheet-inset: 64px;
+    @media (max-height: 540px) { --sheet-inset: 24px; }
+    --sheet-cap: calc(var(--content-height) - env(safe-area-inset-top) - var(--sheet-inset));
+    cursor: pointer;
+    & > * { cursor: auto; }
+    & > button { cursor: pointer; }
     width: 100%;
     margin: auto 0 0;
     border-radius: 24px 24px 0 0;
     padding-bottom: env(safe-area-inset-bottom);
     height: 61.8034dvh;
-    max-height: calc(var(--content-height) - env(safe-area-inset-top) - 12px);
+    max-height: var(--sheet-cap);
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
@@ -44,8 +55,15 @@ html[data-platform=ios] {
       padding-bottom: 5px;
     }
   }
-  & dialog.sheet[data-short], &[data-soft-keyboard] dialog.sheet {
-    height: 38.1966dvh;
+  & dialog.sheet[data-tier=sm] { height: max(38.1966dvh, 272px); }
+  & dialog.sheet[data-tier=lg] { height: 85.4102dvh; }
+  &[data-soft-keyboard] dialog.sheet {
+    --sheet-inset: 44px;
+    &:not([data-tier=sm]) { height: var(--sheet-cap); }
+    &[data-tier=sm] { --sheet-inset: 40px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    & dialog.sheet[open] { animation: none; transition: none; }
   }
 
   /* Up to six composer actions. Reserve Cancel first, then divide the
@@ -105,6 +123,24 @@ html[data-platform=ios] {
       min-height: 44px;
       max-height: 56px;
       padding-block: 5px;
+    }
+  }
+  /* Long message menus keep Cancel in the last row. Two columns leave
+     comfortable targets for all seven commands even on a small phone. */
+  & dialog.message-sheet[data-tier=sm] > .sheet-body:has(> button:nth-child(6)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: space-evenly;
+    padding-inline: 12px;
+    & > button { gap: 6px; font-size: 14px; padding-inline: 6px; line-height: 1.25; }
+    & .entry-mark { display: none; }
+    & > button:last-child {
+      grid-column: 1 / -1;
+      justify-content: center;
+      border-radius: 0;
+      border-top: 1px solid var(--line);
+      & svg { display: none; }
+      & .item-copy { flex: none; }
     }
   }
   & dialog.quick-members {

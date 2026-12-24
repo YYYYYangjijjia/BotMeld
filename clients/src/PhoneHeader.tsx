@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, Ellipsis, HardDrive, Search, Settings2 } from 'lucide-react';
 import { providerName, type Member } from './api.ts';
 import { caption, status, useUI } from './context.ts';
 import { Avatar, EngineIcon, Icon } from './shared.tsx';
 import { tr } from './locale.ts';
 import { chatTitle } from './quick.ts';
-import { showSheet, useSheetHandle } from './sheet.ts';
+import { backdrop, sheetPortal, useLocalSheet } from './sheet.ts';
 import { remaining, selectedModel } from './quota.ts';
 
 export function Balance({ provider, pct, model, usageOnly }: {
@@ -40,14 +40,7 @@ export function PhoneHeader({ m, route, controls }: {
   const bot = m.role === 'bot' && !m.quick && !m.direct;
   const menu = useRef<HTMLDialogElement>(null);
   const [visible, show] = useState(false);
-  const dismiss = () => show(false);
-  const handle = useSheetHandle(menu, dismiss);
-  useLayoutEffect(() => {
-    if (!visible) return;
-    const el = menu.current!;
-    showSheet(el);
-    return () => el.close();
-  }, [visible]);
+  const dismiss = useLocalSheet(menu, visible);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const held = useRef(false);
   const cancel = () => clearTimeout(timer.current);
@@ -122,10 +115,10 @@ export function PhoneHeader({ m, route, controls }: {
         <Icon label={tr('更多会话操作')} icon={Ellipsis} size={22}
           onClick={() => show(true)} />
       </div>
-      {visible && <dialog onClose={dismiss} className="sheet phone-options" data-tier="sm" ref={menu} aria-label={tr('更多会话操作')}
+      {visible && sheetPortal(<dialog onClose={() => show(false)} className="sheet phone-options" data-tier="sm" ref={menu} aria-label={tr('更多会话操作')}
         onKeyDown={e => e.stopPropagation()}
-        onClick={e => { if (e.target === e.currentTarget) dismiss(); }}>
-        <header {...handle} aria-hidden />
+        onClick={e => { if (backdrop(e)) dismiss(); }}>
+        <header aria-hidden />
         <div className="sheet-body scroll" onClick={e => { if ((e.target as Element).closest('button')) dismiss(); }}>
           {controls}
           <button onClick={() => open({ kind: 'search' })}><Search />{tr('搜索')}</button>
@@ -134,7 +127,7 @@ export function PhoneHeader({ m, route, controls }: {
             <button onClick={() => open({ kind: 'localCache', sid: m.sessionId })}><HardDrive />{tr('本机缓存')}</button>}
         </div>
         <button className="cancel-options" onClick={dismiss}>{tr('取消')}</button>
-      </dialog>}
+      </dialog>)}
     </header>
   );
 }

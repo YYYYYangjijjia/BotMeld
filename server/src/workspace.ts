@@ -19,6 +19,17 @@ export function workspace(app: Runtime, device = 'server') {
     json_extract(detail,'$.direction') direction FROM messages m WHERE session=? AND ${visible}
       AND (json_extract(detail,'$.direction')='out' OR json_extract(detail,'$.source')='user')
     ORDER BY first_seq DESC LIMIT 1`);
+  const recentAlert = l.db.prepare(`SELECT seq,json_extract(data,'$.timerId') id,json_extract(data,'$.at') at
+    FROM notices WHERE recipient=? AND seq>? AND state='recorded' AND json_extract(data,'$.source')='reminder'
+    ORDER BY seq DESC LIMIT 1`);
+  function latest(m: Member) {
+    const message = preview.get(m.sessionId);
+    const row = recentAlert.get(m.id, Number(message?.seq ?? 0));
+    const alert = row && app.work.board.firedAlert(m.sessionId, String(row.id));
+    return row && alert
+      ? { at:row.at, seq:row.seq, text:alert.text.slice(0,160), direction:'out', reminder:true }
+      : message;
+  }
   const members = l.db
     .prepare('SELECT data FROM members WHERE id NOT IN (SELECT id FROM removed_project_members) ORDER BY rowid')
     .all()
@@ -32,7 +43,7 @@ export function workspace(app: Runtime, device = 'server') {
         profileVersion: m.profileVersion ?? 1,
         quick: m.quick,
         ...(m.quick ? app.quick.info(m.sessionId, device) : {}),
-        recent: m.role === 'bot' ? preview.get(m.sessionId) : undefined,
+        recent: m.role === 'bot' ? latest(m) : undefined,
       };
     });
   // Direct sessions from before the introduction of managed Bots remain usable.
@@ -56,6 +67,7 @@ export function workspace(app: Runtime, device = 'server') {
     protectedServices: app.protection.info(),
     nativeHarness: !!app.harness,
     inboxActions: true,
+    timelineReminders: true,
     chatEngines: app.chatEngines,
     managedEngines: app.chatEngines,
     workerSelection: app.chatEngines,
@@ -136,6 +148,25 @@ function moments(app: Runtime, sid: string, start: number, end: number) {
 }
 export function timeline(app: Runtime, sessionId: string, before: number, limit: number) {
   const page = app.messages.page(sessionId, before, limit, true);
+  const end = before || page.cursor + 1;
+  // Use the immutable firing sequence for paging, independent of subsequent
+  // reads and inbox cleanup. Never replay a stale body from an event.
+  const alerts = app.store.db.prepare(`SELECT e.seq,e.at,t.id FROM events e
+    JOIN timers t ON t.id=json_extract(e.payload,'$.id') AND t.status='fired'
+    WHERE e.session_id=? AND e.seq>=? AND e.seq<?
+    AND json_extract(e.payload,'$.type')='board.reminder'
+    AND json_extract(e.payload,'$.status')='fired' AND json_extract(e.payload,'$.mode')='alert'
+    ORDER BY e.seq DESC LIMIT 101`).all(sessionId, page.more ? page.after : 0, end);
+  if (alerts.length > 100) {
+    alerts.pop();
+    page.more = true;
+    page.after = Number(alerts.at(-1)!.seq);
+    page.messages = page.messages.filter(m => m.seq >= page.after);
+  }
+  const reminders = alerts.reverse().flatMap(row => {
+    const alert = app.work.board.firedAlert(sessionId, String(row.id));
+    return alert ? [{ ...alert, seq: Number(row.seq), at: Number(row.at) }] : [];
+  });
   const since = page.more ? page.after : 0;
   // Include tools with no visible message (e.g. a Worker awaiting approval).
   // Hydrate a bounded recent window, then use the ordinary event stream.
@@ -197,6 +228,7 @@ export function timeline(app: Runtime, sessionId: string, before: number, limit:
   }
   return {
     ...page,
+    ...(reminders.length && { reminders }),
     // Resolve the exact question at read time. No question body is copied
     // into chat history, model input, notifications or the unread stream.
     messages: page.messages.map(m => {
@@ -204,7 +236,10 @@ export function timeline(app: Runtime, sessionId: string, before: number, limit:
       const questions = q?.actor === 'user' && q.request.kind === 'question' &&
         q.commandId === m.id && q.viaSession === sessionId && q.path.includes(sessionId)
         ? q.request.questions.map(item => item.text) : undefined;
-      return { ...m, ...(questions && { questions }) };
+      const notice = !m.withdrawn && m.source === 'bot' && m.turnId?.startsWith('notice_')
+        ? app.work.board.notices.item(m.turnId) : undefined;
+      const scheduled = notice?.sessionId === sessionId && notice.source === 'reminder';
+      return { ...m, ...(questions && { questions }), ...(scheduled && { scheduled: true }) };
     }),
     ...(Object.keys(reviews).length && {reviews}),
     skillChanges:app.work.library?.feedback(sessionId,page.messages.map(m=>m.id)),

@@ -849,7 +849,7 @@ export function Reminders({ member }: { member?: Member }) {
           onClick={() => open({ kind: 'routines', member: bot })}
         />
       )}
-      <Field label={tr("时间")} hint={tr("使用本机时区。到时由服务器触发，客户端关闭期间的提醒可以在收件箱查看。")}>
+      <Field label={tr("时间")} hint={tr("使用本机时区。到时由服务器触发，提醒可在收件箱和对应会话中查看。")}>
         <input type="datetime-local" required value={when} onChange={(e) => schedule(e.target.value)} />
       </Field>
       <Field label={tr("内容")}>

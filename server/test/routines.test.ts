@@ -1,3 +1,4 @@
+import { timeline } from '../src/workspace.ts';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -32,6 +33,20 @@ function setup(t: TestContext) {
   const grant = (projectId: string, mode: string) => s.cmd(m.sessionId, 'access', { projectId, mode });
   return { ...s, m, b, grant, command, create, list, advance: (ms: number) => (now += ms) };
 }
+
+test('recurring alerts are isolated, with a link to their current source until retired', async t => {
+  const s = setup(t);
+  const r = s.create({mode:'alert',title:'Daily check'});
+  s.advance(60001);
+  await s.app.sweep();
+  const page = () => timeline(s.app, s.m.sessionId, 0, 50);
+  assert.equal(page().reminders?.[0]?.routineId, r.id);
+  assert.equal(page().reminders?.[0]?.routineTitle, 'Daily check');
+  assert.equal(page().reminders?.[0]?.text, daily.text);
+  assert.equal(page().messages.length, 0);
+  s.command('pause', {routineId:r.id,revision:r.revision});
+  assert.equal(page().reminders, undefined);
+});
 
 test('weekly schedules follow IANA wall time, skip spring gaps and never duplicate a repeated hour', () => {
   const ny = (time: string) => scheduleOf(time, 'America/New_York', [7]);
@@ -175,6 +190,7 @@ test('withdrawing the initiating message hides the schedule and its fired inbox 
     version: 1,
   });
   assert.equal(s.list()[0]?.status, 'invalid');
+  assert.equal(timeline(s.app,'papers',0,50).reminders, undefined);
   assert.equal(reminders()[0]?.closed, true);
   assert.equal(reminders()[0]?.reminder, undefined);
   s.advance(day);

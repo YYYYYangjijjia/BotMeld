@@ -81,6 +81,10 @@ function Section({
     </section>
   );
 }
+function recentText(m: Member) {
+  return m.recent?.reminder ? tr('[提醒] ') + m.recent.text : m.recent?.text;
+}
+
 function Contact({ member: m, large = false, coordinator = false }: {
   member: Member; large?: boolean; coordinator?: boolean;
 }) {
@@ -97,7 +101,7 @@ function Contact({ member: m, large = false, coordinator = false }: {
     active = current?.sessionId === m.sessionId;
   const projectBot = !phone && !own && m.scope.kind === 'project';
   const draft = data.drafts[m.sessionId]?.text || (data.drafts[m.sessionId]?.paste ? tr('粘贴的文字') : '');
-  const subtitle = draft ? tr('[草稿] ') + draft : m.recent?.text || caption(m);
+  const subtitle = draft ? tr('[草稿] ') + draft : recentText(m) || caption(m);
   const profile = () => open({ kind: 'profile', member: m });
   return (
     <>
@@ -383,7 +387,7 @@ function MobileContact({ member: m, group, nested, afterPins }: {
   const draft = data.drafts[sid];
   const preview = hasDraft(data, sid)
     ? tr('[草稿] ') + (draft?.text || draft?.paste || tr('未发内容'))
-    : m.recent?.text ?? (nested ? tr('暂无消息') : '');
+    : recentText(m) ?? (nested ? tr('暂无消息') : '');
   const project = m.scope.kind === 'project' && home.projects.find((p) => p.id === m.scope.id);
   const [revealed, reveal] = useState(false);
   const touch = useRef<{ id: number; x: number; y: number; row: boolean; timer?: ReturnType<typeof setTimeout>; unsubscribe: () => void }>(undefined);

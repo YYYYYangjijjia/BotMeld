@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
 import { AtSign, BellPlus, Camera, Clipboard, Folder, Images, Plus, Workflow } from 'lucide-react';
 import { tr } from './locale.ts';
 import { useUI } from './context.ts';
-import { showSheet } from './sheet.ts';
+import { backdrop, sheetPortal, useLocalSheet } from './sheet.ts';
 
 type Actions = {
   disabled: boolean;
@@ -20,9 +20,7 @@ export function PhoneActions({ disabled, files, paste, delegate, remind, mention
   const camera = useRef<HTMLInputElement>(null);
   const gallery = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => {
-    if (visible) showSheet(menu.current!);
-  }, [visible]);
+  const dismiss = useLocalSheet(menu, visible);
   function picked(e: ChangeEvent<HTMLInputElement>) {
     const items = Array.from(e.target.files ?? []);
     e.target.value = '';
@@ -75,16 +73,16 @@ export function PhoneActions({ disabled, files, paste, delegate, remind, mention
           <input type="file" hidden ref={picker} multiple aria-label={tr('选择文件')} onChange={picked} />
         </>
       )}
-      {visible && (
+      {visible && sheetPortal(
         <dialog
           className="sheet phone-actions"
-          data-short
+          data-tier="sm"
           onClose={() => show(false)}
           aria-label={tr('消息操作')}
           ref={menu}
           onKeyDown={(e) => e.stopPropagation()}
           onClickCapture={(e) => {
-            if (e.target === menu.current || (e.target as Element).closest('button')) menu.current?.close();
+            if (backdrop(e) || (e.target as Element).closest('button')) dismiss();
           }}
         >
           <div>

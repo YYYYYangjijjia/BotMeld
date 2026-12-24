@@ -54,12 +54,13 @@ export type Member = {
   taskStatus?: Task['status'];
   checkingResult?: boolean;
   waitingForJob?: boolean;
-  recent?: { text: string; at: number; seq: number; direction: 'in' | 'out' };
+  recent?: { text: string; at: number; seq: number; direction: 'in' | 'out'; reminder?: boolean };
 };
 export type Home = Snapshot & {
   speech?: boolean;
   nativeHarness?: boolean;
   inboxActions?: boolean;
+  timelineReminders?: boolean;
   chatEngines?: boolean;
   managedEngines?: boolean;
   workerSelection?: boolean;

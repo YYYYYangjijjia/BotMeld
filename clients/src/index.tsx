@@ -1,3 +1,4 @@
+import { alertTarget, isTimerAlert, routineIssue } from './timeline.ts';
 import { tr, setLocale, onLocaleChange, locale } from './locale.ts';
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -19,7 +20,7 @@ import { useDirectoryOrder } from './directoryOrder.ts';
 import { Sheets } from './Sheets.tsx';
 import { nativeTarget } from './native-state.ts';
 import { installHints } from './hints.ts';
-import { guardSheetSelection } from './sheet.ts';
+import { closeLocalSheets, guardSheetSelection } from './sheet.ts';
 import { useDevice } from './useDevice.ts';
 import { useAmbient } from './Ambient.tsx';
 import { TitleBar } from './TitleBar.tsx';
@@ -161,6 +162,9 @@ function Workspace(props: Props) {
     say,
   );
   const onHome = phone && !!page;
+  useLayoutEffect(() => {
+    if (api.platform.kind === 'ios') closeLocalSheets();
+  }, [onHome, panes.drawer, data.selected]);
   const panelOpen = phone && panes.drawer === 'right';
   const panelBack = usePhonePanel(panes.workspace, route, panelOpen, setRoute, bindings.navigateBack);
   const { handlers: swipe, overview, toggleOverview } = usePhoneSwipe(
@@ -235,6 +239,8 @@ function Workspace(props: Props) {
     else if (item.kind === 'quota') open({ kind: 'engine' });
     else if (item.taskId && member?.role === 'bot')
       open({ kind: 'task', taskId: item.taskId, botId: member.id });
+    else if (member && routineIssue(item)) open({ kind:'routines', member });
+    else if (data.home?.timelineReminders && isTimerAlert(item)) bindings.jump(item.sessionId, alertTarget(item));
     else if (item.messageId) bindings.jump(item.sessionId, item.messageId);
     else bindings.go(item.sessionId);
   }, [client, data.openItem, data.refresh]);

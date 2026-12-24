@@ -1,23 +1,32 @@
-import { useRef, type HTMLAttributes, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type MouseEvent, type ReactElement, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { onPhoneBackground } from './usePhoneSwipe.ts';
 
-// A long press can outlive the surface it started on. WKWebView may deliver
-// a selection after the sheet opens, even when selectstart was cancelled.
+const ios = () => document.documentElement.dataset.platform === 'ios';
+
+// A long press can outlive the surface it started on. WebKit can retain an
+// invisible collapsed range or leave only its focus end on a static label.
 export function guardSheetSelection() {
   const staticLabel = (node: EventTarget | null) => {
     const el = node instanceof Element ? node : node instanceof Node ? node.parentElement : null;
-    return el?.closest('dialog[open]') && getComputedStyle(el).webkitUserSelect === 'none';
+    if (!el?.closest('dialog[open],.mobile-home,.phone-head,button') ||
+        el.closest('input,textarea,[contenteditable=true]')) return false;
+    const style = getComputedStyle(el);
+    return style.webkitUserSelect === 'none' || style.userSelect === 'none';
   };
   const prevent = (event: Event) => {
     if (staticLabel(event.target)) event.preventDefault();
   };
   const clear = () => {
+    // WebKit exposes a text control's caret as a collapsed document range
+    // on the enclosing label. Removing it also collapses the input selection.
+    if (document.activeElement?.matches('input,textarea,[contenteditable=true]')) return;
     const selection = window.getSelection();
-    if (selection && !selection.isCollapsed && staticLabel(selection.anchorNode))
+    if (selection?.rangeCount && (staticLabel(selection.anchorNode) || staticLabel(selection.focusNode)))
       selection.removeAllRanges();
   };
   document.addEventListener('selectstart', prevent, true);
   document.addEventListener('selectionchange', clear);
-  // WebKit can keep a range with no visible text and skip selectionchange.
   document.addEventListener('pointerdown', clear, true);
   return () => {
     document.removeEventListener('selectstart', prevent, true);
@@ -26,45 +35,174 @@ export function guardSheetSelection() {
   };
 }
 
-// WKWebView can treat showModal's automatic first-button focus as keyboard
-// navigation. Keep focus on the dialog itself until the user picks a control.
-export function showSheet(dialog: HTMLDialogElement) {
-  if (document.documentElement.dataset.platform === 'ios') {
-    dialog.autofocus = true;
-    const selection = window.getSelection();
-    if (selection && !selection.isCollapsed) selection.removeAllRanges();
-  }
-  dialog.showModal();
+export function sheetPortal(element: ReactElement) {
+  return ios() ? createPortal(element, document.body) : element;
 }
 
-// Every sheet with a visible grab handle has the same dismissal gesture.
+export function backdrop(e: MouseEvent<HTMLDialogElement>) {
+  if (e.target !== e.currentTarget) return false;
+  const box = e.currentTarget.getBoundingClientRect();
+  return e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom;
+}
+
+export function closeSheet(dialog: HTMLDialogElement | null) {
+  if (!dialog?.open) return;
+  const focus = document.activeElement;
+  if (ios() && focus instanceof HTMLElement && dialog.contains(focus)) focus.blur();
+  dialog.close();
+}
+
+export function closeLocalSheets() {
+  document.querySelectorAll<HTMLDialogElement>('dialog[data-local][open]').forEach(closeSheet);
+}
+
+// WKWebView can treat showModal's first-button focus as keyboard navigation.
+export function showSheet(dialog: HTMLDialogElement) {
+  if (dialog.open) return;
+  if (!ios()) return dialog.showModal();
+  closeLocalSheets();
+  dialog.autofocus = true;
+  dialog.tabIndex = -1;
+  const selection = window.getSelection();
+  if (selection?.rangeCount) selection.removeAllRanges();
+  dialog.showModal();
+  if (document.activeElement !== dialog) dialog.focus({ preventScroll: true });
+}
+
+// Local menus must not survive the conversation, a pause or a global sheet.
+export function useLocalSheet(ref: RefObject<HTMLDialogElement | null>, visible: boolean, source?: HTMLElement) {
+  const dismiss = () => closeSheet(ref.current);
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const el = ref.current!;
+    el.dataset.local = '';
+    // A message in a native-session sheet can open its own action menu.
+    // Suspend its parent instead of losing the preview or stacking two modals.
+    const parent = ios() ? document.querySelector<HTMLDialogElement>('dialog.app-sheet[open]') : null;
+    if (parent && !parent.contains(source ?? null)) {
+      el.dispatchEvent(new Event('close'));
+      return;
+    }
+    closeSheet(parent);
+    showSheet(el);
+    const off = onPhoneBackground(() => closeSheet(el));
+    return () => {
+      off();
+      closeSheet(el);
+      if (parent?.isConnected) showSheet(parent);
+    };
+  }, [visible, source]);
+  useSheetHandle(ref, dismiss, visible);
+  return dismiss;
+}
+
+type Drag = {
+  x: number; y: number; target: Element; axis?: 'x' | 'y'; distance: number;
+  samples: { time: number; distance: number }[];
+};
+
+function scrollable(el: Element, sheet: Element, dx: number) {
+  for (let n: Element | null = el; n && n !== sheet; n = n.parentElement) {
+    if (!dx && n.scrollTop > 0) return true;
+    if (dx && n.scrollWidth > n.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(n).overflowX) &&
+        (dx > 0 ? n.scrollLeft > 0 : n.scrollLeft + n.clientWidth < n.scrollWidth - 1)) return true;
+  }
+  return false;
+}
+
 export function useSheetHandle(
-  dialog: RefObject<HTMLDialogElement | null>, dismiss: () => void,
-): HTMLAttributes<HTMLElement> {
-  const pull = useRef<{ id: number; from: number }>(undefined);
-  const settle = (id: number, end?: number) => {
-    const drag = pull.current, el = dialog.current;
-    if (!drag || drag.id !== id || !el) return;
-    pull.current = undefined;
-    el.classList.remove('pulling');
-    el.style.removeProperty('translate');
-    if (end !== undefined && end - drag.from > 72) dismiss();
-  };
-  return {
-    onPointerDown(e) {
-      if ((!matchMedia('(max-width:759px)').matches && document.documentElement.dataset.platform !== 'ios') ||
-          !e.isPrimary || e.button !== 0 ||
-          (e.target as Element).closest('button')) return;
-      e.currentTarget.setPointerCapture(e.pointerId);
-      pull.current = { id: e.pointerId, from: e.clientY };
-      dialog.current?.classList.add('pulling');
-    },
-    onPointerMove(e) {
-      if (pull.current?.id === e.pointerId && dialog.current)
-        dialog.current.style.translate = '0 ' + Math.max(0, e.clientY - pull.current.from) + 'px';
-    },
-    onPointerUp: e => settle(e.pointerId, e.clientY),
-    onPointerCancel: e => settle(e.pointerId),
-    onLostPointerCapture: e => settle(e.pointerId),
-  };
+  ref: RefObject<HTMLDialogElement | null>, dismiss: () => void, visible = true, level?: unknown,
+) {
+  const back = useRef(dismiss);
+  useLayoutEffect(() => { back.current = dismiss; });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!visible || !el || (!ios() && !matchMedia('(max-width:759px)').matches)) return;
+    let drag: Drag | undefined, pointer: number | undefined, exit: Animation | undefined;
+    const reset = () => {
+      exit?.cancel();
+      exit = drag = pointer = undefined;
+      el.classList.remove('pulling');
+      el.style.removeProperty('translate');
+    };
+    const begin = (target: Element, x: number, y: number, at: number) => {
+      if (exit || target === el || target.closest('input,textarea,select,[role=slider],[contenteditable=true],.swatches,.swipe-buttons,.palette-rail') ||
+          window.getSelection()?.isCollapsed === false) return;
+      drag = { target, x, y, distance: 0, samples: [{time: at, distance: 0}] };
+    };
+    const move = (x: number, y: number, event: Event) => {
+      if (!drag) return;
+      const dx = x - drag.x, dy = y - drag.y;
+      if (!drag.axis) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) <= 8) return;
+        if (dy > Math.abs(dx) * 1.25 && !scrollable(drag.target, el, 0)) drag.axis = 'y';
+        else if (ios() && Math.abs(dx) > Math.abs(dy) * 1.25 &&
+          (dx > 0 ? drag.x <= 28 : innerWidth - drag.x <= 28) && !scrollable(drag.target, el, dx)) {
+          if (Math.abs(dx) <= 10) return;
+          drag.axis = 'x';
+        } else return reset();
+        el.classList.add('pulling');
+      }
+      if (event.cancelable) event.preventDefault();
+      const horizontal = drag.axis === 'x';
+      const dir = drag.x <= 28 ? 1 : -1;
+      const px = drag.distance = Math.max(0, horizontal ? dx * dir : dy);
+      drag.samples.push({time:event.timeStamp, distance:px});
+      while (drag.samples.length > 1 && drag.samples[0].time < event.timeStamp - 80) drag.samples.shift();
+      el.style.translate = horizontal ? dir * Math.min(48, px * .42) + 'px 0' : '0 ' + px + 'px';
+    };
+    const finish = (event: Event) => {
+      if (!drag?.axis) return reset();
+      if (event.cancelable) event.preventDefault();
+      const first = drag.samples[0], dt = event.timeStamp - first.time;
+      const px = drag.distance, speed = dt > 0 && dt <= 80 ? (px - first.distance) / dt : 0;
+      const horizontal = drag.axis === 'x';
+      const commit = horizontal ? px >= 56 || (px >= 28 && speed >= .5) : px >= 68 || (px >= 32 && speed >= .55);
+      drag = undefined;
+      pointer = undefined;
+      if (!commit) return reset();
+      if (horizontal || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        reset();
+        return back.current();
+      }
+      exit = el.animate([{translate:el.style.translate}, {translate:'0 100%'}], {duration:160, easing:'ease-out'});
+      exit.onfinish = () => { reset(); back.current(); };
+    };
+    const start = (e: TouchEvent) => {
+      if (exit) return;
+      reset();
+      if (e.touches.length !== 1 || !(e.target instanceof Element)) return;
+      const t = e.touches[0];
+      if (ios() || e.target.closest('header')) begin(e.target, t.clientX, t.clientY, e.timeStamp);
+    };
+    const pan = (e: TouchEvent) => {
+      if (!drag) return;
+      if (e.touches.length !== 1 || !e.cancelable) return reset();
+      move(e.touches[0].clientX, e.touches[0].clientY, e);
+    };
+    // Pointer events still support a mouse or stylus on the grab handle.
+    const down = (e: PointerEvent) => {
+      if (e.pointerType === 'touch' || !e.isPrimary || e.button || !(e.target instanceof Element) ||
+          !e.target.closest('header') || e.target.closest('button')) return;
+      begin(e.target, e.clientX, e.clientY, e.timeStamp);
+      if (drag) el.setPointerCapture(pointer = e.pointerId);
+    };
+    const track = (e: PointerEvent) => { if (pointer === e.pointerId) move(e.clientX, e.clientY, e); };
+    const up = (e: PointerEvent) => { if (pointer === e.pointerId) finish(e); };
+    const lost = (e: PointerEvent) => { if (pointer === e.pointerId) reset(); };
+    const off = onPhoneBackground(reset);
+    const controller = new AbortController();
+    const options = {signal:controller.signal};
+    window.addEventListener('blur', reset, options);
+    el.addEventListener('touchstart', start, {...options, passive:true});
+    el.addEventListener('touchmove', pan, {...options, passive:false});
+    el.addEventListener('touchend', finish, options);
+    el.addEventListener('touchcancel', reset, options);
+    el.addEventListener('pointerdown', down, options);
+    el.addEventListener('pointermove', track, options);
+    el.addEventListener('pointerup', up, options);
+    el.addEventListener('lostpointercapture', lost, options);
+    el.addEventListener('pointercancel', lost, options);
+    return () => { controller.abort(); off(); reset(); };
+  }, [visible, level]);
 }

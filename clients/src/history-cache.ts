@@ -46,6 +46,7 @@ export function recentPage(page: Timeline): Timeline {
     more: cut || page.more,
     tools,
     milestones,
+    ...(page.reminders && {reminders:page.reminders.filter(r => r.seq >= after)}),
     limited: page.limited || tools.length < page.tools.length || milestones.length < page.milestones.length,
     reviews:
       page.reviews && Object.fromEntries(Object.entries(page.reviews).filter(([turn]) => turns.has(turn))),
@@ -215,7 +216,8 @@ export class HistoryCache {
     const key = this.keys.get(id);
     this.cleared.delete(id);
     if (!this.persistent || !key) return;
-    this.pending.set(key, recentPage(page));
+    // Recheck the source and permissions on the Server before showing alerts offline.
+    this.pending.set(key, recentPage({ ...page, reminders: undefined }));
     this.timer ??= setTimeout(() => this.flush(), 500);
   }
   flush() {
