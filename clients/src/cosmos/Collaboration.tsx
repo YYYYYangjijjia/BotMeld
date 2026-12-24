@@ -189,7 +189,7 @@ export function Collaboration({
         data-archived={!!m?.archived}
         aria-label={label}
         aria-pressed={id === selected}
-        title={m ? [label, caption(m), status(m, sessions.get(m.sessionId))].join(' · ') : label}
+        aria-description={m ? [label, caption(m), status(m, sessions.get(m.sessionId))].join(' · ') : label}
         onClick={(e) => {
           if (!e.detail) {
             stage.current?.locate(id);
@@ -235,7 +235,7 @@ export function Collaboration({
                 key={'vault-' + s.id}
                 data-vault={s.id}
                 aria-label={vaultLabel(s)}
-                title={vaultLabel(s)}
+                data-hint={vaultLabel(s)}
                 onClick={(e) => {
                   if (!e.detail) change(s.id, 0);
                 }}
@@ -250,7 +250,7 @@ export function Collaboration({
               key={(narrow ? 'strip-' : 'dock-') + s.id}
               data-dock={narrow ? undefined : s.id}
               data-primary={primary === s.id}
-              title={name(s.id)}
+              data-hint={name(s.id)}
               className={narrow ? 'orbit-strip orbit-glass' : 'orbit-dock orbit-glass'}
             >
               {s.id === primary ? (
@@ -352,7 +352,7 @@ export function Collaboration({
           <button
             className="zoom-label"
             aria-label={tr('还原缩放')}
-            title={tr('还原缩放')}
+            data-hint={tr('还原缩放')}
             onClick={() => stage.current?.setView(presets.hero)}
           >
             100%
@@ -374,7 +374,7 @@ export function Collaboration({
             {name(selected)}
           </button>
           {host.id !== selected ? (
-            <small className="clip" title={name(host.id)}>
+            <small className="clip" data-hint={name(host.id)}>
               {tr('归属 {0}', name(host.id))}
             </small>
           ) : (

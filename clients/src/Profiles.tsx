@@ -159,7 +159,7 @@ function Identity({
             type="button"
             className="chip"
             key={role.title}
-            title={role.instructions}
+            aria-description={role.instructions}
             aria-pressed={spec.title === role.title && spec.instructions === role.instructions}
             onClick={() => applyRole(role)}
           >

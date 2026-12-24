@@ -132,7 +132,7 @@ function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }
       <button
         type="button"
         className="mon-card"
-        title={tip}
+        aria-description={tip}
         aria-label={tr('查看监控详情 · ') + monitorName(m)}
         onClick={() => open({ kind: 'monitorDetail', id: m.id })}
       >
@@ -256,7 +256,7 @@ export function MonitorDock() {
   return (
     <section className="mon-dock" aria-label={tr("置顶监控")}>
       {adjustable && <div className="mon-resize" role="separator" aria-orientation="horizontal" tabIndex={0}
-        aria-label={tr('调整状态概览高度')} title={tr('上下拖动调整高度，双击恢复默认')}
+        aria-label={tr('调整状态概览高度')} data-hint={tr('上下拖动调整高度，双击恢复默认')}
         aria-valuemin={min} aria-valuemax={max} aria-valuenow={height}
         data-dragging={moving !== undefined || undefined}
         onPointerDown={e=>{
@@ -286,7 +286,7 @@ export function MonitorDock() {
 
       <div className="row">
         <button className="mon-entry" aria-label={tr("打开状态概览")}
-          title={adjustable && order.length > 1 ? tr('长按卡片并拖到另一张卡片上可交换位置') : undefined}
+          aria-description={adjustable && order.length > 1 ? tr('长按卡片并拖到另一张卡片上可交换位置') : undefined}
           onClick={() => open({ kind: 'monitors' })}>
           <Activity size={15} />
           {tr("状态概览")}

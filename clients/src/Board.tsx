@@ -69,7 +69,7 @@ function PostReceipts({ post }: { post: Post }) {
             const name = memberName(home, r.memberId);
             return (
               <div key={r.memberId}>
-                <button className="link" disabled={!m} title={tr('打开 ') + name + tr(' 的会话')}
+                <button className="link" disabled={!m} aria-description={tr('打开 ') + name + tr(' 的会话')}
                   onClick={() => m && go(m.sessionId)}>
                   <span className="clip">{name}</span> · {responseLabels[r.state]}
                 </button>
@@ -228,7 +228,7 @@ export function BoardPanel({ offsets }: { offsets: Map<string, number> }) {
       </div> : <div className="board-scope">
         <span className="clip">{project!.name}</span>
         <button disabled={data.projectActivity?.board === b}
-          title={tr('管理 ') + current!.name + tr(' 的订阅')} onClick={() => open({ kind: 'subscribe' })}>
+          aria-description={tr('管理 ') + current!.name + tr(' 的订阅')} onClick={() => open({ kind: 'subscribe' })}>
           <Bell size={14} />
           {b.subscription && b.subscription.mode !== 'off' ? tr('已订阅') : tr('订阅')}
         </button>

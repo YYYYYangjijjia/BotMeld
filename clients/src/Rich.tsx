@@ -20,7 +20,7 @@ function ReportLink({ name, fallback }: { name: string; fallback: ReactNode }) {
   return (
     <button
       className="link inline-report"
-      title={name}
+      aria-description={name}
       onClick={() => open({ kind: 'report', botId: bot.id, taskId: t.taskId, version })}
     >
       <FileText size={14} />

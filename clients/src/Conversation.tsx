@@ -1,4 +1,5 @@
 import { AttributesLine } from './BoardFields.tsx';
+import { fitComposer } from './fitComposer.ts';
 import { ContextButton } from './NativeContext.tsx';
 import { tr, locale } from './locale.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
@@ -16,6 +17,7 @@ import {
   Clock3,
   FileText,
   Link2,
+  ListTodo,
   Ellipsis,
   MessagesSquare,
   Settings2,
@@ -27,6 +29,7 @@ import {
   Square,
   UsersRound,
   Workflow,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type { Issue, Member, Project, Task } from './api.ts';
@@ -43,7 +46,7 @@ import {
   useAction,
   useUI,
 } from './context.ts';
-import { Avatar, Badge, Icon, ProjectIcon, Time } from './shared.tsx';
+import { Avatar, Badge, EngineIcon, Icon, ProjectIcon, Time } from './shared.tsx';
 import { Messages } from './Messages.tsx';
 import { SessionRecovery } from './SessionRecovery.tsx';
 import { sharedInfo } from './recovery.ts';
@@ -60,23 +63,26 @@ function EngineButton() {
   const engine = m.provider ? data.engines?.[m.provider] : data.engine;
   const pct = remaining(engine, m.model ?? session?.model);
   const shared = m.provider ? undefined : sharedInfo(session);
+  const model = m.model || session?.model;
+  const name = label + (shared?.readOnly ? ' · ' + tr('只读') : '');
+  const hint = [label, model, m.effort, pct != null && online && Math.floor(pct) + '%', shared?.text, tr('切换模型与推理强度')]
+    .filter(Boolean).join(' · ');
   const chooser = (
     <button
       className="engine"
       aria-label={m.provider ? tr('查看 {0} 模型与额度',label) : tr('查看 Codex 模型与额度')}
-      aria-description={shared?.text}
-      title={[label, m.model || session?.model, m.effort, shared?.text, tr('切换模型与推理强度')]
-        .filter(Boolean).join(' · ')}
+      aria-description={hint}
       onClick={() => open({ kind: 'engine' })}
     >
-      <span className="clip">
-        {label}{shared?.readOnly && ' · ' + tr('只读')}
-        {(m.model || session?.model) && <span className="model"> · {m.model || session?.model}</span>}
-      </span>
+      {m.quick ? <span className="clip">{name}{model && <span className="model"> · {model}</span>}</span> : <>
+        {(pct == null || !online) && <EngineIcon provider={m.provider} />}
+        <span data-detail="provider"><span>{name}</span></span>
+        {model && <span data-detail="model"><span> · {model}</span></span>}
+      </>}
       {shared && <Link2 size={14} aria-hidden className={shared.limited || shared.readOnly ? 'caution' : 'accent'} />}
       {pct != null && online && (
         <>
-          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+          <svg className="quota-ring" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
             <circle cx="8" cy="8" r="6" fill="none" stroke="var(--line2)" strokeWidth="2" />
             <circle
               cx="8"
@@ -90,7 +96,7 @@ function EngineButton() {
               strokeDasharray={pct + ' 100'}
             />
           </svg>
-          {Math.floor(pct)}%
+          <span className="quota-value">{Math.floor(pct)}%</span>
         </>
       )}
       <ChevronDown size={13} />
@@ -121,7 +127,7 @@ function ProjectRoute({ project }: { project: Project }) {
     <>
       <button
         className="project-route"
-        title={tr('打开 ') + project.name + tr('，右键或长按切换项目成员')}
+        aria-description={tr('打开 ') + project.name + tr('，右键或长按切换项目成员')}
         onClick={(e) => {
           if (!held.current || !e.detail) showProject(project);
           held.current = false;
@@ -265,7 +271,7 @@ function Header({ toggleLeft, toggleRight, panelOpen }: PaneControls) {
           ) : (
             <button
               className="who"
-              title={caption(m) + ' · ' + state}
+              aria-description={caption(m) + ' · ' + state}
               aria-label={assistant ? tr('查看 ') + m.name + tr(' 的工作') : tr('管理 ') + m.name}
               onClick={() => (assistant ? showBot(m) : profile())}
               onContextMenu={(e) => {
@@ -336,7 +342,7 @@ function TaskBar({ t }: { t: Task }) {
         <button
           className="return-to"
           aria-label={tr('回到 ') + owner.name + tr(' 的对话')}
-          title={tr('回到 ') + owner.name + tr(' 的对话')}
+          data-hint={tr('回到 ') + owner.name + tr(' 的对话')}
           onClick={() => ui.go(owner.sessionId)}
         >
           <Avatar member={owner} size={22} />
@@ -666,11 +672,12 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
       type="button"
       className="scope"
       aria-pressed={team}
+      aria-label={!phone && !team ? tr('仅当前会话') : undefined}
+      aria-description={team ? tr('切换到私聊') : `${m.name} · ${tr('切换到共享板')}`}
       onClick={() => {
         toTeam(!all);
         if (!phone) ui.focus();
       }}
-      title={team ? tr('切换到私聊') : tr('切换到共享板')}
     >
       {team ? (
         <span key="all">
@@ -680,19 +687,23 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
       ) : (
         <span key="one">
           <Avatar member={m} size={22} />
-          <span className="clip">
-            {tr('仅')} {m.name}
-          </span>
+          {phone ? <span className="clip">{tr('仅')} {m.name}</span> :
+            <span data-detail="recipient"><span>{tr('仅当前会话')}</span></span>}
         </span>
       )}
     </button>
   );
+  const offlineText = files?.length ? tr('等待联网') : tr('离线暂存');
   const offline = !online && !team && !answer && !m.taskId && (
-    <small>{files?.length ? tr('等待联网') : tr('离线暂存')}</small>
+    <small data-hint={offlineText}>
+      {!phone && <WifiOff size={15} aria-label={offlineText} />}
+      <span>{offlineText}</span>
+    </small>
   );
   const viewTask = invalidTask && (
-    <button className="link" onClick={() => show('work')}>
-      {tr('查看任务')}
+    <button className="link" data-hint={tr('查看任务')} aria-label={tr('查看任务')} onClick={() => show('work')}>
+      {!phone && <ListTodo size={16} />}
+      <span>{tr('查看任务')}</span>
     </button>
   );
   function paste(value: string) {
@@ -827,7 +838,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
         }}
         onChange={(e) => typing(e.target.value)}
       />
-      <div className="composer-buttons row">
+      <div className="composer-buttons row" ref={phone ? undefined : fitComposer}>
         {phone ? (
           <PhoneActions
             key={'actions:' + key}
@@ -838,12 +849,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
         ) : (
           <>
             {supports && <Picker sid={sid} disabled={voice.active || busy || progress !== undefined} />}
-            {delegate && (
-              <button type="button" className="compact-action" onClick={delegate}>
-                <Workflow size={16} />
-                {tr('派工')}
-              </button>
-            )}
+            {delegate && <Icon label={tr('派工')} icon={Workflow} size={16} onClick={delegate} />}
             {remind && <Icon label={tr('定时提醒')} icon={BellPlus} onClick={remind} />}
             {mention && <Icon label={tr('提及成员')} icon={AtSign} onClick={mention} />}
             {tagAction}
@@ -863,7 +869,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
           disabled={!allowed}
           className={'send ' + (canStop ? 'stop' : '')}
           aria-label={label}
-          title={label}
+          data-hint={label}
           onClick={send}
         >
           {canStop ? (

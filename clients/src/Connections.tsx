@@ -87,7 +87,7 @@ export function ConnectionPin({ service: s }: { service: ServiceView }) {
     >
       <button
         className="mon-card"
-        title={s.name + ' · ' + label}
+        aria-description={s.name + ' · ' + label}
         aria-label={tr('服务详情') + ' · ' + s.name}
         onClick={() => open({ kind: 'connections', serviceId: s.serviceId })}
       >

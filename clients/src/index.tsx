@@ -16,6 +16,7 @@ import { useNavigation } from './useNavigation.ts';
 import { MonitorProvider } from './monitorState.tsx';
 import { Sheets } from './Sheets.tsx';
 import { nativeTarget } from './native-state.ts';
+import { installHints } from './hints.ts';
 import { useDevice } from './useDevice.ts';
 import { useAmbient } from './Ambient.tsx';
 import { TitleBar } from './TitleBar.tsx';
@@ -37,6 +38,7 @@ import './titleBar.css';
 setLocale(localStorage.getItem('language') === 'en' ? 'en' : 'zh-CN');
 function App({ client }: { client: Client }) {
   useVisualViewport();
+  useEffect(installHints, []);
   useSyncExternalStore(onLocaleChange,locale);
   const data = useSyncExternalStore(client.subscribe, client.snapshot);
   useEffect(() => client.start(), [client]);

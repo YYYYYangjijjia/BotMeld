@@ -65,7 +65,7 @@ function ProcessDetails({
         onClick={() => toggle((v) => !v)}
       >
         {label}
-        <span className="clip" title={summary}>
+        <span className="clip" data-hint={summary}>
           {summary}
         </span>
         <ChevronDown size={15} aria-hidden />
@@ -93,7 +93,7 @@ function ProcessRows({ rows }: { rows?: Processes }) {
       <bdi className="clip" title={row.username}>
         {row.username ?? '—'}
       </bdi>
-      <span title={row.memoryMiB == null ? undefined : row.memoryMiB + ' MiB'}>
+      <span data-hint={row.memoryMiB == null ? undefined : row.memoryMiB + ' MiB'}>
         {vram(row.memoryMiB, row.memoryPercent)}
       </span>
       <span>{elapsed(row.elapsedSeconds)}</span>
@@ -138,7 +138,7 @@ function Occupants({ card, index }: { card: Card; index: number }) {
             className="compute-activity"
             type="button"
             key={taskId}
-            title={a.title}
+            aria-description={a.title}
             onClick={() => open({ kind: 'task', taskId, botId: a.ownerId })}
           >
             <strong>{label}</strong>

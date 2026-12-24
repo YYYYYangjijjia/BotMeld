@@ -318,7 +318,7 @@ test(
       await button('还原右栏').click();
       // Switching conversations must not tear down the project roster, even for one frame.
       const workerList = await p.locator('.right .seat-scroll').elementHandle();
-      const seat = (name: string) => p.locator('.right .seat').getByTitle('打开 ' + name + ' 的会话');
+      const seat = (name: string) => p.locator('.right .seat').locator(`button[aria-description="打开 ${name} 的会话"]`);
       for (const name of ['Bob', 'Alice']) {
         await seat(name).click();
         await p.locator('main .who').filter({ hasText: name }).waitFor();

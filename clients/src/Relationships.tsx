@@ -252,7 +252,7 @@ function Organization({ leader, group }: Omit<Props, 'stars'>) {
                 aria-label={label}
                 data-vertex={p.id}
                 aria-pressed={active}
-                title={[label, tag, state].filter(Boolean).join(' · ')}
+                aria-description={[label, tag, state].filter(Boolean).join(' · ')}
                 style={{
                   left: p.x,
                   top: p.y,
@@ -285,7 +285,7 @@ function Organization({ leader, group }: Omit<Props, 'stars'>) {
         </div>
         <div className="zoom-controls">
           <Icon icon={Minus} label={tr('缩小关系图')} size={14} onClick={() => camera.step(0.8)} />
-          <button className="zoom-label" title={tr('还原缩放')} onClick={() => move(initialView)}>
+          <button className="zoom-label" aria-description={tr('还原缩放')} onClick={() => move(initialView)}>
             {Math.round(view.scale * 100)}%
           </button>
           <Icon icon={Plus} label={tr('放大关系图')} size={14} onClick={() => camera.step(1.25)} />

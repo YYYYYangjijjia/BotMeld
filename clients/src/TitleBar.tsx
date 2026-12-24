@@ -115,7 +115,7 @@ export function TitleBar({ collapsed, tight, toggleLeft }: { collapsed: boolean;
             {activity.kind === 'worker' ? (
               <button
                 type="button"
-                title={activity.hint}
+                data-hint={activity.hint}
                 aria-label={activity.hint}
                 onClick={() => go(activity.worker.sessionId)}
               >
@@ -128,7 +128,7 @@ export function TitleBar({ collapsed, tight, toggleLeft }: { collapsed: boolean;
               <button
                 type="button"
                 onClick={() => open({ kind: 'inbox' })}
-                title={activity.title}
+                data-hint={activity.title}
                 aria-label={activity.title}
               >
                 <i />
@@ -138,7 +138,7 @@ export function TitleBar({ collapsed, tight, toggleLeft }: { collapsed: boolean;
             ) : (
               <span
                 role="status"
-                title={activity.title}
+                data-hint={activity.title}
                 aria-label={activity.kind === 'idle' ? tr('已连接') + ' · ' + activity.title : activity.title}
               >
                 <i />

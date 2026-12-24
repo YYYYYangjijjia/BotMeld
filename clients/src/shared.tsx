@@ -147,13 +147,20 @@ export function Companions() {
 }
 export function Icon({
   label,
+  title = label,
   icon: Glyph,
   size = 17,
   className = '',
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; icon: LucideIcon; size?: number }) {
   return (
-    <button type="button" className={'icon ' + className} aria-label={label} title={label} {...rest}>
+    <button
+      type="button"
+      className={'icon ' + className}
+      aria-label={label}
+      aria-description={title !== label ? title : undefined}
+      {...rest}
+    >
       <Glyph size={size} />
     </button>
   );
@@ -185,7 +192,7 @@ export function Badge({ count, unread }: { count?: number; unread?: boolean }) {
     <span
       className={'badge' + (unread ? ' blue' : '')}
       aria-label={label}
-      title={label}
+      data-hint={label}
     >
       {count > 9 ? '9+' : count}
     </span>
@@ -213,7 +220,7 @@ export function Time({ at, short = false, full = false }: { at?: number; short?:
   const {clock,date}=dates[locale()];
   const stamp = d.toLocaleString(locale(), { hour12: false });
   return (
-    <time dateTime={d.toISOString()} title={stamp}>
+    <time dateTime={d.toISOString()} data-hint={stamp}>
       {full
         ? stamp
         : day(at) === tr('今天')
@@ -366,7 +373,7 @@ export function Swatches({ layout = 'desktop' }: { layout?: 'desktop' | 'mobile'
       }}>
       {floating && (
         <button className="palette-trigger" type="button" ref={trigger} aria-expanded={expanded}
-          aria-controls={id} aria-label={tr('色系') + ' · ' + name} title={name}
+          aria-controls={id} aria-label={tr('色系') + ' · ' + name} aria-description={name}
           onClick={() => { hover(undefined); expand(!expanded); }}>
           <i className={'sample ' + theme} /><ChevronUp size={12} />
         </button>
@@ -392,7 +399,7 @@ export function Swatches({ layout = 'desktop' }: { layout?: 'desktop' | 'mobile'
             onClick={() => rail.current?.advance(-1)}><ChevronLeft size={16} /></button>
           <div className="swatches" ref={strip} role="group" aria-label={tr('色系')}>
             {themes.map(([key, text], i) => (
-              <button key={key} type="button" aria-label={tr(text)} title={tr(text)}
+              <button key={key} type="button" aria-label={tr(text)} data-hint={tr(text)}
                 aria-pressed={theme === key}
                 onPointerEnter={e => { if (floating && e.pointerType === 'mouse') hover(i); }}
                 onPointerLeave={() => hover(undefined)}

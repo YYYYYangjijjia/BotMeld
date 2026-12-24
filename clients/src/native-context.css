@@ -44,65 +44,74 @@
 .context-trigger svg {
   color: var(--accent);
 }
-.context-tooltip {
-  display: none;
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 6px);
-  color: var(--ink);
-  padding: 6px 9px;
-  background: var(--paper);
-  border: 1px solid var(--line2);
-  box-shadow: var(--shadow);
-  border-radius: 9px;
-  z-index: 4;
-  max-width: min(380px, 76cqw);
-  white-space: normal;
-  width: max-content;
-  pointer-events: none;
+/* Let the toolbar, including its gutters, shrink continuously across the
+   stage breakpoints. Phone actions and the board editor use their own layout. */
+.composer-area:has(.composer:not(.phone-composer)) {
+  padding-inline: clamp(16px, 5cqw, 42px);
 }
-.context-trigger:is(:hover, :focus-visible) .context-tooltip {
-  display: block;
+.composer-area .composer:not(.phone-composer) {
+  padding-inline: clamp(9px, 2cqw + 2px, 12px);
+  container: entry / inline-size;
 }
-@container stage (max-width:680px) {
-  .engine-group {
-    max-width: 46%;
-  }
-  .context-trigger {
-    padding-inline: 6px 8px;
-  }
-  .composer-buttons .engine-group .engine {
-    padding-inline: 6px;
-    gap: 4px;
+@container entry (width > 0px) {
+  .composer-buttons {
+    gap: clamp(1px, 3cqw - 8px, 3px);
+    & > .icon { width: clamp(26px, 10cqw - 2px, 32px); }
+    & > :is(small, .link) {
+      flex: none;
+      white-space: nowrap;
+      & > svg { display: none; }
+    }
+    & :is(.scope, .engine, .engine-group, .context-trigger) {
+      flex: none;
+      max-width: none;
+      gap: 0;
+    }
+    & .scope[aria-pressed=false] {
+      padding-inline: 5px;
+      & > span { gap: 0; }
+    }
+    & .engine { padding-inline: 6px; }
+    & .engine > svg + [data-detail] > span { padding-left: 5px; }
+    & :is(.quota-value, .lucide-chevron-down) { margin-left: 4px; }
+    & .context-trigger { padding-inline: 7px 8px; }
+    & [data-detail] {
+      width: 0;
+      opacity: 0;
+      flex: none;
+      overflow: hidden;
+      white-space: nowrap;
+      visibility: hidden;
+      &[data-shown] { visibility: visible; opacity: 1; }
+      @media (prefers-reduced-motion: no-preference) {
+        transition: opacity 60ms ease-out, visibility 0s 60ms, width 150ms var(--ease-standard) 60ms;
+        &[data-shown] {
+          transition: width 165ms var(--ease-standard), opacity 90ms ease-in 85ms;
+        }
+        /* A fast drag can use up the fade's space before it finishes. */
+        &[data-clipped] { transition: width 150ms var(--ease-standard); }
+      }
+      & > span {
+        display: block;
+        width: max-content;
+      }
+    }
+    & :is([data-detail=recipient], [data-detail=context]) > span {
+      padding-inline: 6px 4px;
+    }
+    & [data-detail=provider] > span { padding-right: 5px; color: var(--ink); }
+    & [data-detail=model] > span { padding-right: 6px; }
   }
 }
-@container stage (max-width:570px) {
-  .context-trigger > span:first-of-type {
-    display: none;
-  }
-  .composer-buttons .scope {
-    max-width: 30%;
+@container entry (width < 480px) {
+  .composer-buttons > :is(small, .link) {
+    & > span { display: none; }
+    & > svg { display: block; }
   }
 }
-@container stage (max-width:398px) {
-  .composer-buttons .engine-group .engine {
-    padding-inline: 4px;
-    gap: 2px;
-  }
-  .composer-buttons .engine-group .engine > svg:last-child {
-    display: none;
-  }
-  .context-trigger {
-    padding-inline: 5px 6px;
-  }
-}
-@container stage (max-width:355px) {
-  .composer-buttons .engine-group {
-    max-width: 106px;
-  }
-  .composer-buttons .scope .clip {
-    max-width: 36px;
-  }
+@container entry (width < 340px) {
+  .composer-buttons .engine { padding-inline: 4px; }
+  .composer-buttons .engine:has(.lucide-link-2) .quota-ring { display: none; }
 }
 .sheet.sheet-nativeContext.anchored {
   top: auto;

@@ -112,7 +112,7 @@ function FileRow({ t, read }: { t: Task; read: () => void }) {
   return t.report ? (
     <Row
       icon={FileText}
-      title={t.report.name}
+      aria-description={t.report.name}
       titleText={t.title + '.md'}
       detail={
         <>
@@ -166,7 +166,7 @@ function Roster() {
             key={m.id}
             onClick={() => go(m.sessionId)}
             aria-current={m.sessionId === data.selected}
-            title={[tr('与 ') + m.name + tr(' 聊天'), project.coordinatorId === m.id && tr('协调者'), m.title]
+            aria-description={[tr('与 ') + m.name + tr(' 聊天'), project.coordinatorId === m.id && tr('协调者'), m.title]
               .filter(Boolean).join(' · ')}
           >
             <Avatar member={m} size={37} />
@@ -280,7 +280,7 @@ function Seat({ m }: { m: Member }) {
   return (
     <div className={'seat' + (data.selected === m.sessionId ? ' active' : '')}>
       <button
-        title={tr('打开 ') + m.name + tr(' 的会话')}
+        aria-description={tr('打开 ') + m.name + tr(' 的会话')}
         onClick={() => go(m.sessionId)}
         onContextMenu={(e) => {
           e.preventDefault();

@@ -372,7 +372,7 @@ function Thumb({
       className="chat-thumb"
       ref={el}
       {...press.handlers}
-      title={nameOf(target)}
+      aria-description={nameOf(target)}
       aria-label={tr('查看原图') + ' · ' + target.label}
       onClick={() => show(false)}
     >
@@ -527,7 +527,7 @@ export function LinkedMedia({ files }: { files: LinkTarget[] }) {
       <button
         className="chat-file"
         type="button"
-        title={one.path}
+        aria-description={one.path}
         onClick={() => showFile(current, one.path)}
       >
         <FileText size={17} />

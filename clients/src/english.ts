@@ -1218,6 +1218,7 @@ export const english = {
   切换到共享板: 'Switch to Shared board',
   全队共享板: 'Shared board',
   仅: 'Only',
+  仅当前会话: 'Current Only',
   工作面板: 'Work panel',
   查看任务: 'View task',
   等待联网: 'Waiting for connection',

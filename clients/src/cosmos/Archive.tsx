@@ -34,7 +34,7 @@ export function RingControls({ star, page, change, directory, narrow }: ArchiveP
               {index + 1}/{totalPages}
             </span>
           ) : (
-            <button onClick={() => directory(star.id)} title={tr('归档目录')} aria-label={tr('归档目录')}>
+            <button onClick={() => directory(star.id)} data-hint={tr('归档目录')} aria-label={tr('归档目录')}>
               {index + 1}/{totalPages}
             </button>
           )}

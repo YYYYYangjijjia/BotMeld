@@ -44,6 +44,10 @@ function useViewBounds(failed: boolean) {
     place();
     const size = new ResizeObserver(place);
     size.observe(el);
+    // The panel keeps its inner width while its outer grid track slides
+    // into view. The native view still needs the new screen coordinates.
+    size.observe(dock);
+    dock.addEventListener('transitionend', place);
     const modal = new MutationObserver((changes) => {
       // Do not force a layout pass on each streaming chat update.
       if (
@@ -66,6 +70,7 @@ function useViewBounds(failed: boolean) {
     return () => {
       document.removeEventListener('visibilitychange', place);
       window.removeEventListener('resize', place);
+      dock.removeEventListener('transitionend', place);
       modal.disconnect();
       size.disconnect();
       void bridge({ action: 'place' });
@@ -161,7 +166,7 @@ export function BrowserPane({ close, controls }: { close: () => void; controls: 
                   role="tab"
                   aria-selected={active}
                   tabIndex={active ? 0 : -1}
-                  title={tab.url || title}
+                  aria-description={tab.url || title}
                   aria-label={title}
                   onClick={() => send({ action: 'select', tab: tab.id })}
                   onKeyDown={(e) => {
