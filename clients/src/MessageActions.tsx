@@ -8,7 +8,7 @@ import { tr } from './locale.ts';
 import { renderMessage } from './messageImage.ts';
 import { copyText } from './platform.ts';
 import { assistant } from './quick.ts';
-import { showSheet } from './sheet.ts';
+import { backdrop, sheetPortal, useLocalSheet } from './sheet.ts';
 import { Field, Row } from './shared.tsx';
 import './messageImage.css';
 
@@ -162,21 +162,11 @@ export function MessageActions({ source, close, text, mine, quote, relay, edit }
   const mobile = phone || api.platform.kind === 'ios';
   const dialog = useRef<HTMLDialogElement>(null);
   const [page, setPage] = useState<'export' | 'forward'>();
-  const dismiss = () => dialog.current?.close();
-  useLayoutEffect(() => {
-    const node = dialog.current!;
-    showSheet(node);
-    const hide = () => { if (document.hidden) node.close(); };
-    document.addEventListener('visibilitychange', hide);
-    return () => {
-      document.removeEventListener('visibilitychange', hide);
-      node.close();
-    };
-  }, []);
-  return (
-    <dialog className="sheet message-sheet" ref={dialog} aria-label={tr('消息')}
+  const dismiss = useLocalSheet(dialog, true, source);
+  return sheetPortal(
+    <dialog className="sheet message-sheet" data-tier={page ? 'md' : 'sm'} ref={dialog} aria-label={tr('消息')}
       onClose={close} onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation(); }}
-      onClick={e => { if (e.target === e.currentTarget) dismiss(); }}>
+      onClick={e => { if (backdrop(e)) dismiss(); }}>
       <div className="sheet-body" key={page ?? 'actions'}>
         {page === 'export' ? <ExportImage source={source} plainText={mine ? text : undefined} back={dismiss} />
           : page === 'forward' ? <ForwardDraft text={text} mine={!!mine} cancel={dismiss} /> : <>

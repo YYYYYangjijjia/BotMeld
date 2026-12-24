@@ -30,7 +30,7 @@ import { blankPresets, type Presets } from './presets.ts';
 import { code, explain, networkProblem } from './errors.ts';
 import type { Pairing, Frame } from './platform.ts';
 import { hasDraft } from './quick.ts';
-import { mergePages, projectEvents } from './timeline.ts';
+import { isTimerAlert, mergePages, projectEvents } from './timeline.ts';
 import { HistoryCache } from './history-cache.ts';
 import { attachmentLimits, sizeLabel, upload, type Picked, type Part } from './files.ts';
 
@@ -565,6 +565,7 @@ export class Client {
       this.cursor = entry.seq;
       const e = entry.event;
       if (e.type === 'session.request' || e.type === 'session.directories' || e.type === 'session.harness' ||
+          e.type === 'board.reminder' || e.type === 'board.routine' ||
           e.type === 'input.answered' || e.type === 'request.closed' || e.type === 'inbox.read' ||
           e.type === 'session.retry' || e.type === 'session.recovery' || e.type === 'session.recovered') this.scheduleAttention();
       if (e.type === 'device.operation') this.checkActions();
@@ -906,6 +907,24 @@ export class Client {
   }
   hasNotificationTarget() {
     return !!(this.queuedOpen || this.data.openItem);
+  }
+  // Use exact revisions. A single cursor would also acknowledge reminders
+  // outside the viewport and routine failures still awaiting review.
+  async readAlerts(sessionId: string, visible: Set<string>) {
+    const { timeline, status, historyPending, inbox } = this.data;
+    if (this.viewing !== sessionId || !timeline || historyPending || !this.foreground ||
+        this.suspended || status !== 'ready') return;
+    const items = inbox.filter(i => isTimerAlert(i) && !i.readAt && i.sessionId === sessionId &&
+      i.revision <= timeline.cursor && visible.has(i.reminderId) && !this.reading.has(i.id));
+    if (!items.length) return;
+    for (const i of items) this.reading.add(i.id);
+    try {
+      await this.markInbox(items, 'readMany');
+    } catch (e) {
+      this.warn(e);
+    } finally {
+      for (const i of items) this.reading.delete(i.id);
+    }
   }
   async readVisible(sessionId: string, through: number) {
     if (

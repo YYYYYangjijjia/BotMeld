@@ -1,5 +1,20 @@
-import type { Entry, Timeline, Message, Tool, Member, Ref, Session } from './api.ts';
+import type { Attention, Entry, Timeline, Message, Tool, Member, Ref, Session } from './api.ts';
 import { tr, translated } from './locale.ts';
+
+// Fired alerts are timeline events, never engine messages. Use an ID outside
+// the message namespace for scroll targets shared by notifications and Inbox.
+export type TimerAlert = Attention & { reminder: string; reminderId: string };
+export function isTimerAlert(i: Attention): i is TimerAlert {
+  return i.kind === 'reminder' && !i.closed && !!i.reminderId && typeof i.reminder === 'string';
+}
+export const alertTarget = (i: TimerAlert) => 'timer:' + i.reminderId;
+export function unreadTimers(items: Attention[], sessionId: string) {
+  return items.filter(isTimerAlert).filter(i => i.sessionId === sessionId && !i.readAt)
+    .sort((a, b) => a.revision - b.revision);
+}
+export function routineIssue(i: Attention) {
+  return i.kind === 'reminder' && !i.closed && (i.reason === 'routine_invalid' || i.reason === 'routine_blocked');
+}
 
 const states: Record<NonNullable<Message['delivery']>, string> = translated({
   received: '服务器已接收',
@@ -111,12 +126,17 @@ export function projectEvents(
 ): Timeline {
   const messages = [...page.messages],
     tools = [...page.tools];
+  let reminders = page.reminders;
   let cursor = page.cursor;
   for (const entry of entries) {
     const { event: e, seq, at } = entry;
     if (seq <= cursor) continue;
     cursor = seq;
     if (entry.sessionId !== member.sessionId) continue;
+    if (reminders && e.type === 'board.reminder' && e.status !== 'fired')
+      reminders = reminders.filter(r => r.timerId !== e.id);
+    if (reminders && (e.type === 'input.withdrawn' || e.type === 'input.edited'))
+      reminders = [];
     if (e.type === 'input.accepted' || e.type === 'input.reply') {
       const m = inputMessage(entry);
       if (m && !messages.some((old) => old.id === m.id)) messages.push(m);
@@ -213,7 +233,7 @@ export function projectEvents(
       });
     }
   }
-  return { ...page, cursor, messages, tools };
+  return { ...page, cursor, messages, tools, ...(reminders && {reminders}) };
 }
 
 // The before cursor stays on the oldest loaded page while a live update
@@ -224,6 +244,10 @@ export function mergePages(older: Timeline, newer: Timeline): Timeline {
   const markers = new Set(newer.milestones.map((m) => m.seq));
   return {
     ...newer,
+    ...((older.reminders || newer.reminders) && {reminders: [
+      ...(older.reminders ?? []).filter(r => newer.more && r.seq < newer.after),
+      ...(newer.reminders ?? []),
+    ]}),
     ...((older.reviews || newer.reviews) && {reviews: {...older.reviews, ...newer.reviews}}),
     botProposals: [
       ...(older.botProposals ?? []).filter(p => !known.has(p.messageId)),

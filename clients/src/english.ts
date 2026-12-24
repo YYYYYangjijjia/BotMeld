@@ -2,6 +2,13 @@
 export const english = {
   "重试中…": "Retrying…",
   "已读": "Read",
+  "[提醒] ": "[Reminder] ",
+  "{0} 条未读提醒": "{0} unread reminders",
+  "1 条未读提醒": "1 unread reminder",
+  "定时跟进": "Scheduled follow-up",
+  "周期提醒": "Recurring reminder",
+  "定时提醒通知": "Scheduled reminder",
+  "试运行提醒": "Test reminder",
   "前一天": "Previous day",
   "后一天": "Next day",
   "处理日期": "Date handled",
@@ -1999,8 +2006,8 @@ export const english = {
   周期任务: 'Recurring tasks',
   '每日、每周或跨项目简报': 'Daily, weekly or cross-project briefings',
   时间: 'Time',
-  '使用本机时区。到时由服务器触发，客户端关闭期间的提醒可以在收件箱查看。':
-    'Uses this device’s time zone. The server triggers reminders, so you can find them in your Inbox even if the app was closed.',
+  '使用本机时区。到时由服务器触发，提醒可在收件箱和对应会话中查看。':
+    'Uses this device’s time zone. The server triggers reminders, so you can find them in your inbox and the associated chat.',
   内容: 'Message',
   到时唤醒: 'Wake at the scheduled time',
   跟进: 'Follow up',
@@ -2323,7 +2330,7 @@ export const english = {
   '仅提醒我，不调用模型': 'Remind me without using a model',
   '有价值的结果回到这条对话，例行进度可静默处理。':
     'Important results come back to this chat. Routine updates can stay silent.',
-  '到时由服务器将提醒送到收件箱。': 'The server will send a reminder to your inbox.',
+  '到时可在收件箱和该助手会话中查看提醒。': 'See the reminder in your inbox and this assistant’s chat.',
   '汇总本周评审进展，重点关注待决定事项': "Summarize this week's reviews and flag decisions I need to make",
   提醒我复核文档: 'Remind me to review the document',
   重复: 'Repeat',

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { value, type Member, type Results } from './api.ts';
 import { useUI } from './context.ts';
-import { showSheet } from './sheet.ts';
+import { backdrop, closeSheet, showSheet } from './sheet.ts';
 import { mime } from './file-types.ts';
 import type { LinkTarget } from './file-links.ts';
 import { readProjectFile } from './files.ts';
@@ -99,7 +99,7 @@ function Modal({
   useLayoutEffect(() => {
     const el = ref.current!;
     showSheet(el);
-    return () => el.close();
+    return () => closeSheet(el);
   }, []);
   return createPortal(
     <dialog
@@ -118,7 +118,7 @@ function Modal({
       }}
       onClick={(e) => {
         e.stopPropagation();
-        if (e.target === ref.current) close();
+        if (backdrop(e)) close();
       }}
     >
       {children}

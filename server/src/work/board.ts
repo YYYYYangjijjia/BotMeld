@@ -936,7 +936,18 @@ export class Board {
     );
   }
 
-  private timerValid(timer: Timer) {
+  // Expiry limits delivery. A delivered alert remains readable while its
+  // source, membership, task and routine revision are still visible.
+  firedAlert(sessionId: string, id: string) {
+    const timer = this.notices.timer(id);
+    if (timer?.status !== 'fired' || timer.mode !== 'alert' || timer.sessionId !== sessionId ||
+        !this.timerValid(timer, true)) return;
+    return {
+      timerId: timer.id, text: timer.text, routineId: timer.routineId,
+      routineTitle: this.routines.timerTitle(timer), trial: timer.trial,
+    };
+  }
+  private timerValid(timer: Timer, delivered = false) {
     const person = this.l.lookup(timer.memberId);
     if (
       !person ||
@@ -944,7 +955,7 @@ export class Board {
       person.quick ||
       person.departure ||
       (timer.routineId && !this.routines.validTimer(timer)) ||
-      timer.expiresAt <= this.clock() ||
+      (!delivered && timer.expiresAt <= this.clock()) ||
       timer.basedOn.some((r) => !this.work.messages.sourceCurrent(timer.sessionId, r))
     )
       return false;

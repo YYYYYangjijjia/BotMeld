@@ -334,7 +334,7 @@ export class Runtime {
     this.work.jobs.protection=this.protection;
     this.work.board.routines.runs.canSearch = (member) => member.provider !== 'antigravity' && !!this.harness?.effective(member).web;
     this.deviceActions = new DeviceActions(this.devices, this.work);
-    this.inbox = new Inbox(store, this.decisions, this.deviceActions.registry);
+    this.inbox = new Inbox(store, this.decisions, this.deviceActions.registry, this.work.board);
     this.notes = new Notes(this.work, this.clock, {
       defaults: options.dreamDefaults,
       available: (automatic) => {

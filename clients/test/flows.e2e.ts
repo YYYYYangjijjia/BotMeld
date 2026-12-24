@@ -3921,6 +3921,128 @@ test('remote cleanup shows the exact manifest in shared desktop and phone approv
   await until(()=>app.directories!.remote.history().some(g=>g.linked&&g.status==='authorized'));
 });
 
+test('fired reminders stay in their Bot timeline and inbox clicks locate them without sending a turn',
+  {timeout: 30000}, async t => {
+    const { app, sid, p, contact, mark, sheet, closed, shot } = await open(t);
+    const alert = (id: string, text: string) => app.work.board.command({
+      kind:'remind', sessionId:sid, mode:'alert', id, text, at:Date.now()+100,
+    });
+    const due = async () => {
+      await until(() => app.work.board.scheduled().every(i => i.at <= Date.now()));
+      await app.sweep();
+      await app.sweep();
+    };
+    const first = alert('timerA', '核对今日进度');
+    await due();
+    const cards = p.locator('main .timer-alert');
+    await cards.getByText('核对今日进度').waitFor();
+    assert.equal(await cards.count(),1);
+    await cards.first().getByText('已读').waitFor();
+    await shot('conversation-reminder');
+    await contact('Bob').click();
+    await mark('Bob');
+    assert.equal(await cards.count(),0);
+    alert('timerB', '另一个提醒');
+    await due();
+    await p.locator('nav').getByRole('button',{name:/收件箱/}).click();
+    await sheet.getByText('另一个提醒',{exact:true}).click();
+    await closed();
+    await mark('Alice');
+    await cards.last().getByText('已读').waitFor();
+    await cards.first().getByText('已读').waitFor();
+    assert.deepEqual(await cards.locator('.plain').allTextContents(), ['核对今日进度','另一个提醒']);
+    assert.equal(app.store.after(0).filter(e => e.sessionId === sid && e.event.type === 'turn.started').length,0);
+    app.work.board.command({kind:'cancelReminder',id:'cancelTimer',sessionId:sid,reminderId:first.reminderId});
+    await cards.getByText('核对今日进度').waitFor({state:'hidden'});
+    assert.equal(await cards.count(),1);
+  });
+
+test('same-time Bot alerts keep distinct unread receipts, including identical text and offscreen alerts',
+  {timeout: 40000}, async t => {
+    const { app, sid, p, contact, mark, shot } = await open(t);
+    const cards = p.locator('main .timer-alert');
+    const fire = async (prefix:string, text:string) => {
+      await contact('Bob').click();
+      await mark('Bob');
+      const at = Date.now()+150;
+      for (const id of [prefix+'A',prefix+'B']) app.work.board.command({
+        kind:'remind', sessionId:sid, mode:'alert', id, text, at,
+      });
+      await until(() => Date.now() >= at);
+      await app.sweep();
+      await contact('Alice').locator('..').getByText('2',{exact:true}).waitFor();
+      await contact('Alice').click();
+      await mark('Alice');
+    };
+    const unread = () => app.inbox.page('windows').items.filter(i =>
+      i.sessionId === sid && i.kind==='reminder' && !i.closed && !i.readAt);
+    await fire('short', '相同的提醒');
+    await until(() => !unread().length);
+    assert.equal(await cards.getByText('相同的提醒').count(),2);
+    await fire('long', '检查清单\n' + '逐项核实\n'.repeat(60));
+    await p.getByRole('button',{name:'1 条未读提醒'}).waitFor();
+    await cards.nth(2).getByText('已读').waitFor();
+    assert.equal(unread().length,1);
+    assert.equal(unread()[0]!.reminderId, await cards.nth(3).getAttribute('data-timer'));
+    await shot('multiple-reminders');
+    await p.getByRole('button',{name:'1 条未读提醒'}).click();
+    await cards.nth(3).getByText('已读').waitFor();
+    assert.equal(unread().length,0);
+    assert.equal(await cards.count(),4);
+    assert.equal(app.store.after(0).filter(e => e.sessionId === sid && e.event.type === 'turn.started').length,0);
+  });
+
+test('all unread reminders remain reachable beneath later Bot replies, even while a sheet covers the chat',
+  {timeout: 40000}, async t => {
+    const { app, sid, p, chat, replies, button, close, closed, shot, contact, mark } = await open(t);
+    const cards = p.locator('main .timer-alert');
+    await button('成员设置').click();
+    await p.locator('dialog[open]').waitFor();
+    const at = Date.now()+150;
+    for (const id of ['early','late']) app.work.board.command({
+      kind:'remind', sessionId:sid, mode:'alert', id, text:'meeting '+id, at,
+    });
+    await until(() => Date.now() >= at);
+    await app.sweep();
+    await chat(sid,'最新进度\n' + '实验结果已记录\n'.repeat(70));
+    await until(() => replies(sid).some(m => m.status==='complete'));
+    await p.locator('main .theirs').filter({hasText:'最新进度'}).waitFor();
+    await cards.nth(1).waitFor();
+    const unread = () => app.inbox.page('windows').items.filter(i =>
+      i.sessionId === sid && i.kind==='reminder' && !i.closed && !i.readAt);
+    assert.equal(unread().length,2);
+    await close();
+    await closed();
+    await button('2 条未读提醒').waitFor();
+    await p.waitForFunction(() => {
+      const log = document.querySelector('.bubbles[role=log]')!;
+      return [...log.querySelectorAll('.timer-alert')].every(c => c.getBoundingClientRect().bottom < log.getBoundingClientRect().top);
+    });
+    assert.equal(unread().length,2);
+    await shot('offscreen-reminders');
+    await button('2 条未读提醒').click();
+    await until(() => !unread().length);
+    await button('回到最新消息').click();
+    await button('回到最新消息').waitFor({state:'hidden'});
+    await contact('Bob').click();
+    await mark('Bob');
+    const later = Date.now()+150;
+    for (const id of ['againA','againB']) app.work.board.command({
+      kind:'remind', sessionId:sid, mode:'alert', id, text:'check '+id, at:later,
+    });
+    await until(() => Date.now() >= later);
+    await app.sweep();
+    await chat(sid,'后续回复\n' + '工具已处理\n'.repeat(70));
+    await until(() => replies(sid).filter(m => m.status==='complete').length===2);
+    await contact('Alice').locator('..').getByText('3',{exact:true}).waitFor();
+    await contact('Alice').click();
+    await mark('Alice');
+    await until(() => !unread().length);
+    await cards.nth(2).getByText('已读').waitFor();
+    await button('回到最新消息').waitFor();
+    await shot('located-reminders');
+  });
+
 test('inbox reads in place, batches once and filters scoped history by local day', { timeout: 40000 }, async t => {
   const { sid, p, app, l, task, sheet, button, size } = await open(t, [], true);
   const id = task(sid, 'two test commands', 'two-identical');

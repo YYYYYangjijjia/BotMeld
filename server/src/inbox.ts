@@ -2,6 +2,7 @@ import { Fault, safeId, record } from './common.ts';
 import type { Store, Entry } from './store.ts';
 import type { Capabilities } from './capabilities.ts';
 import { allowsNotification, type NotificationSettings } from './devices.ts';
+import type { Board } from './work/board.ts';
 import type { Decisions } from './work/decisions.ts';
 import { fields, localId } from './work/model.ts';
 
@@ -57,7 +58,9 @@ export class Inbox {
   readonly decisions: Decisions;
   private readonly start: number;
   private readonly registry: Capabilities;
-  constructor(store: Store, decisions: Decisions, registry: Capabilities) {
+  private readonly board: Board;
+  constructor(store: Store, decisions: Decisions, registry: Capabilities, board: Board) {
+    this.board = board;
     this.registry = registry;
     this.store = store;
     this.decisions = decisions;
@@ -380,21 +383,18 @@ export class Inbox {
       .get(id, revision, device, id, revision, device);
   }
   private item(a: Attention, device: string, settings: NotificationSettings | null) {
-    const db = this.store.db;
     const request = a.requestId ? this.decisions.get(a.requestId) : undefined;
     const ack = this.attempted(a.id, a.revision, device);
     const reminder =
       a.reminderId && !a.closed
-        ? db
-            .prepare("SELECT json_extract(data,'$.text') text FROM timers WHERE id=? AND status='fired'")
-            .get(a.reminderId)
+        ? this.board.firedAlert(a.sessionId, a.reminderId)
         : undefined;
     const l = this.decisions.l;
     const task = a.taskId && !a.requestId ? l.findTask(a.taskId) : undefined;
     const destination = request?.sessionId ?? (task ? l.reportRecipient(task).sessionId : a.sessionId);
     const recipient = l.actor(destination);
     const botId = recipient?.role === 'bot' ? recipient.id : undefined;
-    const hidden = !!((recipient && l.removedScope(recipient.scope)) || (task && l.removedScope(task.scope)));
+    const hidden = !!((a.reminderId && !reminder) || (recipient && l.removedScope(recipient.scope)) || (task && l.removedScope(task.scope)));
     const allowed = allowsNotification(settings, botId);
     // The owner still reviews the final allowed report. If it falls short,
     // the owner's explicit question has its own actionable item.

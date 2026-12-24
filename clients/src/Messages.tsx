@@ -1,12 +1,13 @@
 import { Reveal, usePreview } from './Reveal.tsx';
 import { tr, translated, locale } from './locale.ts';
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { feedbackAnchors, receipt } from './timeline.ts';
+import { alertTarget, feedbackAnchors, receipt, routineIssue, unreadTimers } from './timeline.ts';
 import { Chips } from './Attachments.tsx';
 import { MonitorProposals } from './Monitors.tsx';
 import { relayFrom } from './native-state.ts';
 import {
   ArrowDown,
+  BellRing,
   Check,
   ChevronRight,
   CornerUpLeft,
@@ -20,7 +21,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import type { Message, Tool, Timeline } from './api.ts';
+import type { Attention, Message, Tool, Timeline } from './api.ts';
 import { providerName } from './api.ts';
 import { useAction, useUI, memberName, openTask, ref, taskStatusLabel } from './context.ts';
 import { DialogMark, NavArrow, TextChevron, Avatar, CopyButton, Empty, Icon, Loading, Time, day } from './shared.tsx';
@@ -190,6 +191,7 @@ function Bubble({ m }: { m: Message }) {
       }
       data-message={m.id}
     >
+      {m.scheduled && !mine && !m.withdrawn && <small className="line-meta"><BellRing size={13} />{tr('定时跟进')}</small>}
       {!mine && worker && (
         <div className="line-meta">
           <Avatar member={who} size={21} />
@@ -438,7 +440,37 @@ function ReviewGroup({ rows }: { rows: Review[] }) {
     </div>
   );
 }
-type Block = { seq: number; at: number; message?: Message; items?: Tool[]; moment?: Moment; reviews?: Review[] };
+type Fired = NonNullable<Timeline['reminders']>[number];
+type Alert = { card: Fired; issue?: never } | { card?: never; issue: Attention };
+const anchorOf = (a: Alert) => 'timer:' + (a.card?.timerId ?? a.issue?.id);
+
+function Reminder({ alert }: { alert: Alert }) {
+  const { data, client, current, open } = useUI();
+  const { card, issue } = alert;
+  const item = issue ?? data.inbox.find(i => i.reminderId === card?.timerId);
+  const title = issue ? (issue.reason === 'routine_invalid' ? tr('周期任务已停止') : tr('本次周期任务未执行'))
+    : card.trial ? tr('试运行提醒') : card.routineId ? tr('周期提醒') : tr('定时提醒通知');
+  return (
+    <article data-message={anchorOf(alert)} data-timer={card?.timerId} className="timer-alert">
+      <div className="row">
+        <BellRing size={15} aria-hidden />
+        <strong>{title}</strong>
+        <Time at={card?.at ?? issue?.at} />
+        <span className="fill" />
+        {item?.readAt && <small>{tr('已读')}</small>}
+        {card && <CopyButton text={card.text} />}
+      </div>
+      {card?.routineTitle && card.routineTitle !== card.text && <div className="routine-name">{card.routineTitle}</div>}
+      {card && <div className="plain">{card.text}</div>}
+      {current && (issue || card.routineId) && <button className="link" onClick={() => {
+        if (issue && !issue.readAt) void client.markInbox([issue]).catch(client.warn);
+        open({kind:'routines',member:current});
+      }}>{tr('定时任务')}</button>}
+    </article>
+  );
+}
+
+type Block = { seq: number; at: number; alert?: Alert; message?: Message; items?: Tool[]; moment?: Moment; reviews?: Review[] };
 type Bookmark = { messageId?: string; offset: number; top: number };
 // Account lifetime only. Anchor by message so reflow and incoming activity
 // do not move somebody who is reading history away from their place.
@@ -483,6 +515,7 @@ export function Messages() {
       }
     };
   }, [selected, account]);
+  const unread = useMemo(() => selected ? unreadTimers(data.inbox, selected) : [], [data.inbox, selected]);
   const pending = data.outbox.filter(
     (i) => i.sessionId === selected && !timeline?.messages.some((m) => m.id === i.id),
   );
@@ -492,6 +525,9 @@ export function Messages() {
     if (!timeline) return [];
     const all: Block[] = [
       ...timeline.messages.map((m) => ({ message: m, seq: m.seq, at: m.at })),
+      ...(timeline.reminders ?? []).map(card => ({ alert:{card}, seq:card.seq, at:card.at })),
+      ...data.inbox.filter(i => i.sessionId === selected && routineIssue(i))
+        .map(issue => ({alert:{issue}, seq:issue.revision, at:issue.at})),
       ...timeline.tools.map((t) => ({ seq: t.seq, at: t.at, items: [t] })),
       ...timeline.milestones.map((m) => ({ seq: m.seq, at: m.at, moment: m })),
     ];
@@ -513,7 +549,7 @@ export function Messages() {
       else blocks.push(a);
     }
     return blocks;
-  }, [timeline]);
+  }, [timeline, data.inbox, selected]);
   function scroll(restoring = false) {
     const el = area.current;
     if (!el) return;
@@ -564,11 +600,12 @@ export function Messages() {
         (x) => x.dataset.message === jumpTo,
       );
       if (found) {
-        found.scrollIntoView({ block: 'center' });
+        const large = found.offsetHeight > el.clientHeight * .75;
+        found.scrollIntoView({ block: large ? 'start' : 'center' });
         found.animate([{ background: 'var(--bm-accent-ring)' }, { background: 'transparent' }], {
           duration: 1800,
         });
-        atEnd.current = false;
+        scroll(true);
         clearJump();
       } else if (canPage && !data.moreBusy) {
         if (timeline.more) older();
@@ -617,9 +654,11 @@ export function Messages() {
               {timeline.limited && <small>{tr("操作记录仅显示最近一部分")}</small>}
               {!items.length && !pending.length && !active && <Greeting />}
               {items.flatMap((b, i) => [
-                <div key={b.message ? 'message:' + b.message.id : 'step:' + b.seq}>
+                <div key={b.alert ? anchorOf(b.alert) : b.message ? 'message:' + b.message.id : 'step:' + b.seq}>
                   {(!i || day(b.at) !== day(items[i - 1].at)) && <div className="day">{day(b.at)}</div>}
-                  {b.reviews ? (
+                  {b.alert ? (
+                    <Reminder alert={b.alert} />
+                  ) : b.reviews ? (
                     <ReviewGroup rows={b.reviews} />
                   ) : b.message ? (
                     <Bubble m={b.message} />
@@ -667,6 +706,12 @@ export function Messages() {
           ) : null}
         </div>
       </div>
+      {canPage && ui.home.timelineReminders && unread[0] && (
+        <button className="unread-timers" onClick={() => ui.jump(unread[0].sessionId, alertTarget(unread[0]))}>
+          <BellRing size={14} aria-hidden />
+          {unread.length === 1 ? tr('1 条未读提醒') : tr('{0} 条未读提醒', unread.length)}
+        </button>
+      )}
       {down && (
         <Icon
           className="down"

@@ -12,12 +12,12 @@ import { engineFixture } from '../../server/test/chat-fixture.ts';
 
 // WebKit's Playwright touchscreen exposes tap only. Replay the panel's
 // cancelable touch stream and verify that competing scrollers keep ownership.
-async function swipe(target: Locator, dx: number, dy: number) {
-  return target.evaluate((el, [x,y]) => {
+async function swipe(target: Locator, dx: number, dy: number, from = 40) {
+  return target.evaluate((el, [x,y,origin]) => {
     function send(type:string, fraction:number) {
       const event = new Event(type, {bubbles:true,cancelable:true});
       Object.defineProperty(event, 'touches', {value: type === 'touchend' ? [] :
-        [{clientX: 40+x*fraction, clientY: 180+y*fraction}]});
+        [{clientX: origin+x*fraction, clientY: 180+y*fraction}]});
       el.dispatchEvent(event);
       return event.defaultPrevented;
     }
@@ -26,10 +26,10 @@ async function swipe(target: Locator, dx: number, dy: number) {
     send('touchmove',1);
     send('touchend',1);
     return claimed;
-  }, [dx,dy]);
+  }, [dx,dy,from]);
 }
 
-test('iOS project panels return by level and sheets stay selectable only where intended', {timeout: 150000}, async t => {
+test('iOS project panels return by level and sheets stay selectable only where intended', {timeout: 230000}, async t => {
   const s = await connected(t, Date.now, [], undefined, {chatEngines:engineFixture(t), harness:{}});
   t.after(() => s.server.close());
   const project = s.cmd('home', 'project', {
@@ -45,13 +45,17 @@ test('iOS project panels return by level and sheets stay selectable only where i
   await s.chat(project.sessionId, 'Hello');
   s.cmd('notes', 'chat', {name:'会议笔记'});
   await s.chat('notes', '会议笔记');
+  s.app.work.board.command({kind:'remind',id:'phoneTimer',sessionId:project.sessionId,mode:'alert',
+    text:'查看实验结果', at:Date.now()+100});
+  await until(() => s.app.work.board.scheduled().every(i => i.at <= Date.now()));
+  await s.app.sweep();
   const device = await s.pair('ios', true);
   const browser = await webkit.launch({executablePath: webkit.executablePath()});
   t.after(() => browser.close());
   const adapter = await build({
     write:false, bundle:true, format:'iife', platform:'browser', entryPoints:['./src/mobile.ts'], globalName:'fixture',
   });
-  for (const [width, height] of [[375,667], [393,852], [320,568]]) {
+  for (const [width, height] of [[375,667], [393,852], [320,568], [430,932]]) {
     const page = await browser.newPage({viewport:{width,height}, isMobile:true, hasTouch:true, deviceScaleFactor:2});
     page.setDefaultTimeout(6500);
     const errors: Error[] = [];
@@ -79,7 +83,7 @@ test('iOS project panels return by level and sheets stay selectable only where i
         }
       });
       localStorage.setItem('dark', '${height === 852}');
-      localStorage.setItem('palette', 'inkrose');
+      localStorage.setItem('palette', '${width === 430 ? 'berry' : width === 320 ? 'mist' : 'inkrose'}');
     `});
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
@@ -100,7 +104,12 @@ test('iOS project panels return by level and sheets stay selectable only where i
         return {bottom:box.bottom, height:box.height, left:box.left, right:box.right,
           focused:el === document.activeElement, outline:getComputedStyle(el).outlineStyle};
       });
-      assert.ok(Math.abs(size.height - height * fraction) < 1);
+      const tier = fraction === .382 ? 'sm' : fraction === .618 ? 'md' : 'lg';
+      const expected = tier === 'sm' ? Math.max(272, height * fraction) : height * fraction;
+      assert.equal(await sheet.getAttribute('data-tier'), tier);
+      assert.ok(await sheet.evaluate(el => el.parentElement === document.body && !el.closest('[inert]')));
+      assert.ok(Math.abs(size.height - expected) < 1, JSON.stringify({width,height,size,expected}));
+      assert.ok(height - size.height >= 64);
       assert.ok(Math.abs(size.bottom - height) < 1);
       assert.equal(size.left, 0);
       assert.equal(size.right, width);
@@ -174,7 +183,8 @@ test('iOS project panels return by level and sheets stay selectable only where i
     await sheet.getByText('重命名', {exact:true}).tap();
     await sheet.locator('input').waitFor();
     await fits('.sheet-body:not([hidden])');
-    await button('返回上一页').tap();
+    assert.equal(await sheet.getAttribute('data-tier'), 'md');
+    assert.ok(await swipe(sheet.locator('header'), -92, 3, width-10));
     await sheet.getByText('删除独立对话', {exact:true}).tap();
     await sheet.getByText('确认删除', {exact:true}).waitFor();
     await fits('.sheet-body:not([hidden])');
@@ -187,6 +197,8 @@ test('iOS project panels return by level and sheets stay selectable only where i
     await button('关闭窗口').tap();
     await closed();
     await contact.tap();
+    await page.locator('main .timer-alert').getByText('查看实验结果').waitFor();
+    await shot('reminder');
     const who = page.locator('.phone-head .who');
     await who.tap();
     await panel.getByLabel('关闭右栏').waitFor();
@@ -209,9 +221,10 @@ test('iOS project panels return by level and sheets stay selectable only where i
     await expectSheet(.618);
     assert.equal(await sheet.locator('.item').count(), 6);
     await fits();
-    await button('关闭成员列表').tap();
+    await shot('members');
+    await page.evaluate(() => document.dispatchEvent(new Event('pause')));
     await closed();
-    for (const action of ['close', 'backdrop', 'pull', 'search']) {
+    for (const action of ['close', 'backdrop', 'pull', 'search', 'pause', 'left', 'right']) {
       await button('更多会话操作').tap();
       await expectSheet(.382);
       assert.equal(await sheet.getAttribute('data-tier'), 'sm');
@@ -220,6 +233,9 @@ test('iOS project panels return by level and sheets stay selectable only where i
       if (action === 'close') await shot('menu');
       if (action === 'close') await sheet.getByRole('button', {name:'取消'}).tap();
       if (action === 'backdrop') await page.touchscreen.tap(8, 40);
+      if (action === 'pause') await page.evaluate(() => document.dispatchEvent(new Event('pause')));
+      if (action === 'left') assert.ok(await swipe(sheet.locator('.sheet-body'),90,5,12));
+      if (action === 'right') assert.ok(await swipe(sheet.locator('.sheet-body'),-96,5,width-12));
       if (action === 'pull') {
         const header = (await sheet.locator('header').boundingBox())!;
         await page.mouse.move(width / 2, header.y + 10);
@@ -230,12 +246,33 @@ test('iOS project panels return by level and sheets stay selectable only where i
       if (action === 'search') {
         await sheet.getByRole('button', {name:'搜索'}).tap();
         await page.locator('.sheet-search').waitFor();
-        await expectSheet(.618);
+        await expectSheet(.854);
         const field = sheet.getByRole('searchbox');
+        const usable = await sheet.evaluate(el => {
+          const root = document.documentElement;
+          root.toggleAttribute('data-soft-keyboard',true);
+          root.style.setProperty('--viewport-height','360px');
+          root.style.setProperty('--viewport-bottom',innerHeight-360+'px');
+          const r = el.getBoundingClientRect();
+          root.removeAttribute('data-soft-keyboard');
+          root.style.removeProperty('--viewport-height');
+          root.style.removeProperty('--viewport-bottom');
+          return [r.top,r.height];
+        });
+        assert.deepEqual(usable,[44,316]);
         await field.fill('Alice');
+        assert.equal(await swipe(field, 120, 0, 10), false);
+        await field.evaluate(el => {
+          el.addEventListener('blur', () => {
+            document.body.dataset.blurred = String(!!el.closest('dialog[open]'));
+          }, {once:true});
+        });
         await field.selectText();
         assert.equal(await field.evaluate(el => (el as HTMLInputElement).selectionEnd), 5);
-        await button('关闭窗口').tap();
+        if (width === 375) await page.touchscreen.tap(8,40);
+        else await button('关闭窗口').tap();
+        await closed();
+        assert.equal(await page.getAttribute('body','data-blurred'),'true');
       }
       await closed();
     }
@@ -265,9 +302,15 @@ test('iOS project panels return by level and sheets stay selectable only where i
       await closed();
     };
     await checkActions('拍照');
+    await page.locator('.phone-plus').tap();
+    await expectSheet(.382);
+    await shot('actions');
+    await page.evaluate(() => document.dispatchEvent(new Event('pause')));
+    await closed();
     await page.locator('main .message-more').first().tap();
-    await expectSheet(.618);
+    await expectSheet(.382);
     await fits();
+    await shot('message-menu');
     await sheet.getByText('取消', {exact:true}).tap();
     await closed();
     await page.locator('.phone-head button[aria-label="返回"]').tap();
@@ -278,8 +321,20 @@ test('iOS project panels return by level and sheets stay selectable only where i
     await fits('.monitor-overlay');
     await button('关闭窗口').tap();
     await closed();
+    assert.equal(await button('服务器与设备').evaluate(el => getComputedStyle(el).webkitUserSelect),'none');
     await button('服务器与设备').tap();
-    await expectSheet(.618);
+    await expectSheet(.854);
+    await shot('devices');
+    await sheet.evaluate(el => el.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:2,clientY:innerHeight-2})));
+    assert.equal(await sheet.count(),1);
+    const grab = (await sheet.locator('header').boundingBox())!;
+    await page.mouse.move(width/2,grab.y+10);
+    await page.mouse.down();
+    await page.mouse.move(width/2,grab.y+41);
+    assert.ok(await sheet.evaluate(el => el.classList.contains('pulling')));
+    await page.evaluate(() => document.dispatchEvent(new Event('pause')));
+    assert.ok(await sheet.evaluate(el => !el.classList.contains('pulling') && !(el as HTMLElement).style.translate));
+    await page.mouse.up();
     const label = sheet.locator('.notice > div').first();
     assert.equal(await label.evaluate(el => getComputedStyle(el).webkitUserSelect), 'none');
     // Simulate an iOS selection arriving after the opening animation.
@@ -287,10 +342,46 @@ test('iOS project panels return by level and sheets stay selectable only where i
       getSelection()?.selectAllChildren(el);
       document.dispatchEvent(new Event('selectionchange'));
     });
-    await page.waitForFunction(() => getSelection()?.isCollapsed);
+    await page.waitForFunction(() => !getSelection()?.rangeCount);
+    const ranges = await label.evaluate(el => {
+      const plain = document.createElement('span');
+      plain.className = 'plain';
+      plain.textContent = 'Copy';
+      el.append(plain);
+      const sel = getSelection()!;
+      const node = el.firstChild!;
+      const check = () => {
+        const before = sel.rangeCount;
+        document.dispatchEvent(new Event('selectionchange'));
+        return [before, sel.rangeCount];
+      };
+      sel.collapse(node,0);
+      const collapsed = check();
+      sel.setBaseAndExtent(plain.firstChild!,2,node,0);
+      const cross = check();
+      sel.selectAllChildren(plain);
+      const copy = check();
+      sel.removeAllRanges();
+      plain.remove();
+      return {collapsed,cross,copy};
+    });
+    assert.deepEqual(ranges,{collapsed:[1,0],cross:[1,0],copy:[1,1]});
     const body = sheet.locator('.sheet-body');
+    await body.evaluate(el => {
+      const pre = document.createElement('pre');
+      pre.style.cssText = 'display:block;width:90px;white-space:pre;overflow-x:auto';
+      pre.innerHTML = '<span style="display:inline-block;width:940px">Example</span>';
+      pre.className = 'pan-code';
+      el.prepend(pre);
+      pre.scrollLeft = 35;
+    });
+    assert.ok(await body.locator('.pan-code').evaluate(el => el.scrollLeft > 0 && el.scrollWidth > el.clientWidth));
+    assert.equal(await swipe(body.locator('.pan-code'),100,5,8),false);
+    assert.equal(await swipe(body.locator('.pan-code'),-100,5,width-8),false);
+    await body.locator('.pan-code').evaluate(el => el.remove());
     await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
     assert.ok(await body.evaluate(el => el.scrollTop > 0));
+    assert.equal(await swipe(body,0,110),false);
     await page.evaluate(() => {
       document.dispatchEvent(new Event('pause'));
       document.dispatchEvent(new Event('resume'));
@@ -298,8 +389,8 @@ test('iOS project panels return by level and sheets stay selectable only where i
     await button('关闭窗口').tap();
     await closed();
     await button('服务器与设备').tap();
-    await expectSheet(.618);
-    await page.touchscreen.tap(8, 40);
+    await expectSheet(.854);
+    assert.ok(await swipe(sheet.locator('.sheet-body'), 2, 105));
     await closed();
     await page.evaluate(() => localStorage.setItem('language', 'en'));
     await page.reload();

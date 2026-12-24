@@ -1,4 +1,6 @@
-# BotMeld 0.6.16
+# BotMeld 0.6.16 内部候选
+
+本版未公开。更新并入 [0.6.17](release-0.6.17.md)。
 
 ## Windows
 

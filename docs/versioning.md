@@ -92,6 +92,8 @@ v0.4.4、v0.4.5、v0.4.6 未向客户端发布，原标签不再复用。0.4.5 �
 
 [0.6.14](release-0.6.14.md) 已发布 iOS。Windows 的会话恢复测试在详情收起时同时匹配两段文字，未通过整轮验证，Windows 与 Linux Server 安装包顺延。
 
-[0.6.15](release-0.6.15.md) 单独发布 iOS 项目页、工作面板和触控修复。Windows 同号草稿不公开。
+[0.6.15](release-0.6.15.md) 验证了 iOS 项目页、工作面板和触控修复。两端均保留为内部候选。
 
-[0.6.16](release-0.6.16.md) 发布 Windows 和 Linux Server 安装包，修复二次展开与配色焦点问题。iOS 保持 0.6.15。
+[0.6.16](release-0.6.16.md) 通过 Windows 和 Linux Server 构建验证，保留为内部候选。
+
+[0.6.17](release-0.6.17.md) 同步更新 Windows、iOS 和 Linux Server。定时提醒进入对应会话，沿用协议 1 和现有数据库。

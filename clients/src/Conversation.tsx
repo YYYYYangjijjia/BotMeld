@@ -5,7 +5,7 @@ import { tr, locale } from './locale.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { remaining } from './quota.ts';
 import { PhoneHeader } from './PhoneHeader.tsx';
-import { showSheet, useSheetHandle } from './sheet.ts';
+import { backdrop, sheetPortal, useLocalSheet } from './sheet.ts';
 import { AmbientPicker } from './Ambient.tsx';
 import {
   ArrowUp,
@@ -110,16 +110,13 @@ function EngineButton() {
 function ProjectRoute({ project }: { project: Project }) {
   const { home, data, go, showProject } = useUI();
   const dialog = useRef<HTMLDialogElement>(null);
-  const handle = useSheetHandle(dialog, () => dialog.current?.close());
   const [visible, show] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const held = useRef(false);
   const start = useRef({ x: 0, y: 0 });
   const cancel = () => clearTimeout(timer.current);
   useEffect(() => cancel, []);
-  useLayoutEffect(() => {
-    if (visible) showSheet(dialog.current!);
-  }, [visible]);
+  const dismiss = useLocalSheet(dialog, visible);
   const picker = () => {
     cancel();
     held.current = true;
@@ -172,21 +169,21 @@ function ProjectRoute({ project }: { project: Project }) {
         <span className="clip">{project.name}</span>
         <TextChevron size={13} />
       </button>
-      {visible && (
+      {visible && sheetPortal(
         <dialog
           ref={dialog}
           onClose={() => show(false)}
-          className="sheet quick-members"
+          className="sheet quick-members" data-tier="md"
           aria-label={tr("切换项目成员")}
           onKeyDown={(e) => e.stopPropagation()}
           onClick={(e) => {
-            if (e.target === dialog.current) dialog.current?.close();
+            if (backdrop(e)) dismiss();
           }}
         >
-          <header {...handle}>
+          <header>
             <strong className="clip">{project.name}</strong>
             <span className="fill" />
-            <Icon label={tr("关闭成员列表")} icon={X} onClick={() => dialog.current?.close()} />
+            <Icon label={tr("关闭成员列表")} icon={X} onClick={dismiss} />
           </header>
           <div className="sheet-body scroll">
             {teamBots(home, project).map((m) => (
@@ -195,7 +192,7 @@ function ProjectRoute({ project }: { project: Project }) {
                 key={m.id}
                 aria-current={m.sessionId === data.selected}
                 onClick={() => {
-                  dialog.current?.close();
+                  dismiss();
                   go(m.sessionId);
                 }}
               >
