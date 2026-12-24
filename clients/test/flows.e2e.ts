@@ -3830,9 +3830,13 @@ test('desktop disclosures ease in both directions, reverse on a second click and
   await team.click();
   assert.equal(await direction(team), 90);
   const swatches = p.locator('.nav-bottom .palette-trigger');
+  const sample = swatches.locator('.sample');
+  const box = await sample.boundingBox();
+  assert.ok(box && box.width === 15 && box.height === 15);
   assert.equal(await direction(swatches), 0);
   await swatches.click();
   assert.equal(await direction(swatches), -90);
+  assert.deepEqual(await sample.boundingBox(), box);
   await swatches.click();
   await check(team, '.team');
   await check(p.locator('.mon-dock [aria-expanded]'), '.mon-dock');
@@ -4172,6 +4176,11 @@ test('desktop caption keeps both navigation and search clickable under the pet l
 
 test('desktop caption highlights its whole border on hover and restores it on exit', async t => {
   const {p, shot} = await open(t);
+  const pet = p.locator('.title-pet');
+  await pet.hover();
+  await p.waitForTimeout(350);
+  assert.equal(await p.locator('.app-hint').count(), 0);
+  assert.ok(await pet.getAttribute('aria-description'));
   const main = p.locator('.bar-island .bar-main');
   const border = () => main.evaluate(async el => {
     await Promise.all(el.getAnimations().map(a => a.finished));

@@ -857,6 +857,30 @@ test('message rail keeps the inbox in flow, conversation scroll, indents and per
   assert.ok(scrolled.top>scrolled.inbox+20);
   assert.deepEqual(await rail.locator('.mon-name b').allTextContents(),['服务器','TikHub','gpu-west','gpu-east']);
   assert.deepEqual(await rail.locator('.rail-balance').allTextContents(),['0%','93%','40%']);
+  // Observe the first layout back, before a ResizeObserver could correct
+  // a hidden rail that was measured at zero width inside the conversation.
+  const dimensions = await rail.evaluateHandle(el => {
+    const home = el.closest<HTMLElement>('.home-layer')!;
+    const read = () => [el.clientWidth, ...Array.from(el.querySelectorAll('.mon-card'), card => card.clientHeight)];
+    const before = read();
+    let first: number[] | undefined;
+    const observer = new MutationObserver(() => {
+      if (home.hidden) return;
+      first = read();
+      observer.disconnect();
+    });
+    observer.observe(home, {attributes:true, attributeFilter:['hidden']});
+    return () => ({before, first, settled:read()});
+  });
+  await contact('Sophia').click();
+  await p.locator('main .theirs').filter({hasText:message}).waitFor();
+  await p.locator('.phone-head').getByRole('button',{name:'返回',exact:true}).click();
+  await rail.locator('.mon-card').first().waitFor();
+  const sizes = await dimensions.evaluate(read => read());
+  assert.deepEqual(sizes.first, sizes.before);
+  assert.deepEqual(sizes.settled, sizes.before);
+  assert.equal(await list.evaluate(el=>el.scrollTop),top);
+  await dimensions.dispose();
   for (const [i, provider] of ['codex','claude','antigravity'].entries()) {
     await rail.locator('.rail-balance').nth(i).click();
     assert.equal(await p.locator('dialog').getByLabel('对话引擎').inputValue(), provider);

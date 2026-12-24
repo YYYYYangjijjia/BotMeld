@@ -61,8 +61,12 @@ export function MessageRail({ open, active, toggle }: { open: boolean; active: b
       panel.style.top = top + visible + 'px';
     };
     const measure = () => {
-      // Use the actual content width, including any space lost to a scrollbar.
-      panel.style.setProperty('--available', inbox.offsetWidth + 'px');
+      // The home layer is display:none inside a chat. Keep the last visible
+      // geometry for the first frame back, before ResizeObserver runs again.
+      if (!inbox.offsetWidth) return;
+      // Let CSS follow the viewport immediately. Only the insets and any
+      // non-overlay scrollbar need measuring.
+      panel.style.setProperty('--list-insets', list.offsetWidth - inbox.offsetWidth + 'px');
       top = list.offsetTop + inbox.offsetTop;
       height = list.querySelector<HTMLElement>('.message-rows')!.offsetTop - inbox.offsetTop;
       align();

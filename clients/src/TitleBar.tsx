@@ -153,7 +153,7 @@ export function TitleBar({ collapsed, toggleLeft }: { collapsed: boolean; toggle
         <div className="bar-center">
           <div ref={island} className="bar-island" data-kind={activity.kind}>
             {activity.kind === 'offline' ? (
-              <span role="status"><i />{activity.title}</span>
+              <span role="status"><i /><span>{activity.title}</span></span>
             ) : (
               <button
                 type="button"

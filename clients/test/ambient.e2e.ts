@@ -174,10 +174,10 @@ test('pink palettes keep the desktop role, lead and unread distinct and tint pho
   await send('Alice');
   await send('Atlas');
   const variants = [
-    ['berry', false, '#f5dceb','#f9e5f0','#f7e0ed','#fcebf4','#5c9400','#fef4f9','#f5c4df'],
-    ['berry', true, '#140a11','#1a0e16','#180c14','#281622','#c6f24e','#2d1927','#581e43'],
-    ['inkrose', false, '#f4dde6','#f8e5ed','#f6dfe8','#fbe9f0','#181115','#fdf3f7','#f3c6d6'],
-    ['inkrose', true, '#0b0a0b','#110f11','#0f0d0f','#1a1719','#d9789e','#1e1b1d','#3c1b2a'],
+    ['berry', false, '#f5dceb','#f7e0ed','#fcebf4','#5c9400','#fef4f9','#f5c4df'],
+    ['berry', true, '#140a11','#180c14','#281622','#c6f24e','#2d1927','#581e43'],
+    ['inkrose', false, '#f4dde6','#f6dfe8','#fbe9f0','#181115','#fdf3f7','#f3c6d6'],
+    ['inkrose', true, '#0b0a0b','#0f0d0f','#1a1719','#d9789e','#1e1b1d','#3c1b2a'],
   ] as const;
   const rgb = (hex:string) => 'rgb(' + hex.slice(1).match(/../g)!.map(x=>parseInt(x,16)).join(', ') + ')';
   for (const [palette,dark] of variants) {
@@ -215,16 +215,19 @@ test('pink palettes keep the desktop role, lead and unread distinct and tint pho
   const home = p.locator('.mobile-home');
   for (const width of [320, 360, 375, 390]) {
     await size(width, width === 320 ? 568 : 844);
-    for (const [palette,dark,list,top,tabs,inbox,action,bot,user] of variants) {
+    for (const [palette,dark,list,tabs,inbox,action,bot,user] of variants) {
       await apply(palette,dark);
       const contact = home.locator('.project-head .mobile-record');
       await contact.locator('.badge.blue').waitFor();
       await home.locator('.project-fold .team-hint.unread').waitFor();
       const name = width + '-' + palette + (dark?'-dark':'-light');
-      const colors = await home.evaluate(el => ['.project-head .mobile-record','[data-view=messages] > header',
+      const colors = await home.evaluate(el => ['.project-head .mobile-record',
         '.mobile-tabs','.mobile-inbox','.mobile-new','.project-head .badge.blue','.mobile-tabs .badge.blue']
         .map(s => getComputedStyle(el.querySelector(s)!).backgroundColor));
-      assert.deepEqual(colors, [list,top,tabs,inbox,action,action,action].map(rgb),name);
+      assert.deepEqual(colors, [list,tabs,inbox,action,action,action].map(rgb),name);
+      const surfaces = await home.evaluate(el => [el.closest('.shell')!, el.parentElement!, el,
+        ...el.querySelectorAll('.mobile-page, .mobile-page > header')].map(n => getComputedStyle(n).backgroundColor));
+      assert.deepEqual([...new Set(surfaces)], [rgb(list)], name);
       const tagInk = await contact.locator('.project-tag .clip').evaluate(el=>getComputedStyle(el).color);
       assert.equal(tagInk, rgb(palette==='berry' ? dark?'#f9b8dc':'#8f255f' : dark?'#f4aec9':'#8a2a50'));
       if (palette==='inkrose' && dark) {
