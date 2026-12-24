@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react';
+import { TextChevron } from './shared.tsx';
 import { providerName, type Member, type Session } from './api.ts';
 import { useUI, type Sheet } from './context.ts';
 import { knownReason } from './errors.ts';
@@ -270,7 +270,7 @@ export function ContextOverview({ m, balance }: { m: Member; balance?: number })
         onClick={() => open({ kind: 'nativeContext', sessionId: m.sessionId, provider: m.provider })}
       >
         {tr('上下文详情与管理')}
-        <ChevronRight size={15} />
+        <TextChevron size={15} />
       </button>
     </div>
   );
@@ -391,7 +391,7 @@ function DetailsBody({ m, session, policy }: { m: Member; session: Session; poli
       {policy && (
         <button type="button" className="context-policy" onClick={policy}>
           {tr('压缩与轮换策略')}
-          <ChevronRight size={15} />
+          <TextChevron size={15} />
         </button>
       )}
     </div>

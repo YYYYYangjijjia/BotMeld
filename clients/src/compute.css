@@ -110,6 +110,40 @@
   min-height: 34px;
   padding-inline: 10px;
 }
+.compute-shortcuts {
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 8px;
+}
+.compute-shortcuts > summary {
+  display: flex;
+  align-items: center;
+  list-style: none;
+  gap: 8px;
+  min-height: 36px;
+  font-size: 14px;
+  color: var(--ink);
+}
+.compute-shortcuts > summary small,
+.compute-shortcuts > summary svg { color: var(--dim); }
+.compute-shortcuts > summary svg:last-child { margin-left: auto; }
+.compute-shortcuts[open] > summary svg:last-child { transform: rotate(90deg); }
+.compute-shortcuts[open] > summary { margin-bottom: 2px; }
+.compute-shortcuts .compute-links {
+  padding: 2px 2px 4px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.compute-shortcuts .compute-links > button {
+  display: block;
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 @media (pointer: coarse), (max-width: 759px) {
   .compute-toggle,
   .compute-links > button {

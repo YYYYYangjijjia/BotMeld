@@ -4,6 +4,7 @@ import type { Results } from './api.ts';
 import { useUI, useRead } from './context.ts';
 import { tr } from './locale.ts';
 import { Icon, Loading } from './shared.tsx';
+import { Reveal } from './Reveal.tsx';
 import './usage.css';
 
 type Totals = Results['usage']['total'];
@@ -113,7 +114,7 @@ export function EngineUsage({ provider }: { provider: string }) {
   return (
     <details className="engine-usage" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>{tr('Bot 与 Worker 用量明细')}</summary>
-      {open && <Breakdown provider={provider} />}
+      <Reveal open={open}><Breakdown provider={provider} /></Reveal>
     </details>
   );
 }

@@ -2,6 +2,8 @@ import { tr, locale } from './locale.ts';
 import { copyText } from './platform.ts';
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
+  AppWindow,
+  CornerDownRight,
   Asterisk,
   BookOpen,
   BriefcaseBusiness,
@@ -250,6 +252,15 @@ export function Loading({ error, retry }: { error?: string; retry?: () => void }
     </Empty>
   );
 }
+// On desktop reserve bare chevrons for inline disclosure, even in dense lists.
+const desktopIcons = typeof window !== 'undefined' && window.botmeld?.kind === 'windows';
+export const NavArrow = desktopIcons ? CornerDownRight : ChevronRight;
+// Text-only links keep their original chevron off desktop.
+export function TextChevron({size}: {size: number}) {
+  return desktopIcons ? null : <ChevronRight size={size} />;
+}
+export const DialogMark = desktopIcons ? AppWindow : ChevronRight;
+
 export function Row({
   icon: Glyph,
   lead,
@@ -267,6 +278,7 @@ export function Row({
   tail?: ReactNode;
   accent?: boolean;
 }) {
+  const Tail = props['aria-haspopup'] === 'dialog' ? DialogMark : NavArrow;
   return (
     <button type="button" className={'item ' + (accent ? 'highlight ' : '') + className} {...props}>
       {Glyph ? <Glyph size={18} /> : lead}
@@ -274,7 +286,9 @@ export function Row({
         <span>{titleText}</span>
         {detail && <small>{detail}</small>}
       </span>
-      {tail === undefined ? <ChevronRight size={14} /> : tail}
+      {tail !== undefined ? tail : props['aria-expanded'] !== undefined
+        ? <ChevronRight size={14} aria-hidden />
+        : <Tail size={14} className="entry-mark" aria-hidden />}
     </button>
   );
 }

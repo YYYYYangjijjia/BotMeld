@@ -18,7 +18,7 @@ export function park(x: number, b: Track, previous?: Track) {
 }
 
 export function motion(x: number) {
-  return { x, y: 0, vx: 0, vy: 0, sx: 1, sy: 1, tilt: 0, squeeze: 0, cooldown: 0, boost: 0 };
+  return { x, y: 0, vx: 0, vy: 0, sx: 1, sy: 1, tilt: 0, squeeze: 0, kicks: 0, boost: 0 };
 }
 type Motion = ReturnType<typeof motion>;
 const gravity = 1180;
@@ -61,7 +61,6 @@ export function advance(p: Motion, b: Track, elapsed: number, kick: (dir: number
   const steps = Math.max(1, Math.ceil(elapsed * 120));
   const dt = elapsed / steps;
   for (let i = 0; i < steps; i++) {
-    p.cooldown = Math.max(0, p.cooldown - dt);
     p.squeeze = Math.max(0, p.squeeze - dt);
     const ground = Math.abs(p.vx) < 240 ? 0.895 : 0.964;
     p.vx *= (p.boost ? 0.994 : p.y > 0.5 ? 0.986 : ground) ** (dt * 60);
@@ -76,11 +75,16 @@ export function advance(p: Motion, b: Track, elapsed: number, kick: (dir: number
       if (p.y <= 0) {
         p.y = 0;
         p.vy = p.vy < -80 ? -p.vy * 0.32 : 0;
-        p.sx = 1.15;
-        p.sy = 0.85;
+        if (p.vy && !p.boost) {
+          p.sx = 1.15;
+          p.sy = 0.85;
+        }
       }
     }
-    if (!p.boost && !p.cooldown && overlaps(p.x, b)) {
+    // Re-arm as soon as the wall sends the pet back. A timed lockout lets
+    // short returns coast to a stop over the lettering. Only the outbound
+    // and return passes add energy, even if both ends are very close.
+    if (!p.boost && p.kicks < 2 && overlaps(p.x, b)) {
       const dir =
         b.left - 16 < b.min
           ? 1
@@ -92,16 +96,23 @@ export function advance(p: Motion, b: Track, elapsed: number, kick: (dir: number
                 ? -1
                 : 1;
       p.boost = dir;
+      p.kicks++;
       p.squeeze = 0.42;
       p.vx = dir * clamp(Math.abs(p.vx) * 2.15 + 540, 760, 1080);
       p.vy = Math.max(p.vy, 75);
       p.sx = 1.42;
       p.sy = 0.72;
       kick(dir);
+    } else if (p.boost) {
+      const ease = 1 - 0.75 ** (dt * 60);
+      p.sx += (1.36 - p.sx) * ease;
+      p.sy += (0.76 - p.sy) * ease;
+    } else if (overlaps(p.x, b)) {
+      // On a third contact, cushion the pet on the side it came from.
+      if ((p.x < b.left && p.vx > 0) || (p.x > b.right && p.vx < 0)) p.vx *= -0.18;
     }
     if (p.boost && (p.boost > 0 ? p.x > b.right + 18 : p.x < b.left - 18)) {
       p.boost = 0;
-      p.cooldown = 0.28;
       p.squeeze = Math.max(0.24, p.squeeze);
     }
     if (p.x < b.min || p.x > b.max) {
@@ -113,9 +124,6 @@ export function advance(p: Motion, b: Track, elapsed: number, kick: (dir: number
         p.sx = 0.76;
         p.sy = 1.2;
       } else p.vx = 0;
-      // A short runway can send the same bounce straight back into the pad.
-      // Let that impact dissipate before arming another launch.
-      p.cooldown = p.boost || p.cooldown ? 1.5 : 0.35;
       p.boost = 0;
     }
     if (!p.boost) {
@@ -131,7 +139,6 @@ export function advance(p: Motion, b: Track, elapsed: number, kick: (dir: number
     // Ease out of the hit area without injecting any more energy.
     p.x += (safe - p.x) * Math.min(1, elapsed * 16);
     p.vx = 0;
-    p.cooldown = 0.28;
     return true;
   }
   Object.assign(p, motion(safe ?? p.x));

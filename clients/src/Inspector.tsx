@@ -5,8 +5,11 @@ import { Memory } from './Memory.tsx';
 import { BrowserPane } from './BrowserPane.tsx';
 import { Relationships } from './Relationships.tsx';
 import { useState, useRef, useLayoutEffect, type ReactNode } from 'react';
+import type { PanelRoute } from './context.ts';
+import type { usePanelHistory } from './usePanelHistory.ts';
 import {
   ArrowLeft,
+  ArrowRight,
   BellPlus,
   ChevronUp,
   ChevronRight,
@@ -29,7 +32,7 @@ import {
 } from 'lucide-react';
 import { providerName, type Member, type Task } from './api.ts';
 import { caption, memberName, openTask, status, taskStatusLabel, teamBots, type Panel, useUI } from './context.ts';
-import { Avatar, Badge, Empty, Icon, ProjectIcon, Row, Time } from './shared.tsx';
+import { TextChevron, Avatar, Badge, Empty, Icon, ProjectIcon, Row, Time } from './shared.tsx';
 import { IssueRow } from './Questions.tsx';
 import { BoardPanel } from './Board.tsx';
 import { ReportView } from './Work.tsx';
@@ -48,20 +51,42 @@ function Page({
   visible,
   children,
   offsets,
+  detail = '',
 }: {
   visible: boolean;
   children: ReactNode;
   offsets: Map<string, number>;
+  detail?: string;
 }) {
-  const { data, bot, project, current, panel } = useUI();
+  const { data, bot, project, current, panel, panelPreview, phone } = useUI();
   const el = useRef<HTMLDivElement>(null);
-  const key = (project ? 'project:' + project.id : 'session:' + current?.id) + ':' + panel;
+  const key = (project ? 'project:' + project.id : 'session:' + current?.id) + ':' + panel + detail;
   const shared = project && (panel === 'members' || panel === 'memory' || data.projectActivity);
-  const pending = !!bot && !data.desk && !shared;
+  const pending = !!bot && !data.desk && !shared && !panelPreview;
   // Keep the viewport in place when only the selected member changes.
   useLayoutEffect(() => {
     if (visible && !pending && el.current) el.current.scrollTop = offsets.get(key) ?? 0;
   }, [visible, pending, offsets, key]);
+  // Move the few section blocks below a changed list. Never measure every
+  // task in a long history, or replay an entrance for an unchanged refresh.
+  const positions = useRef(new Map<Element, number>());
+  useLayoutEffect(() => {
+    const page = el.current;
+    if (!visible || phone || !page?.clientHeight || (panel !== 'overview' && panel !== 'work') ||
+        matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      positions.current.clear();
+      return;
+    }
+    const next = new Map(Array.from(page.children, node => [node, (node as HTMLElement).offsetTop]));
+    for (const [node, top] of next) {
+      const prior = positions.current.get(node);
+      if (prior === undefined || prior === top) continue;
+      const dy = Math.max(-64, Math.min(64, prior - top));
+      node.animate([{ translate: '0 ' + dy + 'px', opacity: .65 }, { translate: '0 0', opacity: 1 }],
+        { duration: 180, easing: 'cubic-bezier(.22,1,.36,1)' });
+    }
+    positions.current = next;
+  }, [visible, phone, panel, data.desk, data.projectActivity, panelPreview]);
   return (
     <div
       ref={el}
@@ -103,7 +128,7 @@ export function Job({ t }: { t: Task }) {
           {t.executor?.name ?? memberName(home, t.ownerId)} · <Time at={t.updatedAt} />
         </>
       }
-      tail={<span className={'job-status ' + t.status}>{t.stale ? tr('依据变更') : t.dispatchIssue ? tr('等待引擎重试') : taskStatusLabel(t)}</span>}
+      tail={<span key={t.status} className={'job-status ' + t.status}>{t.stale ? tr('依据变更') : t.dispatchIssue ? tr('等待引擎重试') : taskStatusLabel(t)}</span>}
       onClick={() => openTask(ui, t)}
     />
   );
@@ -156,7 +181,7 @@ function Roster() {
       name={tr("项目成员")}
       action={
         <button className="link" onClick={() => show('members')}>
-          {tr("全部")} <ChevronRight size={13} />
+          {tr("全部")} <TextChevron size={13} />
         </button>
       }
     >
@@ -186,12 +211,12 @@ function Roster() {
 function Overview({ read }: { read: (t: Task) => void }) {
   const ui = useUI();
   const { home, project, bot, current, show, open, data, tasks } = ui;
-  const currentTasks = (data.desk ?? data.projectActivity)?.current ?? [];
+  const currentTasks = (data.desk ?? data.projectActivity ?? ui.panelPreview)?.current ?? [];
   const files = tasks.filter((t) => t.report).slice(0, 3);
   const active = tasks.toSorted((a, b) => b.updatedAt - a.updatedAt).slice(0, 4);
   const taskLink = (
     <button className="link" onClick={() => show('work')}>
-      {tr("任务看板")} <ChevronRight size={13} />
+      {tr("任务看板")} <TextChevron size={13} />
     </button>
   );
   return (
@@ -199,12 +224,12 @@ function Overview({ read }: { read: (t: Task) => void }) {
       <Roster />
       {project && <ComputeLinks />}
       {project && home.nativeSessions && data.account?.manage && (
-        <Row icon={SquareTerminal} titleText={tr('外部会话')} detail={tr('查阅或继续原生会话')}
+        <Row aria-haspopup="dialog" icon={SquareTerminal} titleText={tr('外部会话')} detail={tr('查阅或继续原生会话')}
           onClick={() => open({ kind: 'native', projectId: project.id })} />
       )}
       <Pending />
       {current?.quick && (
-        <Row
+        <Row aria-haspopup="dialog"
           titleText={tr("管理独立对话")}
           icon={Settings2}
           onClick={() => open({ kind: 'quick', sessionId: current.sessionId })}
@@ -223,7 +248,7 @@ function Overview({ read }: { read: (t: Task) => void }) {
             <Job t={t} key={t.taskId} />
           ))}
           {!currentTasks.length && (
-            <Row
+            <Row aria-haspopup="dialog"
               icon={Workflow}
               titleText={tr("派发工作")}
               detail={tr('交给 ') + bot.name + tr(' 跟进')}
@@ -237,7 +262,7 @@ function Overview({ read }: { read: (t: Task) => void }) {
           name={project ? tr('项目成果') : tr('最近成果')}
           action={
             <button className="link" onClick={() => show('files')}>
-              {tr("全部")} <ChevronRight size={13} />
+              {tr("全部")} <TextChevron size={13} />
             </button>
           }
         >
@@ -257,7 +282,7 @@ function Overview({ read }: { read: (t: Task) => void }) {
                   </b>
                   <Time at={t.updatedAt} />
                 </span>
-                <span>{t.progress || t.report?.summary || t.title}</span>
+                <span key={t.updatedAt}>{t.progress || t.report?.summary || t.title}</span>
               </button>
             ))}
           </div>
@@ -334,7 +359,10 @@ function MemberDrawer({ roster }: { roster: Member[] }) {
   const selected = mixed ? filter : 'all';
   const groups = { all, current, archived };
   return (
-    <details className="more-options member-drawer" onToggle={e => {
+    <details className="more-options member-drawer" onTransitionEnd={e => {
+      if (e.target === e.currentTarget && e.propertyName === 'height' && e.currentTarget.open)
+        e.currentTarget.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }} onToggle={e => {
       const drawer = e.currentTarget;
       if (!drawer.open) return;
       const grid = drawer.querySelector('.seat-scroll');
@@ -358,14 +386,18 @@ function MemberDrawer({ roster }: { roster: Member[] }) {
   );
 }
 
-function People() {
-  const { bot, data, project, home, open } = useUI();
-  const [mode, setMode] = useState<'seats' | 'org' | 'live'>('seats');
-  // The project roster belongs to the workspace, not to whichever Bot is loading.
-  // Both sources are in creation order, including pre-upgrade Workers.
-  const roster = project
-    ? home.members.filter((m) => m.scope.kind === 'project' && m.scope.id === project.id)
-    : data.desk?.members ?? [];
+function useRoster() {
+  const { project, home, data, panelPreview } = useUI();
+  // Resolve identities from the current home snapshot, even on a cached desk.
+  if (project) return home.members.filter(m => m.scope.kind === 'project' && m.scope.id === project.id);
+  return data.desk?.members ?? (panelPreview ? home.members.filter(m => panelPreview.memberIds.has(m.id)) : []);
+}
+function People({ mode, setMode }: {
+  mode: NonNullable<PanelRoute['teamView']>;
+  setMode: (mode: NonNullable<PanelRoute['teamView']>) => void;
+}) {
+  const { bot, project, open } = useUI();
+  const roster = useRoster();
   const members = roster.filter(m => !isTemporary(m));
   const bots = members.filter((m) => m.role === 'bot' && !m.archived);
   const coordinator = bots.find((m) => m.id === project?.coordinatorId) ?? bot;
@@ -417,22 +449,24 @@ function People() {
   );
 }
 function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
-  const { data, bot, project, home, open, showProject, go } = useUI();
-  const rows = data.desk ?? data.projectActivity;
+  const { data, bot, project, home, open, showProject, go, panelPreview } = useUI();
+  const rows = data.desk ?? data.projectActivity ?? panelPreview;
   const [scope, choose] = useState('all');
   const desk = data.desk;
-  const workers = desk?.members.filter((m) => m.role === 'worker' && !isTemporary(m) && !m.archived) ?? [];
+  const roster = useRoster();
+  const workers = roster.filter((m) => m.role === 'worker' && !isTemporary(m) && !m.archived);
+  const projects = desk?.directory.projects.filter(d => d.mode !== 'none') ?? panelPreview?.projects ?? [];
   const relatedProjects =
     !bot || project
       ? []
       : home.projects.filter((p) =>
           bot.scope.kind === 'project'
             ? bot.scope.id === p.id
-            : desk?.directory.projects.some((d) => d.id === p.id && d.mode !== 'none'),
+            : projects.some((d) => d.id === p.id),
         );
   const count =
     home.reminders.filter((r) => r.sessionId === bot?.sessionId).length +
-    (desk?.routines?.filter((r) => r.status === 'active' || r.status === 'paused').length ?? 0);
+    (desk?.routines?.filter((r) => r.status === 'active' || r.status === 'paused').length ?? panelPreview?.routineCount ?? 0);
   const matches = (t: Task) =>
     scope === 'all' || (scope === 'private' && t.scope.kind === 'private') || scope === t.scope.id;
   const current = rows?.current.filter(matches) ?? [],
@@ -445,17 +479,11 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
         ))}
       <Pending />
       {!project && bot && !bot.quick && <ComputeLinks />}
-      {desk?.directory.projects.some((p) => p.mode !== 'none') && (
+      {!!projects.length && (
         <select aria-label={tr("工作范围")} value={scope} onChange={(e) => choose(e.target.value)}>
           <option value="all">{tr("全部工作")}</option>
           <option value="private">{tr("私下委派及助手协作")}</option>
-          {desk.directory.projects
-            .filter((p) => p.mode !== 'none')
-            .map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
+          {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
       )}
       <Group
@@ -520,12 +548,12 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
                   onClick={() => showProject(p)}
                 />
               ))}
-              <Row
+              <Row aria-haspopup="dialog"
                 icon={SquareStack}
                 titleText={tr("跨项目协作")}
                 onClick={() => open({ kind: 'access', member: bot })}
               />
-              <Row
+              <Row aria-haspopup="dialog"
                 icon={BellPlus}
                 titleText={tr("定时任务")}
                 detail={count + tr(' 项计划')}
@@ -612,6 +640,9 @@ function Attachments() {
 }
 export function Inspector({
   offsets,
+  history,
+  route,
+  visit,
   hide,
   expanded,
   expand,
@@ -622,6 +653,9 @@ export function Inspector({
   fallback,
 }: {
   offsets: Map<string, number>;
+  history: ReturnType<typeof usePanelHistory>;
+  route: PanelRoute;
+  visit: (page: Pick<PanelRoute, 'tab' | 'report' | 'directory' | 'teamView' | 'boardView'>) => void;
   hide: () => void;
   expanded: boolean;
   expand: () => void;
@@ -632,7 +666,7 @@ export function Inspector({
   fallback: ReactNode;
 }) {
   const { panel, show, project, bot, current, open, api, data, linkedFile, tasks } = useUI();
-  const [file, select] = useState<{ taskId: string; version: number }>();
+  const file = route.report;
   const options: Panel[] = !bot
     ? ['overview', 'files']
     : project
@@ -645,13 +679,9 @@ export function Inspector({
   useLayoutEffect(() => {
     if (!web) previous.current = tab;
   }, [tab, web]);
-  useLayoutEffect(() => { if (linkedFile) select(undefined); }, [linkedFile]);
   const half = phone && !full && !!bot && !project;
   const reports = tasks.filter((t) => t.report);
-  const read = (t: Task) => {
-    select({ taskId: t.taskId, version: t.report!.version });
-    show('files');
-  };
+  const read = (t: Task) => visit({ tab: 'files', report: { taskId: t.taskId, version: t.report!.version } });
   const controls = (
     <>
         {!narrow && (
@@ -677,6 +707,12 @@ export function Inspector({
               {project ? project.name : bot ? bot.name + tr(' 的工作') : current?.name}
             </strong>
             <span className="fill" />
+            {!phone && <>
+              <Icon className="panel-travel" label={tr('工作栏后退')} icon={ArrowLeft} size={15}
+                disabled={!history.back} onClick={history.back} />
+              <Icon className="panel-travel" label={tr('工作栏前进')} icon={ArrowRight} size={15}
+                disabled={!history.forward} onClick={history.forward} />
+            </>}
             {available && (
               <Icon label={tr('打开网页')} icon={Globe}
                 onClick={() => show('web')} />
@@ -700,10 +736,7 @@ export function Inspector({
                 <button
                   key={p}
                   aria-pressed={tab === p}
-                  onClick={() => {
-                    if (p === 'files' && tab === 'files') select(undefined);
-                    show(p);
-                  }}
+                  onClick={() => show(p)}
                 >
                   {!project && p === 'members' ? (locale()==='en'?tr('工作者'):'Worker') : tabs[p]}
                 </button>
@@ -712,7 +745,7 @@ export function Inspector({
           </header>
         </div>
       )}
-      {web && <BrowserPane controls={controls} close={() => show(previous.current)} />}
+      {web && <BrowserPane controls={controls} close={history.resume ?? (() => show(previous.current))} />}
       {(!web && fallback) || (
         <>
           <Page offsets={offsets} visible={tab === 'overview'}>
@@ -724,7 +757,7 @@ export function Inspector({
                 <WorkList half={half} expand={() => setFull(true)} />
               </Page>
               <Page offsets={offsets} visible={tab === 'members'}>
-                <People />
+                <People mode={route.teamView ?? 'seats'} setMode={teamView => visit({ tab: 'members', teamView })} />
               </Page>
               {tab === 'memory' && (
                 <Page offsets={offsets} visible>
@@ -733,17 +766,19 @@ export function Inspector({
               )}
             </>
           )}
-          <Page offsets={offsets} visible={tab === 'files'}>
+          <Page offsets={offsets} visible={tab === 'files'}
+            detail={file ? ':' + file.taskId + ':' + file.version : ''}>
             {bot && file && !linkedFile && reports.some((t) => t.taskId === file.taskId) ? (
               <>
-                <button className="link" onClick={() => select(undefined)}>
+                <button className="link" onClick={() => show('files')}>
                   <ArrowLeft size={15} />
                   {tr("全部成果")}
                 </button>
                 <ReportView key={file.taskId + file.version} {...file} botId={bot.id} projectId={project?.id} />
               </>
             ) : (tab === 'files' || (web && previous.current === 'files')) && (
-              <ProjectFiles key={[project?.id ?? current?.sessionId, data.scopeVersion, data.directoryRevision, linkedFile?.memberId, linkedFile?.serial].join(':')} projectId={project?.id}>
+              <ProjectFiles key={[project?.id ?? current?.sessionId, data.scopeVersion, data.directoryRevision, linkedFile?.memberId, linkedFile?.serial].join(':')}
+                projectId={project?.id} directory={route.directory} browse={directory => visit({ tab: 'files', directory })}>
                 <Attachments />
                 {bot && (
                   <Group name={tr("成果文件")}>
@@ -758,7 +793,8 @@ export function Inspector({
           </Page>
           {project && (
             <div className="board-panel" hidden={tab !== 'board'}>
-              <BoardPanel offsets={offsets} />
+              <BoardPanel offsets={offsets} section={route.boardView ?? 'posts'}
+                view={boardView => visit({ tab: 'board', boardView })} />
             </div>
           )}
         </>

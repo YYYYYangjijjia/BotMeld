@@ -90,6 +90,29 @@ test('the island kicks across in either direction, the walls bounce and the face
   }
 });
 
+test('a short wall return immediately kicks back through the island without stalling over text', () => {
+  for (const fps of [30, 60, 120, 144]) {
+    for (const b of [
+      { min: 172, max: 1237, left: 221, right: 445 },
+      { min: 24, max: 354, left: 86, right: 310 },
+    ]) {
+      const p = motion(b.right + 20);
+      fling(p, -900);
+      const kicks: number[] = [];
+      let i = 0;
+      for (; i < 3 * fps; i++) {
+        if (!advance(p, b, 1 / fps, dir => kicks.push(dir))) break;
+        if (p.x >= b.left && p.x <= b.right) {
+          assert.ok(p.boost && p.squeeze && p.sx > 1.3 && Math.abs(p.vx) > 650);
+        }
+        if (kicks.length === 2 && i / fps > 0.9) assert.ok(p.x > b.right);
+      }
+      assert.deepEqual(kicks, [-1, 1]);
+      assert.ok(i < 3 * fps && p.x > b.right && !overlaps(p.x, b));
+    }
+  }
+});
+
 test('resizing and dropping onto an asymmetric island never strand the pet or loop', () => {
   assert.equal(park(110, { min: 100, max: 124, left: 86, right: 130 }), undefined);
   for (const b of [

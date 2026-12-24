@@ -2,6 +2,7 @@ import { tr } from './locale.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 
 type Side = 'left' | 'right';
+type Slide = { side: Side; width: number };
 type Dock = 'closed' | 'open' | 'full';
 type Layout = { left: Dock; right: Dock; width: Record<Side, number> };
 const defaults = { left: 264, right: 330 };
@@ -17,18 +18,23 @@ const min = { left: 240, right: 320 };
 const chat = 352;
 const bounded = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
 
-export function measure(size: number, config: Layout, active: boolean) {
+export function measure(size: number, config: Layout, active: boolean, slide?: Slide) {
   const narrow = size < 810,
     compact = size < 1080;
+  // A sliding dock still paints its full layout. Reserve only its exposed
+  // slice so the opposite dock never jumps to make space for invisible pixels.
+  const reserve = active && !compact && config.right !== 'closed'
+    ? slide?.side === 'right' ? slide.width : min.right
+    : 0;
   const left =
     narrow || config.left === 'closed'
       ? 0
       : bounded(
           config.width.left,
           min.left,
-          Math.min(520, size - chat - (active && !compact && config.right !== 'closed' ? min.right : 0)),
+          Math.min(520, size - chat - reserve),
         );
-  const available = size - left;
+  const available = size - (slide?.side === 'left' ? slide.width : left);
   const right =
     !active || compact || config.right === 'closed'
       ? 0
@@ -37,8 +43,8 @@ export function measure(size: number, config: Layout, active: boolean) {
         : bounded(config.width.right, min.right, available - chat);
   return { left, right, compact, narrow };
 }
-// Keep the other column fixed. Once a pane reaches its readable minimum
-// continue tracking the pointer until it crosses the snap boundary.
+// Discrete sizes for keyboard steps and the full-width work panel. A pointer
+// can also expose just a slice of a dock without saving that as its width.
 export function resize(
   size: number,
   start: Layout,
@@ -133,13 +139,13 @@ const layoutWidth = () =>
     ? Math.min(innerWidth, 809)
     : innerWidth;
 
-// Closing restores the saved preference, which may differ from the last
-// dragged width. Keep that last layout on screen until it has slid out.
-function useDockContent(width: number, overlay: boolean) {
+// The visible track can shrink to zero. Keep the last readable layout
+// underneath the chat on the left and sliding out on the right.
+function useDockContent(width: number, overlay: boolean, property: string) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (overlay || width) ref.current!.style.minWidth = overlay ? '' : width + 'px';
-  }, [width, overlay]);
+    if (overlay || width) ref.current!.style.setProperty(property, overlay ? '' : width + 'px');
+  }, [width, overlay, property]);
   return ref;
 }
 
@@ -148,10 +154,15 @@ export function useLayout(active: boolean) {
   const [config, update] = useState(initial);
   const [drawer, draw] = useState<Side>();
   const [motion, animate] = useState(true);
-  const { left, right, narrow, compact } = measure(size, config, active);
+  const [slide, setSlide] = useState<Slide>();
+  const layout = measure(size, config, active, slide);
+  const { narrow, compact } = layout;
+  const left = slide?.side === 'left' ? slide.width : layout.left;
+  const right = slide?.side === 'right' ? slide.width : layout.right;
   const expanded = right > 0 && config.right === 'full';
-  const navContent = useDockContent(left, narrow);
-  const panelContent = useDockContent(expanded ? 0 : right, compact);
+  // The left column and its title-bar controls share one stationary layout.
+  const workspace = useDockContent(layout.left, narrow, '--nav-layout');
+  const panelContent = useDockContent(expanded ? 0 : layout.right, compact, 'min-width');
   const cancel = useRef<() => void>(undefined);
   useEffect(() => {
     const observer = () => {
@@ -198,18 +209,31 @@ export function useLayout(active: boolean) {
     // Let pointer capture handle the drag without transferring keyboard focus.
     e.preventDefault();
     bar.dataset.dragging = 'true';
-    const from = e.clientX,
-      sign = side === 'left' ? 1 : -1,
-      base = side === 'left' ? left : right;
+    const from = e.clientX;
+    const distance = (x: number) => side === 'left' ? x : size - x;
+    // Pick up a moving separator where it is painted, even mid-transition.
+    const base = bar.parentElement!.querySelector(':scope > .' + side)!.getBoundingClientRect().width;
+    const offset = base ? base - distance(from) : 0;
     let last = config,
-      didMove = false;
+      didMove = false,
+      sliding = false,
+      closing = base > 0,
+      turn = base;
     const move = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== key || (!didMove && Math.abs(ev.clientX - from) < 3)) return;
       didMove = true;
-      const next = resize(size, config, side, base + sign * (ev.clientX - from), last[side], active);
-      // Pointer moves inside the snap zone must not cut short a reversal.
+      const raw = Math.max(0, distance(ev.clientX) + offset);
+      // Ignore release jitter for the direction only. Every pixel still moves
+      // the divider, including when reversing before the dock has disappeared.
+      if (raw >= min[side] || raw <= turn - 6) closing = true;
+      else if (raw >= turn + 6) closing = false;
+      turn = raw >= min[side] ? raw : closing ? Math.min(turn, raw) : Math.max(turn, raw);
+      sliding = raw < min[side];
+      setSlide(sliding ? {side, width: raw} : undefined);
+      const next = resize(size, config, side, Math.max(min[side], raw), last[side], active);
+      if (sliding) animate(false);
       if (last[side] === next[side] && last.width[side] === next.width[side]) return;
-      animate(last[side] !== next[side]);
+      animate(last[side] !== next[side] && (last[side] === 'full' || next[side] === 'full'));
       update(next);
       last = next;
     };
@@ -224,9 +248,11 @@ export function useLayout(active: boolean) {
       cancel.current = undefined;
       if (bar.hasPointerCapture(key)) bar.releasePointerCapture(key);
       animate(true);
+      setSlide(undefined);
       if (!ok) update(config);
+      else if (sliding && closing) change({ ...config, [side]: 'closed' });
       else if (didMove) change(last);
-      else if (!base || (expanded && side === 'right')) update({ ...config, [side]: 'open' });
+      else if (config[side] !== 'open') update({ ...config, [side]: 'open' });
     };
     const abort = () => done(false);
     const finish = (ev: globalThis.PointerEvent) => {
@@ -284,11 +310,12 @@ export function useLayout(active: boolean) {
       />
     );
   };
+  // Fade the compact wordmark over the last 56px before the 560px breakpoint.
+  const relayDetail = expanded ? 1 : bounded((size - right - 559) / 56, 0, 1);
   return {
     drawer,
     expanded,
-    tight: !expanded && size - left - right < 560,
-    navContent,
+    workspace,
     panelContent,
     narrow: compact,
     phone: narrow,
@@ -307,6 +334,11 @@ export function useLayout(active: boolean) {
       (expanded ? ' expanded' : ''),
     style: {
       '--left': left + 'px', '--right': right + 'px',
+      '--relay-detail': relayDetail,
+      // The compact logo follows the toggle until its center settles at 20px.
+      // Reserve its width while visible, then release the space continuously.
+      '--relay-safe': Math.max(14, 100 + 68 * relayDetail - Math.min(left, 20) - Math.max(0, left - 104)) + 'px',
+      '--right-fade': Math.max(0, 1 - right / min.right),
       '--chat-min': chat + 'px',
     } as CSSProperties,
   };

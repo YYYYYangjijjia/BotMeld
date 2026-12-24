@@ -1,11 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { connected, request } from '../../server/test/connected.ts';
+import { engineFixture } from '../../server/test/chat-fixture.ts';
 import { until } from '../../server/test/util.ts';
 import { desktop, pair } from './desktop.ts';
 
-test('Windows quota card selection and cancellation with a fully simulated account', { timeout: 45000 }, async t => {
-  const s = await connected(t);
+for (const layout of ['Windows', 'Mobile', 'Mobile read-only']) test(
+  `${layout} quota card selection and cancellation with a fully simulated account`, { timeout: 45000 }, async t => {
+  const phone = layout !== 'Windows', manage = layout !== 'Mobile read-only';
+  const s = await connected(t, Date.now, [], undefined, { chatEngines: engineFixture(t) });
   t.after(() => s.server.close());
   s.w.register('papers', '文献助手');
   const calls: unknown[] = [];
@@ -14,7 +17,10 @@ test('Windows quota card selection and cancellation with a fully simulated accou
     { title: '模拟重置卡', selection: 'b'.repeat(64), expiresAt: null, description: '仅供模拟' },
   ];
   // Both operations are test doubles. No account or native engine is contacted.
-  s.app.inspect = async () => ({
+  s.app.inspect = async provider => provider === 'claude' ? {
+    signedIn: true, models: [], quotaError: undefined,
+    quota: { primary: { minutes: 300, remainingPercent: 93 }, secondary: { minutes: 10080, remainingPercent: 89 } },
+  } : ({
     signedIn: true, models: [], quota: null, quotaError: undefined,
     resetCredits: cards.length, resetCards: cards, resetCreditsExpireAt: cards[0].expiresAt!,
   });
@@ -28,17 +34,41 @@ test('Windows quota card selection and cancellation with a fully simulated accou
   const p = d.page;
   const button = (name: string) => p.getByRole('button', { name, exact: true });
   await d.size(1280, 800);
-  await pair(p, s.server.port, await s.invite(s.admin, true));
+  await pair(p, s.server.port, await s.invite(s.admin, manage));
+  if (phone) {
+    await d.size(375, 667);
+    await p.reload();
+    await button('我的').click();
+  }
   await button('设置').click();
-  await p.getByText('Codex 与用量', { exact: true }).click();
+  await p.getByText('引擎与用量', { exact: true }).click();
+  const picker = p.locator('dialog').getByLabel('对话引擎');
+  await picker.selectOption('claude');
+  const unsupported = p.getByText('免费重置次数 · 暂不支持查询和使用', { exact: true });
+  await unsupported.waitFor();
+  await p.getByText('剩余 93%', { exact: true }).waitFor();
+  await p.getByText('剩余 89%', { exact: true }).waitFor();
+  assert.equal(await p.locator('.reset-cards').count(), 0);
+  if (manage) await d.shot(phone ? 'phone-claude-resets' : 'desktop-claude-resets');
+  await picker.selectOption('codex');
   const summary = p.locator('.reset-cards summary');
-  await summary.click();
+  await summary.getByText(manage ? '查看并使用' : '查看卡片').click();
+  assert.equal(await unsupported.count(), 0);
   assert.match(await summary.innerText(), /· 2/);
   const item = p.locator('.reset-card').filter({ hasText: '#2' });
-  assert.match(await item.innerText(), /无到期日/);
-  await d.shot('mock-reset-cards');
+  await item.getByText(/无到期日/).waitFor();
+  await item.scrollIntoViewIfNeeded();
+  assert.ok(await item.evaluate(el => el.scrollWidth <= el.clientWidth));
+  if (!manage) {
+    await p.getByText('仅管理设备可使用重置卡。').waitFor();
+    assert.equal(await p.locator('.reset-card button').count(), 0);
+    assert.equal(calls.length, 0);
+    return;
+  }
+  await d.shot(phone ? 'phone-reset-cards' : 'mock-reset-cards');
   await item.getByRole('button').click();
   await p.locator('dialog .plain').filter({ hasText: '模拟重置卡 · #2' }).waitFor();
+  if (phone) await d.shot('phone-reset-confirm');
   await button('返回').click();
   assert.equal(calls.length, 0);
   await item.getByRole('button').click();

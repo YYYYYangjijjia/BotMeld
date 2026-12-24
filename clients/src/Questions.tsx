@@ -12,7 +12,7 @@ function origin(i: Issue, selected?: string) {
 export function IssueRow({ issue: i }: { issue: Issue }) {
   const { home, open } = useUI();
   return (
-    <Row
+    <Row aria-haspopup="dialog"
       accent={i.available}
       icon={i.request.kind === 'approval' ? ShieldCheck : MessageSquareText}
       titleText={issueText(i)}

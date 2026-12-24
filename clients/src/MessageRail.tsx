@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Activity } from 'lucide-react';
 import { chatProviders } from './api.ts';
 import { useUI } from './context.ts';
@@ -6,33 +6,15 @@ import { tr } from './locale.ts';
 import { PhonePins } from './Monitors.tsx';
 import { Balance } from './PhoneHeader.tsx';
 import { remaining } from './quota.ts';
+import { localMinute, useLocalMinute } from './localMinute.ts';
 import './messageRail.css';
 
-const two = (n: number) => String(n).padStart(2, '0');
-const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const defaultProvider = [undefined] as const;
 
 function RailBalances({ active }: { active: boolean }) {
   const { home, data, client, online } = useUI();
   const providers = home.chatEngines ? chatProviders : defaultProvider;
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    if (!active) return;
-    let timer: number;
-    const tick = () => {
-      window.clearTimeout(timer);
-      if (document.hidden) return;
-      const time = new Date();
-      setNow(time);
-      timer = window.setTimeout(tick, 60000 - time.getTime() % 60000);
-    };
-    tick();
-    document.addEventListener('visibilitychange', tick);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', tick);
-    };
-  }, [active]);
+  const now = useLocalMinute(active);
   useEffect(() => {
     if (!active || !online) return;
     const refresh = () => {
@@ -53,9 +35,7 @@ function RailBalances({ active }: { active: boolean }) {
   }, [active, client, providers, online]);
   return (
     <div className="rail-balances">
-      <time dateTime={now.toISOString()}>
-        {now.getFullYear()}.{two(now.getMonth() + 1)}.{two(now.getDate())} {two(now.getHours())}:{two(now.getMinutes())} {days[now.getDay()]}
-      </time>
+      <time dateTime={now.toISOString()}>{localMinute(now)}</time>
       <div className="rail-engines">
         {providers.map(provider => {
           const engine = provider ? data.engines?.[provider] : data.engine;

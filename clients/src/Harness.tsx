@@ -1,3 +1,4 @@
+import { Reveal } from './Reveal.tsx';
 import { tr } from './locale.ts';
 import { ProtectionLink } from './ProtectedServices.tsx';
 import { WorkspaceWriteAccess } from './Repositories.tsx';
@@ -240,7 +241,7 @@ function Editor({ view, target }: { view: HarnessView; target: Target }) {
           aria-expanded={skills}
           onClick={() => show(!skills)}
         />
-        {skills && <SkillList target={target} />}
+        <Reveal open={skills}><SkillList target={target} /></Reveal>
       </section>
       <section>
         <h3>{tr('外部服务与插件')}</h3>

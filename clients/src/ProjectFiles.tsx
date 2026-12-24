@@ -1,8 +1,8 @@
 import { tr } from './locale.ts';
 import { ArrowLeft, Download, FileText, Folder, FolderLock, Paperclip, RefreshCw } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { value, type Member } from './api.ts';
-import { useAction, useRead, useUI } from './context.ts';
+import { useAction, useRead, useUI, type PanelRoute } from './context.ts';
 import { explain } from './errors.ts';
 import { maxFile, readProjectFile, sizeLabel, type FileLocation, type ProjectEntry } from './files.ts';
 import { Empty, Icon, Loading, Row, Time } from './shared.tsx';
@@ -92,37 +92,42 @@ function Document({ source }: { source: Source }) {
   );
 }
 
-export function ProjectFiles({ projectId, children }: { projectId?: string; children: ReactNode }) {
+export function ProjectFiles({ projectId, children, directory, browse }: {
+  projectId?: string;
+  children: ReactNode;
+  directory?: PanelRoute['directory'];
+  browse: (view: NonNullable<PanelRoute['directory']>) => void;
+}) {
   const { api, data, current, home, open, linkedFile } = useUI();
-  const [path, set] = useState('');
-  const [source, choose] = useState<Source>();
-  const [folder, setFolder] = useState('');
   const scope = projectId ?? (current?.scope.kind==='project' ? current.scope.id : undefined);
   const folders = scope ? home.projectFolders?.[scope] : undefined;
-  const [remote, switchTo] = useState(false);
-  const [follow, setFollow] = useState(!!linkedFile);
   const speaker = home.members.find(m => m.id === linkedFile?.memberId);
   const same = speaker && (scope ? speaker.scope.kind === 'project' && speaker.scope.id === scope
     : speaker.scope.kind === 'private' && speaker.scope.id === current?.scope.id);
   const link = useRead('file-link:' + JSON.stringify(linkedFile),
-    () => api.call('fileLink', { memberId: linkedFile!.memberId, path: linkedFile!.path, preview: false }), false, follow && !!same);
-  useEffect(() => {
-    if (!follow || !link.value || !same) return;
-    const { folder, path, item } = link.value;
-    const location = scope ? { projectId:scope, folder } : { memberId: speaker.id };
-    setFolder(folder ?? '');
-    set(path.split('/').slice(0,-1).join('/'));
-    choose({ location, path, item, speaker });
-    setFollow(false);
-  }, [follow, link.value, same, scope, speaker]);
+    () => api.call('fileLink', { memberId: linkedFile!.memberId, path: linkedFile!.path, preview: false }), false, !!same);
+  const resolved = same ? link.value : undefined;
+  const folder = resolved?.folder ?? directory?.folder ?? '';
+  const path = resolved ? resolved.path.split('/').slice(0, -1).join('/') : directory?.path ?? '';
+  const remote = directory?.remote ?? false;
   const admin = home.serverFolders && data.account?.manage;
-  const work: FileLocation | undefined = scope
-    ? { projectId:scope, ...(folder && { folder }) }
-    : current && !current.direct && home.memberFiles
-      ? { memberId: current.id }
-      : undefined;
+  const member = scope ? undefined : current;
+  const work = useMemo<FileLocation | undefined>(() => {
+    if (scope) return { projectId: scope, ...(folder && { folder }) };
+    if (member && !member.direct && home.memberFiles) return { memberId: member.id };
+  }, [scope, folder, member?.direct, member?.id, home.memberFiles]);
   const server = admin && (remote || !work);
-  const location: FileLocation | undefined = server ? { server: '1' } : work;
+  const location = useMemo<FileLocation | undefined>(() => server ? { server: '1' } : work, [server, work]);
+  // Navigation retains only the path and revision. Reads still go through
+  // readProjectFile and its normal access and revision checks on every visit.
+  const source = useMemo<Source | undefined>(() => {
+    if (resolved && speaker) return { location: scope ? { projectId: scope, folder: resolved.folder } :
+      { memberId: speaker.id }, path: resolved.path, item: resolved.item, speaker };
+    const item = directory?.item;
+    if (location && item) return { location, path: path ? path + '/' + item.name : item.name,
+      item, speaker: 'memberId' in location ? member : undefined };
+  }, [resolved, speaker?.id, scope, directory, location, path, member?.id]);
+  const follow = !!linkedFile && !source;
   const result = useRead(
     'files:' + JSON.stringify(location) + ':' + path,
     () => api.call('projectFiles', { ...location, path }),
@@ -132,7 +137,7 @@ export function ProjectFiles({ projectId, children }: { projectId?: string; chil
   const v = result.value;
   const heading = source?.path || path;
   if (follow) return <section className="group">
-    <button className="link" onClick={() => setFollow(false)}><ArrowLeft size={15} />{tr('返回文件列表')}</button>
+    <button className="link" onClick={() => browse({ folder: '', path: '', remote: false })}><ArrowLeft size={15} />{tr('返回文件列表')}</button>
     <h3>{linkedFile?.path.split('/').at(-1)}</h3>
     {same ? <Loading error={link.error} retry={link.retry} /> : <Empty>{tr('来源已不可用')}</Empty>}
   </section>;
@@ -144,26 +149,20 @@ export function ProjectFiles({ projectId, children }: { projectId?: string; chil
             <div className="segments">
               <button
                 aria-pressed={!remote}
-                onClick={() => {
-                  switchTo(false);
-                  set('');
-                }}
+                onClick={() => browse({ folder, path: '', remote: false })}
               >
                 {tr('工作目录')}
               </button>
               <button
                 aria-pressed={remote}
-                onClick={() => {
-                  switchTo(true);
-                  set('');
-                }}
+                onClick={() => browse({ folder, path: '', remote: true })}
               >
                 {tr('服务器目录')}
               </button>
             </div>
           )}
           {!server && !source && !!folders?.length && (
-            <select aria-label={tr('工作目录')} value={folder} onChange={e=>{ setFolder(e.target.value); set(''); }}>
+            <select aria-label={tr('工作目录')} value={folder} onChange={e => browse({ folder: e.target.value, path: '', remote: false })}>
               <option value="">{tr('主工作目录')}</option>
               {folders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
             </select>
@@ -173,10 +172,7 @@ export function ProjectFiles({ projectId, children }: { projectId?: string; chil
               <Icon
                 label={source ? tr('返回文件列表') : tr('上一级目录')}
                 icon={ArrowLeft}
-                onClick={() => {
-                  if (source) choose(undefined);
-                  else set(path.split('/').slice(0, -1).join('/'));
-                }}
+                onClick={() => browse({ folder, remote, path: source ? path : path.split('/').slice(0, -1).join('/') })}
               />
             )}
             <h3 className="clip fill" title={heading}>
@@ -191,7 +187,7 @@ export function ProjectFiles({ projectId, children }: { projectId?: string; chil
           </div>
           {source ? (
             <div className="project-file">
-              <Document key={data.scopeVersion} source={source} />
+              <Document key={source.path} source={source} />
             </div>
           ) : !v ? (
             <Loading error={result.error} retry={result.retry} />
@@ -214,8 +210,8 @@ export function ProjectFiles({ projectId, children }: { projectId?: string; chil
                     }
                     onClick={() => {
                       const next = path ? path + '/' + i.name : i.name;
-                      if (i.folder || !i.revision) set(next);
-                      else choose({ location, path: next, item: i, speaker: 'memberId' in location ? current : undefined });
+                      if (i.folder || !i.revision) browse({ folder, remote, path: next });
+                      else browse({ folder, remote, path, item: i });
                     }}
                   />
                 ))}

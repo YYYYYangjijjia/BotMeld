@@ -1,5 +1,6 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
-import { ChevronDown, Cpu } from 'lucide-react';
+import { Reveal } from './Reveal.tsx';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronRight, Cpu } from 'lucide-react';
 import { tr, translated } from './locale.ts';
 import { useUI } from './context.ts';
 import { useMonitors, type Monitor } from './monitorState.tsx';
@@ -70,9 +71,7 @@ function ProcessDetails({
         </span>
         <ChevronDown size={15} aria-hidden />
       </button>
-      <div className="compute-process-body" hidden={!expanded} id={id}>
-        {expanded && children}
-      </div>
+      <Reveal className="compute-process-body" open={expanded} id={id}>{children}</Reveal>
     </>
   );
 }
@@ -280,29 +279,44 @@ function gpuNodes(items: Monitor[]) {
   return items.filter((m) => m.kind === 'gpu' && m.settings);
 }
 
-export function ComputeLinks() {
-  const { open } = useUI();
+function ResourceRow({ children, label }: { children: ReactNode; label: ReactNode }) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = row.current!;
+    function scroll(event: WheelEvent) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 18 :
+        event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? el.clientWidth : 1;
+      const before = el.scrollLeft;
+      el.scrollLeft += event.deltaY * unit;
+      // Return vertical scrolling to the inspector at either end.
+      if (el.scrollLeft !== before) event.preventDefault();
+    }
+    el.addEventListener('wheel', scroll, { passive: false });
+    return () => el.removeEventListener('wheel', scroll);
+  }, []);
+  return (
+    <details className="compute-shortcuts" open>
+      <summary>{label}<ChevronRight size={15} aria-hidden /></summary>
+      <div className="compute-links scroll" ref={row}>{children}</div>
+    </details>
+  );
+}
+
+export function ComputeLinks({ inline = false }: {inline?: boolean}) {
+  const { open, phone } = useUI();
   const { items } = useMonitors();
   const nodes = gpuNodes(items);
   if (!nodes.length) return null;
-  return (
-    <div className="compute-links">
-      <span>
-        <Cpu size={17} />
-        {tr('计算资源')}
-      </span>
-      {nodes.map((m) => (
-        <button
-          type="button"
-          key={m.id}
-          onClick={() => open({ kind: 'monitorDetail', id: m.id })}
-          aria-label={tr('查看监控详情 · ') + m.name}
-        >
-          {m.name}
-        </button>
-      ))}
-    </div>
-  );
+  const header = <><Cpu size={17} />{tr('计算资源')}</>;
+  const buttons = nodes.map(m => (
+    <button type="button" key={m.id} onClick={() => open({ kind: 'monitorDetail', id: m.id })}
+      aria-label={tr('查看监控详情 · ') + m.name} data-hint={m.name}>
+      {m.name}
+    </button>
+  ));
+  if (phone || inline) return <div className="compute-links"><span>{header}</span>{buttons}</div>;
+  return <ResourceRow label={<>{header}<small>{nodes.length}</small></>}>{buttons}</ResourceRow>;
 }
 
 // Only a task drill-down needs project-specific per-process telemetry. The
@@ -350,7 +364,7 @@ function TaskNodes({ task }: { task: Task }) {
           {m.reading?.kind === 'gpu' && <GPUReading reading={m.reading} task={task} />}
         </section>
       ))}
-      {!attached.length && <ComputeLinks />}
+      {!attached.length && <ComputeLinks inline />}
     </div>
   );
 }
@@ -362,7 +376,7 @@ export function TaskCompute({ task }: { task: Task }) {
   return (
     <details className="compute-section" onToggle={(e) => expand(e.currentTarget.open)}>
       <summary>{tr('计算资源')}</summary>
-      {expanded && <TaskNodes task={task} />}
+      <Reveal open={expanded}><TaskNodes task={task} /></Reveal>
     </details>
   );
 }

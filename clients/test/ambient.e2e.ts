@@ -148,7 +148,8 @@ test('pink palettes keep the desktop role, lead and unread distinct and tint pho
     ],
   }).sessionId!;
   const roster = s.l.roster(s.l.actor(alice)!);
-  s.cmd(alice, 'worker', {name:'Reader'});
+  const reader = s.cmd(alice, 'worker', {name:'Reader'});
+  s.cmd(reader.sessionId, 'profile', {pinned:false});
   const output = s.app.messages.output.bind(s.app.messages);
   s.app.messages.output = (state, turn, e) => output(state, turn, e.type === 'message.completed'
     ? {...e, text:'收到，已核对 `sample.csv` 中的记录。'} : e);
@@ -712,7 +713,9 @@ test(
     await button('聊天背景').click();
     await d.shot('options');
     await p.keyboard.press('Escape');
-    assert.equal(await p.locator('#ambient-options').isVisible(), false);
+    assert.equal(await button('聊天背景').getAttribute('aria-expanded'), 'false');
+    await p.locator('#ambient-options[inert]').waitFor({state:'attached'});
+    await p.locator('#ambient-options').waitFor({state:'hidden'});
     await button('切换明暗').click();
     await log.evaluate((el) => {
       el.scrollTop = 0;

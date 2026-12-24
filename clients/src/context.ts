@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { Client, Data } from './client.ts';
 import type {
   Api,
+  Desk,
   Home,
   Project,
   Member,
@@ -24,6 +25,11 @@ export type PanelRoute = {
   id: string;
   tab: Panel;
   linkedFile?: { memberId: string; path: string; serial: number };
+  report?: { taskId: string; version: number };
+  directory?: { folder: string; path: string; remote: boolean; item?: import('./files.ts').ProjectEntry };
+  directoryScope?: string;
+  teamView?: 'seats' | 'org' | 'live';
+  boardView?: string;
   full: boolean;
 };
 export type HomePage = 'messages' | 'projects' | 'me';
@@ -114,6 +120,12 @@ type Workspace = {
   session?: Session;
   members: Member[];
   tasks: Task[];
+  // Display only. Actions always resolve against data.desk and the live workspace.
+  panelPreview?: Pick<Desk, 'current' | 'history'> & {
+    memberIds: ReadonlySet<string>;
+    projects: { id: string; name: string }[];
+    routineCount: number;
+  };
   pending: Issue[];
   online: boolean;
   panel: Panel;

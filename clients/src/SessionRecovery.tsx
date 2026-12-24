@@ -1,3 +1,4 @@
+import { Reveal } from './Reveal.tsx';
 import { useState } from 'react';
 import { ChevronDown, CircleAlert, Clock3, LoaderCircle, Pause } from 'lucide-react';
 import type { Member, Session } from './api.ts';
@@ -110,7 +111,7 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
           )}
         </div>
       </div>
-      {expanded && (
+      <Reveal open={expanded}>
         <div className="recovery-details">
           {reason && reason !== notice.message && <span>{reason}</span>}
           {details?.stage && <span>{tr('阶段 · {0}', details.stage)}</span>}
@@ -127,7 +128,7 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
             </span>
           )}
         </div>
-      )}
+      </Reveal>
     </section>
   );
 }

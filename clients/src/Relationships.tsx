@@ -1,5 +1,5 @@
 import { tr } from './locale.ts';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { MessageCircle, Minus, Plus, Scan, UserRound } from 'lucide-react';
 import type { Member } from './api.ts';
 import { useUI, caption, memberName, status } from './context.ts';
@@ -136,20 +136,19 @@ function Organization({ leader, group }: Omit<Props, 'stars'>) {
     r.observe(el);
     return () => r.disconnect();
   }, [empty]);
+  const wheel = useEffectEvent((e: WheelEvent) => {
+    if (!e.deltaY) return;
+    e.preventDefault();
+    const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 18 :
+      e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? size.height : 1;
+    camera.step(Math.exp(-Math.max(-100, Math.min(100, e.deltaY * unit)) * 0.0028), local(e));
+  });
   useEffect(() => {
     const el = canvas.current;
     if (!el) return;
-    const wheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      camera.step(
-        Math.exp(-Math.max(-100, Math.min(100, e.deltaY * (e.deltaMode === 1 ? 18 : 1))) * 0.0028),
-        local(e),
-      );
-    };
     el.addEventListener('wheel', wheel, { passive: false });
     return () => el.removeEventListener('wheel', wheel);
-  });
+  }, [empty]);
   const down = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || taps.current.size >= 2) return;
     const vertex = (e.target as Element).closest<HTMLElement>('[data-vertex]');
