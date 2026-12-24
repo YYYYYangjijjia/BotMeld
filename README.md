@@ -1,8 +1,8 @@
 <p align="center">
   <a href="https://yyyyyangjijjia.github.io/BotMeld/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-night.webp">
-      <img src="docs/images/banner-day.webp" width="100%" alt="BotMeld — Keep talking. They'll keep working.">
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/christmas-night.webp">
+      <img src="docs/images/christmas-day.webp" width="100%" alt="BotMeld — Keep talking. They'll keep working.">
     </picture>
   </a>
 </p>
@@ -26,18 +26,30 @@
 
 Host BotMeld on Linux. You control engine installation, account sign-in and tool permissions. Use **Codex, Claude Code and Antigravity** individually or together. Start work at your desk and pick it up on your phone.
 
+<details name="botmeld-hero">
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/light-en.svg"><img src="docs/images/dark-en.svg" height="24" align="center" alt="Alternate theme"></picture></summary>
 <p align="center">
-  <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">
-    <picture>
-      <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/hero-en-phone-dark.png">
-      <source media="(max-width: 600px)" srcset="docs/images/hero-en-phone.png">
-      <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-en-dark.png">
-      <img src="docs/images/hero-en.png" width="100%" alt="Desktop and mobile views of Alice’s chat. A Worker asks about three incomplete records while the project map shows the team at work.">
-    </picture>
-  </a>
-  <br>
-  <sub>Sample data · <a href="docs/images/hero-en.png">Rose Noir</a> / <a href="docs/images/hero-en-dark.png">Jade</a> · <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">Try Alice’s chat in the Chinese demo</a></sub>
+  <picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/hero-en-phone.png">
+    <source media="(max-width: 600px)" srcset="docs/images/hero-en-phone-dark.png">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-en.png">
+    <img src="docs/images/hero-en-dark.png" width="100%" alt="Desktop and mobile views of Alice’s chat. A Worker asks about three incomplete records while the project map shows the team at work.">
+  </picture>
 </p>
+</details>
+<details name="botmeld-hero" open>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/dark-en.svg"><img src="docs/images/light-en.svg" height="24" align="center" alt="Match page theme"></picture></summary>
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/hero-en-phone-dark.png">
+    <source media="(max-width: 600px)" srcset="docs/images/hero-en-phone.png">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-en-dark.png">
+    <img src="docs/images/hero-en.png" width="100%" alt="Desktop and mobile views of Alice’s chat. A Worker asks about three incomplete records while the project map shows the team at work.">
+  </picture>
+</p>
+</details>
+
+<p align="center"><sub>Sample data · <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">Try Alice’s chat in the Chinese demo</a></sub></p>
 
 [Set up the Linux server](docs/install-agent.md) · [Download for Windows](https://github.com/YYYYYangjijjia/BotMeld/releases/latest) · [Install on iOS](docs/ios-install.md) · [Release notes](https://github.com/YYYYYangjijjia/BotMeld/releases)
 
@@ -59,14 +71,26 @@ Host BotMeld on Linux. You control engine installation, account sign-in and tool
 
 The Worker’s question comes back to Alice’s chat. Tap **Answer** on your phone and keep planning the slides. Open the task to talk to the Worker directly.
 
+<details name="botmeld-activity">
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/light-en.svg"><img src="docs/images/dark-en.svg" height="24" align="center" alt="Alternate theme"></picture></summary>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/activity-en.gif">
+    <img src="docs/images/activity-en-dark.gif" width="100%" alt="A click switches the floating status bar from Bob’s analysis to Clara’s search. A tap wakes the pet, then a drag and release sends it bouncing over the bar.">
+  </picture>
+</p>
+</details>
+<details name="botmeld-activity" open>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/dark-en.svg"><img src="docs/images/light-en.svg" height="24" align="center" alt="Match page theme"></picture></summary>
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/activity-en-dark.gif">
     <img src="docs/images/activity-en.gif" width="100%" alt="A click switches the floating status bar from Bob’s analysis to Clara’s search. A tap wakes the pet, then a drag and release sends it bouncing over the bar.">
   </picture>
-  <br>
-  <sub>Windows · Click the bar to cycle through tasks. Ctrl-click to open a task’s chat. Wake the pet with a click, then drag and release it.</sub>
 </p>
+</details>
+
+<p align="center"><sub>Windows · Click the bar to cycle through tasks. Ctrl-click to open a task’s chat. Wake the pet with a click, then drag and release it.</sub></p>
 
 [Try the Chinese demo](https://yyyyyangjijjia.github.io/BotMeld/#chat=a) · Select Alice’s portrait to see her work or the project name to see the team. The demo saves some input in your browser. Use sample data only.
 
@@ -109,14 +133,34 @@ Adjust [session policies](docs/work-continuity.md) globally, by project or by me
 
 Run an overnight experiment as an [independent background job](docs/server-work.md#任务恢复与后台作业). You can pause the Worker and leave the experiment running. On your phone, [inspect a GPU process](docs/monitoring.md#项目计算资源) to see its linked project, owner and task.
 
+<details name="botmeld-work">
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/light-en.svg"><img src="docs/images/dark-en.svg" height="24" align="center" alt="Alternate theme"></picture></summary>
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/work-en-dark.png">
-    <img src="docs/images/work-en.png" width="100%" alt="The collaboration map shows delegations, assignments and mentions. The GPU panel links a running process to Bob’s analysis task.">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/orbit-en.webp">
+    <img src="docs/images/orbit-en-dark.webp" width="380" alt="Rotate the map, move Atlas, zoom and select Bob to see his four activity records.">
   </picture>
-  <br>
-  <sub>The map traces assignments and mentions. A +1 marks one archived Worker. The GPU panel shows how much memory Bob’s task is using.</sub>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/gpu-en.png">
+    <img src="docs/images/gpu-en-dark.png" width="410" alt="Bob’s analysis task is using 12 GiB of GPU memory.">
+  </picture>
 </p>
+</details>
+<details name="botmeld-work" open>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/dark-en.svg"><img src="docs/images/light-en.svg" height="24" align="center" alt="Match page theme"></picture></summary>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/orbit-en-dark.webp">
+    <img src="docs/images/orbit-en.webp" width="380" alt="Rotate the map, move Atlas, zoom and select Bob to see his four activity records.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/gpu-en-dark.png">
+    <img src="docs/images/gpu-en.png" width="410" alt="Bob’s analysis task is using 12 GiB of GPU memory.">
+  </picture>
+</p>
+</details>
+
+<p align="center"><sub>Map demo · Drag the background to rotate the view, move Atlas, then zoom and select Bob to see his four entries.</sub></p>
 
 <details>
 <summary>More features and guides</summary>
