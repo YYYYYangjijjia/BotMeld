@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import type { PanelRoute } from './context.ts';
 import { onPhoneBackground, verticalPan } from './usePhoneSwipe.ts';
 
@@ -53,10 +54,15 @@ export function usePhonePanel(
     opened.current = true;
     function finish(commit: boolean) {
       if (leaving) return;
-      const distance = moving?.distance ?? 0;
+      const moved = moving?.distance;
       moving = undefined;
+      if (!moved && !commit) {
+        surface.style.removeProperty('translate');
+        return;
+      }
+      // A grip drag or an interrupted entrance can already be partway out.
+      const from = getComputedStyle(surface).translate;
       surface.style.removeProperty('translate');
-      if (!distance && !commit) return;
       motion?.cancel();
       leaving = commit;
       const done = () => {
@@ -66,11 +72,16 @@ export function usePhonePanel(
       };
       if (reduced()) return done();
       const end = half ? panel.offsetHeight : panel.offsetWidth;
-      motion = surface.animate([
-        { translate: translate(distance) },
+      const slide = motion = surface.animate([
+        { translate: from },
         { translate: translate(commit ? end : 0) },
-      ], {duration: commit ? 185 : 155, easing: ease, fill:'forwards'});
-      motion.onfinish = () => { motion?.cancel(); done(); };
+      ], {duration: commit ? 185 : 155, easing: ease, fill:'both'});
+      slide.onfinish = () => {
+        if (motion !== slide) return;
+        // Commit the previous page before dropping the filled final frame.
+        if (commit) flushSync(done);
+        slide.cancel();
+      };
     }
     back.current = () => finish(true);
     const cancel = () => { if (moving) finish(false); };
@@ -87,39 +98,47 @@ export function usePhonePanel(
       const finger = e.touches[0];
       moving = { x: finger.clientX, y: finger.clientY, at: e.timeStamp, target, distance: 0, velocity: 0 };
     };
-    let claimed = false;
+    let dragOffset: number | undefined;
     const move = (e: TouchEvent) => {
       const s = moving;
       if (!s) return;
       if (!e.cancelable || e.touches.length !== 1 || document.querySelector('dialog[open]')) return cancel();
       const dx = e.touches[0].clientX - s.x, dy = e.touches[0].clientY - s.y;
       const delta = half ? dy : dx;
-      if (!claimed) {
+      if (dragOffset === undefined) {
         if (Math.max(Math.abs(dx), Math.abs(dy)) < 7) return;
         if (delta <= 0 || verticalPan(dx, dy) !== half || (half && (s.target.closest('.panel-body')?.scrollTop ?? 0) > 0))
           return cancel();
-        claimed = true;
-        motion?.cancel();
+        dragOffset = 0;
+        // A swipe can take over an entrance or a cancelled drag in flight.
+        if (motion && motion.playState !== 'idle' && motion.playState !== 'finished') {
+          const axis = half ? 'top' : 'left';
+          const before = surface.getBoundingClientRect()[axis];
+          motion.cancel();
+          dragOffset = before - surface.getBoundingClientRect()[axis];
+          s.distance = dragOffset;
+        }
       }
       e.preventDefault();
-      const d = Math.max(0, delta);
+      const d = Math.max(0, delta + dragOffset);
       s.velocity = (d - s.distance) / Math.max(1, e.timeStamp - s.at);
       s.at = e.timeStamp;
       s.distance = d;
       surface.style.translate = translate(d);
     };
     const end = (e: TouchEvent) => {
-      if (!moving || !claimed) return cancel();
+      if (!moving || dragOffset === undefined) return cancel();
       if (e.cancelable) e.preventDefault();
       const { distance, velocity, at } = moving;
       const threshold = half ? 72 : Math.min(104, panel.clientWidth * .28);
       finish(distance >= threshold || (distance >= 24 && e.timeStamp - at < 95 && velocity > .42));
     };
-    const begin = (e: TouchEvent) => { claimed = false; start(e); };
+    const begin = (e: TouchEvent) => { dragOffset = undefined; start(e); };
     panel.addEventListener('touchstart', begin, {passive:true});
     panel.addEventListener('touchmove', move, {passive:false});
     panel.addEventListener('touchend', end, {passive:false});
     panel.addEventListener('touchcancel', cancel);
+    window.addEventListener('blur', cancel);
     const unsubscribe = onPhoneBackground(cancel);
     return () => {
       unsubscribe();
@@ -128,6 +147,8 @@ export function usePhonePanel(
       panel.removeEventListener('touchmove', move);
       panel.removeEventListener('touchend', end);
       panel.removeEventListener('touchcancel', cancel);
+      window.removeEventListener('blur', cancel);
+      if (motion) motion.onfinish = null;
       motion?.cancel();
       surface.style.removeProperty('translate');
     };

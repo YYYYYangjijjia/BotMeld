@@ -31,7 +31,7 @@ function WorkerField({ bot, id, onPick }: { bot: Member; id: string; onPick: (s:
   );
 }
 export function Delegate({ bot, workerId, previous, board, basis }: Extract<Sheet, { kind: 'delegate' }>) {
-  const { api, data, open, close, show, tasks, home } = useUI();
+  const { api, data, replaceSheet, close, show, tasks, home } = useUI();
   const [title, setTitle] = useState(previous ? previous.title + tr(' · 复核') : '');
   const [brief, write] = useState('');
   const [receiver, select] = useState(bot.id);
@@ -80,9 +80,9 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
             basedOn: basis ? [basis] : undefined,
             boardRefs: board ? [board] : undefined,
           });
-          close();
           show('work');
-          if (result.taskId) open({ kind: 'task', taskId: result.taskId, botId: bot.id });
+          if (result.taskId) replaceSheet({ kind: 'task', taskId: result.taskId, botId: bot.id });
+          else close();
         }, tr('任务已创建'));
       }}
     >

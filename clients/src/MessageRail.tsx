@@ -61,8 +61,7 @@ export function MessageRail({ open, active, toggle }: { open: boolean; active: b
       panel.style.top = top + visible + 'px';
     };
     const measure = () => {
-      // The home layer is display:none inside a chat. Keep the last visible
-      // geometry for the first frame back, before ResizeObserver runs again.
+      // Keep the last usable geometry across layout changes.
       if (!inbox.offsetWidth) return;
       // Let CSS follow the viewport immediately. Only the insets and any
       // non-overlay scrollbar need measuring.

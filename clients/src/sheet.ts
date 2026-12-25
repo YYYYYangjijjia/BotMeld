@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type MouseEvent, type ReactElement, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { onPhoneBackground } from './usePhoneSwipe.ts';
 
 const ios = () => document.documentElement.dataset.platform === 'ios';
@@ -120,7 +120,10 @@ export function useSheetHandle(
     if (!visible || !el || (!ios() && !matchMedia('(max-width:759px)').matches)) return;
     let drag: Drag | undefined, pointer: number | undefined, exit: Animation | undefined;
     const reset = () => {
-      exit?.cancel();
+      if (exit) {
+        exit.onfinish = null;
+        exit.cancel();
+      }
       exit = drag = pointer = undefined;
       el.classList.remove('pulling');
       el.style.removeProperty('translate');
@@ -152,6 +155,7 @@ export function useSheetHandle(
       el.style.translate = horizontal ? dir * Math.min(48, px * .42) + 'px 0' : '0 ' + px + 'px';
     };
     const finish = (event: Event) => {
+      if (exit) return;
       if (!drag?.axis) return reset();
       if (event.cancelable) event.preventDefault();
       const first = drag.samples[0], dt = event.timeStamp - first.time;
@@ -165,8 +169,16 @@ export function useSheetHandle(
         reset();
         return back.current();
       }
-      exit = el.animate([{translate:el.style.translate}, {translate:'0 100%'}], {duration:160, easing:'ease-out'});
-      exit.onfinish = () => { reset(); back.current(); };
+      // Keep the sheet offscreen until the dialog is closed or its parent
+      // page is restored. Otherwise WebKit paints the release point again.
+      const from = el.style.translate;
+      el.style.removeProperty('translate');
+      exit = el.animate([{translate:from}, {translate:'0 100%'}], {duration:160, easing:'ease-out', fill:'forwards'});
+      exit.onfinish = () => {
+        flushSync(back.current);
+        // A draft guard can deliberately keep this same page open.
+        reset();
+      };
     };
     const start = (e: TouchEvent) => {
       if (exit) return;

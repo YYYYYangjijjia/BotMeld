@@ -996,11 +996,14 @@ test('message rail keeps the inbox in flow, conversation scroll, indents and per
   const view = p.locator('.mobile-page[data-view=messages]');
   const list = view.locator(':scope > .scroll');
   const rail = view.locator('.message-rail');
+  // The list is already visible during the pop but cannot receive scrolls yet.
+  const interactive = p.locator('.home-layer:not([inert])');
   const contact = (name:string) => view.locator('.mobile-record').filter({hasText:name});
   await view.locator('.project-fold').click();
   await contact('Sophia').click();
   await p.locator('main .theirs').filter({hasText:message}).waitFor();
   await p.locator('.phone-head').getByRole('button',{name:'返回',exact:true}).click();
+  await interactive.waitFor();
   await contact('Sophia').locator('.badge').waitFor({state:'detached'});
   await contact('Atlas').locator('.badge').waitFor();
   const swipe = async (open:boolean) => {
@@ -1063,24 +1066,36 @@ test('message rail keeps the inbox in flow, conversation scroll, indents and per
   assert.ok(scrolled.top>scrolled.inbox+20);
   assert.deepEqual(await rail.locator('.mon-name b').allTextContents(),['服务器','TikHub','gpu-west','gpu-east']);
   assert.deepEqual(await rail.locator('.rail-balance').allTextContents(),['0%','93%','40%']);
-  // Observe the first layout back, before a ResizeObserver could correct
-  // a hidden rail that was measured at zero width inside the conversation.
+  // Observe the first interactive layout, before ResizeObserver can correct it.
   const dimensions = await rail.evaluateHandle(el => {
     const home = el.closest<HTMLElement>('.home-layer')!;
     const read = () => [el.clientWidth, ...Array.from(el.querySelectorAll('.mon-card'), card => card.clientHeight)];
     const before = read();
     let first: number[] | undefined;
     const observer = new MutationObserver(() => {
-      if (home.hidden) return;
+      if (home.inert) return;
       first = read();
       observer.disconnect();
     });
-    observer.observe(home, {attributes:true, attributeFilter:['hidden']});
+    observer.observe(home, {attributes:true, attributeFilter:['inert']});
     return () => ({before, first, settled:read()});
   });
   await contact('Sophia').click();
   await p.locator('main .theirs').filter({hasText:message}).waitFor();
-  await p.locator('.phone-head').getByRole('button',{name:'返回',exact:true}).click();
+  await p.locator('.workspace[data-phone-view=chat]:not([data-chat-motion])').waitFor();
+  const cdp = await p.context().newCDPSession(p);
+  await cdp.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  try {
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:125,y:280}]});
+    for (let i=1; i<=6; i++)
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:125+i*25,y:280+i*6}]});
+    assert.ok((await p.locator('main.stage').boundingBox())!.x > 120);
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await interactive.waitFor();
+  } finally {
+    await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+    await cdp.detach();
+  }
   await rail.locator('.mon-card').first().waitFor();
   const sizes = await dimensions.evaluate(read => read());
   assert.deepEqual(sizes.first, sizes.before);

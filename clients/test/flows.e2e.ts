@@ -1571,6 +1571,7 @@ test('manual monitor sync shares reads, reports unchanged and failed reads, and 
     await clickBurst();
     assert.equal(calls, 1);
     await sheet.getByRole('button', {name:'查看监控详情 · 服务器'}).click();
+    await sheet.getByText('磁盘', { exact: true }).waitFor();
     scenario = 'new';
     await refresh.click();
     await sheet.getByText('已同步',{exact:true}).waitFor();
@@ -2891,7 +2892,7 @@ test('native context controls show only the selected binding, retain drafts and 
   await sheet.getByLabel('Claude Code',{exact:true}).waitFor();
   await button('返回上一页').click();
   await button('压缩上下文').click();
-  await button('压缩上下文').click();
+  await p.locator('.sheet-confirm[open]').getByRole('button', { name: '压缩上下文', exact: true }).click();
   await panel.getByText('减少 91%').waitFor();
   await shot('context-after');
   await close();await closed();
@@ -2948,7 +2949,7 @@ test('native compaction and switching are distinct in chat and member settings',
   await p.getByText('近期原生会话', {exact:true}).click();
   await p.getByText(/已压缩 1 次.*24 \/ 258,400 tokens/).waitFor();
   await button('换新原生会话').click();
-  await button('换新原生会话').click();
+  await p.locator('.sheet-confirm[open]').getByRole('button', { name: '换新原生会话', exact: true }).click();
   await button('取消切换').waitFor();
   await close();
   await closed();
@@ -2959,7 +2960,7 @@ test('native compaction and switching are distinct in chat and member settings',
   const after=view().revision;
   await button('成员设置').click();
   await button('压缩上下文').click();
-  await button('压缩上下文').click();
+  await p.locator('.sheet-confirm[open]').getByRole('button', { name: '压缩上下文', exact: true }).click();
   await until(()=>view().recent.some(v=>v.current && v.manual===1));
   assert.equal(view().revision,after);
   await p.getByText('近期原生会话',{exact:true}).click();
@@ -3015,7 +3016,7 @@ test('extension management uses the real Skill library, verified MCP grants and 
   await button('保存权限').click();
   await button('确认授权').click();
   await button('启用服务').click();
-  await button('启用服务').click();
+  await p.locator('.sheet-confirm[open]').getByRole('button', { name: '启用服务', exact: true }).click();
   await until(()=>w.connections!.page().services[0]?.enabled);
   assert.ok(!(await p.locator('body').innerText()).includes(fixture.secret));
   await button('停用服务').click();
@@ -4523,6 +4524,53 @@ test('desktop sheets from the left rail, composer and inspector frost only their
   await p.keyboard.press('Escape');
   await p.locator('.composer-buttons .context-trigger').click();
   await check('nativeContext');
+});
+
+test('desktop sheet navigation paints the new page before releasing the previous surface', async t => {
+  const { p, button, sheet, closed } = await open(t);
+  await p.emulateMedia({ reducedMotion: 'no-preference' });
+  await button('设置').click();
+  const dialog = p.locator('dialog.app-sheet[open]');
+  await dialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  const swap = async (entry: ReturnType<typeof button>, kind: string) => {
+    const result = await entry.evaluate(async target => {
+      const frame = target.closest('dialog')!;
+      const before = frame.style.viewTransitionName;
+      (target as HTMLElement).click();
+      const transition = document.activeViewTransition!;
+      await transition.ready;
+      const animations = document.getAnimations().map(a => a.effect as KeyframeEffect);
+      const leaving = animations.find(a => a.pseudoElement === '::view-transition-old(' + before + ')')!;
+      const entering = animations.find(a => a.pseudoElement === '::view-transition-new(' + frame.style.viewTransitionName + ')')!;
+      const covered = Number(leaving.getComputedTiming().delay) >= Number(entering.getComputedTiming().endTime);
+      const solid = getComputedStyle(frame).backgroundColor === getComputedStyle(document.body).backgroundColor;
+      await transition.finished;
+      return { covered, solid, modal: frame.matches(':modal'), focused: frame.contains(document.activeElement) };
+    });
+    assert.deepEqual(result, { covered: true, solid: true, modal: true, focused: true });
+    assert.equal(await dialog.count(), 1);
+    assert.equal(await p.locator('.sheet-' + kind + ' > .sheet-body:not([hidden])').count(), 1);
+  };
+  await swap(sheet.getByText('服务器与设备', { exact: true }), 'devices');
+  await swap(button('清除本机连接'), 'confirm');
+  await swap(button('返回上一页'), 'devices');
+  await p.keyboard.press('Escape');
+  await p.locator('.sheet-settings[open]').waitFor();
+  await p.evaluate(() => document.activeViewTransition?.finished);
+  await p.emulateMedia({ reducedMotion: 'reduce' });
+  await sheet.getByText('服务与状态', { exact: true }).click();
+  await p.locator('.sheet-monitors[open]').waitFor();
+  assert.equal(await p.evaluate(() => !!document.activeViewTransition), false);
+  await p.emulateMedia({ reducedMotion: 'no-preference' });
+  await sheet.getByRole('button', { name: '查看监控详情 · 服务器' }).evaluate(async target => {
+    const frame = target.closest('dialog')!;
+    (target as HTMLElement).click();
+    const transition = document.activeViewTransition!;
+    frame.querySelector<HTMLButtonElement>('header > button:last-child')!.click();
+    await transition.finished;
+  });
+  await closed();
+  assert.equal(await dialog.count(), 0);
 });
 
 test('desktop search keeps the dialog and input fixed while only results scroll', async t => {

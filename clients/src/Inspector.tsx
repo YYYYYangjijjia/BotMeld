@@ -580,6 +580,7 @@ function Grip({ full, change, hide }: { full: boolean; change: (full: boolean) =
     const panel = drag.current?.panel;
     panel?.style.removeProperty('transition');
     panel?.style.removeProperty('top');
+    panel?.style.removeProperty('translate');
     drag.current = undefined;
   }
   useLayoutEffect(() => end, []);
@@ -601,18 +602,22 @@ function Grip({ full, change, hide }: { full: boolean; change: (full: boolean) =
         if (Math.abs(distance) < 6 && !moved.current) return;
         moved.current = true;
         start.panel.style.transition = 'none';
-        start.panel.style.top = Math.max(0, start.top + distance) + 'px';
+        // Below half height, slide the whole panel without compressing it.
+        const slide = !full && distance > 0;
+        start.panel.style.top = slide ? '' : Math.max(0, start.top + distance) + 'px';
+        start.panel.style.translate = slide ? '0 ' + distance + 'px' : '';
       }}
       onPointerCancel={end}
       onLostPointerCapture={end}
       onPointerUp={(e) => {
         if (!drag.current) return;
         const distance = e.clientY - drag.current.y;
+        if (Math.abs(distance) >= 32) {
+          moved.current = true;
+          if (distance > 0 && !full) hide();
+          else change(distance < 0);
+        }
         end();
-        if (Math.abs(distance) < 32) return;
-        moved.current = true;
-        if (distance > 0 && !full) hide();
-        else change(distance < 0);
       }}
       onClick={(e) => {
         if (!moved.current || !e.detail) change(!full);

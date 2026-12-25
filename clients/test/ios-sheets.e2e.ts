@@ -29,6 +29,34 @@ async function swipe(target: Locator, dx: number, dy: number, from = 40) {
   }, [dx,dy,from]);
 }
 
+// Sample the end of the animation and the next paint. Merely waiting for
+// hidden misses a one-frame return to the finger's release point in WebKit.
+async function expectExit(surface: Locator, target: Locator, axis: 'left' | 'top') {
+  const probe = await surface.evaluateHandle((node, axis) => {
+    const edge = axis === 'left' ? innerWidth : innerHeight;
+    const position = () => !node.isConnected || !node.clientHeight || getComputedStyle(node).visibility === 'hidden'
+      ? edge : node.getBoundingClientRect()[axis];
+    const start = position();
+    let end: Promise<number[]> | undefined, released = 0;
+    node.addEventListener('touchend', () => {
+      released = position();
+      const exit = node.getAnimations().find(a => (a.effect as KeyframeEffect).getKeyframes().some(k => k.translate));
+      end = exit?.finished.then(async () => {
+        const atFinish = position();
+        await new Promise(requestAnimationFrame);
+        return [atFinish, position()];
+      });
+    }, {once:true});
+    return async () => ({edge, start, released, frames:await end});
+  }, axis);
+  assert.ok(await swipe(target, axis === 'left' ? 156 : 2, axis === 'top' ? 114 : 15));
+  const result = await probe.evaluate(read => read());
+  await probe.dispose();
+  assert.ok(Math.abs(result.released - result.start - (axis === 'left' ? 156 : 114)) < 1, JSON.stringify(result));
+  assert.ok(result.frames?.every(p => p >= result.edge - 1), JSON.stringify(result));
+  await surface.waitFor({state:'hidden'});
+}
+
 async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connected>>) {
   const device = await s.pair('ios', true);
   const browser = await webkit.launch({executablePath: webkit.executablePath()});
@@ -154,6 +182,151 @@ test('iOS pin boundary spans the full list while Solo slides and project members
       assert.deepEqual(errors,[]);
       await page.close();
     }
+  }
+});
+
+test('iOS chat follows a full-screen right swipe and dismissals never flash back', {timeout: 90000}, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const project = s.cmd('home','project',{projectId:'work',name:'Work4',coordinatorName:'Alice'});
+  await s.chat(project.sessionId, 'Hello');
+  await until(() => s.replies(project.sessionId).at(-1)?.status === 'complete');
+  const phone = await phoneFixture(t,s);
+  for (const [width, height] of [[375,667],[393,852]]) {
+    const {page, errors, shot} = await phone(width,height,'inkrose',width===393);
+    const root = page.locator('.workspace');
+    const button = (name:string) => page.getByRole('button',{name,exact:true});
+    const home = page.locator('.home-layer');
+    const chat = page.locator('main.stage');
+    const log = chat.locator('.bubbles');
+    const contact = home.locator('.mobile-record').filter({hasText:'Alice'});
+    const settle = () => page.waitForFunction(() => !document.querySelector('[data-chat-motion]'));
+    const enter = async () => {
+      await contact.tap();
+      await log.waitFor();
+      await settle();
+      assert.ok(await home.evaluate(el => el.hasAttribute('inert') && getComputedStyle(el).visibility === 'hidden'));
+    };
+    const interruptPush = async (trigger: Locator, selector: string) => {
+      const at = await trigger.evaluate(async (node, selector) => {
+        (node as HTMLButtonElement).click();
+        await new Promise(requestAnimationFrame);
+        const surface = document.querySelector(selector)!;
+        for (const animation of surface.getAnimations()) {
+          animation.pause();
+          animation.currentTime = 90;
+        }
+        return surface.getBoundingClientRect().left;
+      }, selector);
+      assert.ok(at > 1 && at < width-156);
+      return at;
+    };
+    await button('项目').tap();
+    const card = page.locator('.project-card').filter({hasText:'Work4'});
+    await card.tap();
+    const panel = page.locator('#work-panel');
+    const body = panel.locator('.panel-body:visible');
+    const ready = () => panel.evaluate(async el => { await Promise.all(el.getAnimations().map(a=>a.finished)); });
+    await body.waitFor();
+    await ready();
+    await expectExit(panel, body, 'left');
+    await interruptPush(card, '#work-panel');
+    await expectExit(panel, body, 'left');
+    await button('消息').tap();
+    await enter();
+    await page.locator('.phone-head .who').tap();
+    await body.waitFor();
+    await ready();
+    await expectExit(panel, body, 'top');
+    // The grab handle has its own pointer path. It should move the entire
+    // half sheet, keeping its content height until the panel is gone.
+    await page.locator('.phone-head .who').tap();
+    await body.waitFor();
+    await ready();
+    const grip = (await panel.locator('.grip').boundingBox())!;
+    const initial = (await panel.boundingBox())!;
+    await page.mouse.move(width/2, grip.y+grip.height/2);
+    await page.mouse.down();
+    await page.mouse.move(width/2, grip.y+grip.height/2+90, {steps:4});
+    const dragged = (await panel.boundingBox())!;
+    assert.equal(dragged.height,initial.height);
+    assert.ok(Math.abs(dragged.y-initial.y-90)<1);
+    await page.mouse.up();
+    await panel.waitFor({state:'hidden'});
+    await button('更多会话操作').tap();
+    await button('成员设置').tap();
+    const profile = page.locator('.sheet-profile[open]');
+    await profile.evaluate(async el => { await Promise.all(el.getAnimations().map(a=>a.finished)); });
+    await expectExit(profile, profile.locator('header'), 'top');
+    const input = chat.locator('#message');
+    await input.fill('保留这份草稿');
+    assert.equal(await swipe(input,150,12,100),false);
+    await input.blur();
+    assert.equal(await swipe(log,14,120,100),false);
+    assert.equal(await swipe(log,-112,10,180),false);
+    // Start in the middle, turn downwards after lock, then release slowly.
+    const finger = await log.evaluateHandle(el => (type:string,x:number,y:number,time:number) => {
+      const event = new Event(type,{bubbles:true,cancelable:true});
+      Object.defineProperty(event,'timeStamp',{value:time});
+      Object.defineProperty(event,'touches',{value:type==='touchend' ? [] : [{clientX:120+x,clientY:200+y}]});
+      el.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    const touch = (type:string,x=0,y=0,ms=0) => finger.evaluate((f,a) => f(a.type,a.x,a.y,a.ms),{type,x,y,ms});
+    await touch('touchstart');
+    assert.ok(await touch('touchmove',30,15,100));
+    assert.ok(await touch('touchmove',90,156,400));
+    assert.ok(Math.abs((await chat.boundingBox())!.x - 90) < 1);
+    assert.ok(Math.abs((await home.boundingBox())!.x + (width-90)*.26) < 1);
+    await shot('chat-pan');
+    await touch('touchend',90,156,500);
+    await settle();
+    assert.equal((await chat.boundingBox())!.x,0);
+    assert.equal(await input.inputValue(),'保留这份草稿');
+    for (const event of ['touchcancel','pointercancel','pause']) {
+      await touch('touchstart');
+      await touch('touchmove',150,4,120);
+      if (event === 'pause') await page.evaluate(() => document.dispatchEvent(new Event('pause')));
+      else await touch(event);
+      await touch('touchend');
+      assert.equal((await chat.boundingBox())!.x,0);
+    }
+    await log.evaluate(el => {
+      const pre = document.createElement('pre');
+      pre.className = 'wide-sample';
+      pre.style.cssText = 'width:120px;overflow-x:auto;white-space:pre';
+      pre.textContent = 'X'.repeat(200);
+      el.prepend(pre);
+      pre.scrollLeft = 60;
+    });
+    const wide = log.locator('.wide-sample');
+    assert.equal(await swipe(wide,150,8,110),false);
+    await wide.evaluate(el => { el.scrollLeft = 0; });
+    assert.ok(await swipe(wide,150,8,110));
+    await page.locator('[data-phone-view=home]').waitFor();
+    await enter();
+    await touch('touchstart');
+    await touch('touchmove',32,10,40);
+    await touch('touchend',32,10,45);
+    await page.locator('[data-phone-view=home]').waitFor();
+    await enter();
+    await button('返回').click();
+    await page.locator('[data-phone-view=home]').waitFor();
+    // Pause the actual push partway through, then drag back before it settles.
+    const at = await interruptPush(contact, 'main.stage');
+    await touch('touchstart');
+    await touch('touchmove',80,6,100);
+    assert.ok(Math.abs((await chat.boundingBox())!.x - at - 80)<1);
+    await touch('touchmove',150,15,200);
+    await touch('touchend',150,15,300);
+    await page.locator('[data-phone-view=home]').waitFor();
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await enter();
+    assert.ok(await swipe(log,150,14,125));
+    await page.locator('[data-phone-view=home]').waitFor();
+    assert.equal(await root.getAttribute('data-chat-motion'),null);
+    assert.deepEqual(errors,[]);
+    await page.close();
   }
 });
 

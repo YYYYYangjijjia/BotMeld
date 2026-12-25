@@ -104,9 +104,9 @@
   padding: 7px 12px;
   box-shadow: var(--shadow);
 }
-body:has(.phone-head):not(:has(.home-layer:not([hidden]))) .ios-update,
+body:has([data-phone-view=chat]) .ios-update,
 body:has(dialog[open], .show-right, .show-left) .ios-update { display: none; }
-body:has(.ios-update) .home-layer:not([hidden]) { padding-top: 38px; }
+body:has(.ios-update) [data-phone-view] > .home-layer { padding-top: 38px; }
 
 /* A fixed cancel row keeps every action reachable above the safe area. */
 dialog.sheet.phone-options[data-tier=sm] {
