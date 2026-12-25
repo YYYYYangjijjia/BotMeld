@@ -916,7 +916,7 @@ export function ConnectionsPanel({ memberId, projectId, serviceId, tab: initial 
         <p className="notice">{tr('连接已移除或不在当前范围内。')}</p>
       ) : (
         <>
-          <div className="segments">
+          <div className="segments" data-page-tabs>
             {(['details', 'tools', 'usage', 'edit'] as const).map((k) => (
               <button key={k} aria-pressed={tab === k} disabled={busy} onClick={() => choose(k)}>
                 {sections[k]}

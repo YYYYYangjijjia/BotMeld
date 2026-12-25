@@ -24,6 +24,71 @@
   color: var(--ink);
   font-weight: 600;
 }
+.workspace[data-phone-panel] .board-panel {
+  container: board / size;
+  & .mention-options {
+    flex: none;
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+  & .mention-strip {
+    flex: 1;
+    min-width: 0;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    & .chip {
+      height: 32px;
+      padding: 2px 6px;
+      outline-offset: -2px;
+      &[aria-pressed=true] { border-color: var(--accent); }
+      & > svg {
+        position: absolute;
+        left: 17px;
+        top: 0;
+        color: var(--bm-text-button, var(--accent));
+        background: var(--soft);
+        border-radius: 50%;
+      }
+      &:has(> svg) { position: relative; justify-content: flex-start; }
+    }
+    &[data-loop] {
+      position: relative;
+      overflow: hidden;
+      overflow: clip;
+      touch-action: pan-y pinch-zoom;
+      & .chip {
+        position: absolute;
+        top: 2px;
+        left: 0;
+        width: calc(var(--step) - 4px);
+        transition-property: color, background, border-color;
+      }
+    }
+  }
+  & .board-footer {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    & .composer { min-height: 0; overflow-y: auto; }
+    & .composer > .row { flex: none; }
+    & textarea { min-height: 38px; }
+  }
+}
+/* Use the height left after the project header, including WebViews that
+   resize the layout viewport instead of reporting a keyboard inset. */
+@container board (height < 320px) {
+  .board-panel > .board-footer {
+    padding-block: 4px;
+    & .composer { padding-block: 5px; gap: 2px; }
+    & .composer > .board-attributes { max-height: 22px; margin: 0; }
+  }
+  .board-switch { padding-block: 2px; }
+}
+@container board (height < 230px) {
+  :is(.board-switch, .board-scope):has(~ .board-footer:focus-within) { display: none; }
+}
 .board-manage {
   min-height: 0;
   flex: 1;

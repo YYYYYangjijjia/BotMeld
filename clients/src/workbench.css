@@ -518,6 +518,13 @@ html[data-platform=windows] {
     &[data-after] { --tab-end: transparent; }
     & button { flex: 1 0 auto; padding-inline: 9px; }
     &:lang(zh) button { padding-inline: 5px; }
+    /* Reserve each label's selected width. The Overview column doubles as
+       the back-gesture zone even when it has scrolled out of sight. */
+    & [data-tab-label] {
+      flex-direction: column;
+      gap: 0;
+      &::after { content: attr(data-tab-label); font-weight: 600; height: 0; visibility: hidden; }
+    }
   }
   @media (prefers-reduced-motion: reduce) { transition: none; }
 }

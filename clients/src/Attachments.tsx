@@ -223,7 +223,7 @@ export function CacheManager() {
   if (!hasLocal) return <Cache embedded />;
   return (
     <div className="form sheet-sections">
-      <div className="segments" role="group" aria-label={tr('缓存位置')}>
+      <div className="segments" data-page-tabs role="group" aria-label={tr('缓存位置')}>
         <button type="button" aria-pressed={!server} onClick={() => setServer(false)}>{tr('本机缓存')}</button>
         <button type="button" aria-pressed={server} onClick={() => setServer(true)}>{tr('服务器附件')}</button>
       </div>

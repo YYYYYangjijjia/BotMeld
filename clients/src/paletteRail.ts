@@ -1,8 +1,13 @@
-// One button per palette, including for keyboard and screen readers. Move buttons
-// across the seam only when fully outside the visible strip.
 export function paletteRail(row: HTMLElement, panel: HTMLElement) {
-  const colors = Array.from(row.querySelectorAll('button'));
-  const n = colors.length;
+  return loopRail(row, panel, width => width < 150 ? 3 : 5, true);
+}
+
+// Keep one button per item for keyboard and screen readers. The caller
+// reserves at least one extra item so buttons can wrap fully offscreen.
+export function loopRail(row: HTMLElement, panel: HTMLElement, visibleSlots: (width: number) => number,
+  centerSelection = false) {
+  const buttons = Array.from(row.querySelectorAll('button'));
+  const n = buttons.length;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let width = 0, step = 1, slots = 5, start = 0, target = 0, frame = 0;
   const wrap = (value: number) => ((value % n) + n) % n;
@@ -13,7 +18,7 @@ export function paletteRail(row: HTMLElement, panel: HTMLElement) {
     start = value;
     for (let i = 0; i < n; i++) {
       const slot = wrap(i - start + 1) - 1;
-      colors[i]!.style.transform = 'translateX(' + slot * step + 'px)';
+      buttons[i]!.style.transform = 'translateX(' + slot * step + 'px)';
     }
   }
   function move(value: number, animate = true) {
@@ -33,12 +38,12 @@ export function paletteRail(row: HTMLElement, panel: HTMLElement) {
     if (!next || next === width) return;
     // The initial observer notification can follow a keyboard focus change.
     // Only the first layout uses selection. Resizing retains the viewed slot.
-    const center = width ? target + middle() : colors.findIndex(b => b.getAttribute('aria-pressed') === 'true');
+    const center = width ? target + middle() : buttons.findIndex(b => b.getAttribute('aria-pressed') === 'true');
     width = next;
-    slots = width < 150 ? 3 : 5;
+    slots = visibleSlots(width);
     step = width / slots;
     row.style.setProperty('--step', step + 'px');
-    move(center - middle(), false);
+    move(centerSelection ? center - middle() : target, false);
   }
   function center(index: number) {
     const delta = wrap(index - start - middle() + n / 2) - n / 2;
@@ -46,7 +51,7 @@ export function paletteRail(row: HTMLElement, panel: HTMLElement) {
   }
   function advance(direction: number, focus = false) {
     move(Math.round(target) + direction);
-    if (focus) colors[wrap(target + middle())]!.focus({ preventScroll: true });
+    if (focus) buttons[wrap(target + Math.floor(middle()))]!.focus({ preventScroll: true });
   }
   let travel = 0, lastWheel = 0;
   function wheel(e: WheelEvent) {
@@ -82,9 +87,9 @@ export function paletteRail(row: HTMLElement, panel: HTMLElement) {
     drag = undefined;
   }
   function reveal(e: FocusEvent) {
-    const i = colors.indexOf(e.target as HTMLButtonElement);
+    const i = buttons.indexOf(e.target as HTMLButtonElement);
     if (i < 0) return;
-    if (!drag && wrap(i - target) >= slots) move(i - middle(), false);
+    if (!drag && wrap(i - target) >= slots) move(i - Math.floor(middle()), false);
   }
   fit();
   const resize = new ResizeObserver(fit);

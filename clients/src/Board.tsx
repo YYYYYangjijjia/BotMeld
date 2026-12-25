@@ -1,10 +1,11 @@
 import { tr, translated } from './locale.ts';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUp,
   AtSign,
   Bell,
   Check,
+  Crown,
   CornerUpLeft,
   FileText,
   Pencil,
@@ -24,6 +25,7 @@ import { IncidentList, TagList } from './BoardActivity.tsx';
 import './board.css';
 import { Rich } from './Rich.tsx';
 import { useVoice } from './Voice.tsx';
+import { loopRail } from './paletteRail.ts';
 
 const states: Record<string, string> = translated({
   pending: '待投递',
@@ -161,12 +163,23 @@ function BoardPost({ post: p, quote }: { post: Post; quote: (r: Ref) => void }) 
   );
 }
 
+function MentionStrip({ children, loop }: { children: ReactNode; loop: boolean }) {
+  const row = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!loop) return;
+    const strip = row.current!;
+    const rail = loopRail(strip, strip, width => width < 258 ? 2 : 3);
+    return () => rail.destroy();
+  }, [loop]);
+  return <div className="mention-strip" data-loop={loop || undefined} ref={row}>{children}</div>;
+}
+
 export function BoardPanel({ offsets, section, view }: {
   offsets: Map<string, number>;
   section: string;
   view: (section: string) => void;
 }) {
-  const { project, current, members, home, data, client, api, open, online, panel } = useUI();
+  const { project, current, members, home, data, client, api, open, online, panel, phone } = useUI();
   const b = data.board,
     sessionId = current!.sessionId;
   const { busy, run } = useAction();
@@ -189,6 +202,19 @@ export function BoardPanel({ offsets, section, view }: {
     if (area.current && panel === 'board' && section === 'posts')
       area.current.scrollTop = follow.current ? area.current.scrollHeight : (offsets.get(position) ?? 0);
   }, [panel, last, offsets, position,section]);
+  const editing = phone && !!b && panel === 'board' && section === 'posts';
+  useLayoutEffect(() => {
+    const input = field.current;
+    if (!editing || !input) return;
+    // A keyboard resize can shorten the textarea after WebKit already
+    // scrolled its caret into view. Leave mid-draft selections alone.
+    const observer = new ResizeObserver(() => {
+      if (document.activeElement === input && input.selectionStart === input.value.length)
+        input.scrollTop = input.scrollHeight;
+    });
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [editing]);
   if (!b) return <Loading />;
   const supported = !!b.rules;
   const hasAttributes = supported && !!attributes;
@@ -223,6 +249,24 @@ export function BoardPanel({ offsets, section, view }: {
       });
     else void run(send, tr('已发布到共享板'));
   }
+  const picking = !decision && (choose || mentions.length > 0);
+  const people = picking ? members.filter(m => m.scope.kind === 'project' && m.scope.id === project?.id &&
+    !m.archived && (choose || mentions.includes(m.id))) : [];
+  const lead = project!.coordinatorId;
+  if (phone) people.sort((a,b) => Number(b.id === lead) - Number(a.id === lead));
+  const choices = people.map(m => (
+    <button key={m.id} className="chip" aria-pressed={mentions.includes(m.id)}
+      aria-description={phone && m.id === lead ? tr('项目协调者') : undefined}
+      onClick={() => mention(v => v.includes(m.id) ? v.filter(id => id !== m.id) : [...v,m.id])}>
+      <Avatar member={m} size={19} />
+      {phone && m.id === lead && <Crown size={12} strokeWidth={2.2} aria-hidden />}
+      {phone ? <span className="clip">{m.name}</span> : m.name}
+    </button>
+  ));
+  // A tap on @ or a member should preserve the keyboard, caret and selection.
+  const retainFocus = phone ? (event: React.MouseEvent) => {
+    if (document.activeElement === field.current) event.preventDefault();
+  } : undefined;
   return (
     <>
       {supported ? <div className="board-switch" role="group" aria-label={project!.name}>
@@ -273,29 +317,11 @@ export function BoardPanel({ offsets, section, view }: {
               <Icon label={tr("取消引用")} icon={X} onClick={() => quote(undefined)} />
             </div>
           )}
-          {!decision && (choose || mentions.length > 0) && (
-            <div className="mention-options">
-              {members
-                .filter(
-                  (m) =>
-                    m.scope.kind === 'project' &&
-                    m.scope.id === project?.id &&
-                    !m.archived &&
-                    (choose || mentions.includes(m.id)),
-                )
-                .map((m) => (
-                  <button
-                    key={m.id}
-                    className="chip"
-                    aria-pressed={mentions.includes(m.id)}
-                    onClick={() =>
-                      mention((v) => (v.includes(m.id) ? v.filter((id) => id !== m.id) : [...v, m.id]))
-                    }
-                  >
-                    <Avatar member={m} size={19} />
-                    {m.name}
-                  </button>
-                ))}
+          {picking && (
+            <div className="mention-options" onMouseDown={retainFocus}>
+              {phone ? <MentionStrip key={people.map(m => m.id).join(':')} loop={people.length > 3}>
+                {choices}
+              </MentionStrip> : choices}
               {choose && <Icon label={tr("完成提及")} icon={Check} onClick={() => pick(false)} />}
             </div>
           )}
@@ -323,7 +349,7 @@ export function BoardPanel({ offsets, section, view }: {
             }}
           />
           <div className="row">
-            {!decision && <Icon label={tr("提及团队成员")} icon={AtSign} onClick={() => pick(!choose)} />}
+            {!decision && <Icon label={tr("提及团队成员")} icon={AtSign} onMouseDown={retainFocus} onClick={() => pick(!choose)} />}
             {supported&&!decision&&<Icon label={tr('消息属性与标签')} icon={Tags} aria-pressed={hasAttributes}
                onClick={()=>open({kind:'postAttributes',value:attributes??{},save:a=>client.boardAttributes(key,a)})}/>}
             <button className="compact-action" aria-pressed={decision} onClick={() => decide(!decision)}>

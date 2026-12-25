@@ -406,6 +406,121 @@ test('iOS project swipes follow the six tabs and reserve the Overview column for
   }
 });
 
+test('iOS board mentions loop on one line above the keyboard without stealing the draft or panel swipe', {timeout: 70000}, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.cmd('home','project',{projectId:'work',name:'Work4',coordinatorName:'Alice',
+    team:['Atlas','Sophia','Iris','Nova','Athena','Eric','One','Two','LongMemberName'].map(name=>({name,title:'测试'}))});
+  const phone = await phoneFixture(t,s);
+  for (const [width,height] of [[375,667],[393,852],[320,568]]) {
+    const {page,errors,shot} = await phone(width,height,'inkrose',width===393);
+    const button = (name:string) => page.getByRole('button',{name,exact:true});
+    await button('项目').tap();
+    await page.locator('.project-card').tap();
+    await page.locator('.panel-head .tabs').getByText('共享板',{exact:true}).tap();
+    const input = page.locator('.board-footer textarea');
+    const strip = page.locator('.mention-strip');
+    const chips = strip.locator('button');
+    const text = '共享板草稿\n'.repeat(12)+'光标行';
+    await button('提及团队成员').tap();
+    await input.fill(text);
+    await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length,el.value.length));
+    await page.evaluate(() => {
+      Object.defineProperties(visualViewport!,{
+        height:{configurable:true,value:288},offsetTop:{configurable:true,value:23},
+      });
+      visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--viewport-height') === '288px');
+    await page.waitForFunction(() => {
+      const f = document.querySelector<HTMLTextAreaElement>('.board-footer textarea')!;
+      return f.scrollHeight - f.scrollTop - f.clientHeight < 2;
+    });
+    assert.equal(await chips.count(),10);
+    assert.equal(await chips.first().innerText(),'Alice');
+    assert.equal(await chips.first().getAttribute('aria-description'),'项目协调者');
+    assert.equal(await strip.locator('svg').count(),1);
+    assert.equal(await swipe(chips.first(),120,12,18),false);
+    await chips.first().tap();
+    await chips.nth(1).tap();
+    assert.equal(await strip.locator('[aria-pressed=true]').count(),2);
+    assert.ok(await input.evaluate(el => document.activeElement === el));
+    const box = (await strip.boundingBox())!;
+    assert.equal(new Set(await chips.evaluateAll(els=>els.map(el=>el.getBoundingClientRect().y))).size,1);
+    assert.ok(box.height <= 40);
+    const last = chips.last();
+    const gesture = async (sign:number) => {
+      const step = parseFloat(await strip.evaluate(el => (el as HTMLElement).style.getPropertyValue('--step')));
+      const x = box.x+box.width/2 - sign*step/2, y = box.y+box.height/2;
+      await page.mouse.move(x,y);
+      await page.mouse.down();
+      await page.mouse.move(x+sign*step,y,{steps:5});
+      await page.mouse.up();
+    };
+    await gesture(1);
+    await page.waitForFunction(() => {
+      const r = document.querySelector('.mention-strip')!;
+      return Math.abs(r.lastElementChild!.getBoundingClientRect().x - r.getBoundingClientRect().x)<1;
+    });
+    assert.equal(await strip.locator('[aria-pressed=true]').count(),2);
+    await last.tap();
+    await gesture(-1);
+    assert.equal(await strip.locator('[aria-pressed=true]').count(),3);
+    await shot('board-keyboard');
+    const field = (await input.boundingBox())!, send = (await page.locator('.board-footer .send').boundingBox())!;
+    assert.ok(box.y >= 23 && box.y+box.height <= field.y && field.y + field.height <= send.y && send.y+send.height <= 311);
+    await button('完成提及').tap();
+    assert.equal(await chips.count(),3);
+    assert.equal(await input.inputValue(), text);
+    assert.ok(await input.evaluate(el => document.activeElement === el));
+    await page.evaluate(() => {
+      Reflect.deleteProperty(visualViewport!, 'height');
+      Reflect.deleteProperty(visualViewport!, 'offsetTop');
+      visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await page.locator('.board-switch').waitFor();
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
+});
+
+test('iOS tabbed sheets use the visible page for swipes, keeping Back available from the left', {timeout:45000}, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const phone = await phoneFixture(t,s);
+  for (const [width,height] of [[375,667],[393,852]]) {
+    const {page, errors} = await phone(width,height,'inkrose',width===393);
+    const sheet = page.locator('dialog.app-sheet[open]');
+    const body = sheet.locator('.sheet-body:visible');
+    const selected = body.locator('[data-page-tabs]').first().locator('button[aria-pressed=true]');
+    const exercise = async (left: boolean) => {
+      await selected.waitFor();
+      const first = await selected.innerText();
+      assert.equal(await swipe(body,14,-115,width/2),false);
+      assert.ok(await swipe(body,-112,39,width/2));
+      const second = await selected.innerText();
+      assert.notEqual(second,first);
+      // A leftward swipe on the last tab, even from the right edge, stays put.
+      assert.ok(await swipe(body,-125,4,width-9));
+      assert.equal(await selected.innerText(),second);
+      assert.ok(await swipe(body,118,48,width/2));
+      assert.equal(await selected.innerText(),first);
+      if (left) assert.ok(await swipe(body,-118,20,width/2));
+      assert.ok(await swipe(body,142,20,left ? 43 : width/2));
+      await sheet.waitFor({state:'hidden'});
+    };
+    await page.locator('.mobile-inbox').tap();
+    await exercise(false);
+    await page.getByRole('button',{name:'我的',exact:true}).tap();
+    await page.getByRole('button',{name:'状态概览',exact:true}).tap();
+    await exercise(true);
+    await page.getByRole('button',{name:'缓存管理',exact:true}).tap();
+    await exercise(true);
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
+});
+
 test('iOS project panels return by level and sheets stay selectable only where intended', {timeout: 230000}, async t => {
   const s = await connected(t, Date.now, [], undefined, {chatEngines:engineFixture(t), harness:{}});
   t.after(() => s.server.close());
@@ -571,7 +686,13 @@ test('iOS project panels return by level and sheets stay selectable only where i
     await settle();
     assert.equal(await panel.getByLabel('关闭右栏').count(),0);
     await shot('bot-full');
-    assert.ok(await swipe(work, 160, 50));
+    const selected = tabs.locator('button[aria-pressed=true]');
+    assert.equal(await tabs.locator('button').count(),4);
+    assert.ok(await swipe(work,-125,23,width/2));
+    await tabs.locator('button').nth(1).and(selected).waitFor();
+    assert.ok(await swipe(work,128,34,width/2));
+    await tabs.locator('button').first().and(selected).waitFor();
+    assert.ok(await swipe(work, 160, 50,width/2));
     await panel.waitFor({state:'hidden'});
     await who.waitFor();
     await page.locator('.phone-head .project-route').click({button:'right'});

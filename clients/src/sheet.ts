@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type MouseEvent, type ReactElement, type RefObject } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { onPhoneBackground } from './usePhoneSwipe.ts';
+import { onPhoneBackground, verticalPan } from './usePhoneSwipe.ts';
+import { commitPage, pageSwipe, type TabDrag } from './phoneTabs.ts';
 
 const ios = () => document.documentElement.dataset.platform === 'ios';
 
@@ -97,7 +98,7 @@ export function useLocalSheet(ref: RefObject<HTMLDialogElement | null>, visible:
 }
 
 type Drag = {
-  x: number; y: number; target: Element; axis?: 'x' | 'y'; distance: number;
+  x: number; y: number; target: Element; axis?: 'x' | 'y'; distance: number; turn?: TabDrag; direction?: number;
   samples: { time: number; distance: number }[];
 };
 
@@ -124,12 +125,14 @@ export function useSheetHandle(
         exit.onfinish = null;
         exit.cancel();
       }
+      drag?.turn?.clear();
       exit = drag = pointer = undefined;
       el.classList.remove('pulling');
       el.style.removeProperty('translate');
     };
+    const body = () => el.querySelector<HTMLElement>('.sheet-body:not([hidden])');
     const begin = (target: Element, x: number, y: number, at: number) => {
-      if (exit || target === el || target.closest('input,textarea,select,[role=slider],[contenteditable=true],.swatches,.swipe-buttons,.palette-rail') ||
+      if (exit || target === el || target.closest('input,textarea,select,[role=slider],[contenteditable=true],.swatches,.swipe-buttons,.palette-rail,canvas,.relation-map,.orbit') ||
           window.getSelection()?.isCollapsed === false) return;
       drag = { target, x, y, distance: 0, samples: [{time: at, distance: 0}] };
     };
@@ -139,19 +142,24 @@ export function useSheetHandle(
       if (!drag.axis) {
         if (Math.max(Math.abs(dx), Math.abs(dy)) <= 8) return;
         if (dy > Math.abs(dx) * 1.25 && !scrollable(drag.target, el, 0)) drag.axis = 'y';
-        else if (ios() && Math.abs(dx) > Math.abs(dy) * 1.25 &&
-          (dx > 0 ? drag.x <= 28 : innerWidth - drag.x <= 28) && !scrollable(drag.target, el, dx)) {
+        else if (ios() && !verticalPan(dx, dy) && !scrollable(drag.target, el, dx)) {
           if (Math.abs(dx) <= 10) return;
+          const turn = pageSwipe(el, drag.x, dx, body);
+          if (turn && turn !== 'back') drag.turn = turn;
+          // Untabbed sheets retain their two edge shortcuts.
+          if (!turn && (dx > 0 ? drag.x > 28 : innerWidth - drag.x > 28)) return reset();
           drag.axis = 'x';
+          drag.direction = Math.sign(dx);
         } else return reset();
-        el.classList.add('pulling');
+        if (!drag.turn) el.classList.add('pulling');
       }
       if (event.cancelable) event.preventDefault();
       const horizontal = drag.axis === 'x';
-      const dir = drag.x <= 28 ? 1 : -1;
+      const dir = drag.direction ?? 1;
       const px = drag.distance = Math.max(0, horizontal ? dx * dir : dy);
       drag.samples.push({time:event.timeStamp, distance:px});
       while (drag.samples.length > 1 && drag.samples[0].time < event.timeStamp - 80) drag.samples.shift();
+      if (drag.turn) return drag.turn.move(px);
       el.style.translate = horizontal ? dir * Math.min(48, px * .42) + 'px 0' : '0 ' + px + 'px';
     };
     const finish = (event: Event) => {
@@ -161,6 +169,12 @@ export function useSheetHandle(
       const first = drag.samples[0], dt = event.timeStamp - first.time;
       const px = drag.distance, speed = dt > 0 && dt <= 80 ? (px - first.distance) / dt : 0;
       const horizontal = drag.axis === 'x';
+      if (drag.turn) {
+        const turn = drag.turn;
+        drag = undefined;
+        pointer = undefined;
+        return turn.finish(commitPage(el.clientWidth, px, speed));
+      }
       const commit = horizontal ? px >= 56 || (px >= 28 && speed >= .5) : px >= 68 || (px >= 32 && speed >= .55);
       drag = undefined;
       pointer = undefined;

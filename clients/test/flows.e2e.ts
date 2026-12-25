@@ -884,7 +884,11 @@ test(
   { timeout: 40000 },
   async (t) => {
     const { p, sheet, button, mark, closed, sid, l, shot, size } = await open(t);
-    const openStudio = () => button('形象工坊').click();
+    const openStudio = async () => {
+      await button('形象工坊').click();
+      // The outgoing quick picker contains the same named presets.
+      await sheet.locator('.pet-stage').waitFor();
+    };
     const draft = () => sheet.locator('.pet-stage img').getAttribute('src');
     const original = l.appearance(l.actor(sid)!);
     await button('成员设置').click();
@@ -930,7 +934,8 @@ test(
     await button('切换明暗').click();
     await button('成员设置').click();
     await button('新建 Worker').click();
-    await sheet.getByLabel('名字').fill('检查员');
+    // Both forms have a name field while the previous view is captured.
+    await p.locator('dialog.sheet-newWorker[open] .sheet-body:not([hidden])').getByLabel('名字').fill('检查员');
     await sheet.getByLabel('随身工具').selectOption('lens');
     await openStudio();
     await sheet.locator('.pet-poses').getByRole('button', { name: '工作' }).click();
@@ -985,6 +990,7 @@ test(
     await team.selectOption({ label: '科研探索' });
     await sheet.locator('.branch-row button').first().click();
     await button('形象工坊').click();
+    await sheet.locator('.pet-stage').waitFor();
     await button('薄荷星').click();
     await button('使用此形象').click();
     await sheet.locator('summary').filter({ hasText: '团队模板' }).click();

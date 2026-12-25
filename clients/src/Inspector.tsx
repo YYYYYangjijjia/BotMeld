@@ -779,16 +779,12 @@ export function Inspector({
             {controls}
           </header>
           <header className="panel-head" hidden={half}>
-            <div className="tabs scroll" ref={strip} role="group" aria-label={tr("工作栏页面")}>
-              {options.map((p) => (
-                <button
-                  key={p}
-                  aria-pressed={tab === p}
-                  onClick={() => show(p)}
-                >
-                  {!project && p === 'members' ? (locale()==='en'?tr('工作者'):'Worker') : tabs[p]}
-                </button>
-              ))}
+            <div className="tabs scroll" data-page-tabs ref={strip} role="group" aria-label={tr("工作栏页面")}>
+              {options.map(p => {
+                const label = !project && p === 'members' ? (locale()==='en'?tr('工作者'):'Worker') : tabs[p];
+                return <button key={p} aria-pressed={tab === p} onClick={() => show(p)}
+                  data-tab-label={phone ? label : undefined}>{label}</button>;
+              })}
             </div>
           </header>
         </div>

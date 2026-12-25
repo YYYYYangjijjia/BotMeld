@@ -402,7 +402,7 @@ function Inbox() {
     }});
   return (
     <div className="form sheet-sections">
-      <div className="segments">
+      <div className="segments" data-page-tabs>
         <button aria-pressed={!history} onClick={() => past(false)}>
           {tr("待办与提醒")}
         </button>

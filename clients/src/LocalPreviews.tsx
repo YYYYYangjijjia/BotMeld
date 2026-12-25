@@ -320,7 +320,7 @@ export function LocalPreviews({ sid }: { sid?: string }) {
         <>
           {result.history && <Budget history result={result.history} retry={retry} />}
           {result.preview && <Budget history={false} result={result.preview} retry={retry} />}
-          <div className="segments">
+          <div className="segments" data-page-tabs>
             {(Object.keys(views) as GroupBy[]).map((mode) => (
               <button
                 key={mode}

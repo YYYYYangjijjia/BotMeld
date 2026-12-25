@@ -373,7 +373,7 @@ export function MonitorCenter({ connections = false }: { connections?: boolean }
   const live = items.filter((m) => m.settings);
   return (
     <div className="form monitor-center">
-      <div className="segments">
+      <div className="segments" data-page-tabs>
         <button aria-pressed={!services} onClick={() => switchTo(false)}>
           {tr("状态概览")}
         </button>
