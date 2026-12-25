@@ -245,6 +245,13 @@ export class Messages {
     return !!m && m.source === 'user' && this.valid(m, ref);
   }
 
+  attachmentThumbnail(ref: Material) {
+    const m = this.get(ref.sessionId, ref.messageId)?.message;
+    if (!m || m.source !== 'user' || m.hidden || m.withdrawn || !m.attachments?.some(f => f.id === ref.id))
+      throw new Fault('attachment_not_found', 404);
+    return this.uploads.thumbnail(ref);
+  }
+
   // A directed response is visible where the human sent it, without
   // sending it through that Bot's model as a second, unrelated chat turn.
   // Delivery and effect are tracked by the referenced request.

@@ -104,11 +104,12 @@ const components: Components = {
 };
 const plugins = [remarkGfm];
 const withFiles = [remarkGfm, fileLinks];
+const chatFiles = [remarkGfm, () => fileLinks({ chat: true })];
 export const Rich = memo(function Rich({ text, links = false, speaker }: { text: string; links?: boolean; speaker?: Member }) {
   return (
     <div className="rich">
       <ReportSpeaker value={speaker}>
-        <Markdown components={components} remarkPlugins={links ? withFiles : plugins} skipHtml>
+        <Markdown components={components} remarkPlugins={!links ? plugins : speaker ? withFiles : chatFiles} skipHtml>
           {text}
         </Markdown>
       </ReportSpeaker>

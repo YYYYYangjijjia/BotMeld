@@ -8,6 +8,7 @@ import {
   Eye,
   EyeOff,
   History,
+  Mail,
   MessageSquare,
   MoreHorizontal,
   Pencil,
@@ -98,6 +99,15 @@ export function ArchiveUndo() {
   );
 }
 
+export function MarkUnread({ member: m, done }: { member: Member; done?: () => void }) {
+  const { client } = useUI();
+  if (!assistant(m) || m.departure) return null;
+  return <Row icon={Mail} titleText={tr('标记为未读')} tail={null} onClick={() => {
+    client.markUnread(m);
+    done?.();
+  }} />;
+}
+
 export function ContactMenu({ member: m }: { member: Member }) {
   const { api, back, online, home } = useUI();
   const nested = m.scope.kind === 'project' &&
@@ -107,7 +117,8 @@ export function ContactMenu({ member: m }: { member: Member }) {
     <section className="form">
       <h3 className="clip">{m.name}</h3>
       <LocalCacheLink sid={m.sessionId} />
-      <Row
+      <MarkUnread member={m} done={back} />
+      {home.conversationPins && <Row
         icon={m.pinned ? PinOff : Pin}
         titleText={nested ? (m.pinned ? tr('取消项目内置顶') : tr('在项目内置顶'))
           : (m.pinned ? tr('取消置顶') : tr('置顶'))}
@@ -117,7 +128,7 @@ export function ContactMenu({ member: m }: { member: Member }) {
           await api.post('work', { kind: 'pinConversation', sessionId: m.sessionId, pinned: !m.pinned });
           back();
         })}
-      />
+      />}
     </section>
   );
 }

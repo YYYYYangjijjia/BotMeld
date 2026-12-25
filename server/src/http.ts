@@ -319,6 +319,19 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         if(!peer.manage)throw new Fault('device_admin_required',403);
         return json(response,200,app.protectionDecision(data,peer.id));
       }
+      if (pathname === '/v1/attachments' && record(data) && data.kind === 'putThumbnail') {
+        if (Object.keys(data).some(k => !['kind', 'id', 'content'].includes(k))) throw new Fault('invalid_query', 400);
+        return json(response, 200, await app.uploads.putThumbnail(peer.id, data.id, data.content, recheck));
+      }
+      if (pathname === '/v1/attachments' && record(data) && data.kind === 'thumbnail') {
+        if (Object.keys(data).some(k => !['kind', 'sessionId', 'messageId', 'id'].includes(k)))
+          throw new Fault('invalid_query', 400);
+        const result = app.messages.attachmentThumbnail({
+          sessionId: safeId(data.sessionId), messageId: safeId(data.messageId), id: safeId(data.id),
+        });
+        recheck();
+        return json(response, 200, result);
+      }
       if (pathname === '/v1/file-link') {
         if (!record(data) || typeof data.path !== 'string' || typeof data.preview !== 'boolean' ||
             Object.keys(data).some(k => !['path', 'memberId', 'preview', 'generated'].includes(k)))

@@ -34,6 +34,56 @@ const msg = (id: string, attachments: string[], sessionId = 'alice') => ({
 });
 type List = ReturnType<Uploads['list']>;
 
+test('only the sender can attach a separate preview, never an engine input or original read', async t => {
+  const { app, pair, server, admin, chat, state, replies } = await connected(t);
+  t.after(() => server.close());
+  await chat('alice', 'check-config');
+  await until(() => replies('alice').length && !state('alice')?.active);
+  await app.command({ kind: 'pause', id: 'pause', sessionId: 'alice' });
+  const { c } = await pair('ios');
+  const sharp = (await import('sharp')).default;
+  const image = await sharp({ create: { width: 900, height: 450, channels: 3, background: 'blue' } }).jpeg().toBuffer();
+  const id = upload(app, 'alice', 'photo.JPG', image);
+  const bad = upload(app, 'alice', 'broken.png', Buffer.from('<svg/>'));
+  const params = { kind: 'thumbnail', id, sessionId: 'alice', messageId: 'picture' };
+  const preview = (data = params) => request<{id:string; thumbnail?:string}>(c, path, data);
+  const small = await sharp(image).resize(416).webp().toBuffer();
+  const put = { kind: 'putThumbnail', id, content: small.toString('base64') };
+  assert.equal((await request<{ attachmentThumbnails: boolean }>(c, '/workspace')).attachmentThumbnails, true);
+  await assert.rejects(preview(), /attachment_not_found/);
+  await assert.rejects(request(c, path, put), /attachment_not_found/);
+  await assert.rejects(request(admin, path, { ...put, content: Buffer.from('<svg/>').toString('base64') }), /invalid_attachment/);
+  const wide = await sharp(image).resize(4200, 100).webp().toBuffer();
+  await assert.rejects(request(admin, path, { ...put, content: wide.toString('base64') }), /invalid_attachment/);
+  await assert.rejects(request(admin, path, { ...put, content: 'A'.repeat(240000) }), /invalid_attachment/);
+  const used = app.uploads.list('server').used;
+  await request(admin, path, put);
+  await request(admin, path, put);
+  assert.equal(app.uploads.list('server').used, used + small.length);
+  await assert.rejects(preview(), /attachment_not_found/);
+  await request(admin, '/messages', msg('picture', [id, bad]));
+  await assert.rejects(request(c, path, put), /attachment_not_found/);
+  await assert.rejects(request(admin, path, { ...put, content: image.toString('base64') }), /attachment_conflict/);
+  const before = app.uploads.list('server');
+  await assert.rejects(request(c, path, params, true), /unauthorized/);
+  await assert.rejects(preview({ ...params, sessionId: 'bob' }), /attachment_not_found/);
+  await assert.rejects(preview({ ...params, messageId: 'other' }), /attachment_not_found/);
+  const result = await preview();
+  assert.equal(result.id, id);
+  assert.equal(result.thumbnail, put.content);
+  const meta = await sharp(Buffer.from(result.thumbnail!, 'base64')).metadata();
+  assert.deepEqual([meta.format, meta.width, meta.height], ['webp', 416, 208]);
+  assert.deepEqual(await preview({ ...params, id: bad }), {id: bad});
+  assert.deepEqual(app.uploads.list('server'), before);
+  assert.deepEqual(app.uploads.taskPrompt([params]).files, [{id, name: 'photo.JPG', bytes: image.length, type:'jpg'}]);
+  assert.equal(app.uploads.image(params), 'data:image/jpeg;base64,' + image.toString('base64'));
+  await request(admin, '/messages', { ...params, kind: 'withdraw', id: 'withdraw_picture', version: 1 });
+  await assert.rejects(preview(), /attachment_not_found/);
+  const current = app.uploads.list('server').items.find(i => i.id === id)!;
+  await request(admin, path, {kind:'remove', id, version:current.version});
+  assert.equal(app.uploads.list('server').used, used - image.length);
+});
+
 test('only the sending device and conversation can bind a staged upload, partial retries and message replay are safe', async (t) => {
   const { app, pair, admin, server, replies, state, store } = await connected(t);
   t.after(() => server.close());

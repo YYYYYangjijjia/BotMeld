@@ -34,15 +34,16 @@ export function previewOrigin(member?: Member, projectId?: string): Origin {
 }
 
 // Files are private to the current native pairing. Never persist paths, URLs or
-// credentials in the metadata. The first line is followed by the original bytes.
+// credentials in the metadata. The first line is followed by the verified bytes.
 function metadata(line: string) {
   try {
-    const { name, checksum, key, bot, project, session } = JSON.parse(line);
+    const { name, checksum, key, bot, project, session, sourceHash } = JSON.parse(line);
     if (typeof name === 'string' && typeof checksum === 'string')
       return {
         name,
         checksum,
         key,
+        sourceHash,
         session: typeof session === 'string' ? session : undefined,
         bot: typeof bot === 'string' ? bot : undefined,
         project: typeof project === 'string' ? project : undefined,
@@ -133,49 +134,75 @@ export function setPreviewLimit(api: Api, amount: number) {
   });
 }
 
-// Only after current authorization and version checks may the caller use a hit.
+type PreviewSize = number | 'thumbnail';
+const cacheKey = (identity: unknown[], size: PreviewSize) =>
+  hash(encoder.encode(JSON.stringify([1, ...identity, size])));
+
+async function readEntry(api: Api, key: string, size: PreviewSize) {
+  const cached = await command(api, { kind: 'read', key }).catch(() => null);
+  if (!(cached instanceof Uint8Array)) return;
+  const end = cached.subarray(0, 1024).indexOf(10);
+  const head = end > 0 && metadata(new TextDecoder().decode(cached.subarray(0, end)));
+  if (!head || head.key !== key) return;
+  const bytes = cached.subarray(end + 1);
+  if (size === 'thumbnail' ? !bytes.length || bytes.length > 256 * 1024 : bytes.length !== size) return;
+  if (hash(bytes) === head.checksum) return { head, bytes };
+}
+
+// Only immutable, submitted images have an identity available in offline
+// history. The native store is already scoped to the paired instance/device.
+type Picture = { id: string; name: string; bytes: number; removed?: boolean };
+export function pictureIdentity(session: string, message: string, file: Picture) {
+  return ['sent-image', session, message, file.id, file.name, file.bytes];
+}
+
+export async function localPicture(api: Api, session: string, message: string, file: Picture,
+  variant: 'thumbnail' | 'original', valid: () => boolean) {
+  if (!session || !message || file.removed || !valid() || !api.platform.previewCache) return;
+  const epoch = generation;
+  const size = variant === 'thumbnail' ? 'thumbnail' : file.bytes;
+  const entry = await readEntry(api, cacheKey(pictureIdentity(session, message, file), size), size);
+  if (entry && epoch === generation && valid() && entry.head.session === previewTag(session)) return entry.bytes;
+}
+
+// Generic file requests still require current authorization and version checks.
 // A full disk, OS eviction or a damaged entry must not break an online preview.
 export async function cachedPreview(
   api: Api,
   identity: unknown[],
   name: string,
-  size: number,
+  size: PreviewSize,
   valid: () => boolean,
   authorize: () => Promise<void>,
   download: () => Promise<Uint8Array<ArrayBuffer>>,
-  { expectedHash, origin = {} }: { expectedHash?: string; origin?: Origin } = {},
+  { expectedHash, sourceHash, origin = {} }: { expectedHash?: string; sourceHash?: string; origin?: Origin } = {},
 ) {
   if (!valid()) throw Error('connection_lost');
   if (!api.platform.previewCache) return download();
   const epoch = generation;
-  const key = hash(encoder.encode(JSON.stringify([1, ...identity, size])));
-  const cached = await command(api, { kind: 'read', key }).catch(() => null);
+  const key = cacheKey(identity, size);
+  const entry = await readEntry(api, key, size);
   if (!valid()) throw Error('connection_lost');
   let reuse: Uint8Array<ArrayBuffer> | undefined;
-  if (cached instanceof Uint8Array && epoch === generation) {
-    const end = cached.subarray(0, 1024).indexOf(10);
-    const head = end > 0 && metadata(new TextDecoder().decode(cached.subarray(0, end)));
-    if (head && head.key === key && cached.length === size + end + 1) {
-      const bytes = cached.subarray(end + 1);
-      if ((!expectedHash || expectedHash === head.checksum) && hash(bytes) === head.checksum) {
-        await authorize();
-        if (!valid()) throw Error('connection_lost');
-        if (epoch === generation) {
-          // Upgrade legacy headers on the next authorized hit. Shared project
-          // files keep one copy and the first known originating Bot.
-          if (head.session || (head.bot && head.bot !== origin.bot) ||
-              (head.project && head.project !== origin.project) ||
-              (!origin.session && (!origin.bot || head.bot) && (!origin.project || head.project))) return bytes;
-          origin = { ...origin, bot: head.bot ?? origin.bot, project: head.project ?? origin.project };
-          reuse = bytes;
-        }
-      }
+  if (entry && epoch === generation && (!expectedHash || expectedHash === entry.head.checksum) &&
+      (!sourceHash || sourceHash === entry.head.sourceHash)) {
+    const { head, bytes } = entry;
+    await authorize();
+    if (!valid()) throw Error('connection_lost');
+    if (epoch === generation) {
+      // Upgrade legacy headers on the next authorized hit. Shared project
+      // files keep one copy and the first known originating Bot.
+      if (head.session || (head.bot && head.bot !== origin.bot) ||
+          (head.project && head.project !== origin.project) ||
+          (!origin.session && (!origin.bot || head.bot) && (!origin.project || head.project))) return bytes;
+      origin = { ...origin, bot: head.bot ?? origin.bot, project: head.project ?? origin.project };
+      reuse = bytes;
     }
   }
   const bytes = reuse ?? (await download());
   if (!valid()) throw Error('connection_lost');
   const header = encoder.encode(
-    JSON.stringify({ key, name, checksum: expectedHash ?? hash(bytes), ...origin }) + '\n',
+    JSON.stringify({ key, name, checksum: expectedHash ?? hash(bytes), sourceHash, ...origin }) + '\n',
   );
   if (header.length <= 1024 && epoch === generation) {
     await serialize(async () => {

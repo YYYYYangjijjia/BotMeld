@@ -152,6 +152,21 @@ type Candidate = {
   version?: number;
   keywords?: string;
 };
+
+// Format reference only. Keep examples out of the automatic shortlist,
+// registered tool schemas and normal conversation context.
+const gallery: Candidate = {
+  kind: 'system',
+  id: 'image_gallery',
+  name: 'image_gallery',
+  description: 'BotMeld 多图控件 图集排版 图片分组 · chat image galleries',
+  use: 'Markdown in the reply. Adjacent images group automatically. Interleave prose, single images and galleries in reading order. ' +
+    'Start each group with e.g. ![Before](<a.png> "gallery:16:9 pair") ![After](<b.png>). Use short captions. ' +
+    'Choose 1:1, 4:3, 3:4, 16:9 or 9:16. Optional compact shows 3 across, pair 2, detail 1 (landscape only). ' +
+    'For uncropped detail next to other images use ![Detail](<c.png> "inline").',
+};
+
+export const galleryHint = 'For optional multi-image layouts see capability_search({query:"' + gallery.id + '"}).';
 type Known = { summary: string; known: string[] };
 const stamp = (id: string, version: number) => digest([id, version]).slice(0, 20);
 const keyOf = (c: Candidate) =>
@@ -191,12 +206,16 @@ export class Discovery {
       )
       .run();
   }
-  private catalog(m: Member, s: State, names: Set<string>, explicit: boolean) {
+  private catalog(m: Member, s: State, names: Set<string>, query?: string) {
     membership(this.l, m);
+    // A direct formatting lookup needs no extension inventory or unrelated matches.
+    if (query === gallery.id) return [gallery];
+    const explicit = query !== undefined;
     const selected = s.active && this.work.board.routines.scope(m, s.active.turnId);
     const all: Candidate[] = [];
     const tools = this.work.connections?.discover(m) ?? [];
     if (explicit) {
+      if (/galler(?:y|ies)|多图|组图|图集|图片分组/i.test(query)) all.push(gallery);
       for (const service of this.work.connections?.unavailable(m) ?? [])
         all.push({
           kind: 'service',
@@ -320,7 +339,8 @@ export class Discovery {
           throw new Fault('stale_turn', 409);
         const offset = Number(a.offset ?? 0);
         if (!Number.isSafeInteger(offset) || offset < 0) throw new Fault('invalid_offset', 400);
-        const hits = this.rank(inputText(a.query, 220), this.catalog(m, s, names, true), m);
+        const query = inputText(a.query, 220);
+        const hits = this.rank(query, this.catalog(m, s, names, query), m);
         const page = hits.slice(offset, offset + 6);
         const key = this.key(s);
         if (key) {
@@ -379,7 +399,7 @@ export class Discovery {
     const prev = this.prior(key);
     let all: Candidate[];
     try {
-      all = this.catalog(m, s, names, false);
+      all = this.catalog(m, s, names);
     } catch (error) {
       // A departing member may still receive a final control message.
       if (

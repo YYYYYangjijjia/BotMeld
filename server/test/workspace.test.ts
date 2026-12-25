@@ -4,6 +4,39 @@ import { connected, request } from './connected.ts';
 import { workspace, timeline } from '../src/workspace.ts';
 import { until } from './util.ts';
 
+test('manual unread is one shared mark, scoped to a Bot and cleared only by a matching visit', async t => {
+  const { app, admin, pair, server, w, cmd, l } = await connected(t);
+  t.after(() => server.close());
+  w.register('anna', 'Anna');
+  const { c, id } = await pair('ios');
+  const mark = async (peer: typeof c) => {
+    const home = await request<ReturnType<typeof workspace>>(peer, '/workspace');
+    assert.ok(home.conversationUnread);
+    const member = home.members.find(m => m.sessionId === 'anna')!;
+    return 'unreadMark' in member ? member.unreadMark : undefined;
+  };
+  const first = { id: 'firstMark', kind: 'markConversationUnread', sessionId: 'anna' };
+  const second = { ...first, id: 'secondMark' };
+  await request(c, '/work', first);
+  assert.equal(await mark(admin), first.id);
+  await request(admin, '/work', second);
+  await request(c, '/work', first); // Lost acknowledgement, same operation.
+  const clear = { id: 'olderVisit', kind: 'clearUnreadMark', sessionId: 'anna', mark: first.id };
+  await request(c, '/work', clear);
+  assert.equal(await mark(c), second.id);
+  assert.equal(await mark(admin), second.id);
+  assert.ok(!('unreadMark' in l.profile(l.member('anna'))));
+  assert.equal(app.inbox.page(id).items.length, 0);
+  assert.equal(app.messages.page('anna').messages.length, 0);
+  await request(c, '/work', { ...clear, id: 'visit', mark: second.id });
+  await request(admin, '/work', second);
+  assert.equal(await mark(admin), undefined);
+  const worker = cmd('anna', 'worker', { name: 'Reader' });
+  assert.throws(() => cmd(worker.sessionId, first.kind), /invalid_member/);
+  cmd('solo', 'chat', { name: 'Solo' });
+  assert.throws(() => cmd('solo', first.kind), /bot_required/);
+});
+
 test('desktop quick chats stay outside the work directory and switch only to supported models at idle', async (t) => {
   const { app, admin, server } = await connected(t);
   t.after(() => server.close());

@@ -1,7 +1,7 @@
 import { tr } from './locale.ts';
 import { createElement, lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Empty, Loading } from './shared.tsx';
-import { PicturePreview } from './LinkedMedia.tsx';
+import { PicturePreview } from './PhotoViewer.tsx';
 import { Rich } from './Rich.tsx';
 import { decodeText, formatJson, mime, tablePreview, textLimit } from './file-types.ts';
 import './file-preview.css';

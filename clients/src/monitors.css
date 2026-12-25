@@ -317,6 +317,82 @@
 .mon-grid {
   gap: 10px;
 }
+/* Only MonitorCenter below 760px. The dock and message rail share .mon-mini. */
+.mon-grid[data-mobile] {
+  flex: none;
+  & > .mon-cell {
+    width: 100%;
+    aspect-ratio: 1.4;
+    min-height: 116px;
+  }
+  & > [data-kind='host'] {
+    grid-column: 1 / -1;
+    aspect-ratio: 3.7;
+    min-height: 90px;
+  }
+  /* Count just the paired cards, including when the host is disabled. */
+  & > :last-child:nth-child(odd of :not([data-kind='host'])) {
+    grid-column: 1 / -1;
+    aspect-ratio: 2.9;
+  }
+  & .mon-card {
+    padding: 11px 10px 9px;
+    justify-content: space-between;
+    gap: 5px;
+    line-height: 1.25;
+    font-size: 14px;
+  }
+  & .mon-name {
+    min-height: 19px;
+    padding-right: 36px;
+  }
+  & > :not([data-kind='host']) .mon-name {
+    font-size: 13px;
+    gap: 5px;
+    & svg { display: none; }
+    & .mon-dot { order: -1; }
+  }
+  & .mon-cell > .mon-pin {
+    inset: 0 0 auto auto;
+    width: 42px;
+    height: 42px;
+    border-radius: 0;
+    background: transparent;
+    /* Only the tint is inset. All four corners stay tappable. */
+    &[aria-pressed='true']::before {
+      content: '';
+      position: absolute;
+      inset: 7px;
+      border-radius: 8px;
+      background: var(--tint);
+    }
+  }
+  & .mon-host {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+  & .mon-host > span {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    row-gap: 3px;
+  }
+  & .mon-track { height: 4px; grid-column: 1 / -1; }
+  & .mon-stats {
+    flex-flow: column nowrap;
+    align-items: stretch;
+    gap: 2px;
+  }
+  & .mon-host b { font-size: 16px; }
+  & .mon-stats b { font-size: 15.5px; letter-spacing: -.2px; }
+  & .mon-time { margin-top: 0; flex-wrap: nowrap; }
+  & .mon-card :is(small, time) { font-size: 12px; line-height: 1.25; }
+  & .mon-card small {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
 .mon-metric {
   display: grid;
   gap: 6px;

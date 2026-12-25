@@ -25,6 +25,7 @@ const defaultLimit = 512 * MiB;
 const maxCount = 64;
 const chunk = 256 * 1024;
 const day = 86_400_000;
+const previewLimit = 160 * 1024;
 
 type FileInfo = { id: string; name: string; bytes: number };
 export type Attachment = FileInfo & { removed?: true };
@@ -111,6 +112,9 @@ export class Uploads {
     CREATE TABLE IF NOT EXISTS upload_policy(
       id INTEGER PRIMARY KEY CHECK(id=1), capacity INTEGER NOT NULL, revision INTEGER NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS upload_previews(
+      id TEXT PRIMARY KEY, image BLOB NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS removed_uploads(id TEXT PRIMARY KEY) STRICT;`);
   }
   private directory(create = false) {
@@ -170,12 +174,14 @@ export class Uploads {
           'user',
         );
       }
+      this.store.db.prepare('DELETE FROM upload_previews WHERE id=?').run(r.id);
       this.store.db.prepare('DELETE FROM uploads WHERE id=?').run(r.id);
     });
     this.readers.delete(r.id);
   }
   private usage() {
-    const total = this.store.db.prepare('SELECT coalesce(sum(bytes),0) used, count(*) n FROM uploads').get()!;
+    const total = this.store.db.prepare(`SELECT coalesce(sum(bytes),0) +
+      (SELECT coalesce(sum(length(image)),0) FROM upload_previews) used, count(*) n FROM uploads`).get()!;
     return { used: Number(total.used), n: Number(total.n) };
   }
   present(file: Attachment) {
@@ -441,6 +447,50 @@ export class Uploads {
     if (!r?.stamp || r.messageId !== ref.messageId || r.sessionId !== ref.sessionId)
       throw new Fault('attachment_not_ready', 409);
     return r;
+  }
+
+  // Optional, write-once UI data. It has no attachment ID of its own, is never
+  // returned in taskPrompt/nativeImages and cannot be uploaded by another peer.
+  async putThumbnail(device: string, rawId: unknown, content: unknown, recheck: () => void) {
+    const id = key(rawId);
+    const owner = () => {
+      const row = this.find(id);
+      if (!row?.stamp || row.device !== device || !/\.(png|jpe?g|webp|gif|avif)$/i.test(row.name))
+        throw new Fault('attachment_not_found', 404);
+      return row;
+    };
+    const row = owner();
+    if (typeof content !== 'string' || !content || content.length > 4 * Math.ceil(previewLimit / 3))
+      throw new Fault('invalid_attachment', 400);
+    const image = Buffer.from(content, 'base64');
+    if (image.length > previewLimit || image.toString('base64') !== content || !imageMime(image))
+      throw new Fault('invalid_attachment', 400);
+    // Inspect only container metadata, never decode or resize the original.
+    const { default: sharp } = await import('sharp');
+    const info = await sharp(image, { limitInputPixels: 4_200_000 }).metadata().catch(() => undefined);
+    if (!info || info.width > 4096 || info.height > 4096 || (info.pages ?? 1) !== 1 ||
+        !['webp', 'jpeg', 'png'].includes(info.format)) throw new Fault('invalid_attachment', 400);
+    recheck();
+    if (owner().stamp !== row.stamp) throw new Fault('attachment_changed', 409);
+    const old = this.preview(id);
+    if (old) {
+      if (!old.equals(image)) throw new Fault('attachment_conflict', 409);
+      return { id };
+    }
+    if (this.usage().used + image.length > this.policy().limit) throw new Fault('attachment_quota', 507);
+    checkSpace(this.directory(), image.length);
+    this.store.db.prepare('INSERT INTO upload_previews(id,image) VALUES(?,?)').run(id, image);
+    return { id };
+  }
+
+  private preview(id: string) {
+    const row = this.store.db.prepare('SELECT image FROM upload_previews WHERE id=?').get(id);
+    return row && Buffer.from(row.image as Uint8Array);
+  }
+
+  thumbnail(ref: Material) {
+    const row = this.material(ref);
+    return this.use(row, () => ({ id: row.id, thumbnail: this.preview(row.id)?.toString('base64') }));
   }
 
   references(refs: Material[]) {

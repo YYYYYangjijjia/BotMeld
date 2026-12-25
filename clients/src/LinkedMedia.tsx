@@ -8,31 +8,23 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
-import { createPortal } from 'react-dom';
-import {
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  FileText,
-  ImageOff,
-  LoaderCircle,
-  Minus,
-  Plus,
-  X,
-} from 'lucide-react';
-import { value, type Member, type Results } from './api.ts';
+import { ChevronLeft, ChevronRight, Download, FileText, ImageOff, LoaderCircle, RefreshCw } from 'lucide-react';
+import type { Api, Member, Results } from './api.ts';
 import { useUI } from './context.ts';
-import { backdrop, closeSheet, showSheet } from './sheet.ts';
 import { mime } from './file-types.ts';
-import type { LinkTarget } from './file-links.ts';
-import { readProjectFile } from './files.ts';
-import { explain } from './errors.ts';
+import type { GalleryRatio, LinkTarget } from './file-links.ts';
+import { checkRaster, encode, readFile, readProjectFile, shrinkPicture, sizeLabel, type Part, type PendingPicture } from './files.ts';
+import { cachedPreview, localPicture, MiB, pictureIdentity, previewOrigin } from './preview-cache.ts';
+import { code, explain } from './errors.ts';
 import { tr } from './locale.ts';
+import { stripGlide } from './photoMotion.ts';
+import { hold, Photo, previewFormat, SaveMenu, Viewer, type ImageFile, type SmallImage } from './PhotoViewer.tsx';
 import './linked-media.css';
 
 export const ReportSpeaker = createContext<Member | undefined>(undefined);
-type ImageFile = { name: string; bytes: Uint8Array<ArrayBuffer> };
-type Detail = Results['fileLink'];
+type SentImage = { file: Part; messageId: string; label: string; caption: (open?: () => void) => ReactNode };
+type ImageTarget = LinkTarget | SentImage;
+const imageKey = (target: ImageTarget) => 'file' in target ? target.file.id : target.path;
 const nameOf = (target: LinkTarget) => target.path.split('/').at(-1)!;
 
 // Bound automatic traffic even when loading a long page of history.
@@ -54,311 +46,214 @@ function enqueue(job: () => Promise<void>) {
   };
 }
 
-function hold(action: () => void) {
-  let press: undefined | { x: number; y: number; timer: number };
-  function cancel() {
-    if (press) clearTimeout(press.timer);
-    press = undefined;
-  }
-  return {
-    cancel,
-    handlers: {
-      onContextMenu(e: React.MouseEvent) {
-        e.preventDefault();
-        e.stopPropagation();
-        cancel();
-        action();
-      },
-      onPointerDown(e: PointerEvent) {
-        cancel();
-        if (e.pointerType === 'mouse' || !e.isPrimary) return;
-        press = { x: e.clientX, y: e.clientY, timer: window.setTimeout(action, 500) };
-      },
-      onPointerMove(e: PointerEvent) {
-        if (press && Math.hypot(press.x - e.clientX, press.y - e.clientY) > 9) cancel();
-      },
-      onPointerUp: cancel,
-      onPointerLeave: cancel,
-      onPointerCancel: cancel,
+async function submittedImage(api: Api, speaker: Member, target: SentImage) {
+  const { items } = await api.call('attachments', { id: target.file.id });
+  const item = items[0];
+  if (!item?.ready || item.id !== target.file.id || item.sessionId !== speaker.sessionId ||
+      item.messageId !== target.messageId || item.bytes !== target.file.bytes || item.name !== target.file.name)
+    throw Error('attachment_changed');
+  return item;
+}
+
+function previewSource(bytes: Uint8Array) {
+  return 'data:image/' + previewFormat(bytes) + ';base64,' + encode(bytes);
+}
+
+async function localThumbnail(api: Api, speaker: Member, target: SentImage, valid: () => boolean) {
+  const small = await localPicture(api, speaker.sessionId, target.messageId, target.file, 'thumbnail', valid);
+  if (small) return previewSource(small);
+  // The two entries can be cleared or evicted independently.
+  const full = await localPicture(api, speaker.sessionId, target.messageId, target.file, 'original', valid);
+  if (full) return previewSource(await shrinkPicture(new Blob([full], { type: mime(target.file.name) })));
+}
+
+async function sentThumbnail(
+  api: Api, speaker: Member, target: SentImage, valid: () => boolean,
+  local: PendingPicture | undefined, remotePreview: boolean, requested: boolean,
+) {
+  const item = await submittedImage(api, speaker, target);
+  const bytes = await cachedPreview(
+    api, pictureIdentity(speaker.sessionId, target.messageId, item),
+    item.name + ' · ' + tr('缩略图'), 'thumbnail', valid,
+    async () => { /* submittedImage checked this binding immediately before lookup. */ },
+    async () => {
+      if (local) {
+        const small = await local;
+        if (small) return small;
+      }
+      if (!valid()) throw Error('connection_lost');
+      const defer = !requested && item.bytes > MiB;
+      if (remotePreview) {
+        const result = await api.call('upload', {
+          kind: 'thumbnail', sessionId: item.sessionId, messageId: item.messageId, id: item.id,
+        });
+        if (result.id !== item.id) throw Error('attachment_changed');
+        if ('thumbnail' in result && result.thumbnail)
+          return Uint8Array.from(atob(result.thumbnail), c => c.charCodeAt(0));
+      }
+      // Older messages may have no derivative. A large already-cached
+      // original can still supply a preview without a network transfer.
+      const full = await readFile(api, item, valid, () => {}, speaker, defer);
+      return shrinkPicture(new Blob([full], { type: mime(item.name) }));
     },
+    { origin: previewOrigin(speaker), sourceHash: item.hash },
+  );
+  return previewSource(bytes);
+}
+
+type BotLink = Omit<Results['fileLink'], 'thumbnail'>;
+type GalleryStart = { index: number; menu: boolean; tiles: HTMLButtonElement[]; files: ImageTarget[] };
+function makeAlbum() {
+  return {
+    tiles: new Map<HTMLButtonElement, ImageTarget>(),
+    previews: new Map<string, string>(),
+    links: new Map<string, BotLink>(),
+    pending: new Map<string, Promise<Uint8Array<ArrayBuffer>>>(),
   };
 }
+type Album = ReturnType<typeof makeAlbum>;
+const ReplyAlbum = createContext<Album | null>(null);
 
-function Modal({
-  label,
-  close,
-  children,
-  keypress,
-}: {
-  label: string;
-  close: () => void;
-  children: ReactNode;
-  keypress?: (key: string) => void;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const el = ref.current!;
-    showSheet(el);
-    return () => closeSheet(el);
-  }, []);
-  return createPortal(
-    <dialog
-      className="media-modal"
-      ref={ref}
-      aria-label={label}
-      onPointerDown={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        keypress?.(e.key);
-      }}
-      onCancel={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        close();
-      }}
-      onClick={(e) => {
-        e.stopPropagation();
-        if (backdrop(e)) close();
-      }}
-    >
-      {children}
-    </dialog>,
-    document.body,
-  );
+// Markdown may place several groups of images between paragraphs. Keep the
+// layout intact and collect only the pictures rendered by this one reply.
+export function ReplyPictures({ children }: { children: ReactNode }) {
+  const [album] = useState(makeAlbum);
+  return <ReplyAlbum value={album}>{children}</ReplyAlbum>;
 }
 
-function SaveMenu({ file, close }: { file: ImageFile; close: () => void }) {
-  const { api, say } = useUI();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const { saveFile, savePhoto } = api.platform;
-  async function save(photo: boolean) {
-    const run = photo ? savePhoto : saveFile;
-    if (!run || busy) return;
-    setBusy(true);
-    try {
-      if (value(await run(file.name, file.bytes))) say(photo ? tr('已保存到相册') : tr('已保存副本'));
-      close();
-    } catch (e) {
-      setError(explain(e));
-      setBusy(false);
-    }
+function botPicture(api: Api, speaker: Member, target: LinkTarget, link: BotLink,
+  valid: () => boolean, progress: (n: number) => void, cachedOnly = false) {
+  const { item, path, folder } = link;
+  const location = speaker.scope.kind === 'project' && !target.generated
+    ? { projectId: speaker.scope.id, folder }
+    : { memberId: speaker.id, generated: target.generated };
+  return readProjectFile(api, location, path, item, valid, progress, {
+    resolvedLink: true, source: speaker, cachedOnly,
+  });
+}
+
+// Use the existing versioned file cache for the original. CSS scales the
+// same bytes for the strip, without server transcoding or a second disk entry.
+async function botTile(api: Api, speaker: Member, target: LinkTarget, album: Album,
+  valid: () => boolean, online: boolean) {
+  const { links, pending } = album;
+  const link = online ? await api.call('fileLink', {
+    memberId: speaker.id, path: target.path, generated: target.generated, preview: false,
+  }) : links.get(target.path);
+  if (!link || !valid()) throw Error('preview_not_cached');
+  links.set(target.path, link);
+  let read = pending.get(target.path);
+  if (!read) {
+    read = botPicture(api, speaker, target, link, valid, () => {}, !online)
+      .finally(() => pending.delete(target.path));
+    pending.set(target.path, read);
   }
-  return (
-    <Modal label={tr('保存副本')} close={close}>
-      <div className="media-menu">
-        <strong className="clip">{file.name}</strong>
-        {savePhoto && (
-          <button disabled={busy} onClick={() => void save(true)}>
-            {tr('保存到相册')}
-          </button>
-        )}
-        {saveFile && (
-          <button disabled={busy} onClick={() => void save(false)}>
-            {savePhoto ? tr('存储到文件') : tr('另存为')}
-          </button>
-        )}
-        {!!error && <small role="alert">{error}</small>}
-        <button onClick={close}>{tr('取消')}</button>
-      </div>
-    </Modal>
-  );
+  const blob = new Blob([await read], { type: mime(link.item.name) });
+  await checkRaster(blob);
+  if (valid()) return URL.createObjectURL(blob);
 }
 
-type Point = { x: number; y: number };
-const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-export function Photo({ file, move }: { file: ImageFile; move: (delta: number) => void }) {
-  const { api } = useUI();
-  const [source, setSource] = useState<string>();
-  const [broken, fail] = useState(false);
-  const [menu, setMenu] = useState(false);
-  const [view, setView] = useState({ x: 0, y: 0, z: 1 });
-  const points = useRef(new Map<number, Point>());
-  const start = useRef<Point | undefined>(undefined);
-  const touch = useRef(hold(() => setMenu(true))).current;
-  const canSave = !!api.platform.saveFile;
-  const area = useRef<HTMLDivElement>(null);
-  const lastTap = useRef(0);
-  useEffect(() => {
-    const url = URL.createObjectURL(new Blob([file.bytes], { type: mime(file.name) }));
-    setSource(url);
-    return () => {
-      URL.revokeObjectURL(url);
-      touch.cancel();
-    };
-  }, [file, touch]);
-  function change(z: number, x = view.x, y = view.y) {
-    const clamp = (n: number, limit: number) => Math.min(limit, Math.max(-limit, n));
-    z = Math.max(1, Math.min(6, z));
-    setView({
-      z,
-      x: clamp(x, ((z - 1) * (area.current?.clientWidth ?? 0)) / 2),
-      y: clamp(y, ((z - 1) * (area.current?.clientHeight ?? 0)) / 2),
-    });
-  }
-  return (
-    <>
-      <div
-        className="photo-stage"
-        ref={area}
-        onWheel={(e) => {
-          e.stopPropagation();
-          change(view.z * (e.deltaY > 0 ? 0.83 : 1.2));
-        }}
-        onContextMenu={touch.handlers.onContextMenu}
-        onDoubleClick={() => change(view.z === 1 ? 2.5 : 1)}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          touch.handlers.onPointerDown(e);
-          const p = { x: e.clientX, y: e.clientY };
-          points.current.set(e.pointerId, p);
-          start.current = points.current.size === 1 ? p : undefined;
-        }}
-        onPointerMove={(e) => {
-          touch.handlers.onPointerMove(e);
-          const before = points.current.get(e.pointerId);
-          if (!before) return;
-          const p = { x: e.clientX, y: e.clientY };
-          points.current.set(e.pointerId, p);
-          if (points.current.size === 2) {
-            const other = [...points.current.values()].find((v) => v !== p)!;
-            change((view.z * distance(p, other)) / Math.max(1, distance(before, other)));
-          } else if (view.z > 1) change(view.z, view.x + p.x - before.x, view.y + p.y - before.y);
-        }}
-        onPointerCancel={() => {
-          touch.cancel();
-          points.current.clear();
-          start.current = undefined;
-        }}
-        onPointerUp={(e) => {
-          touch.cancel();
-          points.current.delete(e.pointerId);
-          const a = start.current;
-          start.current = undefined;
-          if (!a) return;
-          const dx = e.clientX - a.x,
-            dy = e.clientY - a.y;
-          if (view.z === 1 && Math.abs(dx) > 42 && Math.abs(dx) > 1.4 * Math.abs(dy)) move(dx < 0 ? 1 : -1);
-          if (e.pointerType !== 'mouse' && Math.hypot(dx, dy) < 8) {
-            if (Date.now() - lastTap.current < 300) change(view.z === 1 ? 2.5 : 1);
-            lastTap.current = Date.now();
-          }
-        }}
-      >
-        {broken
-          ? tr('原图暂时无法显示')
-          : source && (
-              <img
-                src={source}
-                onError={() => fail(true)}
-                alt={file.name}
-                draggable={false}
-                style={{ transform: 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.z + ')' }}
-              />
-            )}
-      </div>
-      <div className="photo-tools">
-        <button aria-label={tr('缩小图片')} onClick={() => change(view.z / 1.4)}>
-          <Minus />
-        </button>
-        <button onClick={() => change(1)}>{Math.round(view.z * 100)}%</button>
-        <button aria-label={tr('放大图片')} onClick={() => change(view.z * 1.4)}>
-          <Plus />
-        </button>
-        {canSave && (
-          <button aria-label={tr('保存副本')} onClick={() => setMenu(true)}>
-            <Download />
-          </button>
-        )}
-      </div>
-      {menu && canSave && <SaveMenu file={file} close={() => setMenu(false)} />}
-    </>
-  );
-}
-
-export function PicturePreview({ file, src, fail }: { file: ImageFile; src?: string; fail: () => void }) {
-  const [menu, open] = useState(false);
-  const [big, expand] = useState(false);
-  const press = useRef(hold(() => open(true))).current;
-  useEffect(() => () => press.cancel(), [press]);
-  return (
-    <>
-      <button
-        className="picture-preview"
-        type="button"
-        aria-label={tr('查看原图')}
-        {...press.handlers}
-        onClick={() => {
-          if (!menu) expand(true);
-        }}
-      >
-        <img className="file-view" src={src} alt={file.name} draggable={false} onError={fail} />
-      </button>
-      {menu && <SaveMenu file={file} close={() => open(false)} />}
-      {big && (
-        <Modal label={tr('查看原图')} close={() => expand(false)}>
-          <section className="photo-view">
-            <header>
-              <strong className="clip">{file.name}</strong>
-              <button aria-label={tr('关闭图片')} onClick={() => expand(false)}>
-                <X />
-              </button>
-            </header>
-            <Photo file={file} move={() => {}} />
-          </section>
-        </Modal>
-      )}
-    </>
-  );
-}
-
-function Thumb({
-  speaker,
-  target,
-  show,
-  revisions,
-}: {
-  speaker: Member;
-  target: LinkTarget;
-  show: (menu: boolean) => void;
-  revisions: Map<string, string>;
+function Thumb({ speaker, target, show, album }: {
+  speaker: Member; target: ImageTarget; album: Album;
+  show: (menu: boolean, tile: HTMLButtonElement) => void;
 }) {
-  const { api, online } = useUI();
+  const { api, online, client, home, data, say } = useUI();
+  const { previews, links } = album;
+  const reply = useContext(ReplyAlbum);
+  const auto = 'path' in target && !!(reply || target.generated);
   const el = useRef<HTMLButtonElement>(null);
-  const [detail, set] = useState<Detail>();
+  useLayoutEffect(() => {
+    const tile = el.current!;
+    album.tiles.set(tile, target);
+    return () => { album.tiles.delete(tile); };
+  }, [album, target]);
+  const [preview, set] = useState<string>();
   const [failed, fail] = useState(false);
+  const [waiting, wait] = useState(false);
+  const [requested, request] = useState(false);
+  const [attempt, retry] = useState(0);
   const latest = useRef(show);
   latest.current = show;
-  const press = useRef(hold(() => latest.current(true))).current;
+  const press = useRef(hold(() => latest.current(true, el.current!))).current;
+  const previewImage = () => show(false, el.current!);
   useEffect(() => () => press.cancel(), [press]);
+  // Retain originals on disk, not in the renderer for the whole transcript.
   useEffect(() => {
-    if (!online || detail) return;
+    if (!preview?.startsWith('blob:')) return;
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.at(-1)?.isIntersecting) {
+        set(undefined);
+        retry(n => n + 1);
+      }
+    }, { rootMargin: '480px 0px', scrollMargin: '320px 280px' });
+    observer.observe(el.current!);
+    return () => {
+      observer.disconnect();
+      if (previews.get(imageKey(target)) === preview) previews.delete(imageKey(target));
+      URL.revokeObjectURL(preview);
+    };
+  }, [preview, previews, imageKey(target)]);
+  useEffect(() => {
+    if (preview || (!online && !('file' in target) && !auto)) return;
+    fail(false);
+    wait(false);
     let active = true,
       cancel: (() => void) | undefined;
+    const valid = () => active && client.snapshot().scopeVersion === data.scopeVersion &&
+      ('file' in target || client.snapshot().directoryRevision === data.directoryRevision) &&
+      client.snapshot().account === data.account;
+    const local = 'file' in target ? client.sentPicture(target.file.id) : undefined;
+    // Start just before the row enters the chat, including the next tile
+    // behind a nested horizontal clip on engines supporting scrollMargin.
+    const margin = 'file' in target
+      ? { rootMargin: '120px 0px', scrollMargin: '80px 112px' }
+      : { rootMargin: '160px', scrollMargin: '80px 112px' };
     const observer = new IntersectionObserver(
       (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        observer.disconnect();
+        if (!local && !entries[entries.length - 1].isIntersecting) {
+          cancel?.();
+          cancel = undefined;
+          return;
+        }
+        if (cancel) return;
         cancel = enqueue(async () => {
+          observer.disconnect();
           try {
-            const result = await api.call('fileLink', {
-              memberId: speaker.id,
-              path: target.path,
-              generated: target.generated,
-              preview: true,
-            });
-            if (active) {
-              if (result.item.revision) revisions.set(target.path, result.item.revision);
-              set(result);
-              fail(!result.thumbnail);
+            let thumbnail: string | undefined;
+            if ('file' in target) {
+              thumbnail = await localThumbnail(api, speaker, target, valid);
+              if (!thumbnail && online && valid())
+                thumbnail = await sentThumbnail(api, speaker, target, valid, local, !!home.attachmentThumbnails, requested);
+            } else if (auto) {
+              thumbnail = await botTile(api, speaker, target, album, valid, online);
+            } else {
+              const { thumbnail: encoded, ...link } = await api.call('fileLink', {
+                memberId: speaker.id,
+                path: target.path,
+                generated: target.generated,
+                preview: true,
+              });
+              if (!valid()) return;
+              links.set(target.path, link);
+              if (encoded) thumbnail = 'data:image/webp;base64,' + encoded;
             }
-          } catch {
-            if (active) fail(true);
+            if (valid()) {
+              if (thumbnail) previews.set(imageKey(target), thumbnail);
+              set(thumbnail);
+              fail(!thumbnail);
+            }
+          } catch (error) {
+            if (!valid()) return;
+            previews.delete(imageKey(target));
+            set(undefined);
+            if ('file' in target && error instanceof Error && error.message === 'preview_not_cached') wait(true);
+            else fail(true);
+          } finally {
+            if (online && local && 'file' in target && valid()) client.releaseSentPicture(target.file.id);
           }
         });
       },
-      { rootMargin: '160px' },
+      margin,
     );
     observer.observe(el.current!);
     return () => {
@@ -366,61 +261,114 @@ function Thumb({
       cancel?.();
       observer.disconnect();
     };
-  }, [online, detail, api, speaker.id, target.path, revisions]);
-  return (
+  }, [online, api, speaker.id, imageKey(target), album, requested, data.account, data.scopeVersion, attempt]);
+  const upload = 'file' in target;
+  const placeholder = (upload || auto) && (failed || !preview)
+    ? !online ? 'offline' : failed ? 'retry' : waiting ? 'download' : 'loading'
+    : undefined;
+  const label = placeholder === 'retry' ? tr('重试') : placeholder === 'offline' ? tr('等待连接')
+    : placeholder === 'loading' ? tr('正在读取附件') : upload ? tr('预览附件') : tr('查看原图');
+  const button = (
     <button
       type="button"
       className="chat-thumb"
+      data-placeholder={placeholder}
+      aria-busy={placeholder === 'loading' || undefined}
       ref={el}
-      {...press.handlers}
-      aria-description={nameOf(target)}
-      aria-label={tr('查看原图') + ' · ' + target.label}
-      onClick={() => show(false)}
+      {...(placeholder ? {} : press.handlers)}
+      aria-description={upload ? undefined : nameOf(target)}
+      aria-label={label + ' · ' + target.label}
+      onClick={e => {
+        if (!placeholder && !press.allowClick(e)) return;
+        if (placeholder === 'offline') return say(tr('本机没有缓存这张图片，联网后再试。'));
+        if (placeholder === 'loading') return;
+        if (placeholder === 'retry') {
+          previews.delete(imageKey(target));
+          set(undefined);
+          fail(false);
+          retry(n => n + 1);
+          return;
+        }
+        if (!waiting) return previewImage();
+        wait(false);
+        request(true);
+      }}
     >
-      <span>
-        {failed ? (
+      <span className={waiting ? 'load-picture' : undefined}>
+        {placeholder && placeholder !== 'download' ? (
+          <RefreshCw aria-hidden size={21} strokeWidth={1.55} className={placeholder === 'loading' ? 'spin' : ''} />
+        ) : failed ? (
           <ImageOff aria-label={tr('缩略图不可用')} />
-        ) : detail?.thumbnail ? (
-          <img src={'data:image/webp;base64,' + detail.thumbnail} alt={target.label} draggable={false} />
+        ) : waiting && upload ? (
+          <><Download size={18} />{sizeLabel(target.file.bytes)}</>
+        ) : preview ? (
+          <img src={preview} alt={target.label} draggable={false} decoding="async"
+            onLoad={e => { if (auto && e.currentTarget.naturalWidth * e.currentTarget.naturalHeight > 40_000_000) fail(true); }}
+            onError={() => fail(true)} />
         ) : (
           <LoaderCircle className="spin" />
         )}
       </span>
-      <span className="clip">{target.label}</span>
+      {!upload && <span className="clip">{target.label}</span>}
     </button>
   );
+  if (!upload) return button;
+  return <span className="sent-image">
+    {button}
+    {target.caption(online ? undefined : previewImage)}
+  </span>;
 }
 
 function Gallery({
   speaker,
-  files,
   first,
   close,
-  revisions,
+  album,
 }: {
   speaker: Member;
-  files: LinkTarget[];
-  first: { index: number; menu: boolean };
+  first: GalleryStart;
   close: () => void;
-  revisions: Map<string, string>;
+  album: Album;
 }) {
-  const { api, client, data } = useUI();
+  const { api, client, data, home, online, phone } = useUI();
+  const { files, tiles } = first;
+  const { previews, links, pending } = album;
   const [index, go] = useState(first.index);
   const target = files[index];
-  const [file, set] = useState<ImageFile>();
+  const [full, loadFull] = useState(first.menu && !(phone && 'file' in target));
+  const [file, set] = useState<ImageFile | SmallImage>();
   const [error, fail] = useState('');
   const [progress, report] = useState(0);
   const [retry, again] = useState(0);
   const [saveOnly, menu] = useState(first.menu);
+  const [notice, notify] = useState('');
+  const interrupted = tr('下载中断，重试将重新下载。');
+  const download = () => {
+    notify('');
+    fail('');
+    report(0);
+    loadFull(true);
+  };
+  const nextIndex = (delta: number) => (index + delta + files.length) % files.length;
+  const neighbor = (delta: number) => previews.get(imageKey(files[nextIndex(delta)]));
   const move = (delta: number) => {
     if (files.length < 2) return;
     menu(false);
+    loadFull(false);
     set(undefined);
     report(0);
     fail('');
-    go((index + delta + files.length) % files.length);
+    notify('');
+    go(nextIndex(delta));
   };
   useEffect(() => {
+    const sent = 'file' in target;
+    if ((sent || !online) && file && 'bytes' in file) return;
+    if (sent && !online && full) {
+      loadFull(false);
+      if (file) notify(interrupted);
+      return;
+    }
     let active = true;
     const valid = () =>
       active &&
@@ -428,32 +376,78 @@ function Gallery({
       client.snapshot().directoryRevision === data.directoryRevision &&
       client.snapshot().account === data.account;
     void (async () => {
-      const { path, item, folder } = await api.call('fileLink', {
+      if ('file' in target) {
+        const { file: image, messageId } = target;
+        const original = await localPicture(api, speaker.sessionId, messageId, image, 'original', valid);
+        if (!valid()) return;
+        if (original) {
+          set({ name: image.name, bytes: original, underlay: previews.get(image.id) });
+          return;
+        }
+        if (!full) {
+          let preview = previews.get(image.id);
+          if (!preview) {
+            const small = await localPicture(api, speaker.sessionId, messageId, image, 'thumbnail', valid);
+            if (small) preview = previewSource(small);
+          }
+          if (!valid()) return;
+          if (!preview && online) preview = await sentThumbnail(
+            api, speaker, target, valid, client.sentPicture(image.id), !!home.attachmentThumbnails, false);
+          if (!valid()) return;
+          if (!preview) throw Error('preview_not_cached');
+          previews.set(image.id, preview);
+          fail('');
+          set({ name: image.name, preview, originalSize: image.bytes });
+          return;
+        }
+        // No partial files: downloadAttachment checks every offset and the
+        // final digest before the native store atomically replaces its entry.
+        const item = await submittedImage(api, speaker, target);
+        const current = () => valid() && client.snapshot().status === 'ready';
+        const bytes = await readFile(api, item, current, n => {
+          if (current()) report(n / item.bytes);
+        }, speaker);
+        if (current()) set({ name: item.name, bytes, underlay: previews.get(image.id) });
+        return;
+      }
+      const prior = links.get(target.path);
+      const link = online ? await api.call('fileLink', {
         memberId: speaker.id,
         path: target.path,
         generated: target.generated,
         preview: false,
-      });
-      const revision = revisions.get(target.path);
-      if (revision && revision !== item.revision) throw new Error('project_file_changed');
-      const location =
-        speaker.scope.kind === 'project' && !target.generated
-          ? { projectId: speaker.scope.id, folder }
-          : { memberId: speaker.id, generated: target.generated };
-      const bytes = await readProjectFile(api, location, path, item, valid, (n) =>
-        report(n / Math.max(1, item.bytes)),
-        { resolvedLink: true, source: speaker },
-      );
-      if (valid()) set({ name: item.name, bytes });
+      }) : prior;
+      if (!valid()) return;
+      if (!link) throw Error('preview_not_cached');
+      if (prior && (prior.item.revision !== link.item.revision || prior.path !== link.path || prior.folder !== link.folder))
+        throw Error('project_file_changed');
+      links.set(target.path, link);
+      const bytes = await (pending.get(target.path) ?? botPicture(api, speaker, target, link,
+        valid, n => report(n / Math.max(1, link.item.bytes)), !online));
+      if (valid()) {
+        fail('');
+        set({ name: link.item.name, bytes, underlay: previews.get(target.path) });
+      }
     })().catch((e) => {
-      if (valid()) fail(explain(e));
+      if (valid()) {
+        if (sent && full && file && 'preview' in file) {
+          notify(['connection_lost', 'stream_lost', 'timeout', 'dns_failed', 'gateway_busy'].includes(code(e))
+            ? interrupted : explain(e));
+          loadFull(false);
+          return;
+        }
+        set(undefined);
+        fail(code(e) === 'preview_not_cached'
+          ? online ? tr('缩略图不可用') : tr('本机没有缓存这张图片，联网后再试。') : explain(e));
+      }
     });
     return () => {
       active = false;
     };
   }, [
-    target.path,
-    target.generated,
+    index,
+    online,
+    'generated' in target ? target.generated : undefined,
     speaker.id,
     speaker.scope.id,
     speaker.scope.kind,
@@ -463,36 +457,39 @@ function Gallery({
     data.directoryRevision,
     data.account,
     retry,
+    full,
   ]);
-  if (saveOnly && file && api.platform.saveFile) return <SaveMenu file={file} close={close} />;
+  if (saveOnly && file && api.platform.saveFile)
+    return <SaveMenu file={file} close={close} original={online ? () => { menu(false); download(); } : undefined} />;
   return (
-    <Modal
-      label={tr('查看原图')}
+    <Viewer
+      anchor={() => tiles[index]?.querySelector('img')}
+      label={'file' in target ? tr('预览附件') : tr('查看原图')}
+      title={<><strong className="clip">{target.label}</strong><span>{index + 1} / {files.length}</span></>}
       close={close}
       keypress={(key) => {
         if (key === 'ArrowLeft') move(-1);
         if (key === 'ArrowRight') move(1);
       }}
     >
-      <section className="photo-view">
-        <header>
-          <strong className="clip">{target.label}</strong>
-          <span>
-            {index + 1} / {files.length}
-          </span>
-          <button aria-label={tr('关闭图片')} onClick={close}>
-            <X />
-          </button>
-        </header>
-        {file ? (
-          <Photo key={index} file={file} move={move} />
-        ) : error ? (
+      <Photo key={index} file={file} move={move} neighbor={files.length > 1 ? neighbor : undefined}
+        placeholder={!file && !error ? previews.get(imageKey(target)) : undefined}
+        original={full ? undefined : download} progress={progress} retry={!!notice}>
+        {error ? (
           <div className="photo-error">
             {error}
+            {'file' in target && !full && online && (
+              <button onClick={download}>
+                {tr('查看原图')} · {sizeLabel(target.file.bytes)}
+              </button>
+            )}
             <button
               onClick={() => {
                 fail('');
-                revisions.delete(target.path);
+                if ('path' in target) {
+                  links.delete(target.path);
+                  previews.delete(target.path);
+                }
                 again((n) => n + 1);
               }}
             >
@@ -502,7 +499,9 @@ function Gallery({
         ) : (
           <progress aria-label={tr('正在读取文件')} value={progress} max={1} />
         )}
-        {files.length > 1 && (
+      </Photo>
+      {notice && <span className="photo-notice" role="status">{notice}</span>}
+      {!phone && files.length > 1 && (
           <>
             <button className="photo-prev" aria-label={tr('上一张图片')} onClick={() => move(-1)}>
               <ChevronLeft />
@@ -512,8 +511,7 @@ function Gallery({
             </button>
           </>
         )}
-      </section>
-    </Modal>
+    </Viewer>
   );
 }
 
@@ -547,23 +545,145 @@ export function LinkedMedia({ files }: { files: LinkTarget[] }) {
   );
 }
 
-function ImageGroup({ files, current }: { files: LinkTarget[]; current: Member }) {
-  const [first, open] = useState<{ index: number; menu: boolean }>();
-  const revisions = useRef(new Map<string, string>()).current;
+// Touch and trackpad already carry their own inertia. Only a mouse drag
+// needs a velocity estimate, edge resistance and a glide to the nearest tile.
+function useStripDrag(visiblePictures: number) {
+  const drag = useRef<{ x: number; left: number; last: number; time: number; velocity: number } | null>(null);
+  const frame = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  function stop(el: HTMLElement) {
+    cancelAnimationFrame(frame.current);
+    drag.current = null;
+    delete el.dataset.dragging;
+    el.style.removeProperty('translate');
+  }
+  function release(e: PointerEvent<HTMLSpanElement>) {
+    const el = e.currentTarget;
+    const d = drag.current;
+    if (!d || (e.target !== el && e.type === 'lostpointercapture')) return;
+    drag.current = null;
+    const limit = el.scrollWidth - el.clientWidth;
+    if (!limit || !el.hasAttribute('data-dragging') || e.type !== 'pointerup' ||
+        matchMedia('(prefers-reduced-motion: reduce)').matches) return stop(el);
+    const from = el.scrollLeft;
+    const { distance, duration } = stripGlide(from, limit, el.childElementCount - visiblePictures,
+      el.style.translate ? 0 : d.velocity, e.timeStamp - d.time);
+    if (Math.abs(distance) < 1) return stop(el);
+    const start = performance.now();
+    const glide = (time: number) => {
+      const t = Math.max(0, Math.min(1, (time - start) / duration));
+      el.scrollLeft = from + distance * (1 - (1 - t) ** 3);
+      if (t < 1) frame.current = requestAnimationFrame(glide);
+      else stop(el);
+    };
+    frame.current = requestAnimationFrame(glide);
+  }
+  return {
+    onPointerDown(e: PointerEvent<HTMLSpanElement>) {
+      const el = e.currentTarget;
+      if (e.pointerType !== 'mouse' || e.button !== 0) return stop(el);
+      cancelAnimationFrame(frame.current);
+      drag.current = { x: e.clientX, left: el.scrollLeft, last: e.clientX, time: e.timeStamp, velocity: 0 };
+      (e.target as Element).closest('button')?.setPointerCapture(e.pointerId);
+    },
+    onPointerMove(e: PointerEvent<HTMLSpanElement>) {
+      const d = drag.current, el = e.currentTarget;
+      if (!d || e.pointerType !== 'mouse') return;
+      if (!(e.buttons & 1)) return stop(el);
+      const dx = e.clientX - d.x;
+      if (!el.hasPointerCapture(e.pointerId)) {
+        if (Math.abs(dx) < 5) return;
+        el.setPointerCapture(e.pointerId);
+        el.dataset.dragging = '';
+      }
+      const dt = Math.max(1, e.timeStamp - d.time);
+      d.velocity += ((d.last - e.clientX) / dt - d.velocity) * (1 - Math.exp(-dt / 40));
+      d.last = e.clientX;
+      d.time = e.timeStamp;
+      const next = d.left - dx;
+      el.scrollLeft = next;
+      const excess = el.scrollLeft - next;
+      el.style.translate = Math.abs(excess) > 1 ? 26 * Math.tanh(excess / 76) + 'px' : '';
+    },
+    onPointerUp: release,
+    onPointerCancel: release,
+    onLostPointerCapture: release,
+    onWheel(e: React.WheelEvent<HTMLSpanElement>) { stop(e.currentTarget); },
+  };
+}
+
+function PictureStrip({ count, visible, ratio, children }: {
+  count: number; visible: number; ratio?: GalleryRatio; children: ReactNode;
+}) {
+  const indicator = useRef<HTMLElement>(null);
+  const handlers = useStripDrag(visible);
+  const [start, setStart] = useState(0);
+  const last = count - visible;
   return (
-    <span className={'chat-images' + (files.length === 1 ? ' solo' : files.length === 2 ? ' pair' : '')}>
-      {files.map((target, index) => (
-        <Thumb
-          key={target.path + ':' + index}
-          speaker={current}
-          target={target}
-          revisions={revisions}
-          show={(menu) => open({ index, menu })}
-        />
-      ))}
-      {first && files[first.index] && (
-        <Gallery {...{ speaker: current, files, first, revisions }} close={() => open(undefined)} />
-      )}
+    <span className="sent-strip">
+      <span className="strip-viewport">
+      <span
+        className="chat-images"
+        data-ratio={ratio}
+        data-visible={visible}
+        {...handlers}
+        onScroll={({ currentTarget: el }) => {
+          const range = el.scrollWidth - el.clientWidth;
+          if (!range) return;
+          el.toggleAttribute('data-before', el.scrollLeft > 1);
+          el.toggleAttribute('data-end', el.scrollLeft >= range - 1);
+          const offset = Math.max(0, Math.min(last, el.scrollLeft / range * last));
+          indicator.current!.style.transform = 'translateX(' + (offset / visible) * 100 + '%)';
+          setStart(Math.round(offset));
+        }}
+      >
+        {children}
+      </span>
+      <ChevronLeft className="strip-hint prev" aria-hidden strokeWidth={3.5} />
+      <ChevronRight className="strip-hint next" aria-hidden strokeWidth={3.5} />
+      </span>
+      <span className="sent-position">
+        <span aria-hidden="true"><i ref={indicator} style={{ width: (visible / count) * 100 + '%' }} /></span>
+        <span>{start + 1}{visible > 1 && '–' + (start + visible)} / {count}</span>
+      </span>
     </span>
+  );
+}
+
+export function ImageGroup({ files, current }: { files: ImageTarget[]; current: Member }) {
+  const [first, open] = useState<GalleryStart>();
+  const [own] = useState(makeAlbum);
+  const reply = useContext(ReplyAlbum);
+  const album = reply ?? own;
+  const botGroup = files.length > 1 && 'path' in files[0] && (reply || files[0].generated) ? files[0] : undefined;
+  const ratio = botGroup ? botGroup.ratio ?? '4:3' : undefined;
+  const visible = botGroup?.columns ?? (ratio === '16:9' ? 2 : 3);
+  const show = (menu: boolean, tile: HTMLButtonElement) => {
+    const tiles = [...album.tiles.keys()].sort((a, b) =>
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+    const index = tiles.indexOf(tile);
+    if (index >= 0) open({ menu, index, tiles, files: tiles.map(t => album.tiles.get(t)!) });
+  };
+  const items = files.map((target, index) => (
+    <Thumb
+      key={imageKey(target) + ':' + index}
+      speaker={current}
+      target={target}
+      album={album}
+      show={show}
+    />
+  ));
+  return (
+    <>
+      {files.length > visible && (ratio || 'file' in files[0]) ? (
+        <PictureStrip count={files.length} visible={visible} ratio={ratio}>{items}</PictureStrip>
+      ) : (
+        <span data-ratio={ratio} data-inline={files.length === 1 && !!reply || undefined}
+          className={'chat-images' + (files.length === 1 ? ' solo' : files.length === 2 ? ' pair' : '')}>
+          {items}
+        </span>
+      )}
+      {first && <Gallery speaker={current} first={first} album={album} close={() => open(undefined)} />}
+    </>
   );
 }

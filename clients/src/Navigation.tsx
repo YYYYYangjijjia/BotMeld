@@ -54,6 +54,15 @@ function unseen(items: Attention[], sid?: string) {
   }, 0);
 }
 
+// A manual mark is a floor of one for this conversation, never an inbox item.
+function conversationUnread(items: Attention[], m: Member) {
+  return unseen(items, m.sessionId) || Number(!!m.unreadMark);
+}
+
+function extraMarks(items: Attention[], members: Member[]) {
+  return members.filter(m => m.unreadMark && assistant(m) && !unseen(items, m.sessionId)).length;
+}
+
 function Section({
   title,
   label,
@@ -111,7 +120,9 @@ function Contact({ member: m, large = false, coordinator = false }: {
   );
   const staysVisible = (w: Member) => !!w.pinned || w.sessionId === current?.sessionId;
   const canFold = workers.some(w => !staysVisible(w));
-  const unread = unseen(data.inbox, m.sessionId);
+  const unread = conversationUnread(data.inbox, m);
+  const hold = useRef<{ x: number; y: number; at: number }>(undefined);
+  const menuShown = useRef(false);
   const pending = home.counts.sessions[m.sessionId] ?? 0;
   const own = m.role === 'worker',
     active = current?.sessionId === m.sessionId;
@@ -135,7 +146,28 @@ function Contact({ member: m, large = false, coordinator = false }: {
         <button
           className="identity"
           aria-current={active ? 'page' : undefined}
-          onClick={() => go(m.sessionId)}
+          onPointerDown={e => {
+            menuShown.current = false;
+            hold.current = e.isPrimary && e.button === 0 && assistant(m) && !m.departure
+              ? { x: e.clientX, y: e.clientY, at: e.timeStamp } : undefined;
+          }}
+          onPointerMove={e => {
+            const press = hold.current;
+            if (press && Math.hypot(press.x - e.clientX, press.y - e.clientY) >= 5) hold.current = undefined;
+          }}
+          onPointerCancel={() => { hold.current = undefined; }}
+          onPointerUp={e => {
+            // The directory owns hold-and-drag. Wait for a stationary release
+            // before opening the menu so a slow start never interrupts a sort.
+            const press = hold.current;
+            hold.current = undefined;
+            if (!press || e.timeStamp - press.at < 450 || Math.hypot(press.x - e.clientX, press.y - e.clientY) >= 5) return;
+            menuShown.current = true;
+            open({ kind: 'contact', sessionId: m.sessionId });
+          }}
+          onClick={e => {
+            if (!menuShown.current || !e.detail) go(m.sessionId);
+          }}
           aria-description={m.name + ' · ' + caption(m)}
         >
           <Avatar member={m} size={large ? 36 : own ? 23 : projectBot ? 24 : 28} />
@@ -400,9 +432,9 @@ function MobileContact({ member: m, group, nested, afterPins }: {
   const { update, busy } = useQuickActions();
   const sid = m.sessionId;
   const folded = group && !group.expanded ? group.others : [];
-  const unread = unseen(data.inbox, sid);
+  const unread = conversationUnread(data.inbox, m);
   const pending = home.counts.sessions[sid] ?? 0;
-  const teamUnread = folded.reduce((sum, v) => sum + unseen(data.inbox, v.sessionId), 0);
+  const teamUnread = folded.reduce((sum, v) => sum + conversationUnread(data.inbox, v), 0);
   const teamPending = folded.reduce((sum, v) => sum + (home.counts.sessions[v.sessionId] ?? 0), 0);
   const count = group?.others.length ?? 0;
   const teamLabel = count === 1 ? tr('1 位项目成员') : tr('{0} 位项目成员', count);
@@ -490,7 +522,7 @@ function MobileContact({ member: m, group, nested, afterPins }: {
           go(sid);
         }}
         onContextMenu={(e) => {
-          if (!m.quick && !home.conversationPins) return;
+          if (!m.quick && !home.conversationPins && !assistant(m)) return;
           e.preventDefault();
           if (!ignoreClick.current) menu();
         }}
@@ -504,7 +536,7 @@ function MobileContact({ member: m, group, nested, afterPins }: {
           if (e.pointerType !== 'mouse') node.setAttribute('data-pressing', '');
           touch.current = { id: e.pointerId, x: e.clientX, y: e.clientY,
             row: !!m.quick && rowGesture(node, e.clientX),
-            timer: m.quick || home.conversationPins ? setTimeout(menu, 450) : undefined,
+            timer: m.quick || home.conversationPins || assistant(m) ? setTimeout(menu, 450) : undefined,
             unsubscribe: onPhoneBackground(() => {
               ignoreClick.current = true;
               cancel();
@@ -674,6 +706,7 @@ export function MobileHome({ page, selectPage, overview, active, toggleOverview 
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const rows = mobileConversations(members, home.projects, data.showQuick);
   const unread = unseen(data.inbox);
+  const messageUnread = unread + extraMarks(data.inbox, members);
   const pendingCount = home.counts.total + (data.account?.manage ? home.protectedServices?.pending ?? 0 : 0);
   return (
     <div className="mobile-home" data-page={view} data-overview={overview || undefined}>
@@ -710,15 +743,15 @@ export function MobileHome({ page, selectPage, overview, active, toggleOverview 
             <button
               key={id}
               aria-label={name}
-              aria-description={id === 'messages' && unread + pendingCount > 0
-                ? unread + tr(' 条未读') + ' · ' + pendingCount + tr(' 项待处理') : undefined}
+              aria-description={id === 'messages' && messageUnread + pendingCount > 0
+                ? messageUnread + tr(' 条未读') + ' · ' + pendingCount + tr(' 项待处理') : undefined}
               aria-current={id === page ? 'page' : undefined}
               onClick={() => navigate(id)}
             >
               <span className="tab-mark">
                 <Glyph size={21} />
                 {id === 'messages' && (
-                  <Badge count={pendingCount + unread} unread={!pendingCount} />
+                  <Badge count={pendingCount + messageUnread} unread={!pendingCount} />
                 )}
               </span>
               {name}
@@ -867,7 +900,7 @@ function ProjectCard({ project, onOpen }: { project: Project; onOpen: () => void
   const pending = home.counts.projects[project.id] ?? 0;
   const running = team.filter(m => m.role === 'worker' && (m.taskStatus === 'running' || m.waitingForJob)).length;
   const sessions = new Set(team.map(m => m.sessionId));
-  const unread = unseen(data.inbox.filter(item => sessions.has(item.sessionId)));
+  const unread = unseen(data.inbox.filter(item => sessions.has(item.sessionId))) + extraMarks(data.inbox, bots);
   const state = pending ? 'pending' : running ? 'running' : unread ? 'unread' : 'idle';
   const label = pending ? pending + tr(' 项待处理') : running ? tr('{0} 项运行中', running)
     : unread ? unread + tr(' 条未读') : bots.length + tr(' 位助手');

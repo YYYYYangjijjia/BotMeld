@@ -249,6 +249,7 @@ SQLite 包含对话、工具输出、待办、设备和原生线程绑定，按�
 5. Bot 可在用户发起的后续轮次用 `attachment_search` 按原名或 ID 找回会话内已送达且仍有效的资料。引擎切换和线程轮换后重新解析同一 ID。派工的 `attachmentIds` 只传选中的文件，允许同一项目内明确指定的接手方派给自己的 Worker。`parentTaskId` 分支只可转交父任务的子集。子任务继承原始消息依赖，已验收任务的 `continue` 默认保留材料。Worker 只可在有效任务内读取这些 ID。独立对话不提供历史附件检索。授权限制在 BotMeld 的工具及权限入口，同一 Linux 账户的原生进程仍受信任，不能提供多租户文件隔离，撤权无法收回已读内容。
 6. 同一用户已配对设备以 `reader` 和 `offset` 分段 `read`，下载完成后客户端复核 SHA-256。`accessedAt` 记录完成下载、读取或提供副本时间，不证明模型已理解原件。`pin` 和 `remove` 校验 `version`。保留项、活动下载、读取中的文件、相关会话有待处理工作或未结任务时禁止删除。管理设备在 `attachmentSave` 可用时，通过 `{kind:"save",id,version}` 转存到来源项目的可写工作目录，返回 `{id,path}`。文件名由 Server 生成，不覆盖既有文件，清理缓存后项目副本仍保留。
 7. 原件保存在工作根目录的 `.botmeld-uploads/`。暂存和已发送共用默认 512 MiB 容量及 1024 项上限，管理设备可调到 1–32768 MiB，不能低于当前用量和预留。上传和创建副本须保留至少 15 GiB 及分区容量的 20%。启动新上传和运行时定期清理超过 24 小时未继续的未提交暂存。已提交的原件仅按明确请求删除。
+8. 工作台声明 `attachmentThumbnails` 时，仅发送设备可在原件就绪后用 `{kind:"putThumbnail",id,content}` 附加完整比例的小图。仅接受单帧 PNG、JPEG 或 WebP 的 Base64 数据，解码后最多 160 KiB、长边 4096 像素、420 万像素。只校验头部和尺寸，不转码。相同内容可以重试，不接受替换。SQLite 的 `upload_previews` 表按原件 ID 存储小图，计入共享容量，随原件清理。配对设备用 `{kind:"thumbnail",sessionId,messageId,id}` 读取仍可见消息的预览，无预览时仅返回 ID。预览读取不更新原件取回时间，不改变模型输入。
 
 主参考 T3 Code 固定版本的 `apps/server/src/attachmentStore.ts` 与文件路径解析，借鉴其分离待提交上传和按 ID 解析的做法。Agentix 的 `runner/runner.py` 默认可直接带图片块，便利但增加上下文。OpenMausBot 的 `server/attachment-contents.ts` 有界提取便于工具受限时回退。三者都没有直接复用到此处的跨引擎任务授权证明，因此 BotMeld 自行核对消息版本、成员关系和轮次。以上比较基于固定快照的代码审查。
 

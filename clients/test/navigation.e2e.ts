@@ -9,6 +9,59 @@ import { until } from '../../server/test/util.ts';
 import { desktop, pair } from './desktop.ts';
 import type { Locator } from 'playwright';
 
+test('desktop manual unread survives an open chat and clears on an explicit visit', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.w.register('anna', 'Anna');
+  s.w.register('bob', 'Bob');
+  const { page, close, shot } = await desktop();
+  t.after(close);
+  await pair(page, s.server.port, await s.invite(s.admin, true));
+  const contact = page.locator('nav .contact.global').filter({ hasText: 'Anna' });
+  const button = contact.locator('.identity');
+  const badge = contact.locator('.badge.blue');
+  await button.click();
+  await button.hover();
+  await page.mouse.down();
+  await page.waitForTimeout(500);
+  await page.mouse.up();
+  const menu = page.locator('dialog.sheet-contact[open]');
+  await menu.waitFor();
+  await shot('desktop-unread-menu');
+  await menu.getByRole('button', { name: '标记为未读' }).click();
+  await menu.waitFor({ state: 'hidden' });
+  await badge.waitFor();
+  await until(() => s.l.member('anna').unreadMark);
+  assert.equal(await button.getAttribute('aria-current'), 'page');
+  await button.hover();
+  assert.ok(await contact.evaluate(el => el.querySelector('.badge')!.getBoundingClientRect().right <=
+    el.querySelector('.more')!.getBoundingClientRect().left));
+  await shot('desktop-unread-marked');
+  s.cmd('anna', 'markConversationUnread');
+  await page.reload();
+  await badge.waitFor();
+  assert.equal(await badge.innerText(), '1');
+  assert.equal(await page.locator('.toast').count(), 0);
+  await button.click();
+  await badge.waitFor({ state: 'hidden' });
+  await until(() => !s.l.member('anna').unreadMark);
+
+  // The visual flag must not add a phantom message to a real unread count.
+  const bob = page.locator('nav .contact.global').filter({ hasText: 'Bob' });
+  for (const n of [1, 2]) {
+    await s.chat('bob', 'Update ' + n);
+    await until(() => s.replies('bob').length === n && s.replies('bob').at(-1)?.status === 'complete');
+  }
+  await bob.locator('.badge.blue').filter({ hasText: '2' }).waitFor();
+  await bob.locator('.identity').click({ button: 'right' });
+  await page.locator('dialog[open]').getByRole('button', { name: '标记为未读' }).click();
+  await until(() => s.l.member('bob').unreadMark);
+  await page.keyboard.press('Escape');
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' });
+  assert.equal(await bob.locator('.badge.blue').innerText(), '2');
+  assert.equal(await button.getAttribute('aria-current'), 'page');
+});
+
 test('desktop directory reorders each group locally and animates Overview only on drop', { timeout: 45000 }, async t => {
   const s = await connected(t);
   t.after(() => s.server.close());

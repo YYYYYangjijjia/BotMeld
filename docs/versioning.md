@@ -20,6 +20,20 @@
 
 开发和发布前同时检查[宿主平台职责与验证要求](platform-architecture.md)和[视觉资源兼容边界](visual-resources.md)。资源格式、资源版本和产品版本各自演进。
 
+## 本地构建与验收留存
+
+Windows、iOS、Server 和后续 Android 各次构建独占目录。托管 Actions 使用每个作业的独立检出与临时目录。开发机上用 [build-run.mjs](../scripts/build-run.mjs) 包装构建命令，参数为 `windows`、`ios`、`server` 或 `android`。例如在仓库根目录执行
+
+```bash
+run=$(node scripts/build-run.mjs build windows -- npm run verify --prefix clients)
+```
+
+脚本将已跟踪输入的当前版本复制到 `$run/work`，包括未提交的修改。构建前在源目录准备好锁定依赖，临时副本只链接已有的 node_modules，在副本中避免安装或升级依赖。新增源文件需先纳入版本管理。命令可通过 `BM_SOURCE` 定位原仓库，Server 的归档脚本从原仓库运行并将输出写入临时工作目录。临时目录默认在 `~/Codex_Results/BotMeld/tmp/builds`，可用 `BOTMELD_RESULTS` 指定独立结果根。保留失败和未发布的现场。
+
+发布后用 `node scripts/build-run.mjs verify "$run" "$tag" -- <公开验收命令及参数>` 执行该平台的实际验收。脚本先核对构建完成记录、版本、GitHub 公开状态和标签提交。验收命令在 `work` 中运行，可读取 `BM_PUBLIC_TAG`，把必要的无敏感信息摘要、校验值和截图直接写入 `BM_CHECKS`。验收须覆盖上文对应平台的下载和更新检查，任一失败返回非零。只有全部通过才会自动清理本轮临时目录，在 `runs/build-checks/<平台>` 保留最近两轮成功记录和验收材料。
+
+独立设计稿、源码修改、运行数据、升级备份和需长期保存的交付物分别管理，禁止放进临时构建和轮换目录。已有非托管目录及线上发布资产不在清理范围内。
+
 ## Server 交付与回滚
 
 新备份和上线验证均通过后，按 [Server 升级备份保留流程](../server/README.md#升级备份保留)登记本次成功升级。预演后保留当前回滚点、最近三次成功升级的可用回滚点、里程碑及各月最后一份可用备份。跳过在用、失败待查、人工保护和状态不明的目录。GitHub 发布与客户端更新不触发历史备份清理。
@@ -111,3 +125,5 @@ v0.4.4、v0.4.5、v0.4.6 未向客户端发布，原标签不再复用。0.4.5 �
 [0.6.23](release-0.6.23.md) 更新 Windows 和 iOS，改善弹窗过渡、页签横滑与共享板提及输入。随附 Linux Server 归档，运行逻辑与 0.6.18 相同，已部署 0.6.18 的实例无需升级。
 
 [0.6.24](release-0.6.24.md) 联合更新 Windows、iOS 和 Linux Server。支持多条引用、iOS 消息选段复制与引用，调整手机消息菜单与键盘交互。沿用协议 1 和现有数据库。
+
+[0.6.25](release-0.6.25.md) 联合更新 Windows、iOS 和 Linux Server。支持会话图片预览、多图浏览、跨设备手动未读和手机监控概览新布局。沿用协议 1，新增附件预览表。

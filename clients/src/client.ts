@@ -32,7 +32,7 @@ import type { Pairing, Frame } from './platform.ts';
 import { hasDraft } from './quick.ts';
 import { isTimerAlert, mergePages, projectEvents } from './timeline.ts';
 import { HistoryCache } from './history-cache.ts';
-import { attachmentLimits, sizeLabel, upload, type Picked, type Part } from './files.ts';
+import { attachmentLimits, preparePictures, sharePictures, sizeLabel, upload, type Picked, type Part } from './files.ts';
 
 type Draft = { text: string; quotes?: MessageRef[]; paste?: string; attributes?: Attributes };
 function restoreDrafts(drafts: Record<string, Draft & { quote?: MessageRef }> = {}) {
@@ -154,6 +154,14 @@ export class Client {
   readonly api: Api;
   readonly history: HistoryCache;
   private data = fresh();
+  // Bridge the last upload to its first preview without downloading it again.
+  private sentPictures = preparePictures([]);
+  sentPicture(id: string) {
+    return this.sentPictures.get(id);
+  }
+  releaseSentPicture(id: string) {
+    this.sentPictures.delete(id);
+  }
   private listeners = new Set<() => void>();
   private bridge: Platform;
   private unbind?: () => void;
@@ -188,6 +196,10 @@ export class Client {
   // and nonempty are reported, serialized per session across rapid edits.
   private draftMarks = new Map<string, boolean>();
   private marking = new Set<string>();
+  // Just the last unsent intention per chat, separate from the message outbox.
+  private unreadChanges = new Map<string, { id: string; clear?: string }>();
+  private sendingUnread = new Set<string>();
+  private unreadKey = '';
   constructor(bridge: Platform) {
     this.bridge = bridge;
     this.api = new Api(bridge);
@@ -201,7 +213,15 @@ export class Client {
     };
   };
   private patch(change: Partial<Data>) {
+    if (change.scopeVersion !== undefined || 'account' in change) this.sentPictures.clear();
     if (change.scopeVersion !== undefined) change.projectActivity = undefined;
+    if (change.home && this.unreadChanges.size) {
+      const members = change.home.members.map(m => {
+        const local = this.unreadChanges.get(m.sessionId);
+        return local ? { ...m, unreadMark: local.clear ? undefined : local.id } : m;
+      });
+      change.home = { ...change.home, members };
+    }
     this.data = { ...this.data, ...change };
     this.listeners.forEach((fn) => fn());
     if (change.drafts || change.staged || change.outbox || change.status === 'ready') this.syncDrafts();
@@ -210,11 +230,13 @@ export class Client {
     this.patch({ warning: error ? explain(error) : undefined });
   };
   private cancel() {
+    this.sentPictures.clear();
     this.generation++;
     this.inspections.clear();
     this.watchKey = '';
     this.registering = '';
     this.reading.clear();
+    this.sendingUnread.clear();
     this.marking.clear();
     this.draftMarks.clear();
     this.bridge.unwatch();
@@ -272,6 +294,7 @@ export class Client {
         if (g !== this.generation) return;
         const local = raw ? JSON.parse(raw) : {};
         const saved = local.device === account.deviceId ? local : {};
+        this.restoreUnread(account);
         this.patch({
           account,
           home: undefined,
@@ -340,6 +363,7 @@ export class Client {
       // for local reply / board drafts, never server session identifiers.
       const ids = new Set(home.members.map((m) => m.sessionId));
       const pending = [
+        ...this.unreadChanges.keys(),
         ...Object.keys(this.data.drafts).filter((id) => !id.includes(':')),
         ...Object.keys(this.data.staged),
         ...this.data.outbox.map((item) => item.sessionId),
@@ -380,7 +404,12 @@ export class Client {
     const { drafts, staged, transfers, outbox, selected } = this.data;
     const keep = <T>(items: Record<string, T>) =>
       Object.fromEntries(Object.entries(items).filter(([id]) => !ids.has(id)));
-    for (const id of ids) this.draftMarks.delete(id);
+    const before = this.unreadChanges.size;
+    for (const id of ids) {
+      this.draftMarks.delete(id);
+      this.unreadChanges.delete(id);
+    }
+    if (before !== this.unreadChanges.size) this.saveUnread();
     this.history.drop(ids);
     if (selected && ids.has(selected)) this.changePage();
     this.patch({
@@ -429,6 +458,8 @@ export class Client {
     this.history.reset();
     clearTimeout(this.saveTimer);
     value(await this.bridge.forget());
+    this.unreadChanges.clear();
+    this.saveUnread();
     this.seen.clear();
     this.presented.clear();
     this.queuedOpen = undefined;
@@ -525,6 +556,7 @@ export class Client {
   }
   private receive = (frame: Frame) => {
     if (frame.kind === 'memoryWarning') {
+      this.sentPictures.clear();
       this.history.releaseMemory();
       return;
     }
@@ -555,6 +587,7 @@ export class Client {
     if (frame.kind === 'ready') {
       this.retryDelay = 900;
       this.patch({ status: 'ready', problem: undefined });
+      for (const sid of this.unreadChanges.keys()) void this.syncUnread(sid);
       void this.readPage();
       if (this.data.notificationSettings && !this.registering) void this.register();
       this.schedule(0);
@@ -603,6 +636,7 @@ export class Client {
         return;
       }
       if (e.type === 'input.withdrawn' || e.type === 'input.edited' || e.type === 'attachment.removed') {
+        this.sentPictures.clear();
         this.history.redact(entry.sessionId);
         if (entry.sessionId === this.data.selected) redactions.push(entry);
       }
@@ -1055,6 +1089,62 @@ export class Client {
     this.patch({ showQuick });
     void this.persist();
   }
+  private restoreUnread(account: Connection) {
+    this.unreadChanges.clear();
+    this.unreadKey = 'unread:' + account.instanceId + ':' + account.deviceId;
+    try {
+      for (const [sid, op] of JSON.parse(localStorage.getItem(this.unreadKey) ?? '[]')) {
+        if (typeof sid === 'string' && typeof op?.id === 'string' &&
+            (op.clear === undefined || typeof op.clear === 'string')) this.unreadChanges.set(sid, op);
+      }
+    } catch { /* Local storage is optional for this badge. */ }
+  }
+  private saveUnread() {
+    try {
+      if (this.unreadChanges.size) localStorage.setItem(this.unreadKey, JSON.stringify([...this.unreadChanges]));
+      else localStorage.removeItem(this.unreadKey);
+    } catch { /* The in-memory mark still works. */ }
+  }
+  markUnread(m: Member) {
+    this.changeUnread(m.sessionId);
+  }
+  clearUnread(m: Member) {
+    if (m.unreadMark) this.changeUnread(m.sessionId, m.unreadMark);
+  }
+  private changeUnread(sid: string, clear?: string) {
+    const home = this.data.home;
+    if (!home || !home.members.some(m => m.sessionId === sid && (!clear || m.unreadMark === clear))) return;
+    this.unreadChanges.set(sid, { id: operationId(), clear });
+    this.patch({ home });
+    this.saveUnread();
+    void this.syncUnread(sid);
+  }
+  private async syncUnread(sessionId: string) {
+    const op = this.unreadChanges.get(sessionId);
+    if (!op || this.sendingUnread.has(sessionId) || this.data.status !== 'ready' ||
+        !this.data.home?.conversationUnread) return;
+    const generation = this.generation;
+    this.sendingUnread.add(sessionId);
+    try {
+      const action = op.clear ? { kind: 'clearUnreadMark', mark: op.clear } : { kind: 'markConversationUnread' };
+      await this.api.call('work', { id: op.id, sessionId, ...action });
+      // A workspace request already in flight could still contain the old mark.
+      await this.refreshing;
+      if (generation === this.generation && this.unreadChanges.get(sessionId) === op) {
+        this.unreadChanges.delete(sessionId);
+        this.saveUnread();
+        this.schedule(0);
+      }
+    } catch {
+      // Keep the local state and retry the same command on reconnect, silently.
+    } finally {
+      if (generation === this.generation) {
+        this.sendingUnread.delete(sessionId);
+        if (this.unreadChanges.has(sessionId) && this.unreadChanges.get(sessionId) !== op)
+          void this.syncUnread(sessionId);
+      }
+    }
+  }
   private syncDrafts() {
     const { home, status } = this.data;
     if (status !== 'ready' || !home) return;
@@ -1181,6 +1271,7 @@ export class Client {
     };
     let done = 0;
     const parts: Part[] = [];
+    const pictures = preparePictures(files);
     try {
       progress(0);
       for (const file of files) {
@@ -1189,7 +1280,13 @@ export class Client {
       }
       if (!valid()) throw Error('connection_lost');
       if (this.data.drafts[sid] !== draft) throw Error('stale_message');
+      this.sentPictures = pictures;
       this.enqueue(sid, text, quotes, parts);
+      if (this.data.home?.attachmentThumbnails) {
+        const scope = this.data.scopeVersion;
+        void sharePictures(this.api, pictures, () => this.data.status === 'ready' &&
+          this.data.account === account && this.data.scopeVersion === scope);
+      }
     } finally {
       if (this.data.account?.deviceId === account?.deviceId) {
         const transfers = { ...this.data.transfers };

@@ -49,8 +49,9 @@ export function mobileConversations(members: Member[], projects: Project[], show
     if (m !== member) group.others.push(m);
     if (m.recent && (!group.recent || byActivity(m, group) < 0)) group.recent = m.recent;
   }
-  // Include teammates without a conversation only inside a recent project.
-  const rows = [...groups.values()].filter(row => row.recent).sort(byRecent);
+  // A desktop mark can also point to a Bot without a recent exchange.
+  const rows = [...groups.values()].filter(row =>
+    row.recent || row.member.unreadMark || row.others.some(m => m.unreadMark)).sort(byRecent);
   for (const row of rows) row.others.sort(byRecent);
   return rows;
 }

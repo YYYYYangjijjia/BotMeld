@@ -11,6 +11,7 @@ import { desktop, pair } from './desktop.ts';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 
 async function open(t: TestContext, monitors: Target[] = [], engines = false, folder?: string, extensions?:import('../../server/src/connections.ts').Extensions, jobs?:import('../../server/src/work/jobs.ts').JobOptions) {
   const s = await connected(t, Date.now, monitors, undefined, engines ?
@@ -390,6 +391,7 @@ test(
     await send('check-upload');
     await see(note.length + ' file, ');
     await see(' image');
+    await p.locator('main .mine .sent-image .chat-thumb img').waitFor();
     await tab('文件').click();
     await p.locator('aside .file-heading').waitFor({ state: 'hidden' });
     await p.locator('aside .item:visible').filter({ hasText: '样本.md' }).click();
@@ -434,6 +436,187 @@ test(
     assert.deepEqual(readFileSync(saved), note);
   },
 );
+
+test('sent pictures show inline, retain file actions and open originals only on demand', { timeout: 35000 }, async t => {
+  const { p, app, sid, state, send, button, contact, mark, sheet, close, closed, composer, shot, tab } = await open(t);
+  const image = readFileSync(new URL('../../docs/images/gpu-zh-dark.png', import.meta.url));
+  const first = 'monitor-2026-12-25-123456789abcdef.png';
+  const second = '日间.png';
+  const requests: string[] = [];
+  const generated: string[] = [];
+  const remote = app.uploads.thumbnail.bind(app.uploads);
+  app.uploads.thumbnail = (ref) => {
+    generated.push(ref.id);
+    return remote(ref);
+  };
+  const command = app.uploads.command.bind(app.uploads);
+  app.uploads.command = (device, data) => {
+    if ((data as { kind: string }).kind === 'read') requests.push((data as { id: string }).id);
+    return command(device, data);
+  };
+  const large = Buffer.concat([image, Buffer.alloc(3 * 1024 * 1024)]);
+  await p.getByLabel('选择文件').setInputFiles({ name: first, mimeType: 'image/png', buffer: large });
+  await send('帮我看一下显卡使用情况。');
+  const thumbnails = p.locator('main .mine .sent-image .chat-thumb img');
+  await thumbnails.first().waitFor();
+  assert.ok(await thumbnails.first().evaluate(async el => {
+    const img = el as HTMLImageElement;
+    await img.decode();
+    return img.src.startsWith('data:image/webp;') && img.naturalHeight === 449 && img.naturalWidth === 398;
+  }));
+  assert.ok(await thumbnails.first().evaluate(el =>
+    Math.abs(el.getBoundingClientRect().width - el.closest('button')!.getBoundingClientRect().width) < 1));
+  await contact('Bob').click();
+  await mark('Bob');
+  await contact('Alice').click();
+  await mark('Alice');
+  await thumbnails.first().waitFor();
+  await p.getByLabel('选择文件').setInputFiles([
+    { name: first, mimeType: 'image/png', buffer: image },
+    { name: '说明.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') },
+    { name: second, mimeType: 'image/png', buffer: readFileSync(new URL('../../docs/images/gpu-zh.png', import.meta.url)) },
+  ]);
+  await send('比较两张图');
+  const pair = p.locator('main .mine .chat-images.pair');
+  await pair.locator('img').nth(1).waitFor();
+  assert.equal(await p.locator('main .mine .file-link').filter({hasText:'说明.txt'}).count(), 1);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(generated, []);
+  const uploaded = app.uploads.list('server', sid).items.find(i => i.bytes === large.length);
+  assert.ok(uploaded && uploaded.name === first);
+  assert.equal(uploaded.hash, createHash('sha256').update(large).digest('hex'));
+  const shared = remote({sessionId: sid, messageId: uploaded.messageId!, id: uploaded.id});
+  assert.ok(shared.thumbnail && Buffer.from(shared.thumbnail, 'base64').length <= 160 * 1024);
+  await pair.locator('.chat-thumb').first().click();
+  await p.locator('.photo-stage img').waitFor();
+  assert.deepEqual(requests, []);
+  const viewer = p.locator('.photo-layer .photo-view');
+  const bounds = async () => (await viewer.boundingBox())!;
+  const drag = async (selector: string, dx: number, dy: number) => {
+    const h = (await viewer.locator(selector).boundingBox())!;
+    const x = h.x + h.width / 2, y = h.y + h.height / 2;
+    await p.mouse.move(x, y);
+    await p.mouse.down();
+    await p.mouse.move(x + dx, y + dy, { steps: 6 });
+    await p.mouse.up();
+  };
+  const initial = await bounds();
+  await drag('[data-edge=se]', -130, -90);
+  assert.ok((await bounds()).height < initial.height - 70);
+  await drag('[data-edge=w]', 55, 0);
+  assert.ok((await bounds()).width < initial.width - 160);
+  await drag('header strong', -220, -140);
+  const small = await bounds();
+  assert.ok(small.x < initial.x && small.y >= 34 && small.y < initial.y);
+  await viewer.locator('header strong').dblclick();
+  await button('还原图片窗口').waitFor();
+  assert.ok((await bounds()).width > initial.width);
+  await button('还原图片窗口').click();
+  assert.deepEqual(await bounds(), small);
+  await composer.click();
+  await composer.fill('边看图边核对数据');
+  await tab('文件').click();
+  await viewer.waitFor();
+  await shot('picture-floating');
+  await composer.fill('');
+  await p.locator('.photo-stage').hover();
+  await p.mouse.wheel(0, -90);
+  await viewer.getByText('120%', {exact:true}).waitFor();
+  await p.locator('.photo-original').click();
+  await p.locator('.photo-stage img[src^="blob:"][data-ready]').waitFor();
+  await viewer.getByText('120%', {exact:true}).waitFor();
+  await button('放大图片').click();
+  await button('下一张图片').click();
+  await p.locator('.photo-stage img[alt="日间.png"]').waitFor();
+  assert.equal(new Set(requests).size, 1);
+  await p.locator('.photo-original').click();
+  await p.locator('.photo-stage img[src^="blob:"]').waitFor();
+  assert.equal(new Set(requests).size, 2);
+  const readCount = requests.length;
+  await button('关闭图片').click();
+  await contact('Bob').click();
+  await mark('Bob');
+  await contact('Alice').click();
+  await mark('Alice');
+  await pair.locator('.chat-thumb').first().click();
+  await p.locator('.photo-stage img[src^="blob:"]').waitFor();
+  assert.equal(await p.locator('.photo-original').count(), 0);
+  assert.equal(requests.length, readCount);
+  await button('关闭图片').click();
+  await pair.locator('.file-link').last().click();
+  await sheet.getByText('日间.png').waitFor();
+  await close();
+  await closed();
+  const item = app.uploads.list('server', sid).items.find(f => f.name === second)!;
+  await until(() => !state(sid)?.active);
+  app.uploads.command('server', {kind:'remove', id:item.id, version:item.version});
+  await p.locator('main .file-link').filter({hasText:'已清理'}).waitFor();
+  // Earlier messages outside the viewport should still load on return.
+  const remaining = p.locator('main .mine .sent-image .chat-thumb');
+  // Removing the second tile changes the last row from a square grid to
+  // intrinsic height. Let the pinned chat settle before simulating a scroll.
+  await remaining.last().locator('img').evaluate(async el => {
+    await (el as HTMLImageElement).decode();
+    await new Promise(requestAnimationFrame);
+  });
+  await remaining.first().scrollIntoViewIfNeeded();
+  await remaining.first().locator('img').waitFor();
+  await remaining.last().scrollIntoViewIfNeeded();
+  await thumbnails.nth(1).waitFor();
+  assert.equal(await thumbnails.count(), 2);
+  await p.getByLabel('选择文件').setInputFiles([
+    ...Array.from({ length: 5 }, (_, n) => ({ name: n + '.png', mimeType: 'image/png', buffer: image })),
+    { name: '坏图.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('not an image') },
+  ]);
+  await send('批量上传');
+  const strip = p.locator('main .mine .sent-strip');
+  await until(() => !state(sid)?.active);
+  await strip.scrollIntoViewIfNeeded();
+  await strip.locator('img').nth(2).waitFor();
+  assert.equal(await strip.locator('.sent-position button').count(), 0);
+  await strip.locator('.chat-images').evaluate(el => {
+    el.scrollIntoView({ block:'center', behavior:'instant' });
+    el.scrollLeft = el.scrollWidth;
+  });
+  await strip.getByText('4–6 / 6').waitFor();
+  const placeholder = strip.locator('.chat-thumb[data-placeholder=retry]');
+  await placeholder.waitFor();
+  const tile = (await placeholder.boundingBox())!;
+  assert.ok(tile.width > 50 && Math.abs(tile.width - tile.height) < 1);
+  await placeholder.click();
+  await placeholder.waitFor();
+  assert.equal(await p.locator('.photo-view').count(), 0);
+  assert.match(await strip.locator('.file-link').last().innerText(), /坏图.jpg/);
+  await strip.locator('img').nth(4).click();
+  await p.locator('.photo-stage img[alt="4.png"]').waitFor();
+  await button('关闭图片').click();
+  const box = (await strip.locator('.chat-thumb').nth(3).boundingBox())!;
+  await p.mouse.move(box.x + 12, box.y + 24);
+  await p.mouse.down();
+  await p.mouse.move(box.x + 12 + box.width, box.y + 24, { steps: 10 });
+  await p.waitForTimeout(240); // Hold still before releasing: no fling.
+  await p.mouse.up();
+  await strip.getByText('3–5 / 6').waitFor();
+  const track = strip.locator('.chat-images');
+  await p.mouse.move(box.x + 12, box.y + 24);
+  await p.mouse.down();
+  // Cross the snap midpoint even on slow CI. The velocity-dependent
+  // short flick is tested separately with a deterministic clock.
+  await p.mouse.move(box.x + 12 + box.width * .64, box.y + 24, { steps: 2 });
+  const released = await track.evaluate(el => el.scrollLeft);
+  await p.mouse.up();
+  await strip.locator('.chat-images:not([data-dragging])').waitFor();
+  assert.ok(await track.evaluate(el => el.scrollLeft) < released);
+  await track.evaluate(el => el.scrollLeft = 0);
+  await p.mouse.move(box.x + 12, box.y + 24);
+  await p.mouse.down();
+  await p.mouse.move(box.x + 112, box.y + 24, { steps: 5 });
+  const resistance = await track.evaluate(el => parseFloat((el as HTMLElement).style.translate));
+  assert.ok(resistance > 0 && resistance <= 26);
+  await p.mouse.up();
+  assert.equal(await track.evaluate(el => (el as HTMLElement).style.translate), '');
+  assert.equal(await p.locator('.photo-view').count(), 0);
+});
 
 test(
   'draft privacy, paste and copy, quote, revision, withdrawal, quick chat and global search',
@@ -3736,10 +3919,15 @@ test('workspace media opens grouped pictures and Office files from the original 
   try{
     await thumbs.nth(1).locator('img').waitFor();
     assert.equal(await thumbs.count(),2);
+    // Both visible Bot pictures are cached before the first click. The two
+    // thumbnail requests can finish in either order.
+    await until(() => downloads.length === 2);
+    assert.deepEqual([...downloads].sort(), ['样例/second.png','样例/原 图.png']);
     await composer.fill('草稿保留');
     await p.evaluate(()=>document.body.style.setProperty('--caption-height','32px'));
     await thumbs.first().click();
-    await p.locator('.photo-stage img').waitFor();
+    await p.locator('.photo-stage img[alt="原 图.png"][data-ready]').waitFor();
+    assert.equal(await p.locator('.photo-original').count(),0);
     assert.ok((await button('关闭图片').boundingBox())!.y>=32);
     assert.ok((await p.locator('.photo-view').boundingBox())!.height<=868);
     await shot('preview-caption');
@@ -3748,7 +3936,7 @@ test('workspace media opens grouped pictures and Office files from the original 
     await p.locator('.photo-stage img[alt="second.png"]').waitFor();
     await button('上一张图片').click();
     await p.locator('.photo-stage img[alt="原 图.png"]').waitFor();
-    assert.deepEqual(downloads,['样例/原 图.png','样例/second.png']);
+    assert.equal(downloads.length,2);
     await p.locator('.photo-stage').click({button:'right'});
     await button('另存为').waitFor();
     await p.keyboard.press('Escape');
@@ -3860,15 +4048,19 @@ test('background waits show a durable checkpoint and maintenance leaves the comp
 
 test('native generated images appear without Markdown on desktop and phone', {timeout: 40000}, async t => {
   const {imageReceipts} = await import('../../server/test/generated-fixture.ts');
-  const {app,p,sid,size,button,composer,contact,mark} = await open(t);
+  const {app,p,sid,size,button,composer,contact,mark,shot} = await open(t);
   await imageReceipts(t,app,sid,5);
-  const images=p.locator('main .generated-images .chat-thumb img');
-  await images.nth(4).waitFor();
+  const images=p.locator('main .generated-images .chat-thumb');
+  await images.nth(2).locator('img').waitFor();
+  await images.first().locator('img').waitFor();
+  await p.locator('main .generated-images .sent-strip').getByText('1–3 / 5').waitFor();
   assert.equal(await images.count(),5);
+  await shot('bot-generated-strip');
   await images.first().click();
-  await p.locator('.photo-stage img').waitFor();
+  await p.locator('.photo-stage img:not([aria-hidden])[src^="blob:"]').waitFor();
+  assert.equal(await p.locator('.photo-original').count(),0);
   await button('下一张图片').click();
-  await p.locator('.photo-stage img').waitFor();
+  await p.locator('.photo-stage img:not([aria-hidden])[src^="blob:"]').waitFor();
   await button('关闭图片').click();
   await contact('Bob').click();
   await mark('Bob');
@@ -3876,10 +4068,11 @@ test('native generated images appear without Markdown on desktop and phone', {ti
   await contact('Alice').click();
   await mark('Alice');
   await size(390,844);
-  await images.nth(4).waitFor();
+  await images.nth(4).scrollIntoViewIfNeeded();
+  await images.nth(4).locator('img').waitFor();
   assert.equal(await images.count(),5);
   await images.last().click();
-  await p.locator('.photo-stage img').waitFor();
+  await p.locator('.photo-stage img:not([aria-hidden])[src^="blob:"]').waitFor();
   await button('关闭图片').click();
   await composer.waitFor();
 });

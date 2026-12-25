@@ -1,4 +1,5 @@
 import { LocalCacheLink } from './LocalPreviews.tsx';
+import { MarkUnread } from './QuickChats.tsx';
 import { initialChatName } from './quick.ts';
 import {BotPreference} from './DevicePreferences.tsx';
 import { tr,locale } from './locale.ts';
@@ -536,7 +537,7 @@ export function ProjectEditor({ project, repository }: { project?: Project; repo
 
 type ProfilePage = Extract<Sheet, { kind: 'newBot' | 'newWorker' | 'profile' }>;
 export function ProfileEditor({ page }: { page: ProfilePage }) {
-  const { home, api, go, back, open, current, showBot, close, data, online } = useUI(),
+  const { home, api, go, back, open, current, showBot, close, data, online, phone } = useUI(),
     { busy, run } = useAction();
   const original = page.kind === 'profile' ? page.member : undefined;
   const m = home.members.find((v) => v.id === original?.id) ?? original;
@@ -624,6 +625,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
           </button>
         )}
       </div>
+      {!phone && m && <MarkUnread member={m} />}
       {parent && (worker || m?.globalId) && (
         <label className="check">
           <input type="checkbox" checked={inherit} onChange={(e) => link(e.target.checked)} />

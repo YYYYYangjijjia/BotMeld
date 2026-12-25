@@ -35,6 +35,8 @@ export type Member = {
   lastPet?: Pet;
   tool: Prop;
   pinned: boolean;
+  // Personal conversation flag. Exposed in the paired workspace only.
+  unreadMark?: string;
   archived: boolean;
   retire?: boolean;
   temporary?: true; // A fresh per-assignment Worker until pinned or explicitly reused.

@@ -130,6 +130,9 @@ export function useNavigation(
     const nextTab = tab ?? (!phone && panel?.tab === 'web' ? 'web' : undefined);
     setRoute(nextTab && next ? panelFor(next, home, nextTab) : keep ? panel : undefined);
     void client.select(sid, created).catch(client.warn);
+    // Only an intentional visit counts. Restoring a selected chat, receiving
+    // a remote mark or opening a project panel must leave the flag alone.
+    if (!tab && !created && next?.unreadMark) client.clearUnread(next);
     if (tab) panes.reveal();
     else if (!narrow) focus();
   }

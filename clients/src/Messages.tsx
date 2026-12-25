@@ -30,7 +30,7 @@ import { useAction, useUI, memberName, openTask, ref, taskStatusLabel } from './
 import { DialogMark, NavArrow, TextChevron, Avatar, CopyButton, Empty, Icon, Loading, Time, day } from './shared.tsx';
 import { MessageActions, useMessageMenu } from './MessageActions.tsx';
 import { Rich } from './Rich.tsx';
-import { LinkedMedia } from './LinkedMedia.tsx';
+import { LinkedMedia, ReplyPictures } from './LinkedMedia.tsx';
 import type { Outgoing } from './client.ts';
 
 const tools: Record<string, string> = translated({
@@ -248,10 +248,12 @@ function Bubble({ m }: { m: Message }) {
           <LongText text={m.text} />
         ) : mine ? (
           <div className="plain">{m.text}</div>
-        ) : (
-          <Rich text={m.text} links={!!ui.home.fileLinks && m.direction === 'out' && m.status === 'complete' && !!who && !who.direct && !who.quick} />
-        )}
-        {!m.withdrawn && <Chips files={m.attachments} />}
+        ) : ui.home.fileLinks && m.direction === 'out' && m.status === 'complete' && who && !who.direct && !who.quick ? (
+          <ReplyPictures key={JSON.stringify([who.sessionId, m.id, m.version, data.scopeVersion, data.directoryRevision])}>
+            <Rich text={m.text} links />
+          </ReplyPictures>
+        ) : <Rich text={m.text} />}
+        {!m.withdrawn && <Chips files={m.attachments} messageId={mine ? m.id : undefined} />}
         {m.status === 'streaming' && <span className="pulse" aria-label={tr("正在输入")} />}
       </div>
       {source && !m.withdrawn && (

@@ -74,6 +74,69 @@ async function setup(t: TestContext) {
   const grant = { origin, name: '设备', invitation: inviteText(await suite.invite(suite.admin, true)) };
   return { ...suite, ...h, origin, grant };
 }
+test('manual unread remains local through failed sync, refresh and restart, without warnings or notifications', async t => {
+  const memory = new Map<string, string>();
+  const prior = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (k: string) => memory.get(k) ?? null,
+    setItem: (k: string, v: string) => memory.set(k, v),
+    removeItem: (k: string) => memory.delete(k),
+  } });
+  t.after(() => {
+    if (prior) Object.defineProperty(globalThis, 'localStorage', prior);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+  const { bridge, grant, w, l, cmd, vault, disconnect } = await setup(t);
+  w.register('anna', 'Anna');
+  const client = new Client(bridge);
+  const stop = client.start();
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => client.snapshot().status === 'ready');
+  const bot = (c: Client) => c.snapshot().home!.members.find(m => m.sessionId === 'anna')!;
+  const call = bridge.call;
+  let failures = 0;
+  bridge.call = async (route, p) => {
+    if (route === 'work' && p?.kind === 'markConversationUnread') {
+      failures++;
+      return { ok: false, error: 'connection_lost' };
+    }
+    return call(route, p);
+  };
+  client.markUnread(bot(client));
+  assert.ok(bot(client).unreadMark);
+  await client.refresh();
+  assert.equal(failures, 1);
+  assert.ok(bot(client).unreadMark);
+  assert.equal(l.member('anna').unreadMark, undefined);
+  assert.equal(client.snapshot().warning, undefined);
+  disconnect();
+  client.clearUnread(bot(client));
+  assert.equal(bot(client).unreadMark, undefined);
+  client.markUnread(bot(client));
+  const saved = bot(client).unreadMark;
+  assert.ok(saved);
+  stop();
+
+  const next = host(vault);
+  const other = new Client(next.bridge);
+  t.after(other.start());
+  await until(() => l.member('anna').unreadMark === saved);
+  assert.equal(bot(other).unreadMark, saved);
+  assert.equal(other.snapshot().selected, 'anna');
+  next.disconnect();
+  other.clearUnread(bot(other));
+  assert.equal(bot(other).unreadMark, undefined);
+  const newer = cmd('anna', 'markConversationUnread');
+  await other.connect();
+  await until(() => bot(other).unreadMark === newer.id);
+  assert.equal(other.snapshot().warning, undefined);
+  assert.deepEqual(other.snapshot().inbox, []);
+  other.clearUnread(bot(other));
+  await until(() => !l.member('anna').unreadMark);
+  assert.equal(bot(other).unreadMark, undefined);
+});
+
 test('network failures distinguish DNS and TLS negotiation from a rejected certificate', () => {
   assert.equal(problem({ cause: { code: 'EAI_AGAIN' } }), 'dns_failed');
   assert.equal(problem({ code: 'ERR_SSL_WRONG_VERSION_NUMBER' }), 'handshake_failed');

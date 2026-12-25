@@ -1,7 +1,7 @@
 {
   "name": "@botmeld/clients",
   "private": true,
-  "version": "0.6.24",
+  "version": "0.6.25",
   "license": "SEE LICENSE IN ../LICENSE",
   "type": "module",
   "engines": {

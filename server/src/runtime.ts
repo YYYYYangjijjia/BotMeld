@@ -6,7 +6,7 @@ import { BackgroundJobs, type JobOptions } from './work/jobs.ts';
 import { DirectoryAccess } from './directory-access.ts';
 import { serverFolders } from './project-files.ts';
 import { callHelp } from './service-outcome.ts';
-import {Discovery} from './discovery.ts';
+import { Discovery, galleryHint } from './discovery.ts';
 import { join } from 'node:path';
 import { Connections,extensionPolicy,extensionRules,type Extensions } from './connections.ts';
 import { Library } from './library.ts';
@@ -2440,7 +2440,8 @@ export class Runtime {
         'The operator authorizes project Bots to decide routine server commands, including use of existing remote connections for assigned tasks. Do not bypass engine or directory restrictions. Never expose credentials or modify access, protection or system configuration. Ask the human for dangerous actions. Workers request commands normally; BotMeld routes them to the assigning Bot.',
       projectInstructions,
       member && !member.quick &&
-        'To show the user existing images or files, include Markdown ![caption](<relative/path.png>) or [name](<relative/path.xlsx>) in the visible reply or report. Use one link per file, workspace-relative paths or the authorized dir_…/ prefix for attached folders. No file uploads, raw image bytes or download instructions. Viewing a file yourself does not share it.',
+        'Share existing files in replies or reports with one Markdown link per file, ![caption](<path.png>) or [name](<path.xlsx>). Use workspace-relative or authorized dir_…/ paths. No uploads, raw image bytes or download instructions.' +
+        (capabilities ? ' ' + galleryHint : ''),
       member?.role === 'worker' &&
         'Prefer existing read and file tools. Use simple literal inspection commands in the workspace, without shell wrappers or scripts when possible. Your assigning Bot can approve routine access. Never ask the human to confirm a report yourself: submit evidence to the owner for review.',
       managedTools.some(t=>t.name==='remote_files') &&

@@ -11,6 +11,8 @@ import { mobilePlatform } from '../src/mobile.ts';
 import type { Platform, PreviewCommand } from '../src/platform.ts';
 import {
   cachedPreview,
+  localPicture,
+  pictureIdentity,
   previewDirectory,
   clearPreviews,
   previewGroups,
@@ -21,6 +23,23 @@ import {
   setPreviewLimit,
 } from '../src/preview-cache.ts';
 import { readProjectFile, readFile, type Stored } from '../src/files.ts';
+import { pinchScale, stripGlide, zoomAt } from '../src/photoMotion.ts';
+
+test('picture pinch resists both limits without moving the focal point on rebound', () => {
+  assert.deepEqual([0, .3, 1, 2.5, 5, 7, 11].map(pinchScale), [.7, .7, 1, 2.5, 5, 6, 6]);
+  assert.ok(pinchScale(.9) > .9 && pinchScale(.9) < 1);
+  assert.ok(pinchScale(5.5) < 5.5 && pinchScale(5.5) > 5);
+  const focus = { x: 90, y: -90 };
+  const overshoot = zoomAt({ x: 0, y: 0, z: 1 }, 6, focus);
+  assert.deepEqual(zoomAt(overshoot, 5, focus), zoomAt({ x: 0, y: 0, z: 1 }, 5, focus));
+});
+
+test('mouse strip uses release velocity, loses momentum at rest and respects both ends', () => {
+  assert.equal(stripGlide(166, 300, 3, -.6, 0).distance, -66);
+  assert.equal(stripGlide(166, 300, 3, -.6, 240).distance, 34);
+  assert.equal(stripGlide(166, 300, 3, -5, 0).distance, -166);
+  assert.equal(stripGlide(166, 300, 3, 5, 0).distance, 134);
+});
 
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'bm-cache-'));
@@ -267,6 +286,72 @@ test('preview cache survives reopening, isolates pairings, and never accepts pat
   assert.equal((await previewDirectory(api)).items.length, 0);
 });
 
+test('thumbnails and originals have distinct keys but one budget and one session cleanup', async t => {
+  const { api } = await fixture(t);
+  const origin = { session: previewTag('my-session') };
+  const identity = ['attachment', 'my-session', 'photo-id', 'revision'];
+  const small = content.slice(0, 2);
+  let encodes = 0;
+  const thumbnail = () => cachedPreview(api, identity, 'photo · thumbnail', 'thumbnail', yes,
+    async () => {}, async () => { encodes++; return small; }, { origin });
+  const original = () => cachedPreview(api, identity, 'photo', content.length, yes,
+    async () => {}, async () => content, { origin });
+  await thumbnail();
+  assert.equal((await previewDirectory(api)).items.length, 1);
+  await original();
+  assert.deepEqual(await thumbnail(), small);
+  assert.deepEqual(await original(), content);
+  assert.equal(encodes, 1);
+  const dir = await previewDirectory(api);
+  const session = localItems(undefined, dir, 'my-session');
+  assert.equal(session.length, 2);
+  assert.equal(dir.used, session[0].size + session[1].size);
+  await clearPreviews(api, session.map(item => item.key));
+  assert.equal((await previewDirectory(api)).used, 0);
+  await thumbnail();
+  assert.equal(encodes, 2);
+});
+
+test('sent images read locally by pairing, message and attachment, never partial bytes or a similar file', async t => {
+  const { api, account, open } = await fixture(t);
+  const item = { id: 'one', name: 'photo.png', sessionId: 'chat', messageId: 'msg', bytes: content.length,
+    hash: createHash('sha256').update(content).digest('hex') } as Stored;
+  const small = content.slice(0, 1);
+  await cachedPreview(api, pictureIdentity('chat', 'msg', item), 'preview', 'thumbnail', yes,
+    async () => {}, async () => small, { origin: { session: previewTag('chat') }, sourceHash: item.hash });
+  const offsets: number[] = [];
+  let interrupted = true;
+  api.platform.call = async (_, params) => {
+    const offset = Number(params?.offset);
+    offsets.push(offset);
+    if (interrupted && offset) return { ok: false, error: 'connection_lost' };
+    return { ok: true, data: { id: item.id, offset,
+      content: Buffer.from(content.slice(offset, offset + 2)).toString('base64') } };
+  };
+  const disk = open();
+  const local = new Api({ previewCache: async q => ({ ok: true, data: await disk(q) }) } as Platform);
+  const read = () => localPicture(local, 'chat', 'msg', item, 'original', yes);
+  await assert.rejects(readFile(api, item, yes, noop), /connection_lost/);
+  assert.equal(await read(), undefined);
+  assert.deepEqual(await localPicture(local, 'chat', 'msg', item, 'thumbnail', yes), small);
+  interrupted = false;
+  await readFile(api, item, yes, noop);
+  assert.deepEqual(offsets, [0, 2, 0, 2]);
+  assert.deepEqual(await read(), content);
+  assert.equal(await localPicture(local, 'chat', 'other', item, 'original', yes), undefined);
+  assert.equal(await localPicture(local, 'chat', 'msg', { ...item, id: 'two' }, 'original', yes), undefined);
+  assert.equal(await localPicture(local, 'chat', 'msg', { ...item, removed: true }, 'original', yes), undefined);
+  account.deviceId = 'other';
+  assert.equal(await read(), undefined);
+  account.deviceId = 'device';
+  const dir = await previewDirectory(api);
+  const original = dir.items.find(i => i.name === item.name)!;
+  await writeFile(join(dir.directory, original.key), 'interrupted');
+  assert.equal(await read(), undefined);
+  await clearPreviews(api);
+  assert.equal(await localPicture(local, 'chat', 'msg', item, 'thumbnail', yes), undefined);
+});
+
 test('recheck project revision and attachment access before rendering a local copy', async (t) => {
   const { api } = await fixture(t);
   const entry = { name: 'notes.pdf', bytes: 4, revision: 'one', folder: false, updatedAt: 0 };
@@ -297,11 +382,13 @@ test('recheck project revision and attachment access before rendering a local co
           : { items: available ? [entry] : [] },
   });
   const read = () => readProjectFile(api, { projectId: 'work' }, entry.name, entry, yes, noop);
-  const uploaded = () => readFile(api, attachment, yes, noop);
+  const uploaded = (cacheOnly = false) => readFile(api, attachment, yes, noop, undefined, cacheOnly);
+  await assert.rejects(uploaded(true), /preview_not_cached/);
+  assert.equal(chunks, 0);
   await read();
   await uploaded();
   assert.deepEqual(await read(), content);
-  assert.deepEqual(await uploaded(), content);
+  assert.deepEqual(await uploaded(true), content);
   assert.equal(chunks, 2);
   available = false;
   await assert.rejects(read(), /project_file_changed/);

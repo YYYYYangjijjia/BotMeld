@@ -156,6 +156,31 @@ test('credentials encrypted, reusable only on the same origin. Native helper bou
   assert.ok(!JSON.stringify(l.db.prepare('SELECT payload FROM events').all()).includes(f.secret));
 });
 
+test('gallery formatting is available on demand without adding examples to ordinary turns', async t => {
+  const { script, chat, app, state, f, l } = await setup(t);
+  const discovery = app.capabilities!;
+  const prepare = discovery.prepare.bind(discovery);
+  const prompts: string[] = [];
+  discovery.prepare = (...args) => {
+    const text = prepare(...args);
+    prompts.push(text);
+    return text;
+  };
+  await chat('alice','帮我准备一组多图对比');
+  await until(() => prompts.length > 0 && !state('alice')?.active);
+  assert.doesNotMatch(prompts.join(''), /image_gallery|gallery:16:9/);
+  assert.equal(l.db.prepare("SELECT count(*) n FROM capability_activity WHERE kind='search'").get()?.n, 0);
+  const lookup = async (query: string) => JSON.parse(await script('alice','capability_search',{query})).matches;
+  const hits = await lookup('image_gallery');
+  assert.equal(hits.length,1);
+  assert.equal(hits[0].id,'image_gallery');
+  assert.match(hits[0].use,/gallery:16:9 pair/);
+  assert.match(hits[0].use,/"inline"/);
+  assert.equal((await lookup('消息多图控件'))[0].id,'image_gallery');
+  assert.doesNotMatch(JSON.stringify(await lookup('read image attachment')), /image_gallery/);
+  assert.deepEqual(f.calls,[]);
+});
+
 test('capability_search: Chinese intent finds English tools and specialists, omits private methods, delegates by ownerId', async (t) => {
   const { start, script, skill, f, l } = await setup(t, 300);
   await start(['david'], true);

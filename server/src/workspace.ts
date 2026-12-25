@@ -38,6 +38,7 @@ export function workspace(app: Runtime, device = 'server') {
       const m = JSON.parse(String(r.data)) as Member;
       return {
         ...l.profile(m, undefined, counts.sessions),
+        unreadMark: m.unreadMark,
         nativeAway: app.native?.journal.away(m.sessionId),
         instructions: m.instructions,
         delegation: m.delegation,
@@ -75,9 +76,11 @@ export function workspace(app: Runtime, device = 'server') {
     workerSelection: app.chatEngines,
     managedAttachments: app.chatEngines,
     attachmentLimits: app.uploads.limits,
+    attachmentThumbnails: true,
     attachmentSave: true,
     nativeSessions: !!app.native,
     conversationPins: true,
+    conversationUnread: true,
     repositoryBrowser: true,
     projectDirectories: true,
     projectFolders: Object.fromEntries(projects.flatMap(p=>{

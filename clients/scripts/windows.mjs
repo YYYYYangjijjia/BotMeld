@@ -222,7 +222,9 @@ try {
     await writeFile(join(out, file + '.sha256'), digest + '  ' + file + '\n');
     console.log(file + '  SHA256 ' + digest);
   }
-} finally {
-  // This run's unique staging folder only, never the configured output root.
-  await rm(tmp, { recursive: true, force: true, maxRetries: 3 });
+} catch (error) {
+  console.error('Windows packaging failed. Staging retained at', tmp);
+  throw error;
 }
+// The managed workspace retains staging until the published update is verified.
+if (!process.env.BM_CHECKS) await rm(tmp, { recursive: true, force: true, maxRetries: 3 });

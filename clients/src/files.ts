@@ -1,12 +1,14 @@
 import { sha256 as digest } from '@noble/hashes/sha2';
 import { bytesToHex } from '@noble/hashes/utils';
-import { cachedPreview, previewOrigin } from './preview-cache.ts';
+import { cachedPreview, pictureIdentity, previewOrigin, previewTag } from './preview-cache.ts';
 import { operationId, type Api, type Results, type Message, type Member } from './api.ts';
 
 export type Part = NonNullable<Message['attachments']>[number];
 export type Stored = Results['attachments']['items'][number];
 export type Picked = { id: string; file: File };
 export const maxFile = 32 * 1024 * 1024;
+export const isChatPicture = (name: string, size: number) =>
+  size > 0 && size <= maxFile && /\.(png|jpe?g|webp|gif|avif)$/i.test(name);
 export function sizeLabel(n: number) {
   if (n < 1024) return n + ' B';
   if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KiB';
@@ -87,18 +89,97 @@ export async function upload(
   return { id, name: file.name, bytes: file.size };
 }
 
+export async function checkRaster(source: Blob) {
+  const magic = String.fromCharCode(...new Uint8Array(await source.slice(0, 12).arrayBuffer()));
+  if (!/^(?:\x89PNG\r\n\x1a\n|\xff\xd8\xff|GIF8[79]a|RIFF....WEBP|....ftypavi[fs])/s.test(magic))
+    throw Error('unsupported_picture');
+}
+
+// The selected File is never replaced. Only this small derivative enters the
+// preview cache until the user explicitly opens the original.
+export async function shrinkPicture(source: Blob) {
+  await checkRaster(source);
+  const bitmap = await createImageBitmap(source);
+  try {
+    if (bitmap.width * bitmap.height > 40_000_000) throw Error('image_too_large');
+    const canvas = document.createElement('canvas');
+    // Keep screenshot text legible in the viewer. The strip alone crops.
+    const limit = 160 * 1024;
+    // Start at the original resolution for ordinary desktop/phone captures.
+    // Cap a single encoding surface at about 16 MiB of RGBA pixels.
+    const scale = Math.min(1, 4096 / Math.max(bitmap.width, bitmap.height),
+      Math.sqrt(4_194_304 / (bitmap.width * bitmap.height)));
+    const ctx = canvas.getContext('2d')!;
+    for (const factor of [1, .82, .64, .48, .32, .22]) {
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale * factor));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale * factor));
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const pack = (type: string, quality: number) =>
+        new Promise<Blob | null>(resolve => canvas.toBlob(resolve, type, quality));
+      let blob = await pack('image/webp', .8);
+      if (blob && blob.size <= limit) return new Uint8Array(await blob.arrayBuffer());
+      // WebKit may return PNG when WebP encoding is not available.
+      const jpeg = blob?.type !== 'image/webp';
+      if (jpeg) {
+        ctx.globalCompositeOperation = 'destination-over';
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      blob = await pack(jpeg ? 'image/jpeg' : 'image/webp', jpeg ? .76 : .70);
+      if (blob && blob.size <= limit) return new Uint8Array(await blob.arrayBuffer());
+    }
+    throw Error('preview_unavailable');
+  } finally {
+    bitmap.close();
+  }
+}
+
+export type PendingPicture = Promise<Uint8Array<ArrayBuffer> | undefined>;
+
+// Encode one image at a time. The upload and post do not wait on image decoding.
+// A failed encode still leaves the original attachment available.
+export function preparePictures(files: Picked[]) {
+  const pending = new Map<string, PendingPicture>();
+  let last: PendingPicture = Promise.resolve(undefined);
+  for (const { id, file } of files) {
+    if (!isChatPicture(file.name, file.size)) continue;
+    last = last.then(() => pending.has(id) ? shrinkPicture(file) : undefined).catch(() => undefined);
+    pending.set(id, last);
+  }
+  return pending;
+}
+
+// Optional transfers run after the original upload. A missed preview must
+// never turn an accepted message into a failed send or replay it.
+export async function sharePictures(api: Api, pictures: Map<string, PendingPicture>, valid: () => boolean) {
+  for (const [id, pending] of Array.from(pictures)) {
+    const bytes = await pending;
+    if (!valid()) break;
+    if (!bytes) continue;
+    try {
+      await api.call('upload', { kind: 'putThumbnail', id, content: encode(bytes) });
+    } catch {
+      // Other devices fall back to the ordinary attachment link.
+    }
+  }
+}
+
 export async function readFile(
   api: Api,
   item: Stored,
   valid: () => boolean,
   progress: (bytes: number) => void,
   source?: Member,
+  cacheOnly = false,
 ) {
   if (!Number.isSafeInteger(item.bytes) || item.bytes < 1 || item.bytes > maxFile)
     throw new Error('attachment_size');
   return cachedPreview(
     api,
-    ['attachment', item.sessionId, item.id, item.hash],
+    item.messageId && isChatPicture(item.name, item.bytes)
+      ? pictureIdentity(item.sessionId, item.messageId, item)
+      : ['attachment', item.sessionId, item.id, item.hash],
     item.name,
     item.bytes,
     valid,
@@ -107,13 +188,17 @@ export async function readFile(
       if (
         !latest?.messageId ||
         latest.id !== item.id ||
+        latest.messageId !== item.messageId ||
         latest.hash !== item.hash ||
         latest.sessionId !== item.sessionId
       )
         throw Error('attachment_changed');
     },
-    () => downloadAttachment(api, item, valid, progress),
-    { expectedHash: item.hash, origin: previewOrigin(source) },
+    async () => {
+      if (cacheOnly) throw Error('preview_not_cached');
+      return downloadAttachment(api, item, valid, progress);
+    },
+    { expectedHash: item.hash, origin: { ...previewOrigin(source), session: previewTag(item.sessionId) } },
   );
 }
 
@@ -166,11 +251,14 @@ export async function readProjectFile(
   item: ProjectEntry,
   valid: () => boolean,
   progress: (offset: number) => void,
-  { resolvedLink, source }: { resolvedLink?: boolean; source?: Member } = {},
+  { resolvedLink, source, cachedOnly }: { resolvedLink?: boolean; source?: Member; cachedOnly?: boolean } = {},
 ) {
   if (!Number.isSafeInteger(item.bytes) || item.bytes < 0 || item.bytes > maxFile)
     throw new Error('project_file_too_large');
-  const download = () => downloadProjectFile(api, location, path, item, valid, progress);
+  const download = () => {
+    if (cachedOnly) throw Error('preview_not_cached');
+    return downloadProjectFile(api, location, path, item, valid, progress);
+  };
   if (!item.revision) return download();
   return cachedPreview(
     api,

@@ -2,13 +2,14 @@
 // against a loopback fixture without loading a Keychain or contacting a device.
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { until } from '../../server/test/util.ts';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { webkit, type Locator, type Page } from 'playwright';
 import { connected, request } from '../../server/test/connected.ts';
 import { engineFixture } from '../../server/test/chat-fixture.ts';
+import { upload } from '../../server/test/material-fixture.ts';
 
 // WebKit's Playwright touchscreen exposes tap only. Replay the panel's
 // cancelable touch stream and verify that competing scrollers keep ownership.
@@ -87,6 +88,7 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
     });
     await page.addInitScript({content:adapter.outputFiles[0].text + `
       let frame;
+      window.addEventListener('test-activity', e => frame({kind:'lifecycle',active:e.detail}));
       window.botmeld = fixture.mobilePlatform({
         addListener: async (_, handler) => { frame = handler },
         invoke: async args => {
@@ -102,6 +104,7 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
       if (url.origin !== 'http://127.0.0.1') return route.abort();
+      if (url.protocol === 'blob:') return route.continue();
       return route.fulfill({path: join('build/ui', url.pathname === '/' ? 'index.html' : url.pathname)});
     });
     await page.goto('http://127.0.0.1/');
@@ -111,6 +114,364 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
     return {page,shot,errors,backgrounds,copied};
   };
 }
+
+test('iOS sent pictures scroll inside the message and open in the original gallery', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.w.register('anna','Anna');
+  const image = readFileSync(new URL('../../docs/images/gpu-zh.png', import.meta.url));
+  const large = Buffer.concat([image, Buffer.alloc(1024 * 1024)]);
+  const attachments = Array.from({length: 5}, (_, i) =>
+    upload(s.app, 'anna', '监控截图-' + i + '.png', i === 3 || i === 0 ? large : image));
+  await request(s.admin, '/attachments', {kind:'putThumbnail', id:attachments[0], content:image.toString('base64')});
+  const requested: string[] = [];
+  const command = s.app.uploads.command.bind(s.app.uploads);
+  s.app.uploads.command = (device, data) => {
+    if ((data as { kind: string }).kind === 'read') requested.push((data as { id: string }).id);
+    return command(device, data);
+  };
+  await request(s.admin, '/messages', {kind:'message', sessionId:'anna', id:'pictures', text:'check-upload', attachments});
+  const phone = await phoneFixture(t,s);
+  for (const [w,h] of [[375,667],[393,852]]) {
+    const {page,errors,shot} = await phone(w,h,'inkrose',w === 393);
+    const reads = await page.evaluateHandle(first => {
+      const host = window.botmeld!, call = host.call.bind(host);
+      const files = new Map<string, Uint8Array<ArrayBuffer>>();
+      const offsets: number[] = [];
+      let pause = true;
+      host.previewCache = async cmd => {
+        if (cmd.kind === 'list') return {ok:true, data:{directory:'mock',items:[]}};
+        if (cmd.kind === 'write') files.set(cmd.key, cmd.bytes.slice());
+        return {ok:true, data:cmd.kind === 'read' ? files.get(cmd.key) ?? null : null};
+      };
+      host.call = async (route, params) => {
+        if (route === 'upload' && params?.id === first && params.kind === 'read') {
+          offsets.push(Number(params.offset));
+          if (pause && params.offset) {
+            pause = false;
+            await new Promise<void>(resolve => window.addEventListener('release-chunk', () => resolve(), { once:true }));
+            return {ok:false, error:'connection_lost'};
+          }
+        }
+        return call(route, params);
+      };
+      return offsets;
+    }, attachments[0]);
+    await page.locator('.mobile-record').filter({hasText:'Anna'}).tap();
+    const strip = page.locator('main .mine .sent-strip');
+    await strip.locator('img').nth(2).waitFor();
+    const first = strip.locator('.chat-thumb').first();
+    await first.tap();
+    await page.locator('.photo-original').waitFor();
+    assert.equal(await page.getByRole('button',{name:'放大图片'}).count(), 0);
+    const stage = page.locator('.photo-stage');
+    assert.equal(await page.locator('.photo-prev,.photo-next').count(), 0);
+    const scale = (n: number) => page.waitForFunction(z =>
+      document.querySelector<HTMLImageElement>('.photo-stage img')?.style.transform.includes('scale(' + z + ')'), n);
+    const doubleTap = async () => {
+      await page.touchscreen.tap(Math.round(w / 2), 300);
+      await page.touchscreen.tap(Math.round(w / 2), 300);
+    };
+    const drag = (from:number, to:number) => stage.evaluate(async (el, [from, to]) => {
+      el.setPointerCapture = () => {};
+      for (const type of ['pointerdown','pointermove','pointerup']) {
+        el.dispatchEvent(new PointerEvent(type,{bubbles:true, pointerType:'touch', pointerId:5, button:0,
+          clientX:type === 'pointerdown' ? from : to, clientY:300}));
+        await new Promise(requestAnimationFrame);
+      }
+    }, [from,to]);
+    // Synthetic WebKit pointers have no OS capture. Exercise the same
+    // coordinates and handlers without asking the test browser for capture.
+    await stage.evaluate(el => {
+      el.setPointerCapture = () => {};
+      const send = (type: string, pointerId:number, clientX:number) =>
+        el.dispatchEvent(new PointerEvent(type,{ bubbles:true, button:0, pointerType:'touch', pointerId, clientX, clientY:220 }));
+      send('pointerdown',1,80);
+      send('pointerdown',2,280);
+      send('pointermove',2,140);
+    });
+    await scale(.7);
+    await stage.evaluate(el => {
+      for (const pointerId of [1,2]) el.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId}));
+    });
+    await scale(1);
+    await stage.evaluate(el => Promise.all(el.getAnimations({subtree:true}).map(a => a.finished)));
+    await shot('sent-preview');
+    const press = (type: string, x = 135) => stage.evaluate((el, {type,x}) => {
+      el.dispatchEvent(new PointerEvent(type, {bubbles:true,pointerType:'touch',isPrimary:true,
+        clientX:x,clientY:300,pointerId:7,button:0}));
+    }, {type,x});
+    const actions = page.locator('.media-menu');
+    // A hesitation, a trip outside the tap radius and back, or a cancelled
+    // touch must never arm tap-to-exit or a delayed save menu.
+    await press('pointerdown');
+    await page.waitForTimeout(300);
+    await press('pointerup');
+    await page.waitForTimeout(300);
+    assert.ok(await stage.isVisible());
+    await press('pointerdown');
+    await press('pointermove',142);
+    await press('pointermove');
+    await press('pointerup');
+    await page.waitForTimeout(300);
+    assert.ok(await stage.isVisible());
+    await press('pointerdown');
+    await press('pointercancel');
+    await page.waitForTimeout(530);
+    assert.equal(await actions.count(), 0);
+    await press('pointerdown');
+    await actions.getByText('分享预览图').waitFor();
+    await press('pointerup');
+    await actions.getByText('保存预览图到相册').waitFor();
+    await shot('sent-preview-actions');
+    await actions.getByText('取消').tap();
+    assert.ok(!requested.includes(attachments[0]));
+    await page.locator('.photo-original').tap();
+    await page.locator('.photo-original[aria-busy=true]').filter({hasText:/[1-9]\d%/}).waitFor();
+    await shot('sent-progress');
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-activity',{detail:false})));
+    await page.locator('.photo-notice').filter({hasText:'下载中断'}).waitFor();
+    await page.locator('.photo-stage img[src^="data:"]').waitFor();
+    assert.ok(await page.locator('.photo-original').isDisabled());
+    await shot('sent-interrupted');
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('release-chunk'));
+      window.dispatchEvent(new CustomEvent('test-activity',{detail:true}));
+    });
+    await page.locator('.photo-original').filter({hasText:'重试'}).tap();
+    await page.locator('.photo-stage img[src^="blob:"][data-ready]').waitFor();
+    assert.deepEqual(await reads.evaluate(items => items.slice(0,3)), [0,262144,0]);
+    assert.ok(requested.includes(attachments[0]));
+    await doubleTap();
+    await scale(2.5);
+    await press('pointerdown');
+    await actions.getByText('分享图片').waitFor();
+    await press('pointerup');
+    await actions.getByText('保存到相册').waitFor();
+    await shot('sent-original-actions');
+    await actions.getByText('取消').tap();
+    await scale(2.5);
+    // A zoomed picture pans first. Hitting the edge with only a little
+    // travel left must snap back; a deliberate continuation turns the page.
+    await drag(310,120);
+    await drag(230,110);
+    await page.locator('.photo-view header').getByText('1 / 5').waitFor();
+    await drag(280,110);
+    await page.locator('.photo-view header').getByText('2 / 5').waitFor();
+    await scale(1);
+    await stage.evaluate(el => {
+      el.setPointerCapture = () => {};
+      for (const [type,id,x] of [['pointerdown',1,150],['pointerdown',2,170],['pointermove',2,330]] as const)
+        el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:id,pointerType:'touch',clientX:x,clientY:300}));
+    });
+    await scale(6);
+    await stage.evaluate(el => {
+      for (const pointerId of [1,2]) el.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId}));
+    });
+    await scale(5);
+    await doubleTap();
+    await scale(1);
+    await drag(60,230);
+    await page.locator('.photo-view header').getByText('1 / 5').waitFor();
+    await page.locator('.photo-stage img[src^="blob:"]').waitFor();
+    await doubleTap();
+    await scale(2.5);
+    await doubleTap();
+    await scale(1);
+    await page.touchscreen.tap(70,320);
+    await page.locator('.media-modal[data-returning]').waitFor({state:'attached'});
+    await stage.waitFor({state:'hidden'});
+    requested.length = 0;
+    await page.waitForFunction(() => !document.querySelector('[data-chat-motion]'));
+    assert.ok(await strip.evaluate(el => el.parentElement!.scrollWidth <= el.parentElement!.clientWidth));
+    assert.equal(await swipe(strip.locator('.chat-images'), 160, 8), false);
+    await strip.locator('.chat-images').evaluate(el => el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2);
+    await strip.getByText('2–4 / 5').waitFor();
+    const fourth = strip.locator('.chat-thumb').nth(3);
+    await fourth.locator('.load-picture').waitFor();
+    assert.ok(!requested.includes(attachments[3]));
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-activity',{detail:false})));
+    await strip.locator('[data-placeholder="offline"]').first().waitFor();
+    const offline = (await fourth.boundingBox())!;
+    assert.ok(offline.width > 48 && Math.abs(offline.width - offline.height) < 1);
+    await shot('sent-placeholder');
+    await strip.locator('.chat-images').evaluate(el => el.scrollLeft = 0);
+    await first.tap();
+    await page.locator('.photo-stage img[src^="blob:"]').waitFor();
+    assert.equal(await page.locator('.photo-original').count(), 0);
+    const pull = async (type:string, y:number) => stage.evaluate((el, [type, y]) => {
+      el.setPointerCapture = () => {};
+      el.dispatchEvent(new PointerEvent(String(type), {bubbles:true, pointerType:'touch',
+        clientX:150, clientY:Number(y), pointerId:1, button:0}));
+    }, [type,y]);
+    await pull('pointerdown',200);
+    await pull('pointermove',225);
+    await pull('pointerup',225);
+    await page.waitForFunction(() => document.querySelector<HTMLElement>('.photo-view')?.style.getPropertyValue('--photo-drag') === '0px');
+    await pull('pointerdown',200);
+    await pull('pointermove',365);
+    await page.waitForFunction(() => document.querySelector<HTMLElement>('.photo-view')?.style.getPropertyValue('--photo-drag') === '165px');
+    await shot('sent-pull');
+    await pull('pointerup',365);
+    await page.locator('.media-modal[data-returning]').waitFor({state:'attached'});
+    await stage.waitFor({state:'hidden'});
+    assert.equal(requested.length, 0);
+    await strip.locator('.chat-images').evaluate(el => el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-activity',{detail:true})));
+    await strip.locator('[data-placeholder="download"]').first().waitFor();
+    assert.ok(!requested.includes(attachments[3]));
+    await fourth.tap();
+    await fourth.locator('img').waitFor();
+    assert.ok(requested.includes(attachments[3]));
+    requested.length = 0;
+    await fourth.tap();
+    await page.locator('.photo-stage img[alt="监控截图-3.png"]').evaluate(el => (el as HTMLImageElement).decode());
+    await page.getByRole('button',{name:'关闭图片'}).tap();
+    await strip.getByText('2–4 / 5').waitFor();
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+});
+
+test('iOS Bot pictures across paragraphs share one gallery, prefetch once and reopen offline', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const project = s.cmd('home','project',{projectId:'work',name:'Work4',coordinatorName:'Alice'});
+  const dir = s.app.work.files.workspace({kind:'project',id:'work'});
+  for (const file of ['gpu-zh.png','gpu-zh-dark.png']) {
+    writeFileSync(join(dir,file), readFileSync(new URL('../../docs/images/' + file, import.meta.url)));
+  }
+  await s.chat(project.sessionId, '![白天](gpu-zh.png)\n\n这是夜间效果。\n\n![夜间](gpu-zh-dark.png)');
+  await until(() => s.replies(project.sessionId).at(-1)?.status === 'complete');
+  const phone = await phoneFixture(t,s);
+  for (const [w,h] of [[375,667],[393,852]]) {
+    const {page,errors,shot} = await phone(w,h,'inkrose',w === 393);
+    const log = await page.evaluateHandle(() => {
+      const host = window.botmeld!, call = host.call.bind(host);
+      const files = new Map<string, Uint8Array<ArrayBuffer>>();
+      const stats = { downloads:0, writes:0, links:0, compressed:0 };
+      host.previewCache = async cmd => {
+        if (cmd.kind === 'list') return {ok:true, data:{directory:'mock',items:[]}};
+        if (cmd.kind === 'write') { files.set(cmd.key, cmd.bytes.slice()); stats.writes++; }
+        return {ok:true, data:cmd.kind === 'read' ? files.get(cmd.key) ?? null : null};
+      };
+      host.call = async (route, params) => {
+        if (route === 'projectFiles' && params?.offset === 0) stats.downloads++;
+        if (route === 'fileLink') stats.links++;
+        if (route === 'fileLink' && params?.preview) stats.compressed++;
+        return call(route, params);
+      };
+      return stats;
+    });
+    await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+    const tiles = page.locator('main .theirs .chat-thumb');
+    await tiles.nth(1).locator('img').waitFor();
+    await tiles.first().scrollIntoViewIfNeeded();
+    await page.waitForFunction(stats => stats.writes >= 2, log);
+    assert.equal(await log.evaluate(stats => stats.downloads), 2);
+    await tiles.first().tap();
+    const stage = page.locator('.photo-stage');
+    await stage.locator('img[alt="gpu-zh.png"][data-ready]').waitFor();
+    await page.locator('.photo-view header').getByText('1 / 2').waitFor();
+    assert.equal(await page.locator('.photo-original,.photo-next,.photo-prev').count(),0);
+    const drag = (type:string, x:number) => stage.evaluate((el, {type,x}) => {
+      el.setPointerCapture = () => {};
+      el.dispatchEvent(new PointerEvent(type, {bubbles:true, pointerId:1, pointerType:'touch',
+        clientX:x, clientY:280, button:0, isPrimary:true}));
+    }, {type,x});
+    await drag('pointerdown',300);
+    await drag('pointermove',120);
+    await stage.locator('.photo-adjacent img').waitFor();
+    await shot('bot-picture-slide');
+    await drag('pointerup',120);
+    await page.locator('.photo-view header').getByText('2 / 2').waitFor();
+    await stage.locator('img[alt="gpu-zh-dark.png"][data-ready]').waitFor();
+    await shot('bot-picture');
+    await page.getByRole('button',{name:'关闭图片'}).tap();
+    await stage.waitFor({state:'hidden'});
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-activity',{detail:false})));
+    const links = await log.evaluate(stats => stats.links);
+    await tiles.last().tap();
+    await stage.locator('img[alt="gpu-zh-dark.png"][data-ready]').waitFor();
+    assert.deepEqual(await log.jsonValue(), {downloads:2,writes:2,links,compressed:0});
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+});
+
+test('iOS Bot gallery hints fit three portraits and ten widescreen pictures in one row per group', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const project = s.cmd('home','project',{projectId:'work',name:'Work4',coordinatorName:'Alice'});
+  const dir = s.app.work.files.workspace({kind:'project',id:'work'});
+  const pictures = (n: number, ratio: string) => Array.from({length:n}, (_,i) => {
+    const name = 'shot-' + n + '-' + i + '.png';
+    const file = i % 2 ? 'gpu-zh-dark.png' : 'gpu-zh.png';
+    writeFileSync(join(dir,name), readFileSync(new URL('../../docs/images/' + file,import.meta.url)));
+    const title = n === 3 ? ['节点概览','夜间模式','显存用量'][i] : '节点 ' + (i+1);
+    return '![' + title + '](<' + name + '>' + (i ? '' : ' "gallery:' + ratio + '"') + ')';
+  }).join('\n\n');
+  writeFileSync(join(dir,'detail.png'), readFileSync(new URL('../../docs/images/gpu-zh.png',import.meta.url)));
+  const detail = '先看单卡的显存占用，再对照各节点。\n\n![单卡详情](detail.png "inline")\n\n';
+  await s.chat(project.sessionId, detail + '监控面板对照\n\n' + pictures(3,'3:4 compact') + '\n\n数据细节\n\n' + pictures(10,'16:9 pair'));
+  await until(() => s.replies(project.sessionId).at(-1)?.status === 'complete');
+  const phone = await phoneFixture(t,s);
+  for (const [w,h] of [[375,667],[393,852]]) {
+    const {page,errors,shot} = await phone(w,h,'inkrose',w === 393);
+    await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+    const groups = page.locator('main .theirs .chat-images:not(.solo)');
+    const single = page.locator('main .theirs .chat-images.solo');
+    await single.scrollIntoViewIfNeeded();
+    await single.locator('img').waitFor();
+    await page.waitForFunction(() => !!document.querySelector<HTMLImageElement>('.chat-images.solo img')?.naturalWidth);
+    const full = await single.locator('img').evaluate((img: HTMLImageElement) => {
+      const box = img.getBoundingClientRect();
+      const frame = img.parentElement!.getBoundingClientRect();
+      return Math.abs(box.width/box.height - img.naturalWidth/img.naturalHeight) < .01 &&
+        box.width <= frame.width + 1 && box.height <= frame.height + 1;
+    });
+    assert.ok(full);
+    assert.equal(await single.locator('.strip-hint').count(),0);
+    await single.evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+    await shot('bot-inline');
+    await groups.last().scrollIntoViewIfNeeded();
+    await groups.nth(1).locator('img').nth(1).waitFor();
+    assert.equal(await groups.count(),2);
+    for (const [i,n,ratio] of [[0,3,3/4],[1,10,16/9]]) {
+      const tiles = groups.nth(i).locator('.chat-thumb > span:first-child');
+      assert.equal(await tiles.count(),n);
+      const boxes = await tiles.evaluateAll(nodes => nodes.map(el => el.getBoundingClientRect()));
+      assert.ok(boxes.every(b => b.y === boxes[0].y && Math.abs(b.width / b.height - ratio) < .02),JSON.stringify(boxes));
+    }
+    const strip = page.locator('main .theirs .sent-strip');
+    await strip.getByText('1–2 / 10').waitFor();
+    const hints = () => strip.locator('.strip-hint').evaluateAll(elements => elements.map(el =>
+      [Number(getComputedStyle(el).opacity), getComputedStyle(el).pointerEvents]));
+    assert.deepEqual(await hints(),[[0,'none'],[.46,'none']]);
+    assert.equal(await swipe(strip, 140, 6), false);
+    await groups.first().scrollIntoViewIfNeeded();
+    await groups.first().locator('img').nth(2).waitFor();
+    await groups.first().getByText('显存用量').waitFor();
+    await shot('bot-gallery');
+    await groups.last().evaluate(el => el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2);
+    await strip.getByText('5–6 / 10').waitFor();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.strip-hint.prev')!).opacity === '0.46');
+    assert.deepEqual(await hints(),[[.46,'none'],[.46,'none']]);
+    await strip.locator('.chat-thumb').nth(5).locator('img').waitFor();
+    await shot('bot-gallery-middle');
+    await groups.last().evaluate(el => el.scrollLeft = el.scrollWidth);
+    await strip.getByText('9–10 / 10').waitFor();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.strip-hint.next')!).opacity === '0');
+    assert.deepEqual(await hints(),[[.46,'none'],[0,'none']]);
+    const last = strip.locator('.chat-thumb').last();
+    await last.locator('img').waitFor();
+    await last.tap();
+    await page.locator('.photo-view header').getByText('14 / 14').waitFor();
+    await page.locator('.photo-stage img[alt="shot-10-9.png"]').waitFor();
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+});
 
 test('iOS Global and Project message sheets anchor common actions in the same cells', async t => {
   const s = await connected(t,Date.now,[],[{
@@ -311,6 +672,54 @@ test('iOS message selection copies only the highlighted range and never opens a 
   await next.page.evaluate(() => document.dispatchEvent(new Event('pause')));
   await next.page.locator('.message-selection').waitFor({state:'hidden'});
   assert.deepEqual(next.errors,[]);
+});
+
+test('iOS manual unread shows one badge even when sync fails, and retries on restart', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const { sessionId } = s.cmd('home','project',{projectId:'work', name:'Work4', coordinatorName:'Alice'});
+  await s.chat(sessionId, '项目进展');
+  await until(() => s.replies(sessionId).at(-1)?.status === 'complete');
+  s.app.inbox.command('server', { kind:'readSession', sessionId, through:s.store.latest() });
+  const phone = await phoneFixture(t,s);
+  for (const [width,height] of [[375,667],[393,852]]) {
+    const { page, shot, errors } = await phone(width,height,'inkrose',false);
+    const row = page.locator('.mobile-record').filter({hasText:'Alice'});
+    const badge = row.locator('.badge.blue');
+    await row.waitFor();
+    assert.equal(await badge.count(), 0);
+    await page.evaluate(() => {
+      const api = window.botmeld!;
+      const call = api.call.bind(api);
+      api.call = (route, params) => route === 'work' && params?.kind === 'markConversationUnread'
+        ? Promise.resolve({ok:false,error:'connection_lost'}) : call(route,params);
+    });
+    for (let i=0; i<2; i++) {
+      await row.hover();
+      await page.mouse.down();
+      const menu = page.locator('dialog.sheet-contact[open]');
+      await menu.waitFor();
+      await page.mouse.up();
+      const action = menu.getByRole('button',{name:'标记为未读'});
+      await action.waitFor();
+      if (!i) await shot('unread-menu');
+      assert.ok(await menu.locator('.sheet-body').evaluate(el => el.scrollHeight <= el.clientHeight + 1));
+      await action.tap();
+      await menu.waitFor({state:'hidden'});
+      await badge.waitFor();
+      assert.equal(await badge.innerText(), '1');
+      assert.equal(await page.locator('.toast, .mobile-inbox .badge').count(), 0);
+      assert.equal(s.l.actor(sessionId)?.unreadMark, undefined);
+    }
+    await page.reload();
+    await badge.waitFor();
+    await until(() => s.l.actor(sessionId)?.unreadMark);
+    await shot('unread-marked');
+    await row.tap();
+    await until(() => !s.l.actor(sessionId)?.unreadMark);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
 });
 
 test('iOS pin boundary spans the full list while Solo slides and project members expand', {timeout:90000}, async t => {
@@ -815,6 +1224,102 @@ test('iOS board mentions loop on one line above the keyboard without stealing th
     });
     await page.locator('.board-switch').waitFor();
     assert.deepEqual(errors,[]);
+    await page.close();
+  }
+});
+
+test('iOS monitor overview pairs cards below 760px and separates pins from detail taps', {timeout:60000}, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const sample = s.app.monitors.page({ id:'server', manage:true });
+  const item = (name:string, reading:NonNullable<(typeof sample.items)[number]['reading']>) => ({
+    ...sample.items[0], id:reading.kind === 'host' ? 'host' : name, name, kind:reading.kind, reading, at:sample.now,
+  });
+  const gpu = item('gpu-west-02', {kind:'gpu', sampledAt:sample.now, cards:[0,1,2,3].map(index => ({
+    index, name:'GPU', totalMiB:131072, usedMiB:2560 + index * 30000, utilization:50,
+    load:index ? 'busy' : 'idle', allocations:[],
+  }))});
+  const items = [
+    item('Server', {kind:'host', cpu:100, memory:{total:100,available:53}, disk:{total:100,available:28}}),
+    gpu,
+    item('OneDrive', {kind:'service', provider:'onedrive', state:'verified', availableBytes:1014.2 * 2**30}),
+    item('API', {kind:'https', status:200, latencyMs:82}),
+    item('GitHub', {kind:'service', provider:'github', state:'verified'}),
+    item('TikHub', {kind:'service', provider:'tikhub', state:'verified', account:{balance:1.081,freeCredit:0}}),
+    {...gpu, id:'east', name:'gpu-east-01'},
+  ];
+  const phone = await phoneFixture(t,s);
+  for (const [count, en] of [[1,false],[4,false],[5,false],[7,false],[7,true]] as const) {
+    s.app.monitors.page = () => ({ ...sample, items:items.slice(0,count) });
+    const {page,shot,errors} = await phone(375,667,'inkrose',en,en ? 'en' : 'zh-CN');
+    await page.locator('.mobile-tabs button').last().tap();
+    await page.locator('.account-status').tap();
+    const grid = page.locator('dialog[open] .mon-grid');
+    await grid.locator('.mon-cell').nth(count-1).waitFor();
+    const cards = await grid.evaluate(async el => {
+      await Promise.all(el.closest('dialog')!.getAnimations().map(a => a.finished));
+      const bounds = el.getBoundingClientRect();
+      return Array.from(el.children, cell => {
+        const box = cell.getBoundingClientRect();
+        const pin = cell.querySelector('.mon-pin')!.getBoundingClientRect();
+        return {
+          width:box.width / bounds.width, ratio:box.width / box.height, top:box.top,
+          pin:[pin.width,pin.height], gap:pin.left - cell.querySelector('.mon-name b')!.getBoundingClientRect().right,
+          fits:Array.from(cell.querySelectorAll('.mon-card, .mon-host > span, .mon-stats, .mon-stats b, .mon-free, .mon-time, .mon-name b'))
+            .every(n => n.scrollWidth <= n.clientWidth + 1 && n.scrollHeight <= n.clientHeight + 1),
+        };
+      });
+    });
+    assert.equal(cards.length, count);
+    assert.ok(cards[0].ratio >= 3.5 && cards[0].ratio <= 4, JSON.stringify(cards));
+    const metrics = await grid.locator('.mon-host > span').evaluateAll(nodes => nodes.map(n => {
+      const [label,value,bar] = Array.from(n.children, child => child.getBoundingClientRect());
+      return {width:n.clientWidth, top:value.top, inline:label.right <= value.left && label.bottom <= bar.top && value.bottom <= bar.top};
+    }));
+    assert.equal(metrics.length,3);
+    assert.ok(metrics.every(m => m.inline && m.top === metrics[0].top && Math.abs(m.width - metrics[0].width) <= 1));
+    for (const [i,c] of cards.entries()) {
+      const wide = !i || (i === count-1 && count % 2 === 0);
+      assert.equal(c.width > .99, wide);
+      if (!wide) assert.ok(c.ratio >= 1.3 && c.ratio <= 1.5, JSON.stringify(c));
+      if (i && i % 2 === 0) assert.equal(c.top,cards[i-1].top);
+      assert.deepEqual(c.pin,[42,42]);
+      assert.ok(c.fits && c.gap >= 4, JSON.stringify(c));
+    }
+    await shot('monitor-grid-' + count + (en ? '-en' : ''));
+    if (count > 1) {
+      if (process.env.BM_SCREENSHOTS) {
+        await grid.evaluate(el => { el.parentElement!.scrollTop = el.parentElement!.scrollHeight; });
+        await shot('monitor-grid-' + count + (en ? '-en' : '') + '-end');
+        await grid.evaluate(el => { el.parentElement!.scrollTop = 0; });
+      }
+      const node = grid.locator('[data-kind=gpu]').first();
+      assert.equal(await node.locator('.mon-free').innerText(), (en ? 'Free' : '空余') + ' 125.5 GiB');
+      const pin = node.locator('.mon-pin');
+      assert.match(await pin.getAttribute('aria-label') ?? '', en ? /Messages overview/ : /消息页速览/);
+      await pin.tap({position:{x:3,y:39}});
+      await node.locator('.mon-pin[aria-pressed=true]').waitFor();
+      await page.locator('.toast').filter({hasText:en ? 'Messages overview' : '消息页速览'}).waitFor();
+      await pin.tap({position:{x:39,y:3}});
+      await node.locator('.mon-pin[aria-pressed=false]').waitFor();
+      assert.ok(await grid.isVisible());
+      await node.locator('.mon-name b').tap();
+      await page.locator('dialog.sheet-monitorDetail[open]').waitFor();
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  // 760–809px still uses phone navigation, but the overview already uses desktop columns.
+  for (const count of [3,4]) {
+    s.app.monitors.page = () => ({ ...sample, items:items.slice(0,count) });
+    const {page} = await phone(760,900,'inkrose',false);
+    await page.locator('.mobile-tabs button').last().tap();
+    await page.locator('.account-status').tap();
+    const grid = page.locator('dialog[open] .mon-grid');
+    await grid.locator('.mon-cell').nth(count-1).waitFor();
+    assert.equal(await grid.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length),count);
+    assert.equal(await grid.locator('.mon-pin').first().evaluate(el => getComputedStyle(el).width),'29px');
+    await grid.getByRole('button',{name:'置顶到左栏 · gpu-west-02'}).waitFor();
     await page.close();
   }
 });

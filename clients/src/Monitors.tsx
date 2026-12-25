@@ -63,19 +63,20 @@ function Bar({ percent }: { percent: number }) {
     </span>
   );
 }
-function PinButton({ item: m }: { item: Monitor }) {
+function PinButton({ item: m, mobile = false }: { item: Monitor; mobile?: boolean }) {
   const { prefs, setPrefs } = useMonitors();
   const { say } = useUI();
   const pinned = prefs.pins.includes(m.id);
   return (
     <Icon
       icon={Pin}
-      label={(pinned ? tr('取消置顶') : tr('置顶到左栏')) + ' · ' + monitorName(m)}
+      label={(pinned ? tr('取消置顶') : mobile ? tr('置顶到消息页速览') : tr('置顶到左栏')) + ' · ' + monitorName(m)}
       aria-pressed={pinned}
       size={15}
       className="mon-pin"
       onClick={() => {
-        say(pinned ? tr('已取消置顶，监控设置不变') : tr('已置顶到此设备的左栏'));
+        say(pinned ? tr('已取消置顶，监控设置不变')
+          : mobile ? tr('已置顶到本机消息页速览') : tr('已置顶到此设备的左栏'));
         setPrefs({
           ...prefs,
           collapsed: pinned && prefs.collapsed,
@@ -115,7 +116,7 @@ export function MonitorSummary() {
   );
 }
 
-function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }) {
+function Card({ item: m, compact = false, mobile = false }: { item: Monitor; compact?: boolean; mobile?: boolean }) {
   const { open } = useUI();
   const { error } = useMonitors();
   const Glyph = icons[m.kind];
@@ -129,7 +130,8 @@ function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }
     .filter(Boolean)
     .join(' · ');
   return (
-    <div className="mon-cell" data-health={warning(m) || error ? 'warn' : r && !(r.kind==='service'&&r.state==='busy') ? 'ok' : 'unknown'}>
+    <div className="mon-cell" data-kind={m.kind}
+      data-health={warning(m) || error ? 'warn' : r && !(r.kind==='service'&&r.state==='busy') ? 'ok' : 'unknown'}>
       <button
         type="button"
         className="mon-card"
@@ -173,7 +175,7 @@ function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }
             <span className="mon-stats">
               <b>{idle ? tr('空闲 {0}/{1} 张', idle, r.cards.length) : <>{r.cards.length} {tr('卡')}</>}</b>
               <small className="mon-free">
-                <span>{compact ? tr('最大空余') : tr('单卡空余最多')}</span>
+                <span>{compact ? tr('最大空余') : mobile ? tr('空余') : tr('单卡空余最多')}</span>
                 {compact && <span>{tr('空余')}</span>}
                 {' '}{free}
               </small>
@@ -190,11 +192,11 @@ function Card({ item: m, compact = false }: { item: Monitor; compact?: boolean }
         {!compact && r && (
           <span className="mon-time">
             <small>{state}</small>
-            <Time at={last} />
+            <Time at={last} short={mobile} />
           </span>
         )}
       </button>
-      {!compact && <PinButton item={m} />}
+      {!compact && <PinButton item={m} mobile={mobile} />}
     </div>
   );
 }
@@ -367,6 +369,8 @@ function Connections() {
 }
 export function MonitorCenter({ connections = false }: { connections?: boolean }) {
   const { open, phone } = useUI();
+  // The monitor grid switches to desktop columns before the navigation does.
+  const mobile = phone && window.innerWidth < 760;
   const { items, ready, manage, error } = useMonitors();
   const [services, switchTo] = useState(connections);
   const overview = !services && ready && !error;
@@ -397,12 +401,13 @@ export function MonitorCenter({ connections = false }: { connections?: boolean }
               )}
               <SyncButton />
             </div>
-            <div className="mon-grid" data-count={Math.min(4, live.length)}>
+            <div className="mon-grid" data-count={Math.min(4, live.length)} data-mobile={mobile || undefined}>
               {live.map((m) => (
-                <Card item={m} key={m.id} />
+                <Card item={m} key={m.id} mobile={mobile} />
               ))}
             </div>
-            <small>{tr("图钉只影响此设备的左栏显示。")}{!manage && tr('请使用管理设备更改监控设置。')}</small>
+            <small>{mobile ? tr('在「消息」页右滑查看置顶项，仅在本机生效。') : tr('图钉只影响此设备的左栏显示。')}
+              {!manage && tr('请使用管理设备更改监控设置。')}</small>
           </>}
         </div>
       )}

@@ -626,6 +626,24 @@ export class WorkService {
             Object.assign(receipt, { memberId: w.id, workerId: w.id, sessionId: w.sessionId });
             break;
           }
+          case 'markConversationUnread':
+          case 'clearUnreadMark': {
+            const clear = c.kind === 'clearUnreadMark';
+            if (clear) check('mark');
+            else check();
+            if (m.role !== 'bot' || m.archived || m.departure || l.state(sid)?.archived)
+              throw new Fault('invalid_member', 400);
+            membership(l, m);
+            // The command ID is unique and retries are deduplicated by reserve().
+            // An open from another device must only consume the mark it saw.
+            if (clear) {
+              if (safeId(c.mark) !== m.unreadMark) break;
+              delete m.unreadMark;
+            } else m.unreadMark = id;
+            l.putMember(m);
+            receipt.memberId = m.id;
+            break;
+          }
           case 'pinConversation': {
             check('pinned');
             if (m.role !== 'bot' || m.archived || m.departure || typeof c.pinned !== 'boolean')

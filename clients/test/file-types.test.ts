@@ -51,3 +51,40 @@ test('workspace paths are local to the speaker and never auto-load external or h
   assert.equal(mime('a.WAV'),'audio/wav');
   assert.match(mime('b.xlsx')!,/spreadsheet/);
 });
+
+test('a Bot can separate adjacent galleries, standalone detail and repeated presets',async()=>{
+  const { fileLinks } = await import('../src/file-links.ts');
+  const titles = ['gallery:4:3 pair',undefined,'gallery:4:3 pair',undefined,'inline',undefined,'inline',
+    'gallery:16:9 detail',undefined,'gallery:3:4 compact',undefined,'gallery:9:16 detail'];
+  const tree: import('mdast').Root = { type:'root', children:titles.map((title,i) =>
+    ({type:'paragraph', children:[{type:'image',url:i+'.png',title}]})) };
+  fileLinks({chat:true})(tree);
+  const groups = (tree.children[0] as import('mdast').Paragraph).children.map(n =>
+    JSON.parse((n.data as {hProperties:Record<string,string>}).hProperties['data-bm-files']));
+  assert.deepEqual(groups.map(g=>[g.length,g[0].columns]),
+    [[2,2],[2,2],[1,undefined],[1,undefined],[1,undefined],[2,1],[3,3]]);
+  assert.deepEqual(groups.flat().map(f=>f.path),titles.map((_,i)=>i+'.png'));
+  assert.equal(groups.at(-1).at(-1).ratio,undefined);
+});
+
+test('only supported gallery ratios on local images affect chat, never arbitrary titles or reports',async()=>{
+  const { fileLinks } = await import('../src/file-links.ts');
+  for (const [title,expected] of [['gallery:1:1','1:1'],['gallery:4:3','4:3'],['gallery:3:4','3:4'],
+    ['gallery:9:16','9:16'],['gallery:16:9','16:9'],['other title',undefined],['gallery:16:9;display:none',undefined]]) {
+    for (const chat of [true,false]) {
+      const tree: import('mdast').Root = { type: 'root', children: [
+        { type:'paragraph', children:[{ type:'image', url:'one.png',title }] },
+        { type:'paragraph', children:[{ type:'image', url:'two.png' }] },
+        { type:'paragraph', children:[{ type:'image', url:'https://example.invalid/three.png',title }] },
+      ]};
+      fileLinks({chat})(tree);
+      assert.equal(tree.children.length,chat ? 2 : 3);
+      const first = tree.children[0] as import('mdast').Paragraph;
+      const data = first.children[0].data as {hProperties?:Record<string,string>};
+      const files = JSON.parse(data.hProperties!['data-bm-files']);
+      assert.equal(files[0].ratio,chat ? expected : undefined);
+      assert.equal(files.length,chat ? 2 : 1);
+      assert.equal((tree.children.at(-1) as import('mdast').Paragraph).children[0].type,'image');
+    }
+  }
+});

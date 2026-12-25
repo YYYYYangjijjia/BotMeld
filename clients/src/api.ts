@@ -38,6 +38,7 @@ export type Member = {
   tool?: Prop;
   displayTool?: Prop;
   pinned?: boolean;
+  unreadMark?: string;
   routineId?: string;
   needsHuman?: boolean;
   busy?: boolean;
@@ -68,6 +69,7 @@ export type Home = Snapshot & {
   workerSelection?: boolean;
   managedAttachments?: boolean;
   attachmentLimits?: { fileLimit: number; countLimit: number };
+  attachmentThumbnails?: boolean;
   attachmentSave?: boolean;
   usageStats?: boolean;
   serviceMonitors?: boolean;
@@ -84,6 +86,7 @@ export type Home = Snapshot & {
   dreamPolicy?: boolean;
   nativeSessions?: boolean;
   conversationPins?: boolean;
+  conversationUnread?: boolean;
   repositoryBrowser?: boolean;
   projectDirectories?: boolean;
   projectFolders?: Record<string, { id:string; name:string }[]>;
@@ -192,7 +195,7 @@ export type Results = {
   device: Invite;
   operation: unknown;
   attachments: ReturnType<Runtime['uploads']['list']>;
-  upload: ReturnType<Runtime['uploads']['command']>;
+  upload: ReturnType<Runtime['uploads']['command']> | ReturnType<Runtime['uploads']['thumbnail']> | Awaited<ReturnType<Runtime['uploads']['putThumbnail']>>;
   search: {
     items: { sessionId: string; messageId: string; seq: number; at: number; text: string }[];
     cursor: number;

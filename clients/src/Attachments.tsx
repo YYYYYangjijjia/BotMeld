@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, File, Image, Paperclip, Pin, PinOff, RefreshCw, Trash2, X } from 'lucide-react';
 import { value } from './api.ts';
 import { memberName, useAction, useRead, useUI } from './context.ts';
-import { attachmentLimits, maxFile, readFile, sizeLabel, type Part, type Picked, type Stored } from './files.ts';
+import { attachmentLimits, isChatPicture, maxFile, readFile, sizeLabel, type Part, type Picked, type Stored } from './files.ts';
 import { Empty, Icon, Loading, Row, Time } from './shared.tsx';
 import { FilePreview, useUrl } from './FilePreview.tsx';
+import { ImageGroup } from './LinkedMedia.tsx';
 import { mime } from './file-types.ts';
 
 function Thumbnail({ file }: { file: File }) {
@@ -72,21 +73,36 @@ export function Picks({ sid, files, progress }: { sid: string; files: Picked[]; 
     </div>
   );
 }
-export function Chips({ files, pending }: { files?: Part[]; pending?: boolean }) {
-  const { open } = useUI();
-  return files?.map((f) => (
+export function Chips({ files, pending, messageId }: { files?: Part[]; pending?: boolean; messageId?: string }) {
+  const { open, current, data } = useUI();
+  if (!files?.length) return null;
+  const link = (f: Part, view?: () => void) => (
     <button
       key={f.id}
       className="file-link"
       aria-description={f.name}
       disabled={pending}
-      onClick={() => open({ kind: 'attachment', file: f })}
+      onClick={view ?? (() => open({ kind: 'attachment', file: f }))}
     >
       {mime(f.name)?.startsWith('image/') ? <Image size={16} /> : <File size={16} />}
       <span className="clip">{f.name}</span>
       <small>{f.removed ? tr('已清理') : sizeLabel(f.bytes)}</small>
     </button>
-  ));
+  );
+  if (!messageId || !current || pending) return files.map(f => link(f));
+  const picture = (f: Part) => !f.removed && isChatPicture(f.name, f.bytes);
+  // Keep one gallery per message even when documents are interleaved.
+  const images = files.filter(picture).map(file => ({
+    file, messageId, label: file.name, caption: (view?: () => void) => link(file, view),
+  }));
+  if (!images.length) return files.map(f => link(f));
+  return <>
+    <ImageGroup
+      key={JSON.stringify([current.id, data.scopeVersion, messageId, images.map(t => t.file.id)])}
+      files={images} current={current}
+    />
+    {files.filter(f => !picture(f)).map(f => link(f))}
+  </>;
 }
 
 export function AttachmentShelf({ sid }: { sid: string }) {

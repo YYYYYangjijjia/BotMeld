@@ -11,7 +11,7 @@ const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const blocked = () => document.querySelector('dialog[open], .voice-room') || window.getSelection()?.isCollapsed === false;
 
 function ownsSwipe(target: Element, stage: Element) {
-  if (target.closest('input, textarea, select, [contenteditable=true], [role=slider], .voice-pad, video, audio')) return true;
+  if (target.closest('input, textarea, select, [contenteditable=true], [role=slider], .voice-pad, .sent-strip, video, audio')) return true;
   // A right swipe first scrolls a wide table or code block back to its start.
   for (let el: Element | null = target; el && el !== stage; el = el.parentElement) {
     if (el.scrollLeft > 2 && el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX))
