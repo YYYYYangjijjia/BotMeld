@@ -126,6 +126,8 @@ test('member permissions lead to editable global grants and chat engines use sep
   assert.ok(await apps.isDisabled());
   await sheet.getByText('管理全局默认权限').click();
   const review = sheet.getByLabel('Codex 审批方式');
+  // Wait for the global form, not the outgoing member's read-only switch.
+  await review.waitFor();
   const network = sheet.getByRole('switch',{name:'命令联网'});
   assert.equal(await network.isChecked(),false);
   await network.check();
@@ -4559,6 +4561,15 @@ test('desktop sheet navigation paints the new page before releasing the previous
   };
   await swap(sheet.getByText('服务器与设备', { exact: true }), 'devices');
   await swap(button('清除本机连接'), 'confirm');
+  await swap(button('返回上一页'), 'devices');
+  // Interrupt the capture before ready. The new page must still commit once.
+  await button('清除本机连接').evaluate(async target => {
+    (target as HTMLElement).click();
+    const transition = document.activeViewTransition!;
+    window.dispatchEvent(new Event('resize'));
+    await transition.finished;
+  });
+  await p.locator('dialog.sheet-confirm[open]').waitFor();
   await swap(button('返回上一页'), 'devices');
   await p.keyboard.press('Escape');
   await p.locator('.sheet-settings[open]').waitFor();

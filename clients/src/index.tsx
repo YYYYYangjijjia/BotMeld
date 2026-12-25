@@ -131,9 +131,18 @@ function Workspace(props: Props) {
     if (!desktop || !next.length || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches)
       return change();
     const transition = document.startViewTransition({ types: ['sheet'], update: () => flushSync(change) });
-    // Closing the dialog or navigating again before capture cancels its animation.
+    // Resizing during capture invalidates Chromium's snapshots. Don't keep
+    // input frozen waiting for an animation if the renderer falls behind.
+    const skip = () => transition.skipTransition();
+    window.addEventListener('resize', skip, { once: true });
+    const deadline = window.setTimeout(skip, 350);
     void transition.ready.catch(error => {
-      if (error.name !== 'AbortError') throw error;
+      if (!['AbortError', 'InvalidStateError', 'TimeoutError'].includes(error.name)) throw error;
+      // Losing the snapshots is recoverable. A failed page update is not.
+      return transition.updateCallbackDone;
+    }).finally(() => {
+      window.clearTimeout(deadline);
+      window.removeEventListener('resize', skip);
     });
   };
   const open = (s: Sheet, scoped = false) => {
