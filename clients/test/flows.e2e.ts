@@ -548,7 +548,7 @@ test(
     await shot('worker');
     await p.locator('.taskbar button').first().click();
     await button('验收通过').click();
-    await sheet.getByRole('button', { name: '验收通过' }).click();
+    await p.locator('.sheet-confirm[open]').getByRole('button', { name: '验收通过', exact: true }).click();
     await until(() => l.task(id).status === 'accepted');
     await close();
     // Accepted, unpinned Workers retire once the native turn has ended.
@@ -646,7 +646,7 @@ test(
     await button('定时提醒').click();
     await sheet.getByText('明天核对指标').waitFor();
     await sheet.getByLabel('取消提醒').click();
-    await sheet.getByRole('button', { name: '取消提醒' }).click();
+    await p.locator('.sheet-confirm[open]').getByRole('button', { name: '取消提醒', exact: true }).click();
     await until(() => !app.work.board.scheduled().length);
     await close();
     await tab('共享板').click();
