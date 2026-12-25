@@ -180,9 +180,11 @@ export function useNavigation(
     go(sid);
     target(mid);
   }
+  const prior = history.current.at(-1);
   return {
     page,
     lastPage,
+    returnsHome: !prior || (!!prior.page && !prior.panel),
     selectPage,
     route: panel,
     setRoute,

@@ -1,6 +1,7 @@
 import { alertTarget, isTimerAlert, routineIssue } from './timeline.ts';
 import { tr, setLocale, onLocaleChange, locale } from './locale.ts';
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { PanelLeft, RefreshCw, X } from 'lucide-react';
 import { botFor, Client, type Data } from './client.ts';
@@ -13,6 +14,7 @@ import { MobileHome, Navigation } from './Navigation.tsx';
 import { Conversation } from './Conversation.tsx';
 import { PanelScope } from './PanelScope.tsx';
 import { usePhonePanel } from './usePhonePanel.ts';
+import { usePhoneChat } from './usePhoneChat.ts';
 import { usePhoneSwipe } from './usePhoneSwipe.ts';
 import { useNavigation } from './useNavigation.ts';
 import { MonitorProvider } from './monitorState.tsx';
@@ -122,12 +124,25 @@ function Workspace(props: Props) {
   const directory = useDirectoryOrder(api.platform.windowPin && data.account
     ? 'directory:' + data.account.instanceId + ':' + data.account.deviceId : undefined, say);
   const [petEnabled, setPetEnabled] = useState(() => localStorage.getItem('botmeld.titlePet') !== 'false');
+  // A delayed capture or response must not reopen a dismissed sheet or
+  // replace a different page. Keep the same live modal and focus trap.
+  const changeSheet = (next: Sheet[]) => {
+    const change = () => stackTo(prior => prior.at(-1) === stack.at(-1) ? next : prior);
+    if (!desktop || !next.length || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches)
+      return change();
+    const transition = document.startViewTransition({ types: ['sheet'], update: () => flushSync(change) });
+    // Closing the dialog or navigating again before capture cancels its animation.
+    void transition.ready.catch(error => {
+      if (error.name !== 'AbortError') throw error;
+    });
+  };
   const open = (s: Sheet, scoped = false) => {
     // Native sessions bind their own project and turn. Keep this modal
     // mounted when a window resize collapses or restores the inspector.
     if (!stack.length) fromPanel(scoped && s.kind !== 'native');
     say('');
-    stackTo((prior) => [...prior, s]);
+    if (desktop && stack.length) changeSheet([...stack, s]);
+    else stackTo(prior => [...prior, s]);
   };
   const dismiss = (leave: () => void) => {
     const page = stack.at(-1);
@@ -150,10 +165,8 @@ function Workspace(props: Props) {
       return gone < 0 ? pages : pages.slice(0, gone);
     });
   }, [members, home.projects]);
-  // A response to an action in an already-dismissed dialog must not pop
-  // whichever unrelated page the user has opened in the meantime.
-  const back = () => dismiss(() => stackTo((s) => (s.at(-1) === stack.at(-1) ? s.slice(0, -1) : s)));
-  const { route, setRoute, bindings, toggleRight, page, lastPage, selectPage } = useNavigation(
+  const back = () => dismiss(() => changeSheet(stack.slice(0, -1)));
+  const { route, setRoute, bindings, toggleRight, page, lastPage, selectPage, returnsHome } = useNavigation(
     client,
     home,
     current,
@@ -167,6 +180,9 @@ function Workspace(props: Props) {
   }, [onHome, panes.drawer, data.selected]);
   const panelOpen = phone && panes.drawer === 'right';
   const panelBack = usePhonePanel(panes.workspace, route, panelOpen, setRoute, bindings.navigateBack);
+  const phoneView = phone ? (onHome ? 'home' : 'chat') : undefined;
+  const chatBack = usePhoneChat(panes.workspace, phoneView, !stack.length && !panes.drawer,
+    data.selected, returnsHome, bindings.navigateBack);
   const { handlers: swipe, overview, toggleOverview } = usePhoneSwipe(
     panes.workspace,
     onHome && !stack.length && panes.drawer !== 'right' ? page : undefined,
@@ -194,7 +210,9 @@ function Workspace(props: Props) {
     bot,
     session,
     ...bindings,
+    navigateBack: chatBack,
     open,
+    replaceSheet: (s: Sheet) => changeSheet([s]),
     close,
     back,
     online,
@@ -270,7 +288,7 @@ function Workspace(props: Props) {
       return true;
     }
     if (phone && !onHome) {
-      bindings.navigateBack();
+      chatBack();
       return true;
     }
     return false;
@@ -350,6 +368,7 @@ function Workspace(props: Props) {
           ref={panes.workspace}
           className={panes.classes + (half ? ' half-work' : '')}
           style={panes.style}
+          data-phone-view={phoneView}
           data-phone-panel={panelOpen || undefined}
           data-ambient={ambient?.mode}
           data-paused={ambient && (ambient.paused || panes.expanded || !!panes.drawer || undefined)}
@@ -357,8 +376,9 @@ function Workspace(props: Props) {
           {desktop && <TitleBar collapsed={!panes.left} toggleLeft={toggleLeft} />}
           {desktop && banner}
           {phone && (
-            <div className="home-layer" hidden={!onHome} inert={!!panes.drawer}>
-              <MobileHome page={lastPage} selectPage={selectPage} overview={onHome && overview} toggleOverview={toggleOverview} />
+            <div className="home-layer" inert={!onHome || !!panes.drawer}>
+              <MobileHome page={lastPage} selectPage={selectPage} overview={overview} active={onHome} toggleOverview={toggleOverview} />
+              <span className="chat-shade" aria-hidden="true" />
             </div>
           )}
           {(panes.drawer || onHome) && (

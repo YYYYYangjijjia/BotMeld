@@ -755,6 +755,8 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
     const previous = document.activeElement;
     showSheet(el);
     return () => {
+      const transition = document.activeViewTransition;
+      if (transition?.types.has('sheet')) transition.skipTransition();
       closeSheet(el);
       if (!ios && previous instanceof HTMLElement) previous.focus({ preventScroll: true });
     };
@@ -777,12 +779,15 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
       input
     )
       input.focus({ preventScroll: true });
-    else pane?.focus({ preventScroll: true });
-  }, [stack.length]);
+    // A restored form can have its first field inside closed <details>.
+    if (!pane?.contains(document.activeElement)) pane?.focus({ preventScroll: true });
+  }, [stack.length, page.kind]);
   return sheetPortal(
     <dialog
       ref={dialog}
       aria-labelledby="dialog-title"
+      style={client.api.platform.windowPin && !phone
+        ? { viewTransitionName: 'sheet-' + stack.length + '-' + page.kind } : undefined}
       data-stable-height={stableHeight || undefined}
       data-tier={sheetTier(stack)}
       className={'sheet app-sheet sheet-' + page.kind + (anchor ? ' anchored' : '')}

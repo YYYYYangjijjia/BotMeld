@@ -182,6 +182,15 @@ kbd {
   flex-direction: column;
   animation: rise 0.19s var(--ease-standard);
 }
+/* Give each depth its own bounds. Paint the new sheet above the outgoing
+   one before fading the old edges, without capturing the chat or title bar. */
+:root:active-view-transition-type(sheet) {
+  view-transition-name: none;
+  &::view-transition { pointer-events: none; }
+  &::view-transition-group(*) { animation: none; }
+  &::view-transition-new(*) { animation: appear 70ms ease-out both; }
+  &::view-transition-old(*) { animation: appear 105ms ease-in 70ms reverse both; }
+}
 @media (min-width: 760px) and (prefers-reduced-motion: reduce) {
   .sheet[open] {
     animation: none;
@@ -207,6 +216,11 @@ body:has(> #root > .shell[data-caption]) {
     & :is(.sheet, .media-menu, .palette-picker.desktop .palette-panel, .app-hint) {
       background: color-mix(in srgb, var(--paper) 76%, transparent);
       backdrop-filter: blur(24px) saturate(125%);
+      /* Avoid seeing the old page's text through the new glass surface. */
+      :root:active-view-transition-type(sheet) &.app-sheet {
+        background: var(--paper);
+        backdrop-filter: none;
+      }
     }
   }
 }

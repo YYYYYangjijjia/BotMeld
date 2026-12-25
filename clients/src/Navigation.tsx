@@ -484,8 +484,10 @@ function MobileContact({ member: m, group, nested, afterPins }: {
         data-quick={m.quick || undefined}
         onClick={(e) => {
           if (ignoreClick.current && e.detail) return;
-          if (revealed) reveal(false);
-          else go(sid);
+          if (revealed) return reveal(false);
+          if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+            e.currentTarget.animate([{backgroundColor:'var(--soft)'}, {}], {duration:80, easing:'ease-out'});
+          go(sid);
         }}
         onContextMenu={(e) => {
           if (!m.quick && !home.conversationPins) return;
@@ -648,9 +650,9 @@ function MobileAccount() {
   );
 }
 
-export function MobileHome({ page, selectPage, overview, toggleOverview }: {
+export function MobileHome({ page, selectPage, overview, active, toggleOverview }: {
   page: HomePage; selectPage: (p: HomePage) => void;
-  overview: boolean; toggleOverview: () => void;
+  overview: boolean; active: boolean; toggleOverview: () => void;
 }) {
   const { members, home, data, open, go, showProject, client } = useUI();
   const [directory, setDirectory] = useState(false);
@@ -687,7 +689,7 @@ export function MobileHome({ page, selectPage, overview, toggleOverview }: {
                 </span>
               )}
               {renderHeader(id)}
-              {key === 'messages' && <MessageRail open={overview} active={overview && page === 'messages'} toggle={toggleOverview} />}
+              {key === 'messages' && <MessageRail open={overview} active={active && overview && page === 'messages'} toggle={toggleOverview} />}
               <div className="scroll" key={key} onScroll={e => positions.current.set(key, e.currentTarget.scrollTop)}>
                 {renderPage(id)}
               </div>

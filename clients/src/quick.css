@@ -69,7 +69,7 @@
 .archive-policy {
   margin: 10px 0;
 }
-.shell:has(.home-layer:not([hidden])) {
+.shell:has(> [data-phone-view=home]) {
   background: var(--bm-phone-list, transparent);
 }
 .mobile-home {

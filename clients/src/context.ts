@@ -142,6 +142,7 @@ type Workspace = {
   audience: Audience;
   setAudience: (value: Audience) => void;
   open: (sheet: Sheet) => void;
+  replaceSheet: (sheet: Sheet) => void;
   close: () => void;
   back: () => void;
   go: (sessionId: string, panel?: Panel, created?: boolean) => void;
