@@ -77,7 +77,7 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
     const title = name.trim();
     if (!title || library.some((p) => p.name === title)) {
       show(!title ? tr('请为新形象起个名字。') : tr('名称已使用，换个名字保留两份形象。'));
-      nameInput.current?.select();
+      if (client.api.platform.kind !== 'ios') nameInput.current?.select();
       return;
     }
     void run(async () => {

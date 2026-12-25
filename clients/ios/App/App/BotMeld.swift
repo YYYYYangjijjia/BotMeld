@@ -5,12 +5,40 @@ import Security
 import CryptoKit
 import UserNotifications
 import Capacitor
+import WebKit
 
 // Only the embedded, local app gets this plugin. Keep credentials and socket
 // authentication entirely native. There is no arbitrary authenticated URL API.
 final class BotMeldController: CAPBridgeViewController {
+    private var keyboardPan: NSKeyValueObservation?
+
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(BotMeldPlugin())
+        let events = NotificationCenter.default
+        events.addObserver(self, selector: #selector(keyboardOpening(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
+        events.addObserver(self, selector: #selector(keyboardClosed(_:)), name: UIResponder.keyboardDidHideNotification, object: nil)
+        events.addObserver(self, selector: #selector(keyboardClosed(_:)), name: UIApplication.didEnterBackgroundNotification, object: nil)
+    }
+
+    // WebKit can pan the entire page to the field's pre-keyboard position.
+    // Only the inner DOM scrollers own vertical scrolling in the fixed shell.
+    // Correct that native pan before it paints, including when changing fields.
+    @objc private func keyboardOpening(_ notification: Notification) {
+        guard keyboardPan == nil, let scroll = webView?.scrollView else { return }
+        keyboardPan = scroll.observe(\.contentOffset) { scroll, _ in
+            guard !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating,
+                  !scroll.isZooming, abs(scroll.zoomScale - 1) < 0.01,
+                  scroll.contentSize.height <= scroll.bounds.height + 1 else { return }
+            let top = -scroll.adjustedContentInset.top
+            if abs(scroll.contentOffset.y - top) > 0.5 {
+                scroll.contentOffset.y = top
+            }
+        }
+    }
+
+    @objc private func keyboardClosed(_ notification: Notification) {
+        keyboardPan?.invalidate()
+        keyboardPan = nil
     }
 }
 
@@ -362,6 +390,15 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             }
             let catalog = try JSONSerialization.jsonObject(with: body)
             return ["installed": installed, "catalog": catalog] as ObjectMap
+        case "pageBackground":
+            // Keep the surface behind WebKit's tiles in sync with the in-app
+            // palette, which can be different from the system appearance.
+            guard let color = UIColor.capacitor.color(fromHex: text("color")),
+                  let view = bridge?.webView else { throw Failure("invalid_background") }
+            view.backgroundColor = color
+            view.scrollView.backgroundColor = color
+            view.underPageBackgroundColor = color
+            return NSNull()
         case "haptic":
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             return NSNull()

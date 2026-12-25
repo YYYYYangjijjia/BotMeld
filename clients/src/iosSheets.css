@@ -1,6 +1,17 @@
 /* A sheet chooses a screen fraction once, independent of its data. Safe
    area padding counts toward the height. Keep room for the iOS keyboard. */
 html[data-platform=ios] {
+  /* Include standalone filters, the board, pairing and editors outside sheets.
+     Small text fields can trigger a second, automatic zoom on focus. */
+  & :is(input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color]),
+        textarea, [contenteditable=true]) { font-size: max(16px, 1em); }
+  /* Dialogs are portalled to body. Only the foreground sheet needs the
+     keyboard inset; its backdrop must not pan or reflow with the form. */
+  &[data-sheet-keyboard] #root {
+    --viewport-offset: 0px;
+    --viewport-height: 100dvh;
+    --content-height: calc(100dvh - var(--caption-height));
+  }
   & dialog:focus { outline: none; }
   & :is(.media-menu, .mobile-home, .phone-head, button) {
     -webkit-touch-callout: none;
@@ -54,6 +65,13 @@ html[data-platform=ios] {
       margin-bottom: -5px;
       padding-bottom: 5px;
     }
+  }
+  /* The message menu owns a long press even inside rich text and code. */
+  & [data-message-body] :is(a,img) { -webkit-user-drag: none; }
+  & [data-message-body], & [data-message-body] :not(input,textarea,[contenteditable=true]) {
+    -webkit-touch-callout: none !important;
+    -webkit-user-select: none !important;
+    user-select: none !important;
   }
   & dialog.sheet[data-tier=sm] { height: max(38.1966dvh, 272px); }
   & dialog.sheet[data-tier=lg] { height: 85.4102dvh; }
@@ -114,25 +132,19 @@ html[data-platform=ios] {
     margin: 0;
     & .item { min-height: 44px; padding-block: 8px; }
   }
-  & dialog.message-sheet:has(.sheet-body > .item) > .sheet-body {
-    display: flex;
-    flex-direction: column;
-    padding-block: 10px;
-    & > button {
-      flex: 1 0 44px;
-      min-height: 44px;
-      max-height: 56px;
-      padding-block: 5px;
-    }
-  }
-  /* Long message menus keep Cancel in the last row. Two columns leave
-     comfortable targets for all seven commands even on a small phone. */
-  & dialog.message-sheet[data-tier=sm] > .sheet-body:has(> button:nth-child(6)) {
+  /* Optional project relay must not change the layout of shared actions. */
+  & dialog.message-sheet[data-tier=sm] > .sheet-body {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-content: space-evenly;
-    padding-inline: 12px;
-    & > button { gap: 6px; font-size: 14px; padding-inline: 6px; line-height: 1.25; }
+    grid-auto-rows: minmax(44px, 1fr);
+    gap: 0;
+    padding: 7px 12px;
+    & > button { gap: 6px; font-size: 14px; padding: 5px 6px; line-height: 1.25; min-height: 44px; }
+    @media (max-width: 349px) {
+      &:lang(en) > button { gap: 4px; padding-inline: 3px; font-size: 13px; }
+    }
+    & > button:has(+ .withdraw) { grid-column: 1; }
+    & .item-copy > span { white-space: normal; line-height: 1.2; text-overflow: clip; }
     & .entry-mark { display: none; }
     & > button:last-child {
       grid-column: 1 / -1;

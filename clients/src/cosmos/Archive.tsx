@@ -88,7 +88,7 @@ export function ArchiveDrawer({
       </header>
       <input
         type="search"
-        autoFocus
+        autoFocus={document.documentElement.dataset.platform !== 'ios' && !matchMedia('(pointer: coarse), (max-width:759px)').matches}
         value={query}
         placeholder={tr('搜索归档 Worker')}
         aria-label={tr('搜索归档 Worker')}

@@ -10,7 +10,7 @@ const ios = () => document.documentElement.dataset.platform === 'ios';
 export function guardSheetSelection() {
   const staticLabel = (node: EventTarget | null) => {
     const el = node instanceof Element ? node : node instanceof Node ? node.parentElement : null;
-    if (!el?.closest('dialog[open],.mobile-home,.phone-head,button') ||
+    if (!el?.closest('dialog[open],.mobile-home,.phone-head,button,[data-message-body]') ||
         el.closest('input,textarea,[contenteditable=true]')) return false;
     const style = getComputedStyle(el);
     return style.webkitUserSelect === 'none' || style.userSelect === 'none';
@@ -21,8 +21,10 @@ export function guardSheetSelection() {
   const clear = () => {
     // WebKit exposes a text control's caret as a collapsed document range
     // on the enclosing label. Removing it also collapses the input selection.
-    if (document.activeElement?.matches('input,textarea,[contenteditable=true]')) return;
     const selection = window.getSelection();
+    if (document.activeElement?.matches('input,textarea,[contenteditable=true]') &&
+        !selection?.anchorNode?.parentElement?.closest('[data-message-body]') &&
+        !selection?.focusNode?.parentElement?.closest('[data-message-body]')) return;
     if (selection?.rangeCount && (staticLabel(selection.anchorNode) || staticLabel(selection.focusNode)))
       selection.removeAllRanges();
   };
@@ -62,6 +64,10 @@ export function showSheet(dialog: HTMLDialogElement) {
   if (dialog.open) return;
   if (!ios()) return dialog.showModal();
   closeLocalSheets();
+  // showModal remembers the active field and would reopen the keyboard
+  // when the menu closes. Preserve the draft, not its editing session.
+  const prior = document.activeElement;
+  if (prior instanceof HTMLElement && prior.matches('textarea,input,[contenteditable=true],.message-more')) prior.blur();
   dialog.autofocus = true;
   dialog.tabIndex = -1;
   const selection = window.getSelection();
@@ -132,7 +138,7 @@ export function useSheetHandle(
     };
     const body = () => el.querySelector<HTMLElement>('.sheet-body:not([hidden])');
     const begin = (target: Element, x: number, y: number, at: number) => {
-      if (exit || target === el || target.closest('input,textarea,select,[role=slider],[contenteditable=true],.swatches,.swipe-buttons,.palette-rail,canvas,.relation-map,.orbit') ||
+      if (exit || target === el || target.closest('input,textarea,select,[role=slider],[contenteditable=true],.swatches,.swipe-buttons,.palette-rail,canvas,.relation-map,.orbit,.message-selection') ||
           window.getSelection()?.isCollapsed === false) return;
       drag = { target, x, y, distance: 0, samples: [{time: at, distance: 0}] };
     };

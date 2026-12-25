@@ -65,18 +65,40 @@ export function resize(
     width: { ...start.width, [side]: dock === 'open' ? bounded(raw, min[side], high) : start.width[side] },
   };
 }
+const editor = 'input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=color]),textarea,[contenteditable=true]';
+
+// WebKit may have revealed the field before its form shrank. Correct only
+// clipped fields in their own scroll containers, never the page or the caret.
+function revealField(field: Element) {
+  for (let parent = field.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+    if (parent.scrollHeight <= parent.clientHeight || !/auto|scroll/.test(getComputedStyle(parent).overflowY)) continue;
+    const box = parent.getBoundingClientRect();
+    const input = field.getBoundingClientRect();
+    if (input.height > box.height) continue;
+    if (input.bottom > box.bottom) parent.scrollTop += input.bottom - box.bottom + 8;
+    else if (input.top < box.top) parent.scrollTop -= box.top - input.top + 8;
+  }
+}
+
 // Some WebViews resize with the software keyboard. Others only pan and
 // shrink the visual viewport. Apply the overlap once, never while zooming.
 export function useVisualViewport() {
   useLayoutEffect(() => {
     const view = window.visualViewport;
     if (!view) return;
-    const style = document.documentElement.style;
+    const root = document.documentElement;
+    const ios = root.dataset.platform === 'ios';
+    const style = root.style;
+    let previousHeight = 0;
+    let previousField: Element | null = null;
     const clear = () => {
       style.removeProperty('--viewport-height');
       style.removeProperty('--viewport-offset');
       style.removeProperty('--viewport-bottom');
-      delete document.documentElement.dataset.softKeyboard;
+      delete root.dataset.softKeyboard;
+      delete root.dataset.sheetKeyboard;
+      previousHeight = 0;
+      previousField = null;
     };
     let frame = 0;
     const measureView = () => {
@@ -89,11 +111,18 @@ export function useVisualViewport() {
         clear();
         return;
       }
-      document.documentElement.toggleAttribute('data-soft-keyboard', innerHeight - height > 90);
+      root.toggleAttribute('data-soft-keyboard', innerHeight - height > 90);
+      const field = ios && document.activeElement?.matches(editor) ? document.activeElement : null;
+      // Keep the background still through the last keyboard frame, even if
+      // the sheet closes before the keyboard does. A new field takes over.
+      if (field) root.toggleAttribute('data-sheet-keyboard', !!field.closest('dialog[open]'));
       const top = Math.min(innerHeight - height, Math.max(0, Math.round(view.offsetTop)));
       style.setProperty('--viewport-height', height + 'px');
       style.setProperty('--viewport-offset', top + 'px');
       style.setProperty('--viewport-bottom', innerHeight - top - height + 'px');
+      if (field && (field !== previousField || height < previousHeight)) revealField(field);
+      previousField = field;
+      previousHeight = height;
     };
     const update = () => {
       if (!document.hidden && !frame) frame = requestAnimationFrame(measureView);
@@ -110,6 +139,7 @@ export function useVisualViewport() {
       update();
     };
     measureView();
+    if (ios) document.addEventListener('focusin', update);
     document.addEventListener('visibilitychange', restore);
     document.addEventListener('pause', reset);
     document.addEventListener('resume', restore);
@@ -119,6 +149,7 @@ export function useVisualViewport() {
     view.addEventListener('scroll', update);
     window.addEventListener('resize', update);
     return () => {
+      if (ios) document.removeEventListener('focusin', update);
       document.removeEventListener('visibilitychange', restore);
       document.removeEventListener('pause', reset);
       document.removeEventListener('resume', restore);

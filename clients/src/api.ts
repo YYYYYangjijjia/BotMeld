@@ -5,6 +5,7 @@ import type { Runtime } from '../../server/src/runtime.ts';
 import type { Entry, Receipt } from '../../server/src/store.ts';
 import type { Project, Scope, WorkReceipt, Prop, Pet } from '../../server/src/work/model.ts';
 import type { Ref } from '../../server/src/commands.ts';
+export type { MessageRef } from '../../server/src/commands.ts';
 import type { Device } from '../../server/src/devices.ts';
 import type { timeline, workspace } from '../../server/src/workspace.ts';
 import type { Connection, Platform, Reply, Route, Params, Invite } from './platform.ts';
@@ -61,6 +62,7 @@ export type Home = Snapshot & {
   nativeHarness?: boolean;
   inboxActions?: boolean;
   timelineReminders?: boolean;
+  quoteExcerptLimit?: number;
   chatEngines?: boolean;
   managedEngines?: boolean;
   workerSelection?: boolean;

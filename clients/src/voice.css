@@ -91,11 +91,11 @@
 }
 .phone-composer .voice-pad svg { color: var(--accent); }
 .phone-composer .voice-pad:active { background: var(--ring); }
-html[style*="--viewport-height"] .phone-composer {
+html[style*="--viewport-height"]:not([data-sheet-keyboard]) .phone-composer {
   padding-block: 4px;
   gap: 2px;
 }
-html[style*="--viewport-height"] .phone-composer .composer-buttons :is(.send, .phone-plus, .voice-pad) {
+html[style*="--viewport-height"]:not([data-sheet-keyboard]) .phone-composer .composer-buttons :is(.send, .phone-plus, .voice-pad) {
   height: 38px;
 }
 .phone-actions.sheet {

@@ -82,7 +82,7 @@ export function useVoice({
         : [];
     const fileNames = files?.map((f) => f.file.name.replace(/\.[^.]+$/, '')) ?? [];
     if (mobile) field.blur();
-    else field.focus({ preventScroll: true });
+    else if (api.platform.kind !== 'ios') field.focus({ preventScroll: true });
     try {
       const capture: Active = {
         held: code && pref.mode === 'hold' ? code : undefined,
@@ -111,7 +111,7 @@ export function useVoice({
                 // The live draft still owns the quote and any pasted material.
                 const latest = live.drafts[draftKey];
                 const full = appendVoice(latest?.text ?? '', text);
-                client.draft(draftKey, full, latest?.quote, latest?.paste);
+                client.draft(draftKey, full, latest?.quotes, latest?.paste);
                 if (reason) say(tr('听写中断，已保留未确认的文字'));
                 else if (full.length > field.maxLength) say(tr('草稿超出长度限制，请删减后发送'));
                 else if (auto) {
@@ -164,7 +164,7 @@ export function useVoice({
               ) {
                 client.enqueue(target, full.trim());
               } else {
-                client.draft(draftKey, full, draft?.quote, draft?.paste);
+                client.draft(draftKey, full, draft?.quotes, draft?.paste);
                 requestAnimationFrame(() => {
                   if (!field.isConnected) return;
                   field.setSelectionRange(from + text.length, from + text.length);

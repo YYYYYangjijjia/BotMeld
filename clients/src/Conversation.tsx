@@ -444,14 +444,18 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
       ? 'board:' + project.id
       : sid;
   const draft = data.drafts[key];
-  const quote = answer || team ? undefined : draft?.quote;
-  const source = data.timeline?.messages.find((r) => r.id === quote?.messageId);
+  const quotes = answer || team ? undefined : draft?.quotes;
+  const quoteList = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = quoteList.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [quotes]);
   const text = draft?.text ?? '';
   // Keep pasted text with the destination of the draft, even across reloads.
   const pasted = draft?.paste ?? '';
-  const clip = (v: string) => client.draft(key, text, quote, v);
-  const typing = (v: string) => client.draft(key, v, quote, pasted);
-  const privateRef = data.drafts[sid]?.quote;
+  const clip = (v: string) => client.draft(key, text, quotes, v);
+  const typing = (v: string) => client.draft(key, v, quotes, pasted);
+  const privateRef = data.drafts[sid]?.quotes;
   const previousRef = useRef(privateRef);
   useLayoutEffect(() => {
     if (privateRef && privateRef !== previousRef.current && all) toTeam(false);
@@ -568,11 +572,11 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     }
     if (!team && !answer && !m.taskId) {
       if (files?.length) {
-        void run(() => client.sendFiles(sid, finalText, quote));
+        void run(() => client.sendFiles(sid, finalText, quotes));
         if (!phone) ui.focus();
         return;
       }
-      client.enqueue(sid, finalText, quote);
+      client.enqueue(sid, finalText, quotes);
       if (!phone) ui.focus();
       return;
     }
@@ -651,7 +655,8 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
           : tr('发送消息');
   const delegate =
     !answer && !team && !m.direct && !m.quick && bot
-      ? () => open({ kind: 'delegate', bot, workerId: m.role === 'worker' ? m.id : undefined, basis: quote })
+      ? () => open({ kind: 'delegate', bot, workerId: m.role === 'worker' ? m.id : undefined,
+          basis: quotes?.map(({ messageId, version }) => ({ messageId, version })) })
       : undefined;
   const remind =
     !answer && !team && m.role === 'bot' && !m.direct && !m.quick
@@ -762,20 +767,21 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
           <Icon label={tr("取消回答")} icon={X} size={14} onClick={() => reply()} />
         </div>
       )}
-      {quote && (
-        <div className="preface">
-          <span className="clip">
-            {tr("引用 ·")}{' '}
-            {source && !source.withdrawn && source.version === quote.version
-              ? source.text
-              : tr('原消息已更改或未加载')}
-          </span>
-          <Icon
-            label={tr("取消引用")}
-            icon={X}
-            size={14}
-            onClick={() => client.draft(key, text, undefined, pasted)}
-          />
+      {quotes && (
+        <div className="draft-quotes" ref={quoteList}>
+          {quotes.map(quote => {
+            const source = data.timeline?.messages.find(r => r.id === quote.messageId);
+            return <div className="preface" key={quote.messageId}>
+              <span className="clip">
+                {tr("引用 ·")}{' '}
+                {source && !source.withdrawn && source.version === quote.version
+                  ? quote.excerpt ?? source.text
+                  : tr('原消息已更改或未加载')}
+              </span>
+              <Icon label={tr("取消引用")} icon={X} size={14}
+                onClick={() => client.draft(key, text, quotes.filter(q => q !== quote), pasted)} />
+            </div>;
+          })}
         </div>
       )}
       {pasted && (

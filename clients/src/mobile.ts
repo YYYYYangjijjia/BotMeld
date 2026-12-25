@@ -218,6 +218,7 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'))
     historyCache: (command, deviceId, instanceId) => cache('historyCache', command, { deviceId, instanceId }),
     saveFile: (name, bytes) => call('saveFile', { name, content: encode(bytes) }),
     iosCatalog: () => call('iosCatalog'),
+    setPageBackground: color => { void call('pageBackground', { color }); },
     haptic: () => { void call('haptic'); },
     restore: () => call('restore'),
     async pair(input) {

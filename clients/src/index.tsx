@@ -69,13 +69,19 @@ function App({ client }: { client: Client }) {
     document.body.className = `pal-${theme} ${dark ? 'dark' : 'light'}`;
     document.body.toggleAttribute('data-duotone', themes.some(([key, , kind]) => key === theme && kind === '撞色'));
     const colors = getComputedStyle(document.body);
+    if (client.api.platform.kind === 'ios') {
+      // The keyboard can pan the scroll view before WebKit paints the new viewport.
+      const paper = colors.getPropertyValue('--paper').trim();
+      document.documentElement.style.backgroundColor = paper;
+      client.api.platform.setPageBackground?.(paper);
+    }
     window.botmeld?.setCaptionColors?.(
       colors.getPropertyValue('--side').trim(),
       colors.getPropertyValue('--ink').trim(),
     );
     localStorage.setItem('palette', theme);
 
-  }, [theme, dark]);
+  }, [theme, dark, client]);
   if (!data.home) return <Connect data={data} client={client} />;
   return (
     <Workspace

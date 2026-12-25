@@ -185,19 +185,25 @@ test('disconnect after Server commit, offline draft and restart replay only ordi
   };
   client.enqueue('alice', '已送到服务端，回执丢失');
   await until(() => client.snapshot().status === 'offline');
-  client.draft('bob', '写到一半', undefined, '一段没有发出的文字');
+  const quotes = [{messageId:'first',version:1,excerpt:'片段'}, {messageId:'second',version:2}];
+  client.draft('bob', '写到一半', quotes, '一段没有发出的文字');
   client.draft('board:lab', '公开内容');
   client.enqueue('alice', '离线时追加的问题');
   await client.select('bob');
   await client.persist();
   stop();
   assert.equal(JSON.parse(vault.contents).outbox.length, 2);
+  const saved = JSON.parse(vault.contents);
+  saved.drafts['board:lab'].quote = quotes[1];
+  vault.contents = JSON.stringify(saved);
   const next = host(vault);
   const restarted = new Client(next.bridge);
   t.after(restarted.start());
   await until(() => restarted.snapshot().status === 'ready' && !restarted.snapshot().outbox.length);
   assert.equal(restarted.snapshot().selected, 'bob');
   assert.equal(restarted.snapshot().drafts.bob.paste, '一段没有发出的文字');
+  assert.deepEqual(restarted.snapshot().drafts.bob.quotes, quotes);
+  assert.deepEqual(restarted.snapshot().drafts['board:lab'].quotes,[quotes[1]]);
   assert.equal(restarted.snapshot().drafts['board:lab'].text, '公开内容');
   assert.equal(app.messages.page('bob').messages.length, 0);
   await restarted.select('alice');
@@ -421,15 +427,17 @@ test('live human edits and withdrawals keep their place, invalidate quotes and e
   await chat(sessionId, 'version one', 'note');
   await app.command({
     kind: 'message', id: 'quote', sessionId, text: 'quoted',
-    references: [{ messageId: 'note', version: 1 }],
+    references: [{ messageId: 'note', version: 1, excerpt: 'one' }],
   });
   const first = live();
   assert.equal(first.messages.at(-1)?.references[0]?.valid, true);
+  assert.equal(first.messages.at(-1)?.references[0]?.excerpt, 'one');
   await app.command({ kind: 'edit', id: 'edit', sessionId, messageId: 'note', version: 1, text: 'version two' });
   const next = live();
   assert.equal(next.messages.at(-2)?.text, 'version two');
   assert.equal(next.messages.at(-2)?.seq, first.messages.at(-2)?.seq);
   assert.equal(next.messages.at(-1)?.references[0]?.valid, false);
+  assert.equal(next.messages.at(-1)?.references[0]?.excerpt, undefined);
   await app.command({ kind: 'withdraw', id: 'withdraw', sessionId, messageId: 'note', version: 2 });
   store.transaction(() => {
     store.append(

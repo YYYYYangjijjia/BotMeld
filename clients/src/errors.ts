@@ -191,6 +191,7 @@ const errors: Record<string, string> = translated({
   keyring_write_failed: '无法写入本机加密存储，请检查磁盘和系统账户。',
   invalid_drafts: '未发消息过多，请先处理已有草稿。',
   stale_reference: '引用已发生变化，请重新选择。',
+  invalid_excerpt: '无法核对选中文字，请重新选择或引用整条消息。',
   stale_message: '这条消息已更新，请重新打开。',
   invalid_handoff: '请填写交接目标和摘要，检查内容长度。',
   target_unavailable: '接手方已不可用，请重新选择。',

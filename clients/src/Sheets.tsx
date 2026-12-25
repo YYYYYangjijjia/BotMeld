@@ -507,7 +507,7 @@ function Revise({ page }: { page: Extract<Sheet, { kind: 'revise' | 'revisePost'
                 messageId: page.message.id,
                 references: withdraw
                   ? undefined
-                  : page.message.references.map(({ messageId, version }) => ({ messageId, version })),
+                  : page.message.references.map(({ messageId, version, excerpt }) => ({ messageId, version, excerpt })),
               });
             }
             back();

@@ -48,8 +48,12 @@ export function useNavigation(
     r.kind === 'project' ? home.projects.some((p) => p.id === r.id) : home.members.some((m) => m.id === r.id);
   const initialTab = requested?.sid === current?.sessionId ? requested?.tab : undefined;
   const panel = route && valid(route) ? route : current && panelFor(current, home, initialTab);
-  const focus = () =>
+  const focus = () => {
+    // On touch screens users often collect several quotes or dictate next.
+    // Only a direct tap on the editor should summon the software keyboard.
+    if (phone || client.api.platform.kind === 'ios') return;
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('#message')?.focus());
+  };
   function remember() {
     if (!phone) return;
     const list = history.current;

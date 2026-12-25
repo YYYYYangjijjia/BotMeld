@@ -48,11 +48,10 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
   const directory = data.desk?.directory;
   const projects = directory?.projects.filter((p) => p.mode === 'join' || p.mode === 'delegate');
   const scope = receiver.startsWith('project:') ? receiver.slice(8) : undefined;
-  const snippet = board
-    ? data.board?.items.find((i) => i.messageId === board.messageId && i.version === board.version)?.text
-    : basis
-      ? data.timeline?.messages.find((m) => m.id === basis.messageId && m.version === basis.version)?.text
-      : undefined;
+  const snippets = board
+    ? [data.board?.items.find((i) => i.messageId === board.messageId && i.version === board.version)?.text]
+    : basis?.map(ref => data.timeline?.messages.find(m => m.id === ref.messageId &&
+        m.version === ref.version && !m.withdrawn)?.text);
   const blocked = receiver === bot.id && home.members.some((m) => m.id === worker && m.busy);
   return (
     <form
@@ -77,7 +76,7 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
             prop,
             maxReports: reports,
             needs: need ? [need] : undefined,
-            basedOn: basis ? [basis] : undefined,
+            basedOn: basis,
             boardRefs: board ? [board] : undefined,
           });
           show('work');
@@ -91,10 +90,11 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
         <strong>{bot.name}</strong>
         <small>{tr("结果将回到此对话")}</small>
       </div>
-      {(board || basis) && (
+      {snippets && (
         <div className="citation">
           <b>{board ? tr('关联共享板') : tr('关联原消息')}</b>
-          <span>{snippet || tr('引用已更新，请重新选择')}</span>
+          {snippets.map((text,i) =>
+            <span key={i}>{text || tr('引用已更新，请重新选择')}</span>)}
         </div>
       )}
       <Field label={tr("任务名称")}>
@@ -205,7 +205,8 @@ export function Delegate({ bot, workerId, previous, board, basis }: Extract<Shee
       <Footer
         busy={busy}
         label={tr("确认派工")}
-        disabled={!title.trim() || !brief.trim() || !!(selectable && custom && !ready) || blocked || (!!(board || basis) && !snippet)}
+        disabled={!title.trim() || !brief.trim() || !!(selectable && custom && !ready) || blocked ||
+          !!snippets?.some(text => !text)}
       />
     </form>
   );

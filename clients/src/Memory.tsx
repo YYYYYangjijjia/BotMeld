@@ -258,7 +258,7 @@ function SharedNotes() {
       tr('「{0}」', project!.name) + ' · v' + n.version + '\n> ' + n.text.replaceAll('\n', '\n> ');
     const text = [draft?.text, excerpt].filter(Boolean).join('\n\n');
     if (text.length + (draft?.paste?.length ?? 0) + 2 > 128000) throw Error('invalid_text');
-    client.draft(sid, text, draft?.quote, draft?.paste);
+    client.draft(sid, text, draft?.quotes, draft?.paste);
     focus();
   };
   return (

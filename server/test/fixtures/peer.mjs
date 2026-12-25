@@ -763,7 +763,7 @@ for await (const line of input) {
           '模型编造主题',
           '普通问题',
         ].includes(text) ||
-        (text.startsWith('[引用 ') && text.endsWith('普通问题'))
+        (text.startsWith('[引用 references ') && JSON.parse(text.split('\n')[1]).userRequest === '普通问题')
       ) {
         call('search', 'quick_search', {});
         break;

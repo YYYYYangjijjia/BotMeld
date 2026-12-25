@@ -23,7 +23,7 @@ import {
   type Issue,
   type Home,
   type Platform,
-  type Ref,
+  type MessageRef,
   type Engine,
 } from './api.ts';
 import { blankPresets, type Presets } from './presets.ts';
@@ -34,13 +34,23 @@ import { isTimerAlert, mergePages, projectEvents } from './timeline.ts';
 import { HistoryCache } from './history-cache.ts';
 import { attachmentLimits, sizeLabel, upload, type Picked, type Part } from './files.ts';
 
-type Draft = { text: string; quote?: Ref; paste?: string; attributes?: Attributes };
+type Draft = { text: string; quotes?: MessageRef[]; paste?: string; attributes?: Attributes };
+function restoreDrafts(drafts: Record<string, Draft & { quote?: MessageRef }> = {}) {
+  // Earlier clients saved a single quote, including for board replies.
+  for (const draft of Object.values(drafts)) {
+    if (draft.quote) {
+      draft.quotes = [draft.quote];
+      delete draft.quote;
+    }
+  }
+  return drafts;
+}
 export type Outgoing = {
   id: string;
   sessionId: string;
   at: number;
   text: string;
-  references?: Ref[];
+  references?: MessageRef[];
   attachments?: Part[];
   error?: string;
   accepted?: number;
@@ -277,7 +287,7 @@ export class Client {
           transfers: {},
           presets: saved.presets ?? blankPresets(),
           pendingLibrary: undefined,
-          drafts: saved.drafts ?? {},
+          drafts: restoreDrafts(saved.drafts ?? {}),
           nativeDrafts: saved.nativeDrafts ?? {},
           outbox: saved.outbox ?? [],
         });
@@ -1104,14 +1114,15 @@ export class Client {
   }
   boardAttributes(id: string, attributes: Attributes) {
     const d = this.data.drafts[id];
-    this.draft(id, d?.text ?? '', d?.quote, d?.paste, attributes);
+    this.draft(id, d?.text ?? '', d?.quotes, d?.paste, attributes);
   }
-  draft(id: string, text: string, quote?: Ref, paste?: string, attributes?: Attributes) {
+  draft(id: string, text: string, quotes?: MessageRef[], paste?: string, attributes?: Attributes) {
     const drafts = { ...this.data.drafts };
-    const keep = text || quote || paste;
+    if (!quotes?.length) quotes = undefined;
+    const keep = text || quotes || paste;
     const details = attributes ?? (keep ? drafts[id]?.attributes : undefined);
-    if (details && Object.values(details).some(Boolean)) drafts[id] = { text, quote, paste, attributes: details };
-    else if (keep) drafts[id] = { text, quote, paste };
+    if (details && Object.values(details).some(Boolean)) drafts[id] = { text, quotes, paste, attributes: details };
+    else if (keep) drafts[id] = { text, quotes, paste };
     else delete drafts[id];
     this.patch({ drafts });
     this.saveSoon();
@@ -1156,7 +1167,7 @@ export class Client {
       staged: { ...this.data.staged, [sid]: this.data.staged[sid]?.filter((p) => p.id !== id) ?? [] },
     });
   }
-  async sendFiles(sid: string, text: string, quote?: Ref) {
+  async sendFiles(sid: string, text: string, quotes?: MessageRef[]) {
     const files = this.data.staged[sid];
     if (!files?.length || Object.hasOwn(this.data.transfers, sid)) return;
     const total = files.reduce((sum, p) => sum + p.file.size, 0);
@@ -1178,7 +1189,7 @@ export class Client {
       }
       if (!valid()) throw Error('connection_lost');
       if (this.data.drafts[sid] !== draft) throw Error('stale_message');
-      this.enqueue(sid, text, quote, parts);
+      this.enqueue(sid, text, quotes, parts);
     } finally {
       if (this.data.account?.deviceId === account?.deviceId) {
         const transfers = { ...this.data.transfers };
@@ -1226,7 +1237,7 @@ export class Client {
   }
   // Only ordinary chat is replayable. Approvals, answers, task commands
   // and announcements never enter the offline queue.
-  enqueue(sessionId: string, text: string, reference?: Ref, attachments?: Part[]) {
+  enqueue(sessionId: string, text: string, references?: MessageRef[], attachments?: Part[]) {
     const drafts = { ...this.data.drafts };
     delete drafts[sessionId];
     const staged = { ...this.data.staged };
@@ -1236,7 +1247,7 @@ export class Client {
       text,
       id: operationId(),
       at: Date.now(),
-      references: reference ? [reference] : undefined,
+      references,
       attachments,
     };
     this.patch({ drafts, staged, outbox: [...this.data.outbox, item] });

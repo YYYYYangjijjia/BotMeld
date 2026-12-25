@@ -840,6 +840,12 @@ html[data-platform=ios] {
   color: var(--dim);
   min-height: 32px;
 }
+.draft-quotes {
+  max-height: 88px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  & .preface + .preface { margin-top: 4px; }
+}
 .preface {
   display: flex;
   align-items: center;

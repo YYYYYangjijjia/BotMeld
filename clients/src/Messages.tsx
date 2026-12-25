@@ -24,7 +24,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import type { Attention, Message, Tool, Timeline } from './api.ts';
+import type { Attention, Message, MessageRef, Tool, Timeline } from './api.ts';
 import { providerName } from './api.ts';
 import { useAction, useUI, memberName, openTask, ref, taskStatusLabel } from './context.ts';
 import { DialogMark, NavArrow, TextChevron, Avatar, CopyButton, Empty, Icon, Loading, Time, day } from './shared.tsx';
@@ -140,16 +140,27 @@ function LongText({ text }: { text: string }) {
   const { full, ref, toggle } = usePreview();
   return (
     <div className="plain" ref={ref}>
-      {full ? text : text.slice(0, 320) + '…'}
+      {full ? text : <>{text.slice(0, 320)}<span data-truncated>…</span></>}
       <button className="link" aria-expanded={full} onClick={toggle}>
         {full ? tr('收起') : tr('展开全文')}
       </button>
     </div>
   );
 }
+function Citation({ sessionId, reference: r }: { sessionId: string; reference: MessageRef & { valid?: boolean } }) {
+  const { data, home, jump } = useUI();
+  const src = data.timeline?.messages.find(m => m.id === r.messageId);
+  const valid = r.valid !== false && (!src || (src.version === r.version && !src.withdrawn));
+  return <button className="citation" disabled={!valid} onClick={() => jump(sessionId, r.messageId)}>
+    {valid ? <>
+      <strong>{src ? memberName(home, src.senderId) : tr('引用消息')}</strong>
+      <span>{r.excerpt || src?.text || tr('查看原文')}</span>
+    </> : tr('引用的消息已更正或撤回')}
+  </button>;
+}
 function Bubble({ m }: { m: Message }) {
   const ui = useUI();
-  const { current: who, client, data, tasks, open, focus, jump } = ui;
+  const { current: who, client, data, tasks, open, jump } = ui;
   const source = ui.home.sourceLinks?.find(
     (l) => l.sessionId === m.sessionId && l.messageId === m.id && l.version === m.version,
   );
@@ -175,14 +186,25 @@ function Bubble({ m }: { m: Message }) {
     !m.withdrawn && !m.requestId && !who?.nativeAway && m.delivery !== 'refused' && m.delivery !== 'cancelled' &&
     (mine || (m.source === 'bot' && m.direction === 'out' && m.status === 'complete'));
   const tall = mine && (m.text.length > 1200 || m.text.split('\n').length > 18);
-  const menu = useMessageMenu(m.id, m.version, m.withdrawn);
+  const menu = useMessageMenu(m.id, m.version, m.withdrawn, canQuote ? quote : undefined);
   const forwardNative = relay && projectId && who
     ? () => open({ kind: 'native', projectId, relay: relayFrom(m, who.id) }) : undefined;
-  function quote() {
+  function quote(excerpt?: string) {
+    const draft = client.snapshot().drafts[m.sessionId];
+    const quotes = draft?.quotes?.filter(q => q.messageId !== m.id) ?? [];
+    if (quotes.length >= 12) {
+      ui.say(tr('一条消息最多引用 12 条原消息。'));
+      return false;
+    }
+    const limit = ui.home.quoteExcerptLimit;
+    if (excerpt && limit && quotes.reduce((n,q) => n + (q.excerpt?.length ?? 0), excerpt.length) > limit) {
+      ui.say(tr('所选引用合计最多 {0} 字，请缩短选段。', limit));
+      return false;
+    }
+    quotes.push(excerpt ? { ...ref(m), excerpt } : ref(m));
     ui.reply();
-    const draft = data.drafts[m.sessionId];
-    client.draft(m.sessionId, draft?.text ?? '', ref(m), draft?.paste);
-    focus();
+    client.draft(m.sessionId, draft?.text ?? '', quotes, draft?.paste);
+    return true;
   }
   return (
     <article
@@ -218,29 +240,8 @@ function Bubble({ m }: { m: Message }) {
         ))}
         {/* Output references carry provenance for corrections and delegation.
         Only the human's explicit reply should repeat text above a bubble. */}
-        {!m.withdrawn &&
-          mine &&
-          m.references.map((r) => {
-            const src = data.timeline?.messages.find((mm) => mm.id === r.messageId);
-            const valid = r.valid && (!src || (src.version === r.version && !src.withdrawn));
-            return (
-              <button
-                className="citation"
-                key={r.messageId}
-                disabled={!valid}
-                onClick={() => jump(m.sessionId, r.messageId)}
-              >
-                {valid ? (
-                  <>
-                    <strong>{src ? memberName(ui.home, src.senderId) : tr('引用消息')}</strong>
-                    <span>{src?.text || tr('查看原文')}</span>
-                  </>
-                ) : (
-                  tr('引用的消息已更正或撤回')
-                )}
-              </button>
-            );
-          })}
+        {!m.withdrawn && mine && m.references.map(r =>
+          <Citation key={r.messageId} sessionId={m.sessionId} reference={r} />)}
         {m.withdrawn ? (
           tr('你撤回了一条消息')
         ) : tall ? (
@@ -286,7 +287,7 @@ function Bubble({ m }: { m: Message }) {
         )}
         {m.needsNotice && <span>{tr("已通知相关成员")}</span>}
         {canQuote && (
-          <button className="reply" onClick={quote}>
+          <button className="reply" onClick={() => quote()}>
             <CornerUpLeft size={13} />
             {tr("引用")}
           </button>
@@ -322,7 +323,8 @@ function Bubble({ m }: { m: Message }) {
           </div>
         )}
       </div>
-      {menu.source && <MessageActions source={menu.source} close={menu.close} text={m.text} mine={mine}
+      {menu.selection}
+      {menu.source && <MessageActions source={menu.source} close={menu.close} select={menu.select} text={m.text} mine={mine}
         quote={canQuote ? quote : undefined} relay={forwardNative} edit={canEdit ? m : undefined} />}
     </article>
   );
@@ -334,7 +336,8 @@ function LocalMessage({ m }: { m: Outgoing }) {
   return (
     <article className="message mine">
       <div className="bubble" ref={menu.bubble} {...(mobile ? menu.events : {})}>
-        <div className="plain">{m.text.slice(0, 1000)}{m.text.length > 1000 && '…'}</div>
+        {m.references?.map(r => <Citation key={r.messageId} sessionId={m.sessionId} reference={r} />)}
+        <div className="plain">{m.text.slice(0, 1000)}{m.text.length > 1000 && <span data-truncated>…</span>}</div>
         <Chips files={m.attachments} pending />
       </div>
       <div className="message-meta">
@@ -347,7 +350,8 @@ function LocalMessage({ m }: { m: Outgoing }) {
         {mobile && <Icon className="mobile-only message-more" label={tr('消息') + '…'} aria-haspopup="dialog"
           icon={MoreHorizontal} onClick={menu.open} />}
       </div>
-      {menu.source && <MessageActions source={menu.source} close={menu.close} text={m.text} mine />}
+      {menu.selection}
+      {menu.source && <MessageActions source={menu.source} close={menu.close} select={menu.select} text={m.text} mine />}
     </article>
   );
 }
@@ -462,7 +466,7 @@ function Reminder({ alert, unread }: { alert: Alert; unread: boolean }) {
     const excerpt = '> ' + card.text.replaceAll('\n', '\n> ');
     const text = [draft?.text, excerpt].filter(Boolean).join('\n\n');
     if (text.length + (draft?.paste?.length ?? 0) + 2 > 128000) throw Error('invalid_text');
-    client.draft(sid, text, draft?.quote, draft?.paste);
+    client.draft(sid, text, draft?.quotes, draft?.paste);
     focus();
   };
   return (

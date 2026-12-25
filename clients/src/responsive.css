@@ -44,6 +44,9 @@
     position: relative;
     top: var(--viewport-offset, 0px);
   }
+  /* A panned, full-height root would add the pan distance to the document's
+     scroll range, letting iOS scroll it a second time to reveal the caret. */
+  html[data-platform=ios] #root { height: var(--viewport-height, 100%); }
   body .sheet {
     top: calc(var(--caption-height) + var(--viewport-offset, 0px));
     bottom: var(--viewport-bottom, 0px);

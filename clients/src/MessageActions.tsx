@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
-import { Copy, CornerUpLeft, Forward, ImageDown, Pencil, Send, Undo2, X } from 'lucide-react';
+import { Copy, CornerUpLeft, Forward, ImageDown, Pencil, Send, TextSelect, Undo2, X } from 'lucide-react';
 import { value, type Message } from './api.ts';
 import { useUI } from './context.ts';
 import { explain } from './errors.ts';
 import { useUrl } from './FilePreview.tsx';
-import { tr } from './locale.ts';
+import { locale, tr } from './locale.ts';
+import { MessageSelection, pressedWord } from './MessageSelection.tsx';
 import { renderMessage } from './messageImage.ts';
 import { copyText } from './platform.ts';
 import { assistant } from './quick.ts';
@@ -93,7 +94,7 @@ function ForwardDraft({ text, mine, cancel }: { text: string; mine: boolean; can
         <button className="primary" disabled={!target} onClick={() => {
           if (!target) return;
           client.draft(target.sessionId, (previous?.text ? previous.text + '\n\n' : '') + excerpt + '\n\n',
-            previous?.quote, previous?.paste);
+            previous?.quotes, previous?.paste);
           cancel();
           go(target.sessionId);
         }}>{tr('打开草稿')}</button>
@@ -104,9 +105,11 @@ function ForwardDraft({ text, mine, cancel }: { text: string; mine: boolean; can
 
 // Shared by delivered messages and the device's local outbox. A revision or
 // withdrawal invalidates both the menu and any pending image render.
-export function useMessageMenu(id: string, version: number, removed = false) {
+export function useMessageMenu(id: string, version: number, removed = false, quote?: (excerpt: string) => boolean) {
   const bubble = useRef<HTMLDivElement>(null);
-  const [opened, show] = useState<number>();
+  const ios = document.documentElement.dataset.platform === 'ios';
+  const [opened, show] = useState<{ id: string; version: number; word?: Range; selecting?: boolean }>();
+  const active = !removed && opened?.id === id && opened.version === version ? opened : undefined;
   const press = useRef<{ timer: number; x: number; y: number }>(undefined);
   const cancel = () => {
     clearTimeout(press.current?.timer);
@@ -114,9 +117,10 @@ export function useMessageMenu(id: string, version: number, removed = false) {
   };
   useLayoutEffect(() => cancel, [id, version, removed]);
   const open = () => {
+    const word = ios && bubble.current ? pressedWord(bubble.current, press.current) : undefined;
     cancel();
     window.getSelection()?.removeAllRanges();
-    show(version);
+    show({ id, version, word });
   };
   const events: HTMLAttributes<HTMLDivElement> = {
     onPointerDown(e) {
@@ -134,12 +138,23 @@ export function useMessageMenu(id: string, version: number, removed = false) {
     onPointerUp: cancel,
     onPointerLeave: cancel,
     onContextMenu(e) {
-      if (!press.current) return;
+      if (!press.current) {
+        if (ios) e.preventDefault();
+        return;
+      }
       e.preventDefault();
       open();
     },
   };
-  return { bubble, events, open, source: !removed && opened === version ? bubble.current : null, close: () => show(undefined) };
+  return {
+    bubble, open,
+    events: { ...events, 'data-message-body': ios ? (active?.selecting ? 'select' : 'menu') : undefined },
+    source: active && !active.selecting ? bubble.current : null,
+    select: active?.word ? () => show({ ...active, selecting: true }) : undefined,
+    selection: active?.selecting && active.word && bubble.current
+      ? <MessageSelection source={bubble.current} range={active.word} quote={quote} close={() => show(undefined)} /> : null,
+    close: () => show(undefined),
+  };
 }
 
 // Other message surfaces have no private chat recipient or edit actions.
@@ -150,16 +165,18 @@ export function ShareableText({ text, children }: { text: string; children?: Rea
   if (!phone && api.platform.kind !== 'ios') return children ?? <div className={className}>{text}</div>;
   return <>
     <div className={className} ref={menu.bubble} {...menu.events}>{children ?? text}</div>
-    {menu.source && <MessageActions source={menu.source} close={menu.close} text={text} />}
+    {menu.selection}
+    {menu.source && <MessageActions source={menu.source} close={menu.close} select={menu.select} text={text} />}
   </>;
 }
 
-export function MessageActions({ source, close, text, mine, quote, relay, edit }: {
-  source: HTMLElement; close: () => void; text: string; mine?: boolean;
+export function MessageActions({ source, close, select, text, mine, quote, relay, edit }: {
+  source: HTMLElement; close: () => void; select?: () => void; text: string; mine?: boolean;
   quote?: () => void; relay?: () => void; edit?: Message;
 }) {
   const { api, phone, say, open } = useUI();
   const mobile = phone || api.platform.kind === 'ios';
+  const short = api.platform.kind === 'ios' && locale() === 'en';
   const dialog = useRef<HTMLDialogElement>(null);
   const [page, setPage] = useState<'export' | 'forward'>();
   const dismiss = useLocalSheet(dialog, true, source);
@@ -171,20 +188,21 @@ export function MessageActions({ source, close, text, mine, quote, relay, edit }
         {page === 'export' ? <ExportImage source={source} plainText={mine ? text : undefined} back={dismiss} />
           : page === 'forward' ? <ForwardDraft text={text} mine={!!mine} cancel={dismiss} /> : <>
             {quote && <Row icon={CornerUpLeft} titleText={tr('引用')} tail={null} onClick={() => { dismiss(); quote(); }} />}
-            {text && <Row icon={Copy} titleText={tr('复制消息')} tail={null} onClick={() => {
+            {text && <Row icon={Copy} titleText={short ? tr('复制') : tr('复制消息')} tail={null} onClick={() => {
               dismiss();
               void copyText(text).then(() => say(tr('已复制')), () => say(tr('无法访问剪贴板，可选中文字后复制')));
             }} />}
+            {text && select && <Row icon={TextSelect} titleText={tr('选择文本')} tail={null} onClick={select} />}
             {mobile && (api.platform.savePhoto || api.platform.saveFile) &&
-              <Row icon={ImageDown} titleText={tr('导出为长图')} onClick={() => setPage('export')} />}
-            {mobile && mine !== undefined && text && <Row icon={Forward} titleText={tr('转发给其他 Bot')} onClick={() => setPage('forward')} />}
-            {relay && <Row icon={Send} titleText={tr('转达给原生会话')} onClick={() => { dismiss(); relay(); }} />}
+              <Row icon={ImageDown} titleText={short ? tr('导出图片') : tr('导出为长图')} onClick={() => setPage('export')} />}
+            {mobile && mine !== undefined && text && <Row icon={Forward} titleText={short ? tr('给其他 Bot') : tr('转发给其他 Bot')} onClick={() => setPage('forward')} />}
+            {relay && <Row icon={Send} titleText={short ? tr('转至原生会话') : tr('转达给原生会话')} onClick={() => { dismiss(); relay(); }} />}
             {edit && <>
-              <Row icon={Pencil} titleText={tr('修改消息')} tail={null} onClick={() => {
+              <Row icon={Pencil} titleText={short ? tr('编辑') : tr('修改消息')} tail={null} onClick={() => {
                 dismiss();
                 open({ kind: 'revise', message: edit });
               }} />
-              <Row className="withdraw" icon={Undo2} titleText={tr('撤回消息')} tail={null} onClick={() => {
+              <Row className="withdraw" icon={Undo2} titleText={short ? tr('撤回') : tr('撤回消息')} tail={null} onClick={() => {
                 dismiss();
                 open({ kind: 'revise', message: edit, withdraw: true });
               }} />

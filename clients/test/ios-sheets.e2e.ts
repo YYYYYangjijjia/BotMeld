@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { until } from '../../server/test/util.ts';
 import { join } from 'node:path';
 import { build } from 'esbuild';
-import { webkit, type Locator } from 'playwright';
+import { webkit, type Locator, type Page } from 'playwright';
 import { connected, request } from '../../server/test/connected.ts';
 import { engineFixture } from '../../server/test/chat-fixture.ts';
 
@@ -64,14 +64,18 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
   const adapter = await build({
     write:false, bundle:true, format:'iife', platform:'browser', entryPoints:['./src/mobile.ts'], globalName:'fixture',
   });
-  return async (width:number, height:number, palette:string, dark:boolean) => {
+  return async (width:number, height:number, palette:string, dark:boolean, language='zh-CN') => {
     const page = await browser.newPage({viewport:{width,height}, isMobile:true, hasTouch:true, deviceScaleFactor:2});
     page.setDefaultTimeout(6500);
     const errors: Error[] = [];
+    const backgrounds: string[] = [];
+    const copied: string[] = [];
     page.on('pageerror', e => errors.push(e));
-    await page.exposeFunction('respond', async ({action, path, body, kind}: {
-      action:string; path?:string; body?:string; kind?:string;
+    await page.exposeFunction('respond', async ({action, path, body, kind, color, text}: {
+      action:string; path?:string; body?:string; kind?:string; color?:string; text?:string;
     }) => {
+      if (action === 'copy') copied.push(text!);
+      if (action === 'pageBackground') backgrounds.push(color!);
       if (action === 'api') return request(device.c, '/' + path, body ? JSON.parse(body) : undefined);
       if (action === 'restore') return {
         origin:'https://example.invalid', deviceId:device.id, instanceId:'test', manage:true, persistent:true, name:'Phone',
@@ -93,6 +97,7 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
       });
       localStorage.setItem('dark', '${dark}');
       localStorage.setItem('palette', '${palette}');
+      if (!localStorage.getItem('language')) localStorage.setItem('language', '${language}');
     `});
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
@@ -103,9 +108,210 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
     const shot = async (name:string) => {
       if (process.env.BM_SCREENSHOTS) await page.screenshot({path:join(process.env.BM_SCREENSHOTS, width+'-'+name+'.png')});
     };
-    return {page,shot,errors};
+    return {page,shot,errors,backgrounds,copied};
   };
 }
+
+test('iOS Global and Project message sheets anchor common actions in the same cells', async t => {
+  const s = await connected(t,Date.now,[],[{
+    engine:'codex', scan:async () => [], read:async () => {throw Error('no native thread')},
+  }]);
+  t.after(() => s.server.close());
+  s.w.register('anna','Anna');
+  const project = s.cmd('home','project',{projectId:'work',name:'Work4',coordinatorName:'Alice'});
+  for (const sid of ['anna',project.sessionId]) {
+    await s.chat(sid,'Hello');
+    await until(() => s.replies(sid).at(-1)?.status === 'complete');
+  }
+  const phone = await phoneFixture(t,s);
+  for (const [width,height,language] of [[375,667,'zh-CN'],[375,667,'en'],[393,852,'en'],[320,568,'en']] as const) {
+    const {page,shot,errors} = await phone(width,height,'inkrose',false,language);
+    const menu = page.locator('dialog.message-sheet[open] .sheet-body');
+    const inspect = async (name:string) => {
+      await page.locator('.mobile-record').filter({hasText:name}).tap();
+      const cells = [];
+      for (const who of ['theirs','mine']) {
+        await page.locator('main .'+who+' .message-more').first().tap();
+        await menu.waitFor();
+        const layout = await menu.evaluate(async el => {
+          await Promise.all(el.closest('dialog')!.getAnimations().map(a => a.finished));
+          return {
+            overflow:Math.max(el.scrollWidth-el.clientWidth,el.scrollHeight-el.clientHeight),
+            buttons:[...el.querySelectorAll(':scope > button')].map(button => {
+              const {x,y,width,height} = button.getBoundingClientRect();
+              const label = button.querySelector('.item-copy > span')!;
+              const text = document.createRange();
+              text.selectNodeContents(label);
+              const fits = text.getClientRects().length === 1 && label.scrollWidth <= label.clientWidth+1;
+              return {label:button.textContent,x,y,width,height,fits};
+            }),
+          };
+        });
+        assert.ok(layout.overflow<=1);
+        await shot('menu-'+language+'-'+name+'-'+who);
+        assert.deepEqual(layout.buttons.filter(b=>!b.fits),[]);
+        if (language === 'en') {
+          assert.ok(layout.buttons.some(b => b.label === 'To another Bot'));
+          assert.equal(layout.buttons.some(b => b.label === 'To native session'),name === 'Alice');
+        }
+        const relay = (b:{label:string|null}) => /原生会话|native session/.test(b.label ?? '');
+        assert.equal(layout.buttons.some(relay),name === 'Alice');
+        assert.ok(layout.buttons.every(b=>b.height>=44));
+        assert.equal(layout.buttons[0].y,layout.buttons[1].y);
+        cells.push(layout.buttons.filter(b=>!relay(b)));
+        await menu.locator(':scope > button').last().tap();
+        await menu.waitFor({state:'hidden'});
+      }
+      await page.locator('.phone-head button').first().tap();
+      await page.locator('[data-phone-view=home]').waitFor();
+      return cells;
+    };
+    assert.deepEqual(await inspect('Anna'),await inspect('Alice'));
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
+});
+
+test('iOS message selection copies only the highlighted range and never opens a system selection', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const project = s.cmd('home','project',{projectId:'work', name:'Work4', coordinatorName:'Alice'});
+  const text = 'Alpha beta gamma\nDelta 最后一句';
+  await s.chat(project.sessionId,text);
+  await until(() => s.replies(project.sessionId).at(-1)?.status === 'complete');
+  const phone = await phoneFixture(t,s);
+  const {page,shot,errors,copied} = await phone(375,667,'inkrose',false,'en');
+  await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+  const bubble = page.locator('main .mine .bubble > .plain').last();
+  await bubble.waitFor();
+  await page.waitForFunction(() => !document.querySelector('[data-chat-motion]'));
+  assert.equal(await bubble.evaluate(el => getComputedStyle(el).webkitUserSelect),'none');
+  const reply = page.locator('main .theirs .rich p').first();
+  assert.equal(await reply.evaluate(el => el.dispatchEvent(new Event('selectstart',{bubbles:true,cancelable:true}))),false);
+  assert.equal(await reply.evaluate(el => {
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(el);
+    document.dispatchEvent(new Event('selectionchange'));
+    return selection.rangeCount;
+  }),0);
+  const point = (index:number, node=bubble) => node.evaluate((el, i) => {
+    const r = document.createRange();
+    r.setStart(el.firstChild!,i);
+    r.collapse(true);
+    const b = r.getBoundingClientRect();
+    return {x:b.x,y:b.y+b.height/2};
+  },index);
+  const menu = page.locator('dialog.message-sheet[open]');
+  const layer = page.locator('.message-selection');
+  const press = async (index:number, node=bubble) => {
+    const p = await point(index, node);
+    await page.mouse.move(p.x,p.y);
+    await page.mouse.down();
+    await menu.waitFor();
+    await page.mouse.up();
+    await layer.waitFor({state:'hidden'});
+  };
+  const select = async () => {
+    await menu.getByText('Select text',{exact:true}).tap();
+    await layer.waitFor();
+    assert.equal(await menu.count(),0);
+    assert.ok(await page.evaluate(()=>window.getSelection()?.isCollapsed));
+  };
+  await press(8);
+  assert.deepEqual(await menu.locator('.item-copy > span').evaluateAll(labels => labels
+    .filter(el => el.scrollWidth > el.clientWidth+1 || el.scrollHeight > el.clientHeight+1)
+    .map(el => el.textContent)),[]);
+  await shot('menu-en');
+  await select();
+  await shot('selected');
+  await layer.getByText('Done').tap();
+  await layer.waitFor({state:'hidden'});
+  assert.deepEqual(copied,[]);
+  await press(2);
+  await select();
+  await press(8);
+  await select();
+  const end = (await layer.locator('.text-grip[data-start=false]').boundingBox())!;
+  const from = await point(10), to = await point(text.indexOf(' 最'));
+  assert.ok(Math.abs(end.x+end.width/2-from.x)<2, JSON.stringify({end,from}));
+  const x=end.x+end.width/2, y=end.y+end.height/2;
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  await page.mouse.move(x+to.x-from.x,y+to.y-from.y,{steps:6});
+  await page.mouse.up();
+  await shot('extended');
+  const highlight = await layer.locator('svg').evaluate(el => getComputedStyle(el).fill);
+  await layer.getByText('Copy selection').tap();
+  await layer.waitFor({state:'hidden'});
+  assert.deepEqual(copied,['beta gamma\nDelta']);
+  await press(8);
+  await menu.getByText('Copy',{exact:true}).tap();
+  await menu.waitFor({state:'hidden'});
+  assert.deepEqual(copied,['beta gamma\nDelta',text]);
+  const field = page.locator('#message');
+  await field.tap();
+  await page.locator('main .mine .message-more').first().tap();
+  await menu.getByText('Cancel',{exact:true}).tap();
+  await menu.waitFor({state:'hidden'});
+  assert.equal(await field.evaluate(el => el === document.activeElement),false);
+  const quotes = page.locator('main .draft-quotes .preface');
+  const checkQuotes = async (parts:string[]) => {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await field.evaluate(el => el === document.activeElement),false);
+    assert.deepEqual(await quotes.locator('.clip').allTextContents(), parts.map(p=>'Quote · '+p));
+  };
+  await page.locator('main .mine .reply').first().tap();
+  await checkQuotes([text]);
+  await press(8);
+  await select();
+  await layer.getByText('Quote selection').tap();
+  await checkQuotes(['beta']);
+  await press(8);
+  await select();
+  await press(2,reply);
+  await select();
+  await layer.getByText('Quote selection').tap();
+  await checkQuotes(['beta','Alpha']);
+  await quotes.last().getByRole('button').tap();
+  await checkQuotes(['beta']);
+  await press(13,reply);
+  await select();
+  await layer.getByText('Quote selection').tap();
+  await checkQuotes(['beta','gamma']);
+  await shot('quotes');
+  assert.deepEqual(copied,['beta gamma\nDelta',text]);
+  await field.tap();
+  assert.ok(await field.evaluate(el => el === document.activeElement));
+  const question = 'How do they differ?';
+  await s.app.command({id:'pause',kind:'pause',sessionId:project.sessionId});
+  await field.fill(question);
+  await page.locator('main .composer .send').tap();
+  await until(() => s.app.messages.page(project.sessionId).messages.some(m => m.text===question));
+  const messages = s.app.messages.page(project.sessionId).messages;
+  assert.deepEqual(messages.find(m=>m.text===question)?.references, ['beta','gamma'].map((excerpt,i) =>
+    ({ messageId:messages[i].id, version:1, excerpt, valid:true })));
+  const citation = page.locator('main .mine').filter({hasText:question}).locator('.citation > span');
+  await citation.last().waitFor();
+  assert.deepEqual(await citation.allTextContents(),['beta','gamma']);
+  assert.deepEqual(errors,[]);
+  await page.close();
+  // A fresh page loads the delivered timeline, not the local outbox.
+  const next = await phone(393,852,'berry',true);
+  await next.page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+  const received = next.page.locator('main .mine').filter({hasText:question});
+  await received.locator('.citation').last().waitFor();
+  assert.deepEqual(await received.locator('.citation > span').allTextContents(),['beta','gamma']);
+  assert.equal(await received.locator('.plain').innerText(),question);
+  await received.locator('.message-more').tap();
+  await next.page.getByText('选择文本',{exact:true}).tap();
+  await next.page.locator('.message-selection').waitFor();
+  assert.notEqual(await next.page.locator('.message-selection svg').evaluate(el => getComputedStyle(el).fill),highlight);
+  assert.equal(await next.page.locator('main .message-more:focus-visible').count(),0);
+  await next.shot('selected-dark');
+  await next.page.evaluate(() => document.dispatchEvent(new Event('pause')));
+  await next.page.locator('.message-selection').waitFor({state:'hidden'});
+  assert.deepEqual(next.errors,[]);
+});
 
 test('iOS pin boundary spans the full list while Solo slides and project members expand', {timeout:90000}, async t => {
   const s = await connected(t);
@@ -182,6 +388,135 @@ test('iOS pin boundary spans the full list while Solo slides and project members
       assert.deepEqual(errors,[]);
       await page.close();
     }
+  }
+});
+
+async function keyboard(page: Page, height?: number, offsetTop = 0) {
+  await page.evaluate(async ({height,offsetTop}) => {
+    const view = visualViewport!;
+    if (height) Object.defineProperties(view, {
+      height:{configurable:true,value:height},offsetTop:{configurable:true,value:offsetTop},
+    });
+    else {
+      Reflect.deleteProperty(view,'height');
+      Reflect.deleteProperty(view,'offsetTop');
+    }
+    view.dispatchEvent(new Event('resize'));
+    await new Promise(requestAnimationFrame);
+  },{height,offsetTop});
+}
+
+test('iOS sheet keyboard leaves the underlying chat still and scrolls only the focused form', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const project = s.cmd('home','project',{projectId:'work',name:'Work4',coordinatorName:'Alice'});
+  await s.chat(project.sessionId,'Hello');
+  await until(() => s.replies(project.sessionId).at(-1)?.status === 'complete');
+  const phone = await phoneFixture(t,s);
+  const {page,errors} = await phone(375,667,'berry',false);
+  const button = (name:string) => page.getByRole('button',{name,exact:true});
+  await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+  await page.waitForFunction(() => !!document.querySelector('.phone-head') && !document.querySelector('[data-chat-motion]'));
+  const layout = () => page.evaluate(() => ['.shell','.phone-head','.phone-head .avatar','#message'].map(q => {
+    const box = document.querySelector(q)!.getBoundingClientRect();
+    return [box.top,box.height];
+  }));
+  const original = await layout();
+  for (const search of [true,false]) {
+    await button('更多会话操作').tap();
+    await button(search ? '搜索' : '成员设置').tap();
+    const sheet = page.locator('dialog.app-sheet[open]');
+    await sheet.evaluate(async el => { await Promise.all(el.getAnimations().map(a=>a.finished)); });
+    const field = sheet.locator(search ? 'input[type=search]' : 'textarea').first();
+    await field.tap();
+    for (const [h,top] of [[490,22],[350,42],[320,0]]) {
+      await keyboard(page,h,top);
+      assert.deepEqual(await layout(),original);
+      assert.ok(await field.evaluate((el,[h,top]) => {
+        const r = el.getBoundingClientRect();
+        return document.activeElement === el && parseFloat(getComputedStyle(el).fontSize)>=16 &&
+          r.top >= el.closest('dialog')!.querySelector('header')!.getBoundingClientRect().bottom && r.bottom <= h+top;
+      },[h,top]));
+    }
+    await button('关闭窗口').tap();
+    await sheet.waitFor({state:'hidden'});
+    await keyboard(page,500,15);
+    assert.deepEqual(await layout(),original);
+    await keyboard(page);
+    assert.deepEqual(await layout(),original);
+    assert.equal(await page.locator('html[data-sheet-keyboard]').count(),0);
+  }
+  assert.deepEqual(errors,[]);
+});
+
+test('iOS chat keyboard keeps the themed viewport and moves the same avatar and labels both ways', {timeout:45000}, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.w.register('anna','我的小助手');
+  const project = s.cmd('home','project',{projectId:'work',name:'Work4',coordinatorName:'Alice'});
+  await s.chat('anna','Hello');
+  await s.chat(project.sessionId,'Hello');
+  await until(() => s.replies(project.sessionId).at(-1)?.status === 'complete');
+  const phone = await phoneFixture(t,s);
+  for (const [width,height,name] of [[375,667,'Alice'],[393,852,'我的小助手']] as const) {
+    const {page,shot,errors,backgrounds} = await phone(width,height,'inkrose',width===375);
+    await page.locator('.mobile-record').filter({hasText:name}).tap();
+    const head = page.locator('.phone-head');
+    const headHeight = () => head.evaluate(el => el.getBoundingClientRect().height);
+    await head.waitFor();
+    await page.waitForFunction(() => !document.querySelector('[data-chat-motion]'));
+    const input = page.locator('#message');
+    const sample = (open:boolean) => head.evaluate((el,open) => {
+      const box = (q:string) => el.querySelector(q)!.getBoundingClientRect();
+      const message = document.querySelector<HTMLTextAreaElement>('#message')!;
+      const frame = () => {
+        const pet = box('.avatar'), label = box('.phone-name');
+        return {x:pet.x, size:Math.round(pet.width), y:label.y,
+          project:el.querySelector('.project-route')?.getBoundingClientRect().y,
+          overlap:Math.min(pet.right-label.left,pet.bottom-label.top)};
+      };
+      const start = frame();
+      if (open) message.focus(); else message.blur();
+      const moves = [...el.getAnimations({subtree:true}), ...document.querySelector('.thread')!.getAnimations()]
+        .filter(a => a instanceof CSSTransition);
+      const duration = Math.max(...moves.map(a => Number(a.effect!.getTiming().duration)));
+      moves.forEach(a => a.pause());
+      const frames = [0,.1,.2,.3,.4,.5,.6,.7,.8,.9,1].map(f => {
+        moves.forEach(a => { a.currentTime = duration*f; });
+        return frame();
+      });
+      moves.forEach(a => a.finish());
+      return {start,frames};
+    },open);
+    for (const open of [true,false]) {
+      const {start,frames} = await sample(open);
+      const first = frames[0], mid = frames[3], end = frames.at(-1)!;
+      assert.equal(first.size,open ? 44 : 30);
+      assert.equal(end.size,open ? 30 : 44);
+      assert.ok(Math.abs(first.x-start.x)<1 && Math.abs(first.y-start.y)<1);
+      assert.ok((mid.x-first.x)*(mid.x-end.x)<0 && (mid.y-first.y)*(mid.y-end.y)<0);
+      if (name==='Alice') assert.ok((mid.project!-first.project!)*(mid.project!-end.project!)<0);
+      assert.ok(frames.every(f => f.overlap<1), JSON.stringify(frames));
+    }
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await input.fill('保留草稿');
+    await keyboard(page,340,26);
+    assert.equal(await headHeight(),52);
+    assert.ok(await input.evaluate(el => el.getBoundingClientRect().bottom <= 366));
+    assert.ok(await page.evaluate(() => {
+      const root = document.documentElement;
+      return getComputedStyle(root).backgroundColor === getComputedStyle(document.body).backgroundColor &&
+        document.body.scrollHeight === innerHeight && document.querySelector('#root')!.getBoundingClientRect().bottom === 366;
+    }));
+    await shot('keyboard-compact');
+    await input.blur();
+    assert.equal(await headHeight(),52);
+    await keyboard(page);
+    assert.equal(await headHeight(),name==='Alice' ? 96 : 74);
+    assert.equal(await input.inputValue(),'保留草稿');
+    assert.deepEqual(backgrounds,[width===375 ? '#151315' : '#fbeef4']);
+    assert.deepEqual(errors,[]);
+    await page.close();
   }
 });
 

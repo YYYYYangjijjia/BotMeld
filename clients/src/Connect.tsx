@@ -282,7 +282,7 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
                   required={!auto}
                   disabled={connecting}
                   value={origin}
-                  autoFocus={!matchMedia('(pointer: coarse), (max-width:759px)').matches}
+                  autoFocus={!mobile && !matchMedia('(pointer: coarse), (max-width:759px)').matches}
                   placeholder={
                     auto
                       ? tr('从服务器自动读取')

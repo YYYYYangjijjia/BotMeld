@@ -190,8 +190,8 @@ export function BoardPanel({ offsets, section, view }: {
   const draft = data.drafts[key];
   const attributes = draft?.attributes;
   const text = draft?.text ?? '';
-  const reply = draft?.quote;
-  const quote = (r?: Ref) => client.draft(key, text, r);
+  const reply = draft?.quotes?.[0];
+  const quote = (r?: Ref) => client.draft(key, text, r ? [r] : undefined);
   const area = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const voice=useVoice({input:field,draftKey:key,member:current,project,onlyFocused:true,disabled:busy||!b||section!=='posts'||panel!=='board'});
@@ -301,7 +301,7 @@ export function BoardPanel({ offsets, section, view }: {
             post={p}
             quote={(r) => {
               quote(r);
-              field.current?.focus();
+              if (!phone && api.platform.kind !== 'ios') field.current?.focus();
             }}
           />
         ))}
@@ -335,7 +335,7 @@ export function BoardPanel({ offsets, section, view }: {
             placeholder={decision ? tr('写下新的全队决定…') : tr('发到共享板…')}
             value={voice.text}
             readOnly={voice.active}
-            onChange={(e) => client.draft(key, e.target.value, reply)}
+            onChange={(e) => client.draft(key, e.target.value, draft?.quotes)}
             onKeyDown={(e) => {
               if (
                 e.key === 'Enter' &&

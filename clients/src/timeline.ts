@@ -226,7 +226,8 @@ export function projectEvents(
         if (m.references.some((ref) => ref.messageId === e.messageId))
           messages[i] = {
             ...m,
-            references: m.references.map((r) => (r.messageId === e.messageId ? { ...r, valid: false } : r)),
+            references: m.references.map((r) => r.messageId === e.messageId
+              ? { messageId: r.messageId, version: r.version, valid: false } : r),
           };
       });
     }

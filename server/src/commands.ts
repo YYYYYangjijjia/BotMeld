@@ -4,17 +4,19 @@ import type { Answer } from './codex/events.ts';
 
 export type Role = 'bot' | 'worker';
 export type Ref = { messageId: string; version: number };
+export type MessageRef = Ref & { excerpt?: string };
+export const quoteExcerptLimit = 12_000;
 export type Input = { kind: 'send' | 'queue'; text: string; role?: Role; taskId?: string };
 export type ChatInput =
   | {
       kind: 'message';
       text: string;
-      references?: Ref[];
+      references?: MessageRef[];
       attachments?: string[];
       taskId?: string;
       taskVersion?: number;
     }
-  | { kind: 'edit'; text: string; messageId: string; version: number; references?: Ref[] }
+  | { kind: 'edit'; text: string; messageId: string; version: number; references?: MessageRef[] }
   | { kind: 'withdraw'; messageId: string; version: number };
 export type Command = { id: string; sessionId: string } & (
   | Input
@@ -36,15 +38,29 @@ function version(v: unknown) {
   return v;
 }
 export function refs(value: unknown): Ref[] | undefined {
+  return readRefs(value, false);
+}
+
+// Excerpts belong only to chat. Board, task and permission references keep
+// their strict two-field shape and never inherit a user's selected text.
+function readRefs(value: unknown, chat: boolean): MessageRef[] | undefined {
   if (value === undefined) return;
   if (!Array.isArray(value) || value.length > 12) throw new Fault('invalid_references', 400);
   const seen = new Set<string>();
+  let remaining = quoteExcerptLimit;
   return value.map((ref) => {
-    if (!record(ref) || Object.keys(ref).length !== 2) throw new Fault('invalid_reference', 400);
+    if (!record(ref)) throw new Fault('invalid_reference', 400);
+    const selected = chat && Object.hasOwn(ref, 'excerpt');
+    if (Object.keys(ref).length !== (selected ? 3 : 2)) throw new Fault('invalid_reference', 400);
     const id = safeId(ref.messageId);
     if (seen.has(id)) throw new Fault('duplicate_reference', 400);
     seen.add(id);
-    return { messageId: id, version: version(ref.version) };
+    const result: MessageRef = { messageId: id, version: version(ref.version) };
+    if (selected) {
+      result.excerpt = inputText(ref.excerpt, remaining);
+      remaining -= result.excerpt.length;
+    }
+    return result;
   });
 }
 
@@ -70,7 +86,7 @@ export function parseCommand(value: unknown): Command {
         ...key,
         kind,
         text: text(),
-        references: refs(value.references),
+        references: readRefs(value.references, true),
         attachments: attachmentIds(value.attachments),
         taskId: taskId(),
         taskVersion: value.taskVersion === undefined ? undefined : version(value.taskVersion),
@@ -82,7 +98,7 @@ export function parseCommand(value: unknown): Command {
       parsed =
         kind === 'withdraw'
           ? { ...existing, kind }
-          : { ...existing, kind, text: text(), references: refs(value.references) };
+          : { ...existing, kind, text: text(), references: readRefs(value.references, true) };
       break;
     }
     case 'stop':

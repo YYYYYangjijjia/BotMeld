@@ -1,4 +1,5 @@
 import { serverVersion } from './version.ts';
+import { quoteExcerptLimit } from './commands.ts';
 import { visibleMessage as visible } from './messages.ts';
 import { inputText } from './common.ts';
 import type { Runtime } from './runtime.ts';
@@ -68,6 +69,7 @@ export function workspace(app: Runtime, device = 'server') {
     nativeHarness: !!app.harness,
     inboxActions: true,
     timelineReminders: true,
+    quoteExcerptLimit,
     chatEngines: app.chatEngines,
     managedEngines: app.chatEngines,
     workerSelection: app.chatEngines,

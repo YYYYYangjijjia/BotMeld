@@ -94,7 +94,7 @@ export type Sheet =
   | { kind: 'issue'; issue: Issue }
   | { kind: 'task'; taskId: string; botId: string }
   | { kind: 'report'; taskId: string; botId: string; version: number }
-  | { kind: 'delegate'; bot: Member; workerId?: string; board?: Ref; basis?: Ref; previous?: Task }
+  | { kind: 'delegate'; bot: Member; workerId?: string; board?: Ref; basis?: Ref[]; previous?: Task }
   | { kind: 'revise'; message: Message; withdraw?: boolean }
   | { kind: 'revisePost'; post: Post; withdraw?: boolean }
   | {

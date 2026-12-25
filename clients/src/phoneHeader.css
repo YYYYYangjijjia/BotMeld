@@ -1,7 +1,10 @@
-/* Keep the header outside the masked scroller. Only the overlay's inset
-   changes when the keyboard moves; the list and composer stay mounted. */
+/* Keep the header outside the masked scroller and the composer mounted. */
 .workspace[data-ambient] .chat:has(> .phone-head.pet-head) {
   --pet-inset: 76px;
+  --head-lead: 150ms cubic-bezier(.28, .3, .2, 1);
+  --head-follow: 260ms cubic-bezier(.58, 0, .28, 1);
+  --head-horizontal: var(--head-follow);
+  --head-vertical: var(--head-lead);
   &:has(.project-route) { --pet-inset: 94px; }
   & > .pet-head + .thread { margin-top: calc(var(--pet-inset) - 24px); }
   & .bubbles {
@@ -24,7 +27,21 @@
   & .who { -webkit-touch-callout: none; user-select: none; min-width: 0; max-width: 100%; }
   & .who .avatar { flex: none; }
   & .identity { gap: 0; }
-  &.pet-head .who { gap: 0; padding: 1px 4px 0; }
+  /* Keep the same avatar anchor throughout the keyboard transition. A
+     project uses the identity column, a global bot uses the name button. */
+  &.pet-head {
+    min-height: 52px;
+    & .who { gap: 0; min-width: 54px; padding: 45px 4px 0; }
+    &:not(:has(.project-route)) .who { position: relative; }
+    & .who .avatar {
+      position: absolute;
+      left: 50%;
+      top: 2px;
+      transform-origin: top left;
+      transform: translateX(-50%);
+    }
+    &:not(:has(.project-route)) .avatar { top: 1px; }
+  }
   & .phone-name { font-size: 15px; line-height: 21px; letter-spacing: -.015em; }
   & .project-route { font-size: 12px; min-height: 22px; padding: 0 4px; }
   & .phone-attention {
@@ -73,23 +90,33 @@
 @media (max-width: 809px), (pointer: coarse) and (max-height: 539px) {
   body .sheet-engine { max-height: min(72dvh, calc(var(--content-height) - env(safe-area-inset-top) - 12px)); }
 }
-:is(html[data-soft-keyboard], html:has(#message:focus)) .workspace[data-ambient] .chat:has(> .phone-head.pet-head) {
+:is(html[data-soft-keyboard]:not([data-sheet-keyboard]), html:has(#message:focus)) .workspace[data-ambient] .chat:has(> .phone-head.pet-head) {
   --pet-inset: 52px;
+  /* Move the avatar aside before lifting the labels. Reverse that order on blur. */
+  --head-horizontal: var(--head-lead);
+  --head-vertical: var(--head-follow);
   & .phone-head {
-    min-height: 52px;
-    & .who { flex-direction: row; gap: 5px; }
-    & .avatar, & .avatar img { width: 30px !important; height: 30px !important; }
+    /* 30px avatar, 5px gap, 4px button inset. */
+    & .who { padding: 5.5px 4px 8.5px 39px; }
+    & .avatar { left: 4px; transform: scale(calc(30 / 44)); }
     & .phone-name { font-size: 14px; }
     &:has(.project-route) .who { padding: 0; }
-    &:has(.project-route) .avatar { position: absolute; left: 0; top: 6px; }
+    &:has(.project-route) .avatar { left: 0; top: 6px; }
     &:has(.project-route) .identity { padding-left: 31px; }
     & .project-route { min-height: 20px; font-size: 11px; padding-block: 0; }
     & .phone-attention { top: 8px; left: 36px; max-width: 54px; padding: 2px; font-size: 10px; }
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .phone-head .avatar, .phone-head .avatar img { transition: width .16s ease, height .16s ease; }
-  .phone-head + .thread { transition: margin-top .16s ease; }
+  .workspace[data-ambient] .phone-head.pet-head {
+    & .identity { transition: padding-left var(--head-horizontal); }
+    & .who { transition: padding var(--head-vertical), padding-left var(--head-horizontal), color var(--t-quick); }
+    & .who .avatar { transition: left var(--head-horizontal), top var(--head-vertical), transform var(--head-horizontal); }
+    & .phone-name { transition: font-size var(--head-horizontal); }
+    & .project-route { transition: font-size var(--head-horizontal), min-height var(--head-vertical); }
+    & .phone-attention { transition: left var(--head-horizontal), top var(--head-vertical); }
+    & + .thread { transition: margin-top var(--head-vertical); }
+  }
 }
 .ios-update {
   position: fixed;

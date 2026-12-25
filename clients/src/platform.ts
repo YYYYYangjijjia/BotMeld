@@ -167,6 +167,7 @@ export interface Platform {
   testNotification?(): Promise<Reply<boolean>>;
   setLocale?(language: 'zh-CN' | 'en'): void;
   setCaptionColors?(background: string, symbols: string): void;
+  setPageBackground?(color: string): void;
   external(url: string): Promise<Reply<null>>;
   browser?(command: PageCommand): Promise<Reply<PageState>>;
   onBrowser?(listen: (page: PageState) => void): () => void;
