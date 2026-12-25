@@ -330,6 +330,82 @@ test('iOS chat follows a full-screen right swipe and dismissals never flash back
   }
 });
 
+test('iOS project swipes follow the six tabs and reserve the Overview column for Back', {timeout: 90000}, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const project = s.cmd('home','project',{projectId:'work',name:'Work4',coordinatorName:'Alice'});
+  await s.chat(project.sessionId, 'Hello');
+  await until(() => s.replies(project.sessionId).at(-1)?.status === 'complete');
+  const phone = await phoneFixture(t,s);
+  for (const [width,height] of [[375,667],[393,852]]) {
+    const {page, errors, shot} = await phone(width,height,'inkrose',width===393);
+    const panel = page.locator('#work-panel');
+    const tabs = panel.locator('.panel-head .tabs');
+    const body = panel.locator('.panel-content > :is(.board-panel,.panel-body):visible');
+    const selected = tabs.locator('[aria-pressed=true]');
+    const labels = ['总览','共享板','成员','工作','文件','记忆'];
+    const ready = () => panel.evaluate(async el => { await Promise.all(el.getAnimations().map(a=>a.finished)); });
+    const check = async (tab:number) => {
+      await tabs.locator('button').nth(tab).and(selected).waitFor();
+      assert.equal(await selected.innerText(), labels[tab]);
+      assert.equal(await body.count(),1);
+    };
+    await page.getByRole('button',{name:'项目',exact:true}).tap();
+    await page.locator('.project-card').filter({hasText:'Work4'}).tap();
+    await check(0);
+    await ready();
+    const edge = await selected.evaluate(el => el.getBoundingClientRect().right);
+    assert.ok(edge > 32 && edge < width / 3);
+    assert.equal(await swipe(body,12,114,width/2),false);
+    const drag = await body.evaluate(el => {
+      function touch(type:string, x:number, y:number) {
+        const event = new Event(type,{bubbles:true,cancelable:true});
+        Object.defineProperty(event,'touches',{value:[{clientX:x,clientY:y}]});
+        el.dispatchEvent(event);
+      }
+      touch('touchstart',210,205);
+      touch('touchmove',180,226);
+      touch('touchmove',98,392);
+      const left = el.getBoundingClientRect().left;
+      const top = document.querySelector('.panel-top')!.getBoundingClientRect().left;
+      touch('touchcancel',98,392);
+      return {left,top};
+    });
+    assert.ok(drag.left < 0 && drag.top === 0);
+    await check(0);
+    assert.ok(await swipe(body,-22,4,width/2));
+    await check(0);
+    for (let i=1; i<labels.length; i++) {
+      assert.ok(await swipe(body,-120,63,width*.65));
+      await check(i);
+    }
+    await shot('project-memory');
+    if (width===393) await page.emulateMedia({reducedMotion:'reduce'});
+    // The final tab resists overscroll without wrapping or dismissing.
+    assert.ok(await swipe(body,-125,4,width*.65));
+    await check(5);
+    for (let i=4; i>=0; i--) {
+      assert.ok(await swipe(body,120,-63,edge+3));
+      await check(i);
+    }
+    assert.ok(await swipe(body,146,30,width/2));
+    await panel.waitFor({state:'hidden'});
+    await page.getByRole('button',{name:'消息',exact:true}).tap();
+    await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+    const project = page.locator('.phone-head .project-route');
+    await project.tap();
+    await check(0);
+    await ready();
+    assert.ok(await swipe(body,-118,16,width/2));
+    await check(1);
+    assert.ok(await swipe(body,166,42,edge-3));
+    await panel.waitFor({state:'hidden'});
+    await project.waitFor();
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
+});
+
 test('iOS project panels return by level and sheets stay selectable only where intended', {timeout: 230000}, async t => {
   const s = await connected(t, Date.now, [], undefined, {chatEngines:engineFixture(t), harness:{}});
   t.after(() => s.server.close());
@@ -431,11 +507,11 @@ test('iOS project panels return by level and sheets stay selectable only where i
     await panel.locator('.project-file').waitFor();
     await page.keyboard.press('Escape');
     await folder('test.md').waitFor();
-    assert.ok(await swipe(panel.locator('.panel-body:visible'), 156, -70));
+    assert.ok(await swipe(panel.locator('.panel-body:visible'), 156, -70, width/2));
     await folder('notes').waitFor();
     await panelBack.tap();
     await folder('drafts').waitFor();
-    assert.ok(await swipe(panel.locator('.panel-body:visible'), 156, 60));
+    assert.ok(await swipe(panel.locator('.panel-body:visible'), 156, 60, 12));
     await panel.waitFor({state:'hidden'});
     await button('消息').tap();
     await page.locator('.mobile-record').filter({hasText:'会议笔记'}).click({button:'right'});
@@ -681,10 +757,13 @@ test('iOS project panels return by level and sheets stay selectable only where i
     await tabs.waitFor();
     await settle();
     assert.ok(await tabs.evaluate(el => el.scrollWidth > el.clientWidth && el.hasAttribute('data-after')));
+    const edge = await tabs.locator('button').first().evaluate(el => el.getBoundingClientRect().right);
     const memory = tabs.getByRole('button', {name:'Memory', exact:true});
     await memory.tap();
     await page.waitForFunction(() => document.querySelector('.panel-head .tabs[data-before]:not([data-after])'));
     await shot('tabs-en');
+    assert.ok(await swipe(panel.locator('.panel-body:visible'),150,16,edge-3));
+    await panel.waitFor({state:'hidden'});
     assert.deepEqual(errors, []);
     await page.close();
     for (const [i,timer] of timers.entries()) s.app.work.board.command({kind:'cancelReminder',

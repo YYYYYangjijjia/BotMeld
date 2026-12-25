@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { Board } from './api.ts';
-import { Context, type PanelRoute, type Sheet, useRead, useUI } from './context.ts';
+import { Context, panelTabRoute, type PanelRoute, type Sheet, useRead, useUI } from './context.ts';
 import { Inspector } from './Inspector.tsx';
 import { Loading } from './shared.tsx';
 import { usePanelHistory } from './usePanelHistory.ts';
@@ -91,10 +91,6 @@ export function PanelScope({ route: requested, setRoute, visible, open, children
   const activeBoard = liveBoard ?? shared?.board ?? saved?.board;
   const rows = scoped ?? shared ?? panelPreview;
   const base = { kind: route.kind, id: route.id, teamView: route.teamView, boardView: route.boardView, full: true };
-  const changeTab = (tab: PanelRoute['tab']) => {
-    if (project && tab === 'members' && route.tab !== tab) setRoute({ ...base, tab, teamView: undefined });
-    else setRoute(tab === 'web' ? { ...route, tab } : { ...base, tab });
-  };
   const error = route.tab === 'board' ? board : remote;
   return (
     <Context
@@ -108,7 +104,7 @@ export function PanelScope({ route: requested, setRoute, visible, open, children
         open,
         panel: route.tab,
         linkedFile: route.linkedFile,
-        show: changeTab,
+        show: tab => setRoute(panelTabRoute(route, tab)),
         panelPreview,
         data: { ...data, desk: scoped, board: activeBoard, projectActivity: shared },
         tasks: shared?.tasks ?? [...(rows?.current ?? []), ...(rows?.history ?? [])],

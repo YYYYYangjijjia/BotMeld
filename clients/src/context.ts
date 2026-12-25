@@ -20,6 +20,7 @@ import { explain } from './errors.ts';
 import { recoveryNotice } from './recovery.ts';
 
 export type Panel = 'overview' | 'work' | 'members' | 'board' | 'files' | 'memory' | 'web';
+export const projectTabs: readonly Panel[] = ['overview', 'board', 'members', 'work', 'files', 'memory'];
 export type PanelRoute = {
   kind: 'project' | 'bot' | 'session';
   id: string;
@@ -32,6 +33,14 @@ export type PanelRoute = {
   boardView?: string;
   full: boolean;
 };
+// Tapping and swiping a tab open the same root, without carrying file details
+// into another view. Project members always reopen on the collaboration map.
+export function panelTabRoute(route: PanelRoute, tab: Panel): PanelRoute {
+  if (tab === 'web') return { ...route, tab };
+  const { kind, id, boardView, teamView } = route;
+  return { kind, id, tab, boardView, full: true,
+    teamView: kind === 'project' && tab === 'members' && route.tab !== tab ? undefined : teamView };
+}
 export function teamViewFor(route: PanelRoute) {
   return route.teamView ?? (route.kind === 'project' ? 'live' : 'seats');
 }

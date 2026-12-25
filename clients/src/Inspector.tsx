@@ -31,7 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { providerName, type Member, type Task } from './api.ts';
-import { caption, memberName, openTask, status, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
+import { caption, memberName, openTask, projectTabs, status, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
 import { TextChevron, Avatar, Badge, Empty, Icon, ProjectIcon, Row, Time } from './shared.tsx';
 import { IssueRow } from './Questions.tsx';
 import { useProjectBots } from './directoryOrder.ts';
@@ -679,10 +679,10 @@ export function Inspector({
 }) {
   const { panel, show, project, bot, current, open, api, data, linkedFile, tasks } = useUI();
   const file = route.report;
-  const options: Panel[] = !bot
+  const options: readonly Panel[] = !bot
     ? ['overview', 'files']
     : project
-      ? ['overview', 'board', 'members', 'work', 'files', 'memory']
+      ? projectTabs
       : ['work', 'members', 'files', 'memory'];
   const available = !!api.platform.browser;
   const web = available && panel === 'web';
