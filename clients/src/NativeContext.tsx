@@ -162,7 +162,9 @@ export function NativeHistory({ session }: { session: Session }) {
                       ? tr('手动切换')
                       : v.reason === 'context_full'
                         ? tr('上下文已满')
-                        : tr('原会话失效'))}
+                        : v.reason === 'tool_catalog'
+                          ? tr('工具注册兼容更新')
+                          : tr('原会话失效'))}
           </small>
           {(v.archived || v.lastAt) && (
             <small>{new Date((v.archived || v.lastAt)!).toLocaleString(locale())}</small>

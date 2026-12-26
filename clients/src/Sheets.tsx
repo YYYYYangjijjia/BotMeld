@@ -114,6 +114,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   attachment: '附件详情',
 });
 function title(page: Sheet) {
+  if (page.kind === 'voice' && page.service) return tr('豆包流式语音识别');
   if (page.kind === 'native' && page.relay) return tr('转达给原生会话');
   if (page.kind === 'routineEdit' && page.routine) return tr('编辑周期任务');
   if (page.kind === 'repositories' && page.binding)

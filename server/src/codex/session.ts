@@ -37,6 +37,36 @@ export type SessionOptions = {
   tools?: LocalTool[];
 };
 export type TurnOptions = { model?: string; effort?: string; plan?: boolean };
+
+// Codex reserves tool_search for deferred discovery. A client registration
+// with that name can inline every MCP/App schema in the Code Mode description.
+// Persist the actual wire names. Old threads retain their original catalog.
+function codexCatalog(options: SessionOptions) {
+  const tools = options.tools ?? [];
+  const prefix = !options.nativeId || options.resumeTools?.some(name =>
+    name.startsWith('botmeld_') && name !== askTool.name && name !== consultTool.name);
+  const wireName = (name: string) => prefix && !name.startsWith('botmeld_') ? 'botmeld_' + name : name;
+  const names = new Map(tools.map(t => [t.name, wireName(t.name)]));
+  const registered = new Set([askTool.name, consultTool.name]);
+  for (const name of names.values()) {
+    if (registered.has(name)) throw new Fault('invalid_config');
+    registered.add(name);
+  }
+  const describe = (s: string) => s.replace(/\b[a-z][a-z0-9_]+\b/g, word => names.get(word) ?? word);
+  return {
+    wireName,
+    // Never rewrite user profiles, task data, tool arguments or result text.
+    instructions: prefix && tools.length
+      ? ['BotMeld tool names in instructions are shorthand. Use their botmeld_ prefixed functions (tool_search means botmeld_tool_search).', options.instructions].filter(Boolean).join('\n')
+      : options.instructions,
+    tools: prefix ? tools.map(t => ({
+      ...t, name: wireName(t.name), description: describe(t.description),
+      inputSchema: JSON.parse(JSON.stringify(t.inputSchema, (key, value) =>
+        key === 'description' && typeof value === 'string' ? describe(value) : value)),
+    })) : tools,
+  };
+}
+
 export type StopResult = {
   model: 'interrupted' | 'ended' | 'unknown';
   localProcesses: 'exited' | 'unknown';
@@ -278,6 +308,7 @@ export class CodexSession {
   }
 
   static async open(launch: Launch, options: SessionOptions, emit: (event: EngineEvent) => void) {
+    const { wireName, tools, instructions } = codexCatalog(options);
     let session: CodexSession | undefined;
     if (
       options.sharedSocket &&
@@ -294,11 +325,11 @@ export class CodexSession {
       // If Desktop is unavailable we can still use the dedicated managed
       // host. Once connected never change hosts after a failed verification.
       if (connection) {
-        session = new CodexSession(connection, emit, options.tools);
+        session = new CodexSession(connection, emit, tools);
         session.shared = new SharedWriter(connection, launch, options.nativeId);
       }
     }
-    session ??= new CodexSession(new Host(launch), emit, options.tools);
+    session ??= new CodexSession(new Host(launch), emit, tools);
     try {
       await initialize(session.wire);
       session.owner = await accountKey(session.wire);
@@ -323,19 +354,19 @@ export class CodexSession {
       const cold = await session.shared?.cold();
       // A hot shared thread cannot replace its session configuration. Supply
       // current managed instructions only on turns started through BotMeld.
-      if (session.shared && !cold) session.sharedInstructions = options.instructions;
+      if (session.shared && !cold) session.sharedInstructions = instructions;
       const base = {
         cwd: launch.cwd,
         model: options.model,
         sandbox: cold && !options.sharedWorkspaceWrite ? 'read-only' : (options.sandbox ?? 'read-only'),
         approvalPolicy: options.approvalPolicy ?? 'never',
         ...(options.sandbox ? { approvalsReviewer: options.reviewer ?? 'user', runtimeWorkspaceRoots: [launch.cwd] } : {}),
-        developerInstructions: options.instructions,
+        developerInstructions: instructions,
       };
       const dynamicTools = [
         askTool,
         ...(options.tools?.some((tool) => tool.name === 'work_current') ? [consultTool] : []),
-        ...(options.tools ?? []).map(({ name, description, inputSchema }) => ({
+        ...tools.map(({ name, description, inputSchema }) => ({
           type: 'function',
           name,
           description,
@@ -357,12 +388,13 @@ export class CodexSession {
         // after resume. Offer the current versions through the same scoped
         // MCP relay as the new capability tool. Leave native registrations
         // intact and do not mark these aliases persistent.
-        const oldDelegation = names.includes('work_capabilities') && !registered.includes('work_capabilities');
-        const oldMaterials = names.includes('attachment_search') && !registered.includes('attachment_search');
+        const outdated = (name: string) => names.includes(wireName(name)) && !registered.includes(wireName(name));
+        const oldDelegation = outdated('work_capabilities');
+        const oldMaterials = outdated('attachment_search');
         const missing = names
           .filter((name) => !session.registered.includes(name) ||
-            (oldMaterials && ['attachment_read', 'work_delegate'].includes(name)) ||
-            (oldDelegation && ['work_delegate', 'work_assign', 'work_routine', 'history_read'].includes(name)))
+            (oldMaterials && ['attachment_read', 'work_delegate'].map(wireName).includes(name)) ||
+            (oldDelegation && ['work_delegate', 'work_assign', 'work_routine', 'history_read'].map(wireName).includes(name)))
           .map((name) => dynamicTools.find((t) => t.name === name)!);
         if (session.shared && !cold) session.limited = missing.length > 0;
         else if (missing.length) {

@@ -2761,6 +2761,40 @@ test(
   },
 );
 
+test('review jumps to the failed request without resending or confirming a queued message', async t => {
+  const { p, app, sid, state, chat, send, read, button, sheet, size, shot } = await open(t);
+  await chat(sid, 'tool-overflow');
+  await until(() => state(sid)?.review?.reason === 'tool_description_too_long');
+  const id = state(sid)!.review!.id;
+  const notice = p.locator('.chat .recovery');
+  await notice.getByText(/工具说明过长/).waitFor();
+  await send('hold this for later');
+  await notice.getByText('已保存 1 条，等待投递').waitFor();
+  assert.match(await notice.innerText(), /Alice[\s\S]*tool-overflow/);
+  assert.doesNotMatch(await notice.innerText(), /hold this|PRIVATE/);
+  const tool = p.locator('.tool-bar').filter({hasText:'压缩上下文'});
+  assert.match(await tool.innerText(), /本轮失败/);
+  await tool.click();
+  await p.locator('.tool').getByText(/未收到完成回执/).waitFor();
+  await size(375, 667);
+  await button('前去核对').click();
+  await notice.getByText(/只看到压缩上下文/).waitFor();
+  assert.ok(await read('tool-overflow').evaluate(el =>
+    !!el.closest('[data-message]')?.getAnimations().length));
+  assert.equal(state(sid)?.review?.id, id);
+  assert.equal(state(sid)?.queue.length, 1);
+  assert.equal(app.messages.page(sid).messages.filter(m => m.text === 'tool-overflow').length, 1);
+  assert.ok(await notice.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await shot('recovery-direct');
+  await button('标为已核对').click();
+  await sheet.getByText(/确认仅清除待核对标记/).waitFor();
+  await button('已核对').click();
+  await until(() => !state(sid)?.review);
+  assert.ok(state(sid)?.paused);
+  assert.equal(state(sid)?.queue.length, 1);
+  assert.match(await tool.innerText(), /结果未确认/);
+});
+
 test('session recovery keeps chat available and separates retry, recheck and confirmation', { timeout: 35000 }, async (t) => {
   const { p, app, sid, state, chat, replies, store, l, send, button, read, sheet, close, size, shot, contact, mark } = await open(t);
   // The local NDJSON peer never uses an account. Keep its queue paused while
@@ -2914,7 +2948,7 @@ test('session recovery keeps chat available and separates retry, recheck and con
   assert.equal(calls[1].reviewId, 'review-one');
   await send('follow-up');
   await notice.getByText('已保存 2 条，等待投递').waitFor();
-  await button('核对结果').click();
+  await button('标为已核对').click();
   assert.equal(calls.length, 2);
   await button('已核对').click();
   await until(() => calls.length === 3);
@@ -3367,7 +3401,7 @@ test('phone and desktop views only mark visible replies read and share local Bot
 });
 
 test(
-  'service monitoring shows verified balance without misreporting website status',
+  'service monitoring shows verified balance separately from prepaid speech allowance',
   { timeout: 35000 },
   async (t) => {
     const { app, button, p, sheet, close } = await open(t, [
@@ -3378,9 +3412,10 @@ test(
       provider: 'doubao',
       state: 'verified',
       speechModel: 'seed-asr-realtime-2.0',
-      billing: { state: 'verified', available: 23.4, cash: 24.5, frozen: 1.1, arrears: 0, creditLimit: 100 },
+      speechPack: { state: 'verified', totalHours: 20, usedHours: 1.73, free:{totalHours:20, usedHours:1.73} },
+      speechPlan: { month:'2026-12', checkedAt:Date.now(), concurrency:50, payable:0, hourlyPrice:1 },
+      billing: { state: 'verified', available: 23.4 },
     });
-    app.monitors.lastDictation = () => ({ at: Date.now(), durationMs: 1520 });
     const peer = { id: 'server', manage: true };
     const item = app.monitors.page(peer).items.find((x) => x.id === 'voice')!;
     app.monitors.command(peer, {
@@ -3394,17 +3429,22 @@ test(
     });
     await button('设置').click();
     await sheet.getByRole('button', { name: /服务与状态/ }).click();
-    await sheet.getByText('余额 ¥23.4', { exact: true }).waitFor();
+    await sheet.getByText('余 18小时16分', { exact: true }).waitFor();
     await button('置顶到左栏 · 豆包语音').click();
     await close();
-    await p.locator('nav .mon-dock').getByText('余额 ¥23.4').waitFor();
+    await p.locator('nav .mon-dock').getByText('余 18小时16分').waitFor();
     await button('查看监控详情 · 豆包语音').click();
-    await sheet.getByText('火山引擎账户可用余额 ¥23.4').waitFor();
-    await sheet.getByText('最近听写 · 1.52 秒', {exact:false}).waitFor();
+    await sheet.getByText('火山引擎账户可用余额 CNY ¥23.40').waitFor();
+    await sheet.getByText('免费时长剩余').waitFor();
+    await sheet.getByText('已用 1小时44分 / 共 20 小时').waitFor();
+    assert.equal(await sheet.locator('.mon-speech-pack .mon-track i').evaluate(el => (el as HTMLElement).style.width), '91%');
+    assert.equal(await sheet.getByText(/最近听写/).count(), 0);
     await sheet.getByText('识别模型 · seed-asr-realtime-2.0').waitFor();
-    assert.deepEqual(await sheet.locator('.mon-billing strong').allTextContents(), ['¥24.5','¥0','¥1.1','¥100']);
+    assert.deepEqual(await sheet.locator('.mon-billing strong').allTextContents(), ['CNY ¥0.00','CNY ¥1.00/小时']);
     assert.equal(await sheet.locator('option[value="86400"]').textContent(), '24 小时');
     assert.equal(await sheet.getByText(/HTTP 200/).count(), 0);
+    await button('配置语音与火山引擎凭据').click();
+    await sheet.getByText('火山引擎 · 语音包与余额').waitFor();
   },
 );
 
@@ -3417,7 +3457,8 @@ test('service monitor drops resolved failures from connections with identical to
   const service = app.work.connections!;
   const at = Date.now();
   let tools = ['lookup', 'lookup'];
-  service.probe = async provider => ({kind: 'service', provider, state: 'verified'});
+  service.probe = async provider => ({kind: 'service', provider, state: 'verified',
+    account:{balance:1.081,freeCredit:.006}, platforms:['xiaohongshu','weibo','twitter']});
   service.observations = r => ({
     ...r, state: 'partial', failures: tools.map(tool => ({tool, problem: 'denied', at, httpStatus: 403})),
   });
@@ -3430,6 +3471,8 @@ test('service monitor drops resolved failures from connections with identical to
   await button('设置').click();
   await sheet.getByRole('button', {name: /服务与状态/}).click();
   await button('查看监控详情 · TikHub').click();
+  await sheet.getByText('已验证平台 · 小红书 · 微博 · X / Twitter').waitFor();
+  assert.deepEqual(await sheet.locator('.mon-billing strong').allTextContents(), ['USD $1.081','USD $0.006']);
   const failures = sheet.locator('small.caution').filter({hasText: '403'});
   await failures.nth(1).waitFor();
   assert.equal(await failures.count(), 2);

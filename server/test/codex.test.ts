@@ -203,6 +203,17 @@ test('approval choices follow the actual server offer, secret questions never en
     await until(() => !session.busy);
   }
 });
+test('only oversized tool descriptions are classified, without exposing the input or error', () => {
+  for (const [path, issue] of [
+    ['input[254].tools[0].tools[0].description', 'tool_description_too_long'],
+    ['input[2].tools[1].description', 'tool_description_too_long'],
+    ['input[2].content[0].text', 'unknown'],
+  ]) {
+    const error = { message: "Error running remote compact task: Invalid '" + path + "': string too long. PRIVATE" };
+    assert.deepEqual(notification('turn/completed', { turn: { id: 'one', status: 'failed', error } }),
+      { type: 'turn.completed', turnId: 'one', status: 'failed', issue });
+  }
+});
 test('error classes are structured and tool snapshots flag truncation', () => {
   const base = { turnId: 'one', willRetry: true };
   for (const [codexErrorInfo, expected] of [

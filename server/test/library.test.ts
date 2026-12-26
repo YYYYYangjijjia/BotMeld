@@ -219,6 +219,9 @@ test('server-bound agent changes require a current request and independent appro
   const { skill } = detail(JSON.parse(await tool(true).run(args, signal)));
   assert.equal(skill.scope, 'bot');
   assert.equal(skill.ownerId, alice.id);
+  assert.equal(skill.name, 'peer-review');
+  const readPackage = () => detail(open().request({ action: 'read', skillId: skill.skillId }, alice)).content!;
+  assert.match(readPackage(), /name: "bm-peer-review"/);
   assert.equal(open().feedback('alice', ['save'])[0]?.skillId, skill.skillId);
   assert.throws(
     () =>
@@ -230,6 +233,20 @@ test('server-bound agent changes require a current request and independent appro
     /stale_skill|confirmation/,
   );
   assert.throws(() => lib.request({ action: 'read', skillId: skill.skillId }, bob), /skill_not_found/);
+  lib.request({ action: 'update', skillId: skill.skillId, version: 1, name: 'bm-audit' });
+  assert.match(readPackage(), /name: "bm-audit"/);
+  assert.doesNotMatch(readPackage(), /bm-bm-/);
+  lib.request({ action: 'undo', skillId: skill.skillId, version: 2 });
+  assert.match(readPackage(), /name: "bm-peer-review"/);
+});
+
+test('extension guide is a read-only Bot resource, outside user and Worker grants', async t => {
+  const { lib, alice } = setup(t);
+  const skillId = 'bm-extension-guide';
+  assert.equal(list(lib.request({ query: '开发工具' }, alice))[0]?.skillId, skillId);
+  assert.throws(() => lib.request({ action: 'read', skillId, path: '../other' }, alice), /skill_not_found/);
+  assert.throws(() => lib.request({ action: 'update', skillId, version: 1, body: 'override' }), /skill_not_found/);
+  assert.equal(lib.canGrant(alice, skillId), false);
 });
 
 test('temporary Workers read only execution grants and lose them after reassignment or revocation', async (t) => {
@@ -239,6 +256,7 @@ test('temporary Workers read only execution grants and lose them after reassignm
   const id = task('alice', 'Review', 'decision');
   const assignee = worker(id);
   await until(() => l.state(assignee.sessionId)?.active?.phase === 'running');
+  assert.throws(() => lib.request({ action: 'read', skillId: 'bm-extension-guide' }, assignee), /skill_not_found/);
   const read = () => lib.request({ action: 'read', skillId: allowed.skillId }, assignee);
   assert.deepEqual(list(lib.request({}, assignee)), []);
   assert.throws(read, /skill_not_found/);

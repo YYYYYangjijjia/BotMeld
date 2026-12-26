@@ -5,6 +5,7 @@ import { alertTarget, feedbackAnchors, receipt, routineIssue, unreadTimers } fro
 import { Chips } from './Attachments.tsx';
 import { MonitorProposals } from './Monitors.tsx';
 import { relayFrom } from './native-state.ts';
+import { reviewEvidence, runningLabel } from './recovery.ts';
 import {
   ArrowDown,
   BellRing,
@@ -67,26 +68,28 @@ const tools: Record<string, string> = translated({
   botmeld_consult: '征询委派方',
 });
 function Tools({ items }: { items: Tool[] }) {
-  const { home, current } = useUI();
+  const { home, current, session, online } = useUI();
   const images = home.generatedImages && current && !current.direct
     ? items.filter(t => t.type === 'tool.completed' && t.tool === 'imageGeneration' && t.status === 'completed')
     : [];
   const [expanded, set] = useState(false);
   const latest = items.at(-1)!;
-  const active = items.some((t) => t.type === 'tool.started');
+  const displayTool = Object.hasOwn(tools, latest.tool) ? latest.tool : latest.tool.replace(/^botmeld_/, '');
+  const pending = items.some((t) => t.type === 'tool.started');
+  const status = pending && runningLabel(session, latest.turnId, online);
   const files = items.flatMap((t) => t.files ?? []).length;
   const commands = items.filter((t) => t.command).length;
   return (
     <>
-    <div className="activity">
+    <div className="activity" data-tool-turn={latest.turnId}>
       <button className="tool-bar" aria-expanded={expanded} onClick={() => set(!expanded)}>
         <SquareTerminal size={15} />
         <span className="clip">
-          {active ? tr('正在执行') : tr("{0} 项操作", items.length)}
+          {status ? tr(status) : tr("{0} 项操作", items.length)}
           {commands ? tr(" · {0} 条命令", commands) : ''}
           {files ? tr(" · {0} 个文件", files) : ''}
           {!files && !commands
-            ? ' · ' + (Object.hasOwn(tools, latest.tool) ? tools[latest.tool] : latest.tool)
+            ? ' · ' + (Object.hasOwn(tools, displayTool) ? tools[displayTool] : latest.tool)
             : ''}
         </span>
         <Time at={latest.at} />
@@ -97,7 +100,9 @@ function Tools({ items }: { items: Tool[] }) {
           <div className="tool" key={t.itemId}>
             <div className="row caption">
               <strong>{t.tool === 'imageGeneration' || t.tool === 'contextCompaction' ? tools[t.tool] : t.tool}</strong>
-              {t.type === 'tool.started' ? tr('进行中') : (t.status ?? tr('已结束'))}
+              {t.type === 'tool.started'
+                ? status === '正在执行' ? tr('进行中') : tr('未收到完成回执')
+                : (t.status ?? tr('已结束'))}
               {t.exitCode != null && <span>{tr("退出码")} {t.exitCode}</span>}
               <span className="fill" />
               <Time at={t.at} />
@@ -707,9 +712,13 @@ export function Messages() {
       return;
     }
     if (jumpTo) {
-      const found = Array.from(el.querySelectorAll<HTMLElement>('[data-message]')).find(
-        (x) => x.dataset.message === jumpTo,
-      );
+      const review = session?.review;
+      const evidence = session && review?.turnId && jumpTo === 'review:' + review.id
+        ? reviewEvidence(session.id, review, timeline) : undefined;
+      const found = evidence?.tool && !evidence.input
+        ? Array.from(el.querySelectorAll<HTMLElement>('[data-tool-turn]')).find(x => x.dataset.toolTurn === evidence.tool!.turnId)
+        : Array.from(el.querySelectorAll<HTMLElement>('[data-message]')).find(x =>
+          x.dataset.message === (evidence ? evidence.input?.id : jumpTo));
       if (found) {
         const large = found.offsetHeight > el.clientHeight * .75;
         found.scrollIntoView({ block: large ? 'start' : 'center' });

@@ -182,6 +182,19 @@ test('gallery formatting is available on demand without adding examples to ordin
   assert.deepEqual(f.calls,[]);
 });
 
+test('BotMeld extension authoring guide is discovered on demand and readable across Bots', async t => {
+  const { script } = await setup(t);
+  const skillId = 'bm-extension-guide';
+  for (const [bot, query] of [['alice', '请开发一个工具并接入 MCP'], ['david', 'write a skill']] as const) {
+    const hits = JSON.parse(await script(bot, 'capability_search', { query })).matches;
+    assert.ok(hits.some((h: {id: string; use: string}) => h.id === skillId && h.use === 'skill_read'));
+    const read = JSON.parse(await script(bot, 'skill_read', { skillId }));
+    assert.match(read.content, /bm_report_preview/);
+    assert.equal(read.skill.skillId, skillId);
+  }
+  assert.doesNotMatch(await script('alice', 'capability_search', { query: '查找工具' }), /bm-extension-guide/);
+});
+
 test('capability_search: Chinese intent finds English tools and specialists, omits private methods, delegates by ownerId', async (t) => {
   const { start, script, skill, f, l } = await setup(t, 300);
   await start(['david'], true);

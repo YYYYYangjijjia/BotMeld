@@ -184,7 +184,8 @@ export function useNavigation(
   }
   function jump(sid: string, mid: string) {
     if (!member(sid)) return say(tr('来源已不可用'));
-    go(sid);
+    // Reviewing an existing turn must not move focus to the composer or change panels.
+    if (sid !== current?.sessionId || !mid.startsWith('review:')) go(sid);
     target(mid);
   }
   const prior = history.current.at(-1);

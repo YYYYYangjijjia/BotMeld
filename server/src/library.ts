@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { lstatSync, mkdirSync, opendirSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, opendirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { digest, Fault, inputText, safeId, type Dict } from './common.ts';
 import type { LocalTool } from './codex/requests.ts';
@@ -40,6 +40,9 @@ type Summary = {
   enabled: boolean;
 };
 type Revision = Omit<Summary, 'ownerName'> & {
+  // Bot-authored packages have a namespaced folder and frontmatter. Leave
+  // existing paths, display names and stable skill IDs untouched.
+  packageName?: string;
   visibility: (typeof visibility)[number];
   shareWith: string[];
   keywords: string[];
@@ -55,6 +58,16 @@ type Revision = Omit<Summary, 'ownerName'> & {
   deleted?: boolean;
 };
 type Item = Summary & { status: Status; missing?: string[]; nativeFolder?: string };
+export const guideId = 'bm-extension-guide';
+const guide: Item = {
+  skillId: guideId, name: guideId, version: 1, updatedAt: 0, enabled: true,
+  description: '开发工具、接入 MCP 服务、编写 Skill 的命名规范和验证步骤 · Build tools and skills',
+  source: 'managed', scope: 'global', ownerId: 'global', ownerName: 'BotMeld',
+  status: 'unverified', engines: [...engines],
+};
+export const guideIntent = (query: string) =>
+  /bm-extension-guide|(?:开发|编写|创建|接入|注册|新增|自制|实现|设计|命名|写个|写一个).{0,14}(?:工具|技能|skill|mcp)|(?:工具|技能|skill|mcp).{0,10}(?:开发|接入|命名|规范)|(?:build|develop|author|create|register|write|name|naming)\b.{0,24}\b(?:tools?|skills?|mcp)\b/i.test(query);
+const canReadGuide = (v: View) => v.actor?.role === 'bot' && !v.actor.quick && !v.selected;
 type Detail = Item &
   Partial<
     Pick<
@@ -456,7 +469,7 @@ export class Library {
     if (!Object.hasOwn(r.checksums, path)) throw notFound();
     try {
       const text = withDirectory(this.root, this.pin, (fd) =>
-        descend(fd, [r.revision, r.name], (base) => textAt(base, path)),
+        descend(fd, [r.revision, r.packageName ?? r.name], (base) => textAt(base, path)),
       );
       if (text === undefined || digest(text) !== r.checksums[path]) throw unavailable();
       return text;
@@ -467,10 +480,10 @@ export class Library {
   private read(r: Revision) {
     const content = this.file(r, 'SKILL.md');
     const files = r.paths.map((path) => ({ path, text: this.file(r, path) }));
-    return { content, files, body: content.slice(front(r.name, r.description).length) };
+    return { content, files, body: content.slice(front(r.packageName ?? r.name, r.description).length) };
   }
   private save(r: Revision, body: string, files: File[]) {
-    const content = front(r.name, r.description) + body;
+    const content = front(r.packageName ?? r.name, r.description) + body;
     const hash = digest({ content, files });
     if (r.hash === hash) return;
     r.hash = hash;
@@ -481,7 +494,7 @@ export class Library {
     withDirectory(this.root, this.pin, (fd) => {
       const revision = join(fd, r.revision);
       mkdirSync(revision, { mode: 0o700 });
-      const folder = join(revision, r.name);
+      const folder = join(revision, r.packageName ?? r.name);
       mkdirSync(folder, { mode: 0o700 });
       for (const { path, text } of packageFiles) {
         const dest = join(folder, path);
@@ -598,6 +611,7 @@ export class Library {
   discover(actor: Member, tools: Set<string>, native: boolean) {
     const v = this.view(actor);
     const items: (Item & { keywords?: string[] })[] = native ? this.native(v).items : [];
+    if (canReadGuide(v)) items.push(guide);
     for (const row of this.l.db.prepare('SELECT data FROM library_current ORDER BY skill').iterate()) {
       const r = JSON.parse(String(row.data)) as Revision;
       if (r.deleted || !r.enabled) continue;
@@ -659,6 +673,7 @@ export class Library {
       scores.set(item.skillId, score);
       items.push(item);
     }
+    if (!admin && canReadGuide(v) && guideIntent(query)) collect(guide, [query]);
     if (input.source !== 'native')
       for (const row of this.l.db
         .prepare("SELECT data FROM library_current ORDER BY json_extract(data,'$.updatedAt') DESC")
@@ -707,6 +722,12 @@ export class Library {
     if (action === 'info' || action === 'read') {
       fields(input, ['action', 'skillId', 'path', 'memberId']);
       const id = safeId(input.skillId);
+      if (id === guideId) {
+        if (!actor || !canReadGuide(v) || (input.path !== undefined && input.path !== 'SKILL.md')) throw notFound();
+        return { kind: 'detail', skill: { ...guide }, ...(action === 'read' && {
+          content: readFileSync(new URL('./skills/bm-extension-guide/SKILL.md', import.meta.url), 'utf8'),
+        }) };
+      }
       if (id.startsWith('native_')) {
         const { items, content } = this.native(v, undefined, id);
         const skill = items[0];
@@ -883,6 +904,10 @@ export class Library {
         throw invalid();
     }
     const name = clean(input.name ?? current?.name, 64);
+    const packageName = (current ? current.packageName : m)
+      ? (name.startsWith('bm-') ? name : 'bm-' + name)
+      : undefined;
+    if (packageName && (packageName.length > 64 || packageName === guideId)) throw invalid();
     const description = clean(input.description ?? current?.description, 320).trim();
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || /[\n\r]/.test(description)) throw invalid();
     const enabled = input.enabled ?? current?.enabled ?? true;
@@ -908,6 +933,7 @@ export class Library {
       updatedAt: 0,
       source: 'managed',
       name,
+      packageName,
       description,
       scope,
       ownerId,

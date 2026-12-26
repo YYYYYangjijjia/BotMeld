@@ -42,7 +42,8 @@ function answer(text) {
 // Simulate a provider calling the real local tools through the reverse RPC.
 // All test-only scripting lives on this side of the stdio boundary.
 const call = (id, tool, args) =>
-  send({ id, method: 'item/tool/call', params: { threadId, turnId, itemId: id, tool, arguments: args } });
+  send({ id, method: 'item/tool/call', params: { threadId, turnId, itemId: id,
+    tool: tool.startsWith('botmeld_') ? tool : 'botmeld_' + tool, arguments: args } });
 let assignment;
 let selected;
 const lengths = [];
@@ -521,7 +522,8 @@ for await (const line of input) {
     // fall through
     case 'thread/resume': {
       if (process.env.SLOW_OPEN) await new Promise((resolve) => setTimeout(resolve, 200));
-      if (method === 'thread/start' && !p.dynamicTools?.some((t) => t.name === 'botmeld_ask')) {
+      if (method === 'thread/start' && (!p.dynamicTools?.some((t) => t.name === 'botmeld_ask') ||
+        p.dynamicTools.some(t => !t.name.startsWith('botmeld_') || t.name.startsWith('botmeld_botmeld_')))) {
         reject(id, -32602);
         break;
       }
@@ -825,6 +827,12 @@ for await (const line of input) {
       }
       if (text === 'fail') {
         complete('failed');
+        break;
+      }
+      if (text === 'tool-overflow') {
+        item('started', { type: 'contextCompaction', id: 'comp' });
+        const error = { message: "Invalid 'input[254].tools[0].tools[0].description': string too long. PRIVATE" };
+        note('turn/completed', { turn: { id: turnId, status: 'failed', error } });
         break;
       }
       if (text === 'quota' || text === 'context-full') {

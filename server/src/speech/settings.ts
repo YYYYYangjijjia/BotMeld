@@ -13,9 +13,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
-import { Fault, type Dict } from '../common.ts';
+import { Fault, record, type Dict } from '../common.ts';
 import { administrator, type Peer } from '../devices.ts';
+import { Vault } from '../extension-sources.ts';
 import { fields } from '../work/model.ts';
+import type { BillingAuth, ServiceReading } from '../monitors/accounts.ts';
 
 type Preferences = {
   enabled: boolean;
@@ -23,12 +25,17 @@ type Preferences = {
   delay: 'medium' | 'high';
   useHotwords: boolean;
 };
-type Stored = Preferences & { version: 1; apiKey?: string };
+const iamOrigin = 'botmeld:speech-monitor';
+type Iam = { source: 'off' } | { source: 'shared'; project: string }
+  | { source: 'dedicated'; project: string; auth?: BillingAuth; cipher?: string };
+type Stored = Preferences & { version: 1; apiKey?: string; iam?: Iam };
 export type SpeechStatus = Preferences & {
   configured: boolean;
   source: 'none' | 'env' | 'file';
   revision: string;
   manage: boolean;
+  iam?: { source: Iam['source']; project: string; sharedAvailable: boolean; needsKeys?: boolean };
+  iamTest?: { pack: NonNullable<ServiceReading['speechPack']>['state']; balance: boolean };
   projectWords?: string[];
   includeFilenames?: boolean;
 };
@@ -40,6 +47,44 @@ const invalid = () => new Fault('speech_invalid_settings', 400);
 function key(value: unknown) {
   if (typeof value !== 'string' || !/^[!-~]{8,512}$/.test(value)) throw invalid();
   return value;
+}
+
+function projectName(value: unknown) {
+  if (typeof value !== 'string' || !/^[\p{L}\p{N}._-]{1,128}$/u.test(value)) throw invalid();
+  return value;
+}
+function readIam(input: unknown, previous?: Iam): Iam {
+  fields(input, ['source', 'project', 'accessKey', 'secretKey']);
+  const { source, project, accessKey, secretKey } = input;
+  if (source === 'off' && Object.keys(input).length === 1) return { source };
+  if (source === 'shared' && accessKey === undefined && secretKey === undefined)
+    return { source, project: projectName(project) };
+  if (source !== 'dedicated') throw invalid();
+  if (accessKey === undefined && secretKey === undefined && previous?.source === 'dedicated' && previous.auth)
+    return { ...previous, project: projectName(project) };
+  if (accessKey === secretKey) throw invalid();
+  return { source, project: projectName(project), auth: { accessKey: key(accessKey), secretKey: key(secretKey) } };
+}
+function loadIam(path: string, input: unknown): Iam | undefined {
+  if (input === undefined) return;
+  if (!record(input) || input.source !== 'dedicated') return readIam(input);
+  fields(input, ['source', 'project', 'cipher']);
+  if (typeof input.cipher !== 'string') throw invalid();
+  const saved = { source: 'dedicated' as const, project: projectName(input.project), cipher: input.cipher };
+  try {
+    const pair = JSON.parse(new Vault(dirname(path)).open(saved.cipher, iamOrigin));
+    return { ...saved, auth: { accessKey: key(pair.accessKey), secretKey: key(pair.secretKey) } };
+  } catch {
+    // A missing vault key must not disable dictation. Keep the ciphertext for recovery.
+    return saved;
+  }
+}
+function storedIam(path: string, iam?: Iam) {
+  if (iam?.source !== 'dedicated') return iam;
+  const { source, project, auth } = iam;
+  if (!iam.cipher && auth) iam.cipher = new Vault(dirname(path)).seal(JSON.stringify(auth), iamOrigin);
+  if (!iam.cipher) throw invalid();
+  return { source, project, cipher: iam.cipher };
 }
 
 export function hotwords(...lists: unknown[]) {
@@ -91,12 +136,13 @@ function load(path: string): Stored {
     const info = fstatSync(fd);
     if (info.ino !== f.ino || info.dev !== f.dev || info.size > 16384) throw invalid();
     const data: unknown = JSON.parse(readFileSync(fd, 'utf8'));
-    fields(data, ['version', 'apiKey', 'enabled', 'delay', 'useHotwords', 'hotwords']);
+    fields(data, ['version', 'apiKey', 'enabled', 'delay', 'useHotwords', 'hotwords', 'iam']);
     if (data.version !== 1) throw invalid();
     return {
       version: 1,
       ...preferences(data),
       apiKey: data.apiKey === undefined ? undefined : key(data.apiKey),
+      iam: loadIam(path, data.iam),
     };
   } finally {
     closeSync(fd);
@@ -111,7 +157,7 @@ function persist(path: string | undefined, config: Stored) {
     const fd = openSync(tmp, 'wx', 0o600);
     created = true;
     try {
-      writeFileSync(fd, JSON.stringify(config));
+      writeFileSync(fd, JSON.stringify({ ...config, iam: storedIam(path, config.iam) }));
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -128,9 +174,13 @@ function persist(path: string | undefined, config: Stored) {
 export class SpeechSettings {
   readonly #path?: string;
   readonly #override?: string;
+  readonly #shared?: BillingAuth;
+  readonly #project: string;
   #config?: Stored;
   #revision = revision();
-  constructor(dir?: string, apiKey?: string) {
+  constructor(dir?: string, apiKey?: string, shared?: BillingAuth, project = 'default') {
+    this.#shared = shared;
+    this.#project = project;
     try {
       this.#override = apiKey === undefined ? undefined : key(apiKey);
       this.#path = dir && join(dir, 'speech.json');
@@ -144,10 +194,33 @@ export class SpeechSettings {
     if (!this.#config) throw new Fault('speech_storage', 503);
     return this.#config;
   }
+  private get iam(): Iam {
+    return this.current.iam ?? (this.#shared ? { source: 'shared', project: this.#project } : { source: 'off' });
+  }
+  get sharedIam() {
+    return this.iam.source === 'shared' && !!this.#shared;
+  }
+  private candidate(input: unknown) {
+    const next = readIam(input, this.current.iam);
+    if (next.source === 'shared' && !this.#shared) throw invalid();
+    if (next.source !== 'off') this.checkWords([next.project]);
+    if (next.source === 'dedicated' && next.auth) {
+      if ([next.auth.accessKey, next.auth.secretKey].some(k =>
+        k === this.#override || k === this.current.apiKey || next.project.includes(k))) throw invalid();
+    }
+    return next;
+  }
+  allowance(input?: unknown): { auth?: BillingAuth; project: string } {
+    const iam = input === undefined ? this.iam : this.candidate(input);
+    if (iam.source === 'off') return { project: this.#project };
+    return { auth: iam.source === 'shared' ? this.#shared : iam.auth, project: iam.project };
+  }
   status(peer: Peer): SpeechStatus {
     const { enabled, delay, useHotwords, hotwords, apiKey } = this.current;
     const source = this.#override ? 'env' : apiKey ? 'file' : 'none';
-    this.checkWords(hotwords);
+    const iam = this.iam;
+    const project = iam.source === 'off' ? this.#project : iam.project;
+    this.checkWords([...hotwords, project]);
     return {
       enabled: enabled && source !== 'none',
       delay,
@@ -157,10 +230,17 @@ export class SpeechSettings {
       source,
       revision: this.#revision,
       manage: peer.manage,
+      ...(peer.manage && { iam: {
+        source: iam.source, project,
+        sharedAvailable: !!this.#shared,
+        ...(iam.source === 'dedicated' && !iam.auth && { needsKeys: true }),
+      } }),
     };
   }
   checkWords(words: string[]) {
-    const keys = [this.#override, this.current.apiKey];
+    const iam = this.current.iam;
+    const keys = [this.#override, this.current.apiKey, this.#shared?.accessKey, this.#shared?.secretKey];
+    if (iam?.source === 'dedicated' && iam.auth) keys.push(iam.auth.accessKey, iam.auth.secretKey);
     if (words.some((word) => keys.some((k) => k && word.includes(k)))) throw invalid();
   }
   checkRevision(peer: Peer, expected: unknown) {
@@ -180,6 +260,7 @@ export class SpeechSettings {
       'useHotwords',
       'hotwords',
       'apiKey',
+      'iam',
       'clearKey',
       'projectId',
     ]);
@@ -190,14 +271,20 @@ export class SpeechSettings {
     if (this.#override && (replace || input.clearKey)) throw new Fault('speech_key_managed', 409);
     if (replace && input.clearKey) throw invalid();
     const cfg = this.current;
+    const iam = input.iam === undefined ? cfg.iam : this.candidate(input.iam);
     const apiKey = replace ? key(input.apiKey) : input.clearKey ? undefined : cfg.apiKey;
     const prefs = preferences({ delay: cfg.delay, useHotwords: cfg.useHotwords, ...input });
     if (prefs.enabled && !(this.#override ?? apiKey)) throw new Fault('speech_not_configured', 409);
-    if (
-      prefs.hotwords.some((word) => [this.#override, apiKey, cfg.apiKey].some((k) => k && word.includes(k)))
-    )
-      throw invalid();
-    const next = { ...prefs, apiKey, version: 1 as const };
+    this.checkWords(prefs.hotwords);
+    const secrets = [apiKey];
+    if (replace && apiKey && [this.#shared?.accessKey, this.#shared?.secretKey].includes(apiKey)) throw invalid();
+    if (iam?.source === 'dedicated' && iam.auth) {
+      if (iam.auth.accessKey === apiKey || iam.auth.secretKey === apiKey) throw invalid();
+      secrets.push(iam.auth.accessKey, iam.auth.secretKey);
+    }
+    const project = iam && iam.source !== 'off' ? iam.project : this.#project;
+    if ([...prefs.hotwords, project].some(word => secrets.some(k => k && word.includes(k)))) throw invalid();
+    const next = { ...prefs, apiKey, iam, version: 1 as const };
     persist(this.#path, next);
     this.#config = next;
     this.#revision = revision();

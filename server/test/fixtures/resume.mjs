@@ -116,6 +116,13 @@ input.on('line', async (line) => {
     case 'thread/start':
     case 'thread/resume':
       threadId = params.threadId ?? 'fresh';
+      if (params.dynamicTools?.some(t => t.name === 'botmeld_tool_search')) {
+        const search = params.dynamicTools.find(t => t.name === 'botmeld_tool_search');
+        assert.equal(search.description, 'Use botmeld_tool_search');
+        assert.equal(search.inputSchema.properties.query.description, 'from botmeld_tool_search');
+        assert.deepEqual(search.inputSchema.properties.query.enum, ['tool_search']);
+        assert.match(params.developerInstructions, /Test profile: tool_search$/);
+      }
       if (method === 'thread/start') assert.equal(params.config, undefined);
       else assert.equal(params.dynamicTools, undefined);
       if (params.config) {

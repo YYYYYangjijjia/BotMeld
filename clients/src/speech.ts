@@ -1,15 +1,4 @@
-export type SpeechStatus = {
-  configured: boolean;
-  enabled: boolean;
-  hotwords: string[];
-  projectWords?: string[];
-  includeFilenames?: boolean;
-  revision: string;
-  source: 'none' | 'env' | 'file';
-  manage: boolean;
-  delay: 'medium' | 'high';
-  useHotwords: boolean;
-};
+export type { SpeechStatus } from '../../server/src/speech/settings.ts';
 export type VoiceInput =
   | { action: 'open'; id: string; hotwords: string[]; projectHotwords: string[]; useHotwords: boolean }
   | { action: 'audio'; id: string; bytes: Uint8Array }

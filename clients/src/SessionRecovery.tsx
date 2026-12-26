@@ -2,15 +2,16 @@ import { Reveal } from './Reveal.tsx';
 import { useId, useState } from 'react';
 import { ChevronDown, CircleAlert, Clock3, LoaderCircle, Pause } from 'lucide-react';
 import type { Member, Session } from './api.ts';
-import { useAction, useUI } from './context.ts';
+import { openTask, useAction, useUI } from './context.ts';
 import { knownReason } from './errors.ts';
 import { tr } from './locale.ts';
-import { recoveryDetails, recoveryNotice } from './recovery.ts';
-import { Icon, Time } from './shared.tsx';
+import { recoveryDetails, recoveryNotice, reviewEvidence } from './recovery.ts';
+import { Icon, NavArrow, Time } from './shared.tsx';
 import './recovery.css';
 
 export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
-  const { api, online, open, home, data, client } = useUI();
+  const ui = useUI();
+  const { api, online, open, home, data, client } = ui;
   const { busy, run } = useAction();
   const detailsId = useId();
   const [expanded, setExpanded] = useState(false);
@@ -18,6 +19,12 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
   if (!notice) return null;
   const r = s.recovery;
   const review = notice.review ? s.review : undefined;
+  const timeline = data.selected === s.id && !data.historyPending ? data.timeline : undefined;
+  const evidence = review && reviewEvidence(s.id, review, timeline);
+  const task = review?.taskId ? ui.tasks.find(t => t.taskId === review.taskId) : undefined;
+  const subject = evidence?.excerpt || (task && 'T-' + task.number + ' · ' + task.title);
+  const canLocate = review?.turnId && timeline &&
+    (evidence?.input || evidence?.tool || (online && timeline.more && !task));
   const diagnostic = review ? review.diagnostic : r;
   const details = diagnostic && recoveryDetails(diagnostic);
   const category = diagnostic?.category;
@@ -50,6 +57,13 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
         <div className="recovery-message" role="status">
           <Glyph className={Glyph === LoaderCircle ? 'spin' : undefined} size={15} aria-hidden />
           <span>
+            {review && (
+              <strong className="recovery-subject">
+                <span className="clip">{m.name}</span>
+                <Time at={evidence?.at} />
+                {subject && <span className="clip">{subject}</span>}
+              </strong>
+            )}
             {notice.message}
             {s.queue.length > 0 && <small>{tr('已保存 {0} 条，等待投递', s.queue.length)}</small>}
           </span>
@@ -74,6 +88,15 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
               {busy && action === 'retry' ? tr('重试中…') : label}
             </button>
           )}
+          {review && (canLocate || task) && (
+            <button className="link recovery-jump" onClick={() => {
+              setExpanded(true);
+              if (canLocate) ui.jump(s.id, 'review:' + review.id);
+              else if (task) openTask(ui, task);
+            }}>
+              {tr('前去核对')} <NavArrow aria-hidden size={14} />
+            </button>
+          )}
           {review && (
             <button
               className="link"
@@ -81,17 +104,15 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
               onClick={() =>
                 open({
                   kind: 'confirm',
-                  title: tr('已核对执行结果？'),
-                  description: tr(
-                    '请先检查实际产物和活动记录。确认会清除待核对标记，暂停的工作仍需手动恢复。',
-                  ),
+                  title: tr('已核对 {0} 的执行结果？', m.name),
+                  description: [subject, evidence?.summary, tr('确认仅清除待核对标记，不会重发消息或恢复暂停的工作。')].filter(Boolean).join(' '),
                   action: tr('已核对'),
                   onConfirm: () =>
                     api.post('command', { sessionId: s.id, kind: 'confirm', reviewId: review.id }),
                 })
               }
             >
-              {tr('核对结果')}
+              {tr('标为已核对')}
             </button>
           )}
           {!s.paused && s.queue.length > 0 && !m.taskId && !review && (
@@ -117,20 +138,21 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
       </div>
       <Reveal open={expanded} id={detailsId}>
         <div className="recovery-details">
-          {reason && reason !== notice.message && <span>{reason}</span>}
-          {details?.stage && <span>{tr('阶段 · {0}', details.stage)}</span>}
-          {details?.retries != null && <span>{tr('已重试 {0} 次', details.retries)}</span>}
+          {evidence && <span>{evidence.summary}</span>}
+          {review && !canLocate && !task && !data.historyPending &&
+            <span>{tr('当前记录中找不到这轮原消息，请查看实际产物。')}</span>}
+          {review?.reason === 'tool_description_too_long' &&
+            <span>{tr('请检查工具配置。若旧记录仍阻止压缩，可交接到新原生会话。')}</span>}
+          {reason && !notice.message.includes(reason) && <span>{reason}</span>}
+          {details?.stage && review?.reason !== 'tool_description_too_long' && <span>{tr('阶段 · {0}', details.stage)}</span>}
+          {details?.retries != null && details.retries > 0 && <span>{tr('已重试 {0} 次', details.retries)}</span>}
           {details?.rpcCode != null && <span>{tr('RPC 代码 · {0}', details.rpcCode)}</span>}
           {r?.nextAt && !paused && action === 'retry' && (
             <span>
               {tr('下次重试')} <Time at={r.nextAt} full />
             </span>
           )}
-          {review && (
-            <span>
-              {review.canRecheck ? tr('重新检查只查询结果，不会重发。') : tr('请核对消息和操作记录。')}
-            </span>
-          )}
+          {review?.canRecheck && <span>{tr('重新检查只查询结果，不会重发。')}</span>}
         </div>
       </Reveal>
     </section>

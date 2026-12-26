@@ -1,9 +1,36 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Session } from '../src/api.ts';
+import type { Session, Timeline } from '../src/api.ts';
 import { explain } from '../src/errors.ts';
 import { setLocale } from '../src/locale.ts';
-import { recoveryDetails, recoveryNotice, sharedInfo } from '../src/recovery.ts';
+import { recoveryDetails, recoveryNotice, reviewEvidence, runningLabel, sharedInfo } from '../src/recovery.ts';
+
+test('review evidence stays on this session and turn, including a specific unconfirmed follow-up', () => {
+  const review = { id: 'r', reason: 'unknown', turnId: 'one', outcome: 'failed' as const };
+  const input = { sessionId: 'alice', source: 'user', turnId: 'one', id: 'one', text: 'original', at: 43 };
+  const timeline = {
+    messages: [
+      { ...input, sessionId: 'bob', text: 'foreign' },
+      { ...input, withdrawn: true, text: 'withdrawn' },
+      { ...input, hidden: true, text: 'hidden' },
+      { ...input, id: 'more', text: 'second' }, input,
+      { ...input, turnId: 'other', text: 'later' },
+    ],
+    tools: [{ turnId: 'two', type: 'tool.completed' },
+      { turnId: 'one', tool: 'contextCompaction', type: 'tool.started' }],
+  } as Timeline;
+  const evidence = reviewEvidence('alice', review, timeline);
+  assert.equal(evidence.excerpt, 'original');
+  assert.equal(evidence.at, 43);
+  assert.match(evidence.summary, /压缩上下文/);
+  assert.equal(reviewEvidence('alice', { ...review, messageId: 'more' }, timeline).excerpt, 'second');
+  assert.equal(reviewEvidence('alice', { ...review, messageId: 'gone' }, timeline).input, undefined);
+  const session = { active: { turnId: 'two' }, review } as Session;
+  assert.equal(runningLabel(session, 'one', true), '本轮失败');
+  assert.equal(runningLabel(session, 'two', true), '正在执行');
+  assert.equal(runningLabel(session, 'two', false), '结果未确认');
+  assert.equal(runningLabel(session, 'old', true), '结果未确认');
+});
 
 const recovery: NonNullable<Session['recovery']> = {
   id: 'recover',

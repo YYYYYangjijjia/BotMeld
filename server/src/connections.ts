@@ -427,6 +427,7 @@ export class Connections {
       return {
         kind: 'service',
         provider,
+        ...(c?.search?.credentials === 'shared' && this.config.billing && { sharedIam: true }),
         state: c?.issue
           ? searchProblem(c.issue)
           : c?.enabled && c.checkedAt && c.allowed.length
@@ -451,6 +452,7 @@ export class Connections {
     try {
       if (provider === 'tikhub') {
         const tokens = new Set<string>();
+        const platforms = new Set<string>();
         let ok = 0;
         for (const c of enabled) {
           try {
@@ -461,12 +463,17 @@ export class Connections {
             }
             tokens.add(spec.token);
             const items = await this.client.list(spec, signal);
-            if (items.some((t) => c.allowed.includes(t.name))) ok++;
+            if (items.some((t) => c.allowed.includes(t.name))) {
+              ok++;
+              const platform = tikHubPlatform(c.url);
+              if (platform) platforms.add(platform);
+            }
             else reading.state = 'invalid';
           } catch (e) {
             reading.state = serviceError(e);
           }
         }
+        if (platforms.size) reading.platforms = [...platforms];
         if (tokens.size === 1) {
           const account = await tikHubAccount([...tokens][0]!, signal);
           if (account.account) reading.account = account.account;

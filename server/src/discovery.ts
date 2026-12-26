@@ -9,6 +9,7 @@ import { localTool } from './work/tools.ts';
 import { registrations } from './codex/host.ts';
 import { binding } from './handoff.ts';
 import { targetOf } from './threads.ts';
+import { guideId, guideIntent } from './library.ts';
 
 // Only names of tools actually registered for this engine are eligible.
 const purposes: Record<string, string> = {
@@ -317,6 +318,10 @@ export class Discovery {
           return [];
         const terms = [item.name, item.description, item.keywords, item.owner].filter(Boolean).join(' ');
         let weight = score(terms);
+        if (item.id === guideId && item.kind === 'skill') {
+          if (!guideIntent(query)) return [];
+          weight = Math.max(weight, 20);
+        }
         if (item.name === 'web_search_cn' && item.kind === 'tool') {
           const domestic = /豆包搜|doubao (?:web )?search|web_search_cn|国内(?:官方|官网|公告|政策|新闻|高校|会议|产品|消费|服务|网站|信息|互联网)|中国(?:大陆|政府|高校)|政府网|官网原文|官方原文|政策公告|学术会议|生活攻略|中文(?:互联网|新闻)|china government|chinese web/i.test(query);
           if (auto && (!domestic || /(?:不用|不要|禁止|无需)(?:再)?(?:搜索|联网|使用豆包)|仅用原生/.test(query))) return [];
@@ -425,7 +430,7 @@ export class Discovery {
       .get(s.id);
     const changed = summary !== prev.summary || (!!previous && previous.target !== key);
     const topSkills = all
-      .filter((c) => c.kind === 'skill' && c.use === 'skill_read')
+      .filter((c) => c.kind === 'skill' && c.use === 'skill_read' && c.id !== guideId)
       .sort((a, b) => Number(b.ownerId === m.id) - Number(a.ownerId === m.id));
     const specialty = brief(m.title ?? '', 40);
     const overview = changed

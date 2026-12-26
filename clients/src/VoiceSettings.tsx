@@ -176,6 +176,27 @@ function ConnectionOptions({
   const { api, open, home, back } = useUI();
   const { busy, run } = useAction();
   const secret = useRef<HTMLInputElement>(null);
+  const access = useRef<HTMLInputElement>(null);
+  const privateKey = useRef<HTMLInputElement>(null);
+  const [iamSource, setIamSource] = useState(status.iam?.source ?? 'off');
+  const [iamProject, setIamProject] = useState(status.iam?.project ?? 'default');
+  const [test, setTest] = useState<SpeechStatus['iamTest']>();
+  const retained = status.iam?.source === 'dedicated';
+  const iamInput = () => {
+    if (iamSource === 'off') return { source: iamSource };
+    const accessKey = access.current?.value.trim();
+    const secretKey = privateKey.current?.value.trim();
+    if (iamSource === 'dedicated' && (!retained || status.iam?.needsKeys || accessKey || secretKey) && !(accessKey && secretKey))
+      throw Error('speech_iam_pair');
+    const project = iamProject.trim();
+    if (!/^[\p{L}\p{N}._-]{1,128}$/u.test(project)) throw Error('speech_iam_project');
+    const voiceKey = secret.current?.value.trim();
+    if (voiceKey && (voiceKey === accessKey || voiceKey === secretKey)) throw Error('speech_invalid_settings');
+    return {
+      source: iamSource, project,
+      ...(iamSource === 'dedicated' && accessKey && secretKey ? { accessKey, secretKey } : {}),
+    };
+  };
   const [changedKey, setChangedKey] = useState(false);
   const [verified, setVerified] = useState(false);
   const [enabled, enable] = useState(status.enabled);
@@ -211,9 +232,13 @@ function ConnectionOptions({
                   useHotwords: hotwords,
                   hotwords: words,
                   ...(apiKey ? { apiKey } : {}),
+                  ...(status.iam && (iamSource !== status.iam.source || iamProject.trim() !== status.iam.project ||
+                    access.current?.value || privateKey.current?.value) && { iam: iamInput() }),
                 },
           );
           if (secret.current) secret.current.value = '';
+          if (access.current) access.current.value = '';
+          if (privateKey.current) privateKey.current.value = '';
           back();
         }, tr('已保存语音设置'));
       }}
@@ -301,6 +326,57 @@ function ConnectionOptions({
               onChange={(e) => toggle(e.target.checked)}
             />
           </label>
+        </section>
+      )}
+      {!projectId && editable && status.iam && (
+        <section className="voice-iam" onChange={() => setTest(undefined)}>
+          <h3>{tr('火山引擎 · 语音包与余额')}</h3>
+          <Field label={tr('凭据来源')} hint={tr('用于查询语音包、语音账单和账户余额，不影响听写或豆包搜索。')}>
+            <select value={iamSource} disabled={busy}
+              onChange={e => setIamSource(e.target.value as typeof iamSource)}>
+              <option value="off">{tr('不查询')}</option>
+              <option value="shared" disabled={!status.iam.sharedAvailable}>
+                {status.iam.sharedAvailable ? tr('复用 Server 的火山引擎 IAM') : tr('Server 未配置共享 IAM')}
+              </option>
+              <option value="dedicated">{tr('使用语音监控专用 IAM')}</option>
+            </select>
+          </Field>
+          {retained && iamSource !== 'dedicated' && <small className="caution">
+            {tr('保存后将移除语音监控专用凭据。')}
+          </small>}
+          {iamSource !== 'off' && <>
+            <Field label={tr('火山项目名')} hint={tr('与听写 API Key 所属的火山项目一致。')}>
+              <input required maxLength={128} value={iamProject} autoCapitalize="none" spellCheck={false}
+                disabled={busy} onChange={e => setIamProject(e.target.value)} />
+            </Field>
+            {iamSource === 'dedicated' && <>
+              {status.iam.needsKeys && <small className="caution">
+                {tr('无法读取已保存的查询凭据。请恢复 Server 凭据库或重新填写两项密钥。听写仍可使用。')}
+              </small>}
+              <Field label="Access Key ID">
+                <input type="password" ref={access} required={!retained} autoComplete="new-password"
+                  placeholder={retained && !status.iam.needsKeys ? tr('已设置 · 留空保留原密钥') : undefined}
+                  disabled={busy} minLength={8} maxLength={512} spellCheck={false} />
+              </Field>
+              <Field label="Secret Access Key" hint={tr('密钥只提交给自己的 Server。保存后不会回显。')}>
+                <input type="password" ref={privateKey} required={!retained} autoComplete="new-password"
+                  placeholder={retained && !status.iam.needsKeys ? tr('已设置 · 留空保留原密钥') : undefined}
+                  disabled={busy} minLength={8} maxLength={512} spellCheck={false} />
+              </Field>
+            </>}
+            <button className="secondary" type="button"
+              disabled={busy || !iamProject.trim() || (iamSource === 'shared' && !status.iam.sharedAvailable)}
+              onClick={() => void run(async () => {
+                setTest(undefined);
+                const result = await api.call('speech', { kind:'testIam', revision, iam:iamInput() });
+                setTest(result.iamTest);
+              })}>{tr('测试用量查询')}</button>
+            {test && <small role="status">
+              {test.pack === 'verified' ? tr('语音包查询成功') : test.pack === 'none' ? tr('未查到有效的语音时长包')
+                : test.pack === 'denied' ? tr('缺少语音包查询权限') : tr('语音包余量暂不可用')}
+              {' · '}{test.balance ? tr('余额查询成功') : tr('账户余额读取失败')}
+            </small>}
+          </>}
         </section>
       )}
       {(projectId || hotwords) && (

@@ -64,6 +64,7 @@ const categories = {
     'resume_tools_unavailable',
     'routine_dependency_unavailable',
     'context_full',
+    'tool_description_too_long',
   ],
   permission: ['permission_denied', 'native_policy_mismatch', 'native_denied', 'native_capability_denied'],
   missing: ['thread_missing', 'thread_archived', 'workspace_missing'],

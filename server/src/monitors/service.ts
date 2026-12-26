@@ -1,4 +1,4 @@
-import type { Provider, ServiceReading } from './accounts.ts';
+import type { Provider, ServiceReading, SpeechPlan } from './accounts.ts';
 import { randomBytes } from 'node:crypto';
 import { digest, Fault, safeId, type Dict } from '../common.ts';
 import type { Peer } from '../devices.ts';
@@ -207,7 +207,6 @@ export class Monitors {
     });
   }
   speechProbe?: (signal: AbortSignal) => Promise<ServiceReading>;
-  lastDictation?: () => ServiceReading['lastDictation'];
   invalidate(provider: Provider) {
     for (const t of this.targets.values()) {
       if (t.kind !== 'service' || t.provider !== provider) continue;
@@ -232,8 +231,6 @@ export class Monitors {
     if (reading?.kind === 'service') {
       reading = this.work.connections?.observations(reading) ?? reading;
       if (!device?.manage) reading = { kind: 'service', provider: reading.provider, state: reading.state };
-      else if (reading.provider === 'doubao' && this.lastDictation)
-        reading = { ...reading, lastDictation: this.lastDictation() };
     }
     return {
       ...descriptor(t),
@@ -276,6 +273,22 @@ export class Monitors {
         ? this.drafts().filter((p) => includeServices || this.targets.get(p.target)?.kind !== 'service')
         : [],
     };
+  }
+
+  async refreshSpeechBill(peer: Peer, data: unknown, refresh: () => Promise<SpeechPlan | undefined>) {
+    if (!peer.manage) throw new Fault('device_admin_required', 403);
+    fields(data, ['id', 'kind', 'target', 'revision']);
+    const id = safeId(data.target);
+    const check = this.checks.get(id);
+    const cfg = this.config(id);
+    if (!cfg.settings || cfg.settings.paused || data.revision !== cfg.revision ||
+        check?.reading?.kind !== 'service' || check.reading.provider !== 'doubao' || !check.reading.speechPlan)
+      throw new Fault('stale_monitor', 409);
+    const plan = await refresh();
+    if (check !== this.checks.get(id) || !plan) throw new Fault('stale_monitor', 409);
+    // Updating the bill must not renew a health check or start another voice session.
+    check.reading = { ...check.reading, speechPlan: plan };
+    return { ok: true };
   }
 
   command(peer: Peer, data: unknown) {

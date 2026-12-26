@@ -136,6 +136,10 @@
   border-radius: inherit;
   transition: width var(--t-standard);
 }
+.mon-track[data-level='warn'] i { background: var(--warn); }
+.mon-track[data-level='low'] i { background: var(--red); }
+.mon-stats .mon-track { flex: none; }
+.mon-account { font-variant-numeric: tabular-nums; }
 .mon-strips {
   gap: 3px;
 }
@@ -352,6 +356,12 @@
     & svg { display: none; }
     & .mon-dot { order: -1; }
   }
+  /* Keep the complete service name clear of the 42px pin on compact English cards. */
+  & [data-kind='service'] .mon-name:lang(en) b {
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: -.15px;
+  }
   & .mon-cell > .mon-pin {
     inset: 0 0 auto auto;
     width: 42px;
@@ -406,12 +416,20 @@
 }
 .mon-gpu,
 .mon-billing,
+.mon-speech-pack,
 .mon-response {
   padding: 13px;
   background: var(--soft);
   border-radius: 13px;
   display: grid;
   gap: 8px;
+}
+.mon-speech-pack {
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  & > b { font-size: 19px; }
+  & > small, & > .mon-track { grid-column: 1 / -1; }
 }
 .mon-billing {
   grid-template-columns: repeat(2, minmax(0, 1fr));

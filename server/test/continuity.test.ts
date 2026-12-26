@@ -477,6 +477,74 @@ test('rotation does not take control away from a pending turn', async (t) => {
   assert.equal(x.app.snapshot().sessions[0]!.threads!.pending, undefined);
 });
 
+test('only legacy managed Codex registrations queue one handoff at startup, with no synthetic turn', async t => {
+  const x = scenario(t);
+  x.cmd('alice', 'bot', { name: 'Alice' });
+  await x.send('alice', 'Keep marker Cobalt');
+  const view = () => x.app.snapshot().sessions.find(s => s.id === 'alice')!.threads!;
+  const prior = view().revision;
+  const state = x.app.work.ledger.state('alice')!;
+  state.binding!.toolNames = ['botmeld_ask', 'tool_search'];
+  x.app.store.record(state, { type: 'session.fixtureLegacy' });
+  await x.restart();
+  await x.restart();
+  assert.equal(view().revision, prior);
+  assert.equal(view().pending, 'tool_catalog');
+  assert.equal(x.app.messages.page('alice').messages.length, 2);
+  assert.equal(x.app.work.ledger.state('alice')!.queue.length, 0);
+  await x.send('alice', 'Continue');
+  assert.match(x.app.messages.page('alice').messages.at(-1)!.text, /Cobalt/);
+  const current = view().revision;
+  assert.notEqual(current, prior);
+  assert.equal(view().recent.filter(r => r.archived && r.reason === 'tool_catalog').length, 1);
+  assert.ok(!x.app.work.ledger.state('alice')!.binding!.toolNames!.includes('tool_search'));
+  await x.restart();
+  assert.equal(view().pending, undefined);
+  await x.send('alice', 'Continue again');
+  assert.equal(view().revision, current);
+});
+
+test('legacy Codex handoff waits for explicit review and never replays the failed input', async t => {
+  const x = scenario(t);
+  const sessionId = 'alice';
+  x.cmd(sessionId, 'bot', { name: 'Alice' });
+  const view = () => x.app.snapshot().sessions.find(s => s.id === sessionId)!;
+  await x.app.command({ kind: 'message', id: 'overflow', sessionId, text: 'tool-overflow' });
+  await until(() => !!view().review && !view().loaded);
+  const reviewId = view().review!.id;
+  const state = x.app.work.ledger.state(sessionId)!;
+  state.binding!.toolNames = ['botmeld_ask', 'tool_search'];
+  x.app.store.record(state, { type: 'session.fixtureLegacy' });
+  await x.restart();
+  assert.equal(view().review!.id, reviewId);
+  assert.equal(view().threads!.pending, undefined);
+  await x.app.command({ kind: 'confirm', sessionId, id: 'checked', reviewId });
+  assert.equal(view().threads!.pending, 'tool_catalog');
+  assert.equal(view().queue.length, 0);
+  assert.ok(view().paused);
+  assert.equal(x.app.messages.page(sessionId).messages.filter(m => m.id === 'overflow').length, 1);
+});
+
+test('tool schema overflow identifies the exact failed turn, without replay or automatic rotation', async (t) => {
+  const x = scenario(t);
+  const sessionId = 'alice';
+  x.cmd(sessionId, 'bot', { name: 'Alice' });
+  const snapshot = () => x.app.snapshot().sessions.find((s) => s.id === sessionId)!;
+  await x.app.command({ kind: 'message', id: 'overflow', sessionId, text: 'tool-overflow' });
+  await until(() => !!snapshot().review && !snapshot().loaded);
+  const review = snapshot().review!;
+  assert.equal(review.turnId, 'overflow');
+  assert.ok(review.at);
+  assert.equal(review.outcome, 'failed');
+  assert.equal(review.reason, 'tool_description_too_long');
+  assert.equal(review.diagnostic?.category, 'configuration');
+  assert.doesNotMatch(JSON.stringify(review), /PRIVATE|input\[/);
+  await x.app.command({ kind: 'confirm', sessionId, id: 'checked', reviewId: review.id });
+  assert.equal(snapshot().threads?.pending, undefined);
+  assert.equal(snapshot().queue.length, 0);
+  assert.equal(x.app.messages.page(sessionId).messages.filter((m) => m.id === 'overflow').length, 1);
+});
+
 test('context exhaustion waits for review and rotates without replaying the failed operation', async (t) => {
   const x = scenario(t);
   const sessionId = 'alice';

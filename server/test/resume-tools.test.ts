@@ -51,9 +51,9 @@ test('fresh, ordinary managed and unmarked resumes never start a compatibility s
   assert.deepEqual(first.session.dynamicToolNames, [
     'botmeld_ask',
     'botmeld_consult',
-    'old',
-    'work_current',
-    'memory_index',
+    'botmeld_old',
+    'botmeld_work_current',
+    'botmeld_memory_index',
   ]);
   assert.equal(await first.ask('list'), '');
   const same = await open(t, { nativeId: 'normal', resumeTools: first.session.dynamicToolNames });
@@ -61,6 +61,26 @@ test('fresh, ordinary managed and unmarked resumes never start a compatibility s
   assert.equal(await same.ask('list'), '');
   const native = await open(t, { nativeId: 'untouched' });
   assert.equal(await native.ask('list'), '');
+});
+
+test('Codex owns plain tool_search on fresh threads and old registrations keep their original names', async t => {
+  const tools = ['tool_search', 'botmeld_existing'].map((name): LocalTool => ({
+    name, description: 'Use tool_search', inputSchema: { type: 'object', properties: {
+      query: { type: 'string', description: 'from tool_search', enum: ['tool_search'] },
+    } }, run: async () => 'ok',
+  }));
+  const fresh = await open(t, { tools, instructions: 'Test profile: tool_search' });
+  const names = fresh.session.dynamicToolNames;
+  assert.deepEqual(names, ['botmeld_ask', 'botmeld_tool_search', 'botmeld_existing']);
+  const resumed = await open(t, { tools, nativeId: 'fresh', resumeTools: names });
+  assert.deepEqual(resumed.session.dynamicToolNames, names);
+  assert.equal(await resumed.ask('list'), '');
+  const legacy = ['botmeld_ask', 'tool_search'];
+  const old = await open(t, { tools: tools.slice(0, 1), nativeId: 'legacy', resumeTools: legacy });
+  assert.deepEqual(old.session.dynamicToolNames, legacy);
+  assert.equal(await old.ask('list'), '');
+  assert.equal(tools[0]!.name, 'tool_search');
+  await assert.rejects(open(t, { tools: [tools[0]!, { ...tools[0]!, name: 'botmeld_tool_search' }] }), /invalid_config/);
 });
 
 test('reopening the same missing-tool catalog keeps its public prefix scoped to the native thread', async (t) => {

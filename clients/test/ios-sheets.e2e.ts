@@ -665,6 +665,32 @@ test('iOS Bot gallery hints fit three portraits and ten widescreen pictures in o
   }
 });
 
+test('iOS review jumps to the matching request and leaves confirmation to the reader', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.w.register('anna','Anna');
+  await s.chat('anna','tool-overflow');
+  await until(() => !!s.state('anna')?.review);
+  const phone = await phoneFixture(t,s);
+  for (const [width, height, lang] of [[375,667,'zh-CN'],[393,852,'en']] as const) {
+    const {page,shot,errors} = await phone(width,height,'inkrose',lang === 'en',lang);
+    await page.locator('.mobile-record').filter({hasText:'Anna'}).tap();
+    const notice = page.locator('.chat .recovery');
+    await notice.getByRole('button',{name:lang === 'en' ? 'Go to turn' : '前去核对'}).tap();
+    await notice.locator('.recovery-details').waitFor();
+    assert.match(await notice.innerText(), /Anna[\s\S]*tool-overflow/);
+    assert.ok(await notice.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.ok(await page.locator('main .mine').first().evaluate(el => {
+      const r = el.getBoundingClientRect(), log = el.closest('.bubbles')!.getBoundingClientRect();
+      return r.bottom > log.top && r.top < log.bottom;
+    }));
+    assert.ok(s.state('anna')?.review);
+    assert.deepEqual(errors,[]);
+    await shot('review-' + lang);
+    await page.close();
+  }
+});
+
 test('iOS Global and Project message sheets anchor common actions in the same cells', async t => {
   const s = await connected(t,Date.now,[],[{
     engine:'codex', scan:async () => [], read:async () => {throw Error('no native thread')},
@@ -1537,6 +1563,7 @@ test('iOS monitor overview pairs cards below 760px and separates pins from detai
   const sample = s.app.monitors.page({ id:'server', manage:true });
   const item = (name:string, reading:NonNullable<(typeof sample.items)[number]['reading']>) => ({
     ...sample.items[0], id:reading.kind === 'host' ? 'host' : name, name, kind:reading.kind, reading, at:sample.now,
+    provider: reading.kind === 'service' ? reading.provider : undefined,
   });
   const gpu = item('gpu-west-02', {kind:'gpu', sampledAt:sample.now, cards:[0,1,2,3].map(index => ({
     index, name:'GPU', totalMiB:131072, usedMiB:2560 + index * 30000, utilization:50,
@@ -1546,14 +1573,19 @@ test('iOS monitor overview pairs cards below 760px and separates pins from detai
     item('Server', {kind:'host', cpu:100, memory:{total:100,available:53}, disk:{total:100,available:28}}),
     gpu,
     item('OneDrive', {kind:'service', provider:'onedrive', state:'verified', availableBytes:1014.2 * 2**30}),
-    item('API', {kind:'https', status:200, latencyMs:82}),
+    item('豆包搜索', {kind:'service', provider:'doubao-search', state:'verified', sharedIam:true,
+      search:{month:'2026-12', requests:13, succeeded:12, averageMs:1700, cached:3, merged:1}}),
     item('GitHub', {kind:'service', provider:'github', state:'verified', githubLogin:'Demo-User'}),
     item('TikHub', {kind:'service', provider:'tikhub', state:'verified', account:{balance:1.081,freeCredit:0}}),
-    item('Doubao', {kind:'service', provider:'doubao', state:'verified', speechModel:'seed-asr-realtime-2.0',
-      billing:{state:'verified',available:23.4,cash:25,arrears:0,frozen:1.6,creditLimit:0}}),
+    item('豆包语音', {kind:'service', provider:'doubao', state:'verified', speechModel:'seed-asr-realtime-2.0',
+      speechPack:{state:'verified',totalHours:20,usedHours:1.73,free:{totalHours:20,usedHours:1.73}},
+      speechPlan:{month:'2026-12',checkedAt:sample.now,concurrency:50,payable:0,hourlyPrice:1},
+      sharedIam:true, billing:{state:'verified',available:23.4}}),
   ];
   const phone = await phoneFixture(t,s);
   for (const [count, en] of [[1,false],[4,false],[5,false],[7,false],[7,true]] as const) {
+    const search = items[3]?.reading;
+    if (search?.kind === 'service') search.sharedIam = !en;
     s.app.monitors.page = () => ({ ...sample, items:items.slice(0,count) });
     const {page,shot,errors} = await phone(375,667,'inkrose',en,en ? 'en' : 'zh-CN');
     await page.locator('.mobile-tabs button').last().tap();
@@ -1569,14 +1601,15 @@ test('iOS monitor overview pairs cards below 760px and separates pins from detai
         return {
           width:box.width / bounds.width, ratio:box.width / box.height, top:box.top,
           pin:[pin.width,pin.height], gap:pin.left - cell.querySelector('.mon-name b')!.getBoundingClientRect().right,
-          fits:Array.from(cell.querySelectorAll('.mon-card, .mon-host > span, .mon-stats, .mon-stats b, .mon-free, .mon-time, .mon-name b'))
-            .every(n => n.scrollWidth <= n.clientWidth + 1 && n.scrollHeight <= n.clientHeight + 1),
+          overflow:Array.from(cell.querySelectorAll('.mon-card, .mon-host > span, .mon-stats, .mon-stats b, .mon-free, .mon-time, .mon-time small, .mon-name b'))
+            .filter(n => n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1)
+            .map(n => [n.textContent,n.clientWidth,n.scrollWidth,n.clientHeight,n.scrollHeight]),
         };
       });
     });
     assert.equal(cards.length, count);
     if (count >= 5) await grid.getByText('@Demo-User', {exact:true}).waitFor();
-    if (count === 7) await grid.getByText(en ? 'Balance ¥23.4' : '余额 ¥23.4').waitFor();
+    if (count === 7) await grid.getByText(en ? '18h 16m left' : '余 18小时16分').waitFor();
     assert.ok(cards[0].ratio >= 3.5 && cards[0].ratio <= 4, JSON.stringify(cards));
     const metrics = await grid.locator('.mon-host > span').evaluateAll(nodes => nodes.map(n => {
       const [label,value,bar] = Array.from(n.children, child => child.getBoundingClientRect());
@@ -1590,7 +1623,7 @@ test('iOS monitor overview pairs cards below 760px and separates pins from detai
       if (!wide) assert.ok(c.ratio >= 1.3 && c.ratio <= 1.5, JSON.stringify(c));
       if (i && i % 2 === 0) assert.equal(c.top,cards[i-1].top);
       assert.deepEqual(c.pin,[42,42]);
-      assert.ok(c.fits && c.gap >= 4, JSON.stringify(c));
+      assert.ok(!c.overflow.length && c.gap >= 4, JSON.stringify(c));
     }
     await shot('monitor-grid-' + count + (en ? '-en' : ''));
     if (count > 1) {
@@ -1609,15 +1642,38 @@ test('iOS monitor overview pairs cards below 760px and separates pins from detai
       await pin.tap({position:{x:39,y:3}});
       await node.locator('.mon-pin[aria-pressed=false]').waitFor();
       assert.ok(await grid.isVisible());
-      const detail = count >= 5 ? grid.locator('.mon-card').filter({hasText: count === 7 ? 'Doubao' : 'GitHub'}) : node;
+      const detail = count >= 5 ? grid.locator('.mon-card').filter({hasText: count === 7 ? (en ? 'Doubao Speech' : '豆包语音') : 'GitHub'}) : node;
       await detail.locator('.mon-name b').tap();
       await page.locator('dialog.sheet-monitorDetail[open]').waitFor();
       if (count === 5) await page.locator('.mon-service').getByText('@Demo-User').waitFor();
       if (count === 7) {
+        const pack = page.locator('.mon-speech-pack');
+        await pack.getByText(en ? '1h 44m used of 20 h' : '已用 1小时44分 / 共 20 小时').waitFor();
+        assert.equal(await pack.locator('.mon-track i').evaluate(el => (el as HTMLElement).style.width), '91%');
+        assert.ok(await pack.evaluate(el => el.scrollWidth <= el.clientWidth));
+        assert.equal(await page.locator('.mon-service').getByText(/最近听写|Last dictation/).count(), 0);
         const billing = page.locator('.mon-billing');
-        await billing.getByText(en ? 'Cash balance' : '现金余额').waitFor();
+        await billing.getByText('CNY ¥0.00').waitFor();
+        const sheet = page.locator('dialog.sheet-monitorDetail[open] .monitor-detail');
+        const balance = sheet.locator('.mon-account');
+        assert.equal(await balance.count(), 1);
+        assert.equal(await balance.textContent(), en ? 'Volcengine account balance CNY ¥23.40' : '共享火山账户余额 CNY ¥23.40');
         assert.ok(await billing.evaluate(el => el.scrollWidth <= el.clientWidth));
         await shot('monitor-billing-' + (en ? 'en' : 'zh'));
+        await sheet.locator('.segments button').last().tap();
+        await sheet.locator('.mon-billing').getByText('1.7 s').waitFor();
+        assert.equal(await balance.count(), en ? 0 : 1);
+        assert.equal(await pack.count(), 0);
+        await shot('monitor-search-' + (en ? 'en' : 'zh'));
+        await sheet.locator('.segments button').first().tap();
+        await pack.waitFor();
+        await page.getByRole('button',{name:en ? 'Speech and Volcengine credentials' : '配置语音与火山引擎凭据'}).tap();
+        const settings = page.locator('dialog[open] section').filter({hasText:en ? 'Volcengine · Speech pack' : '火山引擎 · 语音包与余额'});
+        await settings.locator('select').selectOption('dedicated');
+        await settings.getByText('Access Key ID',{exact:true}).scrollIntoViewIfNeeded();
+        assert.equal(await settings.locator('input[type=password]').count(), 2);
+        assert.ok(await settings.evaluate(el => el.scrollWidth <= el.clientWidth));
+        await shot('monitor-iam-' + (en ? 'en' : 'zh'));
       }
     }
     assert.deepEqual(errors, []);

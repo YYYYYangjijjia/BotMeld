@@ -1,4 +1,4 @@
-import { volcBalance, type BillingAuth, type ServiceReading } from '../monitors/accounts.ts';
+import { billMonth, speechAllowance, speechPlan, volcBalance, type BillingAuth, type ServiceReading, type SpeechPlan } from '../monitors/accounts.ts';
 import { WebSocket } from 'ws';
 import { Fault, record, safeId } from '../common.ts';
 import type { Devices, Peer } from '../devices.ts';
@@ -11,6 +11,7 @@ export type SpeechOptions = {
   directory?: string;
   apiKey?: string;
   billing?: BillingAuth;
+  speechProject?: string;
   // Only server construction can replace the transport for isolated tests.
   connect?: typeof openDoubao;
 };
@@ -29,7 +30,7 @@ class Dictation {
   private readonly settings: SpeechSettings;
   private readonly connect: typeof openDoubao;
   private readonly client: WebSocket;
-  private readonly release: (completed: boolean, durationMs?: number) => void;
+  private readonly release: () => void;
   private readonly transcript = new Transcript();
   private upstream?: WebSocket;
   private phase: 'waiting' | 'opening' | 'recording' | 'finishing' | 'closed' = 'waiting';
@@ -67,7 +68,7 @@ class Dictation {
     this.phase = 'closed';
     clearTimeout(this.timer);
     clearTimeout(this.duration);
-    this.release(completed, this.transcript.durationMs);
+    this.release();
     const upstream = this.upstream;
     if (completed && upstream?.readyState === WebSocket.OPEN) {
       upstream.close();
@@ -180,11 +181,36 @@ class Dictation {
 // No recording, transcript, authorization or word list goes into the journal.
 // Each socket owns one utterance session and is cancelled on device revocation.
 export class SpeechService {
-  lastDictation?: ServiceReading['lastDictation'];
   private readonly settings: SpeechSettings;
   private readonly connect: typeof openDoubao;
-  private readonly billing?: BillingAuth;
   private checking?: AbortController;
+  private bill?: { at: number; pending: boolean; value: Promise<SpeechPlan> };
+  async plan(manual = false) {
+    const { auth, project } = this.settings.allowance();
+    if (!auth) return;
+    const now = Date.now();
+    const last = this.bill;
+    if (last && billMonth(last.at) === billMonth(now) &&
+        (last.pending || now - last.at < (manual ? 5000 : 86400_000))) return last.value;
+    // Share one bounded check across monitoring targets and simultaneous manual refreshes.
+    const entry = { at: now, pending: true, value: speechPlan(auth, project, AbortSignal.timeout(8000), now) };
+    this.bill = entry;
+    try {
+      return await entry.value;
+    } finally {
+      entry.pending = false;
+    }
+  }
+  async testIam(peer: Peer, input: unknown): Promise<SpeechStatus> {
+    fields(input, ['kind', 'revision', 'iam']);
+    this.settings.checkRevision(peer, input.revision);
+    const { auth, project } = this.settings.allowance(input.iam);
+    if (!auth || !input.iam) throw new Fault('speech_invalid_settings', 400);
+    const signal = AbortSignal.timeout(8000);
+    const [pack, billing] = await Promise.all([speechAllowance(auth, project, signal), volcBalance(auth, signal)]);
+    this.settings.checkRevision(peer, input.revision);
+    return { ...this.settings.status(peer), iamTest: { pack: pack.state, balance: billing?.state === 'verified' } };
+  }
   async probe(signal: AbortSignal): Promise<ServiceReading> {
     const base = { kind: 'service', provider: 'doubao' } as const;
     if (this.active.size || this.checking) return { ...base, state: 'busy' };
@@ -192,11 +218,17 @@ export class SpeechService {
     try {
       const { apiKey, hints } = this.settings.session({ kind: 'start', useHotwords: false });
       const current = AbortSignal.any([controller.signal, signal]);
-      const [state, billing] = await Promise.all([
+      const { auth, project } = this.settings.allowance();
+      const accountSignal = AbortSignal.any([current, AbortSignal.timeout(8000)]);
+      const [state, billing, speechPack, plan] = await Promise.all([
         checkSpeech(this.connect, apiKey, hints.delay, current),
-        volcBalance(this.billing, AbortSignal.any([current, AbortSignal.timeout(5000)])),
+        volcBalance(auth, accountSignal),
+        speechAllowance(auth, project, accountSignal),
+        this.plan(),
       ]);
-      return { ...base, state: controller.signal.aborted ? 'busy' : state, speechModel, billing };
+      if (controller.signal.aborted) return { ...base, state: 'busy' };
+      return { ...base, state, speechModel, billing, speechPack, speechPlan: plan,
+        ...(this.settings.sharedIam && { sharedIam: true }) };
     } catch (e) {
       return {
         ...base,
@@ -215,11 +247,10 @@ export class SpeechService {
   private readonly ledger: Ledger;
   constructor(devices: Devices, ledger: Ledger, options: SpeechOptions = {}) {
     this.ledger = ledger;
-    this.billing = options.billing;
     ledger.db.exec(
       'CREATE TABLE IF NOT EXISTS speech_projects(project TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT',
     );
-    this.settings = new SpeechSettings(options.directory, options.apiKey);
+    this.settings = new SpeechSettings(options.directory, options.apiKey, options.billing, options.speechProject);
     this.connect = options.connect ?? openDoubao;
     this.unbind = devices.onRevoke((id) => {
       this.active.get(id)?.stop('speech_cancelled');
@@ -242,9 +273,10 @@ export class SpeechService {
         .prepare('INSERT OR REPLACE INTO speech_projects VALUES(?,?)')
         .run(project, JSON.stringify(record));
       this.settings.renewed();
-    } else if (this.settings.save(peer, input)) {
-      this.lastDictation = undefined;
-      for (const session of this.active.values()) session.stop('speech_cancelled');
+    } else {
+      const stop = this.settings.save(peer, input);
+      this.bill = undefined;
+      if (stop) for (const session of this.active.values()) session.stop('speech_cancelled');
     }
     const status = this.settings.status(peer);
     if (project) {
@@ -266,10 +298,7 @@ export class SpeechService {
     this.checking?.abort();
     this.active.set(
       peer.id,
-      new Dictation(client, this.settings, this.connect, (completed, durationMs) => {
-        this.active.delete(peer.id);
-        if (completed) this.lastDictation = durationMs === undefined ? undefined : { at: Date.now(), durationMs };
-      }),
+      new Dictation(client, this.settings, this.connect, () => this.active.delete(peer.id)),
     );
   }
   close() {

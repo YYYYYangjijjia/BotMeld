@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { english } from '../src/english.ts';
 import { setLocale, tr, translated } from '../src/locale.ts';
-import { searchMetrics, summary } from '../src/serviceHealth.ts';
+import { currency, searchMetrics, speechQuota, summary } from '../src/serviceHealth.ts';
 import { explain } from '../src/errors.ts';
 
 test('labels update at access time, untranslated text and substitutions stay literal', () => {
@@ -30,6 +30,36 @@ test('labels update at access time, untranslated text and substitutions stay lit
     setLocale('zh-CN');
   }
   assert.equal(words.settings, '设置');
+});
+
+test('Doubao speech cards distinguish a nearly empty pack from unknown allowance and cash', () => {
+  const service = {kind:'service',provider:'doubao',state:'verified',billing:{state:'verified',available:88}} as const;
+  const pack = {state:'verified', totalHours:20, usedHours:19.999} as const;
+  assert.equal(summary(service), '识别会话可用');
+  assert.equal(summary({...service, speechPack:{state:'denied'}}), '识别会话可用');
+  assert.equal(summary({...service, speechPack:pack}), '剩余不足 1 分钟');
+  assert.equal(summary({...service, speechPack:{...pack, usedHours:20}}), '语音包已用完');
+  try {
+    setLocale('en');
+    assert.equal(summary({...service, speechPack:pack}), '<1 min left');
+    assert.equal(summary({...service, speechPack:{...pack, usedHours:1.73}}), '18h 16m left');
+    assert.equal(summary({...service, speechPack:pack, state:'disabled'}), 'Not enabled');
+  } finally {
+    setLocale('zh-CN');
+  }
+});
+
+test('monitor tiles use symbols only and details keep currency codes and fractional credits', () => {
+  assert.equal(summary({kind:'service',provider:'tikhub',state:'verified',account:{balance:1.081,freeCredit:.006}}),'$1.081');
+  assert.equal(currency(.006,'USD'),'USD $0.006');
+  assert.equal(currency(0,'CNY'),'CNY ¥0.00');
+  assert.equal(currency(10,'CNY',true),'¥10');
+  const pack = {state:'verified',totalHours:30,usedHours:19,free:{totalHours:20,usedHours:18}} as const;
+  assert.equal(speechQuota(pack)?.left,2);
+  assert.equal(speechQuota(pack)?.level,'warn');
+  assert.equal(speechQuota(pack)?.additional,9);
+  assert.equal(speechQuota({...pack,free:{totalHours:20,usedHours:19.5}})?.level,'low');
+  assert.equal(speechQuota({...pack,usedHours:21,free:{totalHours:20,usedHours:20}})?.left,9);
 });
 
 test('Doubao Search displays local API usage separately from cached and merged calls', () => {

@@ -16,7 +16,7 @@ import { binding, type Target } from './handoff.ts';
 import type { ChatProvider } from './chat-engines.ts';
 import type { State, Store, Entry } from './store.ts';
 
-type Reason = 'checkpoint' | 'manual' | 'context_full' | 'thread_missing' | 'ephemeral_ended';
+type Reason = 'checkpoint' | 'manual' | 'context_full' | 'thread_missing' | 'ephemeral_ended' | 'tool_catalog';
 export function targetOf(state: State, provider?: ChatProvider): Target | undefined {
   const item = provider ? state.chatBindings?.[provider] : state.binding;
   if (!item) return;

@@ -1,6 +1,7 @@
 import { Reveal } from './Reveal.tsx';
 import { GPUReading } from './Compute.tsx';
-import { amount, health, searchMetrics, summary } from './serviceHealth.ts';
+import { currency, health, searchMetrics, speechQuota, speechTime, summary } from './serviceHealth.ts';
+import type { ServiceReading } from '../../server/src/monitors/accounts.ts';
 import { tr, translated, locale } from './locale.ts';
 import { useId, useState, useLayoutEffect, useRef } from 'react';
 import {
@@ -32,7 +33,8 @@ import { ConnectionLink, ConnectionPin, SearchUsage } from './Connections.tsx';
 import { usePinOrder } from './usePinOrder.ts';
 
 const monitorName=(m: Pick<Monitor,'id'|'name'|'provider'>) =>
-  m.id==='host' ? tr('服务器') : m.provider==='doubao-search' && m.name==='豆包搜索' ? tr('豆包搜索') : m.name;
+  m.id==='host' ? tr('服务器') : m.provider==='doubao-search' && m.name==='豆包搜索' ? tr('豆包搜索')
+    : m.provider==='doubao' && m.name==='豆包语音' ? tr('豆包语音') : m.name;
 const icons = { service:Cloud, host: Server, https: Globe, gpu: Cpu };
 const issues = translated({ service:'服务返回错误', unavailable: '未采集到数据', http: '响应异常', timeout: '检查超时', stale: '读数已过期' });
 const pct = (part: number, total: number) => Math.round((100 * part) / total);
@@ -59,9 +61,9 @@ function source(m: Monitor) {
   if (m.kind === 'gpu') return m.remote ? tr('GPU · SSH 只读采样') : m.snapshot ? tr('GPU · 采集器快照') : tr('GPU · 本机 NVIDIA');
   return tr('Linux 主机 · 工作目录所在磁盘');
 }
-function Bar({ percent }: { percent: number }) {
+function Bar({ percent, level }: { percent: number; level?: string }) {
   return (
-    <span className="mon-track">
+    <span className="mon-track" data-level={level}>
       <i style={{ width: percent + '%' }} />
     </span>
   );
@@ -129,6 +131,8 @@ function Card({ item: m, compact = false, mobile = false }: { item: Monitor; com
   const free = r?.kind === 'gpu' ? giB(Math.max(...r.cards.map(c => c.totalMiB - c.usedMiB))) : undefined;
   const last = r?.kind === 'gpu' ? r.sampledAt : m.at;
   const metric = r?.kind === 'service' ? summary(r) : undefined;
+  const quota = r?.kind === 'service' && r.state === 'verified' ? speechQuota(r.speechPack) : undefined;
+  const note = quota?.label ?? (r?.kind === 'service' && r.account && r.state === 'verified' ? tr('账户余额') : state);
   const tip = [monitorName(m), state, metric !== state && metric, free && tr('单卡空余最多') + ' ' + free,
     last && new Date(last).toLocaleString(locale(), { hour12: false })]
     .filter(Boolean)
@@ -167,7 +171,8 @@ function Card({ item: m, compact = false, mobile = false }: { item: Monitor; com
         ) : r?.kind === 'service' ? (
           <span className="mon-stats">
             <b className="clip">{metric}</b>
-            {compact && metric!==state && <small>{state}</small>}
+            {compact && metric!==state && <small>{note}</small>}
+            {quota && <Bar percent={quota.percent} level={quota.level} />}
             {!compact && !!r.search?.requests && <small>{searchMetrics(r.search).time}</small>}
           </span>
         ) : r?.kind === 'https' ? (
@@ -196,7 +201,7 @@ function Card({ item: m, compact = false, mobile = false }: { item: Monitor; com
         )}
         {!compact && r && (
           <span className="mon-time">
-            <small>{state}</small>
+            <small>{note}</small>
             <Time at={last} short={mobile} />
           </span>
         )}
@@ -445,6 +450,51 @@ function Metric({ label, percent, detail }: { label: string; percent: number; de
     </div>
   );
 }
+function SpeechDetails({ m, reading: r }: { m: Monitor; reading: ServiceReading }) {
+  const { api, online } = useUI();
+  const { manage, invalidate } = useMonitors();
+  const { busy, run } = useAction();
+  const { speechPack: pack, speechPlan: plan } = r;
+  const quota = speechQuota(pack);
+  const refresh = () => void run(async () => {
+    await api.post('monitor', { kind: 'refreshBill', target: m.id, revision: m.revision });
+    invalidate();
+  });
+  return <>
+    {quota ? (
+      <div className="mon-speech-pack">
+        <span>{quota.label}</span>
+        <b>{speechTime(quota.left)}</b>
+        <Bar percent={quota.percent} level={quota.level} />
+        <small>{tr('已用 {0} / 共 {1}', speechTime(quota.usedHours), speechTime(quota.totalHours))}</small>
+        {!!quota.additional && <small>{tr('其他语音包剩余 {0}', speechTime(quota.additional))}</small>}
+        {pack?.state === 'verified' && pack.expiresAt && <small>{tr('有效期至')} <Time at={pack.expiresAt} full /></small>}
+      </div>
+    ) : pack && (
+      <small>{pack.state === 'none' ? tr('未查到有效的语音时长包')
+        : pack.state === 'denied' ? tr('缺少语音包查询权限')
+        : pack.state === 'failed' ? tr('语音包余量暂不可用')
+        : tr('配置火山引擎 IAM 后可查看语音包余量和账户余额。')}</small>
+    )}
+    {plan && <>
+      {plan.payable !== undefined ? (
+        <div className="mon-billing">
+          <span><small>{tr('本月语音应付')}</small><strong>{currency(plan.payable, 'CNY')}</strong></span>
+          {plan.hourlyPrice !== undefined && <span><small>{tr('按量单价')}</small>
+            <strong>{tr('{0}/小时', currency(plan.hourlyPrice, 'CNY'))}</strong></span>}
+        </div>
+      ) : <small>{tr('本月语音账单暂不可用')}</small>}
+      <div className="row">
+        <small className="fill"><Time at={plan.checkedAt} full /></small>
+        {manage && !m.settings?.paused && <button className="link" disabled={busy || !online || m.checking}
+          onClick={refresh}>{tr('刷新账单')}</button>}
+      </div>
+    </>}
+    {r.speechModel && <small>{tr('识别模型')} · {r.speechModel}</small>}
+    {plan?.concurrency !== undefined && <small>{tr('并发上限 {0}', plan.concurrency)}</small>}
+  </>;
+}
+
 function Measurements({ m }: { m: Monitor }) {
   const r = m.reading;
   if (!r)
@@ -468,41 +518,19 @@ function Measurements({ m }: { m: Monitor }) {
         {r.provider === 'tikhub' && (
           <>
             {r.account && (
-              <div className="mon-response">
-                <b>{summary(r)}</b>
-                <span>{tr('免费额度 {0}', amount(r.account.freeCredit))}</span>
+              <div className="mon-billing">
+                <span><small>{tr('账户余额')}</small><strong>{currency(r.account.balance, 'USD')}</strong></span>
+                <span><small>{tr('免费额度')}</small><strong>{currency(r.account.freeCredit, 'USD')}</strong></span>
               </div>
             )}
+            {!!r.platforms?.length && <small>{tr('已验证平台')} · {r.platforms.map(p =>
+              p === 'xiaohongshu' ? tr('小红书') : p === 'weibo' ? tr('微博') : 'X / Twitter').join(' · ')}</small>}
+            {!!r.account?.freeCredit && <small>{tr('部分接口仅支持余额支付。')}</small>}
             <small>{tr('核验 TikHub 账户和已授权平台的工具列表。后台不发起计费搜索。')}</small>
           </>
         )}
         {r.search && <SearchUsage stats={r.search} />}
-        {r.provider === 'doubao' && (
-          <>
-            {r.speechModel && <b>{tr('识别模型')} · {r.speechModel}</b>}
-            {r.lastDictation && (
-              <small>{tr('最近听写 · {0} 秒', amount(r.lastDictation.durationMs / 1000))} · <Time at={r.lastDictation.at} full /></small>
-            )}
-            <small>{tr('验证实时识别会话，不上传音频。')}</small>
-            {r.billing && (r.billing.state === 'verified' ? (
-              <div className="mon-billing">
-                <b>{tr('火山引擎账户可用余额 ¥{0}', amount(r.billing.available))}</b>
-                {([
-                  ['现金余额', r.billing.cash], ['欠费金额', r.billing.arrears],
-                  ['冻结金额', r.billing.frozen], ['信控额度', r.billing.creditLimit],
-                ] as const).map(([label, value]) => value !== undefined && (
-                  <span key={label}>
-                    <small>{tr(label)}</small>
-                    <strong className={label === '欠费金额' && value > 0 ? 'caution' : undefined}>¥{amount(value)}</strong>
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <b>{r.billing.state === 'unconfigured' ? tr('未配置账单查询权限') : tr('账户余额读取失败')}</b>
-            ))}
-            <small>{tr('语音资源包剩余时长请在豆包语音控制台查看。')}</small>
-          </>
-        )}
+        {r.provider === 'doubao' && <SpeechDetails m={m} reading={r} />}
         {r.provider === 'github' && (
           <>
             {r.state === 'verified' && r.githubLogin && <b>{summary(r)}</b>}
@@ -775,22 +803,50 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
 
 export function MonitorDetail({ id }: { id: string }) {
   const { items, ready, error, manage } = useMonitors();
-  const m = items.find((i) => i.id === id);
+  const { open, home } = useUI();
+  const [picked, pick] = useState<string>();
+  const entry = items.find(i => i.id === id);
   if (!ready || error) return <Problem />;
-  if (!m?.settings) return <Empty>{tr("该监控已移除")}</Empty>;
+  if (!entry?.settings) return <Empty>{tr("该监控已移除")}</Empty>;
+  const paired = entry.provider === 'doubao' || entry.provider === 'doubao-search';
+  const voice = paired ? items.find(i => i.settings && i.provider === 'doubao') : undefined;
+  const search = paired ? items.find(i => i.settings && i.provider === 'doubao-search') : undefined;
+  const tabs = voice && search ? [voice, search] : [];
+  const m = tabs.find(i => i.id === picked) ?? entry;
+  if (!m.settings) return <Empty>{tr("该监控已移除")}</Empty>;
+  const speech = voice?.reading?.kind === 'service' ? voice.reading : undefined;
+  const shared = speech?.sharedIam && search?.reading?.kind === 'service' && search.reading.sharedIam;
+  const billing = (m === voice || shared) && speech?.billing;
   return (
-    <div className="form">
+    <div className="form monitor-detail">
+      {!!tabs.length && <div className="segments" data-page-tabs>
+        {tabs.map(item => <button key={item.id} aria-pressed={item.id === m.id}
+          onClick={() => pick(item.id)}>{monitorName(item)}</button>)}
+      </div>}
+      {billing && billing.state !== 'unconfigured' && (
+        <small className="mon-account">{billing.state === 'verified'
+          ? tr(shared ? '共享火山账户余额 {0}' : '火山引擎账户可用余额 {0}', currency(billing.available, 'CNY'))
+          : tr('账户余额读取失败')}</small>
+      )}
       <div className="row">
         <div className="fill">
           <h3>
-            {monitorName(m)} <small className={warning(m) ? 'caution' : ''}>{status(m)}</small>
+            {!tabs.length && monitorName(m)} <small className={warning(m) ? 'caution' : ''}>{status(m)}</small>
           </h3>
           <SyncStatus item={m} />
         </div>
         <PinButton item={m} />
         <SyncButton />
       </div>
-      <Measurements m={m} />
+      <Measurements key={m.id} m={m} />
+      {manage && home.speech && m.provider === 'doubao' && (
+        <Row icon={Cloud} titleText={tr('配置语音与火山引擎凭据')}
+          onClick={() => open({kind:'voice',service:true})} />
+      )}
+      {manage && home.webSearchCn && home.connections && m.provider === 'doubao-search' && (
+        <Row icon={Search} titleText={tr('配置搜索与授权')}
+          onClick={() => open({kind:'connections',search:true})} />
+      )}
       <small>
         {m.at ? (
           <>
@@ -809,7 +865,7 @@ export function MonitorDetail({ id }: { id: string }) {
         ) : null}
       </small>
       {manage ? (
-        <Editor key={m.revision} m={m} />
+        <Editor key={m.id + ':' + m.revision} m={m} />
       ) : (
         <small>
           {tr("每")} {every(m.settings.interval)} {tr("检查一次 ·")} {m.settings.notify ? tr('已开启') : tr('未开启')}{tr("异常提醒")}

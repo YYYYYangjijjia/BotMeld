@@ -453,6 +453,8 @@ export class Runtime {
     };
     this.work.recoverChecks(true);
     store.finishInterrupted();
+    // Schedule the handoff even for idle members, without waking an engine.
+    for (const slot of this.slots.values()) this.planCodexCatalog(slot);
     this.schedule();
   }
 
@@ -1194,6 +1196,7 @@ export class Runtime {
         state.review = undefined;
         state.flight = undefined;
         this.store.record(state, { type: 'session.confirmed', reviewId: c.reviewId }, 'user', true, receipt);
+        this.planCodexCatalog(s);
         break;
       }
       case 'resume':
@@ -1605,7 +1608,10 @@ export class Runtime {
     } else state.flight = undefined;
     this.clearTimer(s);
     state.recovery = undefined;
-    state.review = { id: recoveryId(), reason, turnId, stop, diagnostic, canRecheck, outcome, provider: state.active?.provider };
+    state.review = {
+      id: recoveryId(), reason, turnId, stop, diagnostic, canRecheck, outcome,
+      provider: state.active?.provider, at: this.clock(), taskId: state.active?.taskId,
+    };
     state.background = undefined;
     state.active = undefined;
     state.paused = true;
@@ -2268,6 +2274,46 @@ export class Runtime {
       last?.action === 'resume' && last.version === t.version && !last.text;
   }
 
+  // Codex restores the original dynamic registrations on resume. Only an
+  // explicit, unqualified tool_search in a managed binding proves a collision.
+  private planCodexCatalog(s: Slot, dispatch = false) {
+    const { state } = s;
+    if (!state.binding?.toolNames?.includes('tool_search') || state.binding.ephemeral ||
+        state.archived || (!dispatch && state.active) || state.review || state.recovery || state.flight ||
+        state.background || state.followups?.length || s.compacting || s.host?.busy ||
+        (!dispatch && state.queue.length) || this.native?.away(state.id)) return;
+    const ledger = this.work.ledger;
+    const member = ledger.actor(state.id);
+    if (!member || member.quick || member.archived || member.archivePending || member.departure ||
+        ledger.removedSession(state.id) || ledger.effective(member).provider) return;
+    const prior = targetOf(state)!;
+    if (this.threads.pending(prior)) return;
+    const point = this.workerPoint(member);
+    if (point === false && !(dispatch && this.catalogWorkerReady(s, member))) return;
+    this.store.transaction(() => {
+      this.threads.request(prior, 'tool_catalog');
+      this.store.record(state, { type: 'session.rotation', engine: 'codex', pending: true, reason: 'tool_catalog' });
+    });
+  }
+
+  private catalogWorkerReady(s: Slot, member: Member) {
+    const ledger = this.work.ledger;
+    const task = ledger.current(member.id);
+    const [work] = s.state.queue;
+    if (!task) return true;
+    if (!work?.managed || s.state.queue.length !== 1) return false;
+    if (task.run !== 1) {
+      const point = this.workerPoint(member, true);
+      return this.checkpointReady(s, member, work.id, point || undefined);
+    }
+    // An idle Worker can receive a new assignment after the plan was saved.
+    const d = ledger.delivery(work.id);
+    return task.status === 'queued' && !task.checkpoint && !task.reviewStop && !task.stale &&
+      !task.pendingQuestions.length && !task.nativeRead && !task.stop && !task.parkAt &&
+      d?.kind === 'brief' && d.taskId === task.id && d.run === task.run && d.version === task.version &&
+      d.targetId === member.id && d.senderId === task.ownerId && this.work.valid(work.id);
+  }
+
   private workerPoint(member: Member, resuming = false) {
     if (member.role !== 'worker') return;
     const t = this.work.ledger.current(member.id);
@@ -2584,6 +2630,7 @@ export class Runtime {
       const approval = policy && this.harness!.approval(policy.write, !provider && member?.id === this.options.sharedCodex?.memberId, policy.account);
       const prior = member && !member.quick ? targetOf(state,provider) : undefined;
       const oldBinding = provider ? state.chatBindings?.[provider] : state.binding;
+      if (!provider) this.planCodexCatalog(s, true);
       let pending = prior && this.threads.pending(prior);
       if (member && prior && pending?.fresh && pending.reason === 'manual' && member.role === 'worker' &&
           (pending.checkpoint || this.work.ledger.current(member.id)) &&
@@ -2592,6 +2639,10 @@ export class Runtime {
         this.store.record(state, {type:'session.rotation',engine:prior.engine,pending:false,reason:'checkpoint_changed'});
         pending = undefined;
       }
+      // A task may have changed since startup. Leave the plan in place while
+      // the Worker continues on its existing thread, until a verified boundary.
+      if (pending?.fresh && pending.reason === 'tool_catalog' && member?.role === 'worker' &&
+          !this.catalogWorkerReady(s, member)) pending = undefined;
       const requestedPoint = pending?.fresh ? pending.checkpoint : undefined;
       const checkpoint =
         this.options.workerRotation !== false &&
@@ -2771,6 +2822,8 @@ export class Runtime {
               digest(this.harness?.effective(member) ?? null) !== digest(policy ?? null))
           )
             throw new Fault('native_settings_pending', 409);
+          if (fresh && rotation?.reason === 'tool_catalog' && member?.role === 'worker' &&
+              !this.catalogWorkerReady(s, member)) throw new Fault('input_superseded', 409);
           if ((checkpoint || requestedPoint) && !this.checkpointReady(s, member!, work.id, requestedPoint))
             throw new Fault('input_superseded', 409);
           if (member && work.managed) this.work.board.routines.verifyDispatch(work.id, member);
@@ -2956,7 +3009,8 @@ export class Runtime {
   private markDeliveryReview(s: Slot, turnId: string, messageId?: string) {
     const { state } = s;
     if (state.review) return;
-    state.review = { id: randomBytes(12).toString('hex'), reason: 'delivery_uncertain', turnId };
+    state.review = { id: randomBytes(12).toString('hex'), reason: 'delivery_uncertain', turnId,
+      messageId, at: this.clock(), taskId: state.active?.taskId };
     state.paused = true;
     this.store.record(state, { type: 'session.review', review: state.review, messageId });
   }

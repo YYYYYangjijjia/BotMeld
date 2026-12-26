@@ -32,8 +32,8 @@ const running = {
 };
 const finished = { ...running, status: 'succeeded', finished: 100, exitCode: 0 };
 
-for (const mode of ['manual', 'maintenance', 'checkpoint', 'idle-codex', 'job', 'wait']) {
-  const checkpoint = mode === 'checkpoint' || mode === 'idle-codex';
+for (const mode of ['manual', 'maintenance', 'checkpoint', 'idle-codex', 'legacy-codex', 'job', 'wait']) {
+  const checkpoint = mode === 'checkpoint' || mode === 'idle-codex' || mode === 'legacy-codex';
   test(
     mode + ' resumes the same task and worker across two restarts, without repeating operations',
     async (t) => {
@@ -101,6 +101,11 @@ for (const mode of ['manual', 'maintenance', 'checkpoint', 'idle-codex', 'job', 
         await until(() => app.maintenance().ready);
         assert.equal(task().status, 'queued');
         assert.equal(task().checkpoint?.next, 'wrap up');
+        if (mode === 'legacy-codex') {
+          const state = app.work.ledger.state(app.work.ledger.lookup(worker)!.sessionId)!;
+          state.binding!.toolNames = ['tool_search'];
+          app.store.record(state, { type: 'session.fixtureLegacy' });
+        }
         if (checkpoint) {
           if (mode === 'checkpoint') {
             const scope = { projectId: project.projectId };
@@ -153,6 +158,8 @@ for (const mode of ['manual', 'maintenance', 'checkpoint', 'idle-codex', 'job', 
       assert.equal(task().run, 2);
       const records=app.store.db.prepare("SELECT reason FROM managed_threads WHERE reason='checkpoint'").all();
       assert.equal(records.length,mode==='checkpoint'?1:0);
+      assert.equal(app.store.db.prepare("SELECT count(*) n FROM managed_threads WHERE reason='tool_catalog'").get()?.n,
+        mode === 'legacy-codex' ? 1 : 0);
       if (mode === 'job')
         assert.equal(app.store.db.prepare("SELECT count(*) n FROM managed_threads WHERE reason='manual'").get()?.n, 1);
       assert.equal(task().executorId, worker);

@@ -1,9 +1,41 @@
-import { providerName, type Member, type Session } from './api.ts';
+import { providerName, type Member, type Session, type Timeline } from './api.ts';
 import { knownReason } from './errors.ts';
 import { tr, translated } from './locale.ts';
 
 type Frame = Pick<Session, 'recovery' | 'review' | 'paused'>;
 type Diagnostic = NonNullable<NonNullable<Session['review']>['diagnostic']>;
+
+// A started item can outlive its turn when the engine never sent item/completed.
+export function runningLabel(s: Session | undefined, turnId: string, online: boolean) {
+  if (s?.review?.turnId === turnId && s.review.outcome === 'failed') return '本轮失败';
+  if (online && s?.active?.turnId === turnId) {
+    if (s.recovery?.status === 'checking') return '正在核对';
+    return '正在执行';
+  }
+  return '结果未确认';
+}
+
+// Use only visible evidence from this turn. Later queued messages, edited
+// replacements and hidden dispatches must never become the review prompt.
+export function reviewEvidence(sessionId: string, review: NonNullable<Session['review']>, timeline?: Timeline) {
+  const { turnId, messageId } = review;
+  const messages = turnId && timeline ? timeline.messages.filter(m => m.sessionId === sessionId &&
+    m.turnId === turnId && m.source === 'user' && !m.withdrawn && !m.hidden) : [];
+  const input = messageId ? messages.find(m => m.id === messageId) :
+    messages.find(m => m.id === turnId) ?? messages[0];
+  const tools = turnId && timeline ? timeline.tools.filter(t => t.turnId === turnId) : [];
+  const excerpt = input?.text.trim().replace(/\s+/g, ' ');
+  const pending = tools.filter(t => t.type === 'tool.started').length;
+  const summary = !tools.length ? tr('当前记录中没有这轮的工具回执。')
+    : pending === tools.length && tools.every(t => t.tool === 'contextCompaction')
+      ? tr('只看到压缩上下文的开始记录，未收到完成回执。')
+      : tr('工具操作 {0} 项，收到结束回执 {1} 项，未确认 {2} 项。', tools.length, tools.length - pending, pending);
+  return {
+    input, tool: tools[0], at: input?.at ?? tools[0]?.at ?? review.at,
+    excerpt: excerpt && (excerpt.length > 48 ? excerpt.slice(0, 48) + '…' : excerpt),
+    summary,
+  };
+}
 type Notice = {
   short: string;
   message: string;
@@ -92,7 +124,8 @@ export function recoveryNotice(s: Frame, provider?: Member['provider']): Notice 
         diagnostic && ['login', 'quota', 'configuration', 'permission'].includes(diagnostic.category)
           ? failedMessage(diagnostic, engine)
           : tr('上轮执行失败。');
-      message = why + ' ' + tr('请检查已完成的操作，原消息不会自动重发。');
+      message = why + ' ' + (s.review.reason === 'tool_description_too_long'
+        ? tr('原消息不会自动重发。') : tr('请检查已完成的操作，原消息不会自动重发。'));
     }
     return {
       short: tr('需核对'),

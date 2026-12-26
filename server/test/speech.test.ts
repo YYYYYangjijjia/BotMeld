@@ -2,7 +2,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, statSync, symlinkSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { Client } from '../scripts/client.ts';
@@ -20,7 +20,7 @@ const partial = 'conversation.item.input_audio_transcription.partial';
 const completed = 'conversation.item.input_audio_transcription.completed';
 const send = (ws: WebSocket, message: unknown) => ws.send(JSON.stringify(message));
 
-async function fixture(t: TestContext, env = false) {
+async function fixture(t: TestContext, env = false, billing?: { accessKey: string; secretKey: string }) {
   const s = team(t);
   const directory = join(s.root, 'settings');
   mkdirSync(directory, { mode: 0o700 });
@@ -43,6 +43,7 @@ async function fixture(t: TestContext, env = false) {
     token,
     speech: {
       directory,
+      billing,
       apiKey: env ? key : undefined,
       connect(apiKey) {
         assert.ok(apiKey === key);
@@ -119,6 +120,95 @@ async function fixture(t: TestContext, env = false) {
     upstreams,
   };
 }
+
+test('speech IAM can be tested before saving, retained, replaced and removed by a managing device only', async (t) => {
+  const { command, configure, viewer, directory, key, start } = await fixture(t);
+  const path = join(directory, 'speech.json');
+  const initial = await command({ kind: 'status' });
+  assert.deepEqual(initial.iam, { source: 'off', project: 'default', sharedAvailable: false });
+  const iam = { source: 'dedicated', project: 'voice_lab', accessKey: secret(), secretKey: secret() };
+  const testIam = { kind: 'testIam', revision: initial.revision, iam };
+  const fetchLocal = globalThis.fetch;
+  const requests: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: string | URL, init?: RequestInit) => {
+    const url = new URL(input);
+    if (url.hostname === '127.0.0.1') return fetchLocal(input, init);
+    requests.push(url.hostname);
+    if (url.hostname === 'billing.volcengineapi.com') return Response.json({ Result: { AvailableBalance: '1' } });
+    if (url.hostname === 'open.volcengineapi.com' && JSON.parse(String(init?.body)).ProjectName === iam.project)
+      return Response.json({ Result: { TotalCount: 0, PageNumber: 1, Packs: [] } });
+    throw Error('unexpected request');
+  });
+  await assert.rejects(command(testIam, viewer.client), { code: 'device_admin_required' });
+  await assert.rejects(command({ ...testIam, kind: 'settings' }, viewer.client), { code: 'device_admin_required' });
+  const invalid = { code: 'speech_invalid_settings' };
+  await assert.rejects(configure({ iam: { source: 'shared', project: 'default' } }), invalid);
+  await assert.rejects(configure({ iam: { ...iam, secretKey: undefined } }), invalid);
+  await assert.rejects(configure({ iam: { ...iam, project: iam.secretKey } }), invalid);
+  await assert.rejects(configure({ iam: { ...iam, accessKey: key } }), invalid);
+  assert.equal(requests.length, 0);
+  const tested = await command(testIam);
+  assert.deepEqual(tested, { ...initial, iamTest: { pack: 'none', balance: true } });
+  assert.deepEqual(requests.sort(), ['billing.volcengineapi.com', 'open.volcengineapi.com']);
+  assert.equal(statSync(path, { throwIfNoEntry: false }), undefined);
+  const status = await configure({ iam });
+  assert.deepEqual(status.iam, { source: 'dedicated', project: iam.project, sharedAvailable: false });
+  const view = await command({ kind: 'status' }, viewer.client);
+  assert.equal(view.iam, undefined);
+  const written = readFileSync(path, 'utf8');
+  for (const k of [iam.secretKey, iam.accessKey]) {
+    assert.ok(!JSON.stringify([status, view]).includes(k));
+    assert.ok(!written.includes(k));
+  }
+  assert.equal(statSync(join(directory, 'connection.key')).mode & 0o777, 0o600);
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  await assert.rejects(command(testIam), { code: 'speech_stale_settings' });
+  assert.equal(requests.length, 2);
+  const { socket } = await start();
+  await configure(); // old clients omit IAM entirely
+  await configure({ iam: { source: 'dedicated', project: 'other' } });
+  const loaded = new SpeechSettings(directory).allowance();
+  assert.ok(loaded.auth?.secretKey === iam.secretKey && loaded.auth?.accessKey === iam.accessKey);
+  assert.equal(loaded.project, 'other');
+  assert.equal(JSON.parse(written).iam.cipher, JSON.parse(readFileSync(path,'utf8')).iam.cipher);
+  await configure({ iam: { ...iam, accessKey: secret(), secretKey: secret() } });
+  assert.notEqual(JSON.parse(written).iam.cipher, JSON.parse(readFileSync(path,'utf8')).iam.cipher);
+  await configure({ iam: { source: 'off' } });
+  assert.equal(new SpeechSettings(directory).allowance().auth, undefined);
+  assert.deepEqual(JSON.parse(readFileSync(path,'utf8')).iam, { source: 'off' });
+  assert.equal(socket.readyState, WebSocket.OPEN);
+  socket.close();
+});
+
+test('missing speech monitoring vault key preserves dictation and the recoverable sealed pair', async (t) => {
+  const { configure, directory, key } = await fixture(t);
+  const iam = { source: 'dedicated', project: 'default', accessKey: secret(), secretKey: secret() };
+  await configure({ iam });
+  const vault = join(directory, 'connection.key');
+  renameSync(vault, vault + '.saved');
+  const settings = new SpeechSettings(directory);
+  assert.ok(settings.status(administrator).iam?.needsKeys);
+  assert.equal(settings.allowance().auth, undefined);
+  assert.ok(settings.session({ kind: 'start' }).apiKey === key);
+  const peer = { ...administrator, id: 'manager' };
+  settings.save(peer, { kind: 'settings', revision: settings.status(peer).revision, enabled: true, hotwords: [] });
+  renameSync(vault + '.saved', vault);
+  assert.ok(new SpeechSettings(directory).allowance().auth?.accessKey === iam.accessKey);
+});
+
+test('shared speech IAM follows Server credential rotation without copying keys or changing the ASR key', async (t) => {
+  const billing = { accessKey: secret(), secretKey: secret() };
+  const { configure, directory } = await fixture(t, true, billing);
+  const iam = { source: 'shared', project: 'lab' };
+  const status = await configure({ iam });
+  assert.deepEqual(status.iam, { ...iam, sharedAvailable: true });
+  assert.equal(status.source, 'env');
+  for (const k of Object.values(billing)) assert.ok(!readFileSync(join(directory, 'speech.json'), 'utf8').includes(k));
+  const rotated = { accessKey: secret(), secretKey: secret() };
+  assert.equal(new SpeechSettings(directory, undefined, rotated).allowance().auth, rotated);
+  await configure({ iam: { source: 'off' } });
+  assert.equal(new SpeechSettings(directory, undefined, rotated).allowance().auth, undefined);
+});
 
 test('settings use a private replace-only credential and project-scoped terms without journal or workspace leakage', async (t) => {
   const { command, configure, viewer, key, store, app, cmd, directory, admin } = await fixture(t);
@@ -242,7 +332,7 @@ test('paired PCM reaches only an approved session, partials replace by item, fin
   emit(completed, 'two', { transcript: '第二句。', usage: { type: 'duration', audio_duration_ms: 200 } });
   send(d.remote, { type: 'session.closed' });
   await until(() => d.socket.readyState === WebSocket.CLOSED);
-  assert.equal(app.monitors.lastDictation?.()?.durationMs, 200);
+  assert.doesNotMatch(JSON.stringify(d.replies), /audio_duration_ms|durationMs/);
   assert.deepEqual(
     d.replies.map((r) => r.text),
     [undefined, '一', '一共', '一共二', '第一句。二', '第一句。第二句。', '第一句。第二句。'],
@@ -250,7 +340,7 @@ test('paired PCM reaches only an approved session, partials replace by item, fin
   assert.equal(d.replies.at(-1)?.kind, 'final');
   assert.equal(store.latest(), cursor);
   assert.ok(!JSON.stringify([events, d.replies]).includes(key));
-  // A later successful dictation without usage must not inherit this duration.
+  // A subsequent dictation with no usage field must work identically.
   const next = await start();
   const before = events.length;
   next.socket.send(bytes);
@@ -260,7 +350,7 @@ test('paired PCM reaches only an approved session, partials replace by item, fin
   send(next.remote, { type: 'session.closed' });
   await until(() => next.socket.readyState === WebSocket.CLOSED);
   assert.equal(next.replies.at(-1)?.kind, 'final');
-  assert.equal(app.monitors.lastDictation?.(), undefined);
+  assert.equal('lastDictation' in app.monitors, false);
 });
 
 test('device-only authentication, no credentials in errors, and no provider access while disabled', async (t) => {

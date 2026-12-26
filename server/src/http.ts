@@ -87,7 +87,6 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
   }
   const speech = new SpeechService(app.devices, app.work.ledger, config.speech);
   app.monitors.speechProbe=signal=>speech.probe(signal);
-  app.monitors.lastDictation = () => speech.lastDictation;
   const expected = Buffer.from('Bearer ' + config.token);
   function authenticate(request: IncomingMessage) {
     const value = Buffer.from(request.headers.authorization ?? '');
@@ -350,6 +349,16 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         visible();
         const result = await app.work.files.link(m.scope, data.path, data.preview);
         visible();
+        recheck();
+        return json(response, 200, result);
+      }
+      if (pathname === '/v1/monitors' && record(data) && data.kind === 'refreshBill') {
+        const result = await app.monitors.refreshSpeechBill(recheck(), data, () => speech.plan(true));
+        recheck();
+        return json(response, 200, result);
+      }
+      if (pathname === '/v1/speech' && record(data) && data.kind === 'testIam') {
+        const result = await speech.testIam(recheck(), data);
         recheck();
         return json(response, 200, result);
       }

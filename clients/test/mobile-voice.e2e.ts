@@ -94,7 +94,7 @@ test(
       const sheet = p.locator('dialog .sheet-body:not([hidden])');
       await p.locator('main').getByRole('button', { name: '语音输入' }).click();
       await sheet.getByRole('button', { name: /豆包流式/ }).click();
-      await sheet.getByLabel('API Key').fill(randomBytes(24).toString('hex'));
+      await sheet.getByLabel(/^API Key/).fill(randomBytes(24).toString('hex'));
       await sheet.getByRole('switch', { name: '启用流式语音识别' }).check();
       await button('保存').click();
       await sheet.getByRole('switch', { name: '允许此设备听写' }).check();

@@ -30,14 +30,33 @@ Windows 工作台左下角默认置顶当前 BotMeld 服务器。一张卡对应
 
 | 服务 | 检查方式与范围 |
 | --- | --- |
-| TikHub | 核验已启用的官方小红书、微博、Twitter MCP 工具目录。共用同一凭据时，通过[账户接口](https://docs.tikhub.io/186826050e0)读取余额与免费额度。多个凭据分开使用时不汇总余额。后台不执行计费搜索。 |
+| TikHub | 核验官方小红书、微博、Twitter MCP 工具目录，在详情列出有可用授权工具的平台。仅有一份凭据时通过[账户接口](https://docs.tikhub.io/186826050e0)读取[美元](https://tikhub.io/faq)余额和免费额度，分开展示并保留小数精度。多个凭据分开使用时不汇总余额。后台不额外请求每日账单或执行搜索。 |
 | OneDrive | 使用全局适配器 `stdio://onedrive` 已获授权的 `onedrive_status` 核对同步进程、云端可用空间及总容量。 |
 | GitHub | 使用全局适配器 `stdio://github` 已获授权的 `get_me` 核对当前账号。验证通过后，管理设备在卡片和详情显示 `@用户名`。未收到可展示的用户名时保留验证状态。单个仓库写权限需按实际操作判断。 |
 | 豆包语音 | 使用 Server 的听写配置建立实时会话，收到创建确认即关闭。不提交音频或热词，用户开始听写时优先让出连接。 |
+| [豆包搜索](doubao-search.md) | 显示 BotMeld 本月上游请求次数，详情包括平均响应、成功率、缓存命中与合并次数。打开面板不执行搜索。 |
 
-火山引擎账户余额可选。只在服务端私有环境配置具有 [QueryBalanceAcct](https://docs.volcengine.com/docs/billing-center/query-balance-acct-query-user-account-balance-information?lang=zh) 只读权限的 `BOTMELD_VOLC_BILLING_AK` 与 `BOTMELD_VOLC_BILLING_SK`。账单查询独立于语音 API Key，查询失败不改变听写可用性。语音资源包剩余时长请在[豆包语音控制台](https://docs.volcengine.com/docs/doubao-voice/console-guidance?lang=zh)查看。
+两项豆包监控均已添加时，可从任意卡片进入同一个详情页，默认打开对应页签。置顶、采样、提醒、凭据和工具授权仍各自独立。仅当两项服务明确复用 Server 的同一份 IAM 时，页签下方显示一处共享账户余额。其他情况下，语音监控读取的余额只在语音页签出现。小卡金额只带符号，例如 `$1.081`。详情同时标明币种，例如 `USD $1.081` 和 `CNY ¥0.00`。
 
-豆包详情按同一次余额查询返回的字段展示可用金额、现金、欠费、冻结和信用额度。最近听写时长来自成功识别时返回的音频用量，仅保存在 Server 进程内。听写不会额外发起余额查询，音频时长也不能推算账户余额或资源包余量。
+### 豆包语音时长包
+
+在「服务与状态 → 状态概览」打开豆包语音。管理设备优先显示可确认的免费剩余时长，用完后展示其他有效包。不能判断来源时只标语音包。进度条在剩余不足 20% 和 5% 时分级提示。详情显示当前包的已用和总量，只有单包且截止时间明确时才显示到期时间。时长按分钟显示，数据可能有结算延迟。包外是否可继续按量使用，取决于火山服务的计费配置。
+
+使用配对的管理设备，在「服务与状态 → 服务连接 → 豆包流式语音识别 → 火山引擎 · 语音包与余额」选择凭据来源。也可从豆包语音卡片详情进入「配置语音与火山引擎凭据」。此处只配置语音监控，听写仍使用单独的 API Key，豆包搜索的授权保持不变。
+
+- **复用 Server 的火山引擎 IAM**。Server 通过私有的 `BOTMELD_VOLC_IAM_FILE` 或 `BOTMELD_VOLC_BILLING_AK` 与 `BOTMELD_VOLC_BILLING_SK` 提供凭据时可选。已有部署默认沿用这对密钥，只保存引用和项目名。
+- **使用语音监控专用 IAM**。填写 Access Key ID 和 Secret Access Key。Server 用现有凭据库加密这对密钥，只在私有目录的 [speech.json](speech-server.md#凭据和范围) 中保存密文，客户端不回显。再次编辑时两项都留空会保留原值，换密钥时须同时填写两项。迁移时需安全保管同一目录的 `connection.key`。缺失时可恢复原密钥文件并重新启动服务，或在管理设备上重新配置专用 IAM。
+- **不查询**。未配置 IAM 时默认关闭。切换到关闭或共享并保存会移除语音监控专用密钥。关闭后仍可使用已配置的听写服务。
+
+填写听写 API Key 所属的火山项目名，默认取 `BOTMELD_VOLC_SPEECH_PROJECT` 或 `default`。点击「测试用量查询」可在保存前分别验证两项只读查询。测试不上传音频，不保存本次输入。请核对 IAM 所属账号及项目，按需授予以下只读权限。
+
+- [ResourcePacksStatus](https://api.volcengine.com/api-docs/view?action=ResourcePacksStatus&serviceCode=speech_saas_prod&version=2025-05-20) 只汇总流式识别 2.0 小时版 `volc.seedasr.sauc.duration` 的有效预付包。逐包读取小时数，排除过期包。无有效包、权限不足或无法验证完整结果时不显示虚假的零余量。
+- [QueryBalanceAcct](https://docs.volcengine.com/docs/billing-center/query-balance-acct-query-user-account-balance-information?lang=zh) 只取账户可用余额，不将它换算成可用时长。
+- [ServiceStatus](https://api.volcengine.com/api-docs/view?action=ServiceStatus&serviceCode=speech_saas_prod&version=2025-05-20) 读取语音并发上限和实例号。Server 仅以该实例、指定项目和北京时间当前账期查询 [ListBillDetail](https://docs.volcengine.com/docs/billing-center/list-bill-detail-page-query-bill-details?lang=zh)，仅展示可核实的本月应付和按量单价。无明细、结果不完整或权限不足时显示账单不可用。实例号和账单原文不下发。
+
+每次监控采样共享一份结果。打开详情、切换设备或完成听写均不额外查询。语音实例和账单在 Server 内存中缓存 24 小时，跨月或重新保存语音设置后随下次采样更新。管理设备可单独「刷新账单」，不会触发听写、搜索或更改健康状态。短时间重复刷新共享查询。不保存单次听写记录，不向普通设备或模型提供账户读数。任一用量接口异常均不改变实际语音可用性。也可前往[豆包语音控制台](https://docs.volcengine.com/docs/doubao-voice/console-usage-faq?lang=zh)的「我的资源」核对。
+
+这部分主要参考 Agentix 在服务端共享额度快照的方式。T3 Code 的未授权状态适合区分未知和耗尽，OpenMausBot 的每日快照会额外保留历史，Matrix Rust SDK 的账号数据同步也不适合传递管理设备专属的额度。四者均未提供可直接复用的豆包资源包读取逻辑。
 
 服务检查只使用已开启的全局连接。面板同时参考每条连接最近 100 次调用中，24 小时内本次授权版本下每个工具的最新有效结果。权限拒绝、限流和上游异常等可触发「部分异常」，同一工具后续成功或记录到期后解除。参数错误、空数据在调用记录中单列。授权变更会作废缓存。管理设备可看额度和工具错误摘要，其他设备和模型只能看到服务状态。检查不会自动重放失败的操作。
 

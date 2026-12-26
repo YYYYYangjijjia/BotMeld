@@ -13,6 +13,13 @@ export type SearchStats = {
 };
 export type Health = Problem | 'verified' | 'partial' | 'disabled' | 'busy';
 export type Account = { balance: number; freeCredit: number };
+export type SpeechPlan = {
+  month: string;
+  checkedAt: number;
+  concurrency?: number;
+  hourlyPrice?: number;
+  payable?: number;
+};
 export type ServiceReading = {
   kind: 'service';
   state: Health;
@@ -20,13 +27,16 @@ export type ServiceReading = {
   githubLogin?: string;
   search?: SearchStats;
   account?: Account;
+  platforms?: string[];
+  sharedIam?: boolean;
+  speechPlan?: SpeechPlan;
   availableBytes?: number;
   totalBytes?: number;
   billing?: { state: 'unconfigured' | 'failed' } | {
-    state: 'verified'; available: number; cash?: number; arrears?: number; frozen?: number; creditLimit?: number;
+    state: 'verified'; available: number;
   };
   speechModel?: string;
-  lastDictation?: { at: number; durationMs: number };
+  speechPack?: SpeechPack;
   lastCall?: number;
   failures?: { tool: string; problem: Problem; at: number; httpStatus?: number }[];
 };
@@ -43,8 +53,8 @@ export function serviceError(e: unknown): Problem {
       return 'unknown';
   }
 }
-async function accountRequest(url: string, headers: Record<string, string>, signal: AbortSignal) {
-  const res = await fetch(url, { headers, signal, redirect: 'error' });
+async function accountRequest(url: string, headers: Record<string, string>, signal: AbortSignal, body?: string) {
+  const res = await fetch(url, { headers, signal, redirect: 'error', method: body ? 'POST' : 'GET', body });
   if (!res.ok || !res.body) {
     await res.body?.cancel();
     return { failure: problem(res.status) } as const;
@@ -89,20 +99,29 @@ export async function tikHubAccount(
 
 // Optional, separate billing credential. No user-controlled host, redirect or action.
 export type BillingAuth = { accessKey: string; secretKey: string };
+type Allowance = { totalHours: number; usedHours: number };
+type SpeechPack = { state: 'unconfigured' | 'denied' | 'failed' | 'none' }
+  | ({ state: 'verified'; free?: Allowance; expiresAt?: number } & Allowance);
 export function volcRequest(
   auth: BillingAuth,
   now: Date,
-  op: { service: 'billing' } | { service: 'volc_torchlight_api'; body: string },
+  op: { service: 'billing' } | { service: 'billing'; body: string }
+    | { service: 'volc_torchlight_api'; body: string }
+    | { service: 'speech_saas_prod'; action?: 'ServiceStatus'; body: string },
 ) {
-  const search = op.service === 'volc_torchlight_api';
-  const query = search ? 'Action=WebSearch&Version=2025-01-01' : 'Action=QueryBalanceAcct&Version=2022-01-01';
-  const host = search ? 'mercury.volcengineapi.com' : 'billing.volcengineapi.com';
+  const post = 'body' in op;
+  const [host, query] = op.service === 'billing'
+    ? post ? ['open.volcengineapi.com', 'Action=ListBillDetail&Version=2022-01-01']
+      : ['billing.volcengineapi.com', 'Action=QueryBalanceAcct&Version=2022-01-01']
+    : op.service === 'volc_torchlight_api'
+      ? ['mercury.volcengineapi.com', 'Action=WebSearch&Version=2025-01-01']
+      : ['open.volcengineapi.com', 'Action=' + (op.action ?? 'ResourcePacksStatus') + '&Version=2025-05-20'];
   const date = now.toISOString().replace(/[-:]|\.\d{3}/g, '');
   const scope = [date.slice(0, 8), 'cn-beijing', op.service, 'request'];
   const sha = (s: string) => createHash('sha256').update(s).digest('hex');
-  const payload = sha(search ? op.body : '');
+  const payload = sha(post ? op.body : '');
   const headers: Record<string, string> = { 'X-Date': date };
-  if (search) {
+  if (post) {
     headers['Content-Type'] = 'application/json';
     headers['X-Content-Sha256'] = payload;
   }
@@ -111,7 +130,7 @@ export function volcRequest(
     .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   const names = signed.map(([key]) => key).join(';');
   const canonical = [
-    search ? 'POST' : 'GET',
+    post ? 'POST' : 'GET',
     '/',
     query,
     signed.map(([key, value]) => key + ':' + value + '\n').join(''),
@@ -129,9 +148,126 @@ export function volcRequest(
 export function billingRequest(auth: BillingAuth, now: Date) {
   return volcRequest(auth, now, { service: 'billing' });
 }
+
+// The hourly streaming ASR resource, distinct from concurrent and file recognition plans.
+const speechResource = 'volc.seedasr.sauc.duration';
+const hours = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+
+export async function speechAllowance(
+  auth: BillingAuth | undefined, project: string, signal: AbortSignal,
+): Promise<SpeechPack> {
+  if (!auth) return { state: 'unconfigured' };
+  // Count active hourly packs only. Never add TotalHarvests again or report a partial page as a total.
+  let totalHours = 0, usedHours = 0, count = 0, expected: number | undefined;
+  let freeTotal = 0, freeUsed = 0, expiresAt: number | undefined;
+  try {
+    for (let page = 1; page <= 5; page++) {
+      const body = JSON.stringify({
+        ProjectName: project, ResourceIDs: [speechResource], Types: ['prepaid'],
+        DisplayRule: 'by_expire', PageSize: 20, PageNumber: page,
+      });
+      const req = volcRequest(auth, new Date(), { service: 'speech_saas_prod', body });
+      const reply = await accountRequest(req.url, req.headers, signal, body);
+      if (reply.failure === 'denied' || reply.failure === 'auth') return { state: 'denied' };
+      const data = record(reply.body) && reply.body.Result;
+      if (!record(data) || data.PageNumber !== page || typeof data.TotalCount !== 'number' ||
+          !Number.isSafeInteger(data.TotalCount) || !Array.isArray(data.Packs) || data.Packs.length > 20)
+        return { state: 'failed' };
+      expected ??= data.TotalCount;
+      if (data.TotalCount !== expected) return { state: 'failed' };
+      for (const p of data.Packs) {
+        if (!record(p) || p.ResourceID !== speechResource || p.PackType !== 'prepaid' ||
+            typeof p.State !== 'string') return { state: 'failed' };
+        if (p.State !== 'active') continue;
+        const h = p.Harvest;
+        if (!record(h) || h.ResourceID !== speechResource || h.CropType !== 'audio_duration' ||
+            h.Unit !== '小时' || !hours(h.PurchasedAmount) || !hours(h.CurrentUsage) ||
+            h.PurchasedAmount === 0 || h.CurrentUsage > h.PurchasedAmount) return { state: 'failed' };
+        totalHours += h.PurchasedAmount;
+        usedHours += h.CurrentUsage;
+        if ([p.Code, p.ConfigurationCode].every(code =>
+          typeof code === 'string' && code.startsWith('Free_API_Package_'))) {
+          freeTotal += h.PurchasedAmount;
+          freeUsed += h.CurrentUsage;
+        }
+        if (expected === 1 && typeof p.Expires === 'string' &&
+            /^\d{4}-\d\d-\d\dT.*(Z|[+-]\d\d:\d\d)$/.test(p.Expires) && Date.parse(p.Expires) > 0)
+          expiresAt = Date.parse(p.Expires);
+      }
+      count += data.Packs.length;
+      if (count === expected) {
+        if (!totalHours) return { state: 'none' };
+        // The aggregate includes gifts. Use its breakdown only if it reconciles with active packs.
+        const h = Array.isArray(data.TotalHarvests) && data.TotalHarvests.length === 1 && data.TotalHarvests[0];
+        if (record(h) && h.ResourceID === speechResource && h.Unit === '小时' &&
+            h.PurchasedAmount === totalHours && h.CurrentUsage === usedHours &&
+            hours(h.GivenPurchasedAmount) && hours(h.GivenCurrentUsage) &&
+            h.GivenPurchasedAmount >= freeTotal && h.GivenCurrentUsage >= freeUsed &&
+            h.GivenCurrentUsage <= h.GivenPurchasedAmount && h.GivenCurrentUsage <= usedHours &&
+            h.GivenPurchasedAmount - h.GivenCurrentUsage <= totalHours - usedHours) {
+          freeTotal = h.GivenPurchasedAmount;
+          freeUsed = h.GivenCurrentUsage;
+        }
+        return { state: 'verified', totalHours, usedHours,
+          ...(freeTotal > 0 && { free: { totalHours: freeTotal, usedHours: freeUsed } }),
+          ...(expiresAt && { expiresAt }) };
+      }
+      if (!data.Packs.length || count > expected) break;
+    }
+  } catch {
+    // A timeout or invalid payload must not turn a working ASR session into an outage.
+  }
+  return { state: 'failed' };
+}
+
 function money(value: unknown) {
   return typeof value === 'string' && /^-?\d{1,14}(\.\d+)?$/.test(value) ? Number(value) : undefined;
 }
+export const billMonth = (now: number) => new Date(now + 8 * 3600_000).toISOString().slice(0, 7);
+
+// Resolve the instance server-side. Never issue an unfiltered account bill query.
+export async function speechPlan(auth: BillingAuth, project: string, signal: AbortSignal, now: number): Promise<SpeechPlan> {
+  const plan: SpeechPlan = { month: billMonth(now), checkedAt: now };
+  try {
+    const body = JSON.stringify({ ProjectName: project, ResourceID: speechResource });
+    const req = volcRequest(auth, new Date(), { service: 'speech_saas_prod', action: 'ServiceStatus', body });
+    const info = (await accountRequest(req.url, req.headers, signal, body)).body;
+    const service = record(info) && info.Result;
+    if (!record(service) || service.ResourceID !== speechResource || service.Status !== 'active') return plan;
+    const quota = service.QuotaResource;
+    if (record(quota) && quota.Name === 'concurrency' && /^[1-9]\d{0,7}$/.test(String(quota.Limit)))
+      plan.concurrency = Number(quota.Limit);
+    const instance = service.InstanceNumber;
+    if (typeof instance !== 'string' || !/^[a-zA-Z0-9_.:-]{5,160}$/.test(instance)) return plan;
+    const query = JSON.stringify({
+      InstanceNo: instance, Project: [project], Limit: 30, Offset: 0, GroupTerm: 0, GroupPeriod: 0,
+      IgnoreZero: 0, BillPeriod: plan.month, NeedRecordNum: 1,
+    });
+    const bill = volcRequest(auth, new Date(), { service: 'billing', body: query });
+    const data = (await accountRequest(bill.url, bill.headers, signal, query)).body;
+    const result = record(data) && data.Result;
+    if (!record(result) || !Array.isArray(result.List) || !result.List.length || result.Total !== result.List.length)
+      return plan;
+    const prices = new Set<number>();
+    let payable = 0;
+    for (const row of result.List) {
+      if (!record(row) || row.InstanceNo !== instance || row.Currency !== 'CNY' ||
+          (row.BillPeriod !== undefined && row.BillPeriod !== plan.month)) return plan;
+      const due = money(row.PayableAmount);
+      if (due === undefined) return plan;
+      payable += due;
+      const price = money(row.Price);
+      if (row.BillingMode === '按量计费' && row.PriceUnit === '小时' && price !== undefined && price >= 0)
+        prices.add(price);
+    }
+    plan.payable = payable;
+    if (prices.size === 1) plan.hourlyPrice = [...prices][0];
+  } catch {
+    // Keep any verified concurrency limit, never infer a zero bill from missing data.
+  }
+  return plan;
+}
+
 export async function volcBalance(
   auth: BillingAuth | undefined,
   signal: AbortSignal,
@@ -144,15 +280,7 @@ export async function volcBalance(
       const result = body.Result;
       const available = money(result.AvailableBalance);
       if (available === undefined) return { state: 'failed' };
-      const balance: Extract<ServiceReading['billing'], { state: 'verified' }> = { state: 'verified', available };
-      for (const [key, value] of [
-        ['cash', result.CashBalance], ['arrears', result.ArrearsBalance],
-        ['frozen', result.FreezeAmount], ['creditLimit', result.CreditLimit],
-      ] as const) {
-        const n = money(value);
-        if (n !== undefined) balance[key] = n;
-      }
-      return balance;
+      return { state: 'verified', available };
     }
   } catch {
     /* Billing failure must not downgrade a working speech session. */

@@ -59,6 +59,8 @@ async function main() {
   delete process.env.BOTMELD_TOKEN;
   const speechKey = process.env.BOTMELD_DOUBAO_API_KEY;
   delete process.env.BOTMELD_DOUBAO_API_KEY;
+  const speechProject = process.env.BOTMELD_VOLC_SPEECH_PROJECT?.trim() || 'default';
+  delete process.env.BOTMELD_VOLC_SPEECH_PROJECT;
   let billing;
   try {
     billing = takeVolcIam(process.env);
@@ -152,7 +154,7 @@ async function main() {
       token,
       folders,
       publicOrigin: process.env.BOTMELD_SSH_PAIRING_URL,
-      speech: { directory: dirname(file), apiKey: speechKey, billing },
+      speech: { directory: dirname(file), apiKey: speechKey, billing, speechProject },
       port: Number(process.env.BOTMELD_PORT ?? (desktop ? 47380 : 0)),
     });
     console.log('BotMeld Server listening on loopback, port', server.port);

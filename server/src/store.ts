@@ -8,6 +8,9 @@ import type { Diagnostic, Recovery } from './recovery.ts';
 
 export type Review = {
   provider?: ChatProvider;
+  at?: number;
+  messageId?: string;
+  taskId?: string;
   id: string;
   reason: string;
   turnId?: string;

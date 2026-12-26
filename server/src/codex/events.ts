@@ -61,6 +61,7 @@ type Issue =
   | 'rate_limited'
   | 'empty_response'
   | 'context_full'
+  | 'tool_description_too_long'
   | 'permission_denied'
   | 'login_required'
   | 'disconnected'
@@ -84,9 +85,14 @@ function issue(error: unknown): Issue | undefined {
     case 'unauthorized':
       return 'login_required';
   }
+  if (record(info) && Object.values(info).some((detail) => record(detail) && detail.httpStatusCode === 429))
+    return 'rate_limited';
+  // Remote compaction can reject a tool schema stored in a previous turn.
+  // Keep only the classification, never the provider's request or error text.
+  if (typeof error.message === 'string' &&
+    /\binput\[\d+\](?:\.tools\[\d+\])+\.description['"]?: string too long/i.test(error.message))
+    return 'tool_description_too_long';
   if (record(info)) {
-    if (Object.values(info).some((detail) => record(detail) && detail.httpStatusCode === 429))
-      return 'rate_limited';
     if ('responseStreamDisconnected' in info || 'responseStreamConnectionFailed' in info)
       return 'disconnected';
   }
