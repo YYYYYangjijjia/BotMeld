@@ -7,6 +7,16 @@ import { connected, request } from './connected.ts';
 import type { Uploads } from '../src/uploads.ts';
 import { until } from './util.ts';
 import { upload } from './material-fixture.ts';
+import { hasStorageRoom } from '../src/common.ts';
+
+test('attachment writes leave the same operating room as scheduled work, independent of volume size', () => {
+  const MiB = 1024 ** 2;
+  assert.ok(hasStorageRoom(1280 * MiB, 1024 * MiB));
+  assert.ok(!hasStorageRoom(1280 * MiB - 1, 1024 * MiB));
+  assert.ok(hasStorageRoom(256 * MiB));
+  assert.ok(!hasStorageRoom(256 * MiB, 1));
+  assert.ok(!hasStorageRoom(255 * MiB));
+});
 
 const path = '/attachments';
 const id1 = '1'.repeat(32),

@@ -1,6 +1,6 @@
 import { statfsSync } from 'node:fs';
 import type { Ref } from '../commands.ts';
-import { digest, Fault, inputText, safeId, type Dict } from '../common.ts';
+import { digest, Fault, hasStorageRoom, inputText, safeId, type Dict } from '../common.ts';
 import { restricted } from '../history.ts';
 import { fields, positive, sameScope, type Member, type Task } from './model.ts';
 import type { Routine } from './routines.ts';
@@ -149,7 +149,7 @@ export class ScheduledRuns {
     // workspace must not prevent other owners' schedules from running.
     try {
       const disk = statfsSync(this.work.files.workspace(owner.scope));
-      if (disk.bavail * disk.bsize < 256 * 1024 * 1024) return blocked('storage_low');
+      if (!hasStorageRoom(disk.bavail * disk.bsize)) return blocked('storage_low');
     } catch (e) {
       if (e instanceof Fault && e.code === 'unsafe_work_directory') return blocked('workspace_unavailable');
       if (['EACCES', 'ENOENT', 'ENOTDIR', 'EROFS'].includes(String((e as NodeJS.ErrnoException).code)))

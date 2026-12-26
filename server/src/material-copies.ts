@@ -4,7 +4,7 @@ import {
   type BigIntStats,
 } from 'node:fs';
 import { extname, join, relative } from 'node:path';
-import { Fault } from './common.ts';
+import { Fault, hasStorageRoom } from './common.ts';
 import { directory, withDirectory } from './repositories/paths.ts';
 import type { Store } from './store.ts';
 
@@ -16,10 +16,9 @@ type Grant = Copy & {
 const identity = (s: BigIntStats) => [s.dev, s.ino].join('-');
 const stamp = (s: BigIntStats) => [s.dev, s.ino, s.ctimeNs].join('-');
 
-export function checkSpace(dir: string, size: number) {
-  const fs = statfsSync(dir);
-  if (fs.bavail * fs.bsize - size < Math.max(15 * 1024 ** 3, fs.blocks * fs.bsize / 5))
-    throw new Fault('storage_low', 507);
+export function checkSpace(path: string, size: number) {
+  const fs = statfsSync(path);
+  if (!hasStorageRoom(fs.bavail * fs.bsize, size)) throw new Fault('storage_low', 507);
 }
 
 // Source is an already verified descriptor. Destination is a generated name

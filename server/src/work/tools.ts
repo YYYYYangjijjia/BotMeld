@@ -194,8 +194,18 @@ export function workTools(
         purpose:str('Short project-visible duty'),instructions:str('Private standing guidance within your existing permissions'),
         until:str('Semantic end condition. Turn off your own rule when satisfied.')},
       ['key','mode'],a=>board('subscribe',a))]:[]),
-    ...(m.scope.kind==='project'&&m.role==='bot'&&l.project(m.scope.id).coordinatorId===m.id?
-      [localTool('board_tag_manage','Curate the shared topic directory. Renames and merges keep old spellings as aliases.',
+    ...(m.scope.kind==='project'&&m.role==='bot'&&!m.departure&&l.project(m.scope.id).coordinatorId===m.id?
+      [localTool(
+        'work_configure_bot',
+        'Project Lead only. On a direct human request, change one other idle project Bot for its next turn. Use work_list directory.bots and check the target engine with work_capabilities. Switching engines resets omitted model/effort to defaults. Never stop or retry work to force a change.',
+        {
+          key, memberId: str('Project Bot ID, never a name, Worker or global ID.'),
+          provider: options(providers),
+          model: { type: ['string','null'], description: 'Exact model ID, or null for default. Changing model resets effort.' },
+          effort: { type: ['string','null'], description: 'Supported effort for this model, or null for default.' },
+        },
+        ['key','memberId'], a => run('configureBot', a),
+      ), localTool('board_tag_manage','Curate the shared topic directory. Renames and merges keep old spellings as aliases.',
         {key,name:str('Existing tag'),action:options(['merge','rename','archive','restore','describe']),
           description:str('Topic definition'),target:str('New or existing target name')},
         ['key','name','action'],a=>board('tag',a))]:[]),
@@ -384,7 +394,7 @@ export function workTools(
     )] : []),
     ...(inspect ? [localTool(
       'work_capabilities',
-      'Discover configured Worker engines, sign-in and model IDs with supported effort levels. No model runs. A probe is not a quota guarantee. Check before specifying a model. Use provider and offset for more.',
+      'Discover configured engines, sign-in and model IDs with supported effort levels. No model runs. A probe is not a quota guarantee. Check before specifying a model. Use provider and offset for more.',
       { provider: { type: 'string', enum: providers }, offset: { type: 'integer', minimum: 0 } },
       [],
       async (args) => {

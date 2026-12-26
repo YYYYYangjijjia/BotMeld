@@ -92,7 +92,7 @@ const versioned = (t: Task) => ({
 export class WorkService {
   // Only choices reported by this server's engine are selectable. An empty
   // catalog after a restart requires a fresh GET /engine before changing models.
-  models: ReadonlyArray<{ id: string; efforts: string[] }> = [];
+  models: ReadonlyArray<{ id: string; efforts: string[]; isDefault?: boolean }> = [];
   readonly managedEngines: boolean;
   draining = false;
   jobs?: import('./jobs.ts').BackgroundJobs;
@@ -157,6 +157,12 @@ export class WorkService {
     return this.ledger.store.transaction(() => this.newBot(id, name, { kind: 'private', id }));
   }
 
+  private requireModelIdle(m: Member) {
+    const state = this.ledger.state(m.sessionId);
+    if (state?.active || state?.review || state?.flight || state?.queue.length || state?.background || state?.followups?.length)
+      throw new Fault('not_idle', 409);
+  }
+
   private selectModel(m: Member, c: Dict) {
     const provider = c.provider ?? m.provider ?? 'codex';
     if (provider !== 'codex' && provider !== 'claude' && provider !== 'antigravity')
@@ -170,6 +176,43 @@ export class WorkService {
     m.provider = provider === 'codex' ? undefined : provider;
     m.model = selected?.id;
     m.effort = typeof c.effort === 'string' ? c.effort : undefined;
+  }
+
+  private configureBot(lead: Member, caller: Caller | undefined, c: Dict) {
+    const l = this.ledger;
+    if (!caller || lead.scope.kind !== 'project' || lead.role !== 'bot' || lead.departure ||
+        l.project(lead.scope.id).coordinatorId !== lead.id)
+      throw new Fault('coordinator_required', 403);
+    this.directInstruction(lead, caller.turnId);
+    // A joined Bot's project identity has its own settings. Never follow globalId.
+    const target = l.lookup(safeId(c.memberId));
+    if (!target || target.id === lead.id || target.role !== 'bot' || target.quick || target.departure ||
+        !sameScope(target.scope, lead.scope)) throw new Fault('invalid_target', 403);
+    this.requireModelIdle(target);
+    if (this.decisions.ownerAway?.(target.sessionId)) throw new Fault('native_away', 409);
+    if (c.provider === undefined && c.model === undefined && c.effort === undefined)
+      throw new Fault('missing_field', 400);
+
+    const before = requestedEngine(l.effective(target));
+    const provider = c.provider === undefined ? before.provider :
+      oneOf(c.provider, ['codex', 'claude', 'antigravity'] as const);
+    if (!this.managedEngines && provider !== 'codex') throw new Fault('native_unsupported', 409);
+    const catalog = provider === 'codex' ? this.models : this.chatModels.get(provider);
+    if (!catalog?.length) throw new Fault('engine_unavailable', 409);
+    const same = provider === before.provider;
+    const model = c.model === undefined && same ? target.model : c.model;
+    const effort = c.effort === undefined && same && model === target.model ? target.effort : c.effort;
+    // Check inherited settings too, without pinning the provider default on a switch.
+    const defaults = l.modelDefaults[provider];
+    const effectiveModel = model ?? defaults?.model ?? catalog.find(v => v.isDefault)?.id;
+    const effectiveEffort = effort ?? (defaults?.model === effectiveModel ? defaults?.effort : undefined);
+    this.selectModel(target, { provider, model: effectiveModel, effort: effectiveEffort });
+    if (model == null && effort == null) target.model = undefined;
+    if (effort == null) target.effort = undefined;
+    const engine = requestedEngine(l.effective(target));
+    l.putMember(target);
+    l.store.append(target.sessionId, { type: 'session.engineConfigured', actor: lead.id, before, engine });
+    return { memberId: target.id, engine };
   }
 
   private newWorker(owner: Member, key: string, name: string, pinned = false): Member {
@@ -446,7 +489,7 @@ export class WorkService {
     if (
       caller &&
       (sid !== c.sessionId ||
-        !['delegate', 'assign', 'control', 'progress', 'submit', 'review_worker', 'stopJob', 'watchJob'].includes(String(c.kind)))
+        !['delegate', 'assign', 'control', 'progress', 'submit', 'review_worker', 'stopJob', 'watchJob', 'configureBot'].includes(String(c.kind)))
     )
       throw new Fault('not_allowed', 403);
     const l = this.ledger;
@@ -526,11 +569,14 @@ export class WorkService {
         const basis = caller?.basedOn ?? refs(c.basedOn) ?? [];
         this.checkSources(sid, basis);
         switch (c.kind) {
+          case 'configureBot': {
+            check('memberId', 'provider', 'model', 'effort');
+            Object.assign(receipt, this.configureBot(m, caller, c));
+            break;
+          }
           case 'model': {
             check('model', 'effort', 'provider');
-            const state = l.state(sid);
-            if (state?.active || state?.review || state?.flight || state?.queue.length || state?.background || state?.followups?.length)
-              throw new Fault('not_idle', 409);
+            this.requireModelIdle(m);
             if (c.model === undefined) throw new Fault('unknown_model', 400);
             this.selectModel(m, c);
             const assignment = m.role === 'worker' && l.current(m.id);

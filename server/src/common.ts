@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
 
+// Leave room for the live database, journals and normal work on this volume.
+// A deployment's disk maintenance reserve is independent of the upload quota.
+export function hasStorageRoom(available: number, writeBytes = 0) {
+  return available - writeBytes >= 256 * 1024 * 1024;
+}
+
 export function digest(input: unknown) {
   return createHash('sha256').update(JSON.stringify(input)).digest('hex');
 }

@@ -5,6 +5,74 @@ import { engineFixture } from './chat-fixture.ts';
 import { until } from './util.ts';
 import { modelDefaults } from '../src/work/model-defaults.ts';
 import { workspace } from '../src/workspace.ts';
+import { workTools } from '../src/work/tools.ts';
+
+test('project Lead configures one project Bot, including a joined identity, on its next turn', async t => {
+  const { cmd, l, script, chat, replies, state, app } = team(t, {
+    chatEngines: engineFixture(t), modelDefaults: { claude: { model: 'sonnet', effort: 'high' } },
+  });
+  await app.inspect();
+  cmd('global', 'bot', { name: 'Atlas', model: 'small', effort: 'low' });
+  const lead = cmd('global', 'project', { projectId: 'study', name: 'Study' });
+  const { memberId } = cmd('global', 'access', { projectId: 'study', mode: 'join' });
+  const sid = l.bot(memberId!).sessionId;
+  const configure = (choice: object) =>
+    script(lead.sessionId, 'work_configure_bot', { key: 'pick', memberId, ...choice });
+  await script(lead.sessionId, 'work_capabilities', {});
+  const bots = JSON.parse(await script(lead.sessionId, 'work_list', {})).directory.bots;
+  assert.equal(bots.find((b: {id:string}) => b.id === memberId).provider, 'codex');
+  assert.equal(JSON.parse(await configure({ model: 'large' })).engine.model, 'large');
+  assert.equal(l.bot(memberId!).effort, undefined);
+  await configure({ effort: 'low' });
+  await chat(sid, 'check-config');
+  await until(() => replies(sid).length === 1 && !state(sid)?.active);
+  assert.equal(replies(sid)[0]!.text, 'large/low/large');
+  const original = l.state(sid)!.binding!.nativeId;
+
+  assert.deepEqual(JSON.parse(await configure({provider: 'claude'})).engine,
+    {provider: 'claude', model: 'sonnet', effort: 'high'});
+  assert.equal(l.bot(memberId!).model, undefined);
+  assert.equal(l.bot(memberId!).effort, undefined);
+  assert.equal(l.bot('global').model, 'small');
+  assert.equal(l.bot('global').provider, undefined);
+  await chat(sid, 'hello');
+  await until(() => replies(sid).length === 2 && !state(sid)?.active);
+  assert.ok(l.state(sid)!.chatBindings?.claude);
+  assert.equal(l.state(sid)!.binding!.nativeId, original);
+  assert.match(await configure({provider: 'antigravity', model: 'gem-high', effort: 'low'}), /unsupported_effort/);
+  assert.match(await configure({model: 'missing'}), /unknown_model/);
+  assert.equal(l.bot(memberId!).provider, 'claude');
+  await configure({provider: 'antigravity', model: 'gem-high'});
+  assert.equal(l.bot(memberId!).model, 'gem-high');
+  await chat(sid, 'hold');
+  await until(() => state(sid)?.active?.phase === 'running');
+  assert.match(await configure({provider: 'codex'}), /not_idle/);
+  assert.equal(l.bot(memberId!).provider, 'antigravity');
+  await app.command({kind:'stop', sessionId:sid, id:'stop', turnId:state(sid)!.active!.turnId});
+});
+
+test('Lead configuration is scoped to other current Bots and cannot be forged as a client command', async t => {
+  const { app, cmd, l, w, script } = team(t);
+  await app.inspect();
+  cmd('private', 'bot', { name: 'Global' });
+  const lead = cmd('private', 'project', { projectId: 'a', name: 'A' });
+  const other = cmd('private', 'project', { projectId: 'b', name: 'B' });
+  const peer = cmd(lead.sessionId, 'bot', { projectId:'a', name:'Peer' });
+  const worker = cmd(lead.sessionId, 'worker', {name:'Worker'});
+  const tool = 'work_configure_bot';
+  for (const id of ['private', peer.memberId!, worker.workerId!]) {
+    const m = l.member(id);
+    assert.ok(!workTools(w, m, l.state(m.sessionId)!).some(t => t.name === tool));
+  }
+  const configure = (memberId: unknown) => script(lead.sessionId, tool, { key:'change', memberId, model:'small' });
+  for (const id of [lead.memberId, other.memberId, 'private', worker.workerId])
+    assert.match(await configure(id), /invalid_target/);
+  assert.throws(() => cmd(lead.sessionId,'configureBot',{memberId:peer.memberId, model:'small'}), /coordinator_required/);
+  const joined = cmd('private','access',{projectId:'a',mode:'join'});
+  cmd('private','access',{projectId:'a',mode:'leave'});
+  assert.match(await configure(joined.memberId), /invalid_target/);
+  assert.equal(l.bot(peer.memberId!).model, undefined);
+});
 
 test('server defaults reach all three worker harnesses without pinning member choices', async t => {
   const defaults = modelDefaults({

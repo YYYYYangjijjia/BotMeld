@@ -171,6 +171,7 @@ export type Delivery = {
 };
 export type WorkReceipt = Receipt & {
   memberId?: string;
+  engine?: WorkerEngine;
   projectId?: string;
   taskId?: string;
   version?: number;

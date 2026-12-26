@@ -10,6 +10,7 @@
 | --- | --- |
 | `capability_search` | 根据任务描述找工具、方法和协作者。返回的负责人可用于派工。详见[检索、权限和失效](capability-discovery.md) |
 | `work_capabilities({provider?, offset?})` | 核对可用引擎、登录、模型及强度，每个引擎每页至多 16 个模型。能力探测不消耗模型轮次，不保证配额 |
+| `work_configure_bot` | 仅项目 Lead 响应当前用户的直接要求。将 `work_list.directory.bots` 中成员的 `id` 作为 `memberId`，传入操作键 `key`，修改本项目另一位空闲 Bot 的 `provider`、`model` 或 `effort`，下轮生效。 |
 | `work_delegate`、`work_assign` | 新 Worker 可指定 `workerProvider`、`workerModel`、`workerEffort`，复用已有成员时保留其配置。委托另一位 Bot 时指定 `ownerId`，由接手方决定如何执行。用户指定的引擎不可用要报告缺口 |
 | 任务材料及工具 | 委派时以 `attachmentIds` 选择有权使用的来源附件。直接分派 Worker 可指定 `skillIds` 和 `toolIds`，分别最多 12 和 16 个。跨 Bot 委托不转授这些工具。版本变化、撤权或任务结束后重新校验 |
 | `profile_read`、`profile_update` | 仅当前 Bot 的 `instructions` 或 `delegation`。提交已读版本，新增使用本轮直接人类要求的原文，替换须给出原整行 `previous`，删除另设 `remove`。不接受整份配置覆盖、权限提升或引用他人指令 |
@@ -17,6 +18,14 @@
 多模型独立审阅每个引擎一个新任务、独立会话和操作键。只分发共同的原始材料。入口 Bot 立即返回聊天，按异步回报检查缺失、失败和分歧。对已收到的报告单独验收。新建 Worker 的临时显示状态与原生会话持久化分别决定，见[运行时约束](work-continuity.md)。
 
 工作偏好以来源消息和版本去重。Codex 和 Claude Code 通过无工具的独立核验确认持久修改意图。Antigravity 留给人类在原消息旁确认。返回 `pending` 时不得宣称已生效。聊天页的 `profileChanges` 展示差异和可操作状态。撤回或更正来源时，只能回退仍是最新的变更，禁止覆盖后续人工修改。新规则在下一独立轮次生效，当前明确要求优先。偏好不增加授权。
+
+### Lead 调整项目成员的引擎
+
+先用 `work_capabilities` 检查目标引擎。一次只指定一位成员，例如 `{"key":"atlas-engine","memberId":"成员的实际 ID","provider":"claude"}`。换引擎时省略模型和强度，采用目标引擎在此 Server 的默认值。同引擎只改强度时保留模型，换模型时清除旧强度。传 `null` 可恢复默认值。Antigravity 从模型列表选择对应档位，不单传强度。
+
+正在执行、排队、等待核对或已由原生端接管时拒绝修改。工具不启动新轮次，不重发消息。项目内加入的全局助手只改项目身份。Lead 自己、其他项目、全局私聊、Worker 和已退出成员不在范围内。定时任务和共享板事件不能单独触发修改。
+
+主要参考 T3 Code 的 `ProviderSessionTransitionPolicy` 区分同引擎调整和跨引擎交接。OpenMausBot 的 ACP 模型配置依赖单个适配器，Agentix 的会话选择器由用户操作。三者均未提供可直接套用的项目 Lead 授权。这里复用 BotMeld 的成员配置、投递回执和原生会话交接。
 
 ## 沿原始委派关系处理请求
 

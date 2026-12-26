@@ -478,7 +478,9 @@ export class Uploads {
       return { id };
     }
     if (this.usage().used + image.length > this.policy().limit) throw new Fault('attachment_quota', 507);
-    checkSpace(this.directory(), image.length);
+    // Previews live in SQLite, which may be on a different volume from uploads.
+    const database = this.store.db.location();
+    if (database) checkSpace(database, image.length);
     this.store.db.prepare('INSERT INTO upload_previews(id,image) VALUES(?,?)').run(id, image);
     return { id };
   }

@@ -12,6 +12,9 @@
   & > .bot-dim {
     width: 100%;
     z-index: 6;
+    /* A full-viewport hit target. Only the drawer gesture animates its opacity. */
+    transform: none;
+    transition: none;
     opacity: 0;
     background: rgb(0 0 0 / 0.18);
     border: 0;

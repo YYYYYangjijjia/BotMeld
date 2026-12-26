@@ -2119,6 +2119,23 @@ test('iOS Bot rail uses one push for avatar and swipe, with isolated scrolling a
         await timers.locator('header button').tap();
         assert.equal(await timers.locator('.rail-card').count(),2);
         assert.ok(await swipe(scroll,140,18,width-180));
+      } else if (name==='Anna') {
+        // The full-screen dimmer is a button, but must never shrink like a pressed control.
+        await page.mouse.move(25,130);
+        await page.mouse.down();
+        const covered = await dim.evaluate(async el => {
+          const start = performance.now();
+          do {
+            await new Promise(requestAnimationFrame);
+            const box = el.getBoundingClientRect();
+            if (box.top > 0 || box.bottom < innerHeight || box.left > 0 ||
+                document.elementFromPoint(25,1) !== el || document.elementFromPoint(25,innerHeight-2) !== el)
+              return false;
+          } while (performance.now()-start < 180);
+          return true;
+        });
+        await page.mouse.up();
+        assert.ok(covered, 'pressed dimmer must cover both viewport edges');
       } else await dim.tap({position:{x:25,y:130}});
       await closed();
       if (detailed) {
