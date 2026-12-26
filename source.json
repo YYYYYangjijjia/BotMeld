@@ -1,17 +1,27 @@
 {
   "name": "BotMeld",
   "identifier": "app.botmeld.mobile.source",
-  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.6.25/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.6.28/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   "website": "https://github.com/YYYYYangjijjia/BotMeld",
   "apps": [
     {
       "name": "BotMeld",
       "bundleIdentifier": "app.botmeld.mobile",
       "developerName": "YYYYYangjijjia",
-      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.6.25/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.6.28/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "subtitle": "个人助手、团队与项目",
       "localizedDescription": "连接你自己的 BotMeld Server，查看消息、跟进任务和处理请求。",
       "versions": [
+        {
+          "version": "0.6.28",
+          "buildVersion": "71",
+          "minOSVersion": "15.0",
+          "date": "2026-12-26T06:23:16Z",
+          "localizedDescription": "会话左滑或点 Bot 头像，打开 Worker 和定时任务速览。优化图片预加载、切换与下拉退出，改善键盘避让和恢复。在服务连接中可管理豆包搜索并查看本地调用统计。",
+          "downloadURL": "https://github.com/YYYYYangjijjia/BotMeld/releases/download/ios-v0.6.28/BotMeld-0.6.28-71-iphoneos-unsigned.ipa",
+          "size": 1690777,
+          "sha256": "80ff8a8ea9610e47132e0e3f48639209a00e8e5c51e131491ca8f1bc1c3496c9"
+        },
         {
           "version": "0.6.25",
           "buildVersion": "68",
