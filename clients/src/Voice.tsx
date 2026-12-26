@@ -45,6 +45,14 @@ export function useVoice({
   const files = target ? data.staged[target] : undefined;
   const [preview, set] = useState<{ phase: Phase; text: string; levels: number[] }>();
   const current = useRef<Active | undefined>(undefined);
+  const selection = useRef<{
+    field: HTMLTextAreaElement;
+    key: string;
+    value: string;
+    from: number;
+    to: number;
+    scroll: boolean;
+  } | undefined>(undefined);
   const supported = !!home.speech && !!api.platform.voice;
   const preferences = voiceSettings(device);
   const stop = (auto: boolean) => {
@@ -139,7 +147,7 @@ export function useVoice({
             )
               return;
             if (reason === 'discard') {
-              requestAnimationFrame(() => field.setSelectionRange(from, to));
+              selection.current = { field, key: draftKey, value: before, from, to, scroll: false };
               return;
             }
             const full = insert(text);
@@ -164,12 +172,9 @@ export function useVoice({
               ) {
                 client.enqueue(target, full.trim());
               } else {
+                const end = from + text.length;
+                selection.current = { field, key: draftKey, value: full, from: end, to: end, scroll: true };
                 client.draft(draftKey, full, draft?.quotes, draft?.paste);
-                requestAnimationFrame(() => {
-                  if (!field.isConnected) return;
-                  field.setSelectionRange(from + text.length, from + text.length);
-                  field.scrollTop = field.scrollHeight;
-                });
                 if (!within) say(tr('草稿超出长度限制，请删减后发送'));
                 if (reason) say(tr('听写中断，已保留未确认的文字'));
               }
@@ -204,8 +209,19 @@ export function useVoice({
       current.current.abort('speech_cancelled');
   });
   useLayoutEffect(() => {
-    if (preview && input.current) input.current.scrollTop = input.current.scrollHeight;
-  }, [preview?.text]);
+    const field = input.current;
+    if (preview) {
+      if (field) field.scrollTop = field.scrollHeight;
+      return;
+    }
+    // Restore in the same commit that makes the textarea editable. A frame
+    // callback could overwrite the user's next selection or delete operation.
+    const saved = selection.current;
+    selection.current = undefined;
+    if (!saved || saved.key !== draftKey || saved.field !== field || field.value !== saved.value) return;
+    field.setSelectionRange(saved.from, saved.to);
+    if (saved.scroll) field.scrollTop = field.scrollHeight;
+  }, [preview?.text, input, draftKey]);
   useLayoutEffect(() => {
     if (!supported) return;
     function key(e: KeyboardEvent) {

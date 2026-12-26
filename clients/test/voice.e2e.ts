@@ -117,10 +117,22 @@ test(
       await field.press('End');
       await p.keyboard.down('F8');
       await wait('旧文本初稿');
+      // Select all as soon as Esc makes the draft editable, before the next
+      // animation frame. A late caret restore must not undo this new selection.
+      await field.evaluate((el: HTMLTextAreaElement) => {
+        const ready = new MutationObserver(() => {
+          if (el.readOnly) return;
+          ready.disconnect();
+          el.select();
+        });
+        ready.observe(el, { attributes: true, attributeFilter: ['readonly'] });
+      });
       await p.keyboard.press('Escape');
       await p.keyboard.up('F8');
       await wait('旧文本');
-      await field.clear();
+      await field.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => done())));
+      await field.press('Delete');
+      assert.equal(await field.inputValue(), '');
       await button('语音输入').click({ button: 'right' });
       await sheet.getByRole('switch', { name: '定稿后自动发送' }).check();
       await shot('voice-options');
