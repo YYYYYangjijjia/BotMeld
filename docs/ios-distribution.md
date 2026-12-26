@@ -59,6 +59,10 @@ gh workflow run ios-device.yml --ref main -f ref="$(git rev-parse HEAD)" -f note
 
 真机分别长按头像、姓名、时间和预览，确认没有选字手柄、误入会话或松手误操作。分别在长按未完成和置顶菜单已弹出时切到后台，再返回应用，检查可见窗口、滚动、点按与草稿。正常返回不重新加载页面。若页面长时间无响应，检查约 6 秒后原生的「重新载入 BotMeld」按钮能否手动恢复。手动重载前留意尚未保存的表单。模拟视口测试不覆盖系统选字手柄及 WebKit 进程挂起。
 
+用真机短暂锁屏和连续切换应用，分别检查无新消息、有多条新消息、切换网络和撤销授权。健康连接应保留，消息按序且不重复，短暂恢复不显示横幅。持续断网应提示重试，恢复后提示消失。撤销设备授权必须停止同步。模拟事件和 WebKit 测试无法证明系统挂起后连接是否仍然存活。
+
 ### 参考取舍
+
+前台恢复主要参考 T3 Code 的 `HybridTunnelWebView.swift`，恢复时检查通道。OpenMausBot 的可见性刷新和 Agentix 的场景生命周期只覆盖部分行为。结合 Matrix Rust SDK 对恢复同步和迟到响应的测试思路，BotMeld 沿用已有事件序号和分页接口，单独检测实时连接。上述实现均不能保证 iOS 挂起时持续联网。
 
 主要借鉴 T3 Code `3694fff9` 的 `.github/actions/eas-local-build/action.yml` 显式选择 Xcode，BotMeld 直接使用 Capacitor 工程，省去 EAS 账户和签名步骤。Agentix `6397058` 的 `app/project.yml` 适合核对 Web 资源与 iOS 配置，其目标版本和应用能力不同。OpenMausBot `d072227` 的 `scripts/regenerate-mac-feed.mjs` 提供按实际文件生成大小与摘要的思路，桌面更新源不能直接用于手机。Matrix Rust SDK `6345082` 的 `bindings/apple/build_crypto_xcframework.sh` 区分真机和模拟器目标，可复用这项验收标准。以上项目均未直接提供本项目的手机安装与应用源流程。

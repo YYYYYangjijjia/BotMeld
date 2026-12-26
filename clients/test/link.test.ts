@@ -842,6 +842,91 @@ test('phone inspection coalesces per engine and ignores a late result from befor
   assert.equal(requests,3);
 });
 
+test('iOS keeps a healthy socket, catching up missed events without any reconnect state or duplicate', async t => {
+  const {bridge,emit,grant,cmd,chat,replies,admin,app} = await setup(t);
+  cmd('alice','bot',{name:'Alice'});
+  bridge.kind = 'ios';
+  const watch = bridge.watch;
+  const keys: string[] = [];
+  bridge.watch = (key,after,sid) => { keys.push(key); return watch(key,after,sid); };
+  const unblock = Promise.withResolvers<void>();
+  let pages = 0;
+  bridge.replay = async (key,after) => {
+    assert.equal(key, keys[0]);
+    const data = await request<{entries: unknown[]; latest:number}>(admin,'/events?after='+after+'&limit=2');
+    if (++pages === 1) await unblock.promise;
+    return {ok:true, data};
+  };
+  const client = new Client(bridge);
+  t.after(client.start());
+  await until(()=>client.snapshot().status==='pair');
+  await client.connect(grant);
+  await until(()=>!!client.snapshot().timeline);
+  const states = new Set<string>();
+  t.after(client.subscribe(()=>states.add(client.snapshot().status)));
+  client.draft('alice','unsent');
+  emit({kind:'lifecycle',active:false});
+  await chat('alice','while away');
+  await until(()=>replies('alice')[0]?.status==='complete');
+  emit({kind:'lifecycle',active:true});
+  await until(()=>pages===1);
+  await chat('alice','racing with replay');
+  await until(()=>replies('alice')[1]?.status==='complete');
+  const latest = app.store.latest();
+  unblock.resolve();
+  await until(()=>client.snapshot().timeline!.cursor >= latest);
+  const rows = client.snapshot().timeline!.messages;
+  assert.equal(new Set(rows.map(m=>m.id)).size,rows.length);
+  assert.equal(rows.filter(m=>m.source==='user' && m.text==='while away').length,1);
+  assert.equal(rows.filter(m=>m.source==='user' && m.text==='racing with replay').length,1);
+  assert.equal(client.snapshot().drafts.alice.text,'unsent');
+  assert.ok(pages>1);
+  assert.equal(keys.length,1);
+  assert.deepEqual([...states],['ready']);
+});
+
+test('iOS ignores a stale foreground check and replaces a lost socket only once', async t => {
+  const {bridge,emit,grant,cmd,app} = await setup(t);
+  cmd('alice','bot',{name:'Alice'});
+  bridge.kind = 'ios';
+  const watch = bridge.watch;
+  let opened = 0, probes = 0;
+  const first = Promise.withResolvers<void>();
+  bridge.watch = (...args) => { opened++; return watch(...args); };
+  bridge.replay = async (_key,after) => {
+    if (++probes===1) {
+      await first.promise;
+      return {ok:false,error:'unauthorized'};
+    }
+    if (probes===3) return {ok:false,error:'stream_lost'};
+    return {ok:true,data:{entries:app.store.after(after),latest:app.store.latest()}};
+  };
+  const client = new Client(bridge);
+  t.after(client.start());
+  await until(()=>client.snapshot().status==='pair');
+  await client.connect(grant);
+  await until(()=>!!client.snapshot().timeline);
+  const resume = () => {
+    emit({kind:'lifecycle',active:false});
+    emit({kind:'lifecycle',active:true});
+    emit({kind:'lifecycle',active:true});
+  };
+  resume();
+  resume();
+  first.resolve();
+  await first.promise;
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(probes,2);
+  assert.equal(client.snapshot().status,'ready');
+  assert.equal(opened,1);
+  resume();
+  await until(()=>opened===2 && client.snapshot().status==='ready');
+  bridge.replay = async()=>({ok:false,error:'unauthorized'});
+  resume();
+  await until(()=>client.snapshot().status==='locked');
+  assert.equal(opened,2);
+});
+
 test('foreground resume replays the missed range, retains drafts and handles authorized local actions once',async t=>{
   const {bridge,emit,grant,cmd,chat,replies,vault,app}=await setup(t);
   cmd('alice','bot',{name:'Alice'});

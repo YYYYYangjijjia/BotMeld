@@ -73,9 +73,10 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
     const backgrounds: {color:string; appearance:string}[] = [];
     const copied: string[] = [];
     page.on('pageerror', e => errors.push(e));
-    await page.exposeFunction('respond', async ({action, path, body, kind, color, appearance, text}: {
-      action:string; path?:string; body?:string; kind?:string; color?:string; appearance?:string; text?:string;
+    await page.exposeFunction('respond', async ({action, path, body, kind, color, appearance, text, after}: {
+      action:string; path?:string; body?:string; kind?:string; color?:string; appearance?:string; text?:string; after?:string;
     }) => {
+      if (action === 'replay') return request(device.c, '/events?after='+after+'&limit=64');
       if (action === 'copy') copied.push(text!);
       if (action === 'pageBackground') backgrounds.push({color:color!,appearance:appearance!});
       if (action === 'api') return request(device.c, '/' + path, body ? JSON.parse(body) : undefined);
@@ -88,13 +89,20 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
       return null;
     });
     await page.addInitScript({content:adapter.outputFiles[0].text + `
-      let frame;
+      let frame, eventKey;
       window.addEventListener('test-activity', e => frame({kind:'lifecycle',active:e.detail}));
+      window.addEventListener('test-disconnect', () =>
+        frame({kind:'socket',name:'events',state:'closed',key:eventKey,error:'stream_lost'}));
       window.botmeld = fixture.mobilePlatform({
         addListener: async (_, handler) => { frame = handler },
         invoke: async args => {
-          if (args.action === 'watch')
-            setTimeout(() => frame({kind:'socket',name:'events',state:'ready',key:args.key}), 0);
+          if (args.action === 'watch') {
+            eventKey = args.key;
+            setTimeout(() => {
+              frame({kind:'socket',name:'events',state:'ready',key:args.key});
+              window.testReady = (window.testReady || 0) + 1;
+            }, window.testDelay || 0);
+          }
           return {data: await window.respond(args)};
         }
       });
@@ -115,6 +123,37 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
     return {page,shot,errors,backgrounds,copied};
   };
 }
+
+test('iOS foreground stays silent on a healthy stream and transient reconnect, reports sustained loss', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.w.register('anna','Anna');
+  const phone = await phoneFixture(t,s);
+  const {page, errors} = await phone(375,667,'mist',false);
+  await page.locator('.mobile-home').waitFor();
+  await page.waitForFunction(() => Reflect.get(window,'testReady') === 1);
+  await page.evaluate(() => {
+    new MutationObserver(() => {
+      if (document.querySelector('.network')) document.body.dataset.warning = 'shown';
+    }).observe(document.body,{childList:true,subtree:true});
+    for (const detail of [false,true,false,true])
+      window.dispatchEvent(new CustomEvent('test-activity',{detail}));
+  });
+  await page.waitForTimeout(350);
+  assert.equal(await page.evaluate(()=>Reflect.get(window,'testReady')),1);
+  await page.evaluate(() => window.dispatchEvent(new Event('test-disconnect')));
+  await page.waitForFunction(() => Reflect.get(window,'testReady') === 2);
+  assert.equal(await page.locator('body').getAttribute('data-warning'),null);
+  await page.evaluate(() => {
+    Object.assign(window, {testDelay:2400});
+    window.dispatchEvent(new Event('test-disconnect'));
+  });
+  const banner = page.locator('.network').filter({hasText:'连接异常'});
+  await banner.waitFor();
+  await banner.waitFor({state:'hidden'});
+  assert.deepEqual(errors,[]);
+  await page.close();
+});
 
 test('iOS Doubao Search opens an opt-in editor without running a query', async t => {
   const root = mkdtempSync(join(tmpdir(), 'bm-phone-search-'));

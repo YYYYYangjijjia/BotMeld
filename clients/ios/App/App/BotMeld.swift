@@ -336,7 +336,8 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
     private var epoch = 0
     private var pairing = false
     private var sockets = [String: URLSessionWebSocketTask]()
-    private var awaitingPong = false
+    private var probeRevision = 0
+    private var backgrounded = false
     private var keys = [String: String]()
     private var observers: [NSObjectProtocol] = []
     static weak var current: BotMeldPlugin?
@@ -363,8 +364,15 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
         for state in [UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: state, object: nil, queue: .main) { [weak self] _ in
                 let active = state == UIScene.willEnterForegroundNotification
-                self?.frame(["kind":"lifecycle", "active":active])
-                if !active { self?.stop("events"); self?.stop("speech") }
+                guard let self = self else { return }
+                self.backgrounded = !active
+                self.probeRevision += 1
+                self.frame(["kind":"lifecycle", "active":active])
+                if !active {
+                    self.stop("speech")
+                } else if let task = self.sockets["events"], let key = self.keys["events"] {
+                    self.checkStream(task, key: key, immediate: true)
+                }
             })
         }
     }
@@ -385,28 +393,32 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
         completionHandler([.banner, .sound, .list])
     }
     private func stop(_ name: String) {
-        if name == "events" { awaitingPong = false }
+        if name == "events" { probeRevision += 1 }
         keys.removeValue(forKey: name)
         sockets.removeValue(forKey: name)?.cancel(with: .goingAway, reason: nil)
     }
     // A VPN route change may leave an old TCP stream open without a close frame.
-    // Probe only the active event stream. Switching views or backgrounding retires it.
-    private func checkStream(_ task: URLSessionWebSocketTask, key: String) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self, weak task] in
-            guard let self = self, let task = task, self.sockets["events"] === task else { return }
-            if self.awaitingPong {
+    // A suspended timer or late pong cannot retire a newer foreground probe.
+    private func checkStream(_ task: URLSessionWebSocketTask, key: String, immediate: Bool = false) {
+        guard !backgrounded else { return }
+        probeRevision += 1
+        let revision = probeRevision
+        DispatchQueue.main.asyncAfter(deadline: .now() + (immediate ? 0 : 20)) { [weak self, weak task] in
+            guard let self = self, let task = task, self.probeRevision == revision,
+                  self.sockets["events"] === task else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (immediate ? 5 : 20)) { [weak self, weak task] in
+                guard let self = self, let task = task, self.probeRevision == revision,
+                      self.sockets["events"] === task else { return }
                 self.closeStream("events", key: key, error: nil)
-                return
             }
-            self.awaitingPong = true
             task.sendPing { [weak self, weak task] error in
                 DispatchQueue.main.async {
-                    guard let self = self, let task = task, self.sockets["events"] === task else { return }
+                    guard let self = self, let task = task, self.probeRevision == revision,
+                          self.sockets["events"] === task else { return }
                     if let error = error { self.closeStream("events", key: key, error: error) }
-                    else { self.awaitingPong = false }
+                    else { self.checkStream(task, key: key) }
                 }
             }
-            self.checkStream(task, key: key)
         }
     }
     private func closeStream(_ name: String, key: String, error: Error?) {
@@ -656,6 +668,12 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             else { throw Failure("invalid_route") }
             let response = try await network.fetch(pair.origin, path, pair.token, call.getString("body"))
             guard generation == epoch else { throw Failure("not_paired") }
+            return response
+        case "replay":
+            guard let after = Int(text("after")), after >= 0,
+                  let task = sockets["events"], keys["events"] == text("key") else { throw Failure("stream_lost") }
+            let response = try await network.fetch(pair.origin, "events?after=" + String(after) + "&limit=64", pair.token)
+            guard generation == epoch, sockets["events"] === task else { throw Failure("stream_lost") }
             return response
         case "watch":
             let after = text("after"), session = text("session")

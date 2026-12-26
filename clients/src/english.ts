@@ -2910,6 +2910,7 @@ export const english = {
   '历史位置已变动，正在重新同步。': 'History changed. Syncing again.',
   '操作未完成，请稍后重试。': 'Action failed. Try again shortly.',
   '正在重新连接…': 'Reconnecting…',
+  '连接异常，正在尝试重连…': 'Connection interrupted. Retrying…',
   '普通私聊可暂存，恢复后自动发送': 'Private messages will send when you reconnect',
   重连: 'Reconnect',
   收起菜单: 'Collapse menu',

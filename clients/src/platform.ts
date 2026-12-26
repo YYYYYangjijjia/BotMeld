@@ -155,6 +155,7 @@ export interface Platform {
   forget(): Promise<Reply<null>>;
   call(route: Route, params?: Params): Promise<Reply<unknown>>;
   watch(key: string, cursor: number, session?: string): Promise<Reply<null>>;
+  replay?(key: string, cursor: number): Promise<Reply<{ entries: unknown[]; latest: number }>>;
   unwatch(): void;
   subscribe(listen: (event: Frame) => void): () => void;
   readDrafts(): Promise<Reply<string>>;

@@ -56,6 +56,7 @@ export type Outgoing = {
   accepted?: number;
 };
 export type Data = {
+  suspended?: boolean;
   status: 'boot' | 'pair' | 'connecting' | 'ready' | 'offline' | 'locked';
   account?: Connection;
   home?: Home;
@@ -170,6 +171,7 @@ export class Client {
   private inspectedAt = new Map<Member['provider'], number>();
   private cursor = 0;
   private watchKey = '';
+  private replaying?: { through: number };
   private retryDelay = 900;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
   private timer?: ReturnType<typeof setTimeout>;
@@ -184,7 +186,7 @@ export class Client {
   private flushing = false;
   private seen = new Set<string>();
   private presented = new Map<string, string>();
-  private suspended = false;
+  private get suspended() { return !!this.data.suspended; }
   private foreground = true;
   private viewing?: string;
   private reading = new Set<string>();
@@ -229,24 +231,27 @@ export class Client {
   warn = (error?: unknown) => {
     this.patch({ warning: error ? explain(error) : undefined });
   };
-  private cancel() {
+  private cancel(keepStream = false) {
     this.sentPictures.clear();
     this.generation++;
     this.inspections.clear();
-    this.watchKey = '';
+    this.replaying = undefined;
+    if (!keepStream) {
+      this.watchKey = '';
+      this.bridge.unwatch();
+    }
     this.registering = '';
     this.reading.clear();
     this.sendingUnread.clear();
     this.marking.clear();
     this.draftMarks.clear();
-    this.bridge.unwatch();
     clearTimeout(this.timer);
     clearTimeout(this.attentionTimer);
     this.attentionTimer = undefined;
     clearTimeout(this.reconnectTimer);
     this.timer = undefined;
     this.dirty = false;
-    this.changePage();
+    if (!keepStream || this.collecting) this.changePage();
     this.history.invalidate();
     this.history.flush();
   }
@@ -431,9 +436,40 @@ export class Client {
     );
   }
   private async watch() {
+    this.replaying = undefined;
     const key = (this.watchKey = operationId());
     const r = await this.bridge.watch(key, this.cursor, this.data.selected);
     if (key === this.watchKey && !r.ok) this.lost(r.error);
+  }
+  // The socket may have survived while WebKit missed deliveries. Apply live
+  // events in order, remembering only the highest sequence beyond a gap.
+  private async resumeStream() {
+    const key = this.watchKey;
+    const replay = this.replaying = { through: this.cursor };
+    try {
+      do {
+        const after = this.cursor;
+        const response = await this.bridge.replay!(key, after);
+        if (this.replaying !== replay) return;
+        const { entries, latest } = value(response);
+        if (!Number.isSafeInteger(latest) || latest < after || !Array.isArray(entries) ||
+            entries.some((item,i) => (item as Entry)?.seq !== after + i + 1)) throw Error('invalid_cursor');
+        replay.through = Math.max(replay.through, latest);
+        this.receive({ kind: 'batch', key, entries });
+        if (this.replaying !== replay) return;
+        if (this.cursor < replay.through && this.cursor <= after) throw Error('invalid_cursor');
+      } while (this.cursor < replay.through);
+      this.replaying = undefined;
+      this.receive({ kind: 'ready', key });
+    } catch (e) {
+      if (this.replaying !== replay) return;
+      this.replaying = undefined;
+      if (locked.includes(code(e)) || code(e) === 'invalid_cursor') this.lost(e);
+      else {
+        this.patch({status: 'connecting'});
+        await this.watch();
+      }
+    }
   }
   private lost(error: unknown) {
     this.cancel();
@@ -563,11 +599,16 @@ export class Client {
     if (frame.kind === 'voice') return;
     if (frame.kind === 'lifecycle') {
       if (this.suspended === !frame.active) return;
-      this.suspended = !frame.active;
+      this.patch({ suspended: !frame.active });
       if (this.suspended) {
         void this.persist();
-        this.cancel();
-        if (this.data.account) this.patch({ status: 'offline', savingNotifications: false, moreBusy: false });
+        const keep = !!this.bridge.replay && !!this.watchKey && this.data.status === 'ready';
+        this.cancel(keep);
+        if (this.data.account) this.patch({
+          status: keep ? 'ready' : 'offline', savingNotifications: false, moreBusy: false,
+        });
+      } else if (this.watchKey && this.bridge.replay && this.data.status === 'ready') {
+        void this.resumeStream();
       } else if (this.data.home && this.data.account && !this.data.problem) {
         this.patch({ status: 'connecting' });
         void this.watch();
@@ -584,6 +625,7 @@ export class Client {
       this.lost(frame.error);
       return;
     }
+    if (this.suspended) return;
     if (frame.kind === 'ready') {
       this.retryDelay = 900;
       this.patch({ status: 'ready', problem: undefined });
@@ -602,6 +644,10 @@ export class Client {
     for (const entry of frame.entries as Entry[]) {
       if (entry.seq <= this.cursor) continue;
       if (entry.seq !== this.cursor + 1) {
+        if (this.replaying && Number.isSafeInteger(entry.seq)) {
+          this.replaying.through = Math.max(this.replaying.through, entry.seq);
+          continue;
+        }
         this.lost('invalid_cursor');
         return;
       }
@@ -687,7 +733,7 @@ export class Client {
     if (dirty) this.schedule();
   };
   schedule = (ms = 75) => {
-    if (this.data.status !== 'ready') return;
+    if (this.suspended || this.data.status !== 'ready') return;
     this.dirty = true;
     if (this.refreshing || this.timer) return;
     this.timer = setTimeout(() => {
@@ -754,7 +800,7 @@ export class Client {
   // A request can be resolved by another device, a Bot or a newly saved
   // policy. Don't wait for a project board page or let an earlier read win.
   scheduleAttention() {
-    if (this.data.status !== 'ready') return;
+    if (this.suspended || this.data.status !== 'ready') return;
     this.attentionRevision++;
     this.attentionTimer ??= setTimeout(() => void this.refreshAttention(), 95);
   }
@@ -787,7 +833,7 @@ export class Client {
     return this.refresh(false);
   }
   async refresh(force = true) {
-    if (this.data.status !== 'ready') return;
+    if (this.suspended || this.data.status !== 'ready') return;
     if (force) this.pageDirty = true;
     const reading = this.readPage();
     if (this.refreshing) {
@@ -947,7 +993,7 @@ export class Client {
     if (active === this.foreground) return;
     this.foreground = active;
     if (active) this.scheduleAttention();
-    if (this.data.status === 'ready' && this.data.notificationSettings) void this.register();
+    if (!this.suspended && this.data.status === 'ready' && this.data.notificationSettings) void this.register();
   }
   hasNotificationTarget() {
     return !!(this.queuedOpen || this.data.openItem);
@@ -998,7 +1044,7 @@ export class Client {
     }
   }
   private async register() {
-    if (!this.data.notificationSettings || this.data.status !== 'ready') return;
+    if (this.suspended || !this.data.notificationSettings || this.data.status !== 'ready') return;
     const g = this.generation;
     const id = (this.registering = operationId());
     try {
@@ -1147,7 +1193,7 @@ export class Client {
   }
   private syncDrafts() {
     const { home, status } = this.data;
-    if (status !== 'ready' || !home) return;
+    if (this.suspended || status !== 'ready' || !home) return;
     for (const m of home.members) {
       const sid = m.sessionId;
       if (!m.quick || this.marking.has(sid)) continue;
@@ -1362,7 +1408,7 @@ export class Client {
     if (this.flushing) return;
     this.flushing = true;
     try {
-      while (this.data.status === 'ready') {
+      while (!this.suspended && this.data.status === 'ready') {
         const item = this.data.outbox.find((i) => !i.error && i.accepted === undefined);
         if (!item) break;
         const { id, text, sessionId, references } = item;

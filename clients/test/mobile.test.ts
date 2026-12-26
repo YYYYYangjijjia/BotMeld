@@ -118,6 +118,8 @@ test('cold inbox tap, stream replacement, background, keyed audio commands and f
   assert.deepEqual(frames.shift(), { kind: 'openInbox', item: 'request' });
   await platform.watch('old', 20, 'a');
   await platform.watch('new', 36, 'b');
+  await platform.replay!('new',36);
+  assert.deepEqual(commands.at(-1),{action:'replay',key:'new',after:'36'});
   send({ kind: 'socket', name: 'events', key: 'old', state: 'closed' });
   send({ kind: 'socket', name: 'events', key: 'new', state: 'ready' });
   send({ kind: 'socket', name: 'events', key: 'new', state: 'data', text: '{"seq":37}' });

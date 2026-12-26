@@ -120,6 +120,25 @@ function Workspace(props: Props) {
   const online = data.status === 'ready';
   const panes = useLayout(!!current);
   const { narrow, phone, toggleLeft } = panes;
+  const [showPhoneDisconnect, showDisconnect] = useState(false);
+  useEffect(() => {
+    if (!phone || online) {
+      showDisconnect(false);
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      clearTimeout(timer);
+      showDisconnect(false);
+      if (!document.hidden) timer = setTimeout(() => showDisconnect(true), 1800);
+    };
+    check();
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [phone, online]);
   const [notified, ack] = useState(false);
   const pending = data.issues.filter((i) => i.available && !i.automatic);
   // A peer can finish the open approval while this device is showing it.
@@ -242,7 +261,7 @@ function Workspace(props: Props) {
     replaceSheet: (s: Sheet) => changeSheet([s]),
     close,
     back,
-    online,
+    online: online && !data.suspended,
     pending,
     tasks,
     say,
@@ -378,9 +397,9 @@ function Workspace(props: Props) {
       {online && home.maintenance && (
         <div role="status" className="network">{tr('服务器正在准备升级，消息会保留，恢复后自动投递。')}</div>
       )}
-      {!online && (
+      {!online && (!phone || showPhoneDisconnect) && (
         <div role="status" className="network">
-          {data.problem ?? tr('正在重新连接…')}
+          {phone ? tr('连接异常，正在尝试重连…') : data.problem ?? tr('正在重新连接…')}
           <span>{tr("普通私聊可暂存，恢复后自动发送")}</span>
           {window.botmeld?.switchTransport && <button className="link" onClick={() => open({kind:'devices'})}>{tr('切换连接')}</button>}
           <button className="link" onClick={() => void client.connect()}>

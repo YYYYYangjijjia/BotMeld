@@ -247,6 +247,7 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'))
         return { ok: false, error: 'invalid_route' };
       }
     },
+    replay: (key, after) => call('replay', { key, after: String(after) }),
     async watch(next, cursor, session) {
       key = next;
       entries = [];
