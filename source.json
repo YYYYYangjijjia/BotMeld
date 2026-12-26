@@ -1,17 +1,27 @@
 {
   "name": "BotMeld",
   "identifier": "app.botmeld.mobile.source",
-  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.6.30/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.6.33/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   "website": "https://github.com/YYYYYangjijjia/BotMeld",
   "apps": [
     {
       "name": "BotMeld",
       "bundleIdentifier": "app.botmeld.mobile",
       "developerName": "YYYYYangjijjia",
-      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.6.30/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.6.33/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "subtitle": "个人助手、团队与项目",
       "localizedDescription": "连接你自己的 BotMeld Server，查看消息、跟进任务和处理请求。",
       "versions": [
+        {
+          "version": "0.6.33",
+          "buildVersion": "77",
+          "minOSVersion": "15.0",
+          "date": "2026-12-26T12:54:23Z",
+          "localizedDescription": "修复 Worker 手动继续时重复使用旧工具目录的问题。执行失败时，可以从核对提示直达对应消息。服务与状态新增豆包语音包剩余时长，豆包语音和搜索可切换查看，TikHub 余额标明美元。管理设备可查看扩展来源、导出整包并按需导入。建议搭配 Server 0.6.33。",
+          "downloadURL": "https://github.com/YYYYYangjijjia/BotMeld/releases/download/ios-v0.6.33/BotMeld-0.6.33-77-iphoneos-unsigned.ipa",
+          "size": 1701128,
+          "sha256": "7f33b4a5b0a16cbea36b984d583574f2d60e79965826825dede8579ff8894afa"
+        },
         {
           "version": "0.6.30",
           "buildVersion": "74",
