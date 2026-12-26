@@ -47,6 +47,20 @@ function setup(t: TestContext) {
   return { ...s, m, b, command, create, plan, last, advance, call, accept };
 }
 
+test('editing only the title keeps the running Worker and its assignment', async t => {
+  const s = setup(t);
+  const r = s.create();
+  s.advance(60000);
+  const task = s.last().taskId!;
+  await s.app.sweep();
+  await until(() => s.l.task(task).progress);
+  const before = s.plan();
+  const renamed = s.command('edit',{...daily,routineId:r.id,revision:r.revision,title:'Literature review'});
+  assert.deepEqual(s.plan(),{...before,revision:renamed.revision,title:'Literature review'});
+  assert.equal(s.l.task(task).status,'running');
+  assert.equal(s.worker(task).routineId,r.id);
+});
+
 test('each heavy slot dispatches once without the Bot, keeps chat responsive, and verifies prior results and identifiers on demand', async (t) => {
   const s = setup(t);
   const r = s.create();

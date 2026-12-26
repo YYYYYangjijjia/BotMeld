@@ -74,6 +74,7 @@ export type Home = Snapshot & {
   usageStats?: boolean;
   serviceMonitors?: boolean;
   connections?: boolean;
+  webSearchCn?: boolean;
   library?:boolean;
   memberFiles?: boolean;
   fileLinks?: boolean;
@@ -84,6 +85,7 @@ export type Home = Snapshot & {
   serverVersion?: string;
   memoryTools?: boolean;
   dreamPolicy?: boolean;
+  reminderTitles?: boolean;
   nativeSessions?: boolean;
   conversationPins?: boolean;
   conversationUnread?: boolean;

@@ -22,17 +22,23 @@
 
 ## 本地构建与验收留存
 
-Windows、iOS、Server 和后续 Android 各次构建独占目录。托管 Actions 使用每个作业的独立检出与临时目录。开发机上用 [build-run.mjs](../scripts/build-run.mjs) 包装构建命令，参数为 `windows`、`ios`、`server` 或 `android`。例如在仓库根目录执行
+本地 Windows、iOS、Server 及后续 Android 构建、打包、UI 自动化和发布验证统一使用 [build-run.mjs](../scripts/build-run.mjs)。托管 Actions 每个 job 独立检出，在 runner 临时空间工作，仅按清单上传交付件，上传失败尝试保留恢复副本。托管机器回收后无法保留整个现场，失败时查看 Actions 日志及可用的恢复包。
+
+在 Linux 构建机仓库根目录运行。先按锁文件分别准备好 server 和 clients 依赖。每次命令创建独立目录，普通验证成功时立即清理，失败时保留目录及退出状态。进程占用检查默认用 Linux /proc。受限主机可显式用 BM_SUDO_LSOF=1 调用只读 sudo -n /usr/bin/lsof。无法确认空闲时保留。
 
 ```bash
-run=$(node scripts/build-run.mjs build windows -- npm run verify --prefix clients)
+node scripts/build-run.mjs check server -- npm run verify --prefix server
+node scripts/build-run.mjs check windows -- npm run verify --prefix clients
+node scripts/build-run.mjs check ios -- bash -ec 'cd clients && npm run build:ui && node --test test/ios-sheets.e2e.ts'
+run=$(node scripts/build-run.mjs build windows -- npm run dist:win --prefix clients)
 ```
 
-脚本将已跟踪输入的当前版本复制到 `$run/work`，包括未提交的修改。构建前在源目录准备好锁定依赖，临时副本只链接已有的 node_modules，在副本中避免安装或升级依赖。新增源文件需先纳入版本管理。命令可通过 `BM_SOURCE` 定位原仓库，Server 的归档脚本从原仓库运行并将输出写入临时工作目录。临时目录默认在 `~/Codex_Results/BotMeld/tmp/builds`，可用 `BOTMELD_RESULTS` 指定独立结果根。保留失败和未发布的现场。
-
-发布后用 `node scripts/build-run.mjs verify "$run" "$tag" -- <公开验收命令及参数>` 执行该平台的实际验收。脚本先核对构建完成记录、版本、GitHub 公开状态和标签提交。验收命令在 `work` 中运行，可读取 `BM_PUBLIC_TAG`，把必要的无敏感信息摘要、校验值和截图直接写入 `BM_CHECKS`。验收须覆盖上文对应平台的下载和更新检查，任一失败返回非零。只有全部通过才会自动清理本轮临时目录，在 `runs/build-checks/<平台>` 保留最近两轮成功记录和验收材料。
-
-独立设计稿、源码修改、运行数据、升级备份和需长期保存的交付物分别管理，禁止放进临时构建和轮换目录。已有非托管目录及线上发布资产不在清理范围内。
+- 工作副本在本次目录的 work。开发检查复制当前 Git 跟踪输入及新增的源代码和测试文件。正式候选必须基于干净提交。依赖目录以链接复用，禁止在副本中对链接运行 npm ci。需另装依赖时使用独立目录。复用 npm、Playwright 浏览器、Android SDK 与 Gradle 下载缓存，项目构建输出留在本轮。
+- BM_RUN 指向本轮目录。TMPDIR、TMP、TEMP、RUNNER_TEMP 指向本轮 tmp。下载、分片、草稿验证副本、解压、录屏、数据库、工作区和扫描副本放在此处。BM_ASSETS 指向 work/release。安装包和校验文件放这里或 work 下 clients/out、clients/out-ios、clients/out-android 顶层。iOS 的 source.json 单独通过 ios-catalog 核对。
+- 正式发布后先运行 `node scripts/build-run.mjs verify "$run" "$tag" --dry-run`。再用 `node scripts/build-run.mjs verify "$run" "$tag" -- <平台验收命令及参数>` 执行匿名下载和升级验证。前后两次核对 GitHub Release 已公开、版本、标签提交、每个交付件名称、大小及 SHA-256。只有标签、草稿、缺失资产、下载失败、校验或验收失败都保留候选及诊断文件。正式件长期留在 GitHub Release。
+- BM_CHECKS 仅存放必要的无敏感信息的 md、txt、json、sha256、png，合计至多 12 MiB。归档的 verified.json 包含版本、提交、结果、资产摘要和发布时间。runs/build-checks 与 runs/test-checks 分开按平台各留最近两轮。构建目录以名称、所有者、设备、inode、内容清单及占用检查限定，串行保护同轮清理及同平台轮换。
+- 中断后先用 `node scripts/build-run.mjs clean "$run" --dry-run` 看占用字节和通过记录。只有通过记录及资产仍一致才能用 `clean "$run"` 重试。freedBytes 统计本轮移除的独占分配块，不含共享硬链接，重复执行返回零。未确认的目录保留，禁止通配清理。
+- 源码、未提交修改、运行数据、升级回滚备份、签名材料、独立设计原稿均在此目录与轮换规则之外。测试使用 `node --test scripts/version.test.mjs scripts/build-run.test.mjs`，覆盖失败、并行、成功与重复清理。参考 T3 Code 的临时构建目录与 OpenMausBot 的失败证据留存，Agentix 未见等价的公开校验链。
 
 ## Server 交付与回滚
 
@@ -125,5 +131,7 @@ v0.4.4、v0.4.5、v0.4.6 未向客户端发布，原标签不再复用。0.4.5 �
 [0.6.23](release-0.6.23.md) 更新 Windows 和 iOS，改善弹窗过渡、页签横滑与共享板提及输入。随附 Linux Server 归档，运行逻辑与 0.6.18 相同，已部署 0.6.18 的实例无需升级。
 
 [0.6.24](release-0.6.24.md) 联合更新 Windows、iOS 和 Linux Server。支持多条引用、iOS 消息选段复制与引用，调整手机消息菜单与键盘交互。沿用协议 1 和现有数据库。
+
+[0.6.26](release-0.6.26.md) 联合更新三端。新增可选豆包搜索，完善 iOS 会话抽屉、定时任务、图片预览和构建清理。
 
 [0.6.25](release-0.6.25.md) 联合更新 Windows、iOS 和 Linux Server。支持会话图片预览、多图浏览、跨设备手动未读和手机监控概览新布局。沿用协议 1，新增附件预览表。

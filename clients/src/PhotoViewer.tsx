@@ -24,7 +24,7 @@ import {
 } from './photoMotion.ts';
 import './linked-media.css';
 
-export type ImageFile = { name: string; bytes: Uint8Array<ArrayBuffer>; underlay?: string };
+export type ImageFile = { name: string; bytes: Uint8Array<ArrayBuffer>; underlay?: string; src?: string };
 export type SmallImage = { name: string; preview: string; originalSize: number };
 export function hold(action: () => void) {
   let press: undefined | (Point & { at: number; timer: number });
@@ -187,12 +187,13 @@ export function SaveMenu({ file, close, original }: {
 }
 
 type PhotoDrag = Point & {
-  view: Point & { z: number }; at: number; second: boolean; axis?: 'x' | 'y';
+  view: Point & { z: number }; at: number; tap: 'first' | 'second' | 'extra'; axis?: 'x' | 'y';
   sample: Point; time: number; velocity: number;
 };
 export function Photo({ file, move, neighbor, original, progress = 0, retry = false, placeholder, children }: {
   file?: ImageFile | SmallImage; move: (delta: number) => void; original?: () => void; children?: ReactNode;
-  neighbor?: (delta: number) => string | undefined;
+  // A neighbor without a source is loading. No neighbor means the album ends.
+  neighbor?: (delta: number) => { src?: string } | undefined;
   progress?: number; retry?: boolean; placeholder?: string;
 }) {
   const { api, online, phone } = useUI();
@@ -213,12 +214,17 @@ export function Photo({ file, move, neighbor, original, progress = 0, retry = fa
   const canSave = !!file && ((phone && !!(api.platform.savePhoto || api.platform.shareImage)) ||
     (!!api.platform.saveFile && 'bytes' in file));
   const maxZoom = phone ? maxPhoneZoom : 6;
-  const src = file && ('preview' in file ? file.preview : source);
-  const underlay = file && 'bytes' in file ? file.underlay : placeholder;
+  const src = file && ('preview' in file ? file.preview : file.src ?? source);
+  const underlay = file && 'bytes' in file ? file.underlay : undefined;
+  const base = underlay ?? src ?? placeholder;
+  const upgrade = underlay && src !== underlay ? src : undefined;
+  const saveLabel = file && 'bytes' in file && (file.src || underlay);
   const loading = online && !original && file && 'preview' in file;
   const transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.z + ')';
   const area = useRef<HTMLDivElement>(null);
-  const lastTap = useRef<(Point & { timer: number; at: number }) | undefined>(undefined);
+  // A timer means the first tap is waiting to dismiss. Once zoomed, keep
+  // only the last tap's time and position until the burst goes quiet.
+  const lastTap = useRef<(Point & { timer?: number; at: number }) | undefined>(undefined);
   const track = useRef<HTMLDivElement>(null);
   const cancelTap = () => {
     clearTimeout(lastTap.current?.timer);
@@ -226,7 +232,7 @@ export function Photo({ file, move, neighbor, original, progress = 0, retry = fa
   };
   useEffect(() => cancelTap, []);
   useEffect(() => {
-    if (!file || 'preview' in file) return () => touch.cancel();
+    if (!file || 'preview' in file || file.src) return () => touch.cancel();
     const url = URL.createObjectURL(new Blob([file.bytes], { type: mime(file.name) }));
     setSource(url);
     return () => {
@@ -293,6 +299,7 @@ export function Photo({ file, move, neighbor, original, progress = 0, retry = fa
     // Lock the gesture once it leaves the tap radius, even if it returns.
     if (!a.axis) {
       if (distance(a, p) < tapSlop) return 0;
+      spring(false);
       a.axis = Math.abs(dy) > 1.12 * Math.abs(dx) ? 'y' : 'x';
     }
     const excess = change(a.view.z, a.view.x + dx, a.view.y + dy);
@@ -312,13 +319,18 @@ export function Photo({ file, move, neighbor, original, progress = 0, retry = fa
     const viewer = area.current?.closest<HTMLElement>('.photo-view');
     if (!viewer) return;
     const ratio = Math.min(1, y / (viewer.clientHeight * .52));
+    // Cancel an earlier snap-back in the same style update as the drag.
+    viewer.toggleAttribute('data-snap-back', y === 0);
     viewer.style.setProperty('--photo-drag', y + 'px');
     viewer.style.setProperty('--photo-scale', String(1 - ratio * .26));
-    viewer.style.setProperty('--photo-shade', String(1 - ratio * .88));
+    // Fade the fixed backdrop faster than the photo shrinks. At the
+    // dismissal threshold the chat should already be visible behind it.
+    const shade = Math.max(0, 1 - y / Math.min(170, viewer.clientHeight * .21));
+    viewer.style.setProperty('--photo-shade', String(shade * shade));
   }
   function resetPull() {
     spring(true);
-    slide(0);
+    if (pull && matchMedia('(prefers-reduced-motion: reduce)').matches) slide(0);
     pullDown(0);
   }
   function cancelPointer(e: PointerEvent) {
@@ -341,22 +353,26 @@ export function Photo({ file, move, neighbor, original, progress = 0, retry = fa
           if (e.deltaY) resize(liveView.current.z * (e.deltaY > 0 ? 1 / 1.2 : 1.2));
         }}
         onContextMenu={canSave ? touch.handlers.onContextMenu : e => e.preventDefault()}
-        onDoubleClick={phone ? undefined : e => toggleZoom({ x: e.clientX, y: e.clientY })}
+        onDoubleClick={phone ? undefined : e => {
+          if (e.detail <= 2) toggleZoom({ x: e.clientX, y: e.clientY });
+        }}
         onPointerDown={(e) => {
           if (switching || e.button !== 0 || points.current.size >= 2 || (e.target as Element).closest('button')) return;
-          spring(false);
           e.currentTarget.setPointerCapture(e.pointerId);
           const p = { x: e.clientX, y: e.clientY };
           points.current.set(e.pointerId, p);
           const last = lastTap.current;
-          const second = !!last && e.timeStamp - last.at <= doubleTapDelay && distance(p, last) < 32;
+          const tap = last && e.timeStamp - last.at <= doubleTapDelay && distance(p, last) < 32
+            ? last.timer === undefined ? 'extra' : 'second'
+            : 'first';
           cancelTap();
           if (points.current.size === 1) {
-            start.current = { ...p, view: liveView.current, at: e.timeStamp, second, sample: p, time: e.timeStamp, velocity: 0 };
+            start.current = { ...p, view: liveView.current, at: e.timeStamp, tap, sample: p, time: e.timeStamp, velocity: 0 };
             if (canSave) touch.handlers.onPointerDown(e);
           } else {
             start.current = undefined;
             touch.cancel();
+            spring(false);
             slide(0);
             pullDown(0);
             const [a, b] = points.current.values();
@@ -377,8 +393,11 @@ export function Photo({ file, move, neighbor, original, progress = 0, retry = fa
             change(z, next.x, next.y);
           } else if (start.current) {
             const a = start.current, extra = pan(a, p, e.timeStamp);
-            if (phone && a.axis === 'x') slide(neighbor ? extra : 32 * Math.tanh(extra / 96));
-            if (phone && a.axis === 'y') pullDown(Math.max(0, extra));
+            if (phone && a.axis === 'x') slide(neighbor?.(extra < 0 ? 1 : -1) ? extra : 32 * Math.tanh(extra / 96));
+            if (phone && a.axis === 'y') {
+              slide(0);
+              pullDown(Math.max(0, extra));
+            }
           }
         }}
         onPointerCancel={cancelPointer}
@@ -395,8 +414,8 @@ export function Photo({ file, move, neighbor, original, progress = 0, retry = fa
           if (dismiss && a.axis === 'y' && extra > 0 &&
               (extra > e.currentTarget.clientHeight * .16 || flick)) return dismiss();
           const threshold = a.view.z > 1 ? 58 : 42;
-          if (neighbor && a.axis === 'x' && (Math.abs(extra) > threshold || flick)) {
-            const delta = extra < 0 ? 1 : -1;
+          const delta = extra < 0 ? 1 : -1;
+          if (a.axis === 'x' && (Math.abs(extra) > threshold || flick) && neighbor?.(delta)) {
             if (!phone || !track.current || matchMedia('(prefers-reduced-motion: reduce)').matches) return move(delta);
             switchingTo(true);
             const finish = track.current.animate(
@@ -407,30 +426,41 @@ export function Photo({ file, move, neighbor, original, progress = 0, retry = fa
           }
           resetPull();
           if (dismiss && !a.axis && elapsed <= tapDuration) {
-            if (a.second && file) toggleZoom(a);
-            else lastTap.current = { x: a.x, y: a.y, at: e.timeStamp, timer: window.setTimeout(dismiss, doubleTapDelay) };
+            const tap = { x: a.x, y: a.y, at: e.timeStamp };
+            if (a.tap === 'first') lastTap.current = { ...tap, timer: window.setTimeout(dismiss, doubleTapDelay) };
+            else {
+              if (a.tap === 'second' && base) toggleZoom(a);
+              lastTap.current = tap;
+            }
           }
         }}
       >
-        <div className="photo-track" ref={track} style={{transform:'translateX(' + pull + 'px)'}}>
-        {underlay && <img src={underlay} alt="" aria-hidden draggable={false} style={{ transform }} />}
-        {!file && children}
-        {broken && !underlay
+        <div className="photo-track" ref={track} style={{transform:'translateX(' + (rebound ? 0 : pull) + 'px)'}}
+          onTransitionEnd={e => {
+            // Keep the adjacent photo painted until it slides out of view.
+            if (rebound && e.target === e.currentTarget && e.propertyName === 'transform') slide(0);
+          }}>
+        {!file && !base && children}
+        {broken
           ? tr('原图暂时无法显示')
-          : src && file && (
+          : base && (
               <img
-                src={src}
-                className={underlay ? 'photo-upgrade' : undefined}
-                onLoad={e => { if (underlay) e.currentTarget.dataset.ready = ''; }}
+                src={base}
+                onLoad={e => { e.currentTarget.dataset.ready = ''; }}
                 onError={() => fail(true)}
-                alt={file.name}
+                alt={upgrade ? '' : file?.name ?? ''}
+                aria-hidden={upgrade ? true : undefined}
                 draggable={false}
                 style={{ transform }}
               />
             )}
-        {pull !== 0 && neighbor && (
+        {upgrade && file && (
+          <img className="photo-upgrade" src={upgrade} alt={file.name} draggable={false}
+            onLoad={e => { e.currentTarget.dataset.ready = ''; }} style={{ transform }} />
+        )}
+        {adjacent && (
           <div className="photo-adjacent" aria-hidden style={{ left: pull < 0 ? '100%' : '-100%' }}>
-            {adjacent ? <img src={adjacent} alt="" draggable={false} /> : <LoaderCircle className="spin" />}
+            {adjacent.src ? <img src={adjacent.src} alt="" draggable={false} /> : <LoaderCircle className="spin" />}
           </div>
         )}
         </div>
@@ -460,9 +490,9 @@ export function Photo({ file, move, neighbor, original, progress = 0, retry = fa
           </button>
         )}
         {canSave && !phone && (
-          <button className={underlay ? 'photo-save' : undefined} aria-label={tr('保存副本')} onClick={() => setMenu(true)}>
+          <button className={saveLabel ? 'photo-save' : undefined} aria-label={tr('保存副本')} onClick={() => setMenu(true)}>
             <Download />
-            {underlay && tr('保存副本')}
+            {saveLabel && tr('保存副本')}
           </button>
         )}
       </div>

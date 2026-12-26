@@ -16,12 +16,12 @@ const purposes: Record<string, string> = {
   native_history_list: '历史原生会话 归档索引 查找旧线程 archived native sessions',
   native_history_read: '查阅已归档原生会话 历史执行记录 read archived execution history',
   work_delegate: '团队协作 委派成员 多引擎独立复核 delegate review worker',
-  work_list: '任务进度 成员目录 team status',
+  work_list: '任务进度 成员目录 定时计划 team status schedules',
   bot_propose: '创建常驻助手 增加团队成员 新建 Bot propose permanent team member',
   native_binding_propose: '关联 绑定已有原生会话 link existing native thread',
   work_routine: '定期任务 周报 schedule recurring',
   device_notify: '设备 系统通知 手机 电脑 send local system notification',
-  work_remind: '定时提醒 reminder',
+  work_remind: '定时提醒 修改提醒 取消提醒 reminder edit cancel',
   board_read: '项目共享板 project board',
   board_directory: '项目职责 事件 订阅表 project duties incidents',
   board_subscribe: '订阅 有效期 主责 协同 候补 subscription',
@@ -250,6 +250,7 @@ export class Discovery {
         name: t.name,
         owner: t.service,
         description: brief(t.description, 135),
+        keywords: t.name === 'web_search_cn' ? '豆包搜索 Doubao search 中文互联网 国内政府 监管机构 中国政府网 官方网站 官方原文 国内政策 国内公告 原始公告 学术会议 中国大陆 中文新闻 国内新闻 中国高校 生活攻略 消费评价 政策原文' : undefined,
         use: 'tool_info → tool_call',
         version: t.version,
       });
@@ -315,6 +316,11 @@ export class Discovery {
           return [];
         const terms = [item.name, item.description, item.keywords, item.owner].filter(Boolean).join(' ');
         let weight = score(terms);
+        if (item.name === 'web_search_cn' && item.kind === 'tool') {
+          const domestic = /豆包搜|doubao (?:web )?search|web_search_cn|国内(?:官方|官网|公告|政策|新闻|高校|会议|产品|消费|服务|网站|信息|互联网)|中国(?:大陆|政府|高校)|政府网|官网原文|官方原文|政策公告|学术会议|生活攻略|中文(?:互联网|新闻)|china government|chinese web/i.test(query);
+          if (auto && (!domestic || /(?:不用|不要|禁止|无需)(?:再)?(?:搜索|联网|使用豆包)|仅用原生/.test(query))) return [];
+          if (domestic) weight = Math.max(weight, 9);
+        }
         if (weight < (auto ? 5 : 2)) return [];
         if (item.kind === 'system') weight -= 2;
         if (item.ownerId === m.id || (m.scope.kind === 'project' && item.ownerId === m.scope.id)) weight++;

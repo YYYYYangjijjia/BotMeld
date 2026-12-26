@@ -53,6 +53,21 @@
   flex-direction: column-reverse;
 }
 .composer-area:has(.phone-composer) > .column { flex: none; width: 100%; }
+/* A resized WebView can be shorter than the draft plus the fixed controls.
+   Pass the available height through the column so the text scrolls inside
+   the rounded frame. Keep the outer scroller for notices above the form. */
+html[data-platform=ios] .composer-area:has(.phone-composer) {
+  max-height: 61%;
+  & > .column:has(> .phone-composer:only-child) {
+    flex-shrink: 1;
+    min-height: 0;
+  }
+  & .phone-composer {
+    min-height: 0;
+    overflow-y: auto;
+    & > .row { flex: none; }
+  }
+}
 .phone-composer .composer-buttons { gap: 9px; }
 .phone-composer .composer-buttons :is(.send, .phone-plus) {
   width: 42px;
@@ -91,12 +106,11 @@
 }
 .phone-composer .voice-pad svg { color: var(--accent); }
 .phone-composer .voice-pad:active { background: var(--ring); }
-html[style*="--viewport-height"]:not([data-sheet-keyboard]) .phone-composer {
+html[style*="--viewport-height"]:not([data-sheet-keyboard]) .phone-composer,
+html[data-platform=ios] .composer-area .phone-composer:focus-within {
   padding-block: 4px;
   gap: 2px;
-}
-html[style*="--viewport-height"]:not([data-sheet-keyboard]) .phone-composer .composer-buttons :is(.send, .phone-plus, .voice-pad) {
-  height: 38px;
+  & .composer-buttons :is(.send, .phone-plus, .voice-pad) { height: 38px; }
 }
 .phone-actions.sheet {
   width: min(100%, 540px);

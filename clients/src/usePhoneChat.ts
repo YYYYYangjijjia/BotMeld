@@ -1,20 +1,22 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { horizontalPan, onPhoneBackground } from './usePhoneSwipe.ts';
 
 type View = 'home' | 'chat';
 type Stroke = {
   x: number; y: number; width: number; last: number; at: number; speed: number; offset?: number;
+  rail?: boolean;
 };
 
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const blocked = () => document.querySelector('dialog[open], .voice-room') || window.getSelection()?.isCollapsed === false;
+const blocked = () => document.querySelector('dialog[open], .voice-room, [data-message-body=select]') || window.getSelection()?.isCollapsed === false;
 
-function ownsSwipe(target: Element, stage: Element) {
-  if (target.closest('input, textarea, select, [contenteditable=true], [role=slider], .voice-pad, .sent-strip, video, audio')) return true;
-  // A right swipe first scrolls a wide table or code block back to its start.
+function ownsSwipe(target: Element, stage: Element, dx: number) {
+  // The photo strip has its own pointer gesture, including edge resistance.
+  if (target.closest('.phone-composer, input, textarea, select, [contenteditable], [role=slider], .voice-pad, .sent-strip, video, audio')) return true;
   for (let el: Element | null = target; el && el !== stage; el = el.parentElement) {
-    if (el.scrollLeft > 2 && el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX))
+    const extent = el.scrollWidth - el.clientWidth;
+    if (extent > 2 && (dx < 0 ? el.scrollLeft < extent - 2 : el.scrollLeft > 2) && /auto|scroll/.test(getComputedStyle(el).overflowX))
       return true;
   }
   return false;
@@ -24,8 +26,10 @@ function ownsSwipe(target: Element, stage: Element) {
 // the shade move, without rendering the message history on each touchmove.
 export function usePhoneChat(
   workspace: RefObject<HTMLDivElement | null>, view: View | undefined, active: boolean,
-  session: string | undefined, returnsHome: boolean, navigateBack: () => void,
+  session: string | undefined, returnsHome: boolean, navigateBack: () => void, enableRail: boolean,
 ) {
+  const [rail, setRail] = useState<'moving' | 'open'>();
+  const toggle = useRef<(open: boolean) => void>(undefined);
   const previous = useRef(view);
   const latest = useRef(navigateBack);
   const pop = useRef<() => void>(undefined);
@@ -38,6 +42,9 @@ export function usePhoneChat(
     const stage = root.querySelector<HTMLElement>(':scope > .stage')!;
     const home = root.querySelector<HTMLElement>(':scope > .home-layer')!;
     const shade = home.querySelector<HTMLElement>('.chat-shade')!;
+    const drawer = root.querySelector<HTMLElement>(':scope > .bot-rail');
+    const dim = root.querySelector<HTMLElement>(':scope > .bot-dim');
+    let expanded = false;
     const surfaces = [stage, home, shade];
     const position = () => stage.getBoundingClientRect().left - root.getBoundingClientRect().left;
     const progress = (s: Stroke) => Math.min(1, Math.max(0, (s.last + (s.offset ?? 0)) / s.width));
@@ -61,12 +68,45 @@ export function usePhoneChat(
       stage.style.removeProperty('transform');
       home.style.removeProperty('transform');
       shade.style.removeProperty('opacity');
+      drawer?.style.removeProperty('transform');
+      dim?.style.removeProperty('opacity');
     };
     const reset = () => {
       stop();
       stroke = undefined;
       leaving = false;
       clearStyles();
+      setRail(expanded ? 'open' : undefined);
+    };
+    const railFrame = (p: number, width: number) => [
+      { transform: 'translate3d(' + -p * width + 'px,0,0)' },
+      { transform: 'translate3d(' + (1 - p) * 100 + '%,0,0)' },
+      { opacity: String(p) },
+    ];
+    const dismissKeyboard = () => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    };
+    const settleRail = (from: number, open: boolean) => {
+      if (!drawer || !dim) return;
+      expanded = open;
+      const width = drawer.offsetWidth;
+      const to = Number(open);
+      reset();
+      if (reduced() || from === to) return;
+      setRail(open ? 'open' : 'moving');
+      const a = railFrame(from, width), b = railFrame(to, width);
+      animations = [stage, drawer, dim].map((el,i) => el.animate([a[i], b[i]], {
+        duration: 235, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'both',
+      }));
+      animations[0].onfinish = () => {
+        stop();
+        setRail(open ? 'open' : undefined);
+      };
+    };
+    if (drawer) toggle.current = open => {
+      if (leaving || (open && blocked())) return;
+      if (open) dismissKeyboard();
+      settleRail(Math.max(0, -position() / drawer.offsetWidth), open);
     };
     const slide = (from: number, to: number, duration: number) => {
       stop();
@@ -90,6 +130,7 @@ export function usePhoneChat(
     if (push && !reduced()) slide(1, 0, 280);
     pop.current = () => {
       if (leaving) return;
+      if (expanded) return toggle.current?.(false);
       if (!returnsHome || reduced()) return latest.current();
       stroke = undefined;
       slide(position() / stage.clientWidth, 1, 260);
@@ -97,7 +138,8 @@ export function usePhoneChat(
     const start = (e: TouchEvent) => {
       if (leaving) return;
       if (stroke) reset();
-      if (e.touches.length !== 1 || !(e.target instanceof Element) || blocked() || ownsSwipe(e.target, stage)) return;
+      if (e.touches.length !== 1 || !(e.target instanceof Element) || blocked()) return;
+      if (!(expanded ? drawer?.contains(e.target) || dim === e.target : stage.contains(e.target))) return;
       const {clientX:x, clientY:y} = e.touches[0];
       stroke = {x, y, last:0, speed:0, at:e.timeStamp, width:stage.clientWidth};
     };
@@ -111,17 +153,37 @@ export function usePhoneChat(
           if (Math.abs(dy) >= 18) stroke = undefined;
           return;
         }
-        if (dx < 0) { stroke = undefined; return; }
+        if ((!expanded && ownsSwipe(e.target as Element, stage, dx)) || (dx < 0 && !drawer)) {
+          stroke = undefined;
+          return;
+        }
         // Catch an unfinished push or snap-back at its rendered position.
-        s.offset = animations.length ? position() : 0;
+        s.rail = expanded || dx < 0;
+        s.offset = animations.length || expanded ? position() : 0;
         stop();
-        if (returnsHome && !reduced()) root.dataset.chatMotion = 'drag';
+        clearStyles();
+        if (s.rail) {
+          s.width = drawer!.offsetWidth;
+          if (!expanded) dismissKeyboard();
+          if (!expanded && !reduced()) setRail('moving');
+        } else {
+          setRail(undefined);
+          if (returnsHome && !reduced()) root.dataset.chatMotion = 'drag';
+        }
       }
       e.preventDefault();
       const dt = e.timeStamp - s.at;
       if (dt > 0) s.speed = (dx - s.last) / dt;
       s.last = dx;
       s.at = e.timeStamp;
+      if (s.rail) {
+        if (!reduced()) {
+          const p = Math.max(0, Math.min(1, -(dx + s.offset) / s.width));
+          const next = railFrame(p, s.width);
+          [stage, drawer!, dim!].forEach((el,i) => Object.assign(el.style, next[i]));
+        }
+        return;
+      }
       if (!returnsHome || reduced()) return;
       const current = frame(progress(s));
       surfaces.forEach((el,i) => Object.assign(el.style, current[i]));
@@ -132,6 +194,11 @@ export function usePhoneChat(
       if (s?.offset === undefined) return;
       if (e.cancelable) e.preventDefault();
       if (blocked()) return reset();
+      if (s.rail) {
+        const p = Math.max(0, Math.min(1, -(s.last + s.offset) / s.width));
+        const flick = Math.abs(s.last) >= 16 && e.timeStamp - s.at <= 90 && Math.abs(s.speed) >= .38;
+        return settleRail(p, flick ? s.speed < 0 : expanded ? p > .68 : p >= .32);
+      }
       const p = progress(s);
       const commit = p >= .32 || (s.last >= 24 && e.timeStamp - s.at <= 90 && s.speed >= .45);
       // Another chat or a work panel in history owns its own return path.
@@ -145,19 +212,22 @@ export function usePhoneChat(
     const cancel = () => { if (stroke) reset(); };
     const controller = new AbortController();
     const {signal} = controller;
-    stage.addEventListener('touchstart', start, {signal, passive:true});
-    stage.addEventListener('touchmove', move, {signal, passive:false});
-    stage.addEventListener('touchend', end, {signal, passive:false});
-    stage.addEventListener('touchcancel', cancel, {signal});
-    stage.addEventListener('pointercancel', cancel, {signal});
+    root.addEventListener('touchstart', start, {signal, passive:true});
+    root.addEventListener('touchmove', move, {signal, passive:false});
+    root.addEventListener('touchend', end, {signal, passive:false});
+    root.addEventListener('touchcancel', cancel, {signal});
+    root.addEventListener('pointercancel', cancel, {signal});
     const off = onPhoneBackground(reset);
     window.addEventListener('blur', reset, {signal});
     return () => {
+      toggle.current = undefined;
+      expanded = false;
       pop.current = undefined;
       controller.abort();
       off();
       reset();
     };
-  }, [workspace, view, active, session, returnsHome]);
-  return () => pop.current ? pop.current() : latest.current();
+  }, [workspace, view, active, session, returnsHome, enableRail]);
+  return { rail, openRail: () => toggle.current?.(true), closeRail: () => toggle.current?.(false),
+    chatBack: () => pop.current ? pop.current() : latest.current() };
 }

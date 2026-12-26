@@ -18,6 +18,8 @@ const errors: Record<string, string> = translated({
   mcp_protocol: '服务响应不符合协议或包含敏感信息。',
   mcp_unavailable: '无法连接服务，请检查地址和服务状态。',
   mcp_rate_limited: '服务请求受限，请稍后再试。',
+  invalid_search: '请检查豆包搜索的凭据和缓存设置。',
+  mcp_quota: '搜索额度不足，请检查火山引擎账户。',
   mcp_auth: '认证失败，请在服务连接中更新凭据并重新测试。',
   connection_unknown: '连接已移除或不可用。',
   stale_connection: '连接已变更，请刷新并核对工具权限。',

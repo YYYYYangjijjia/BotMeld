@@ -457,6 +457,7 @@ function Reminder({ alert, unread }: { alert: Alert; unread: boolean }) {
   const { client, current, open, focus, online, answer } = useUI();
   const { run, busy } = useAction();
   const { card, issue } = alert;
+  const name = card?.title ?? card?.routineTitle;
   const title = issue ? (issue.reason === 'routine_invalid' ? tr('周期任务已停止') : tr('本次周期任务未执行'))
     : card.trial ? tr('试运行提醒') : card.routineId ? tr('周期提醒') : locale() === 'en' ? 'Scheduled reminder' : tr('定时提醒');
   const Icon = issue ? CircleAlert : card.routineId ? BellRing : AlarmClock;
@@ -476,7 +477,7 @@ function Reminder({ alert, unread }: { alert: Alert; unread: boolean }) {
       className={'timer-alert' + (issue ? ' caution' : '')}>
       <div className="timer-alert-head">
         <span className="timer-glyph"><Icon size={14} aria-hidden /></span>
-        <strong>{title}{card?.routineTitle && ' · ' + card.routineTitle}</strong>
+        <strong>{title}{name && name !== card?.text && ' · ' + name}</strong>
         {unread && <span className="timer-dot" aria-label={tr('未读')} role="img" />}
         <Time at={card?.at ?? issue?.at} />
         {card && <CopyButton text={card.text} />}
@@ -618,6 +619,8 @@ export function Messages() {
     (i) => i.sessionId === selected && !timeline?.messages.some((m) => m.id === i.id),
   );
   const canPage = data.status === 'ready' && !data.historyPending;
+  // Tool rows can be numerous. Count chat messages, not timeline events.
+  const warmFrom = timeline?.messages.at(-10)?.seq ?? 0;
   const showUnread = !!(canPage && ui.home.timelineReminders && unread.length);
   const inset = useRef<number>(undefined);
   useLayoutEffect(() => {
@@ -762,7 +765,8 @@ export function Messages() {
               {timeline.limited && <small>{tr("操作记录仅显示最近一部分")}</small>}
               {!items.length && !pending.length && !active && <Greeting />}
               {items.flatMap((b, i) => [
-                <div key={b.earlier ? 'earlier:' + b.seq : b.alert ? anchorOf(b.alert) : b.message ? 'message:' + b.message.id : 'step:' + b.seq}>
+                <div key={b.earlier ? 'earlier:' + b.seq : b.alert ? anchorOf(b.alert) : b.message ? 'message:' + b.message.id : 'step:' + b.seq}
+                  data-preload-images={b.seq >= warmFrom || undefined}>
                   {(!i || day(b.at) !== day(items[i - 1].at)) && <div className="day">{day(b.at)}</div>}
                   {b.earlier ? (
                     <EarlierTimers cards={b.earlier} unread={unreadIds} onToggle={() => {

@@ -29,11 +29,11 @@
 ```sh
 npm ci --prefix server
 npm ci --prefix clients
-npm run verify --prefix clients
-npm run dist:win --prefix clients
+node scripts/build-run.mjs check windows -- npm run verify --prefix clients
+run=$(node scripts/build-run.mjs build windows -- npm run dist:win --prefix clients)
 ```
 
-默认输出 `clients/out/`。可用 `BOTMELD_OUTPUT` 指定独立目录。建议每次发布用空目录，避免混入上一版文件。`ELECTRON_ZIP_DIR` 支持复用已下载的官方 Electron ZIP，打包前核对预置 SHA-256。脚本固定 `publish: never`。
+本地候选在 `$run/work/clients/out`。公布并核对安装升级后按[受管目录验收](versioning.md#本地构建与验收留存)清理。本机示例使用 Linux 构建机，Windows 托管任务沿用每次独立的 runner。
 
 | 产物 | 用途 |
 | --- | --- |
@@ -50,13 +50,12 @@ npm run dist:win --prefix clients
 在已安装两端依赖的 Linux 环境中执行。桌面用例使用隔离数据、回环服务和可控引擎端点。无显示器时需要 Xvfb。使用实际 ZIP 的绝对路径，再运行同一套测试，确认打包后的应用也能连接服务。
 
 ```sh
-npm run verify --prefix server
-npm run verify --prefix clients
-xvfb-run -a --server-args="-screen 0 1640x1100x24" npm run test:desktop --prefix clients
-zip_path="$(pwd)/clients/out/BotMeld-0.3.1-windows-x64.zip"
-check_dir="$(mktemp -d)"
-unzip -p "$zip_path" BotMeld/resources/app.asar > "$check_dir/app.asar" &&
-  BM_TEST_ASAR="$check_dir/app.asar" xvfb-run -a --server-args="-screen 0 1640x1100x24" npm run test:desktop --prefix clients
+node scripts/build-run.mjs check server -- npm run verify --prefix server
+node scripts/build-run.mjs check windows -- xvfb-run -a --server-args="-screen 0 1640x1100x24" npm run test:desktop --prefix clients
+export ZIP_PATH="$run/work/clients/out/BotMeld-$(node scripts/version.mjs)-windows-x64.zip"
+node scripts/build-run.mjs check windows -- bash -ec '
+  unzip -p "$ZIP_PATH" BotMeld/resources/app.asar > "$TMPDIR/app.asar"
+  BM_TEST_ASAR="$TMPDIR/app.asar" xvfb-run -a --server-args="-screen 0 1640x1100x24" npm run test:desktop --prefix clients'
 ```
 
 完整检查包括 PowerShell 连接助手用例，需要可执行的 `pwsh`。另见[真实 Codex 验收](../server/README.md#本地验收)。以上复测使用 Linux Electron，不能验证 NSIS 安装、Windows 通知、凭据保管及输入法。仍需在 Windows 机器上测试。

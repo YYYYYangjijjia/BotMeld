@@ -320,6 +320,7 @@ export class Inbox {
         }
         return;
       case 'board.routine':
+        if (e.renamed) return;
         if (e.status === 'invalid') open('routine:' + e.id, 'reminder', { reason: 'routine_invalid' });
         else close('routine:' + e.id);
         if (e.blocked) open('routine-blocked:' + e.id, 'reminder', { reason: 'routine_blocked' });
@@ -407,6 +408,7 @@ export class Inbox {
       projectId: a.native?.projectId ?? (task?.scope.kind === 'project' ? task.scope.id : undefined),
       botId,
       reminder: hidden ? undefined : reminder?.text,
+      reminderTitle: hidden ? undefined : reminder?.title,
       sessionId: destination,
       requestRevision: request?.revision,
       phase: request?.phase,

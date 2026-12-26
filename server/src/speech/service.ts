@@ -4,7 +4,7 @@ import { Fault, record, safeId } from '../common.ts';
 import type { Devices, Peer } from '../devices.ts';
 import type { Ledger } from '../work/ledger.ts';
 import { fields } from '../work/model.ts';
-import { checkSpeech, createSession, frame, openDoubao, providerError, Transcript } from './doubao.ts';
+import { checkSpeech, createSession, frame, openDoubao, providerError, speechModel, Transcript } from './doubao.ts';
 import { SpeechSettings, hotwords, type SpeechStatus } from './settings.ts';
 
 export type SpeechOptions = {
@@ -29,7 +29,7 @@ class Dictation {
   private readonly settings: SpeechSettings;
   private readonly connect: typeof openDoubao;
   private readonly client: WebSocket;
-  private readonly release: () => void;
+  private readonly release: (completed: boolean, durationMs?: number) => void;
   private readonly transcript = new Transcript();
   private upstream?: WebSocket;
   private phase: 'waiting' | 'opening' | 'recording' | 'finishing' | 'closed' = 'waiting';
@@ -39,7 +39,7 @@ class Dictation {
   private started = 0;
   private bytes = 0;
   private frames = 0;
-  constructor(client: WebSocket, settings: SpeechSettings, connect: typeof openDoubao, release: () => void) {
+  constructor(client: WebSocket, settings: SpeechSettings, connect: typeof openDoubao, release: Dictation['release']) {
     this.client = client;
     this.settings = settings;
     this.connect = connect;
@@ -67,7 +67,7 @@ class Dictation {
     this.phase = 'closed';
     clearTimeout(this.timer);
     clearTimeout(this.duration);
-    this.release();
+    this.release(completed, this.transcript.durationMs);
     const upstream = this.upstream;
     if (completed && upstream?.readyState === WebSocket.OPEN) {
       upstream.close();
@@ -180,6 +180,7 @@ class Dictation {
 // No recording, transcript, authorization or word list goes into the journal.
 // Each socket owns one utterance session and is cancelled on device revocation.
 export class SpeechService {
+  lastDictation?: ServiceReading['lastDictation'];
   private readonly settings: SpeechSettings;
   private readonly connect: typeof openDoubao;
   private readonly billing?: BillingAuth;
@@ -195,7 +196,7 @@ export class SpeechService {
         checkSpeech(this.connect, apiKey, hints.delay, current),
         volcBalance(this.billing, AbortSignal.any([current, AbortSignal.timeout(5000)])),
       ]);
-      return { ...base, state: controller.signal.aborted ? 'busy' : state, billing };
+      return { ...base, state: controller.signal.aborted ? 'busy' : state, speechModel, billing };
     } catch (e) {
       return {
         ...base,
@@ -242,6 +243,7 @@ export class SpeechService {
         .run(project, JSON.stringify(record));
       this.settings.renewed();
     } else if (this.settings.save(peer, input)) {
+      this.lastDictation = undefined;
       for (const session of this.active.values()) session.stop('speech_cancelled');
     }
     const status = this.settings.status(peer);
@@ -264,7 +266,10 @@ export class SpeechService {
     this.checking?.abort();
     this.active.set(
       peer.id,
-      new Dictation(client, this.settings, this.connect, () => this.active.delete(peer.id)),
+      new Dictation(client, this.settings, this.connect, (completed, durationMs) => {
+        this.active.delete(peer.id);
+        if (completed) this.lastDictation = durationMs === undefined ? undefined : { at: Date.now(), durationMs };
+      }),
     );
   }
   close() {

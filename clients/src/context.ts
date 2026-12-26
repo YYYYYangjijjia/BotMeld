@@ -34,15 +34,15 @@ export type PanelRoute = {
   full: boolean;
 };
 // Tapping and swiping a tab open the same root, without carrying file details
-// into another view. Project members always reopen on the collaboration map.
+// into another view. Members and Workers both reopen on the collaboration map.
 export function panelTabRoute(route: PanelRoute, tab: Panel): PanelRoute {
   if (tab === 'web') return { ...route, tab };
   const { kind, id, boardView, teamView } = route;
   return { kind, id, tab, boardView, full: true,
-    teamView: kind === 'project' && tab === 'members' && route.tab !== tab ? undefined : teamView };
+    teamView: tab === 'members' && route.tab !== tab ? undefined : teamView };
 }
 export function teamViewFor(route: PanelRoute) {
-  return route.teamView ?? (route.kind === 'project' ? 'live' : 'seats');
+  return route.teamView ?? 'live';
 }
 export type HomePage = 'messages' | 'projects' | 'me';
 export type Audience = { team: boolean; mentions: string[] };
@@ -63,7 +63,7 @@ export type Sheet =
   | { kind: 'engine'; usageOnly?: boolean; provider?: Member['provider'] }
   | { kind: 'nativeContext'; sessionId: string; provider?: Member['provider']; anchor?: {top:number;right:number} }
   | { kind: 'monitors'; connections?: boolean }
-  | { kind: 'connections'; memberId?: string; projectId?: string; serviceId?: string; tab?: 'details' | 'tools' | 'edit' | 'usage' }
+  | { kind: 'connections'; search?: boolean; memberId?: string; projectId?: string; serviceId?: string; tab?: 'details' | 'tools' | 'edit' | 'usage' }
   | { kind: 'library'; memberId?: string; projectId?: string; skillId?: string }
   | { kind: 'monitorDetail'; id: string }
   | { kind: 'monitorAdd' }
@@ -147,6 +147,7 @@ type Workspace = {
   showFile: (member: Member, path: string) => void;
   showProject: (project: Project, tab?: Panel) => void;
   showBot: (member: Member, tab?: Panel) => void;
+  openRail: () => void;
   navigateBack: () => void;
   audience: Audience;
   setAudience: (value: Audience) => void;
@@ -316,6 +317,17 @@ export function memberName(home: Home, id?: string) {
   if (id === 'human' || id === 'user') return tr('我');
   return home.members.find((m) => m.id === id || m.sessionId === id)?.name ?? tr('成员');
 }
+export function botSchedules(bot: Member, home: Home, desk?: Desk) {
+  const timers = [
+    ...home.reminders.filter(r => r.sessionId === bot.sessionId)
+      .map(r => ({ id:r.id, at:r.at, title:r.title || r.text, repeat:false, paused:false })),
+    ...(bot.scope.kind === 'project' ? [] : desk?.routines ?? []).filter(r => r.status === 'active' || r.status === 'paused')
+      .map(r => ({ id:r.id, at:r.nextAt, title:r.title || r.text, repeat:true, paused:r.status === 'paused' })),
+  ];
+  const due = (r: typeof timers[number]) => r.paused || !r.at ? Infinity : r.at;
+  return timers.sort((a,b) => due(a) - due(b));
+}
+
 export function teamBots(home: Home, project: Project) {
   return home.members
     .filter((m) => m.role === 'bot' && !m.archived && m.scope.kind === 'project' && m.scope.id === project.id)

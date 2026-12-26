@@ -1,4 +1,4 @@
-import { Fault, safeId } from '../common.ts';
+import { Fault, inputText, safeId } from '../common.ts';
 import { localId, type Member } from './model.ts';
 import type { Ledger } from './ledger.ts';
 import type { Entry } from '../store.ts';
@@ -35,10 +35,13 @@ export type Timer = {
   memberId: string;
   at: number;
   text: string;
+  title?: string;
   expiresAt: number;
   mode: 'alert' | 'followup';
   sessionId: string;
   basedOn: Ref[];
+  // Each cross-session change retains its own human source and grant generation.
+  managers?: { memberId: string; source: Ref; epoch?: number }[];
   taskId?: string;
   version?: number;
   accessEpoch?: number;
@@ -46,6 +49,20 @@ export type Timer = {
   routineRevision?: number;
   trial?: boolean;
 };
+
+// Keep the full instruction separate. A missing title costs no model call.
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+export function scheduleTitle(title: unknown, text: string) {
+  if (title !== undefined) return inputText(title, 80).trim().replace(/\s+/gu, ' ');
+  const line = text.trim().split(/[\r\n]/u, 1)[0]!.replace(/\s+/gu, ' ');
+  let length = 0;
+  for (const { index, segment } of graphemes.segment(line)) {
+    // A single grapheme can span many UTF-16 units. The generated value
+    // must still fit the 80-unit title field on a later edit.
+    if (++length > 16 || index + segment.length > 79) return line.slice(0, index).trimEnd() + '…';
+  }
+  return line;
+}
 
 type Row = Record<string, unknown>;
 export const value = <T>(r: Row) => JSON.parse(String(r.data)) as T;

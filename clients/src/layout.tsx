@@ -80,6 +80,35 @@ function revealField(field: Element) {
   }
 }
 
+// A tap on the page replaces the iPhone form bar's Done action. Avoid moving
+// a button before its click, or dismissing on a scroll, hold or field change.
+function dismissOnTap() {
+  const controller = new AbortController();
+  const options = { capture: true, passive: true, signal: controller.signal };
+  let start: { field: HTMLElement; x: number; y: number; time: number } | undefined;
+  const cancel = () => { start = undefined; };
+  document.addEventListener('touchstart', e => {
+    cancel();
+    const field = document.activeElement;
+    if (e.touches.length !== 1 || !(field instanceof HTMLElement) || !field.matches(editor) ||
+        !(e.target instanceof Element) || e.target.closest('input, textarea, [contenteditable], label, select, button, a, [role=button]')) return;
+    start = { field, x: e.touches[0].clientX, y: e.touches[0].clientY, time: e.timeStamp };
+  }, options);
+  const moved = (finger: Touch) => start && Math.hypot(finger.clientX - start.x, finger.clientY - start.y) >= 8;
+  document.addEventListener('touchmove', e => {
+    if (start && (e.touches.length !== 1 || moved(e.touches[0]))) cancel();
+  }, options);
+  document.addEventListener('touchend', e => {
+    if (start && !e.touches.length && e.timeStamp - start.time < 350 &&
+        start.field === document.activeElement && e.changedTouches?.length === 1 && !moved(e.changedTouches[0]))
+      start.field.blur();
+    cancel();
+  }, options);
+  document.addEventListener('touchcancel', cancel, options);
+  document.addEventListener('pause', cancel, options);
+  return () => controller.abort();
+}
+
 // Some WebViews resize with the software keyboard. Others only pan and
 // shrink the visual viewport. Apply the overlap once, never while zooming.
 export function useVisualViewport() {
@@ -89,12 +118,15 @@ export function useVisualViewport() {
     const root = document.documentElement;
     const ios = root.dataset.platform === 'ios';
     const style = root.style;
+    type KeyboardFrame = { width: number; height: number; available: number };
+    let native: KeyboardFrame | undefined;
     let previousHeight = 0;
     let previousField: Element | null = null;
     const clear = () => {
       style.removeProperty('--viewport-height');
       style.removeProperty('--viewport-offset');
       style.removeProperty('--viewport-bottom');
+      style.removeProperty('--ios-rest-height');
       delete root.dataset.softKeyboard;
       delete root.dataset.sheetKeyboard;
       previousHeight = 0;
@@ -103,7 +135,17 @@ export function useVisualViewport() {
     let frame = 0;
     const measureView = () => {
       frame = 0;
-      const height = Math.round(view.height);
+      if (native && Math.abs(native.width - innerWidth) > 1) native = undefined;
+      // After a screenshot or an interrupted dismissal WebKit can retain the
+      // keyboard's old viewport (sometimes even its old layout height). A
+      // settled, unobscured UIKit frame wins until the next keyboard opens.
+      if (native && native.available === native.height) {
+        clear();
+        if (native.height > innerHeight + 1) style.setProperty('--ios-rest-height', native.height + 'px');
+        return;
+      }
+      style.removeProperty('--ios-rest-height');
+      const height = Math.min(Math.round(view.height), native?.available ?? innerHeight);
       // A disappearing WebView can report an empty visual viewport. Applying
       // that as keyboard overlap collapses both the app and its modal sheets.
       if (document.hidden || height <= 0 || innerWidth >= 1080 ||
@@ -127,6 +169,10 @@ export function useVisualViewport() {
     const update = () => {
       if (!document.hidden && !frame) frame = requestAnimationFrame(measureView);
     };
+    const keyboardFrame = (event: Event) => {
+      native = event.type === 'botmeldKeyboardFrame' ? event as Event & KeyboardFrame : undefined;
+      update();
+    };
     const reset = () => {
       cancelAnimationFrame(frame);
       frame = 0;
@@ -138,8 +184,13 @@ export function useVisualViewport() {
       reset();
       update();
     };
+    const stopTaps = ios ? dismissOnTap() : undefined;
     measureView();
-    if (ios) document.addEventListener('focusin', update);
+    if (ios) {
+      document.addEventListener('focusin', update);
+      window.addEventListener('botmeldKeyboardChanging', keyboardFrame);
+      window.addEventListener('botmeldKeyboardFrame', keyboardFrame);
+    }
     document.addEventListener('visibilitychange', restore);
     document.addEventListener('pause', reset);
     document.addEventListener('resume', restore);
@@ -149,7 +200,12 @@ export function useVisualViewport() {
     view.addEventListener('scroll', update);
     window.addEventListener('resize', update);
     return () => {
-      if (ios) document.removeEventListener('focusin', update);
+      stopTaps?.();
+      if (ios) {
+        document.removeEventListener('focusin', update);
+        window.removeEventListener('botmeldKeyboardChanging', keyboardFrame);
+        window.removeEventListener('botmeldKeyboardFrame', keyboardFrame);
+      }
       document.removeEventListener('visibilitychange', restore);
       document.removeEventListener('pause', reset);
       document.removeEventListener('resume', restore);

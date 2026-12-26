@@ -81,6 +81,7 @@ export function monitorTargets(path: string | undefined, cwd: string): Target[] 
           (provider !== 'tikhub' &&
             provider !== 'github' &&
             provider !== 'onedrive' &&
+            provider !== 'doubao-search' &&
             provider !== 'doubao') ||
           services.has(provider)
         )

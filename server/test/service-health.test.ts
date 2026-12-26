@@ -82,7 +82,8 @@ test('no credentials, raw profile or audio go into health readings', async (t) =
     }
     assert.equal(new URL(dest).searchParams.get('Action'), 'QueryBalanceAcct');
     assert.match((opts.headers as Record<string, string>).Authorization!, /cn-beijing\/billing\/request/);
-    return Response.json({ Result: { AvailableBalance: '12.35', AccountID: 'secret' } });
+    return Response.json({ Result: { AvailableBalance: '12.35', AccountID: 'private',
+      CashBalance: '13.45', ArrearsBalance: '0', FreezeAmount: '1.10', CreditLimit: 'invalid' } });
   });
   assert.deepEqual(await tikHubAccount(key, signal), {
     state: 'verified',
@@ -92,6 +93,7 @@ test('no credentials, raw profile or audio go into health readings', async (t) =
   assert.deepEqual(await volcBalance({ accessKey: 'fixture', secretKey: key }, signal), {
     state: 'verified',
     available: 12.35,
+    cash: 13.45, arrears: 0, frozen: 1.1,
   });
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await once(server, 'listening');
@@ -115,11 +117,13 @@ test('no credentials, raw profile or audio go into health readings', async (t) =
 test('health negotiation shields old clients and hides account details from non-managers', async (t) => {
   const s = await connected(t, Date.now, [
     { kind: 'service', id: 'speech', provider: 'doubao', name: 'Speech' },
+    { kind: 'service', id: 'code', provider: 'github', name: 'GitHub' },
   ]);
   t.after(() => s.server.close());
   const viewer = (await s.pair('ios')).c;
   const get = (c = s.admin) => request<ReturnType<Monitors['page']>>(c, '/monitors?services=1');
   const m = s.app.monitors;
+  m.lastDictation = () => ({ at: Date.now(), durationMs: 4200 });
   let checks = 0;
   m.speechProbe = async () => {
     checks++;
@@ -141,11 +145,14 @@ test('health negotiation shields old clients and hides account details from non-
     notify: true,
     paused: false,
   };
+  assert.deepEqual(target.intervals, [300, 900, 3600, 86400]);
+  assert.deepEqual(p.items[2]!.intervals, [300, 900, 3600]);
   assert.throws(() => m.command(administrator, { ...settings, interval: 15, id: 'bad' }));
   m.command(administrator, { ...settings, id: 'valid' });
   await until(() => m.page(administrator).items[1]?.reading);
   assert.match(JSON.stringify((await get()).items[1]), /123\.4/);
-  assert.doesNotMatch(JSON.stringify((await get(viewer)).items[1]), /billing|123\.4/);
+  assert.match(JSON.stringify((await get()).items[1]), /"durationMs":4200/);
+  assert.doesNotMatch(JSON.stringify((await get(viewer)).items[1]), /billing|123\.4|lastDictation/);
   assert.equal(checks, 1);
   m.invalidate('doubao');
   m.speechProbe = async () => ({ kind: 'service', provider: 'doubao', state: 'auth' });

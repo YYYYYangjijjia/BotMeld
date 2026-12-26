@@ -16,6 +16,7 @@ export function openDoubao(apiKey: string) {
 export function frame(type: string, data: Dict = {}) {
   return JSON.stringify({ type, event_id: randomBytes(12).toString('hex'), ...data });
 }
+export const speechModel = 'seed-asr-realtime-2.0';
 export function createSession({ delay, keywords }: SessionHints) {
   return frame('session.create', {
     session: {
@@ -24,7 +25,7 @@ export function createSession({ delay, keywords }: SessionHints) {
         input: {
           format: { type: 'pcm', rate: 16000 },
           transcription: {
-            model: 'seed-asr-realtime-2.0',
+            model: speechModel,
             delay,
             ...(keywords.length ? { keywords } : {}),
           },
@@ -72,6 +73,7 @@ const completed = 'conversation.item.input_audio_transcription.completed';
 export class Transcript {
   private readonly items = new Map<string, Sentence>();
   private latest = '';
+  durationMs?: number;
   accept(event: Dict) {
     const type = event.type;
     if (
@@ -93,6 +95,11 @@ export class Transcript {
     const text = type === completed ? event.transcript : event.partial_transcript;
     if (typeof text !== 'string' || text.includes('\0') || text.length > 32768)
       throw new Fault('speech_provider');
+    // The provider reports a cumulative duration, not a per-sentence delta.
+    const usage = event.usage;
+    if (record(usage) && usage.type === 'duration' && typeof usage.audio_duration_ms === 'number' &&
+        Number.isSafeInteger(usage.audio_duration_ms) && usage.audio_duration_ms > 0 && usage.audio_duration_ms <= 300_000)
+      this.durationMs = Math.max(this.durationMs ?? 0, usage.audio_duration_ms);
     item.text = text;
     item.done = type === completed;
     const next = [...this.items.values()].map((i) => i.text).join('');

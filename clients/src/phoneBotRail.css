@@ -1,0 +1,282 @@
+.workspace[data-phone-view='chat'] {
+  --rail-width: min(61.8034%, 300px);
+  & > .bot-dim,
+  & > .bot-rail {
+    position: absolute;
+    top: calc(-1 * var(--viewport-offset, 0px));
+    right: 0;
+    height: calc(100% + var(--viewport-offset, 0px) + var(--viewport-bottom, 0px));
+    visibility: hidden;
+    box-shadow: none;
+  }
+  & > .bot-dim {
+    width: 100%;
+    z-index: 6;
+    opacity: 0;
+    background: rgb(0 0 0 / 0.18);
+    border: 0;
+    border-radius: 0;
+  }
+  & > .bot-rail {
+    width: var(--rail-width);
+    z-index: 7;
+    transform: translate3d(100%, 0, 0);
+  }
+  &[data-bot-rail] > :is(.bot-rail, .bot-dim) {
+    visibility: visible;
+  }
+  &[data-bot-rail='open'] {
+    & > .stage {
+      transform: translate3d(calc(-1 * var(--rail-width)), 0, 0);
+    }
+    & > .bot-dim {
+      opacity: 1;
+    }
+    & > .bot-rail {
+      transform: translate3d(0, 0, 0);
+    }
+  }
+}
+body.dark .workspace[data-phone-view='chat'] > .bot-dim {
+  background: rgb(0 0 0 / 0.5);
+}
+body.dark .bot-rail {
+  --rail-paper: color-mix(in srgb, var(--card) 55%, var(--paper));
+}
+.bot-rail {
+  --rail-paper: var(--side);
+  --rail-ink: var(--bm-text-button, var(--accent));
+  background: var(--rail-paper);
+  border-left: 1px solid var(--line2);
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ink);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  & button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+  }
+  & button:active {
+    opacity: 0.72;
+  }
+  & strong {
+    font-weight: 650;
+  }
+  & small {
+    font-size: 10px;
+    color: var(--dim);
+    flex: none;
+  }
+  & svg {
+    flex: none;
+  }
+  & [data-order='0'] {
+    --state: var(--warn);
+  }
+  & [data-order='1'] {
+    --state: var(--ok);
+  }
+  & [data-order='2'] {
+    --state: var(--dim);
+  }
+  & .rail-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--line);
+    & strong {
+      display: block;
+      font-size: 14px;
+    }
+  }
+  & .rail-state {
+    flex: none;
+    font-size: 10.5px;
+    color: color-mix(in srgb, var(--state) 75%, var(--ink));
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    &::before {
+      content: '';
+      height: 6px;
+      width: 6px;
+      border-radius: 50%;
+      background: var(--state);
+    }
+  }
+  & .rail-scroll {
+    position: relative;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-width: none;
+    scrollbar-gutter: auto;
+    padding: 0 11px 5px;
+    &::-webkit-scrollbar {
+      display: none;
+      width: 0;
+      height: 0;
+    }
+  }
+  & section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+    & header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      background: var(--rail-paper);
+      color: var(--dim);
+      font-size: 11.5px;
+      z-index: 1;
+      padding: 6px 0 2px;
+      min-height: 28px;
+      & button {
+        display: flex;
+        align-items: center;
+        gap: 3px;
+        padding: 4px 7px;
+        border-radius: 16px;
+        font-size: 10.5px;
+        background: color-mix(in srgb, var(--dim) 9%, transparent);
+      }
+    }
+  }
+  & .rail-more {
+    display: grid;
+    place-items: center;
+    height: 18px;
+    color: var(--muted);
+  }
+  & [aria-expanded='true'] svg {
+    transform: rotate(180deg);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    & [aria-expanded] svg {
+      transition: transform 0.16s ease;
+    }
+  }
+  & .rail-empty {
+    padding: 10px 0;
+    font-size: 11.5px;
+    color: var(--dim);
+    text-align: center;
+  }
+  & .rail-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--state, var(--line)) 30%, var(--line));
+    background: var(--card);
+    padding: 6.5px 10px;
+    font-size: 11.5px;
+    color: var(--dim);
+    & > span:not(.clip) {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    & strong {
+      font-size: 13px;
+      color: var(--ink);
+    }
+    & .rail-state,
+    & small {
+      margin-left: auto;
+    }
+    & small {
+      font-variant-numeric: tabular-nums;
+    }
+    &[data-order='0'] {
+      background: color-mix(in srgb, var(--warn) 7%, var(--card));
+    }
+    &[data-muted] {
+      opacity: 0.65;
+    }
+  }
+  & .rail-meter {
+    flex: 1;
+    height: 3px;
+    border-radius: 3px;
+    background: var(--line2);
+    & i {
+      display: block;
+      border-radius: inherit;
+      height: 100%;
+      background: var(--rail-ink);
+    }
+  }
+  & .rail-timer {
+    padding: 6px 10px;
+    & > span:first-child,
+    & strong {
+      font-size: 12px;
+      color: var(--rail-ink);
+    }
+    & small {
+      border-radius: 5px;
+      padding: 1px 4px;
+      background: var(--soft);
+    }
+  }
+  & .rail-foot {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 7px 11px max(13px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    & button {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--card);
+      & > svg:last-child {
+        margin-left: auto;
+        color: var(--dim);
+      }
+    }
+    & .rail-stars {
+      --star: var(--bm-tag-ink, var(--accent));
+      border-color: color-mix(in srgb, var(--star) 22%, var(--line2));
+      color: color-mix(in srgb, var(--ink) 90%, var(--star));
+      background:
+        radial-gradient(
+          ellipse at 15% 65%,
+          color-mix(in srgb, var(--accent) 20%, transparent),
+          transparent 50%
+        ),
+        linear-gradient(125deg, var(--card), color-mix(in srgb, var(--star) 8%, var(--soft)));
+      & small {
+        display: flex;
+        gap: 4px;
+        font-size: 10.5px;
+      }
+    }
+    & .rail-orbits {
+      width: 40px;
+      color: color-mix(in srgb, var(--star) 65%, var(--dim));
+      fill: color-mix(in srgb, var(--star) 78%, var(--ink));
+      & circle:nth-last-child(3) {
+        fill: color-mix(in srgb, var(--warn) 85%, var(--ink));
+      }
+      & circle:last-child {
+        fill: color-mix(in srgb, var(--ok) 85%, var(--ink));
+      }
+    }
+  }
+}

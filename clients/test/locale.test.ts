@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { english } from '../src/english.ts';
 import { setLocale, tr, translated } from '../src/locale.ts';
+import { searchMetrics, summary } from '../src/serviceHealth.ts';
 import { explain } from '../src/errors.ts';
 
 test('labels update at access time, untranslated text and substitutions stay literal', () => {
@@ -29,4 +30,20 @@ test('labels update at access time, untranslated text and substitutions stay lit
     setLocale('zh-CN');
   }
   assert.equal(words.settings, '设置');
+});
+
+test('Doubao Search displays local API usage separately from cached and merged calls', () => {
+  const stats = { month: '2026-12', requests: 0, succeeded: 0, averageMs: 0, cached: 0, merged: 0 };
+  assert.deepEqual(searchMetrics(stats), { count: '本月 0 次', rate: '—', time: '—' });
+  const search = { ...stats, requests: 4, succeeded: 3, averageMs: 2100, cached: 8, merged: 2 };
+  try {
+    setLocale('en');
+    assert.deepEqual(searchMetrics(search), { count: '4 this month', rate: '75.0%', time: '2.1 s' });
+    assert.equal(summary({ kind: 'service', provider: 'doubao-search', state: 'verified', search }), '4 this month');
+    assert.equal(summary({ kind: 'service', provider: 'doubao-search', state: 'disabled' }), 'Not enabled');
+    assert.doesNotMatch(explain('invalid_search'), /\p{Script=Han}/u);
+    assert.doesNotMatch(explain('mcp_quota'), /\p{Script=Han}/u);
+  } finally {
+    setLocale('zh-CN');
+  }
 });

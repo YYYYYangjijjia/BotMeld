@@ -193,6 +193,7 @@ export function useNavigation(
     lastPage,
     returnsHome: !prior || (!!prior.page && !prior.panel),
     selectPage,
+    view,
     route: panel,
     setRoute,
     toggleRight: () => {

@@ -1,4 +1,4 @@
-import type { Health, ServiceReading } from '../../server/src/monitors/accounts.ts';
+import type { Health, SearchStats, ServiceReading } from '../../server/src/monitors/accounts.ts';
 import { locale, tr, translated } from './locale.ts';
 
 export const health = translated({
@@ -19,12 +19,23 @@ export const health = translated({
 export function amount(n: number) {
   return n.toLocaleString(locale(), { maximumFractionDigits: 8 });
 }
+export function searchMetrics(s: SearchStats) {
+  return {
+    count: tr('本月 {0} 次', amount(s.requests)),
+    rate: s.requests ? (100 * s.succeeded / s.requests).toFixed(1) + '%' : '—',
+    time: !s.requests ? '—' : s.averageMs < 1000 ? Math.round(s.averageMs) + ' ms' : (s.averageMs / 1000).toFixed(1) + ' s',
+  };
+}
 export function summary(r: ServiceReading) {
+  if (r.search) return searchMetrics(r.search).count;
   if (r.account) return tr('余额 {0}', amount(r.account.balance));
   if (r.availableBytes !== undefined) return tr('可用 {0}', (r.availableBytes / 2 ** 30).toFixed(1) + ' GiB');
-  if (r.billing?.state === 'verified') return tr('账户 ¥{0}', amount(r.billing.available));
   if (r.state !== 'verified') return health[r.state];
+  if (r.billing?.state === 'verified') {
+    if (r.billing.arrears && r.billing.arrears > 0) return tr('欠费 ¥{0}', amount(r.billing.arrears));
+    return tr('余额 ¥{0}', amount(r.billing.available));
+  }
   if (r.provider === 'doubao') return tr('识别会话可用');
-  if (r.provider === 'github') return tr('账号已验证');
+  if (r.provider === 'github') return r.githubLogin ? '@' + r.githubLogin : tr('账号已验证');
   return health[r.state];
 }

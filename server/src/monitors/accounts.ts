@@ -2,17 +2,31 @@ import { createHash, createHmac } from 'node:crypto';
 import { record, codeOf } from '../common.ts';
 import { problem, type Problem } from '../service-outcome.ts';
 
-export type Provider = 'tikhub' | 'github' | 'onedrive' | 'doubao';
+export type Provider = 'tikhub' | 'github' | 'onedrive' | 'doubao' | 'doubao-search';
+export type SearchStats = {
+  month: string;
+  requests: number;
+  succeeded: number;
+  averageMs: number;
+  cached: number;
+  merged: number;
+};
 export type Health = Problem | 'verified' | 'partial' | 'disabled' | 'busy';
 export type Account = { balance: number; freeCredit: number };
 export type ServiceReading = {
   kind: 'service';
   state: Health;
   provider: Provider;
+  githubLogin?: string;
+  search?: SearchStats;
   account?: Account;
   availableBytes?: number;
   totalBytes?: number;
-  billing?: { state: 'unconfigured' | 'failed' } | { state: 'verified'; available: number };
+  billing?: { state: 'unconfigured' | 'failed' } | {
+    state: 'verified'; available: number; cash?: number; arrears?: number; frozen?: number; creditLimit?: number;
+  };
+  speechModel?: string;
+  lastDictation?: { at: number; durationMs: number };
   lastCall?: number;
   failures?: { tool: string; problem: Problem; at: number; httpStatus?: number }[];
 };
@@ -75,37 +89,48 @@ export async function tikHubAccount(
 
 // Optional, separate billing credential. No user-controlled host, redirect or action.
 export type BillingAuth = { accessKey: string; secretKey: string };
-const query = 'Action=QueryBalanceAcct&Version=2022-01-01';
-const host = 'billing.volcengineapi.com';
-export function billingRequest(auth: BillingAuth, now: Date) {
+export function volcRequest(
+  auth: BillingAuth,
+  now: Date,
+  op: { service: 'billing' } | { service: 'volc_torchlight_api'; body: string },
+) {
+  const search = op.service === 'volc_torchlight_api';
+  const query = search ? 'Action=WebSearch&Version=2025-01-01' : 'Action=QueryBalanceAcct&Version=2022-01-01';
+  const host = search ? 'mercury.volcengineapi.com' : 'billing.volcengineapi.com';
   const date = now.toISOString().replace(/[-:]|\.\d{3}/g, '');
-  const scope = [date.slice(0, 8), 'cn-beijing', 'billing', 'request'];
+  const scope = [date.slice(0, 8), 'cn-beijing', op.service, 'request'];
   const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+  const payload = sha(search ? op.body : '');
+  const headers: Record<string, string> = { 'X-Date': date };
+  if (search) {
+    headers['Content-Type'] = 'application/json';
+    headers['X-Content-Sha256'] = payload;
+  }
+  const signed = Object.entries({ ...headers, host })
+    .map(([key, value]) => [key.toLowerCase(), value] as const)
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  const names = signed.map(([key]) => key).join(';');
   const canonical = [
-    'GET',
+    search ? 'POST' : 'GET',
     '/',
     query,
-    'host:' + host + '\nx-date:' + date + '\n',
-    'host;x-date',
-    sha(''),
+    signed.map(([key, value]) => key + ':' + value + '\n').join(''),
+    names,
+    payload,
   ].join('\n');
   const content = ['HMAC-SHA256', date, scope.join('/'), sha(canonical)].join('\n');
   let key: Uint8Array = Buffer.from(auth.secretKey);
   for (const part of scope) key = createHmac('sha256', key).update(part).digest();
   const signature = createHmac('sha256', key).update(content).digest('hex');
-  return {
-    url: 'https://' + host + '/?' + query,
-    headers: {
-      'X-Date': date,
-      Authorization:
-        'HMAC-SHA256 Credential=' +
-        auth.accessKey +
-        '/' +
-        scope.join('/') +
-        ', SignedHeaders=host;x-date, Signature=' +
-        signature,
-    },
-  };
+  headers.Authorization =
+    `HMAC-SHA256 Credential=${auth.accessKey}/${scope.join('/')}, SignedHeaders=${names}, Signature=${signature}`;
+  return { url: 'https://' + host + '/?' + query, headers };
+}
+export function billingRequest(auth: BillingAuth, now: Date) {
+  return volcRequest(auth, now, { service: 'billing' });
+}
+function money(value: unknown) {
+  return typeof value === 'string' && /^-?\d{1,14}(\.\d+)?$/.test(value) ? Number(value) : undefined;
 }
 export async function volcBalance(
   auth: BillingAuth | undefined,
@@ -115,13 +140,20 @@ export async function volcBalance(
   try {
     const req = billingRequest(auth, new Date());
     const { body } = await accountRequest(req.url, req.headers, signal);
-    if (
-      record(body) &&
-      record(body.Result) &&
-      typeof body.Result.AvailableBalance === 'string' &&
-      /^-?\d{1,14}(\.\d+)?$/.test(body.Result.AvailableBalance)
-    )
-      return { state: 'verified', available: Number(body.Result.AvailableBalance) };
+    if (record(body) && record(body.Result)) {
+      const result = body.Result;
+      const available = money(result.AvailableBalance);
+      if (available === undefined) return { state: 'failed' };
+      const balance: Extract<ServiceReading['billing'], { state: 'verified' }> = { state: 'verified', available };
+      for (const [key, value] of [
+        ['cash', result.CashBalance], ['arrears', result.ArrearsBalance],
+        ['frozen', result.FreezeAmount], ['creditLimit', result.CreditLimit],
+      ] as const) {
+        const n = money(value);
+        if (n !== undefined) balance[key] = n;
+      }
+      return balance;
+    }
   } catch {
     /* Billing failure must not downgrade a working speech session. */
   }

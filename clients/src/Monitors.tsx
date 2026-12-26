@@ -1,6 +1,6 @@
 import { Reveal } from './Reveal.tsx';
 import { GPUReading } from './Compute.tsx';
-import { amount, health, summary } from './serviceHealth.ts';
+import { amount, health, searchMetrics, summary } from './serviceHealth.ts';
 import { tr, translated, locale } from './locale.ts';
 import { useId, useState, useLayoutEffect, useRef } from 'react';
 import {
@@ -28,15 +28,17 @@ import { connectionPinKey, useMonitors, useProposals, type Monitor, type Proposa
 import type { Message, Project } from './api.ts';
 import './monitors.css';
 import { VoiceLink } from './VoiceSettings.tsx';
-import { ConnectionLink, ConnectionPin } from './Connections.tsx';
+import { ConnectionLink, ConnectionPin, SearchUsage } from './Connections.tsx';
 import { usePinOrder } from './usePinOrder.ts';
 
-const monitorName=(m: {id:string;name:string})=>m.id==='host' ? tr('服务器') : m.name;
+const monitorName=(m: Pick<Monitor,'id'|'name'|'provider'>) =>
+  m.id==='host' ? tr('服务器') : m.provider==='doubao-search' && m.name==='豆包搜索' ? tr('豆包搜索') : m.name;
 const icons = { service:Cloud, host: Server, https: Globe, gpu: Cpu };
 const issues = translated({ service:'服务返回错误', unavailable: '未采集到数据', http: '响应异常', timeout: '检查超时', stale: '读数已过期' });
 const pct = (part: number, total: number) => Math.round((100 * part) / total);
 const giB = (mib: number) => (mib / 1024).toFixed(1) + ' GiB';
-const every = (s: number) => (s === 3600 ? tr('1 小时') : s < 60 ? s + tr(' 秒') : s / 60 + tr(' 分钟'));
+const every = (s: number) => s === 86400 ? tr('24 小时') : s === 3600 ? tr('1 小时')
+  : s < 60 ? s + tr(' 秒') : s / 60 + tr(' 分钟');
 const usage = ({ total, available }: { total: number; available: number }) => pct(total - available, total);
 const capacity = ({ total, available }: { total: number; available: number }) =>
   giB((total - available) / 1048576) + ' / ' + giB(total / 1048576);
@@ -51,6 +53,7 @@ function status(m: Monitor, error?: string) {
   return tr('正常');
 }
 function source(m: Monitor) {
+  if (m.provider === 'doubao-search') return tr('本地用量统计，不发起搜索');
   if (m.kind === 'service') return tr('服务可用性检查');
   if (m.kind === 'https') return 'HTTPS · ' + m.hostname;
   if (m.kind === 'gpu') return m.remote ? tr('GPU · SSH 只读采样') : m.snapshot ? tr('GPU · 采集器快照') : tr('GPU · 本机 NVIDIA');
@@ -125,7 +128,8 @@ function Card({ item: m, compact = false, mobile = false }: { item: Monitor; com
   const idle = r?.kind === 'gpu' ? r.cards.filter(c => c.load === 'idle').length : 0;
   const free = r?.kind === 'gpu' ? giB(Math.max(...r.cards.map(c => c.totalMiB - c.usedMiB))) : undefined;
   const last = r?.kind === 'gpu' ? r.sampledAt : m.at;
-  const tip = [monitorName(m), state, free && tr('单卡空余最多') + ' ' + free,
+  const metric = r?.kind === 'service' ? summary(r) : undefined;
+  const tip = [monitorName(m), state, metric !== state && metric, free && tr('单卡空余最多') + ' ' + free,
     last && new Date(last).toLocaleString(locale(), { hour12: false })]
     .filter(Boolean)
     .join(' · ');
@@ -162,8 +166,9 @@ function Card({ item: m, compact = false, mobile = false }: { item: Monitor; com
           </span>
         ) : r?.kind === 'service' ? (
           <span className="mon-stats">
-            <b className="clip">{summary(r)}</b>
-            {compact && summary(r)!==state && <small>{state}</small>}
+            <b className="clip">{metric}</b>
+            {compact && metric!==state && <small>{state}</small>}
+            {!compact && !!r.search?.requests && <small>{searchMetrics(r.search).time}</small>}
           </span>
         ) : r?.kind === 'https' ? (
           <span className="mon-stats">
@@ -363,6 +368,14 @@ function Connections() {
         onClick={() => open({ kind: 'engine', usageOnly:true })}
       />
       <ConnectionLink />
+      {home.webSearchCn && home.connections && data.account?.manage && (
+        <Row
+          icon={Search}
+          titleText={tr('豆包搜索')}
+          detail={tr('中文网页搜索 · 凭据、权限与用量')}
+          onClick={() => open({ kind: 'connections', search: true })}
+        />
+      )}
       <VoiceLink service/>
     </section>
   );
@@ -463,23 +476,38 @@ function Measurements({ m }: { m: Monitor }) {
             <small>{tr('核验 TikHub 账户和已授权平台的工具列表。后台不发起计费搜索。')}</small>
           </>
         )}
+        {r.search && <SearchUsage stats={r.search} />}
         {r.provider === 'doubao' && (
           <>
-            <small>{tr('验证实时识别会话，不上传音频。')}</small>
-            {r.billing && (
-              <b>
-                {r.billing.state === 'verified'
-                  ? tr('火山引擎账户可用余额 ¥{0}', amount(r.billing.available))
-                  : r.billing.state === 'unconfigured'
-                    ? tr('未配置账单查询权限')
-                    : tr('账户余额读取失败')}
-              </b>
+            {r.speechModel && <b>{tr('识别模型')} · {r.speechModel}</b>}
+            {r.lastDictation && (
+              <small>{tr('最近听写 · {0} 秒', amount(r.lastDictation.durationMs / 1000))} · <Time at={r.lastDictation.at} full /></small>
             )}
+            <small>{tr('验证实时识别会话，不上传音频。')}</small>
+            {r.billing && (r.billing.state === 'verified' ? (
+              <div className="mon-billing">
+                <b>{tr('火山引擎账户可用余额 ¥{0}', amount(r.billing.available))}</b>
+                {([
+                  ['现金余额', r.billing.cash], ['欠费金额', r.billing.arrears],
+                  ['冻结金额', r.billing.frozen], ['信控额度', r.billing.creditLimit],
+                ] as const).map(([label, value]) => value !== undefined && (
+                  <span key={label}>
+                    <small>{tr(label)}</small>
+                    <strong className={label === '欠费金额' && value > 0 ? 'caution' : undefined}>¥{amount(value)}</strong>
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <b>{r.billing.state === 'unconfigured' ? tr('未配置账单查询权限') : tr('账户余额读取失败')}</b>
+            ))}
             <small>{tr('语音资源包剩余时长请在豆包语音控制台查看。')}</small>
           </>
         )}
         {r.provider === 'github' && (
-          <small>{tr('使用 GitHub 当前登录查询账号，不验证单个仓库的写入权限。')}</small>
+          <>
+            {r.state === 'verified' && r.githubLogin && <b>{summary(r)}</b>}
+            <small>{tr('使用 GitHub 当前登录查询账号，不验证单个仓库的写入权限。')}</small>
+          </>
         )}
         {r.provider === 'onedrive' && (
           <>

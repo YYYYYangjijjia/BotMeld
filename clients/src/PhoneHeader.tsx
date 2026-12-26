@@ -36,7 +36,7 @@ export function Balance({ provider, pct, model, usageOnly }: {
 export function PhoneHeader({ m, route, controls }: {
   m: Member; route: ReactNode; controls: ReactNode;
 }) {
-  const { open, showBot, session, pending, data, client, online, navigateBack } = useUI();
+  const { open, openRail, session, pending, data, client, online, navigateBack } = useUI();
   const bot = m.role === 'bot' && !m.quick && !m.direct;
   const menu = useRef<HTMLDialogElement>(null);
   const [visible, show] = useState(false);
@@ -99,7 +99,7 @@ export function PhoneHeader({ m, route, controls }: {
             onContextMenu={e => { if (bot) { e.preventDefault(); hold(); } }}
             onPointerUp={cancel} onPointerLeave={cancel} onPointerCancel={cancel}
             onClick={e => {
-              if (!held.current || !e.detail) bot ? showBot(m) : settings();
+              if (!held.current || !e.detail) bot ? openRail() : settings();
               held.current = false;
             }}>
             {!m.quick && <Avatar member={m} size={bot ? 44 : 27} mood={mood}

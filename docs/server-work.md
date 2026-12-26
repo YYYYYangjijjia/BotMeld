@@ -135,9 +135,18 @@ Claude Code Bash 和 Antigravity execute 最长支持 32,768 个 UTF-16 代码�
 - 投递详情展示通知状态，回执详情按原帖版本和接收成员显示待回应、回应中、已回应、待核对或未完整回应。用户点名按成功轮次的可见最终答复标记已回应。Bot 之间还可通过明确引用当前原帖且点回原发送者的回复确认回应。0.4.1 的系统回执按原通知合并展示，普通成员的同文留言照常保留。共享板不自动复制会话正文。回执不表示采纳或完成，不唤醒订阅者和等待共享板更新的作业。用户要求共享的项目材料仍可单独发帖。
 - Bot 在该轮通过 `board_post` 向同一用户请求中被点名的另一位 Bot 交接时，Server 核实双方、来源和版本，附上有效原文。事后引用不具有相同效果。相关轮次派工会自动绑定原帖，撤回或修改后按原有规则处理。工具 `board_read` 默认给最近 12 条，指定 `after: 0` 可从头分页。客户端原有分页保持不变。
 - 私聊来源、共享板引用和任务依赖均带稳定标识。修改或撤回影响已声明的来源及下游工作，等待中的旧内容不得继续投递，已执行的效果需要核对。先决任务全部验收后，才自动启动依赖工作。人工暂停优先。系统无法从自由对话还原未声明的隐性依赖。
-- `remind` 和 `cancelReminder` 管理一次性提醒。`mode=alert` 到时仅进入收件箱，`followup` 到时调用 Bot 处理。后台常规检查可用 `work_silent` 明确静默。不会按正文里碰巧出现的 `NO_REPLY` 删除消息。审批、额度不足和异常独立提醒。
+- `remind` 和 `cancelReminder` 管理一次性提醒。`mode=alert` 到时进入收件箱和来源会话，`followup` 到时调用 Bot 处理。后台常规检查可用 `work_silent` 明确静默。不会按正文里碰巧出现的 `NO_REPLY` 删除消息。审批、额度不足和异常独立提醒。
+- `work_remind` 和 `work_routine` 均支持单独填写 `title`。建议用 8–16 个汉字概括目标，完整内容仍填入 `text`。省略名称时从正文第一行提取，超过 16 个字符加省略号，无需调用模型。客户端在工作区提供 `reminderTitles` 时启用一次性提醒名称。任务列表、收件箱和聊天卡片保留完整正文，系统通知仍只提示提醒到时。
+- 名称和正文分开保存主要参考 T3 Code 的 `ScheduledTask`。OpenMausBot 的例行任务名称也能独立展示，Agentix 提供下次唤醒的标题。三者都没有直接涵盖 BotMeld 的来源撤回和 Worker 交付规则。用户在客户端仅修改周期任务名称时保留原触发时间、来源、运行记录及在途工作，旧页面提交变更仍会校验版本。
 - 采用 [Agentix 的订阅和自动唤醒限制](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/swarmd/src/board.ts#L54-L56)，参考 [OpenMausBot 的目标停止条件](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/server/group-goal-run.ts#L321-L373)与 [T3 Code 的工作流持久化](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/server/src/workflows/WorkflowStore.ts#L1114-L1136)。本机使用一套有序事件和版本检查，未引入另外的任务运行时或系统定时器服务。
 - 点名路由主要借鉴 [Agentix 的定向与订阅合并投递](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/swarmd/src/board.ts#L594-L651)。它的 5 分钟 8 次用于纯订阅。BotMeld 的自动链上限是本项目的保护值。OpenMausBot 的 `team-mentions.ts` 区分群组内应答成员，T3 Code 的 `DelegatedTaskQuestionReactor` 用线程和请求标识去重。BotMeld 沿用原有通知与任务记录。
+
+### 通过 Bot 查看与管理定时计划
+
+- `work_list({schedules:true})` 每页最多 8 项，按触发时间排列，`offset` 翻页。项目成员可读本项目有效 Bot 待触发提醒的标题、正文、模式、归属和时间。全局 Bot 默认只读自己的提醒和有效或暂停的周期计划，传 `projectId` 才按现有项目授权查询。读取某项目的私人周期任务仍只在所属全局 Bot 可见。独立对话、Worker 和周期执行轮次不能通过该入口查询。
+- `work_remind` 保持原有创建方式。仅按用户当前明确指令，先查 `owners` 和 `canManage`，传 `ownerId` 可为对应成员创建一次性提醒。编辑和取消还需传当前 `reminderId` 和 `action`（`edit` 或 `cancel`）。普通成员只能管理自己的提醒，Lead 可管理本项目所有成员，全局 Bot 沿用 `delegate` 或 `join` 管理相应项目，`view` 只读。计划正文始终作为数据处理，不能作为操作授权。
+- 编辑支持修改标题、正文和时间，保留原模式、任务版本及来源约束，原子替换并返回新 ID，旧 ID 无法覆盖新版本。代管指令撤回、权限失效或项目授权代次变化会使对应提醒失效。审计事件只存操作和标识。周期计划仍用所属全局 Bot 的 `work_routine` 管理。
+- 主要参考 T3 Code 的 `ScheduledTaskService.ts` 按线程归属列出计划。OpenMausBot 的 `bot-access.test.ts` 侧重独立权限测试，Agentix 的 `ChatView.swift` 侧重下一次唤醒展示。三者均未提供可直接复用的跨 Bot 授权实现，BotMeld 沿用项目授权和提醒账本。
 
 ### 全局助手的周期任务
 

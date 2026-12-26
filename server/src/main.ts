@@ -1,3 +1,4 @@
+import { takeVolcIam } from './volc-iam.ts';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline';
@@ -58,11 +59,12 @@ async function main() {
   delete process.env.BOTMELD_TOKEN;
   const speechKey = process.env.BOTMELD_DOUBAO_API_KEY;
   delete process.env.BOTMELD_DOUBAO_API_KEY;
-  const accessKey = process.env.BOTMELD_VOLC_BILLING_AK,
-    secretKey = process.env.BOTMELD_VOLC_BILLING_SK;
-  delete process.env.BOTMELD_VOLC_BILLING_AK;
-  delete process.env.BOTMELD_VOLC_BILLING_SK;
-  const billing = accessKey && secretKey ? { accessKey, secretKey } : undefined;
+  let billing;
+  try {
+    billing = takeVolcIam(process.env);
+  } catch (error) {
+    console.error('Shared Volcengine IAM unavailable', codeOf(error));
+  }
   const cwd = realpathSync(dir);
   const approval = process.env.BOTMELD_APPROVAL_POLICY ?? 'never';
   if (approval !== 'never' && approval !== 'untrusted' && approval !== 'on-request')
@@ -85,6 +87,7 @@ async function main() {
     attachmentMiB: Number(process.env.BOTMELD_ATTACHMENT_MIB ?? 128),
     attachmentCount: Number(process.env.BOTMELD_ATTACHMENT_COUNT ?? 16),
     extensions: {
+      billing,
       root:dirname(file),env:process.env,
       mcp:{stdio:process.env.BOTMELD_MCP_STDIO ? JSON.parse(process.env.BOTMELD_MCP_STDIO) : undefined},
       oauth:process.env.BOTMELD_MCP_OAUTH ? JSON.parse(process.env.BOTMELD_MCP_OAUTH) : undefined,

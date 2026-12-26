@@ -46,7 +46,7 @@ const personal = (key: string) => key.startsWith('private:');
 const registrationRevision = (config: Config, key: string, w?: Workspace) => digest([config.revision, key, w?.version]);
 const day = 24 * 3600_000;
 function intervals(t: Target) {
-  if (t.kind === 'service') return [300, 900, 3600];
+  if (t.kind === 'service') return t.provider === 'doubao' ? [300, 900, 3600, 86400] : [300, 900, 3600];
   if (t.kind === 'host') return [15, 30, 60, 300];
   if (t.kind === 'gpu') return [15, 30, 60, 300, 900, 3600];
   return [30, 60, 300, 900, 3600];
@@ -96,6 +96,11 @@ export class Monitors {
     this.clock = clock;
     this.targets.set('host', { id: 'host', kind: 'host', name: '服务器' });
     for (const t of targets) this.targets.set(t.id, t);
+    if (work.connections && !targets.some(t => t.kind === 'service' && t.provider === 'doubao-search')) {
+      let id = 'doubao-search';
+      while (this.targets.has(id)) id += '-cn';
+      this.targets.set(id, {id, kind:'service', provider:'doubao-search', name:'豆包搜索'});
+    }
     const { db } = this.store;
     db.exec(`
       CREATE TABLE IF NOT EXISTS monitor_config(id TEXT PRIMARY KEY, signature TEXT NOT NULL, data TEXT NOT NULL) STRICT;
@@ -202,6 +207,7 @@ export class Monitors {
     });
   }
   speechProbe?: (signal: AbortSignal) => Promise<ServiceReading>;
+  lastDictation?: () => ServiceReading['lastDictation'];
   invalidate(provider: Provider) {
     for (const t of this.targets.values()) {
       if (t.kind !== 'service' || t.provider !== provider) continue;
@@ -226,6 +232,8 @@ export class Monitors {
     if (reading?.kind === 'service') {
       reading = this.work.connections?.observations(reading) ?? reading;
       if (!device?.manage) reading = { kind: 'service', provider: reading.provider, state: reading.state };
+      else if (reading.provider === 'doubao' && this.lastDictation)
+        reading = { ...reading, lastDictation: this.lastDictation() };
     }
     return {
       ...descriptor(t),
@@ -252,6 +260,7 @@ export class Monitors {
   page(peer: Peer, includeServices = true, projectId?: string) {
     if (projectId !== undefined) this.work.ledger.project(projectId);
     const targets = Array.from(this.targets.values()).filter((t) => {
+      if (t.kind === "service" && t.provider === "doubao-search" && !this.work.connections?.hasSearch) return false;
       if (projectId === undefined) return includeServices || t.kind !== 'service';
       return t.kind === 'gpu';
     });
@@ -398,7 +407,8 @@ export class Monitors {
         const refs = inputs();
         this.watchingUntil = this.clock() + 60_000;
         this.tick();
-        return { refs, items: Array.from(this.targets.values(), (t) => this.describe(t)) };
+        return { refs, items: Array.from(this.targets.values()).filter(t =>
+          t.kind !== 'service' || t.provider !== 'doubao-search' || this.work.connections?.hasSearch).map(t => this.describe(t)) };
       },
     );
     return [

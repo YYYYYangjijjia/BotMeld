@@ -521,18 +521,26 @@
   object-fit: contain;
   pointer-events: none;
 }
-.photo-upgrade {
-  background: #0b0e15;
-  opacity: 0;
-}
+/* Letterboxing belongs to the fixed viewer, never to the moving bitmap. */
+.photo-upgrade { opacity: 0; }
 .photo-upgrade[data-ready] { opacity: 1; }
+.photo-track > img:has(+ .photo-upgrade[data-ready]) { visibility: hidden; }
 @media (prefers-reduced-motion: no-preference) {
   .photo-progress circle { transition: stroke-dashoffset 120ms linear; }
   .photo-upgrade { transition: opacity 180ms ease-out; }
-  .media-modal .photo-view:has(.photo-stage[data-rebound]) { transition: background-color 210ms ease-out; }
+  /* WebKit can continue an interrupted transition under the default
+     transition-property: all. Dragging must take over on the first frame. */
+  .media-modal .photo-view,
+  .media-modal .photo-view :is(header, .photo-tools),
+  .photo-stage .photo-track { transition: none; }
+  .media-modal .photo-view[data-snap-back] { transition: background-color 210ms ease-out; }
   .photo-stage[data-rebound] .photo-track { transition: transform 210ms ease-out, translate 210ms ease-out, scale 210ms ease-out; }
   .photo-stage[data-rebound] img {
     transition: transform 250ms cubic-bezier(.2, .85, .27, 1.14), opacity 180ms ease-out;
+  }
+  .photo-track > img:has(+ .photo-upgrade[data-ready]) { transition: visibility 0s 180ms; }
+  .media-modal .photo-view[data-snap-back] :is(header, .photo-tools) {
+    transition: opacity 210ms ease-out;
   }
 }
 .photo-view :is(.photo-prev, .photo-next) {
@@ -545,6 +553,10 @@
 .photo-view .photo-next {
   left: auto;
   right: 10px;
+}
+.photo-view :is(.photo-prev, .photo-next)[aria-disabled=true] {
+  opacity: .28;
+  cursor: default;
 }
 @media (max-width: 540px) {
   .photo-view :is(.photo-prev, .photo-next) {

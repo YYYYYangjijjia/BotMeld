@@ -87,6 +87,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
   }
   const speech = new SpeechService(app.devices, app.work.ledger, config.speech);
   app.monitors.speechProbe=signal=>speech.probe(signal);
+  app.monitors.lastDictation = () => speech.lastDictation;
   const expected = Buffer.from('Bearer ' + config.token);
   function authenticate(request: IncomingMessage) {
     const value = Buffer.from(request.headers.authorization ?? '');
@@ -272,7 +273,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       if (pathname === '/v1/snapshot') return json(response, 200, app.snapshot());
       if (pathname === '/v1/workspace') return json(response, 200, {
         usageStats: peer.manage,
-        ...workspace(app, peer.id), serviceMonitors:true, connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, fileLinks: true, generatedImages: true, serverFolders: peer.manage && !!config.folders?.enabled,
+        ...workspace(app, peer.id), serviceMonitors:true, webSearchCn:peer.manage&&!!app.work.connections, connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, fileLinks: true, generatedImages: true, serverFolders: peer.manage && !!config.folders?.enabled,
       });
       if (pathname === '/v1/attachments')
         return json(

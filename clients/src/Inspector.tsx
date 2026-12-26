@@ -31,7 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { providerName, type Member, type Task } from './api.ts';
-import { caption, memberName, openTask, projectTabs, status, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
+import { botSchedules, caption, memberName, openTask, projectTabs, status, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
 import { TextChevron, Avatar, Badge, Empty, Icon, ProjectIcon, Row, Time } from './shared.tsx';
 import { IssueRow } from './Questions.tsx';
 import { useProjectBots } from './directoryOrder.ts';
@@ -211,6 +211,18 @@ function Roster() {
     </Group>
   );
 }
+function ScheduleEntry() {
+  const { phone, bot, home, data, open, panelPreview } = useUI();
+  if (phone || !bot || bot.quick || bot.direct || bot.archived) return null;
+  const plans = botSchedules(bot, home, data.desk);
+  const next = plans[0];
+  const count = plans.length + (!data.desk ? panelPreview?.routineCount ?? 0 : 0);
+  return <Row className="schedule-entry" aria-haspopup="dialog" icon={BellPlus} titleText={tr('定时任务')}
+    detail={<>{bot.name} · {count}{tr(' 项计划')}{next && <> · {!next.paused && next.at ? <Time at={next.at}/> :
+      next.paused ? tr('已暂停') : tr('暂无下次执行时间')} · {next.title}</>}</>}
+    onClick={() => open(bot.scope.kind === 'private' ? {kind:'routines',member:bot} : {kind:'remind',member:bot})}/>;
+}
+
 function Overview({ read }: { read: (t: Task) => void }) {
   const ui = useUI();
   const { home, project, bot, current, show, open, data, tasks } = ui;
@@ -405,12 +417,6 @@ function People({ mode, setMode }: {
   const bots = members.filter((m) => m.role === 'bot' && !m.archived);
   const coordinator = bots.find((m) => m.id === project?.coordinatorId) ?? bot;
   if (!bot) return null;
-  const collaboration = (
-    <button aria-pressed={mode === 'live'} onClick={() => setMode('live')}>
-      <Network size={14} />
-      {tr('协作')}
-    </button>
-  );
   return (
     <>
       <div className="section-title">
@@ -429,7 +435,10 @@ function People({ mode, setMode }: {
         </div>
       </div>
       <div className="segments team-views">
-        {project && collaboration}
+        <button aria-pressed={mode === 'live'} onClick={() => setMode('live')}>
+          <Network size={14} />
+          {tr('协作')}
+        </button>
         <button aria-pressed={mode === 'seats'} onClick={() => setMode('seats')}>
           <UsersRound size={14} />
           {tr("工位")}
@@ -437,7 +446,6 @@ function People({ mode, setMode }: {
         <button aria-pressed={mode === 'org'} onClick={() => setMode('org')}>
           {tr("组织结构")}
         </button>
-        {!project && collaboration}
       </div>
       {mode === 'seats' && (
         <div className="seats">
@@ -456,7 +464,7 @@ function People({ mode, setMode }: {
   );
 }
 function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
-  const { data, bot, project, home, open, showProject, go, panelPreview } = useUI();
+  const { phone, data, bot, project, home, open, showProject, go, panelPreview } = useUI();
   const rows = data.desk ?? data.projectActivity ?? panelPreview;
   const [scope, choose] = useState('all');
   const desk = data.desk;
@@ -486,6 +494,7 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
         ))}
       <Pending />
       {!project && bot && !bot.quick && <ComputeLinks />}
+      {!project && <ScheduleEntry />}
       {!!projects.length && (
         <select aria-label={tr("工作范围")} value={scope} onChange={(e) => choose(e.target.value)}>
           <option value="all">{tr("全部工作")}</option>
@@ -560,12 +569,12 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
                 titleText={tr("跨项目协作")}
                 onClick={() => open({ kind: 'access', member: bot })}
               />
-              <Row aria-haspopup="dialog"
+              {phone && <Row aria-haspopup="dialog"
                 icon={BellPlus}
                 titleText={tr("定时任务")}
                 detail={count + tr(' 项计划')}
                 onClick={() => open({ kind: 'routines', member: bot })}
-              />
+              />}
             </Group>
           )}
         </>

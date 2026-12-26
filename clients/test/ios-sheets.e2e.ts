@@ -2,7 +2,8 @@
 // against a loopback fixture without loading a Keychain or contacting a device.
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { until } from '../../server/test/util.ts';
 import { join } from 'node:path';
 import { build } from 'esbuild';
@@ -65,18 +66,18 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
   const adapter = await build({
     write:false, bundle:true, format:'iife', platform:'browser', entryPoints:['./src/mobile.ts'], globalName:'fixture',
   });
-  return async (width:number, height:number, palette:string, dark:boolean, language='zh-CN') => {
+  return async (width:number, height:number, palette:string, dark:boolean | null, language='zh-CN') => {
     const page = await browser.newPage({viewport:{width,height}, isMobile:true, hasTouch:true, deviceScaleFactor:2});
     page.setDefaultTimeout(6500);
     const errors: Error[] = [];
-    const backgrounds: string[] = [];
+    const backgrounds: {color:string; appearance:string}[] = [];
     const copied: string[] = [];
     page.on('pageerror', e => errors.push(e));
-    await page.exposeFunction('respond', async ({action, path, body, kind, color, text}: {
-      action:string; path?:string; body?:string; kind?:string; color?:string; text?:string;
+    await page.exposeFunction('respond', async ({action, path, body, kind, color, appearance, text}: {
+      action:string; path?:string; body?:string; kind?:string; color?:string; appearance?:string; text?:string;
     }) => {
       if (action === 'copy') copied.push(text!);
-      if (action === 'pageBackground') backgrounds.push(color!);
+      if (action === 'pageBackground') backgrounds.push({color:color!,appearance:appearance!});
       if (action === 'api') return request(device.c, '/' + path, body ? JSON.parse(body) : undefined);
       if (action === 'restore') return {
         origin:'https://example.invalid', deviceId:device.id, instanceId:'test', manage:true, persistent:true, name:'Phone',
@@ -97,7 +98,7 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
           return {data: await window.respond(args)};
         }
       });
-      localStorage.setItem('dark', '${dark}');
+      if (${dark} !== null) localStorage.setItem('dark', '${dark}');
       localStorage.setItem('palette', '${palette}');
       if (!localStorage.getItem('language')) localStorage.setItem('language', '${language}');
     `});
@@ -114,6 +115,36 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
     return {page,shot,errors,backgrounds,copied};
   };
 }
+
+test('iOS Doubao Search opens an opt-in editor without running a query', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'bm-phone-search-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let queries = 0;
+  const s = await connected(t, Date.now, [], undefined, {
+    extensions: { root, searchRequest: async () => { ++queries; throw Error('unexpected_search'); } },
+  });
+  t.after(() => s.server.close());
+  s.w.register('anna', 'Anna');
+  const phone = await phoneFixture(t, s);
+  for (const [width, height, en] of [[375, 667, false], [393, 852, true]] as const) {
+    const { page, errors, shot } = await phone(width, height, 'inkrose', en, en ? 'en' : 'zh-CN');
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button(en ? 'Me' : '我的').tap();
+    await button(en ? 'Status overview' : '状态概览').tap();
+    await button(en ? 'Connected services' : '服务连接').tap();
+    await page.locator('.monitor-overlay').getByText(en ? 'Doubao Search' : '豆包搜索', { exact: true }).tap();
+    const form = page.locator('.sheet-connections form.mcp, .sheet-connections .mcp form');
+    const source = form.locator('select').first();
+    assert.equal(await source.inputValue(), '');
+    await source.selectOption('dedicated');
+    assert.equal(await form.locator('input[type=password]').count(), 2);
+    assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await shot('doubao-search');
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  assert.equal(queries, 0);
+});
 
 test('iOS sent pictures scroll inside the message and open in the original gallery', async t => {
   const s = await connected(t);
@@ -274,10 +305,20 @@ test('iOS sent pictures scroll inside the message and open in the original galle
     await drag(60,230);
     await page.locator('.photo-view header').getByText('1 / 5').waitFor();
     await page.locator('.photo-stage img[src^="blob:"]').waitFor();
-    await doubleTap();
-    await scale(2.5);
-    await doubleTap();
-    await scale(1);
+    // Extra taps with a little finger jitter must neither dismiss the
+    // photo nor undo the zoom. A pause starts a new double tap.
+    for (const [count, zoom] of [[3,2.5], [4,1], [5,2.5], [6,1], [12,2.5], [2,1]]) {
+      await doubleTap();
+      await scale(zoom);
+      for (let i = 2; i < count; i++) {
+        // Span several double-tap windows while keeping adjacent taps close.
+        if (count === 12) await page.waitForTimeout(80);
+        await page.touchscreen.tap(Math.round(w / 2) + (i % 3) * 4, 302);
+      }
+      await page.waitForTimeout(320);
+      assert.equal(await page.locator('.media-modal[data-leaving]').count(),0);
+      await scale(zoom);
+    }
     await page.touchscreen.tap(70,320);
     await page.locator('.media-modal[data-returning]').waitFor({state:'attached'});
     await stage.waitFor({state:'hidden'});
@@ -285,6 +326,7 @@ test('iOS sent pictures scroll inside the message and open in the original galle
     await page.waitForFunction(() => !document.querySelector('[data-chat-motion]'));
     assert.ok(await strip.evaluate(el => el.parentElement!.scrollWidth <= el.parentElement!.clientWidth));
     assert.equal(await swipe(strip.locator('.chat-images'), 160, 8), false);
+    assert.equal(await swipe(strip.locator(".chat-images"), -160, 8, 230), false);
     await strip.locator('.chat-images').evaluate(el => el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2);
     await strip.getByText('2–4 / 5').waitFor();
     const fourth = strip.locator('.chat-thumb').nth(3);
@@ -311,6 +353,18 @@ test('iOS sent pictures scroll inside the message and open in the original galle
     await pull('pointerdown',200);
     await pull('pointermove',365);
     await page.waitForFunction(() => document.querySelector<HTMLElement>('.photo-view')?.style.getPropertyValue('--photo-drag') === '165px');
+    const shade = await stage.evaluate(async el => {
+      await new Promise(requestAnimationFrame);
+      const viewer = el.closest('.photo-view')!;
+      return {
+        opacity: Number(getComputedStyle(viewer.querySelector('header')!).opacity),
+        backdrop: getComputedStyle(viewer).backgroundColor,
+        clear: Array.from(el.querySelectorAll('img')).every(img =>
+          getComputedStyle(img).backgroundColor === 'rgba(0, 0, 0, 0)'),
+      };
+    });
+    const alpha = Number(shade.backdrop.match(/, ([\d.]+)\)$/)?.[1]);
+    assert.ok(shade.clear && shade.opacity < .03 && alpha < .03, JSON.stringify(shade));
     await shot('sent-pull');
     await pull('pointerup',365);
     await page.locator('.media-modal[data-returning]').waitFor({state:'attached'});
@@ -331,6 +385,67 @@ test('iOS sent pictures scroll inside the message and open in the original galle
     assert.deepEqual(errors, []);
     await page.close();
   }
+});
+
+test('chat warms recent pictures and earlier history once before scrolling into view', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const {sessionId} = s.cmd('home','project',{projectId:'work',name:'Work4',coordinatorName:'Alice'});
+  const dir = s.app.work.files.workspace({kind:'project',id:'work'});
+  const image = readFileSync(new URL('../../docs/images/gpu-zh.png', import.meta.url));
+  for (const file of ['old.png', 'recent.png']) writeFileSync(join(dir,file),image);
+  const id = upload(s.app, sessionId, 'sent.png', Buffer.concat([image,Buffer.alloc(1024 * 1024)]));
+  await request(s.admin, '/attachments', {kind:'putThumbnail', id, content:image.toString('base64')});
+  for (let i = 0; i < 6; i++) {
+    const text = i === 0 ? '![旧图](old.png)' : i === 1 ? '![近图](recent.png)' : '其他内容。'.repeat(95);
+    await request(s.admin,'/messages',{kind:'message', sessionId, text, id:'warm' + i, attachments:i === 1 ? [id] : undefined});
+    await until(() => s.replies(sessionId).length === i + 1 && !s.state(sessionId)?.active);
+  }
+  const phone = await phoneFixture(t,s);
+  const {page,errors} = await phone(375,667,'inkrose',false);
+  const reads = await page.evaluateHandle(() => {
+    const host = window.botmeld!, call = host.call.bind(host);
+    const log: string[] = [];
+    host.call = async (route, params) => {
+      if (route === 'fileLink') log.push(String(params?.path));
+      if (route === 'upload') log.push(String(params?.kind));
+      return call(route, params);
+    };
+    return log;
+  });
+  await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+  const chat = page.locator('main .bubbles');
+  const old = chat.locator('.theirs .chat-thumb').first();
+  const recent = chat.locator('.theirs .chat-thumb').last();
+  await recent.waitFor();
+  const distance = (tile:Locator) => tile.evaluate(el => {
+    const log = el.closest('.bubbles')!;
+    return (log.getBoundingClientRect().top - el.getBoundingClientRect().bottom) / log.clientHeight;
+  });
+  assert.ok(await distance(recent) > 2);
+  await recent.locator('img').waitFor();
+  await chat.locator('.mine .chat-thumb img').waitFor();
+  assert.deepEqual((await reads.jsonValue()).sort(), ['recent.png','thumbnail']);
+  const anchor = await old.evaluate(el => {
+    const log = el.closest('.bubbles')!;
+    log.scrollTop += el.getBoundingClientRect().bottom - log.getBoundingClientRect().top + log.clientHeight * 1.4;
+    return log.scrollHeight - log.scrollTop;
+  });
+  await old.locator('img').evaluate(el => (el as HTMLImageElement).decode());
+  assert.ok(await distance(old) > 1);
+  const shift = await chat.evaluate(el => el.scrollHeight - el.scrollTop) - anchor;
+  assert.ok(Math.abs(shift) <= 1, 'history moved by ' + shift + 'px during prefetch');
+  const loaded = await chat.locator('.chat-thumb img').elementHandles();
+  assert.equal(loaded.length,3);
+  for (const end of [false,true,false,true]) {
+    await chat.evaluate(async (el, end) => {
+      el.scrollTop = end ? el.scrollHeight : 0;
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+    },end);
+    for (const img of loaded) assert.ok(await img.evaluate(el => el.isConnected));
+  }
+  assert.deepEqual((await reads.jsonValue()).sort(), ['old.png','recent.png','thumbnail']);
+  assert.deepEqual(errors, []);
 });
 
 test('iOS Bot pictures across paragraphs share one gallery, prefetch once and reopen offline', async t => {
@@ -369,6 +484,20 @@ test('iOS Bot pictures across paragraphs share one gallery, prefetch once and re
     await tiles.first().scrollIntoViewIfNeeded();
     await page.waitForFunction(stats => stats.writes >= 2, log);
     assert.equal(await log.evaluate(stats => stats.downloads), 2);
+    const frames = await page.evaluateHandle(() => {
+      const issues = new Set<string>();
+      function sample() {
+        const track = document.querySelector('.photo-track');
+        if (track) {
+          if (track.querySelector('progress')) issues.add('loading over a cached image');
+          if (track.querySelectorAll(':scope > img').length > 1) issues.add('same original layered twice');
+          if (!track.querySelector<HTMLImageElement>(':scope > img')?.naturalWidth) issues.add('empty frame');
+        }
+        requestAnimationFrame(sample);
+      }
+      sample();
+      return issues;
+    });
     await tiles.first().tap();
     const stage = page.locator('.photo-stage');
     await stage.locator('img[alt="gpu-zh.png"][data-ready]').waitFor();
@@ -379,6 +508,28 @@ test('iOS Bot pictures across paragraphs share one gallery, prefetch once and re
       el.dispatchEvent(new PointerEvent(type, {bubbles:true, pointerId:1, pointerType:'touch',
         clientX:x, clientY:280, button:0, isPrimary:true}));
     }, {type,x});
+    const checkEdge = async (from:number, to:number, index:number) => {
+      await drag('pointerdown',from);
+      await drag('pointermove',to);
+      const track = stage.locator('.photo-track');
+      const x = await track.evaluate(el => new DOMMatrix(getComputedStyle(el).transform).m41);
+      assert.ok(x * (to - from) > 0 && Math.abs(x) <= 32);
+      assert.equal(await stage.locator('.photo-adjacent').count(),0);
+      await drag('pointerup',to);
+      await page.waitForFunction(() => {
+        const track = document.querySelector('.photo-stage[data-rebound] .photo-track');
+        return track && new DOMMatrix(getComputedStyle(track).transform).m41 === 0;
+      });
+      await page.locator('.photo-view header').getByText(index + ' / 2').waitFor();
+    };
+    await checkEdge(70,280,1);
+    // A short swipe must keep the neighboring pixels visible on the way back.
+    await drag('pointerdown',300);
+    await drag('pointermove',275);
+    await stage.locator('.photo-adjacent img').waitFor();
+    await drag('pointerup',275);
+    await stage.locator('.photo-adjacent').waitFor({state:'detached'});
+    await page.locator('.photo-view header').getByText('1 / 2').waitFor();
     await drag('pointerdown',300);
     await drag('pointermove',120);
     await stage.locator('.photo-adjacent img').waitFor();
@@ -386,7 +537,9 @@ test('iOS Bot pictures across paragraphs share one gallery, prefetch once and re
     await drag('pointerup',120);
     await page.locator('.photo-view header').getByText('2 / 2').waitFor();
     await stage.locator('img[alt="gpu-zh-dark.png"][data-ready]').waitFor();
+    await checkEdge(300,60,2);
     await shot('bot-picture');
+    assert.deepEqual(await frames.evaluate(issues => [...issues]), []);
     await page.getByRole('button',{name:'关闭图片'}).tap();
     await stage.waitFor({state:'hidden'});
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-activity',{detail:false})));
@@ -815,6 +968,47 @@ async function keyboard(page: Page, height?: number, offsetTop = 0) {
   },{height,offsetTop});
 }
 
+test('iOS keyboard appearance follows the system until a light or dark choice is saved', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.w.register('anna','我的小助手');
+  await s.chat('anna','Hello');
+  const phone = await phoneFixture(t,s);
+  const {page,backgrounds,errors} = await phone(375,667,'inkrose',null);
+  await page.emulateMedia({colorScheme:'light'});
+  await page.locator('.mobile-record').filter({hasText:'我的小助手'}).tap();
+  await until(() => backgrounds.at(-1)?.color === '#fbeef4');
+  assert.equal(backgrounds.at(-1)?.appearance,'system');
+  const field = page.locator('#message');
+  await field.fill('正在输入');
+  await field.evaluate((el:HTMLTextAreaElement) => el.setSelectionRange(2,2));
+  await keyboard(page,340);
+  await page.emulateMedia({colorScheme:'dark'});
+  await until(() => backgrounds.at(-1)?.color === '#151315');
+  assert.equal(backgrounds.at(-1)?.appearance,'system');
+  assert.deepEqual(await field.evaluate((el:HTMLTextAreaElement) =>
+    [getComputedStyle(el).colorScheme, el === document.activeElement, el.value, el.selectionStart, el.selectionEnd]),
+    ['dark',true,'正在输入',2,2]);
+  await field.blur();
+  await keyboard(page);
+  await page.locator('.phone-head button[aria-label="返回"]').tap();
+  await page.locator('.mobile-tabs button').last().tap();
+  const mode = page.locator('.palette-mode:visible');
+  await mode.getByRole('button',{name:'深色'}).tap();
+  await until(() => backgrounds.at(-1)?.appearance === 'dark');
+  await page.emulateMedia({colorScheme:'light'});
+  await page.waitForFunction(() => !matchMedia('(prefers-color-scheme: dark)').matches);
+  assert.equal(await page.evaluate(() => document.documentElement.style.colorScheme),'dark');
+  await mode.getByRole('button',{name:'浅色'}).tap();
+  await until(() => backgrounds.at(-1)?.appearance === 'light');
+  await page.emulateMedia({colorScheme:'dark'});
+  backgrounds.length = 0;
+  await page.reload();
+  await until(() => backgrounds.length > 0);
+  assert.deepEqual(backgrounds.at(-1),{color:'#fbeef4',appearance:'light'});
+  assert.deepEqual(errors,[]);
+});
+
 test('iOS sheet keyboard leaves the underlying chat still and scrolls only the focused form', async t => {
   const s = await connected(t);
   t.after(() => s.server.close());
@@ -918,12 +1112,78 @@ test('iOS chat keyboard keeps the themed viewport and moves the same avatar and 
         document.body.scrollHeight === innerHeight && document.querySelector('#root')!.getBoundingClientRect().bottom === 366;
     }));
     await shot('keyboard-compact');
+    // SE portrait with status bar and Chinese input candidates. Some WebViews
+    // change the layout viewport too, activating the short-window media query.
+    const draft = '一行草稿\n'.repeat(15) + '末行';
+    await input.fill(draft);
+    const nativeFrame = (available: number) => page.evaluate(async dims => {
+      window.dispatchEvent(Object.assign(new Event('botmeldKeyboardFrame'), dims));
+      await new Promise(requestAnimationFrame);
+    }, {width, height, available});
+    const resume = () => page.evaluate(() => {
+      document.dispatchEvent(new Event('pause'));
+      document.dispatchEvent(new Event('resume'));
+    });
+    await page.locator('.shell').evaluate(el => el.style.paddingTop = '20px');
+    for (const h of [339, 301]) {
+      await page.setViewportSize({width,height:h});
+      await keyboard(page);
+      const box = await input.evaluate(el => {
+        const rect = (s: string) => el.closest(s)!.getBoundingClientRect();
+        const outer = rect('.composer-area'), form = rect('.phone-composer');
+        return {top:form.top - outer.top, bottom:outer.bottom - form.bottom,
+          height:el.clientHeight, scrollable:el.scrollHeight > el.clientHeight, max:getComputedStyle(el).maxHeight};
+      });
+      await shot('keyboard-tall-' + h);
+      assert.ok(box.top >= 5 && box.bottom >= 8 && box.height >= 34 && box.scrollable, JSON.stringify(box));
+    }
+    // The keyboard disappeared behind a system overlay, but even the layout
+    // viewport is still short. The native frame restores the full shell.
+    await resume();
+    await nativeFrame(height);
+    assert.equal(await page.locator('.shell').evaluate(el => el.clientHeight), height);
+    await page.setViewportSize({width,height});
+    const changing = () => page.evaluate(() => window.dispatchEvent(new Event('botmeldKeyboardChanging')));
+    await changing();
+    await keyboard(page,407);
+    await resume();
+    // A docked accessory row covers the first 58px above the keyboard.
+    await nativeFrame(349);
+    const form = page.locator('.phone-composer');
+    assert.ok(await form.evaluate(el => el.getBoundingClientRect().bottom <= 349));
+    assert.equal(await page.locator('#root').evaluate(el => el.clientHeight), 349);
+    await shot('keyboard-accessory');
+    await keyboard(page,340,26);
+    assert.equal(await page.locator('#root').evaluate(el => el.clientHeight),340);
+    await changing();
+    await keyboard(page,475);
+    assert.equal(await page.locator('#root').evaluate(el => el.clientHeight),475);
+    await input.evaluate(el => (el as HTMLTextAreaElement).setSelectionRange(5, 5));
+    await resume();
+    await nativeFrame(height);
+    await keyboard(page,340,26);
+    assert.equal(await page.locator('#root').evaluate(el => el.getBoundingClientRect().bottom), height);
+    assert.equal(await input.inputValue(),draft);
+    assert.equal(await input.evaluate(el => (el as HTMLTextAreaElement).selectionStart),5);
+    assert.equal(await input.evaluate(el => getComputedStyle(el).touchAction), 'manipulation');
+    await changing();
+    await keyboard(page,340,26);
+    await page.locator('.shell').evaluate(el => el.style.removeProperty('padding-top'));
+    const thread = page.locator('.chat .bubbles');
+    await swipe(thread, 1, -60);
+    assert.ok(await input.evaluate(el => el === document.activeElement));
+    await input.tap();
+    assert.ok(await input.evaluate(el => el === document.activeElement));
+    await thread.tap({position:{x:6,y:64}});
+    assert.ok(await input.evaluate(el => el !== document.activeElement));
+    assert.equal(await input.inputValue(),draft);
+    await input.fill('保留草稿');
     await input.blur();
     assert.equal(await headHeight(),52);
     await keyboard(page);
     assert.equal(await headHeight(),name==='Alice' ? 96 : 74);
     assert.equal(await input.inputValue(),'保留草稿');
-    assert.deepEqual(backgrounds,[width===375 ? '#151315' : '#fbeef4']);
+    assert.deepEqual(backgrounds,[width===375 ? {color:'#151315',appearance:'dark'} : {color:'#fbeef4',appearance:'light'}]);
     assert.deepEqual(errors,[]);
     await page.close();
   }
@@ -978,13 +1238,15 @@ test('iOS chat follows a full-screen right swipe and dismissals never flash back
     await expectExit(panel, body, 'left');
     await button('消息').tap();
     await enter();
-    await page.locator('.phone-head .who').tap();
+    await page.locator('.phone-head .who').click({button:'right'});
+    await button('工作面板').tap();
     await body.waitFor();
     await ready();
     await expectExit(panel, body, 'top');
     // The grab handle has its own pointer path. It should move the entire
     // half sheet, keeping its content height until the panel is gone.
-    await page.locator('.phone-head .who').tap();
+    await page.locator('.phone-head .who').click({button:'right'});
+    await button('工作面板').tap();
     await body.waitFor();
     await ready();
     const grip = (await panel.locator('.grip').boundingBox())!;
@@ -1007,7 +1269,9 @@ test('iOS chat follows a full-screen right swipe and dismissals never flash back
     assert.equal(await swipe(input,150,12,100),false);
     await input.blur();
     assert.equal(await swipe(log,14,120,100),false);
-    assert.equal(await swipe(log,-112,10,180),false);
+    assert.ok(await swipe(log,-112,10,180));
+    await page.locator('.bot-dim').tap({position:{x:15,y:160}});
+    await page.locator('.bot-rail').waitFor({state:'hidden'});
     // Start in the middle, turn downwards after lock, then release slowly.
     const finger = await log.evaluateHandle(el => (type:string,x:number,y:number,time:number) => {
       const event = new Event(type,{bubbles:true,cancelable:true});
@@ -1244,9 +1508,10 @@ test('iOS monitor overview pairs cards below 760px and separates pins from detai
     gpu,
     item('OneDrive', {kind:'service', provider:'onedrive', state:'verified', availableBytes:1014.2 * 2**30}),
     item('API', {kind:'https', status:200, latencyMs:82}),
-    item('GitHub', {kind:'service', provider:'github', state:'verified'}),
+    item('GitHub', {kind:'service', provider:'github', state:'verified', githubLogin:'Demo-User'}),
     item('TikHub', {kind:'service', provider:'tikhub', state:'verified', account:{balance:1.081,freeCredit:0}}),
-    {...gpu, id:'east', name:'gpu-east-01'},
+    item('Doubao', {kind:'service', provider:'doubao', state:'verified', speechModel:'seed-asr-realtime-2.0',
+      billing:{state:'verified',available:23.4,cash:25,arrears:0,frozen:1.6,creditLimit:0}}),
   ];
   const phone = await phoneFixture(t,s);
   for (const [count, en] of [[1,false],[4,false],[5,false],[7,false],[7,true]] as const) {
@@ -1271,6 +1536,8 @@ test('iOS monitor overview pairs cards below 760px and separates pins from detai
       });
     });
     assert.equal(cards.length, count);
+    if (count >= 5) await grid.getByText('@Demo-User', {exact:true}).waitFor();
+    if (count === 7) await grid.getByText(en ? 'Balance ¥23.4' : '余额 ¥23.4').waitFor();
     assert.ok(cards[0].ratio >= 3.5 && cards[0].ratio <= 4, JSON.stringify(cards));
     const metrics = await grid.locator('.mon-host > span').evaluateAll(nodes => nodes.map(n => {
       const [label,value,bar] = Array.from(n.children, child => child.getBoundingClientRect());
@@ -1303,8 +1570,16 @@ test('iOS monitor overview pairs cards below 760px and separates pins from detai
       await pin.tap({position:{x:39,y:3}});
       await node.locator('.mon-pin[aria-pressed=false]').waitFor();
       assert.ok(await grid.isVisible());
-      await node.locator('.mon-name b').tap();
+      const detail = count >= 5 ? grid.locator('.mon-card').filter({hasText: count === 7 ? 'Doubao' : 'GitHub'}) : node;
+      await detail.locator('.mon-name b').tap();
       await page.locator('dialog.sheet-monitorDetail[open]').waitFor();
+      if (count === 5) await page.locator('.mon-service').getByText('@Demo-User').waitFor();
+      if (count === 7) {
+        const billing = page.locator('.mon-billing');
+        await billing.getByText(en ? 'Cash balance' : '现金余额').waitFor();
+        assert.ok(await billing.evaluate(el => el.scrollWidth <= el.clientWidth));
+        await shot('monitor-billing-' + (en ? 'en' : 'zh'));
+      }
     }
     assert.deepEqual(errors, []);
     await page.close();
@@ -1381,7 +1656,8 @@ test('iOS project panels return by level and sheets stay selectable only where i
   for (const [width, height] of [[375,667], [393,852], [320,568], [430,932]]) {
     const at = Date.now()+150;
     const timers = ['核对表格', '整理报告', '核实时间', '检查合成帧边缘清晰度，记录异常帧编号。', '查看实验结果'].map((text,i) =>
-      s.app.work.board.command({kind:'remind',id:'phoneTimer'+width+'t'+i,sessionId:project.sessionId,mode:'alert',text,at}));
+      s.app.work.board.command({kind:'remind',id:'phoneTimer'+width+'t'+i,sessionId:project.sessionId,mode:'alert',text,at,
+        ...(i===3 && {title:'合成帧边缘清晰度复核'})}));
     await until(() => Date.now() >= at);
     await s.app.sweep();
     const {page,shot,errors} = await phone(width,height,
@@ -1506,13 +1782,16 @@ test('iOS project panels return by level and sheets stay selectable only where i
       await Promise.all(Array.from(document.querySelectorAll('main .timer-alert')).flatMap(el =>
         el.getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{}))));
     });
+    const header = page.locator('main .timer-alert-head').filter({hasText:'合成帧边缘清晰度复核'});
+    assert.ok(await header.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await shot('reminder');
     await pill.locator('button').first().tap();
     await page.locator('.timer-fold[aria-expanded=true]').waitFor();
     await page.locator('main .timer-alert').nth(4).waitFor();
     await shot('reminder-open');
     const who = page.locator('.phone-head .who');
-    await who.tap();
+    await who.click({button:'right'});
+    await button('工作面板').tap();
     await panel.getByLabel('关闭右栏').waitFor();
     await settle();
     assert.ok(Math.abs((await panel.boundingBox())!.height - height * .618) < 1);
@@ -1521,7 +1800,7 @@ test('iOS project panels return by level and sheets stay selectable only where i
     assert.ok(await swipe(work, 15, 120));
     await panel.waitFor({state:'hidden'});
     await who.tap();
-    await button('展开工作面板').tap();
+    await button('全部工作与文件').tap();
     await panelBack.waitFor();
     await settle();
     assert.equal(await panel.getByLabel('关闭右栏').count(),0);
@@ -1729,5 +2008,139 @@ test('iOS project panels return by level and sheets stay selectable only where i
     await page.close();
     for (const [i,timer] of timers.entries()) s.app.work.board.command({kind:'cancelReminder',
       sessionId:project.sessionId,id:'clearTimer'+width+'t'+i,reminderId:timer.reminderId});
+  }
+});
+
+test('iOS Bot rail uses one push for avatar and swipe, with isolated scrolling and a stable keyboard frame',
+  {timeout:150000}, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const sid = s.cmd('home','project',{projectId:'study',name:'Work4',coordinatorName:'Alice',
+    team:[{name:'Atlas',title:'研究助理'}]}).sessionId!;
+  s.w.register('anna','Anna');
+  s.w.register('iris','Iris');
+  const workers = ['LitWatch','DataSync','FrameCheck','Runner','Temp','Archive', ...Array.from({length:10},(_,i)=>'Reader '+i)];
+  for (const name of workers) s.cmd(sid,'worker',{name,title:'检查实验数据和显存使用情况'});
+  s.cmd('anna','worker',{name:'Writer',title:'整理学习笔记'});
+  const profile = s.l.profile.bind(s.l);
+  s.l.profile = (...args) => {
+    const m = profile(...args);
+    if (m.name === 'Temp') return {...m,temporary:true,pinned:false};
+    if (m.name === 'Archive') return {...m,archived:true};
+    if (m.name === 'FrameCheck') return {...m,needsHuman:true,temporary:true};
+    if (m.name === 'Runner') return {...m,busy:true};
+    if (m.name === 'DataSync') return {...m,waitingForJob:true};
+    return m;
+  };
+  for (let i=0;i<11;i++) s.w.board.command({kind:'remind',id:'rail'+i,sessionId:sid,mode:'alert',
+    text:i===0?'汇报拼接实验阶段结果':i===1?'核对显存与任务队列':'阅读第 '+i+' 篇论文',at:Date.now()+3600000*(i+1)});
+  s.w.board.command({kind:'routine',action:'create',id:'daily',sessionId:'anna',text:'汇总每日日志',mode:'alert',
+    time:'09:00',timeZone:'Asia/Shanghai',weekdays:[1,2,3,4,5,6,7]});
+  for (const id of [sid,'anna','iris']) {
+    await s.chat(id,'今天的实验进度怎么样？');
+    await until(() => s.replies(id).at(-1)?.status === 'complete');
+  }
+  const phone = await phoneFixture(t,s);
+  for (const [width,height] of [[375,667],[430,932]]) for (const palette of ['berry','inkrose','mist']) {
+    const dark = palette !== 'berry';
+    const {page,shot,errors} = await phone(width,height,palette,dark);
+    const rail = page.locator('.bot-rail'), log = page.locator('main .bubbles');
+    const dim = page.locator('.bot-dim'), who = page.locator('.phone-head .who');
+    const closed = async () => {
+      await page.waitForFunction(() => !document.querySelector('[data-bot-rail]'));
+      assert.ok(await rail.evaluate(el => el instanceof HTMLElement && el.inert && el.getAttribute('aria-hidden')==='true' &&
+        getComputedStyle(el).visibility==='hidden' && el.getBoundingClientRect().left>=innerWidth-1));
+    };
+    const opened = () => page.waitForFunction(() => document.querySelector('[data-bot-rail=open]') &&
+      !document.querySelector('.bot-rail')!.getAnimations().length);
+    for (const name of ['Alice','Anna','Iris']) {
+      await page.locator('.mobile-record').filter({hasText:name}).tap();
+      await log.waitFor();
+      await page.waitForFunction(() => !document.querySelector('[data-chat-motion]'));
+      await closed();
+      const input = page.locator('main #message');
+      const detailed = name==='Alice' && palette==='berry';
+      if (detailed) {
+        await log.evaluate(el => {
+          const pre = document.createElement('pre');
+          pre.style.cssText='width:160px;overflow-x:auto;white-space:pre';
+          pre.textContent='long line'.repeat(100);
+          pre.className='rail-test';
+          el.append(pre);
+        });
+        const pre = log.locator('.rail-test');
+        assert.equal(await swipe(pre,-100,10,125),false);
+        await pre.evaluate(el => { el.scrollLeft=50; });
+        assert.equal(await swipe(pre,100,10),false);
+        await pre.evaluate(el=>el.remove());
+        await log.locator('.reply').last().tap();
+        await input.fill('保留这份草稿');
+        await keyboard(page,350);
+        assert.equal(await swipe(input,-100,4,180),false);
+        assert.equal(await swipe(log,12,105),false);
+        assert.ok(await input.evaluate(el => document.activeElement===el));
+      }
+      if (name==='Alice') assert.ok(await swipe(log,-136,32,232));
+      else await who.tap();
+      await opened();
+      const box = (await rail.boundingBox())!;
+      assert.ok(Math.abs(box.width - width*.618034)<1 && Math.abs(box.height-height)<1, JSON.stringify(box));
+      assert.ok(Math.abs((await page.locator('main').boundingBox())!.x+box.width)<1);
+      const [workers,timers] = [rail.locator('section').first(),rail.locator('section').last()];
+      if (detailed) {
+        assert.ok(await input.evaluate(el=>document.activeElement!==el));
+        const foot = rail.locator('.rail-foot');
+        const before = await foot.boundingBox();
+        await keyboard(page);
+        assert.deepEqual(await foot.boundingBox(),before);
+      }
+      assert.equal(await workers.locator('.rail-card').count(),name==='Alice'?3:name==='Anna'?1:0);
+      if (name==='Anna') await timers.getByText('汇总每日日志').waitFor();
+      assert.equal(await timers.locator('.rail-card').count(),name==='Alice'?2:name==='Anna'?1:0);
+      assert.equal(await rail.locator('.rail-more').count(),name==='Alice'?2:0);
+      const scroll = rail.locator('.rail-scroll');
+      assert.ok(await scroll.evaluate(el=>el instanceof HTMLElement && getComputedStyle(el).scrollbarWidth==='none' && el.clientWidth===el.offsetWidth));
+      assert.ok(await page.locator('.stage,.bot-rail').evaluateAll(els=>els.every(el=>getComputedStyle(el).boxShadow==='none')));
+      assert.equal(await dim.evaluate(el=>getComputedStyle(el).backdropFilter),'none');
+      assert.equal(await dim.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, '+(dark?'0.5':'0.18')+')');
+      assert.equal(await rail.locator('canvas').count(),0);
+      await shot(palette+'-rail-'+name);
+      if (name==='Alice') {
+        assert.deepEqual(await workers.locator('.rail-card strong').allTextContents(),['FrameCheck','DataSync','Runner']);
+        await workers.locator('header button').tap();
+        assert.equal(await workers.locator('.rail-card').count(),14);
+        await scroll.evaluate(el=>{el.scrollTop=360;});
+        assert.ok(Math.abs((await scroll.boundingBox())!.y-(await workers.locator('header').boundingBox())!.y)<1);
+        await shot(palette+'-rail-scroll');
+        await workers.locator('header button').tap();
+        await page.waitForFunction(()=>document.querySelector('.rail-scroll')!.scrollTop<1);
+        await timers.locator('.rail-more').tap();
+        assert.equal(await timers.locator('.rail-card').count(),11);
+        await timers.locator('header button').tap();
+        assert.equal(await timers.locator('.rail-card').count(),2);
+        assert.ok(await swipe(scroll,140,18,width-180));
+      } else await dim.tap({position:{x:25,y:130}});
+      await closed();
+      if (detailed) {
+        assert.equal(await input.inputValue(),'保留这份草稿');
+        assert.ok(await input.evaluate(el=>document.activeElement!==el));
+        await page.locator('main .draft-quotes .preface').waitFor();
+        await input.focus();
+        await keyboard(page,350);
+        await who.tap();
+        await opened();
+        assert.ok(await input.evaluate(el=>document.activeElement!==el));
+        await keyboard(page);
+        await rail.locator('.rail-stars').tap();
+        await page.locator('#work-panel .team-views').waitFor();
+        assert.equal(await page.locator('#work-panel .tabs button').count(),6);
+        await page.locator('#work-panel').getByRole('button',{name:'返回',exact:true}).tap();
+        await page.locator('#work-panel').waitFor({state:'hidden'});
+      }
+      await page.locator('.phone-head').getByRole('button',{name:'返回',exact:true}).tap();
+      await page.locator('.mobile-home').waitFor();
+    }
+    assert.deepEqual(errors,[]);
+    await page.close();
   }
 });

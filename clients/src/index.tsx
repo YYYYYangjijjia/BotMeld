@@ -15,6 +15,7 @@ import { Conversation } from './Conversation.tsx';
 import { PanelScope } from './PanelScope.tsx';
 import { usePhonePanel } from './usePhonePanel.ts';
 import { usePhoneChat } from './usePhoneChat.ts';
+import { PhoneBotRail } from './PhoneBotRail.tsx';
 import { usePhoneSwipe } from './usePhoneSwipe.ts';
 import { useNavigation } from './useNavigation.ts';
 import { MonitorProvider } from './monitorState.tsx';
@@ -53,18 +54,24 @@ function App({ client }: { client: Client }) {
     const key = localStorage.getItem('palette');
     return themes.find(([id]) => id === key)?.[0] ?? 'mist';
   });
-  const [dark, applyDark] = useState(() =>
-    localStorage.getItem('dark') === null
-      ? matchMedia('(prefers-color-scheme:dark)').matches
-      : localStorage.getItem('dark') === 'true',
-  );
-  const setDark=(value:boolean)=>{localStorage.setItem('dark', String(value));applyDark(value)};
-  useEffect(()=>{
-    const system=matchMedia('(prefers-color-scheme:dark)');
-    const sync=()=>{if(localStorage.getItem('dark')===null)applyDark(system.matches)};
-    system.addEventListener('change',sync);
-    return ()=>system.removeEventListener('change',sync);
-  },[]);
+  const [darkChoice, chooseDark] = useState(() => {
+    const stored = localStorage.getItem('dark');
+    return stored === null ? null : stored === 'true';
+  });
+  const [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
+  const dark = darkChoice ?? systemDark;
+  const setDark = (value: boolean) => {
+    localStorage.setItem('dark', String(value));
+    chooseDark(value);
+  };
+  useEffect(() => {
+    if (darkChoice !== null) return;
+    const system = matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => setSystemDark(system.matches);
+    sync();
+    system.addEventListener('change', sync);
+    return () => system.removeEventListener('change', sync);
+  }, [darkChoice]);
   useLayoutEffect(() => {
     document.body.className = `pal-${theme} ${dark ? 'dark' : 'light'}`;
     document.body.toggleAttribute('data-duotone', themes.some(([key, , kind]) => key === theme && kind === '撞色'));
@@ -73,7 +80,10 @@ function App({ client }: { client: Client }) {
       // The keyboard can pan the scroll view before WebKit paints the new viewport.
       const paper = colors.getPropertyValue('--paper').trim();
       document.documentElement.style.backgroundColor = paper;
-      client.api.platform.setPageBackground?.(paper);
+      const scheme = dark ? 'dark' : 'light';
+      document.documentElement.style.colorScheme = scheme;
+      // Forcing the resolved system color on UIWindow would freeze prefers-color-scheme.
+      client.api.platform.setPageBackground?.(paper, darkChoice === null ? 'system' : scheme);
     }
     window.botmeld?.setCaptionColors?.(
       colors.getPropertyValue('--side').trim(),
@@ -81,7 +91,7 @@ function App({ client }: { client: Client }) {
     );
     localStorage.setItem('palette', theme);
 
-  }, [theme, dark, client]);
+  }, [theme, dark, darkChoice, client]);
   if (!data.home) return <Connect data={data} client={client} />;
   return (
     <Workspace
@@ -181,7 +191,7 @@ function Workspace(props: Props) {
     });
   }, [members, home.projects]);
   const back = () => dismiss(() => changeSheet(stack.slice(0, -1)));
-  const { route, setRoute, bindings, toggleRight, page, lastPage, selectPage, returnsHome } = useNavigation(
+  const { route, setRoute, bindings, toggleRight, page, lastPage, selectPage, returnsHome, view } = useNavigation(
     client,
     home,
     current,
@@ -196,14 +206,15 @@ function Workspace(props: Props) {
   const panelOpen = phone && panes.drawer === 'right';
   const panelBack = usePhonePanel(panes.workspace, route, panelOpen, setRoute, bindings.navigateBack);
   const phoneView = phone ? (onHome ? 'home' : 'chat') : undefined;
-  const chatBack = usePhoneChat(panes.workspace, phoneView, !stack.length && !panes.drawer,
-    data.selected, returnsHome, bindings.navigateBack);
+  const railBot = phone && !onHome && current?.role === 'bot' && !current.quick && !current.direct ? current : undefined;
+  const { rail, openRail, closeRail, chatBack } = usePhoneChat(panes.workspace, phoneView, !stack.length && !panes.drawer,
+    data.selected, returnsHome, bindings.navigateBack, !!railBot);
   const { handlers: swipe, overview, toggleOverview } = usePhoneSwipe(
     panes.workspace,
     onHome && !stack.length && panes.drawer !== 'right' ? page : undefined,
     panes.drawer === 'left', selectPage, toggleLeft,
   );
-  useDevice(client,data,!onHome&&!stack.length&&!panes.drawer&&!panes.expanded);
+  useDevice(client,data,!onHome&&!stack.length&&!panes.drawer&&!panes.expanded&&!rail);
   const tasks = [...(data.desk?.current ?? []), ...(data.desk?.history ?? [])];
   const ui = {
     ...props,
@@ -226,6 +237,7 @@ function Workspace(props: Props) {
     session,
     ...bindings,
     navigateBack: chatBack,
+    openRail,
     open,
     replaceSheet: (s: Sheet) => changeSheet([s]),
     close,
@@ -296,6 +308,10 @@ function Workspace(props: Props) {
     }
     if (panes.drawer || panes.expanded) {
       panes.read();
+      return true;
+    }
+    if (rail) {
+      closeRail();
       return true;
     }
     if (bindings.answer && !onHome) {
@@ -385,6 +401,7 @@ function Workspace(props: Props) {
           style={panes.style}
           data-phone-view={phoneView}
           data-phone-panel={panelOpen || undefined}
+          data-bot-rail={rail}
           data-ambient={ambient?.mode}
           data-paused={ambient && (ambient.paused || panes.expanded || !!panes.drawer || undefined)}
         >
@@ -411,11 +428,12 @@ function Workspace(props: Props) {
             </div>
           </nav>
           {panes.separator('left')}
-          <main className="stage" inert={onHome || !!panes.drawer || panes.expanded}>
+          <main className="stage" inert={onHome || !!panes.drawer || panes.expanded || rail === 'open'}>
             <div className="stage-content">
               {current ? <Conversation {...{ toggleLeft, toggleRight }} panelOpen={panes.right} /> : <Fresh start={toggleLeft} />}
             </div>
           </main>
+          {railBot && <PhoneBotRail key={railBot.id} bot={railBot} state={rail} close={closeRail} view={view} />}
           {panes.separator('right')}
           <aside id="work-panel" className="right" aria-label={tr("工作台侧栏")} inert={!panes.right}>
             <div className="panel-content" ref={panes.panelContent}>

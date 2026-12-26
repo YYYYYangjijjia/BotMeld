@@ -34,6 +34,59 @@ function setup(t: TestContext) {
   return { ...s, m, b, grant, command, create, list, advance: (ms: number) => (now += ms) };
 }
 
+test('one-time and recurring tools accept names and keep an intact fallback for older callers', async t => {
+  const s = setup(t);
+  const first = '文'.repeat(15) + '👩‍🔬';
+  const text = first + '本周进展\n详细说明';
+  s.create({text});
+  assert.equal(s.list()[0]!.title, first + '…');
+  const reminder = {at:monday+60000,text,mode:'alert'};
+  s.b.command({kind:'remind',id:'untitled',sessionId:s.m.sessionId,...reminder});
+  assert.equal(s.b.scheduled()[0]!.title,first + '…');
+  const result = JSON.parse(await s.script(s.m.sessionId,'work_remind',{
+    key:'named',...reminder,title:'本周研究进展',
+  }));
+  const saved = s.b.scheduled().find(item => item.id === result.reminderId);
+  assert.equal(saved?.title,'本周研究进展');
+  assert.equal(saved?.text,text);
+  const plans = JSON.parse(await s.script(s.m.sessionId, 'work_list', { schedules: true }));
+  assert.equal(plans.schedules.length, 3);
+  assert.equal(plans.schedules.find((p: { routineId?: string }) => p.routineId)?.text, text);
+  assert.equal(plans.schedules.find((p: { reminderId?: string }) => p.reminderId === result.reminderId)?.title, saved?.title);
+  assert.ok(!JSON.stringify(plans).includes('basedOn'));
+});
+
+test('older editors preserve names on schedule edits and clearing restores the default', t => {
+  const s = setup(t);
+  const r = s.create({title:'Weekly review'});
+  const edit = {...daily,time:'09:00',routineId:r.id};
+  const moved = s.command('edit',{...edit,revision:r.revision});
+  assert.equal(s.list()[0]?.title,'Weekly review');
+  s.command('edit',{...edit,revision:moved.revision,title:''});
+  assert.equal(s.list()[0]?.title,daily.text);
+});
+
+test('renaming keeps the interval anchor, original sources and delivered alerts', async t => {
+  const s = setup(t);
+  const settings = {...daily,weekdays:undefined,intervalHours:5,mode:'alert'};
+  const r = s.create({...settings,title:'Old name'});
+  s.advance(60001);
+  await s.app.sweep();
+  const before = s.list()[0]!;
+  const page = () => timeline(s.app,s.m.sessionId,0,50).reminders;
+  const card = page()![0]!;
+  const edit = {routineId:r.id,revision:r.revision,...settings,title:'New name'};
+  const renamed = s.command('edit',edit);
+  assert.throws(() => s.command('edit',edit),/stale_routine/);
+  assert.deepEqual(s.list()[0],{...before,revision:renamed.revision,title:'New name'});
+  assert.deepEqual(page(),[{...card,title:'New name',routineTitle:'New name'}]);
+  s.advance(5*3600000);
+  await s.app.sweep();
+  assert.equal(page()?.length,2);
+  s.command('edit',{...edit,revision:renamed.revision,text:'Changed instructions',title:'Another name'});
+  assert.equal(page(),undefined);
+});
+
 test('recurring alerts are isolated, with a link to their current source until retired', async t => {
   const s = setup(t);
   const r = s.create({mode:'alert',title:'Daily check'});
@@ -153,6 +206,7 @@ test('cross-project checks stay in the chosen projects, and revocation before de
   const desk = JSON.parse(await use('work_list'));
   assert.deepEqual(desk.directory.projects.map((p: { id: string }) => p.id).sort(), ['a', 'b']);
   await assert.rejects(use('board_read', { projectId: 'unselected' }), /project_not_found/);
+  await assert.rejects(use('work_list', { schedules: true }), /routine_read_only/);
   await assert.rejects(use('work_routine', { action: 'list' }), /routine_read_only/);
   await assert.rejects(
     use('work_delegate', { key: 'do', title: 'test', brief: 'test' }),
@@ -177,11 +231,13 @@ test('withdrawing the initiating message hides the schedule and its fired inbox 
   const s = setup(t);
   await s.chat('papers', 'alert', 'source');
   await until(() => s.replies('papers').length);
-  s.create({ mode: 'alert', basedOn: [{ messageId: 'source', version: 1 }] });
+  const plan = s.create({ mode: 'alert', basedOn: [{ messageId: 'source', version: 1 }] });
   s.advance(60000);
   s.b.due();
   const reminders = () => s.app.inbox.page('test').items.filter((a) => a.reminderId);
   assert.equal(reminders()[0]?.reminder, daily.text);
+  s.command('edit',{ ...daily,mode:'alert',routineId:plan.id,revision:plan.revision,title:'Weekly review' });
+  assert.equal(reminders()[0]?.reminderTitle, 'Weekly review');
   await s.app.command({
     kind: 'withdraw',
     sessionId: 'papers',
@@ -193,6 +249,7 @@ test('withdrawing the initiating message hides the schedule and its fired inbox 
   assert.equal(timeline(s.app,'papers',0,50).reminders, undefined);
   assert.equal(reminders()[0]?.closed, true);
   assert.equal(reminders()[0]?.reminder, undefined);
+  assert.equal(reminders()[0]?.reminderTitle, undefined);
   s.advance(day);
   s.b.due();
   assert.equal(reminders().length, 1);

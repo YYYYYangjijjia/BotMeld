@@ -7,23 +7,66 @@ import UserNotifications
 import Capacitor
 import WebKit
 
+// iPhone's form bar covers the chat controls on some keyboards. Leave the
+// input method (including its candidate row) and iPad assistant untouched.
+private final class BotMeldWebView: WKWebView {
+    override var inputAccessoryView: UIView? {
+        traitCollection.userInterfaceIdiom == .phone ? nil : super.inputAccessoryView
+    }
+
+    var pageStyle: UIUserInterfaceStyle = .unspecified {
+        didSet { applyPageStyle() }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        applyPageStyle()
+    }
+
+    private func applyPageStyle() {
+        guard let window, window.overrideUserInterfaceStyle != pageStyle else { return }
+        let previous = window.traitCollection.userInterfaceStyle
+        window.overrideUserInterfaceStyle = pageStyle
+        guard previous != window.traitCollection.userInterfaceStyle else { return }
+        // WebKit's editor may be a descendant. Keep its selection and first responder.
+        func refreshInput(in view: UIView) {
+            if view.isFirstResponder {
+                view.reloadInputViews()
+                return
+            }
+            for child in view.subviews { refreshInput(in: child) }
+        }
+        refreshInput(in: self)
+    }
+}
+
 // Only the embedded, local app gets this plugin. Keep credentials and socket
 // authentication entirely native. There is no arbitrary authenticated URL API.
 final class BotMeldController: CAPBridgeViewController {
     private var keyboardPan: NSKeyValueObservation?
 
+    override func webView(with frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
+        BotMeldWebView(frame: frame, configuration: configuration)
+    }
+
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(BotMeldPlugin())
         let events = NotificationCenter.default
-        events.addObserver(self, selector: #selector(keyboardOpening(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
+        events.addObserver(self, selector: #selector(keyboardChanging(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         events.addObserver(self, selector: #selector(keyboardClosed(_:)), name: UIResponder.keyboardDidHideNotification, object: nil)
         events.addObserver(self, selector: #selector(keyboardClosed(_:)), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        for name in [UIResponder.keyboardDidShowNotification, UIResponder.keyboardDidChangeFrameNotification,
+                     UIScene.didActivateNotification, UIApplication.userDidTakeScreenshotNotification] {
+            events.addObserver(self, selector: #selector(reconcileViewport(_:)), name: name, object: nil)
+        }
     }
 
     // WebKit can pan the entire page to the field's pre-keyboard position.
     // Only the inner DOM scrollers own vertical scrolling in the fixed shell.
     // Correct that native pan before it paints, including when changing fields.
-    @objc private func keyboardOpening(_ notification: Notification) {
+    @objc private func keyboardChanging(_ notification: Notification) {
+        // Release the previous settled height for both directions of travel.
+        bridge?.triggerWindowJSEvent(eventName: "botmeldKeyboardChanging")
         guard keyboardPan == nil, let scroll = webView?.scrollView else { return }
         keyboardPan = scroll.observe(\.contentOffset) { scroll, _ in
             guard !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating,
@@ -39,6 +82,44 @@ final class BotMeldController: CAPBridgeViewController {
     @objc private func keyboardClosed(_ notification: Notification) {
         keyboardPan?.invalidate()
         keyboardPan = nil
+        if notification.name == UIResponder.keyboardDidHideNotification { reconcileViewport(notification) }
+    }
+
+    // System overlays can interrupt the final visualViewport resize. Read the
+    // layout guide after UIKit lays out, without blurring or refocusing a field.
+    @objc private func reconcileViewport(_ notification: Notification) {
+        let end = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+        let hidden = notification.name == UIResponder.keyboardDidHideNotification
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let web = self.webView, let window = web.window,
+                  window.windowScene?.activationState == .foregroundActive else { return }
+            let keyboard = self.view.keyboardLayoutGuide
+            self.view.layoutIfNeeded()
+            let scroll = web.scrollView
+            // The shell has no page zoom. Photos and charts zoom inside it.
+            if !scroll.isZooming && !scroll.isDragging && scroll.zoomScale > 1.01 {
+                scroll.setZoomScale(1, animated: false)
+            }
+            // Compare top edges in WebView coordinates. The input accessory
+            // can extend above the keyboard. Ignore undocked iPad keyboards.
+            let bounds = web.bounds
+            var available = bounds.height
+            if !hidden {
+                let guide = keyboard.layoutFrame
+                if !guide.isEmpty && guide.minY < self.view.safeAreaLayoutGuide.layoutFrame.maxY - 1 {
+                    available = min(available, web.convert(guide, from: self.view).minY - bounds.minY)
+                }
+                if let end {
+                    let frame = web.convert(end, from: window.screen.coordinateSpace)
+                    if frame.maxY >= bounds.maxY - 1 && frame.width >= bounds.width - 1 {
+                        available = min(available, frame.minY - bounds.minY)
+                    }
+                }
+            }
+            guard available > 0, bounds.width > 0 else { return }
+            self.bridge?.triggerWindowJSEvent(eventName: "botmeldKeyboardFrame",
+                data: "{\"width\":\(Int(bounds.width.rounded())),\"height\":\(Int(bounds.height.rounded())),\"available\":\(Int(available.rounded(.down)))}")
+        }
     }
 }
 
@@ -394,7 +475,12 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             // Keep the surface behind WebKit's tiles in sync with the in-app
             // palette, which can be different from the system appearance.
             guard let color = UIColor.capacitor.color(fromHex: text("color")),
-                  let view = bridge?.webView else { throw Failure("invalid_background") }
+                  let view = bridge?.webView as? BotMeldWebView else { throw Failure("invalid_background") }
+            switch text("appearance") {
+            case "dark": view.pageStyle = .dark
+            case "light": view.pageStyle = .light
+            default: view.pageStyle = .unspecified
+            }
             view.backgroundColor = color
             view.scrollView.backgroundColor = color
             view.underPageBackgroundColor = color

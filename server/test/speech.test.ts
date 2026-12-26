@@ -201,7 +201,7 @@ test('the environment key is read-only, and invalid local credential files fail 
 });
 
 test('paired PCM reaches only an approved session, partials replace by item, final waits for session.closed', async (t) => {
-  const { configure, start, events, store, key } = await fixture(t);
+  const { configure, start, events, store, key, app } = await fixture(t);
   await configure({ delay: 'high' });
   const cursor = store.latest();
   const d = await start({ projectHotwords: ['Codex', '  实验组 '], hotwords: ['Alice', 'alice'] });
@@ -232,16 +232,17 @@ test('paired PCM reaches only an approved session, partials replace by item, fin
   emit('conversation.item.done', 'one');
   emit('input_audio_buffer.speech_started', 'two');
   emit(partial, 'two', { partial_transcript: '二' });
-  emit(completed, 'one', { transcript: '第一句。' });
+  emit(completed, 'one', { transcript: '第一句。', usage: { type: 'duration', audio_duration_ms: 100 } });
   emit(completed, 'one', { transcript: '重复' });
   emit(partial, 'one', { partial_transcript: '晚到' });
   await until(() => d.replies.some((r) => r.text === '第一句。二'));
   d.control({ kind: 'finish' });
   await until(() => events.at(-1)?.type === 'session.close');
   assert.ok(!d.replies.some((r) => r.kind === 'final'));
-  emit(completed, 'two', { transcript: '第二句。' });
+  emit(completed, 'two', { transcript: '第二句。', usage: { type: 'duration', audio_duration_ms: 200 } });
   send(d.remote, { type: 'session.closed' });
   await until(() => d.socket.readyState === WebSocket.CLOSED);
+  assert.equal(app.monitors.lastDictation?.()?.durationMs, 200);
   assert.deepEqual(
     d.replies.map((r) => r.text),
     [undefined, '一', '一共', '一共二', '第一句。二', '第一句。第二句。', '第一句。第二句。'],
@@ -249,6 +250,17 @@ test('paired PCM reaches only an approved session, partials replace by item, fin
   assert.equal(d.replies.at(-1)?.kind, 'final');
   assert.equal(store.latest(), cursor);
   assert.ok(!JSON.stringify([events, d.replies]).includes(key));
+  // A later successful dictation without usage must not inherit this duration.
+  const next = await start();
+  const before = events.length;
+  next.socket.send(bytes);
+  next.control({ kind: 'finish' });
+  await until(() => events.length > before && events.at(-1)?.type === 'session.close');
+  send(next.remote, { type: completed, item_id: 'new', transcript: '第二次。' });
+  send(next.remote, { type: 'session.closed' });
+  await until(() => next.socket.readyState === WebSocket.CLOSED);
+  assert.equal(next.replies.at(-1)?.kind, 'final');
+  assert.equal(app.monitors.lastDictation?.(), undefined);
 });
 
 test('device-only authentication, no credentials in errors, and no provider access while disabled', async (t) => {

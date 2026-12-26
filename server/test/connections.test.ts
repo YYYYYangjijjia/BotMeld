@@ -7,6 +7,7 @@ import { connected, request } from './connected.ts';
 import { catalog } from './extension-fixture.ts';
 import { until } from './util.ts';
 import type { ConnectionPage } from '../src/connections.ts';
+import { McpClient } from '../src/mcp-client.ts';
 import type { LibraryResult } from '../src/library.ts';
 import { timeline } from '../src/workspace.ts';
 
@@ -415,6 +416,26 @@ test('business errors are failed calls, with no replay or raw diagnostics', asyn
   assert.equal(page.usage[0]?.httpStatus, 403);
   assert.equal(page.services[0]?.enabled, true);
   assert.equal(f.calls.length, 1);
+});
+
+test('GitHub monitoring reuses get_me and keeps only a displayable login', async t => {
+  const { l, w, start } = await setup(t);
+  const { serviceId } = await start();
+  l.db.prepare("UPDATE connections SET data=json_set(data,'$.url','stdio://github','$.allowed',json_array('get_me')) WHERE id=?")
+    .run(serviceId);
+  let login = 'Demo-User_org';
+  const getMe = t.mock.method(McpClient.prototype, 'call', async (_spec: unknown, name: string) => {
+    assert.equal(name, 'get_me');
+    return { text: JSON.stringify({ login, email: 'private', name: 'private' }) };
+  });
+  const probe = () => w.connections!.probe('github', AbortSignal.timeout(2000));
+  const base = {kind:'service', provider:'github', state:'verified'};
+  assert.deepEqual(await probe(), { ...base, githubLogin: login });
+  assert.equal(getMe.mock.callCount(), 1);
+  login = 'not a login';
+  assert.deepEqual(await probe(), base);
+  login = '';
+  assert.deepEqual(await probe(), { ...base, state:'invalid' });
 });
 
 test('only current grant failures affect account health until the same tool succeeds', async (t) => {

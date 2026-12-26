@@ -247,6 +247,31 @@ test('silent subscriptions do not require a model, cancelled grants hide live li
   assert.equal(l.db.prepare("SELECT COUNT(*) AS n FROM timers WHERE status='fired'").get()?.n, 1);
 });
 
+test('one-time titles stay separate from reminder text and respect cancellation', async t => {
+  let clock = 1000;
+  const { alice, send, app, board } = setup(t, {clock: () => clock});
+  const text = '核对实验记录，确认复核意见后提交。\n仅提交最终版本。';
+  const one = { at:1100, mode:'alert', text };
+  assert.throws(() => send(alice,'remind',{...one,title:'x'.repeat(81)}), /invalid_text/);
+  const alarm = send(alice,'remind',{...one,title:'  实验记录\n复核 '});
+  const title = '实验记录 复核';
+  assert.equal(workspace(app).reminderTitles,true);
+  assert.equal(board.scheduled()[0]?.title,title);
+  assert.equal(board.scheduled()[0]?.text,text);
+  clock = 1200;
+  await app.sweep();
+  const inbox = () => app.inbox.page('phone').items.find(i => i.reminderId === alarm.reminderId);
+  assert.equal(inbox()?.reminderTitle,title);
+  assert.equal(inbox()?.reminder,text);
+  const card = timeline(app,alice,0,50).reminders?.[0];
+  assert.equal(card?.title,title);
+  assert.equal(card?.text,text);
+  assert.equal(card?.routineId,undefined);
+  send(alice,'cancelReminder',{reminderId:alarm.reminderId});
+  assert.equal(inbox()?.reminderTitle,undefined);
+  assert.equal(timeline(app,alice,0,50).reminders,undefined);
+});
+
 test('an ordinary alert belongs to the inbox, survives disconnect and never starts an engine', async (t) => {
   let clock = 1000;
   const { alice, send, state, app, store } = setup(t, { clock: () => clock });
@@ -617,4 +642,80 @@ test('a direct post satisfies an author-specific wait exactly once, unrelated me
     inbox(bob).map((n) => n.source),
     ['mention', 'mention', 'subscription'],
   );
+});
+
+test('team schedule listing stays in scope, Lead edits and cancels atomically with a fresh ID', async t => {
+  const { alice, bob, carol, b, send, script, cmd, board, app } = setup(t);
+  const at = Date.now() + 3600000;
+  const reminderId = send(bob, 'remind', { at, mode: 'alert', title: 'Review', text: 'Read the proof' }).reminderId!;
+  const other = cmd('admin', 'project', { projectId: 'other', name: 'Other', coordinatorName: 'Dan' });
+  const outside = send(other.sessionId, 'remind', { at, text: 'Other project only' }).reminderId!;
+  const list = (sid: string) => script(sid, 'work_list', { schedules: true }).then(JSON.parse);
+  const peer = await list(carol);
+  assert.deepEqual(peer.schedules, [{
+    ownerId: b, name: 'Bob', canManage: false, reminderId, title: 'Review', text: 'Read the proof',
+    mode: 'alert', at, status: 'scheduled',
+  }]);
+  assert.equal(await script(alice, 'work_list', { schedules: true, projectId: 'other' }), 'project_not_found');
+  const cancel = { key: 'cancel', action: 'cancel', ownerId: b, reminderId };
+  assert.equal(await script(carol, 'work_remind', cancel), 'delegation_denied');
+  assert.equal(await script(alice, 'work_remind', { ...cancel, ownerId: other.memberId, reminderId: outside }), 'delegation_denied');
+  assert.throws(() => send(alice, 'manageReminder', { action: 'cancel', ownerId: b, reminderId }), /not_allowed/);
+  assert.equal((await list(alice)).schedules[0].canManage, true);
+
+  const edit = { ...cancel, key: 'edit', action: 'edit', title: 'Recheck', text: 'Read section 3' };
+  assert.equal(await script(alice, 'work_remind', { ...edit, at: 1 }), 'invalid_time');
+  assert.equal(board.notices.timer(reminderId)?.status, 'scheduled');
+  const changed = JSON.parse(await script(alice, 'work_remind', { ...edit, at: at + 1000 })).reminderId;
+  assert.notEqual(changed, reminderId);
+  assert.equal(await script(alice, 'work_remind', cancel), 'reminder_not_found');
+  assert.deepEqual((await list(bob)).schedules, [{
+    ownerId: b, name: 'Bob', canManage: true, reminderId: changed, title: 'Recheck', text: 'Read section 3',
+    mode: 'alert', at: at + 1000, status: 'scheduled',
+  }]);
+  const source = board.notices.timer(changed)!.managers![0]!.source;
+  await app.command({ kind: 'withdraw', sessionId: alice, id: 'undo_edit', ...source });
+  assert.deepEqual((await list(bob)).schedules, []);
+  assert.equal(await script(alice, 'work_remind', { ...cancel, reminderId: changed }), 'reminder_not_found');
+
+  const created = JSON.parse(await script(alice, 'work_remind', {
+    key: 'create', ownerId: b, at, text: 'Second reminder', mode: 'alert',
+  })).reminderId;
+  await script(alice, 'work_remind', { ...cancel, reminderId: created });
+  assert.equal(board.notices.timer(created)?.status, 'cancelled');
+});
+
+test('global schedule grants use view, delegate and join without access to other private chats', async t => {
+  const { b, bob, w, cmd, board, script, send } = setup(t);
+  const sid = w.register('papers', 'Research').sessionId;
+  const other = w.register('secret').sessionId;
+  const at = Date.now() + 3600000;
+  const privateId = send(other, 'remind', { at, text: 'Never share' }).reminderId;
+  const reminderId = send(bob, 'remind', { at, text: 'Project reminder' }).reminderId;
+  const list = () => script(sid, 'work_list', { schedules: true, projectId: 'paper' });
+  const grant = (mode: string) => cmd(sid, 'access', { projectId: 'paper', mode });
+  assert.equal(await list(), 'project_not_found');
+  grant('view');
+  const plans = JSON.parse(await list());
+  assert.equal(plans.schedules.length, 1);
+  assert.equal(plans.schedules[0].text, 'Project reminder');
+  assert.equal(plans.schedules[0].canManage, false);
+  assert.deepEqual(JSON.parse(await script(sid, 'work_list', { schedules: true })).schedules, []);
+  const edit = { key: 'move', action: 'edit', reminderId, ownerId: b, at: at + 2000 };
+  assert.equal(await script(sid, 'work_remind', edit), 'delegation_denied');
+  grant('delegate');
+  assert.equal(await script(sid, 'work_remind', {
+    ...edit, ownerId: other, reminderId: privateId,
+  }), 'delegation_denied');
+  const moved = JSON.parse(await script(sid, 'work_remind', edit)).reminderId;
+  assert.equal(board.notices.timer(moved)?.sessionId, bob);
+  assert.equal(JSON.parse(await list()).schedules[0].canManage, true);
+  grant('none');
+  assert.equal(await list(), 'project_not_found');
+  grant('join');
+  assert.deepEqual(JSON.parse(await list()).schedules, []);
+  const fresh = send(bob, 'remind', { text: 'New plan', at }).reminderId!;
+  await script(sid, 'work_remind', { key: 'cancel', action: 'cancel', ownerId: b, reminderId: fresh });
+  assert.equal(board.notices.timer(fresh)?.status, 'cancelled');
+  assert.equal(board.notices.timer(privateId!)?.status, 'scheduled');
 });

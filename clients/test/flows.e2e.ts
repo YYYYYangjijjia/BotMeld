@@ -824,11 +824,14 @@ test(
   async (t) => {
     const { p, app, sid, button, sheet, contact, tab, closed, mark, close, size, shot } = await open(t);
     await button('定时提醒').click();
+    await sheet.getByLabel('任务名称').fill('实验指标复核');
     await sheet.getByLabel('内容').fill('明天核对指标');
     await button('添加提醒').click();
     await closed();
     await until(() => app.work.board.scheduled().length === 1);
+    assert.equal(app.work.board.scheduled()[0]?.title,'实验指标复核');
     await button('定时提醒').click();
+    await sheet.getByText('实验指标复核').waitFor();
     await sheet.getByText('明天核对指标').waitFor();
     await sheet.getByLabel('取消提醒').click();
     await p.locator('.sheet-confirm[open]').getByRole('button', { name: '取消提醒', exact: true }).click();
@@ -1417,8 +1420,10 @@ test('desktop panel restores the first frame for projects and global Bots, then 
 
 test('project team starts with Collaboration and keeps labels and gutters stable on desktop and phone',
   { timeout: 40000 }, async t => {
-    const { p, size, shot, app, sid, l } = await open(t);
+    const { p, size, shot, app, sid, l, task } = await open(t);
     const bob = l.roster(l.actor(sid)!).find(m => m.name === 'Bob')!;
+    const work = task(bob.sessionId, '核对数据', 'repeat');
+    await until(() => !!l.task(work).reports.length);
     app.work.board.command({ kind: 'post', id: 'mention', sessionId: sid, text: '项目进展', mentions: [bob.id] });
     await p.evaluate(() => Object.assign(localStorage, { language: 'en', dark: 'false', palette: 'inkrose' }));
     for (const width of [330, 320, 375]) {
@@ -1468,6 +1473,28 @@ test('project team starts with Collaboration and keeps labels and gutters stable
       await views.nth(1).click();
       await tabs.filter({hasText:'Overview'}).click();
       await members.click();
+      await panel.locator('.orbit canvas').waitFor();
+
+      // A Bot's own Work panel has a different scope and tab strip.
+      await views.nth(1).click();
+      await panel.locator('.seat').filter({hasText:'Bob'}).locator('.seat-work').click();
+      if (phone) await p.locator('.right .grip').click();
+      const workers = tabs.filter({hasText:'Workers'});
+      await workers.click();
+      await panel.locator('.orbit canvas').waitFor();
+      assert.deepEqual(await views.allTextContents(), ['Collaboration', 'Desks', 'Org chart']);
+      assert.equal(await views.first().getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(await measure(), initial);
+      await views.nth(1).click();
+      await panel.locator('.team-views + .seats').waitFor();
+      if (!phone) {
+        await p.getByRole('button', {name:'Go back in work panel'}).click();
+        await panel.locator('.orbit canvas').waitFor();
+        await p.getByRole('button', {name:'Go forward in work panel'}).click();
+        await panel.locator('.team-views + .seats').waitFor();
+      }
+      await tabs.first().click();
+      await workers.click();
       await panel.locator('.orbit canvas').waitFor();
     }
   });
@@ -2212,6 +2239,7 @@ test(
     await p.locator('.who').click();
     await p.locator('.right').getByText('定时任务', { exact: true }).click();
     await button('新建周期任务').click();
+    await sheet.getByLabel('任务名称').fill('每周成果整理');
     await sheet.getByLabel('内容').fill('整理近期成果');
     await sheet.getByLabel('重复').selectOption('weekly');
     await button('周五').click();
@@ -2225,6 +2253,7 @@ test(
     const card = sheet.locator('.routine-card');
     await card.getByText('整理近期成果').waitFor();
     const plan = () => app.work.desk('papers').routines[0]!;
+    assert.equal(plan().title,'每周成果整理');
     const next = plan().nextAt;
     assert.ok(next);
     assert.deepEqual(plan().weekdays, [1, 5]);
@@ -3173,6 +3202,64 @@ test('chat profile change shows a diff, syncs with settings and can be undone', 
   assert.equal(l.actor(sid)?.delegation,undefined);
 });
 
+test('Doubao Search requires credentials, a confirmed check and independent enablement', { timeout: 48000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'bm-search-ui-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let requests = 0;
+  const { button, sheet, p, w, close, closed } = await open(t, [], false, undefined, {
+    root, searchRequest: async () => {
+      ++requests;
+      return Response.json({ Result: { WebResults: [] } });
+    },
+  });
+  const settings = async () => {
+    await button('设置').click();
+    await sheet.getByRole('button', { name: /服务与状态/ }).click();
+    await button('服务连接').click();
+    await sheet.getByText('豆包搜索', { exact: true }).click();
+  };
+  await settings();
+  const source = sheet.getByLabel('凭据来源');
+  assert.equal(await source.inputValue(), '');
+  assert.ok(await button('保存连接').isDisabled());
+  await source.selectOption('dedicated');
+  const sample = 'test-only-fixture-0000000000000000';
+  await sheet.getByLabel('Access Key', { exact: true }).fill('test-only-access-00000000000');
+  await sheet.getByLabel('Secret Key', { exact: true }).fill(sample);
+  assert.equal(await sheet.getByLabel('缓存时长（秒）').inputValue(), '300');
+  await button('保存连接').click();
+  await button('确认保存').click();
+  await button('测试连接').waitFor();
+  const service = () => w.connections!.page().services.find(s => s.search)!;
+  assert.equal(service().enabled, false);
+  assert.ok(!JSON.stringify(service()).includes(sample));
+  assert.ok(await button('启用服务').isDisabled());
+  await button('测试连接').click();
+  await button('确认测试').waitFor();
+  assert.equal(requests, 0);
+  await button('确认测试').click();
+  await until(() => service().allowed.includes('web_search_cn'));
+  assert.equal(service().enabled, false);
+  assert.equal(requests, 1);
+  await button('启用服务').click();
+  await p.locator('.sheet-confirm[open]').getByRole('button', { name: '启用服务', exact: true }).click();
+  await until(() => service().enabled);
+  await close();
+  await closed();
+  await settings();
+  await button('调用记录').click();
+  await sheet.locator('.mcp-call').filter({ hasText: '测试连接' }).waitFor();
+  await button('工具与权限').click();
+  assert.ok(await sheet.getByLabel('web_search_cn').isChecked());
+  await sheet.getByLabel('web_search_cn').uncheck();
+  await button('保存权限').click();
+  await button('确认授权').click();
+  await until(() => !service().enabled && !service().allowed.length);
+  await button('编辑连接').click();
+  assert.equal(await sheet.locator('input[type=password]').count(), 0);
+  assert.equal(requests, 1);
+});
+
 test('extension management uses the real Skill library, verified MCP grants and conversation receipts', {timeout:60000}, async t=>{
   const root=mkdtempSync(join(tmpdir(),'bm-desktop-extension-'));
   const fixture=await catalog();
@@ -3290,8 +3377,10 @@ test(
       kind: 'service',
       provider: 'doubao',
       state: 'verified',
-      billing: { state: 'verified', available: 23.4 },
+      speechModel: 'seed-asr-realtime-2.0',
+      billing: { state: 'verified', available: 23.4, cash: 24.5, frozen: 1.1, arrears: 0, creditLimit: 100 },
     });
+    app.monitors.lastDictation = () => ({ at: Date.now(), durationMs: 1520 });
     const peer = { id: 'server', manage: true };
     const item = app.monitors.page(peer).items.find((x) => x.id === 'voice')!;
     app.monitors.command(peer, {
@@ -3305,12 +3394,16 @@ test(
     });
     await button('设置').click();
     await sheet.getByRole('button', { name: /服务与状态/ }).click();
-    await sheet.getByText('账户 ¥23.4', { exact: true }).waitFor();
+    await sheet.getByText('余额 ¥23.4', { exact: true }).waitFor();
     await button('置顶到左栏 · 豆包语音').click();
     await close();
-    await p.locator('nav .mon-dock').getByText('账户 ¥23.4').waitFor();
+    await p.locator('nav .mon-dock').getByText('余额 ¥23.4').waitFor();
     await button('查看监控详情 · 豆包语音').click();
     await sheet.getByText('火山引擎账户可用余额 ¥23.4').waitFor();
+    await sheet.getByText('最近听写 · 1.52 秒', {exact:false}).waitFor();
+    await sheet.getByText('识别模型 · seed-asr-realtime-2.0').waitFor();
+    assert.deepEqual(await sheet.locator('.mon-billing strong').allTextContents(), ['¥24.5','¥0','¥1.1','¥100']);
+    assert.equal(await sheet.locator('option[value="86400"]').textContent(), '24 小时');
     assert.equal(await sheet.getByText(/HTTP 200/).count(), 0);
   },
 );
@@ -3927,12 +4020,22 @@ test('workspace media opens grouped pictures and Office files from the original 
     await p.evaluate(()=>document.body.style.setProperty('--caption-height','32px'));
     await thumbs.first().click();
     await p.locator('.photo-stage img[alt="原 图.png"][data-ready]').waitFor();
+    assert.ok(await button('上一张图片').isDisabled());
+    await p.keyboard.press('ArrowLeft');
+    await p.locator('.photo-view header').getByText('1 / 2').waitFor();
     assert.equal(await p.locator('.photo-original').count(),0);
     assert.ok((await button('关闭图片').boundingBox())!.y>=32);
     assert.ok((await p.locator('.photo-view').boundingBox())!.height<=868);
     await shot('preview-caption');
     await button('放大图片').click();
     await button('下一张图片').click();
+    await p.locator('.photo-stage img[alt="second.png"]').waitFor();
+    assert.ok(await button('下一张图片').isDisabled());
+    await p.keyboard.press('ArrowRight');
+    await p.locator('.photo-view header').getByText('2 / 2').waitFor();
+    await p.keyboard.press('ArrowLeft');
+    await p.locator('.photo-stage img[alt="原 图.png"]').waitFor();
+    await p.keyboard.press('ArrowRight');
     await p.locator('.photo-stage img[alt="second.png"]').waitFor();
     await button('上一张图片').click();
     await p.locator('.photo-stage img[alt="原 图.png"]').waitFor();
@@ -4126,8 +4229,8 @@ test('remote cleanup shows the exact manifest in shared desktop and phone approv
 test('fired reminders stay in their Bot timeline and inbox clicks locate them without sending a turn',
   {timeout: 30000}, async t => {
     const { app, sid, p, contact, mark, sheet, closed, shot } = await open(t);
-    const alert = (id: string, text: string) => app.work.board.command({
-      kind:'remind', sessionId:sid, mode:'alert', id, text, at:Date.now()+100,
+    const alert = (id: string, text: string, title?: string) => app.work.board.command({
+      kind:'remind', sessionId:sid, mode:'alert', id, text, title, at:Date.now()+100,
     });
     const due = async () => {
       await until(() => app.work.board.scheduled().every(i => i.at <= Date.now()));
@@ -4144,13 +4247,14 @@ test('fired reminders stay in their Bot timeline and inbox clicks locate them wi
     await contact('Bob').click();
     await mark('Bob');
     assert.equal(await cards.count(),0);
-    alert('timerB', '另一个提醒');
+    alert('timerB', '另一个提醒', '实验计划复核');
     await due();
     await p.locator('nav').getByRole('button',{name:/收件箱/}).click();
-    await sheet.getByText('另一个提醒',{exact:true}).click();
+    await sheet.getByText('实验计划复核',{exact:true}).click();
     await closed();
     await mark('Alice');
     await p.locator('main .timer-alert[data-unread=false]').nth(1).waitFor();
+    await cards.nth(1).getByText('定时提醒 · 实验计划复核',{exact:true}).waitFor();
     assert.deepEqual(await cards.locator('.plain').allTextContents(), ['核对今日进度','另一个提醒']);
     assert.equal(app.store.after(0).filter(e => e.sessionId === sid && e.event.type === 'turn.started').length,0);
     app.work.board.command({kind:'cancelReminder',id:'cancelTimer',sessionId:sid,reminderId:first.reminderId});
@@ -5302,3 +5406,30 @@ test(
     await p.locator('.title-pet:not([data-awake]) .pet-zzz').waitFor();
   },
 );
+
+test('desktop schedule entry is scoped to Bot work and never shown on project tabs', async t => {
+  const { app, sid, p, sheet, button, tab, contact, mark, shot } = await open(t);
+  const bob = app.work.ledger.roster(app.work.ledger.actor(sid)!).find(m=>m.name==='Bob')!;
+  for (const [id,sessionId,text,hours] of [
+    ['later',sid,'明天汇总',20], ['soon',sid,'复核实验',1], ['other',bob.sessionId,'其他成员提醒',2]
+  ] as const) app.work.board.command({kind:'remind',id,sessionId,text,mode:'alert',at:Date.now()+hours*3600000});
+  const entry = p.locator('.right .schedule-entry:visible');
+  await tab('总览').click();
+  assert.equal(await entry.count(),0);
+  await tab('工作').click();
+  assert.equal(await entry.count(),0);
+  await p.locator('main .who').click();
+  await entry.filter({hasText:'复核实验'}).waitFor();
+  assert.match(await entry.innerText(),/Alice · 2 项计划/);
+  await shot('desktop-schedule');
+  await entry.click();
+  await sheet.getByText('明天汇总').waitFor();
+  assert.equal(await sheet.getByText('其他成员提醒').count(),0);
+  await button('关闭窗口').click();
+  await entry.filter({hasText:'复核实验'}).waitFor();
+  await contact('Bob').click();
+  await mark('Bob');
+  await p.locator('main .who').click();
+  await entry.filter({hasText:'其他成员提醒'}).waitFor();
+  assert.equal(await entry.count(),1);
+});

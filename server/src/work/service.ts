@@ -214,12 +214,16 @@ export class WorkService {
 
   // Only a current human instruction may expand access or initiate contact.
   projectSource(b: Member, turnId: string) {
+    if (b.scope.kind !== 'private') throw new Fault('not_allowed', 403);
+    return this.directInstruction(b, turnId);
+  }
+
+  directInstruction(b: Member, turnId: string) {
     const l = this.ledger;
     const state = l.state(b.sessionId);
     if (
       b.role !== 'bot' ||
       b.quick ||
-      b.scope.kind !== 'private' ||
       state?.active?.turnId !== turnId ||
       state.active.phase !== 'running' ||
       state.paused ||

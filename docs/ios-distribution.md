@@ -1,5 +1,7 @@
 # iPhone 真机构建、安装与更新
 
+本地 WebKit 验证用 `node scripts/build-run.mjs check ios -- bash -ec 'cd clients && npm run build:ui && node --test test/ios-sheets.e2e.ts'`。托管 Mac 作业按运行号隔离。本地下载的 IPA、校验文件放在独立的 build ios 目录，草稿与公开下载副本在本轮 tmp 中核对。验证应用源后按[受管目录流程](versioning.md#本地构建与验收留存)执行 verify。
+
 按[产品版本规范](versioning.md)独立构建。0.4.0 起 CI 检查双端清单，默认取三段数字营销版本。历史已公开版本只能沿用原下载。
 
 首次安装建议按[手机安装指南](ios-install.zh-CN.md)（[English](ios-install.md)）从应用源获取开发版。下文另供手动试装构建、排查签名问题和维护发布流程使用。

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { refs, type Ref } from '../commands.ts';
 import { Fault, inputText, safeId, type Dict } from '../common.ts';
 import { occurrence, scheduleOf, type Schedule } from './calendar.ts';
@@ -11,7 +12,7 @@ import {
   type Member,
   type Task,
 } from './model.ts';
-import { Notices, value, type Timer } from './notices.ts';
+import { Notices, scheduleTitle, value, type Timer } from './notices.ts';
 import { ScheduledRuns } from './scheduled-runs.ts';
 import { dependencyIds, missingDependencies, routineChoices } from './routine-dependencies.ts';
 import type { WorkService } from './service.ts';
@@ -21,6 +22,7 @@ export type Routine = Schedule & {
   memberId: string;
   sessionId: string;
   revision: number;
+  deliveryRevision?: number; // renaming advances the editor revision only
   status: 'active' | 'paused' | 'cancelled' | 'invalid' | 'expired';
   mode: Timer['mode'] | 'worker' | 'track';
   title?: string;
@@ -75,7 +77,7 @@ export class Routines {
       .all(sessionId)
       .map(value<Routine>);
   }
-  private save(r: Routine) {
+  private save(r: Routine, renamed = false) {
     this.l.db
       .prepare(
         'INSERT INTO routines VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
@@ -86,6 +88,7 @@ export class Routines {
     this.l.store.append(r.sessionId, {
       type: 'board.routine',
       ...summary,
+      ...(renamed && { renamed }),
       blocked: r.last?.blocked && r.status === 'active',
     });
     return summary;
@@ -119,7 +122,7 @@ export class Routines {
     return (
       !!r &&
       r.memberId === timer.memberId &&
-      r.revision === timer.routineRevision &&
+      (r.deliveryRevision ?? r.revision) === timer.routineRevision &&
       (r.status === 'active' || !!timer.trial) &&
       this.valid(r)
     );
@@ -320,8 +323,13 @@ export class Routines {
     if (until !== undefined && (until <= nextAt || until > 253402300799999))
       throw new Fault('invalid_time', 400);
     const text = inputText(c.text, 4000).trim();
-    const title = c.title === undefined ? text.split('\n')[0]!.slice(0, 60) : inputText(c.title, 80).trim();
+    // Older editors omit the field. Clearing a name explicitly requests a new default.
+    const title = c.title === undefined && previous?.text === text && previous.title
+      ? previous.title : scheduleTitle(previous && c.title === '' ? undefined : c.title, text);
     return {
+      monthDay: undefined,
+      intervalHours: undefined,
+      anchor: undefined,
       ...fixed,
       projects,
       mode,
@@ -402,14 +410,25 @@ export class Routines {
     if (!this.valid(r)) throw stale();
     if (action === 'run') {
       if (this.inFlight(r)) throw new Fault('routine_busy', 409);
+      r.deliveryRevision = undefined;
       r.revision++;
       this.fire(r, this.clock(), safeId(c.id), basedOn);
       return this.save(r);
     }
     if (action === 'edit') {
       const settings = this.settings(c, m, r);
+      // A human label change must not re-anchor intervals, retire alerts,
+      // discard source bindings or stop an assignment already in progress.
+      const keys = Object.keys(settings) as (keyof typeof settings)[];
+      if (!caller && !basedOn.length && c.title !== undefined && settings.title !== r.title &&
+          keys.every(k => k === 'title' || k === 'anchor' || k === 'nextAt' || isDeepStrictEqual(settings[k], r[k]))) {
+        r.title = settings.title;
+        r.deliveryRevision ??= r.revision;
+        r.revision++;
+        return this.save(r, true);
+      }
       this.runs.stop(r, false);
-      Object.assign(r, {monthDay: undefined, intervalHours: undefined, anchor: undefined}, settings, {
+      Object.assign(r, settings, {
         basedOn,
         resumedBy: undefined,
         last: undefined,
@@ -428,6 +447,7 @@ export class Routines {
       r.resumedBy = basedOn;
     } else throw stale();
     this.cancelTimers(r);
+    r.deliveryRevision = undefined;
     r.revision++;
     return this.save(r);
   }
@@ -460,7 +480,7 @@ export class Routines {
       expiresAt: Math.min(r.until ?? Infinity, at + day, !trial && r.nextAt ? r.nextAt : Infinity),
       basedOn: input ?? [],
       routineId: r.id,
-      routineRevision: r.revision,
+      routineRevision: r.deliveryRevision ?? r.revision,
       trial: !!trial,
     };
     this.notices.set(timer);

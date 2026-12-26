@@ -1,6 +1,11 @@
 /* A sheet chooses a screen fraction once, independent of its data. Safe
    area padding counts toward the height. Keep room for the iOS keyboard. */
 html[data-platform=ios] {
+  /* Avoid smart double-tap zoom when touching the app again after an overlay.
+     Custom photo and map gestures still use their own touch-action rules. */
+  &, & #root, & :is(input, textarea, [contenteditable=true]) { touch-action: manipulation; }
+  height: var(--ios-rest-height, 100%);
+  --viewport-height: var(--ios-rest-height);
   /* Include standalone filters, the board, pairing and editors outside sheets.
      Small text fields can trigger a second, automatic zoom on focus. */
   & :is(input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color]),

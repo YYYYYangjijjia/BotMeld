@@ -67,12 +67,23 @@ jobs:
           IOS_HISTORY: ${{ github.event_name == 'push' || inputs.history }}
         run: bash scripts/ios-build.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: candidate
         with:
           name: BotMeld-iPhoneOS-unsigned-${{ github.run_number }}
-          path: |
+          path: &ios-assets |
             clients/out-ios/*.ipa
             clients/out-ios/*.sha256
             clients/out-ios/source.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Preserve verified IPA after a failed artifact transfer
+        if: failure() && steps.candidate.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: BotMeld-iPhoneOS-recovery-${{ github.run_number }}-${{ github.run_attempt }}
+          path: *ios-assets
           if-no-files-found: error
           compression-level: 0
           retention-days: 14

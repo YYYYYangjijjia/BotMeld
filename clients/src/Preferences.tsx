@@ -816,6 +816,7 @@ export function Reminders({ member }: { member?: Member }) {
     { busy, run } = useAction();
   const bot = member ?? active;
   const [when, schedule] = useState(() => localTime(Date.now() + 60 * 60 * 1000)),
+    [title, setTitle] = useState(''),
     [text, edit] = useState(''),
     [follow, activate] = useState(false);
   const sessionId = bot!.sessionId;
@@ -828,6 +829,7 @@ export function Reminders({ member }: { member?: Member }) {
           await api.post('postBoard', {
             kind: 'remind',
             sessionId,
+            ...(home.reminderTitles && title.trim() && { title: title.trim() }),
             at: new Date(when).getTime(),
             text,
             mode: follow ? 'followup' : 'alert',
@@ -852,6 +854,10 @@ export function Reminders({ member }: { member?: Member }) {
       <Field label={tr("时间")} hint={tr("使用本机时区。到时由服务器触发，提醒可在收件箱和对应会话中查看。")}>
         <input type="datetime-local" required value={when} onChange={(e) => schedule(e.target.value)} />
       </Field>
+      {home.reminderTitles && <Field label={tr('任务名称')}>
+        <input maxLength={80} value={title} onChange={(e) => setTitle(e.target.value)}
+          placeholder={tr('选填，建议 8–16 字')} />
+      </Field>}
       <Field label={tr("内容")}>
         <textarea maxLength={600} rows={3} required value={text} onChange={(e) => edit(e.target.value)} />
       </Field>
@@ -864,8 +870,10 @@ export function Reminders({ member }: { member?: Member }) {
         .map((t) => (
           <div className="row" key={t.id}>
             <Clock size={14} />
-            <span className="clip">{t.text}</span>
-            <span className="fill" />
+            <div className="fill clip">
+              {t.title && t.title !== t.text && <strong className="clip">{t.title}</strong>}
+              <div className="clip">{t.text}</div>
+            </div>
             <Time at={t.at} />
             <Icon
               label={tr("取消提醒")}

@@ -14,7 +14,7 @@ import {
   type Task,
 } from './model.ts';
 import type { WorkService } from './service.ts';
-import { Notices, value, type Notice, type Timer } from './notices.ts';
+import { Notices, scheduleTitle, value, type Notice, type Timer } from './notices.ts';
 import { Routines } from './routines.ts';
 import { restricted } from '../history.ts';
 
@@ -265,7 +265,7 @@ export class Board {
     const check = (...keys: string[]) => fields(c, ['id', 'sessionId', 'kind', 'projectId', ...keys]);
     const receipt: BoardReceipt = { id, sessionId, received: true, seq: 0, at: this.clock() };
     const result = this.l.store.transaction(() => {
-      const timer = c.kind === 'remind' || c.kind === 'cancelReminder' || c.kind === 'routine';
+      const timer = c.kind === 'remind' || c.kind === 'manageReminder' || c.kind === 'cancelReminder' || c.kind === 'routine';
       const project = timer
         ? undefined
         : safeId(c.projectId ?? (m.scope.kind === 'project' ? m.scope.id : undefined));
@@ -365,7 +365,7 @@ export class Board {
           receipt.routine = this.routines.command(c, m, caller);
           break;
         case 'remind': {
-          check('at', 'text', 'expiresAt', 'taskId', 'version', 'basedOn', 'mode');
+          check('at', 'text', 'title', 'expiresAt', 'taskId', 'version', 'basedOn', 'mode');
           if (m.role !== 'bot' || c.projectId !== undefined) throw new Fault('bot_required', 409);
           const at = positive(c.at);
           const expiresAt = c.expiresAt === undefined ? at + 86400000 : positive(c.expiresAt);
@@ -384,6 +384,7 @@ export class Board {
             task?.scope.kind === 'project' && m.scope.kind === 'private'
               ? this.l.grant(m.id, task.scope.id).epoch
               : undefined;
+          const text = inputText(c.text, 600);
           this.notices.set({
             id: receipt.reminderId,
             memberId: m.id,
@@ -391,7 +392,8 @@ export class Board {
             at,
             expiresAt,
             mode,
-            text: inputText(c.text, 600),
+            text,
+            title: scheduleTitle(c.title, text),
             taskId: task?.id,
             version: task?.version,
             basedOn,
@@ -399,6 +401,11 @@ export class Board {
           });
           break;
         }
+        case 'manageReminder':
+          check('action', 'ownerId', 'reminderId', 'at', 'title', 'text', 'mode');
+          if (!caller || c.projectId !== undefined) throw new Fault('not_allowed', 403);
+          receipt.reminderId = this.manageReminder(c, m, caller);
+          break;
         case 'cancelReminder':
           check('reminderId');
           this.notices.cancel(safeId(c.reminderId), m);
@@ -942,9 +949,10 @@ export class Board {
     const timer = this.notices.timer(id);
     if (timer?.status !== 'fired' || timer.mode !== 'alert' || timer.sessionId !== sessionId ||
         !this.timerValid(timer, true)) return;
+    const routineTitle = this.routines.timerTitle(timer);
     return {
       timerId: timer.id, text: timer.text, routineId: timer.routineId,
-      routineTitle: this.routines.timerTitle(timer), trial: timer.trial,
+      title: routineTitle ?? timer.title, routineTitle, trial: timer.trial,
     };
   }
   private timerValid(timer: Timer, delivered = false) {
@@ -959,6 +967,12 @@ export class Board {
       timer.basedOn.some((r) => !this.work.messages.sourceCurrent(timer.sessionId, r))
     )
       return false;
+    for (const { memberId, source, epoch } of timer.managers ?? []) {
+      const manager = this.scheduleBot(memberId);
+      if (!manager || !this.canManage(manager, person) ||
+          !this.work.messages.sourceCurrent(manager.sessionId, source) ||
+          (epoch !== undefined && this.l.grant(memberId, person.scope.id).epoch !== epoch)) return false;
+    }
     if (!timer.taskId) return true;
     const t = this.l.task(timer.taskId);
     const m = this.l.member(timer.memberId);
@@ -970,13 +984,118 @@ export class Board {
       return false;
     return t.version === timer.version && !t.stale && !terminal(t) && this.l.visible(m, t);
   }
-  scheduled() {
+  private scheduleBot(id: string) {
+    const bot = this.l.lookup(id);
+    if (bot?.role === 'bot' && !bot.quick && !bot.departure && !bot.archived &&
+        !this.l.removedScope(bot.scope) && !this.l.state(bot.sessionId)?.archived) return bot;
+  }
+
+  private canManage(actor: Member, owner: Member) {
+    if (actor.id === owner.id) return true;
+    if (owner.scope.kind !== 'project') return false;
+    const project = owner.scope.id;
+    if (actor.scope.kind === 'project')
+      return actor.scope.id === project && this.l.project(project).coordinatorId === actor.id;
+    const grant = this.l.grant(actor.id, project);
+    return (grant.mode === 'delegate' || grant.mode === 'join') && !grant.untilTurn &&
+      (!grant.source || this.work.messages.sourceCurrent(actor.sessionId, grant.source));
+  }
+
+  schedules(memberId: string, turnId: string, projectId: string | undefined, offset: number) {
+    const m = this.scheduleBot(memberId);
+    if (!m) throw new Fault('bot_required', 409);
+    if (m.scope.kind === 'private' && projectId) {
+      const grant = this.l.grant(m.id, projectId);
+      const selected = this.routines.scope(m, turnId);
+      if ((grant.untilTurn && grant.untilTurn !== turnId) ||
+          (grant.source && !this.work.messages.sourceCurrent(m.sessionId, grant.source)) ||
+          (selected && !selected.has(projectId))) throw new Fault('project_not_found', 404);
+    }
+    const project = projectId ?? (m.scope.kind === 'project' ? m.scope.id : undefined);
+    if (project) {
+      this.check(m, project);
+      this.l.usage(m, project, 'tasks', turnId);
+    }
+    // Only the active project roster participates. A global Bot's private
+    // plans stay private even if one of its routines reads this project.
+    const bots = project
+      ? this.l.db.prepare("SELECT id FROM members WHERE scope=? AND json_extract(data,'$.role')='bot' ORDER BY rowid")
+          .all('project:' + project).map(row => this.scheduleBot(String(row.id))).filter(b => !!b)
+      : [m];
+    const owners = new Map(bots.map(b => [b.sessionId, {
+      ownerId: b.id, name: b.name, canManage: this.canManage(m, b),
+    }]));
+    const reminders = this.scheduled(new Set(owners.keys())).map(({ id, sessionId, title, text, mode, at }) => ({
+      ...owners.get(sessionId)!, reminderId: id, title, text, mode, at, status: 'scheduled',
+    }));
+    const recurring = project ? [] : this.routines.list(m)
+      .filter(r => r.status === 'active' || r.status === 'paused')
+      .map(({ id, revision, title, text, status, mode, nextAt, time, timeZone, weekdays, monthDay, intervalHours, until }) => ({
+        ...owners.get(m.sessionId)!, routineId: id, revision, title, text, status, mode, at: nextAt,
+        time, timeZone, weekdays, monthDay, intervalHours, until,
+      }));
+    const all = [...reminders, ...recurring].sort((a,b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+    return { owners: [...owners.values()], schedules: all.slice(offset, offset + 8), more: all.length > offset + 8 };
+  }
+
+  private manageReminder(c: Dict, m: Member, caller: Caller) {
+    const action = oneOf(c.action, ['create', 'edit', 'cancel'] as const);
+    const owner = this.scheduleBot(safeId(c.ownerId));
+    if (!this.scheduleBot(m.id) || !owner || !this.canManage(m, owner))
+      throw new Fault('delegation_denied', 403);
+    const source = this.work.directInstruction(m, caller.turnId);
+    if (owner.id !== m.id) this.l.usage(m, owner.scope.id, 'tasks', caller.turnId);
+
+    const changes = c.at !== undefined || c.text !== undefined || c.title !== undefined;
+    if ((action === 'create' && c.reminderId !== undefined) ||
+        (action !== 'create' && (c.mode !== undefined || changes !== (action === 'edit'))))
+      throw new Fault('invalid_board_command', 400);
+
+    // A pending ID is the write precondition. Cancel + insert + audit commit
+    // together, so a second editor can never accidentally cancel a replacement.
+    const old = action === 'create' ? undefined : this.notices.timer(safeId(c.reminderId));
+    if (action !== 'create') {
+      if (!old || old.memberId !== owner.id || old.routineId || old.status !== 'scheduled' ||
+          old.at <= this.clock() || !this.timerValid(old)) throw new Fault('reminder_not_found', 404);
+      this.notices.cancel(old.id, owner);
+    }
+    const id = action === 'cancel' ? old!.id : localId('timer', safeId(c.id));
+    if (action !== 'cancel') {
+      const at = positive(c.at === undefined ? old?.at : c.at);
+      if (at <= this.clock() || at > this.clock() + 366 * 86400000) throw new Fault('invalid_time', 400);
+      const text = inputText(c.text === undefined ? old?.text : c.text, 600);
+      const named = old && old.title !== scheduleTitle(undefined, old.text) ? old.title : undefined;
+      const title = scheduleTitle(c.title === undefined ? named : c.title, text);
+      const basedOn = [...(old?.basedOn ?? [])];
+      const managers = [...(old?.managers ?? [])];
+      if (owner.id === m.id) basedOn.push(source);
+      else managers.push({
+        memberId: m.id, source,
+        epoch: m.scope.kind === 'private' ? this.l.grant(m.id, owner.scope.id).epoch : undefined,
+      });
+      this.notices.set({
+        id, memberId: owner.id, sessionId: owner.sessionId, at, title, text, basedOn, managers,
+        mode: old?.mode ?? oneOf(c.mode ?? 'followup', ['alert','followup'] as const),
+        expiresAt: at + (old ? old.expiresAt - old.at : 86400000),
+        taskId: old?.taskId, version: old?.version, accessEpoch: old?.accessEpoch,
+      });
+    }
+    this.l.store.append(m.sessionId, {
+      type: 'board.reminder_managed', action, memberId: m.id, ownerId: owner.id,
+      reminderId: id, previousId: old?.id, turnId: caller.turnId,
+    });
+    return id;
+  }
+
+  scheduled(sessions?: ReadonlySet<string>) {
     return this.l.db
       .prepare("SELECT data FROM timers WHERE status='scheduled' ORDER BY due")
       .all()
       .map((row) => value<Timer>(row))
-      .filter((timer) => this.timerValid(timer))
-      .map(({ id, at, sessionId, text, mode }) => ({ id, at, sessionId, text, mode }));
+      .filter((timer) => (!sessions || sessions.has(timer.sessionId)) && this.timerValid(timer))
+      .map(({ id, at, sessionId, text, mode, title }) => ({
+        id, at, sessionId, text, mode, title: title ?? scheduleTitle(undefined, text),
+      }));
   }
   due() {
     this.l.store.transaction(() => {

@@ -1,4 +1,5 @@
-import { health, summary } from './serviceHealth.ts';
+import type { SearchStats } from '../../server/src/monitors/accounts.ts';
+import { health, searchMetrics, summary } from './serviceHealth.ts';
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, ChevronLeft, Pin, Plug, Plus, RefreshCw, Search, Trash2, Undo2 } from 'lucide-react';
 import type { ConnectionPage, ServiceView } from '../../server/src/connections.ts';
@@ -18,9 +19,15 @@ type Save = Pick<ServiceView, 'name' | 'url' | 'scope' | 'ownerId' | 'blocked' |
   clearToken?: boolean;
   reuseFrom?: string;
 };
+type SearchSave = Pick<ServiceView, 'scope' | 'ownerId' | 'blocked' | 'allowed'> & {
+  credentials: 'shared' | 'dedicated';
+  cacheSeconds: number;
+  accessKey?: string;
+  secretKey?: string;
+};
 type Apply = (
-  action: 'save' | 'test' | 'enable' | 'disable' | 'undo' | 'remove',
-  changes?: Save,
+  action: 'save' | 'saveSearch' | 'test' | 'enable' | 'disable' | 'undo' | 'remove',
+  changes?: Save | SearchSave,
 ) => Promise<void>;
 
 const statuses = translated({
@@ -45,6 +52,24 @@ function scopeText(home: Home, service: Pick<ServiceView, 'scope' | 'ownerId'>) 
   const name =
     scope === 'bot' ? memberName(home, ownerId) : home.projects.find((p) => p.id === ownerId)?.name;
   return scope !== 'global' && name ? scopes[scope] + ' · ' + name : scopes[scope];
+}
+
+const serviceName = (s: ServiceView) => s.search ? tr('豆包搜索') : s.name;
+
+export function SearchUsage({ stats }: { stats: SearchStats }) {
+  const { rate, time } = searchMetrics(stats);
+  return (
+    <div className="mon-service">
+      <div className="mon-billing">
+        <b>{tr('本地统计 · {0}', stats.month)}</b>
+        <span><small>{tr('API 请求')}</small><strong>{stats.requests}</strong></span>
+        <span><small>{tr('成功率')}</small><strong>{rate}</strong></span>
+        <span><small>{tr('平均响应')}</small><strong>{time}</strong></span>
+        <span><small>{tr('缓存命中 / 合并')}</small><strong>{stats.cached} / {stats.merged}</strong></span>
+      </div>
+      <small>{tr('统计包含连接测试。缓存命中和合并请求不重复计费。共享免费额度和实际费用以火山引擎账单为准。')}</small>
+    </div>
+  );
 }
 
 export function ConnectionLink(target: Target) {
@@ -87,16 +112,16 @@ export function ConnectionPin({ service: s }: { service: ServiceView }) {
     >
       <button
         className="mon-card"
-        aria-description={s.name + ' · ' + label}
-        aria-label={tr('服务详情') + ' · ' + s.name}
+        aria-description={serviceName(s) + ' · ' + label}
+        aria-label={tr('服务详情') + ' · ' + serviceName(s)}
         onClick={() => open({ kind: 'connections', serviceId: s.serviceId })}
       >
         <span className="mon-name">
           <Plug size={14} />
-          <b className="clip">{s.name}</b>
+          <b className="clip">{serviceName(s)}</b>
           <span className="mon-dot" />
         </span>
-        <small>{label}</small>
+        <small className="clip">{current?.search ? summary(current) : label}</small>
       </button>
     </div>
   );
@@ -104,6 +129,7 @@ export function ConnectionPin({ service: s }: { service: ServiceView }) {
 
 function PinService({ service: s }: { service: ServiceView }) {
   const { prefs, setPrefs } = useMonitors();
+  const { phone } = useUI();
   const id = connectionPinKey(s.serviceId);
   const pinned = prefs.pins.includes(id);
   return (
@@ -111,7 +137,7 @@ function PinService({ service: s }: { service: ServiceView }) {
       icon={Pin}
       className="mon-pin"
       aria-pressed={pinned}
-      label={(pinned ? tr('取消置顶') : tr('置顶到左栏')) + ' · ' + s.name}
+      label={(pinned ? tr('取消置顶') : phone ? tr('置顶到消息页速览') : tr('置顶到左栏')) + ' · ' + serviceName(s)}
       onClick={() => setPrefs({ ...prefs, collapsed: pinned && prefs.collapsed, pins: toggle(prefs.pins, id) })}
     />
   );
@@ -152,7 +178,7 @@ function List({
         {page.services.map((s) => (
           <div className="row" key={s.serviceId}>
             <Row
-              titleText={s.name}
+              titleText={serviceName(s)}
               onClick={() => select(s.serviceId)}
               detail={[
                 scopeText(home, s),
@@ -208,14 +234,143 @@ function origin(url: string) {
 }
 
 type EditProps = { page: ConnectionPage; service?: ServiceView; target: Target; apply: Apply };
-function Editor({ page, service: s, target, apply }: EditProps) {
-  const { open, home, online, say } = useUI();
-  const [name, setName] = useState(s?.name ?? '');
-  const [address, setAddress] = useState(s?.url ?? '');
+function useScope(s: ServiceView | undefined, target: Target) {
+  const { home } = useUI();
   const [scope, setScope] = useState<Save['scope']>(
     s?.scope ?? (target.memberId ? 'bot' : target.projectId ? 'project' : 'global'),
   );
   const [ownerId, setOwner] = useState(s?.ownerId ?? target.memberId ?? target.projectId ?? '');
+  const owners =
+    scope === 'bot'
+      ? home.members.filter((m) => m.role === 'bot' && !m.archived && !m.quick && !m.direct)
+      : home.projects;
+  const valid = scope === 'global' || owners.some((m) => m.id === ownerId);
+  return {
+    scope, ownerId, valid,
+    fields: (
+      <div className="fields">
+        <Field label={tr('使用范围')}>
+          <select
+            value={scope}
+            onChange={(e) => {
+              const next = e.target.value as Save['scope'];
+              setScope(next);
+              setOwner((next === 'bot' ? target.memberId : target.projectId) ?? '');
+            }}
+          >
+            {(['global', 'project', 'bot'] as const).map((k) => (
+              <option value={k} key={k}>
+                {scopes[k]}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {scope !== 'global' && (
+          <Field label={scope === 'bot' ? 'Bot' : tr('项目')}>
+            <select value={ownerId} required onChange={(e) => setOwner(e.target.value)}>
+              <option value="" disabled>
+                {tr('请选择')}
+              </option>
+              {owners.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+      </div>
+    ),
+  };
+}
+
+function SearchEditor({ service: s, page, target, apply, busy }: EditProps & { busy: boolean }) {
+  const { online, open, home } = useUI();
+  const { scope, ownerId, fields, valid } = useScope(s, target);
+  const [source, choose] = useState<string>(s?.search?.credentials ?? '');
+  const [seconds, change] = useState(String(s?.search?.cacheSeconds ?? 300));
+  const keep = s?.search?.credentials === 'dedicated';
+  const [replace, setReplace] = useState(false);
+  const enter = source === 'dedicated' && (!keep || replace);
+  const ak = useRef<HTMLInputElement>(null);
+  const sk = useRef<HTMLInputElement>(null);
+  const available = source === 'dedicated' || (source === 'shared' && page.sharedIam);
+
+  return (
+    <form className="form" autoComplete="off" onSubmit={(e) => {
+      e.preventDefault();
+      if (!valid || !available || busy || (source !== 'dedicated' && source !== 'shared')) return;
+      const changes: SearchSave = {
+        scope, ownerId: scope === 'global' ? undefined : ownerId,
+        allowed: s?.allowed ?? [], blocked: s?.blocked ?? [],
+        credentials: source, cacheSeconds: Number(seconds),
+      };
+      open({
+        kind: 'confirm', title: tr('保存连接'), action: tr('确认保存'),
+        description: [
+          tr('豆包搜索') + ' · ' + scopeText(home, changes),
+          source === 'shared' ? tr('复用 Server 的火山引擎 IAM') : tr('使用搜索专用 IAM'),
+          tr('保存后服务将停用，请核对权限再启用。'),
+        ].join('\n'),
+        onConfirm: async () => {
+          if (!enter) return apply('saveSearch', changes);
+          // Keep credentials out of React state, the confirmation stack and saved drafts.
+          const accessKey = ak.current?.value.trim();
+          const secretKey = sk.current?.value.trim();
+          if (!accessKey || !secretKey) throw Error('invalid_search');
+          try {
+            await apply('saveSearch', { ...changes, accessKey, secretKey });
+          } finally {
+            if (ak.current) ak.current.value = '';
+            if (sk.current) sk.current.value = '';
+          }
+        },
+      });
+    }}>
+      <small>{tr('仅在获准的 Bot 或 Worker 主动搜索时向火山引擎发送查询。连接测试也会发起一次搜索。')}</small>
+      <Field label={tr('凭据来源')} hint={tr('仅使用火山引擎 IAM AK/SK，不能使用豆包语音 API Key。')}>
+        <select value={source} required onChange={(e) => choose(e.target.value)}>
+          <option value="" disabled>{tr('请选择')}</option>
+          <option value="shared" disabled={!page.sharedIam}>
+            {page.sharedIam ? tr('复用 Server 的火山引擎 IAM') : tr('Server 未配置共享 IAM')}
+          </option>
+          <option value="dedicated">{tr('使用搜索专用 IAM')}</option>
+        </select>
+      </Field>
+      {source === 'dedicated' && keep && (
+        <label className="mcp-choice">
+          <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
+          {tr('更换已保存的搜索凭据')}
+        </label>
+      )}
+      {enter && (
+        <>
+          <Field label="Access Key">
+            <input type="password" ref={ak} required minLength={8} maxLength={512} pattern="[!-~]+" autoComplete="new-password" spellCheck={false} />
+          </Field>
+          <Field label="Secret Key">
+            <input type="password" ref={sk} required minLength={8} maxLength={512} pattern="[!-~]+" autoComplete="new-password" spellCheck={false} />
+          </Field>
+        </>
+      )}
+      {fields}
+      <Field label={tr('缓存时长（秒）')} hint={tr('同一任务和授权范围内复用相同查询。设为 0 关闭缓存。')}>
+        <input type="number" min={0} max={3600} step={1} value={seconds} required onChange={(e) => change(e.target.value)} />
+      </Field>
+      <footer className="actions">
+        <button disabled={!available || !valid || !online || busy} type="submit" className="primary">
+          {tr('保存连接')}
+        </button>
+      </footer>
+    </form>
+  );
+}
+
+function Editor({ page, service: s, target, apply }: EditProps) {
+  const { open, online, home, say } = useUI();
+  const { fields, scope, ownerId, valid } = useScope(s, target);
+  const [name, setName] = useState(s?.name ?? '');
+  const [address, setAddress] = useState(s?.url ?? '');
   const [auth, setAuth] = useState(s?.configured ? 'keep' : 'token');
   const token = useRef<HTMLInputElement>(null);
   const url = address.trim();
@@ -225,6 +380,7 @@ function Editor({ page, service: s, target, apply }: EditProps) {
   const dest = origin(url);
   const sources = page.services.filter(
     (item) =>
+      !item.search &&
       item.serviceId !== s?.serviceId &&
       item.configured &&
       !item.authSource &&
@@ -238,12 +394,8 @@ function Editor({ page, service: s, target, apply }: EditProps) {
   const nativeWarning =
     source &&
     tr('允许 Server 在访问此地址时运行「{0}」的原生认证程序。凭据不会复制到 BotMeld。', source.name);
-  const owners =
-    scope === 'bot'
-      ? home.members.filter((m) => m.role === 'bot' && !m.archived && !m.quick && !m.direct)
-      : home.projects;
   const invalid =
-    !name.trim() || (!stdio && !dest) || (scope !== 'global' && !owners.some((m) => m.id === ownerId));
+    !name.trim() || (!stdio && !dest) || !valid;
   function changeAddress(next: string) {
     setAddress(next);
     // A new destination always requires a fresh credential decision.
@@ -388,38 +540,7 @@ function Editor({ page, service: s, target, apply }: EditProps) {
           )}
         </>
       )}
-      <div className="fields">
-        <Field label={tr('使用范围')}>
-          <select
-            value={scope}
-            onChange={(e) => {
-              const next = e.target.value as Save['scope'];
-              setScope(next);
-              setOwner((next === 'bot' ? target.memberId : target.projectId) ?? '');
-            }}
-          >
-            {(['global', 'project', 'bot'] as const).map((k) => (
-              <option value={k} key={k}>
-                {scopes[k]}
-              </option>
-            ))}
-          </select>
-        </Field>
-        {scope !== 'global' && (
-          <Field label={scope === 'bot' ? 'Bot' : tr('项目')}>
-            <select value={ownerId} required onChange={(e) => setOwner(e.target.value)}>
-              <option value="" disabled>
-                {tr('请选择')}
-              </option>
-              {owners.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-        )}
-      </div>
+      {fields}
       <footer className="actions">
         <button disabled={invalid || !online} type="submit" className="primary">
           {tr('保存连接')}
@@ -459,7 +580,7 @@ function Permissions({ page, service: s, target, apply }: EditProps & { service:
       title: tr('保存权限'),
       action: tr('确认授权'),
       description: [
-        s.name + ' · ' + scopeText(home, s),
+        serviceName(s) + ' · ' + scopeText(home, s),
         s.url,
         tr('允许调用的工具') + ' · ' + (allowed.join(', ') || tr('无')),
         blocked.length && tr('禁用成员') + ' · ' + blocked.map((id) => memberName(home, id)).join(', '),
@@ -467,8 +588,12 @@ function Permissions({ page, service: s, target, apply }: EditProps & { service:
       ]
         .filter(Boolean)
         .join('\n'),
-      onConfirm: () =>
-        apply('save', { name: s.name, url: s.url, scope: s.scope, ownerId: s.ownerId, blocked, allowed }),
+      onConfirm: () => s.search
+        ? apply('saveSearch', {
+            credentials: s.search.credentials, cacheSeconds: s.search.cacheSeconds,
+            scope: s.scope, ownerId: s.ownerId, blocked, allowed,
+          })
+        : apply('save', { name: s.name, url: s.url, scope: s.scope, ownerId: s.ownerId, blocked, allowed }),
     });
   return (
     <div className="form">
@@ -607,8 +732,10 @@ function Usage({ page, service: s }: { page: ConnectionPage; service: ServiceVie
             <b>{entry.tool}</b>
             <small className="block">
               {[
-                memberName(home, entry.memberId),
-                entry.provider,
+                entry.provider === 'test' && s.search ? tr('测试连接') : memberName(home, entry.memberId),
+                entry.delivery === 'cache' ? tr('缓存命中') :
+                  entry.delivery === 'merged' ? tr('合并请求') :
+                  entry.delivery === 'api' ? tr('API 请求') : entry.provider,
                 entry.projectId &&
                   (home.projects.find((p) => p.id === entry.projectId)?.name ?? entry.projectId),
                 entry.taskId && tr('任务 {0}', entry.taskId),
@@ -725,10 +852,12 @@ function Details({
       title: label,
       action: label,
       danger: action === 'remove',
-      description: [s.name + ' · ' + scopeText(home, s), s.url, message].join('\n'),
+      description: [serviceName(s) + ' · ' + scopeText(home, s), s.url, message].join('\n'),
       onConfirm: () => apply(action),
     });
-  const authText = s.url.startsWith('stdio:')
+  const authText = s.search
+    ? s.search.credentials === 'shared' ? tr('复用 Server 的火山引擎 IAM') : tr('使用搜索专用 IAM')
+    : s.url.startsWith('stdio:')
     ? tr('服务器预注册程序')
     : 'Streamable HTTP · ' + (s.authSource ?? (s.configured ? tr('凭据已保存') : tr('不使用凭据')));
   return (
@@ -756,11 +885,18 @@ function Details({
         {s.oauth && <Login key={s.version} service={s} refresh={refresh} />}
         {s.enabled && !s.usable && !s.issue && <small className="caution">{tr('当前范围不可用')}</small>}
       </div>
+      {s.search && <SearchUsage stats={s.search.stats} />}
       <div className="wrap">
         <button
           className={s.checkedAt && !s.issue ? 'secondary' : 'primary'}
           disabled={waiting}
-          onClick={() => void run(() => apply('test'))}
+          onClick={() => s.search ? open({
+            kind: 'confirm',
+            title: tr('测试连接'),
+            action: tr('确认测试'),
+            description: tr('将向火山引擎发送一次公开示例查询，可能消耗免费额度或产生费用。'),
+            onConfirm: () => apply('test'),
+          }) : void run(() => apply('test'))}
         >
           {running ? <Spin /> : <RefreshCw size={15} />}
           {tr('测试连接')}
@@ -839,7 +975,7 @@ function Details({
   );
 }
 
-export function ConnectionsPanel({ memberId, projectId, serviceId, tab: initial }: Page) {
+export function ConnectionsPanel({ memberId, projectId, serviceId, search, tab: initial }: Page) {
   const { home, data, api, online, say } = useUI();
   // Undefined shows the scoped list. Null opens a new, unsaved connection.
   const [id, select] = useState<string | null | undefined>(serviceId);
@@ -855,13 +991,18 @@ export function ConnectionsPanel({ memberId, projectId, serviceId, tab: initial 
     retry,
   } = useRead(
     'connections:' + JSON.stringify(request) + ':' + revision,
-    () => api.call('connections', request),
+    async () => {
+      const page = await api.call('connections', request);
+      // The dedicated entry opens the same scoped grant and call history as the MCP list.
+      const existing = search && !id && page.services.find((item) => item.search);
+      return existing ? api.call('connections', { serviceId: existing.serviceId }) : page;
+    },
     false,
     manage,
   );
   const { prefs, setPrefs } = useMonitors();
   if (!manage) return <p className="notice">{tr('请使用管理设备查看服务连接。')}</p>;
-  const s = page?.services.find((item) => item.serviceId === id);
+  const s = page?.services.find((item) => item.serviceId === (page.selected ?? id));
   function show(next?: string | null) {
     select(next);
     choose('details');
@@ -878,7 +1019,7 @@ export function ConnectionsPanel({ memberId, projectId, serviceId, tab: initial 
       if (action === 'remove' && s && prefs.pins.includes(connectionPinKey(s.serviceId)))
         setPrefs({ ...prefs, pins: toggle(prefs.pins, connectionPinKey(s.serviceId)) });
       if (action === 'test') {
-        const changed = result.services.find((item) => item.serviceId === id);
+        const changed = result.services.find((item) => item.serviceId === s?.serviceId);
         if (changed)
           say(changed.issue ? explain(changed.issue) : tr('测试通过，发现 {0} 个工具', changed.count));
       }
@@ -893,14 +1034,14 @@ export function ConnectionsPanel({ memberId, projectId, serviceId, tab: initial 
       setBusy(false);
     }
   };
-  if (id === undefined && page) return <List page={page} target={target} select={show} retry={retry} />;
+  if (!search && id === undefined && page) return <List page={page} target={target} select={show} retry={retry} />;
   return (
     <div className="form mcp">
       <div className="row">
-        {id !== undefined && (
+        {!search && id !== undefined && (
           <Icon icon={ChevronLeft} label={tr('服务列表')} onClick={() => show()} disabled={busy} />
         )}
-        <h3 className="fill">{id === null ? tr('添加服务') : (s?.name ?? tr('受管服务'))}</h3>
+        <h3 className="fill">{s ? serviceName(s) : search ? tr('豆包搜索') : id === null ? tr('添加服务') : tr('受管服务')}</h3>
         {s && (
           <>
             <PinService service={s} />
@@ -910,6 +1051,8 @@ export function ConnectionsPanel({ memberId, projectId, serviceId, tab: initial 
       </div>
       {!page ? (
         <Loading error={error} retry={retry} />
+      ) : search && !s && !id ? (
+        <SearchEditor page={page} target={target} apply={apply} busy={busy} />
       ) : id === null ? (
         <Editor page={page} target={target} apply={apply} />
       ) : !s ? (
@@ -929,7 +1072,11 @@ export function ConnectionsPanel({ memberId, projectId, serviceId, tab: initial 
           {tab === 'tools' && (
             <Permissions service={s} page={page} target={target} key={s.version} apply={apply} />
           )}
-          {tab === 'edit' && <Editor page={page} service={s} target={target} key={s.version} apply={apply} />}
+          {tab === 'edit' && (s.search ? (
+            <SearchEditor page={page} service={s} target={target} key={s.version} apply={apply} busy={busy} />
+          ) : (
+            <Editor page={page} service={s} target={target} key={s.version} apply={apply} />
+          ))}
           {tab === 'usage' && <Usage page={page} service={s} />}
         </>
       )}

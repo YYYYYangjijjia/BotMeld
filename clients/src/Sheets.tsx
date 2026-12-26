@@ -275,7 +275,7 @@ function Mail({ item: i }: { item: Attention }) {
         icon={i.kind === 'reminder' ? Clock : i.kind === 'result' ? FileCheck : Bell}
         titleText={external ? nativeNotice(i.reason)
           : i.monitorId ? (i.reason === 'recovered' ? tr('监控已恢复') : tr('监控异常'))
-          : i.reason === 'routine_blocked' ? tr('本次周期任务未执行') : i.reason === 'routine_invalid' ? tr('周期任务已停止') : typeof i.reminder === 'string' ? i.reminder : labels[i.kind]}
+          : i.reason === 'routine_blocked' ? tr('本次周期任务未执行') : i.reason === 'routine_invalid' ? tr('周期任务已停止') : i.reminderTitle ?? i.reminder ?? labels[i.kind]}
         className={i.readAt ? '' : 'unread'}
         detail={
           <>
@@ -283,6 +283,7 @@ function Mail({ item: i }: { item: Attention }) {
               : i.monitorId ? monitor?.name ?? tr('监控目标')
               : [inboxScope(home, i.sessionId, i.projectId), m?.name].filter(Boolean).join(' · ')} · <Time at={i.at} />
             {i.reason === 'routine_invalid' ? tr(' · 来源或项目授权已变更') : reason && !i.monitorId && !external ? ' · ' + reason : ''}
+            {i.reminderTitle && i.reminderTitle !== i.reminder && i.reminder && ' · ' + i.reminder}
           </>
         }
         onClick={() => {

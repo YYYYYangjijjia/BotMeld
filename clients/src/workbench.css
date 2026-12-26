@@ -242,7 +242,6 @@
     opacity: 0;
     pointer-events: none;
   }
-  &[data-chat-motion] > .stage { box-shadow: -8px 0 24px rgb(0 0 0 / .16); }
   &[data-phone-view=home]:not([data-chat-motion]) > .stage {
     transform: translate3d(100%, 0, 0);
     visibility: hidden;

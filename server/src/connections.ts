@@ -1,7 +1,14 @@
 import { tikHubAccount, serviceError, type Provider, type ServiceReading } from './monitors/accounts.ts';
 import { callHelp, tikHubPlatform, type Outcome } from './service-outcome.ts';
 import { DeviceLogin, type Login, type Registrations } from './service-login.ts';
+import { SearchCache, type Delivery } from './search-cache.ts';
+import { normalizeSearch, webSearchCn, webSearchTool } from './web-search-cn.ts';
+import type { BillingAuth, SearchStats } from './monitors/accounts.ts';
+
+const searchUrl = 'builtin://doubao-search';
+type SearchSettings = { credentials: 'shared' | 'dedicated'; cacheSeconds: number };
 export type ServiceView = {
+  search?: SearchSettings & { stats: SearchStats };
   monitorProvider?: Provider;
   serviceId: string;
   version: number;
@@ -26,6 +33,7 @@ export type ServiceView = {
   authSource?: string;
 };
 export type ConnectionPage = {
+  sharedIam?: boolean;
   login?: Login;
   services: ServiceView[];
   tools: { name: string; description: string; readOnly?: boolean }[];
@@ -33,6 +41,7 @@ export type ConnectionPage = {
   offset: number;
   native: { name: string; provider: string; kind: string; duplicate: boolean }[];
   usage: (Outcome & {
+    delivery?: Delivery;
     version?: number;
     at: number;
     memberId: string;
@@ -74,11 +83,14 @@ type Config = Pick<
   | 'issue'
   | 'checkedAt'
 > & {
+  search?: SearchSettings;
   auth?: string;
   draft?: boolean;
   prior?: Omit<Config, 'prior'>;
 };
 export type Extensions = {
+  billing?: BillingAuth;
+  searchRequest?: typeof fetch;
   root: string;
   env?: NodeJS.ProcessEnv;
   mcp?: McpOptions;
@@ -89,6 +101,22 @@ export type Extensions = {
 type AgentSource = { ref: Ref; text: string };
 export type VerifyChange = (data: Dict, signal: AbortSignal) => Promise<boolean>;
 type Call = ConnectionPage['usage'][number];
+function searchProblem(code: string): NonNullable<Outcome['problem']> {
+  switch (code) {
+    case 'mcp_auth':
+      return 'auth';
+    case 'mcp_forbidden':
+      return 'denied';
+    case 'mcp_rate_limited':
+      return 'limited';
+    case 'mcp_quota':
+      return 'quota';
+    case 'invalid_search':
+      return 'request';
+    default:
+      return 'upstream';
+  }
+}
 function denied(): never {
   throw new Fault('mcp_denied', 403);
 }
@@ -115,6 +143,7 @@ export const extensionPolicy = [
 ].join('\n');
 
 export function serviceProvider(url: string) {
+  if (url === searchUrl) return 'doubao-search';
   if (tikHubPlatform(url)) return 'tikhub';
   if (url === 'stdio://github') return 'github';
   if (url === 'stdio://onedrive') return 'onedrive';
@@ -131,6 +160,7 @@ export class Connections {
     string,
     { version: number; tools: { name: string; description: string }[] }
   >();
+  private readonly searchCache: SearchCache;
   private readonly testing = new Set<string>();
   private readonly clock: () => number;
   constructor(work: WorkService, config: Extensions, clock = Date.now) {
@@ -144,6 +174,7 @@ export class Connections {
     this.vault = new Vault(config.root);
     this.client = new McpClient(config.mcp);
     this.clock = clock;
+    this.searchCache = new SearchCache(clock);
     this.db.exec(`
    CREATE TABLE IF NOT EXISTS connections(id TEXT PRIMARY KEY,data TEXT NOT NULL) STRICT;
    CREATE TABLE IF NOT EXISTS connection_auth(id TEXT PRIMARY KEY,cipher TEXT NOT NULL) STRICT;
@@ -191,6 +222,7 @@ export class Connections {
     );
   }
   private permitted(c: Config, actor: Member, task?: Task, selected?: Set<string>) {
+    if (c.search?.credentials === 'shared' && !this.config.billing) return false;
     if (!c.enabled || c.issue || !c.checkedAt || c.blocked.includes(actor.id)) return false;
     const owner = task ? this.l.bot(task.ownerId) : actor;
     if (task && c.scope === 'project' && (task.scope.kind !== 'project' || task.scope.id !== c.ownerId))
@@ -280,13 +312,20 @@ export class Connections {
   // Preflight runs before the Worker has an active turn. Do not borrow the
   // owner's unrelated active schedule or pretend that a grant already exists.
   routineTools(owner: Member, executor: Member, projects: Set<string>, worker: boolean) {
-    return this.configs().flatMap(c => {
-      if (!c.allowed.length || !this.permitted(c, owner, undefined, projects) || c.blocked.includes(executor.id))
+    return this.configs().flatMap((c) => {
+      if (
+        !c.allowed.length ||
+        !this.permitted(c, owner, undefined, projects) ||
+        c.blocked.includes(executor.id)
+      )
         return [];
       // A private Worker cannot inherit a project-scoped connection.
       if (c.scope === 'project' && (worker || this.l.grant(owner.id, c.ownerId!).untilTurn)) return [];
-      return this.brief(c).map(t => ({
-        id: toolId(c, t), name: t.name, service: c.name, version: c.version,
+      return this.brief(c).map((t) => ({
+        id: toolId(c, t),
+        name: t.name,
+        service: c.name,
+        version: c.version,
       }));
     });
   }
@@ -296,8 +335,11 @@ export class Connections {
       project ? this.work.files.repositories.resolve({ kind: 'project', id: project })?.path : undefined,
     );
   }
-  get running(){return this.active.size;}
+  get running() {
+    return this.active.size + this.testing.size;
+  }
   private async spec(c: Config) {
+    if (c.search) denied(); // Never pass IAM credentials to an MCP server.
     if (!c.auth) return { url: c.url };
     if (c.auth.startsWith('native_')) {
       const helper = this.authOptions().helpers.get(c.auth);
@@ -308,9 +350,92 @@ export class Connections {
     if (!row) throw new Fault('mcp_auth', 409);
     return { url: c.url, token: this.vault.open(String(row.cipher), new URL(c.url).origin) };
   }
+  get hasSearch() {
+    return !!this.db
+      .prepare("SELECT 1 FROM connections WHERE json_extract(data,'$.search') IS NOT NULL")
+      .get();
+  }
+  private searchStats(id: string): SearchStats {
+    const month = new Date(this.clock() + 8 * 3600000).toISOString().slice(0, 7);
+    const from = Date.parse(month + '-01T00:00:00+08:00');
+    const stats = this.db
+      .prepare(
+        `
+      SELECT count(*) FILTER (WHERE method='api') requests,
+        count(*) FILTER (WHERE method='api' AND status IN ('success','empty')) succeeded,
+        coalesce(round(avg(ms) FILTER (WHERE method='api')),0) averageMs,
+        count(*) FILTER (WHERE method='cache') cached,
+        count(*) FILTER (WHERE method='merged') merged
+      FROM (SELECT json_extract(data,'$.delivery') method,json_extract(data,'$.status') status,
+        json_extract(data,'$.ms') ms FROM connection_usage WHERE service=? AND json_extract(data,'$.at')>=?)
+    `,
+      )
+      .get(id, from)!;
+    return {
+      month,
+      requests: Number(stats.requests),
+      succeeded: Number(stats.succeeded),
+      averageMs: Number(stats.averageMs),
+      cached: Number(stats.cached),
+      merged: Number(stats.merged),
+    };
+  }
+  private iam(c: Config): BillingAuth {
+    if (c.search?.credentials === 'shared' && this.config.billing) return this.config.billing;
+    if (c.search?.credentials === 'dedicated' && c.auth?.startsWith('iam_')) {
+      const row = this.db.prepare('SELECT cipher FROM connection_auth WHERE id=?').get(c.auth);
+      if (row) return JSON.parse(this.vault.open(String(row.cipher), searchUrl));
+    }
+    throw new Fault('mcp_auth', 409);
+  }
+  private async testSearch(c: Config, signal: AbortSignal) {
+    const auth = this.iam(c);
+    const usage: Call = {
+      version: c.version,
+      memberId: 'admin',
+      provider: 'test',
+      tool: webSearchTool.name,
+      ms: 0,
+      at: this.clock(),
+      status: 'running',
+      delivery: 'api',
+    };
+    const id = randomBytes(18).toString('hex');
+    this.db.prepare('INSERT INTO connection_usage VALUES(?,?,?)').run(id, c.serviceId, JSON.stringify(usage));
+    try {
+      const page = await webSearchCn(
+        auth,
+        normalizeSearch({ query: '中国政府网', count: 1, sites: ['gov.cn'] }),
+        signal,
+        this.config.searchRequest,
+      );
+      usage.status = page.results.length ? 'success' : 'empty';
+    } catch (error) {
+      usage.status = 'error';
+      usage.problem = searchProblem(codeOf(error));
+      throw error;
+    } finally {
+      usage.ms = this.clock() - usage.at;
+      this.db.prepare('UPDATE connection_usage SET data=? WHERE id=?').run(JSON.stringify(usage), id);
+    }
+  }
   onMonitorChange?: (provider: Provider) => void;
   // Only an operator-declared probe can use a fixed read operation on a live global grant.
   async probe(provider: Exclude<Provider, 'doubao'>, signal: AbortSignal): Promise<ServiceReading> {
+    if (provider === 'doubao-search') {
+      const c = this.configs().find((c) => c.search);
+      return {
+        kind: 'service',
+        provider,
+        state: c?.issue
+          ? searchProblem(c.issue)
+          : c?.enabled && c.checkedAt && c.allowed.length
+            ? c.search?.credentials === 'shared' && !this.config.billing
+              ? 'auth'
+              : 'verified'
+            : 'disabled',
+      };
+    }
     const all = this.configs().filter((c) => c.scope === 'global' && serviceProvider(c.url) === provider);
     const reading: ServiceReading = { kind: 'service', provider, state: 'disabled' };
     const enabled = all.filter((c) => c.enabled && !c.issue && c.checkedAt && c.allowed.length);
@@ -357,7 +482,10 @@ export class Connections {
         const data: unknown = JSON.parse(result.text);
         if (!record(data)) return { ...reading, state: 'invalid' };
         if (provider === 'github') {
-          reading.state = typeof data.login === 'string' && data.login.length > 0 ? 'verified' : 'invalid';
+          // Only retain a displayable handle from the authorized get_me result.
+          const login = typeof data.login === 'string' ? data.login.trim() : '';
+          reading.state = login ? 'verified' : 'invalid';
+          if (/^[a-z0-9][a-z0-9_-]{0,38}$/i.test(login)) reading.githubLogin = login;
         } else {
           const q = data.quota_bytes;
           if (
@@ -392,13 +520,16 @@ export class Connections {
     let lastCall = 0;
     const cutoff = this.clock() - 86400000;
     for (const c of this.configs()) {
-      if (c.scope !== 'global' || !c.enabled || serviceProvider(c.url) !== reading.provider) continue;
+      if (serviceProvider(c.url) !== reading.provider) continue;
+      if (c.search) reading = { ...reading, search: this.searchStats(c.serviceId) };
+      if ((!c.search && c.scope !== 'global') || !c.enabled) continue;
       const seen = new Set<string>();
       for (const row of this.db
         .prepare('SELECT data FROM connection_usage WHERE service=? ORDER BY rowid DESC LIMIT 100')
         .iterate(c.serviceId)) {
         const u = JSON.parse(String(row.data)) as Call;
         if (
+          (c.search && u.delivery !== 'api') ||
           u.at < cutoff ||
           u.version !== c.version ||
           seen.has(u.tool) ||
@@ -452,7 +583,11 @@ export class Connections {
       const count = (table: 'connection_tools' | 'connection_usage') =>
         Number(this.db.prepare('SELECT count(*) n FROM ' + table + ' WHERE service=?').get(serviceId)?.n);
       const source = c.auth && helpers.get(c.auth);
-      let usable = enabled && !issue && allowed.length > 0;
+      let usable =
+        enabled &&
+        !issue &&
+        allowed.length > 0 &&
+        (c.search?.credentials !== 'shared' || !!this.config.billing);
       if (member) usable = usableServices.has(serviceId);
       return [
         {
@@ -465,7 +600,8 @@ export class Connections {
           blocked,
           allowed,
           enabled,
-          configured: !!c.auth,
+          search: c.search && { ...c.search, stats: this.searchStats(serviceId) },
+          configured: c.search?.credentials === 'shared' ? !!this.config.billing : !!c.auth,
           checkedAt,
           issue,
           status: issue
@@ -482,7 +618,7 @@ export class Connections {
           authSource: source ? 'Codex · ' + source.name : undefined,
           duplicate,
           usable,
-          monitorProvider: scope === 'global' ? serviceProvider(url) : undefined,
+          monitorProvider: c.search || scope === 'global' ? serviceProvider(url) : undefined,
           count: count('connection_tools'),
           calls: count('connection_usage'),
           canUndo: !!c.prior,
@@ -501,6 +637,7 @@ export class Connections {
           .map((r) => JSON.parse(String(r.data)))
       : [];
     return {
+      sharedIam: !!this.config.billing,
       services,
       selected,
       usage,
@@ -517,6 +654,7 @@ export class Connections {
     };
   }
   private invalidate(c: Config) {
+    if (c.search) this.searchCache.clear();
     this.summaries.delete(c.serviceId);
     for (const op of this.active.get(c.serviceId) ?? []) op.abort();
     this.client.invalidate(c.url);
@@ -534,7 +672,7 @@ export class Connections {
     );
     if (old) this.invalidate(old);
     for (const cfg of [old, c]) {
-      const provider = cfg?.scope === 'global' && serviceProvider(cfg.url);
+      const provider = (cfg?.search || cfg?.scope === 'global') && serviceProvider(cfg.url);
       if (provider) this.onMonitorChange?.(provider);
     }
     if (reset) this.db.prepare('DELETE FROM connection_tools WHERE service=?').run(c.serviceId);
@@ -547,8 +685,11 @@ export class Connections {
   private save(input: Dict, actor?: Member) {
     const old =
       input.serviceId === undefined ? undefined : this.get(input.serviceId, positive(input.version));
-    const url = this.client.validate(inputText(input.url, 500));
-    const name = label(input.name);
+    const search = input.action === 'saveSearch';
+    if (old && !!old.search !== search) denied();
+    if (search && (actor || (!old && this.hasSearch))) denied();
+    const url = search ? searchUrl : this.client.validate(inputText(input.url, 500));
+    const name = search ? '豆包搜索' : label(input.name);
     if (restricted.test(name) || restricted.test(url)) denied();
     const scope = oneOf(input.scope, ['global', 'project', 'bot'] as const);
     const ownerId = scope === 'global' ? undefined : safeId(input.ownerId);
@@ -569,6 +710,35 @@ export class Connections {
       1
     )
       denied();
+    let settings: SearchSettings | undefined;
+    if (search) {
+      if (input.token !== undefined || input.reuseFrom !== undefined || input.clearToken !== undefined)
+        denied();
+      const credentials = oneOf(input.credentials, ['shared', 'dedicated'] as const);
+      const cacheSeconds = input.cacheSeconds ?? 300;
+      if (
+        typeof cacheSeconds !== 'number' ||
+        !Number.isInteger(cacheSeconds) ||
+        cacheSeconds < 0 ||
+        cacheSeconds > 3600
+      )
+        throw new Fault('invalid_search', 400);
+      settings = { credentials, cacheSeconds };
+      const supplied = input.accessKey !== undefined || input.secretKey !== undefined;
+      if (credentials === 'shared') {
+        if (supplied || !this.config.billing) throw new Fault('mcp_auth', 400);
+        auth = undefined;
+      } else if (supplied) {
+        const valid = (v: unknown): v is string => typeof v === 'string' && /^[!-~]{8,512}$/.test(v);
+        if (!valid(input.accessKey) || !valid(input.secretKey)) throw new Fault('mcp_auth', 400);
+        const cipher = this.vault.seal(
+          JSON.stringify({ accessKey: input.accessKey, secretKey: input.secretKey }),
+          searchUrl,
+        );
+        auth = 'iam_' + randomBytes(12).toString('hex');
+        this.db.prepare('INSERT INTO connection_auth VALUES(?,?)').run(auth, cipher);
+      } else if (!auth?.startsWith('iam_')) throw new Fault('mcp_auth', 400);
+    }
     if (input.clearToken) auth = undefined;
     if (input.reuseFrom !== undefined) {
       const from = safeId(input.reuseFrom);
@@ -595,7 +765,7 @@ export class Connections {
     }
     if (auth && url.startsWith('stdio:')) denied();
     const reset = !old || old.url !== url || auth !== old.auth;
-    const allowed = reset ? [] : toolList(input.allowed ?? []);
+    const allowed = reset ? [] : toolList(input.allowed ?? (search ? old.allowed : []));
     const known = new Set(this.catalog(serviceId).map((t) => t.name));
     if (allowed.some((n) => !known.has(n))) stale();
     const c: Config = {
@@ -609,6 +779,7 @@ export class Connections {
       version: 0,
       enabled: false,
       auth,
+      search: settings,
       draft: !!actor,
       checkedAt: reset ? undefined : old.checkedAt,
       issue: reset ? undefined : old.issue,
@@ -623,11 +794,18 @@ export class Connections {
       let tools: McpTool[] = [];
       let issue: string | undefined;
       try {
-        const spec = await this.spec(c);
-        guard();
-        this.get(c.serviceId, c.version);
-        tools = await this.client.list(spec, signal);
-        if (spec.token && JSON.stringify(tools).includes(spec.token)) throw new Fault('mcp_protocol');
+        if (c.search) {
+          guard();
+          await this.testSearch(c, signal);
+          tools = [webSearchTool];
+          if (!this.catalog(c.serviceId).length) preauthorized = [webSearchTool.name];
+        } else {
+          const spec = await this.spec(c);
+          guard();
+          this.get(c.serviceId, c.version);
+          tools = await this.client.list(spec, signal);
+          if (spec.token && JSON.stringify(tools).includes(spec.token)) throw new Fault('mcp_protocol');
+        }
       } catch (e) {
         issue = codeOf(e);
       }
@@ -648,7 +826,7 @@ export class Connections {
           const insert = this.db.prepare('INSERT INTO connection_tools VALUES(?,?,?)');
           for (const t of tools) insert.run(c.serviceId, t.name, JSON.stringify(t));
         }
-        next.enabled = !issue && !!next.allowed.length && (!!preauthorized || c.enabled);
+        next.enabled = !issue && !!next.allowed.length && ((!c.search && !!preauthorized) || c.enabled);
         this.store(next, c);
         // A changed schema, authentication failure or retest cannot be rolled back into a grant.
         next.prior = undefined;
@@ -663,12 +841,32 @@ export class Connections {
     if (action === 'undo' && !c.prior) stale();
     const next: Config =
       action === 'undo' ? { ...c.prior!, enabled: false } : { ...c, enabled: action === 'enable' };
+    if (next.enabled && next.search) this.iam(next);
     if (next.enabled && (!next.checkedAt || next.issue || !next.allowed.length))
       throw new Fault('connection_not_ready', 409);
     this.store(next, c);
     return next;
   }
   async command(input: unknown, guard: () => void, peer?: string): Promise<ConnectionPage> {
+    if (record(input) && input.action === 'saveSearch') {
+      fields(input, [
+        'id',
+        'action',
+        'serviceId',
+        'version',
+        'scope',
+        'ownerId',
+        'blocked',
+        'allowed',
+        'credentials',
+        'accessKey',
+        'secretKey',
+        'cacheSeconds',
+      ]);
+      guard();
+      const c = this.l.store.transaction(() => this.save(input));
+      return this.page({ serviceId: c.serviceId });
+    }
     fields(input, [
       'id',
       'action',
@@ -700,7 +898,7 @@ export class Connections {
     }
     const c = this.get(input.serviceId, positive(input.version));
     if (action === 'login' || action === 'poll') {
-      if (!peer) denied();
+      if (!peer || c.search) denied();
       const key = digest([peer, c.serviceId, c.version]);
       const result =
         action === 'login'
@@ -810,6 +1008,27 @@ export class Connections {
     this.active.set(serviceId, running);
     let sent = false;
     try {
+      if (service.search) {
+        if (running.size > 32) throw new Fault('mcp_busy', 409);
+        const query = normalizeSearch(args);
+        const auth = this.iam(service);
+        const result = await this.searchCache.read(
+          [serviceId, version, m.id, m.sessionId, m.scope, task?.id],
+          query,
+          service.search.cacheSeconds,
+          usage,
+          () => webSearchCn(auth, query, AbortSignal.any([signal, abort.signal]), this.config.searchRequest),
+        );
+        check();
+        usage.status = result.results.length ? 'success' : 'empty';
+        return {
+          ...result,
+          delivery: usage.delivery,
+          isError: false,
+          problem: undefined,
+          httpStatus: undefined,
+        };
+      }
       if (running.size > 3) throw new Fault('mcp_busy', 409);
       const spec = await this.spec(service);
       check();
@@ -836,8 +1055,9 @@ export class Connections {
             ? 'uncertain'
             : 'error';
       if (usage.status !== 'cancelled')
-        usage.problem =
-          code === 'mcp_auth'
+        usage.problem = service.search
+          ? searchProblem(code)
+          : code === 'mcp_auth'
             ? 'auth'
             : code === 'mcp_forbidden'
               ? 'denied'
@@ -991,7 +1211,11 @@ export class Connections {
                 : visible().find((c) => c.serviceId === a.serviceId && c.version === a.version);
             if (
               action !== 'add' &&
-              (!selected || selected.scope !== 'bot' || selected.ownerId !== m.id || selected.draft)
+              (!selected ||
+                selected.search ||
+                selected.scope !== 'bot' ||
+                selected.ownerId !== m.id ||
+                selected.draft)
             )
               denied();
             const url = action === 'add' ? this.client.validate(inputText(a.url, 512)) : undefined;
@@ -1050,6 +1274,7 @@ export class Connections {
   }
   close() {
     for (const list of this.active.values()) for (const op of list) op.abort();
+    this.searchCache.clear();
     return this.client.close();
   }
 }

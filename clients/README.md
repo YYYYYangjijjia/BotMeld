@@ -315,14 +315,14 @@ Windows v0.3.1 的[功能核对与引擎支持表](../docs/desktop-parity-v0.3.1
 在仓库根目录依次执行。Windows 用户使用预览包无需执行这些命令。开发机需要与 Server 匹配的 Node.js 24.x 版本。
 
 ```sh
-cd server
-npm ci
-npm run verify
-cd ../clients
-npm ci
-npm run verify
-npm start
+npm ci --prefix server
+npm ci --prefix clients
+node scripts/build-run.mjs check server -- npm run verify --prefix server
+node scripts/build-run.mjs check windows -- npm run verify --prefix clients
+node scripts/build-run.mjs check windows -- npm start --prefix clients
 ```
+
+下列本地命令也在[独立工作目录](../docs/versioning.md#本地构建与验收留存)内运行。普通检查使用 check，含正式包的运行使用 build 和发布后 verify。
 
 - `npm run test:desktop` 编译前端和 Electron，在有图形会话的主机启动隔离应用，连接真实本机服务和测试引擎。用例覆盖派工审批、面板切换、独立对话整理与交接、附件和窄屏导航。主服务进程测试依赖 Linux。`BM_TEST_ASAR` 可指定从 ZIP 中提取的 `app.asar` 做跨环境联调。
 - 构建后可单独运行 `node --test test/ambient.e2e.ts` 检查背景偏好、缩放和流式阅读位置。设置 `BM_SCREENSHOTS` 为输出目录可保存示例对话截图。测试记录 1 秒内的动画帧回调、布局次数和渲染器任务耗时，便于对比前后台表现。显卡负载需在目标设备测量。

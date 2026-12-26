@@ -249,9 +249,9 @@ test(
     await p.locator('main .scope').click();
     await composer.fill('共享板草稿');
     await who.click();
-    await p.locator('.half-work .grip').waitFor();
+    await p.locator('.bot-rail').waitFor();
     await shot('phone-work');
-    await drag(-120);
+    await button('全部工作与文件').click();
     await shot('phone-work-full');
     await work.getByRole('button', { name: '缩小工作面板' }).waitFor();
     await work
@@ -369,7 +369,8 @@ test('phone message actions, WebKit viewport and background navigation', { timeo
     visualViewport!.dispatchEvent(new Event('resize'));
   });
   await p.waitForFunction(() => !document.documentElement.style.getPropertyValue('--viewport-height'));
-  await p.locator('main .who').click();
+  await p.locator('main .who').click({button:'right'});
+  await p.getByRole('button',{name:'工作面板',exact:true}).click();
   await p.locator('.half-work .grip').waitFor();
 
   const resume = (minutes: number) =>

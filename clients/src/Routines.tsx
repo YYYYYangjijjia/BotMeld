@@ -262,7 +262,7 @@ const localDate = (at: number) =>
   new Date(at - new Date(at).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
 export function RoutineEditor({ member, routine }: { member: Member; routine?: Routine }) {
-  const { api, back, open } = useUI();
+  const { api, back, open, home } = useUI();
   const { value: desk, error, retry } = useRoutineDesk(member);
   const { busy, run } = useAction();
   const [text, change] = useState(routine?.text ?? '');
@@ -297,6 +297,7 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
   const allowed = desk.directory.projects;
   const stale = routine && desk.routines?.find((r) => r.id === routine.id)?.revision !== routine.revision;
   const heavy = mode === 'track' || mode === 'worker';
+  const canName = home.reminderTitles || heavy;
   const workers = desk.members.filter(
     (w) => w.role === 'worker' && w.creatorId === member.id && (!w.routineId || w.pinned),
   );
@@ -325,9 +326,9 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
             ...(repeat==='monthly' ? {monthDay:monthly} : repeat==='interval' ? {intervalHours:hours} : {weekdays}),
             text,
             mode,
+            ...(canName && { title: home.reminderTitles && routine ? title.trim() : title.trim() || undefined }),
             ...(desk.routineDependencies && { dependencies: follow ? dependencies : [] }),
             ...(heavy && {
-              title: title.trim() || undefined,
               needsWeb,
               notifyCoordinator: contact && notify,
               workerId: mode === 'track' ? workerId : undefined,
@@ -353,11 +354,12 @@ export function RoutineEditor({ member, routine }: { member: Member; routine?: R
           <option value="alert">{tr('仅提醒我，不调用模型')}</option>
         </select>
       </Field>
+      {canName && <Field label={tr('任务名称')}>
+        <input value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)}
+          placeholder={tr('选填，建议 8–16 字')} />
+      </Field>}
       {heavy && (
         <>
-          <Field label={tr('任务名称')}>
-            <input value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} />
-          </Field>
           {mode === 'track' && (
             <Field label={tr('执行成员')}>
               <select required value={workerId} onChange={(e) => pick(e.target.value)}>

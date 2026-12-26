@@ -27,22 +27,39 @@ type ImageTarget = LinkTarget | SentImage;
 const imageKey = (target: ImageTarget) => 'file' in target ? target.file.id : target.path;
 const nameOf = (target: LinkTarget) => target.path.split('/').at(-1)!;
 
-// Bound automatic traffic even when loading a long page of history.
+// Batch observer notifications so older rows mounted first don't take both
+// download slots. Recheck distance when a slot frees up after a fast scroll.
 let active = 0;
-const queue = new Set<() => void>();
-function enqueue(job: () => Promise<void>) {
-  const start = () => {
-    queue.delete(start);
-    active++;
-    void job().finally(() => {
-      active--;
-      queue.values().next().value?.();
+let scheduled = false;
+const queue = new Map<HTMLElement, () => Promise<void>>();
+function schedulePictures() {
+  if (scheduled || active >= 2 || !queue.size) return;
+  scheduled = true;
+  requestAnimationFrame(() => {
+    scheduled = false;
+    const pending = Array.from(queue, ([tile, job]) => {
+      const box = tile.getBoundingClientRect();
+      const log = tile.closest('.bubbles')?.getBoundingClientRect();
+      const distance = Math.max(0, (log?.top ?? 0) - box.bottom, box.top - (log?.bottom ?? innerHeight),
+        (log?.left ?? 0) - box.right, box.left - (log?.right ?? innerWidth));
+      return { tile, job, distance };
     });
-  };
-  if (active < 2) start();
-  else queue.add(start);
+    for (const { tile, job } of pending.sort((a, b) => a.distance - b.distance)) {
+      if (active >= 2) break;
+      queue.delete(tile);
+      active++;
+      void job().finally(() => {
+        active--;
+        schedulePictures();
+      });
+    }
+  });
+}
+function enqueue(tile: HTMLElement, job: () => Promise<void>) {
+  queue.set(tile, job);
+  schedulePictures();
   return () => {
-    queue.delete(start);
+    queue.delete(tile);
   };
 }
 
@@ -168,6 +185,22 @@ function Thumb({ speaker, target, show, album }: {
     return () => { album.tiles.delete(tile); };
   }, [album, target]);
   const [preview, set] = useState<string>();
+  // A single photo adopts its natural aspect ratio. Keep the text below it
+  // stationary if a placeholder above the reader grows or shrinks. WebKit
+  // may apply the intrinsic size on load, after React's layout pass.
+  const anchor = useRef<{ log: Element; height: number } | undefined>(undefined);
+  function alignPreview() {
+    const before = anchor.current;
+    const tile = el.current;
+    if (!before || !tile) return;
+    const height = tile.offsetHeight;
+    if (height !== before.height && before.log.scrollTop > 0 &&
+        tile.getBoundingClientRect().top + before.height <= before.log.getBoundingClientRect().top)
+      before.log.scrollTop += height - before.height;
+    before.height = height;
+    if (tile.querySelector('img')?.complete) anchor.current = undefined;
+  }
+  useLayoutEffect(alignPreview, [preview]);
   const [failed, fail] = useState(false);
   const [waiting, wait] = useState(false);
   const [requested, request] = useState(false);
@@ -177,18 +210,11 @@ function Thumb({ speaker, target, show, album }: {
   const press = useRef(hold(() => latest.current(true, el.current!))).current;
   const previewImage = () => show(false, el.current!);
   useEffect(() => () => press.cancel(), [press]);
-  // Retain originals on disk, not in the renderer for the whole transcript.
+  // A loaded tile owns its URL until it leaves the transcript. Scrolling
+  // away must not collapse the image or make a second trip to the cache.
   useEffect(() => {
     if (!preview?.startsWith('blob:')) return;
-    const observer = new IntersectionObserver(entries => {
-      if (!entries.at(-1)?.isIntersecting) {
-        set(undefined);
-        retry(n => n + 1);
-      }
-    }, { rootMargin: '480px 0px', scrollMargin: '320px 280px' });
-    observer.observe(el.current!);
     return () => {
-      observer.disconnect();
       if (previews.get(imageKey(target)) === preview) previews.delete(imageKey(target));
       URL.revokeObjectURL(preview);
     };
@@ -203,20 +229,24 @@ function Thumb({ speaker, target, show, album }: {
       ('file' in target || client.snapshot().directoryRevision === data.directoryRevision) &&
       client.snapshot().account === data.account;
     const local = 'file' in target ? client.sentPicture(target.file.id) : undefined;
-    // Start just before the row enters the chat, including the next tile
-    // behind a nested horizontal clip on engines supporting scrollMargin.
-    const margin = 'file' in target
-      ? { rootMargin: '120px 0px', scrollMargin: '80px 112px' }
+    const tile = el.current!;
+    const log = tile.closest('.bubbles');
+    const eager = local || requested || tile.closest('[data-preload-images]');
+    // The transcript clips the page viewport. Expand the actual scroll root
+    // even on WebKit versions without nested scrollMargin support.
+    const screen = Math.max(480, log?.clientHeight ?? 0);
+    const margin = log
+      ? { root: log, rootMargin: 2 * screen + 'px 0px ' + screen + 'px', scrollMargin: '0px 112px' }
       : { rootMargin: '160px', scrollMargin: '80px 112px' };
     const observer = new IntersectionObserver(
       (entries) => {
-        if (!local && !entries[entries.length - 1].isIntersecting) {
+        if (!eager && !entries[entries.length - 1].isIntersecting) {
           cancel?.();
           cancel = undefined;
           return;
         }
         if (cancel) return;
-        cancel = enqueue(async () => {
+        cancel = enqueue(tile, async () => {
           observer.disconnect();
           try {
             let thumbnail: string | undefined;
@@ -239,6 +269,8 @@ function Thumb({ speaker, target, show, album }: {
             }
             if (valid()) {
               if (thumbnail) previews.set(imageKey(target), thumbnail);
+              if (thumbnail && log && tile.closest('.chat-images.solo'))
+                anchor.current = { log, height: tile.offsetHeight };
               set(thumbnail);
               fail(!thumbnail);
             }
@@ -255,7 +287,7 @@ function Thumb({ speaker, target, show, album }: {
       },
       margin,
     );
-    observer.observe(el.current!);
+    observer.observe(tile);
     return () => {
       active = false;
       cancel?.();
@@ -303,7 +335,10 @@ function Thumb({ speaker, target, show, album }: {
           <><Download size={18} />{sizeLabel(target.file.bytes)}</>
         ) : preview ? (
           <img src={preview} alt={target.label} draggable={false} decoding="async"
-            onLoad={e => { if (auto && e.currentTarget.naturalWidth * e.currentTarget.naturalHeight > 40_000_000) fail(true); }}
+            onLoad={e => {
+              alignPreview();
+              if (auto && e.currentTarget.naturalWidth * e.currentTarget.naturalHeight > 40_000_000) fail(true);
+            }}
             onError={() => fail(true)} />
         ) : (
           <LoaderCircle className="spin" />
@@ -349,17 +384,20 @@ function Gallery({
     report(0);
     loadFull(true);
   };
-  const nextIndex = (delta: number) => (index + delta + files.length) % files.length;
-  const neighbor = (delta: number) => previews.get(imageKey(files[nextIndex(delta)]));
+  const neighbor = (delta: number) => {
+    const next = files[index + delta];
+    return next && { src: previews.get(imageKey(next)) };
+  };
   const move = (delta: number) => {
-    if (files.length < 2) return;
+    // Boundary buttons stay focusable so arrow keys can reverse direction.
+    if (!files[index + delta]) return;
     menu(false);
     loadFull(false);
     set(undefined);
     report(0);
     fail('');
     notify('');
-    go(nextIndex(delta));
+    go(index + delta);
   };
   useEffect(() => {
     const sent = 'file' in target;
@@ -426,7 +464,10 @@ function Gallery({
         valid, n => report(n / Math.max(1, link.item.bytes)), !online));
       if (valid()) {
         fail('');
-        set({ name: link.item.name, bytes, underlay: previews.get(target.path) });
+        // Bot tiles already show the original. Only report thumbnails
+        // need a separate layer when their higher resolution file arrives.
+        const preview = previews.get(target.path);
+        set({ name: link.item.name, bytes, ...(preview?.startsWith('blob:') ? { src: preview } : { underlay: preview }) });
       }
     })().catch((e) => {
       if (valid()) {
@@ -472,7 +513,7 @@ function Gallery({
         if (key === 'ArrowRight') move(1);
       }}
     >
-      <Photo key={index} file={file} move={move} neighbor={files.length > 1 ? neighbor : undefined}
+      <Photo key={index} file={file} move={move} neighbor={neighbor}
         placeholder={!file && !error ? previews.get(imageKey(target)) : undefined}
         original={full ? undefined : download} progress={progress} retry={!!notice}>
         {error ? (
@@ -503,10 +544,10 @@ function Gallery({
       {notice && <span className="photo-notice" role="status">{notice}</span>}
       {!phone && files.length > 1 && (
           <>
-            <button className="photo-prev" aria-label={tr('上一张图片')} onClick={() => move(-1)}>
+            <button className="photo-prev" aria-label={tr('上一张图片')} aria-disabled={index === 0} onClick={() => move(-1)}>
               <ChevronLeft />
             </button>
-            <button className="photo-next" aria-label={tr('下一张图片')} onClick={() => move(1)}>
+            <button className="photo-next" aria-label={tr('下一张图片')} aria-disabled={index === files.length - 1} onClick={() => move(1)}>
               <ChevronRight />
             </button>
           </>
