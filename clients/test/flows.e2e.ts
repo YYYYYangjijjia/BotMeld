@@ -1766,7 +1766,10 @@ test('manual monitor sync shares reads, reports unchanged and failed reads, and 
       if (scenario === 'checking') page.items[0]!.checking = true;
       return page;
     };
-    const refresh = button('同步最新状态');
+    // Both stack entries have a sync button and show the disk metric.
+    // Resolve the active pane again after each navigation.
+    const refresh = sheet.getByRole('button', { name: '同步最新状态', exact: true });
+    const detail = sheet.locator('.monitor-detail').getByRole('button', { name: '同步最新状态', exact: true });
     const clickBurst = () => refresh.evaluate(el => {
       for (let i=0; i<12; i++) (el as HTMLButtonElement).click();
     });
@@ -1789,13 +1792,13 @@ test('manual monitor sync shares reads, reports unchanged and failed reads, and 
     await clickBurst();
     assert.equal(calls, 1);
     await sheet.getByRole('button', {name:'查看监控详情 · 服务器'}).click();
-    await sheet.getByText('磁盘', { exact: true }).waitFor();
+    await detail.waitFor();
     scenario = 'new';
-    await refresh.click();
+    await detail.click();
     await sheet.getByText('已同步',{exact:true}).waitFor();
     assert.equal(calls, 2);
     scenario = 'error';
-    await refresh.click();
+    await detail.click();
     await sheet.getByText(/暂时无法读取监控/).waitFor();
     assert.equal(await sheet.locator('.mon-sync').count(), 0);
     scenario = 'same';
@@ -1803,7 +1806,7 @@ test('manual monitor sync shares reads, reports unchanged and failed reads, and 
     await sheet.getByText('磁盘',{exact:true}).waitFor();
     assert.equal(calls, 4);
     scenario = 'checking';
-    await refresh.click();
+    await detail.click();
     await sheet.getByText('服务器正在采样').waitFor();
   },
 );
@@ -2792,6 +2795,8 @@ test('review jumps to the failed request without resending or confirming a queue
   await until(() => !state(sid)?.review);
   assert.ok(state(sid)?.paused);
   assert.equal(state(sid)?.queue.length, 1);
+  // The Server commits confirmation before the renderer receives its event.
+  await tool.filter({ hasText: /结果未确认/ }).waitFor();
   assert.match(await tool.innerText(), /结果未确认/);
 });
 
