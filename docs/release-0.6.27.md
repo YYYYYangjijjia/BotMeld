@@ -1,4 +1,4 @@
-# BotMeld 0.6.26
+# BotMeld 0.6.27
 
 Windows、iOS 与 Linux Server 联合更新，继续使用协议 1。建议先更新 Server 再更新客户端。
 

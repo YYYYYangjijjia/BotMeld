@@ -65,7 +65,14 @@ jobs:
             throw Error('Tag must match the Windows client version');
           NODE
       - run: node scripts/version.mjs
-      - run: node --test scripts/version.test.mjs scripts/build-run.test.mjs
+      # Hosted Linux runners restrict access to some same-UID /proc entries.
+      # Use the existing read-only occupancy check and keep Node unprivileged.
+      - name: Verify version and build workspace retention
+        env:
+          BM_SUDO_LSOF: '1'
+        run: |
+          test -x /usr/bin/lsof
+          node --test scripts/version.test.mjs scripts/build-run.test.mjs
       - run: npm ci --prefix server
       - run: npm ci --prefix clients
       - run: npm run verify --prefix server
