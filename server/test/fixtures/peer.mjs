@@ -434,6 +434,10 @@ for await (const line of input) {
       continue;
     }
     if (error) continue;
+    if (id === 'archive-worker') {
+      item('completed', { id, type: 'dynamicToolCall', tool: 'botmeld_work_archive_worker',
+        status: value?.success ? 'completed' : 'failed' });
+    }
     answer(
       value?.answers?.color?.answers[0] ?? value?.decision ?? value?.contentItems?.[0]?.text ?? 'unexpected',
     );
@@ -827,7 +831,7 @@ for await (const line of input) {
       }
       if (text.startsWith('Test tool:')) {
         const { tool, args } = JSON.parse(text.slice(10));
-        call('script', tool, args);
+        call(tool === 'work_archive_worker' ? 'archive-worker' : 'script', tool, args);
         break;
       }
       if (text === 'late') {

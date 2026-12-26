@@ -18,6 +18,7 @@ const purposes: Record<string, string> = {
   native_history_read: '查阅已归档原生会话 历史执行记录 read archived execution history',
   work_delegate: '团队协作 委派成员 多引擎独立复核 delegate review worker',
   work_list: '任务进度 成员目录 定时计划 team status schedules',
+  work_archive_worker: '归档 Worker 执行者 管理者 暂停 空闲 archive idle paused worker manager',
   work_configure_bot: '项目协调者 切换成员引擎 修改模型 思考强度 project lead change bot engine model reasoning effort',
   bot_propose: '创建常驻助手 增加团队成员 新建 Bot propose permanent team member',
   native_binding_propose: '关联 绑定已有原生会话 link existing native thread',

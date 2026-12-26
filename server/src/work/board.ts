@@ -990,7 +990,7 @@ export class Board {
         !this.l.removedScope(bot.scope) && !this.l.state(bot.sessionId)?.archived) return bot;
   }
 
-  private canManage(actor: Member, owner: Member) {
+  canManage(actor: Member, owner: Member) {
     if (actor.id === owner.id) return true;
     if (owner.scope.kind !== 'project') return false;
     const project = owner.scope.id;

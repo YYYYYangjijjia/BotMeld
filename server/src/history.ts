@@ -157,6 +157,7 @@ export class History {
           'memory_index',
           'board_read',
           'work_list',
+          'work_archive_worker',
           'work_read',
         ].includes(tool.name)
       )

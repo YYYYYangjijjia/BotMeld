@@ -112,6 +112,17 @@ export class Independent {
     return grant.mode === 'join' && grant.memberId === m.id;
   }
   direct(state: State) {
+    const input = this.currentInput(state);
+    return { ...input, text: inputText(input.text, 2400) };
+  }
+  // Reversible delegation only needs provenance. Do not apply the separate
+  // intent classifier's text limit or pass the message body to the operation.
+  directReference(state: State) {
+    const { ref, indirect } = this.currentInput(state);
+    if (indirect) throw new Fault('human_instruction_required', 403);
+    return { messageId: ref.messageId, version: ref.version };
+  }
+  private currentInput(state: State) {
     const turn = state.active;
     const { messages, store, devices, work } = this.app;
     const actor = work.ledger.actor(state.id);
@@ -147,7 +158,7 @@ export class Independent {
         .get(state.id, m.seq)
     )
       throw new Fault('human_instruction_required', 403);
-    return { ref, indirect: !!(m.attachments?.length || m.references?.length), device: String(device), turnId: turn.turnId, text: inputText(row.body, 2400) };
+    return { ref, indirect: !!(m.attachments?.length || m.references?.length), device: String(device), turnId: turn.turnId, text: row.body };
   }
 
   // No search term, destination ID, identity or grant supplied by the agent.

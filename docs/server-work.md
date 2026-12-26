@@ -11,6 +11,7 @@
 | `capability_search` | 根据任务描述找工具、方法和协作者。返回的负责人可用于派工。详见[检索、权限和失效](capability-discovery.md) |
 | `work_capabilities({provider?, offset?})` | 核对可用引擎、登录、模型及强度，每个引擎每页至多 16 个模型。能力探测不消耗模型轮次，不保证配额 |
 | `work_configure_bot` | 仅项目 Lead 响应当前用户的直接要求。将 `work_list.directory.bots` 中成员的 `id` 作为 `memberId`，传入操作键 `key`，修改本项目另一位空闲 Bot 的 `provider`、`model` 或 `effort`，下轮生效。 |
+| `work_archive_worker` | 用 `work_list.workers` 中的 `id` 作为 `workerId`，传入操作键 `key`。仅在用户直接要求归档时设置 `userRequested: true`。一次归档一名空闲 Worker，检查回执的 `archived`。 |
 | `work_delegate`、`work_assign` | 新 Worker 可指定 `workerProvider`、`workerModel`、`workerEffort`，复用已有成员时保留其配置。委托另一位 Bot 时指定 `ownerId`，由接手方决定如何执行。用户指定的引擎不可用要报告缺口 |
 | 任务材料及工具 | 委派时以 `attachmentIds` 选择有权使用的来源附件。直接分派 Worker 可指定 `skillIds` 和 `toolIds`，分别最多 12 和 16 个。跨 Bot 委托不转授这些工具。版本变化、撤权或任务结束后重新校验 |
 | `profile_read`、`profile_update` | 仅当前 Bot 的 `instructions` 或 `delegation`。提交已读版本，新增使用本轮直接人类要求的原文，替换须给出原整行 `previous`，删除另设 `remove`。不接受整份配置覆盖、权限提升或引用他人指令 |
@@ -18,6 +19,25 @@
 多模型独立审阅每个引擎一个新任务、独立会话和操作键。只分发共同的原始材料。入口 Bot 立即返回聊天，按异步回报检查缺失、失败和分歧。对已收到的报告单独验收。新建 Worker 的临时显示状态与原生会话持久化分别决定，见[运行时约束](work-continuity.md)。
 
 工作偏好以来源消息和版本去重。Codex 和 Claude Code 通过无工具的独立核验确认持久修改意图。Antigravity 留给人类在原消息旁确认。返回 `pending` 时不得宣称已生效。聊天页的 `profileChanges` 展示差异和可操作状态。撤回或更正来源时，只能回退仍是最新的变更，禁止覆盖后续人工修改。新规则在下一独立轮次生效，当前明确要求优先。偏好不增加授权。
+
+### Worker 归档
+
+先用 `work_list` 查看 Worker 的名称、ID、暂停、置顶、归档和忙碌状态。未归档成员排在前面，每页最多 24 名，用 `nextWorkerOffset` 作为下一页的 `offset`。全局 Bot 可传 `projectId` 查看获授权项目的 Worker。未置顶的周期计划专用执行者仍由计划管理。
+
+| 情况 | 归档规则 |
+| --- | --- |
+| 当前管理者、本项目 Lead | 可直接归档空闲 Worker。管理者以 `managerId` 为准，未移交时是创建者。曾经派发任务不会取得管理权 |
+| 全局 Bot | 可管理自己的 Worker 和已有持续可写授权（`delegate` 或 `join`）的项目。只读或临时访问不能归档。其他全局 Bot 的私有 Worker 不可见 |
+| 同项目其他 Bot | 自主归档受限时返回 `manager_required`、`managerId` 和 `managerName`，可通过 `board_post` 联系管理者。若 `archiveRequiresUserRequest` 为真，收到用户的直接要求后可以单次代办 |
+| Worker、周期任务执行轮次 | 不提供归档权限 |
+
+`canArchive` 表示当前可自主归档。`archiveBlocker` 说明阻止原因。暂停会阻止自动归档。明确归档已暂停的空闲 Worker 时保留暂停状态，清除置顶，不删除历史和文件，可通过 `wake` 唤醒。归档不会停止任务或后台作业。有未结束任务、排队输入、待答请求、待核对结果、在途后台作业或会话忙碌时先处理原事项。
+
+按[开发规范](platform-architecture.md#信任-bot-的判断约束操作的边界)，Bot 判断用户要归档谁。委托以本轮最新、由仍有效的配对设备直接发送且已投递的消息版本为准。带附件或引用的消息、任务输入及转交内容不能用来取得代办权限。每个委托版本只对应一个 Worker，改操作键不会重复归档或改为另一名 Worker。提交前复查授权和目标，等待进程释放后再查一次。
+
+`session.archived` 用 `archiveSource` 区分自动回收（`automatic`）、客户端（`client`）、Bot 自主操作（`bot`）与用户委托（`delegated`）。Bot 操作记录成员和轮次，委托另记消息 ID 及版本，不复制用户正文。已归档目标返回 `alreadyArchived`，无需重复执行。
+
+主要参考 Agentix 的待归档与唤醒流程，借鉴 T3 Code 的阻止原因反馈。OpenMausBot 的任务归档只标记任务记录。三者均未覆盖这里的管理关系和单次用户委托，BotMeld 复用已有项目授权、会话归档和命令回执。
 
 ### Lead 调整项目成员的引擎
 
@@ -103,7 +123,7 @@ Claude Code Bash 和 Antigravity execute 最长支持 32,768 个 UTF-16 代码�
 
 [工作服务](../server/src/work/service.ts)把每个成员的身份、原生会话和宿主进程分开。普通私聊自动注册全局 Bot，也可先创建成员再交谈。查看待办、派工回执和工作面板无需拉起对应原生进程。
 
-- `POST /v1/work` 接收 `id`、`sessionId` 和 `kind`。`project` 建项目并返回新协调者的 `memberId` 和 `sessionId`。`bot`、`worker` 和 `profile` 管理成员、形象与置顶。清除独立形象后恢复引用创建者。未置顶的 Worker 在工作结束且会话空闲后归档，接续任务时唤醒。折叠、查看和归档不决定权限。
+- `POST /v1/work` 接收 `id`、`sessionId` 和 `kind`。`project` 建项目并返回新协调者的 `memberId` 和 `sessionId`。`bot`、`worker` 和 `profile` 管理成员、形象与置顶。清除独立形象后恢复引用创建者。未置顶的 Worker 在工作结束且会话空闲、未暂停时自动归档，接续任务时唤醒。折叠、查看和归档不决定权限。
 - `access` 管理全局助手的项目授权。`view` 可查看，`delegate` 可请项目协调者接手，`join` 建立独立项目身份，`none` 撤销跨域访问。每次读取、投递、处理请求都重新检查权限。撤销访问不会取消项目自身的工作，也不能抹掉模型之前已经读到的内容。
 - `delegate` 接受目标、说明、来源和可选负责人。`ownerId` 指向协作 Bot，`projectId` 按授权选择项目负责人，二者互斥。负责人用 `assign` 为原任务选执行者。直接交给自己的 Worker 时可一步完成。`mode=continue` 接续已验收任务，`mode=independent` 用新会话独立复核。这两种模式都带 `previousTaskId`。`parentTaskId` 单独表示上级任务，`needs` 只表示先决条件。历史、组织与依赖关系都不能改写请求路径。
 - `control` 带 `taskId`、`version`、`from`、`action`。同一目标可从 Bot、面板或执行会话暂停、补充、恢复或取消。`reassign` 先检查旧执行已停且没有未决请求，再变更执行者。历史报告、任务身份和原委托保留。人工操作用当前版本，过期或目标不明确时重新读取并澄清。

@@ -32,6 +32,7 @@ import {
 import { RpcFault } from './codex/rpc-fault.ts';
 import { reconcileCodex, type NativeReceipt } from './codex/reconcile.ts';
 import { parseCommand, type Command } from './commands.ts';
+import type { WorkerArchiveCommand } from './work/worker-archive.ts';
 import { UsageLedger } from './usage.ts';
 import { agyUsage, ChatSession, type ChatOptions, type ChatProvider, type EngineInfo } from './chat-engines.ts';
 import { hasAgyTerminal } from './native/agy-compact.ts';
@@ -127,6 +128,7 @@ const previousTools = new Set([
   'quick_read',
   'quick_handoff',
 ]);
+type RuntimeCommand = Command | WorkerArchiveCommand;
 type Waiting = 'capacity' | 'memory';
 const refused = (reason: string) =>
   [
@@ -279,6 +281,14 @@ export class Runtime {
       (id) => this.slots.get(id)?.state,
       () => this.schedule(),
       this.clock,
+      {
+        direct: state => this.independent.directReference(state),
+        unavailable: sid => {
+          const s = this.slots.get(sid);
+          return !!(s?.opening || s?.compacting || s?.host?.busy || this.native?.away(sid));
+        },
+        submit: command => this.submit(command),
+      },
       !!options.chatEngines,
     );
     this.work.ledger.modelDefaults = options.modelDefaults ?? {};
@@ -781,7 +791,7 @@ export class Runtime {
     return this.submit(parseCommand({ kind: 'message', id, sessionId, taskId, text, references }), signal);
   }
 
-  private async submit(command: Command, signal?: Signal): Promise<Receipt> {
+  private async submit(command: RuntimeCommand, signal?: Signal): Promise<Receipt> {
     if (this.closing) throw new Fault('shutting_down', 503);
     const { id, sessionId } = command;
     const hash = digest(signal ? [command, signal.senderId] : command);
@@ -808,7 +818,7 @@ export class Runtime {
     return result;
   }
 
-  private async dispatch(c: Command, signal?: Signal) {
+  private async dispatch(c: RuntimeCommand, signal?: Signal) {
     const destination = c.kind === 'answer' ? this.decisions.target(c).executorSession : c.sessionId;
     if (this.work.ledger.removedSession(destination)) throw new Fault('project_not_found', 404);
     if (this.native?.away(destination)) throw new Fault('native_away', 409);
@@ -865,7 +875,7 @@ export class Runtime {
     });
   }
 
-  private async execute(s: Slot, c: Command, pauseWorker = false): Promise<Receipt> {
+  private async execute(s: Slot, c: RuntimeCommand, pauseWorker = false): Promise<Receipt> {
     const device = this.store.sourceDevice(c.id);
     if (device && !this.devices.active(device)) throw new Fault('device_revoked', 403);
     const state = s.state;
@@ -1270,25 +1280,30 @@ export class Runtime {
       case 'wake': {
         if (state.role !== 'worker' && !this.work.ledger.actor(state.id)?.quick)
           throw new Fault('not_worker', 409);
-        if (state.active || state.queue.length || (c.kind === 'archive' && state.followups?.length))
-          throw new Fault('not_idle', 409);
-        if (c.kind === 'archive' && s.host && !(await this.release(s, 'archive')))
-          throw new Fault('release_unconfirmed', 409);
-        // Chat admission bypasses this control lane, including during process exit.
-        const worker = this.work.ledger.actor(state.id);
-        if (
-          state.queue.length ||
-          (c.kind === 'archive' && worker?.quick && this.quick.draftBlocked(state.id)) ||
-          (c.kind === 'archive' &&
-            worker &&
-            (this.work.ledger.current(worker.id) || (c.id.startsWith('retire_') && !worker.retire)))
-        )
-          throw new Fault('not_idle', 409);
+        const automatic = c.id.startsWith('retire_');
+        const check = () => {
+          if (state.active || state.queue.length) throw new Fault('not_idle', 409);
+          if (c.kind !== 'archive') return;
+          const worker = this.work.ledger.actor(state.id);
+          if (state.followups?.length || (worker?.quick && this.quick.draftBlocked(state.id)))
+            throw new Fault('not_idle', 409);
+          if (worker?.role === 'worker' && (this.work.archives.blocker(worker) ||
+              (automatic && (!worker.retire || worker.pinned || state.paused))))
+            throw new Fault('not_idle', 409);
+          if ('checkArchive' in c) c.checkArchive();
+        };
+        check();
+        if (c.kind === 'archive' && s.host) {
+          if (!(await this.release(s, 'archive'))) throw new Fault('release_unconfirmed', 409);
+          // Chat admission, task assignment and grant changes can race host exit.
+          check();
+        }
+        const audit = 'archiveBy' in c ? c.archiveBy : { archiveSource: automatic ? 'automatic' : 'client' };
         state.archived = c.kind === 'archive';
         this.store.record(
           state,
-          { type: state.archived ? 'session.archived' : 'session.awake' },
-          'user',
+          state.archived ? { type: 'session.archived', ...audit } : { type: 'session.awake' },
+          automatic || 'archiveBy' in c ? 'server' : 'user',
           true,
           receipt,
         );
@@ -3167,19 +3182,7 @@ export class Runtime {
     }
     for (const m of l.retiring()) {
       const s = this.slots.get(m.sessionId);
-      if (
-        !s ||
-        s.jobs ||
-        s.state.active ||
-        s.state.review ||
-        s.state.archived ||
-        s.state.background ||
-        s.state.followups?.length ||
-        s.state.paused ||
-        s.state.queue.length ||
-        m.pinned ||
-        l.current(m.id)
-      )
+      if (!s || s.jobs || s.state.archived || s.state.paused || m.pinned || this.work.archives.blocker(m))
         continue;
       void this.run(s, async () => {
         try {

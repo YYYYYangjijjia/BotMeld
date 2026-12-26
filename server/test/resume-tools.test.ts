@@ -5,6 +5,9 @@ import { CodexSession, type SessionOptions } from '../src/codex/session.ts';
 import type { EngineEvent } from '../src/codex/events.ts';
 import type { LocalTool } from '../src/codex/requests.ts';
 import { Fault } from '../src/common.ts';
+import { Discovery } from '../src/discovery.ts';
+import { workTools } from '../src/work/tools.ts';
+import { team } from './team.ts';
 import { fixture, until } from './util.ts';
 
 const launch = { ...fixture, args: [join(import.meta.dirname, 'fixtures', 'resume.mjs')] };
@@ -81,6 +84,23 @@ test('Codex owns plain tool_search on fresh threads and old registrations keep t
   assert.equal(await old.ask('list'), '');
   assert.equal(tools[0]!.name, 'tool_search');
   await assert.rejects(open(t, { tools: [tools[0]!, { ...tools[0]!, name: 'botmeld_tool_search' }] }), /invalid_config/);
+});
+
+test('managed Codex threads can discover and receive the new Worker archive tool without replacing their catalog', async t => {
+  const { chat, w, l } = team(t);
+  const bot = w.register('atlas');
+  await chat('atlas', 'hold');
+  await until(() => l.state('atlas')?.active?.phase === 'running');
+  const state = l.state('atlas')!;
+  const tools = workTools(w, bot, state);
+  new Discovery(w, () => []).register(state, tools);
+  const search = tools.find(x => x.name === 'capability_search')!;
+  const result = JSON.parse(await search.run({ query: '归档暂停的 Worker' }, new AbortController().signal));
+  assert.equal(result.matches[0].id, 'work_archive_worker');
+  const saved = ['botmeld_ask', ...tools.filter(x => x.name !== 'work_archive_worker').map(x => 'botmeld_' + x.name)];
+  const resumed = await open(t, { tools, nativeId: 'managed', resumeTools: saved });
+  assert.equal(await resumed.ask('list'), 'botmeld_work_archive_worker');
+  assert.deepEqual(resumed.session.dynamicToolNames, saved);
 });
 
 test('reopening the same missing-tool catalog keeps its public prefix scoped to the native thread', async (t) => {

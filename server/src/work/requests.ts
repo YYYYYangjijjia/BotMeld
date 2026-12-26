@@ -103,6 +103,9 @@ export class RequestRecords {
       .get(sessionId);
     return row ? decode(row) : undefined;
   }
+  pendingForSession(session: string) {
+    return !!this.db.prepare("SELECT 1 FROM request_records WHERE session=? AND phase IN ('open','received')").get(session);
+  }
   unresolved() {
     return this.db
       .prepare("SELECT data FROM request_records WHERE phase='open' ORDER BY seq")

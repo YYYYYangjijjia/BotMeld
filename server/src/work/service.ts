@@ -13,6 +13,7 @@ import { Preferences } from './preferences.ts';
 import { BotProposals } from './proposals.ts';
 import { Board } from './board.ts';
 import { Decisions } from './decisions.ts';
+import { WorkerArchives, type ArchiveHost } from './worker-archive.ts';
 import {
   actions,
   fields,
@@ -106,6 +107,7 @@ export class WorkService {
   readonly links: TaskLinks;
   readonly board: Board;
   readonly decisions: Decisions;
+  readonly archives: WorkerArchives;
   canSettle?: (session: string) => boolean;
   readonly files: WorkFiles;
   readonly messages: Messages;
@@ -118,6 +120,7 @@ export class WorkService {
     state: RuntimeState,
     schedule: () => void,
     clock: () => number,
+    archiveHost: ArchiveHost,
     managedEngines = false,
   ) {
     this.managedEngines = managedEngines;
@@ -131,6 +134,7 @@ export class WorkService {
     this.clock = clock;
     this.board = new Board(this, clock, schedule);
     this.decisions = new Decisions(this.ledger, clock);
+    this.archives = new WorkerArchives(this, archiveHost);
     this.ledger.pendingCounts = () => this.decisions.counts().sessions;
     this.ledger.onTask = (t, kind) => this.board.taskChanged(t, kind);
     store.transaction(() => this.expireVisits());

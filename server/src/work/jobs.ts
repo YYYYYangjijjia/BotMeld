@@ -160,6 +160,9 @@ export class BackgroundJobs {
       .all()
       .map((row) => JSON.parse(String(row.data)));
   }
+  pendingForWorker(workerId: string) {
+    return !!this.db.prepare("SELECT 1 FROM work_jobs WHERE pending=1 AND json_extract(data,'$.worker')=?").get(workerId);
+  }
   pending(t?: Task) {
     return (
       !!t?.jobId &&

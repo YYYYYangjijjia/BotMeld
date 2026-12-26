@@ -1649,6 +1649,7 @@ export const english = {
   委派任务: 'Delegate task',
   分配执行者: 'Assign task',
   调整任务: 'Update task',
+  '归档 Worker': 'Archive Worker',
   查看共享板: 'View Shared board',
   更新订阅: 'Update subscription',
   确认已读: 'Mark as read',

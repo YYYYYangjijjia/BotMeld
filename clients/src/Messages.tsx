@@ -60,6 +60,7 @@ const tools: Record<string, string> = translated({
   work_delegate: '委派任务',
   work_assign: '分配执行者',
   work_control: '调整任务',
+  work_archive_worker: '归档 Worker',
   board_read: '查看共享板',
   board_subscribe: '更新订阅',
   board_ack: '确认已读',

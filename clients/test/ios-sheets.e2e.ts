@@ -665,6 +665,23 @@ test('iOS Bot gallery hints fit three portraits and ten widescreen pictures in o
   }
 });
 
+test('iOS shows a localized Worker archive in the Bot activity log', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.w.register('atlas', 'Atlas');
+  const {workerId} = s.cmd('atlas', 'worker', {name:'Comparison'});
+  const receipt = await s.script('atlas', 'work_archive_worker', {key:'archive', workerId});
+  assert.equal(JSON.parse(receipt).archived, true);
+  const phone = await phoneFixture(t,s);
+  for (const [width, height, lang, label] of [[375,667,'zh-CN','归档 Worker'],[393,852,'en','Archive Worker']] as const) {
+    const {page,errors} = await phone(width,height,'inkrose',lang === 'en',lang);
+    await page.locator('.mobile-record').filter({hasText:'Atlas'}).tap();
+    await page.locator('.tool-bar').filter({hasText:label}).waitFor();
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
+});
+
 test('iOS review jumps to the matching request and leaves confirmation to the reader', async t => {
   const s = await connected(t);
   t.after(() => s.server.close());
