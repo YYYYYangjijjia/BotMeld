@@ -142,7 +142,9 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
           {review && !canLocate && !task && !data.historyPending &&
             <span>{tr('当前记录中找不到这轮原消息，请查看实际产物。')}</span>}
           {review?.reason === 'tool_description_too_long' &&
-            <span>{tr('请检查工具配置。若旧记录仍阻止压缩，可交接到新原生会话。')}</span>}
+            <span>{m.role === 'worker'
+              ? tr('请先检查任务产物和排队中的作业。确认无重复后，标为已核对、解除暂停，再手动继续任务一次。')
+              : tr('请检查工具配置。若旧记录仍阻止压缩，可交接到新原生会话。')}</span>}
           {reason && !notice.message.includes(reason) && <span>{reason}</span>}
           {details?.stage && review?.reason !== 'tool_description_too_long' && <span>{tr('阶段 · {0}', details.stage)}</span>}
           {details?.retries != null && details.retries > 0 && <span>{tr('已重试 {0} 次', details.retries)}</span>}

@@ -169,6 +169,49 @@ for (const mode of ['manual', 'maintenance', 'checkpoint', 'idle-codex', 'legacy
   );
 }
 
+test('legacy Worker hands off on explicit resume after failed job follow-up, without restarting the job', async (t) => {
+  let now = Date.now();
+  const calls: string[] = [];
+  const { app, cmd, control, l, task, worker } = team(t, {
+    clock: () => now,
+    harness: {},
+    jobs: {
+      profiles: [profile],
+      runner: async (op) => {
+        calls.push(op.action);
+        return op.action === 'start' ? running : finished;
+      },
+    },
+  });
+  const bot = cmd('entry', 'project', project).sessionId!;
+  const id = task(bot, 'study', 'test-catalog-recovery');
+  await until(() => l.task(id).status === 'waiting');
+  const { sessionId } = worker(id);
+  const state = () => l.state(sessionId)!;
+  await until(() => !state().active);
+  now += 90_000;
+  await app.sweep();
+  await until(() => !!state().review && l.task(id).status === 'needs_check');
+  assert.equal(state().review!.reason, 'tool_description_too_long');
+  assert.ok(l.task(id).checkpoint!.run < l.task(id).run);
+  const legacy = state().binding!;
+  legacy.toolNames = ['botmeld_ask', 'tool_search'];
+  app.store.record(state(), { type: 'session.fixtureLegacy' });
+  assert.throws(() => control(bot, id, 'resume'), /review_required/);
+  await app.command({ kind: 'confirm', sessionId, id: 'checked', reviewId: state().review!.id });
+  await app.command({ kind: 'resume', sessionId, id: 'unpause' });
+  assert.equal(state().queue.length, 0);
+  assert.equal(l.task(id).status, 'needs_check');
+  assert.equal(state().binding!.nativeId, legacy.nativeId);
+  control(bot, id, 'resume');
+  await until(() => !!l.task(id).reports.length);
+  assert.notEqual(state().binding!.nativeId, legacy.nativeId);
+  assert.ok(!state().binding!.toolNames!.includes('tool_search'));
+  assert.equal(app.store.db.prepare("SELECT count(*) n FROM managed_threads WHERE reason='tool_catalog'").get()?.n, 1);
+  assert.equal(l.task(id).reports.length, 1);
+  assert.equal(calls.filter(a => a === 'start').length, 1);
+});
+
 test('lost receipt, probes, PID reuse, cancellation and authority do not restart a job', async (t) => {
   let now = Date.now();
   const ops: Operation[] = [];

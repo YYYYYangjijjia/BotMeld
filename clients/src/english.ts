@@ -1343,6 +1343,7 @@ export const english = {
   'Codex 工具说明过长，无法处理本轮请求。': 'Codex couldn’t process this turn because a tool description was too long.',
   '原消息不会自动重发。': 'The message won’t be resent automatically.',
   '请检查工具配置。若旧记录仍阻止压缩，可交接到新原生会话。': 'Check the tool configuration. If older entries still block compaction, hand off to a fresh native session.',
+  '请先检查任务产物和排队中的作业。确认无重复后，标为已核对、解除暂停，再手动继续任务一次。': 'Check outputs and queued jobs first. Once you rule out duplicates, mark as reviewed, unpause, then manually resume the task once.',
   本轮失败: 'Turn failed',
   结果未确认: 'Result unconfirmed',
   未收到完成回执: 'No completion received',

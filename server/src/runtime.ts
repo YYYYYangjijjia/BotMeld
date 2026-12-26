@@ -2302,16 +2302,28 @@ export class Runtime {
     const [work] = s.state.queue;
     if (!task) return true;
     if (!work?.managed || s.state.queue.length !== 1) return false;
-    if (task.run !== 1) {
-      const point = this.workerPoint(member, true);
-      return this.checkpointReady(s, member, work.id, point || undefined);
-    }
-    // An idle Worker can receive a new assignment after the plan was saved.
     const d = ledger.delivery(work.id);
-    return task.status === 'queued' && !task.checkpoint && !task.reviewStop && !task.stale &&
-      !task.pendingQuestions.length && !task.nativeRead && !task.stop && !task.parkAt &&
-      d?.kind === 'brief' && d.taskId === task.id && d.run === task.run && d.version === task.version &&
-      d.targetId === member.id && d.senderId === task.ownerId && this.work.valid(work.id);
+    if (task.status !== 'queued' || task.executorId !== member.id || task.reviewStop || task.stale ||
+        task.pendingQuestions.length || task.nativeRead || task.stop || task.parkAt ||
+        d?.kind !== 'brief' || d.taskId !== task.id || d.run !== task.run || d.version !== task.version ||
+        d.targetId !== member.id || d.senderId !== task.ownerId || !this.work.valid(work.id)) return false;
+    // An idle Worker can receive a new assignment after the plan was saved.
+    if (task.run === 1) return !task.checkpoint;
+    const point = this.workerPoint(member, true);
+    if (this.checkpointReady(s, member, work.id, point || undefined)) return true;
+
+    // A failed turn can leave the last checkpoint several runs behind. Only
+    // a new, versioned panel resume can stand in for it for catalog repair.
+    // Neither confirming a review nor restoring a process issues that resume.
+    const last = task.interventions.at(-1);
+    const job = this.work.jobs?.summary(task);
+    const state = s.state;
+    return task.continueFrom === 'manual' && last?.action === 'resume' && last.from === 'panel' &&
+      last.version === task.version && !last.text && (last.outcome === 'received' || last.outcome === 'applied') &&
+      !state.paused && !state.followups?.length && !state.background && !state.recovery && !state.review &&
+      !state.flight && !s.host?.sharing && !this.native?.away(state.id) && !this.work.draining &&
+      !task.routine && !task.audit && !task.toolGrants?.length && (!task.experiment || !!task.experiment.consumed) &&
+      !this.work.jobs?.pending(task) && (!task.jobId || (job?.status === 'succeeded' && !job.stopRequestedAt));
   }
 
   private workerPoint(member: Member, resuming = false) {

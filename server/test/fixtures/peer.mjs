@@ -95,6 +95,16 @@ function assigned(text) {
     setTimeout(()=>item('completed',{...command,status:'completed',exitCode:0}),450);
     return true;
   }
+  if (brief && assignment.brief === 'test-catalog-recovery') {
+    if (!assignment.continuation) {
+      call('job','work_job',{taskId,version,key:'launch',next:'read outputs',action:'start',profileId:'compute'});
+    } else if (assignment.continuation !== 'manual') {
+      item('started', { type: 'contextCompaction', id: 'comp' });
+      const error = { message: "Invalid 'input[254].tools[0].tools[0].description': string too long. PRIVATE" };
+      note('turn/completed', { turn: { id: turnId, status: 'failed', error } });
+    } else call('submitted','work_submit',{key:'finished',taskId,version,summary:'verified',markdown:'verified result'});
+    return true;
+  }
   if (brief && (['test-job','test-experiment','test-wait','test-drain','test-board'].includes(assignment.brief) || (assignment.brief==='test-manual' && assignment.continuation))) {
     if (assignment.continuation) call('submitted','work_submit',{key:'finished',taskId,version,summary:'verified',markdown:'verified result'});
     else if (assignment.brief === 'test-drain') {
