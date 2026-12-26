@@ -6,6 +6,7 @@ import { useAction, useRead, useUI } from './context.ts';
 import { locale, tr, translated } from './locale.ts';
 import { CopyButton, Field, Icon, Loading, Row } from './shared.tsx';
 import './library.css';
+import { authorText, extensionOrigin } from './ExtensionPackages.tsx';
 
 type Target = { memberId?: string; projectId?: string; skillId?: string };
 type Detail = Extract<LibraryResult, { kind: 'detail' }>;
@@ -33,6 +34,7 @@ const split = (s: string) =>
     .filter(Boolean);
 const caption = (skill: Skill) =>
   [
+    extensionOrigin(skill.origin),
     skill.scope === 'global' ? scopes.global : skill.ownerName,
     statuses[skill.status],
     skill.missing?.join(', '),
@@ -214,6 +216,7 @@ function Editor({ target, detail, done }: { target: Target; detail?: Detail; don
   const [ownerId, setOwner] = useState(
     skill?.ownerId ?? target.projectId ?? owner?.globalId ?? owner?.id ?? 'global',
   );
+  const [maintainer, assign] = useState(skill?.maintainer ?? 'human');
   const [access, setAccess] = useState(skill?.visibility ?? (owner?.globalId ? 'private' : 'discoverable'));
   const [shareWith, share] = useState(skill?.shareWith ?? []);
   const [files, attach] = useState(detail?.files ?? []);
@@ -233,7 +236,8 @@ function Editor({ target, detail, done }: { target: Target; detail?: Detail; don
   const selected = isShared && restricted ? shareWith : [];
   const expanded =
     skill &&
-    (scope !== skill.scope ||
+    (maintainer !== skill.maintainer ||
+      scope !== skill.scope ||
       ownerId !== skill.ownerId ||
       (isShared && (access !== skill.visibility || selected.join() !== skill.shareWith?.join())));
   const disabled =
@@ -269,6 +273,7 @@ function Editor({ target, detail, done }: { target: Target; detail?: Detail; don
           name: form.get('name'),
           description: form.get('description'),
           body: form.get('body'),
+          ...(skill && skill.maintainer !== maintainer && { maintainer }),
           enabled: form.has('enabled'),
           keywords: items('keywords'),
           refs: items('refs'),
@@ -281,11 +286,47 @@ function Editor({ target, detail, done }: { target: Target; detail?: Detail; don
         <small>
           v{skill.version} · {tr('创建者与维护者')} {who(skill.creator)} / {who(skill.maintainer)} ·{' '}
           {new Date(skill.updatedAt).toLocaleString(locale())}
+          {skill.packageName && (
+            <>
+              <br />
+              <code>{skill.packageName}</code>
+            </>
+          )}
+          {skill.author && (
+            <>
+              <br />
+              {tr('创建记录')} · {authorText(skill.author)}
+            </>
+          )}
+          {skill.version > 1 && skill.editedBy && (
+            <>
+              <br />
+              {tr('修改记录')} · {authorText(skill.editedBy)}
+            </>
+          )}
         </small>
       )}
       {!deleted && (
         <>
           <div className="fields">
+            {skill && (
+              <Field label={tr('指定维护者')}>
+                <select
+                  value={maintainer}
+                  onChange={(e) => {
+                    assign(e.target.value);
+                    ask(undefined);
+                  }}
+                >
+                  <option value="human">{tr('管理员维护')}</option>
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
             <Field label={tr('归属范围')}>
               <select
                 value={scope}

@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
 
-export async function catalog(size = 1) {
+export async function catalog(size = 1, first = 'research_lookup') {
   const calls: string[] = [];
   const outputs: string[] = [];
   const url = 'https://mcp.test/research';
@@ -38,7 +38,7 @@ export async function catalog(size = 1) {
     if (method === 'tools/list')
       return result({
         tools: Array.from({ length: size }, (_, i) => ({
-          name: i ? 'research_extra_' + i : 'research_lookup',
+          name: i ? 'research_extra_' + i : first,
           description: i ? 'Extra method' : 'Look up a synthetic sample code. 样本查询',
           inputSchema: { type: 'object', properties: { sample: { type: 'string' } }, required: ['sample'] },
           annotations: { readOnlyHint: true },

@@ -1,18 +1,23 @@
 ---
 name: bm-extension-guide
-description: 开发或接入 BotMeld 工具、MCP 服务和 Skill 时查看命名、授权和验证步骤。
+description: 开发、校验、更新、接入或迁移 BotMeld 插件、MCP 服务、工具和 Skill 时查阅。
 ---
 
-先用 `capability_search` 查重，按当前会话实际注册的名称调用工具。Codex 下的 BotMeld 入口通常带 `botmeld_` 前缀。
+先用 `capability_search` 查重。可用 `service_manage` 的 `guide` 或 `skill_read` 读取本规范。调用本轮实际注册的名称，Codex 入口通常有 `botmeld_` 前缀。先校验再提交，只有用户明确要求时才做变更。不得收集密钥、带入私人材料或自行绕过审核。
 
-## 保存工作方法
+## Skill
 
-用户明确要求保存方法时，使用 `skill_manage`。传入短名称（如 `paper-review`）、一句用途和不含文件头的正文。新建时 Server 给 Bot 编写的 Skill 目录和文件头统一加一次 `bm-`，完整名称最多 64 个小写字母、数字和短横线。用返回的 skillId 和版本号更新已有方法，保留既有引用。按需要声明工具依赖，默认选择最小可见范围。通过 `skill_read` 核对内容。
+- `skill_manage` 用 `action=validate` 检查草稿，不落盘。通过后使用相同参数 `create`。提供英文短名、一句用途、无文件头的 body、scope（bot、project 或 global）。新机器名由 Server 补一次 `bm-`，小写字母、数字和短横线，含前缀最多 64 字符。
+- 可选 group 是 1–24 位小写字母或数字，以字母开头。例如 group 为 paper、name 为 review 得到 bm-paper-review。先建被引用项，用返回的 skillId 填 refs，用准确工具名填 requires。分组不授予权限。
+- 更新先用 `skills_list`、`skill_info` 和 `skill_read` 核对目标和版本。用 `validate` 再用 `update`，带 skillId、version 和改动字段，保留原 ID 和 group，不重复创建。版本冲突时重新读取并合并，不自动覆盖。需要回退时用 `undo` 和最新版本。只有维护者可直接改，其他 Bot 请管理员先指定维护者。扩大已有授权范围用 `share` 提交确认。
 
-## 开发可执行工具
+## MCP 和工具
 
-在获准的工作区实现 MCP 的 `tools/list` 和 `tools/call`。新写的工具用 `bm_领域_动作` 的英文小写形式，如 `bm_report_preview`。保留第三方和已部署工具的原名，避开 `tool_search` 等引擎保留名。提供简短用途、参数 JSON Schema 和准确的读写说明。先本地测试有效输入、错误参数和重复调用，写入操作应避免重复执行。
+- 实现 MCP 的 tools/list、tools/call，声明简短用途、输入 Schema、读写行为。自建工具必须用 `bm_` 加小写英文或数字，下划线分词，如 `bm_report_preview`。指定 group 例如 paper 时，全部工具用 bm_paper_ 开头。同一安装中的自建标识不可重名。第三方原名保持不变。
+- 本地测试正常、异常和重复调用。用 `service_manage` 的 `validate` 检查 name、transport（https 或 stdio）、tools（名称数组）、files（相对 path 和 text，最多 32 个文件）、可选 group 与 audience。README.md 写明运行时、依赖、启动入口、配置项名称和安全测试示例。只提交必要源码与锁文件，禁止放凭据或安装产物。
+- 使用同参 `register` 提交。已登记仅表示待审核。管理员核对源码，部署服务或登记本地 stdio 别名，在「服务连接 → MCP 服务 → 扩展包与迁移」关联、测试、选择允许的工具并启用。已有第三方 HTTPS 可用 `add` 申请草稿。工具清单变动后重新测试并授权。
+- 用 `tool_search`、`tool_info` 核对最新 toolId 和参数，再用 `tool_call` 做获准的无副作用测试。声明验证范围和待办。
 
-用户明确要求接入时，可用 `service_manage` 申请 HTTPS 服务草稿。本地 stdio 程序由管理员登记。管理员在「服务连接 → MCP 服务」配置凭据、测试连接、按需授权并启用。已有服务增加或修改工具后重新测试连接，核对权限。禁止在聊天中收集密钥或自动运行未审核代码。
+## 分享与迁移
 
-用 `tool_search` 查找工具，再用 `tool_info` 检查完整 toolId 和参数。仅在授权范围内用 `tool_call` 验证安全样例。说明已验证的步骤和仍需授权的部分。保存 Skill 或写完文件本身不会安装服务。
+在管理员授权内，作者用 `service_manage share` 提供 serviceId、version；项目或全局 Skill 用 `skill_manage update`。audience.mode 为 self、peers（同项目或其他全局助手）、selected（bots 或 projects 的 ID 数组）、all（授权范围内全体）。共享不转移凭据、管理权或 Worker 授权。跨项目选择需要覆盖目标的使用范围。源机器生成一个 botmeld.extensions v1 整包，接收方按需选择，先装依赖，再审核并启用。不要将整机备份当成扩展包。

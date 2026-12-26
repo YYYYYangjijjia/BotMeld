@@ -10,6 +10,7 @@ import { locale, tr, translated } from './locale.ts';
 import { connectionPinKey, useMonitors } from './monitorState.tsx';
 import { Field, Icon, Loading, Row, Spin } from './shared.tsx';
 import './connections.css';
+import { ExtensionPackages, extensionOrigin } from './ExtensionPackages.tsx';
 
 type Target = { memberId?: string; projectId?: string };
 type Page = Extract<Sheet, { kind: 'connections' }>;
@@ -154,7 +155,8 @@ function List({
   select: (id: string | null) => void;
   retry: () => void;
 }) {
-  const { home, online, open } = useUI();
+  const { home, online, open, data } = useUI();
+  const grant = useScope(undefined, {});
   const member = home.members.find((m) => m.id === target.memberId);
   const title = member?.name ?? home.projects.find((p) => p.id === target.projectId)?.name ?? 'BotMeld';
   return (
@@ -181,6 +183,7 @@ function List({
               titleText={serviceName(s)}
               onClick={() => select(s.serviceId)}
               detail={[
+                extensionOrigin(s.origin),
                 scopeText(home, s),
                 tr('已授权 {0} / {1}', s.allowed.length, s.count),
                 s.duplicate && tr('可能重复'),
@@ -198,6 +201,8 @@ function List({
         ))}
         <small>{tr('Worker 只能使用任务获准的工具。')}</small>
       </section>
+      {home.extensionPackages && !target.memberId && !target.projectId &&
+        <ExtensionPackages key={data.scopeVersion} select={select} grant={grant}/>}
       <section>
         <div className="row">
           <h3 className="fill">{tr('原生 MCP 与插件')}</h3>

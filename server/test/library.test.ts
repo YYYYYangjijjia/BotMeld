@@ -49,12 +49,12 @@ test('one portable package survives restart and engine swaps. Revisions atomical
     files: [{ path: 'references/example.md', text: 'check the result' }],
   });
   const skillId = global.skillId;
-  const privateSkill = create({ refs: [skillId], visibility: 'private' });
+  const privateSkill = create({ name: 'private-review', refs: [skillId], visibility: 'private' });
   for (const provider of [undefined, 'claude', 'antigravity'] as const) {
     l.store.transaction(() => l.putMember({ ...alice, provider }));
     for (const m of [alice, bob]) {
       const read = detail(open().request({ action: 'read', skillId }, m));
-      assert.match(read.content!, /name: "paper-review"/);
+      assert.match(read.content!, /name: "bm-paper-review"/);
       assert.equal(read.skill.status, 'unverified');
       assert.equal(read.files, undefined);
       assert.equal(
@@ -109,7 +109,7 @@ test('discoverable skills support real work delegation without disclosing text. 
   assert.equal(lib.canGrant(alice, skillId), true);
   assert.equal(lib.canGrant(bob, skillId), false);
   cmd('alice', 'project', { projectId: 'p', name: 'Research' });
-  const project = create({ scope: 'project', ownerId: 'p' });
+  const project = create({ name: 'project-review', scope: 'project', ownerId: 'p' });
   const read = () => lib.request({ action: 'read', skillId: project.skillId }, alice);
   assert.throws(read, /skill_not_found/);
   const joined = cmd('alice', 'access', { projectId: 'p', mode: 'join' });
@@ -161,7 +161,7 @@ test('bounded search, dependency and engine checks. Packages reject traversal, u
   assert.throws(() => create({ body: 'password=placeholder' }), /skill_sensitive/);
   for (let i = 0; i < 15; i++) create({ name: 'search-' + i });
   const missing = create({ requires: ['web', 'no-service:lookup'] });
-  const incompatible = create({ engines: ['claude'] });
+  const incompatible = create({ name: 'claude-review', engines: ['claude'] });
   assert.equal(list(lib.request({}, alice)).length, 6);
   assert.equal(list(lib.request({ query: 'search-14' }, alice))[0]?.name, 'search-14');
   assert.throws(
@@ -220,7 +220,8 @@ test('server-bound agent changes require a current request and independent appro
   assert.equal(skill.scope, 'bot');
   assert.equal(skill.ownerId, alice.id);
   assert.equal(skill.name, 'peer-review');
-  const readPackage = () => detail(open().request({ action: 'read', skillId: skill.skillId }, alice)).content!;
+  const readPackage = () =>
+    detail(open().request({ action: 'read', skillId: skill.skillId }, alice)).content!;
   assert.match(readPackage(), /name: "bm-peer-review"/);
   assert.equal(open().feedback('alice', ['save'])[0]?.skillId, skill.skillId);
   assert.throws(
@@ -240,23 +241,29 @@ test('server-bound agent changes require a current request and independent appro
   assert.match(readPackage(), /name: "bm-peer-review"/);
 });
 
-test('extension guide is a read-only Bot resource, outside user and Worker grants', async t => {
+test('extension guide is a read-only Bot resource, outside user and Worker grants', async (t) => {
   const { lib, alice } = setup(t);
   const skillId = 'bm-extension-guide';
   assert.equal(list(lib.request({ query: '开发工具' }, alice))[0]?.skillId, skillId);
   assert.throws(() => lib.request({ action: 'read', skillId, path: '../other' }, alice), /skill_not_found/);
-  assert.throws(() => lib.request({ action: 'update', skillId, version: 1, body: 'override' }), /skill_not_found/);
+  assert.throws(
+    () => lib.request({ action: 'update', skillId, version: 1, body: 'override' }),
+    /skill_not_found/,
+  );
   assert.equal(lib.canGrant(alice, skillId), false);
 });
 
 test('temporary Workers read only execution grants and lose them after reassignment or revocation', async (t) => {
   const { lib, create, task, worker, l } = setup(t);
   const allowed = create({ visibility: 'private' });
-  create({ scope: 'global', ownerId: 'global' });
+  create({ name: 'second-review', scope: 'global', ownerId: 'global' });
   const id = task('alice', 'Review', 'decision');
   const assignee = worker(id);
   await until(() => l.state(assignee.sessionId)?.active?.phase === 'running');
-  assert.throws(() => lib.request({ action: 'read', skillId: 'bm-extension-guide' }, assignee), /skill_not_found/);
+  assert.throws(
+    () => lib.request({ action: 'read', skillId: 'bm-extension-guide' }, assignee),
+    /skill_not_found/,
+  );
   const read = () => lib.request({ action: 'read', skillId: allowed.skillId }, assignee);
   assert.deepEqual(list(lib.request({}, assignee)), []);
   assert.throws(read, /skill_not_found/);
@@ -290,12 +297,12 @@ test('hidden text cannot affect search, references or receipts and a changed fil
   );
   assert.throws(() => create({ body: JSON.stringify({ api_key: 'placeholder' }) }), /skill_sensitive/);
   lib.request({ action: 'update', skillId, version: 1, visibility: 'private' });
-  const b = create({ scope: 'global', ownerId: 'global', refs: [skillId] });
+  const b = create({ name: 'second-review', scope: 'global', ownerId: 'global', refs: [skillId] });
   assert.deepEqual(detail(lib.request({ action: 'info', skillId: b.skillId }, bob)).skill.refs, []);
   const data = JSON.parse(
     String(l.db.prepare('SELECT data FROM library_current WHERE skill=?').get(skillId)?.data),
   );
-  writeFileSync(join(root, 'library', data.revision, data.name, 'SKILL.md'), 'replacement');
+  writeFileSync(join(root, 'library', data.revision, data.packageName, 'SKILL.md'), 'replacement');
   assert.throws(() => lib.request({ action: 'read', skillId }, alice), /skill_unavailable/);
   assert.deepEqual(list(lib.request({ query: 'replacement' }, alice)), []);
 });
@@ -322,4 +329,102 @@ test('a source changed during verification cannot authorize a write', async (t) 
     /stale_turn/,
   );
   assert.deepEqual(list(lib.request({})), []);
+});
+
+test('author-selected audience narrows the normal Skill scope and can be revoked', async (t) => {
+  const { lib, alice, bob, chat } = setup(t);
+  const change = async (id: string, args: Dict) => {
+    const text = 'Please update the shared Skill';
+    await chat('alice', text, id);
+    const tool = lib
+      .tools(
+        liveState(),
+        () => ({ text, ref: { messageId: id, version: 1 } }),
+        async () => true,
+      )
+      .find((t) => t.name === 'skill_manage')!;
+    return detail(JSON.parse(await tool.run(args, new AbortController().signal))).skill;
+  };
+  const { skillId } = await change('create1', {
+    action: 'create',
+    scope: 'global',
+    audience: { mode: 'self' },
+    name: 'demo',
+    description: 'Sample',
+    body: 'Read this.',
+  });
+  const read = (m: typeof alice) => detail(lib.request({ action: 'read', skillId }, m)).content;
+  assert.match(read(alice)!, /Read this/);
+  assert.throws(() => read(bob), /skill_not_found/);
+  await change('share1', {
+    action: 'update',
+    skillId,
+    version: 1,
+    audience: { mode: 'selected', bots: ['bob'] },
+  });
+  assert.match(read(bob)!, /Read this/);
+  await change('revoke1', { action: 'update', skillId, version: 2, audience: { mode: 'self' } });
+  assert.throws(() => read(bob), /skill_not_found/);
+});
+
+test('validation reserves no name, technical names are unique and the author is historical', async (t) => {
+  const { lib, l, alice, bob, chat, create } = setup(t);
+  const args = {
+    name: 'review',
+    group: 'paper',
+    description: 'Review',
+    body: 'First version',
+    scope: 'global',
+    audience: { mode: 'peers' },
+  };
+  const invoke = async (id: string, args: Dict) => {
+    const text = 'Please update the method';
+    if (args.action !== 'validate') await chat('alice', text, id);
+    const command = lib
+      .tools(
+        liveState(),
+        () => ({ text, ref: { messageId: id, version: 1 } }),
+        async () => true,
+      )
+      .find((t) => t.name === 'skill_manage')!;
+    return JSON.parse(await command.run(args, new AbortController().signal));
+  };
+  assert.equal((await invoke('validate', { ...args, action: 'validate' })).packageName, 'bm-paper-review');
+  assert.equal(list(lib.request({})).length, 0);
+  const { skillId } = detail(await invoke('create1', { ...args, action: 'create' })).skill;
+  const info = () => detail(lib.request({ action: 'info', skillId })).skill;
+  assert.equal(info().author?.name, 'Alice');
+  assert.equal(info().author?.at, info().createdAt);
+  assert.throws(() => create({ name: 'bm-paper-review' }), /extension_duplicate/);
+  const change = { action: 'update', skillId, version: 1, body: 'Next version' };
+  await invoke('update1', change);
+  await assert.rejects(invoke('update2', change), /stale_skill/);
+  assert.equal(info().version, 2);
+  assert.equal(info().author?.name, 'Alice');
+  l.store.transaction(() => l.putMember({ ...alice, archived: true }));
+  assert.match(detail(lib.request({ action: 'read', skillId }, bob)).content!, /Next version/);
+  lib.request({ action: 'update', skillId, version: 2, maintainer: 'bob' });
+  assert.equal(info().maintainer, 'bob');
+  assert.equal(info().author?.name, 'Alice');
+  assert.equal(info().editedBy?.origin, 'admin');
+});
+
+test('shared Bot skills keep their recipients after retirement, without exposing private or delegate-only skills', (t) => {
+  const { lib, l, w, alice, bob, create } = setup(t);
+  const third = w.register('third');
+  const shared = create({ name: 'shared-review', visibility: 'shared', shareWith: ['bob'] });
+  create({ name: 'private-review', visibility: 'private' });
+  create({ name: 'delegate-review' });
+  l.store.transaction(() => l.putMember({ ...alice, archived: true }));
+  assert.deepEqual(
+    list(lib.request({}, bob)).map((s) => s.skillId),
+    [shared.skillId],
+  );
+  assert.deepEqual(list(lib.request({}, third)), []);
+  assert.match(
+    detail(lib.request({ action: 'read', skillId: shared.skillId }, bob)).content!,
+    /Check methods/,
+  );
+  lib.request({ action: 'update', skillId: shared.skillId, version: 1, maintainer: 'bob' });
+  assert.equal(detail(lib.request({ action: 'info', skillId: shared.skillId })).skill.maintainer, 'bob');
 });

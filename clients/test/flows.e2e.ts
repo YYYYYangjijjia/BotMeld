@@ -3315,6 +3315,14 @@ test('extension management uses the real Skill library, verified MCP grants and 
   await sheet.getByRole('button',{name:/服务与状态/}).click();
   await button('服务连接').click();
   await sheet.getByText('MCP 服务',{exact:true}).click();
+  const packages=sheet.locator('.extension-packages');
+  await packages.locator(':scope > summary').click();
+  await button('导出全部扩展').waitFor();
+  const bundle=w.connections!.registry({action:'export'}).bundle!;
+  assert.equal(bundle.skills[0]?.data.name,'bm-study-review');
+  await packages.locator('input[type=file]').setInputFiles({name:'demo.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(bundle))});
+  await packages.getByText('Skill · bm-study-review').waitFor();
+  await packages.locator(':scope > summary').click();
   await button('添加服务').click();
   await sheet.getByLabel('服务名称').fill('Research');
   await sheet.getByLabel('服务地址').fill('https://mcp.test/auth');

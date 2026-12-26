@@ -11,9 +11,9 @@ import { McpClient } from '../src/mcp-client.ts';
 import type { LibraryResult } from '../src/library.ts';
 import { timeline } from '../src/workspace.ts';
 
-async function setup(t: TestContext, size = 2) {
+async function setup(t: TestContext, size = 2, first?: string) {
   const root = mkdtempSync(join(tmpdir(), 'bm-connection-'));
-  const f = await catalog(size);
+  const f = await catalog(size, first);
   const s = await connected(t, Date.now, [], undefined, {
     extensions: { root, mcp: f.mcp, env: { HOME: root } },
   });
@@ -607,4 +607,147 @@ test('native plans follow the exact enabled registration and never reauthorize a
   const plan = s.w.desk('alice').routines[0]!;
   assert.equal(plan.last?.state, 'routine_dependency_unavailable');
   assert.equal(plan.runs[0]?.taskId, undefined);
+});
+
+test('a single portable catalog carries code and Skills but no grants, secrets, accounts or source identities', async (t) => {
+  const source = await setup(t);
+  const receiver = await setup(t);
+  type Page = import('../src/extension-packages.ts').RegistryPage;
+  const invoke = (admin: typeof source.admin, action: string, extra: Record<string, unknown> = {}) =>
+    request<Page>(admin, '/extensions', { action, ...extra });
+  const { packed } = await import('../src/extension-packages.ts');
+  const member = await source.pair('ios');
+  await assert.rejects(invoke(member.c, 'export'), /device_admin_required/);
+  await source.start();
+  await source.skill({ files: [{ path: 'references/method.md', text: 'A reference.' }] });
+  const entry = packed({
+    name: 'Reports',
+    transport: 'stdio',
+    tools: ['bm_report'],
+    files: [{ path: 'src/main.js', text: 'throw Error("do not run during import")' }],
+  });
+  await invoke(source.admin, 'importService', { entry });
+  const bundle = (await invoke(source.admin, 'export')).bundle!;
+  assert.equal(bundle.version, 1);
+  assert.equal(bundle.services.length, 2);
+  assert.equal(bundle.services[0]!.sha256, entry.sha256);
+  assert.deepEqual(bundle.services[1]!.data.tools, ['research_extra_1', 'research_lookup']);
+  assert.equal(bundle.skills.length, 1);
+  assert.doesNotMatch(
+    JSON.stringify(bundle),
+    /https:|david|alice|allowed|ownerId|creator|session|auth|secret|enabled|svc_/i,
+  );
+  const receive = (action: string, entry: unknown) => invoke(receiver.admin, action, { entry });
+  const skill = bundle.skills[0]!;
+  await assert.rejects(receive('importSkill', { ...skill, sha256: 'bad' }), /invalid_extension_package/);
+  const installed = await receive('importSkill', skill);
+  const result = receiver.w.library!.request({ action: 'read', skillId: installed.skillId });
+  assert.equal(result.kind, 'detail');
+  assert.equal(result.skill.enabled, false);
+  assert.equal(result.skill.origin, 'import');
+  assert.equal(result.files?.[0]?.text, 'A reference.');
+  assert.throws(
+    () =>
+      receiver.w.library!.request({ action: 'read', skillId: installed.skillId }, receiver.l.bot('alice')),
+    /skill_not_found/,
+  );
+  await assert.rejects(receive('importSkill', skill), /extension_duplicate/);
+  assert.equal((await invoke(receiver.admin, 'list')).packages.length, 0);
+  for (let i = 0; i < 2; i++) assert.equal((await receive('importService', entry)).packages.length, 1);
+  assert.deepEqual((await invoke(receiver.admin, 'inspect', { sha256: entry.sha256 })).source, entry.data);
+  assert.equal(receiver.w.connections!.page({}).services.length, 0);
+  assert.equal(receiver.f.calls.length, 0);
+  for (const path of ['../main.js', 'src/.env', 'id_rsa', '/etc/hosts', 'x\\bad', 'private.key']) {
+    await assert.rejects(
+      receive('importService', packed({ ...entry.data, files: [{ path, text: 'x' }] })),
+      /invalid_extension_package/,
+    );
+  }
+  assert.throws(() => packed({ text: 'api_key=should-not-pass' }), /invalid_extension_package/);
+  await assert.rejects(
+    receive('importService', packed({ ...entry.data, tools: ['tool_search'] })),
+    /invalid_extension_package/,
+  );
+  await assert.rejects(receive('importService', packed({ ...entry.data, auth: 'no' })), /unknown_field/);
+});
+
+test('an author can narrow and share a registered MCP package only inside its approved grant', async (t) => {
+  const { w, admin, update, save, l } = await setup(t, 1, 'bm_lookup');
+  const ext = w.connections!;
+  const manage = (id: string, args: Record<string, unknown>, allow = true) => {
+    const state = {
+      id,
+      role: 'bot' as const,
+      active: { phase: 'running' as const, turnId: 'one', questions: [] },
+      archived: false,
+      paused: false,
+      queue: [],
+    };
+    const tool = ext
+      .tools(
+        state,
+        () => ({ ref: { messageId: 'current', version: 1 }, text: 'Please share this method' }),
+        async () => allow,
+      )
+      .find((t) => t.name === 'service_manage')!;
+    return tool.run(args, new AbortController().signal);
+  };
+  const registration = {
+    action: 'register',
+    name: 'lookup',
+    transport: 'https',
+    tools: ['bm_lookup'],
+    files: [{ path: 'server.ts', text: '// test' }],
+  };
+  await assert.rejects(manage('alice', registration, false), /mcp_denied/);
+  const validate = { ...registration, action: 'validate' };
+  assert.match(await manage('alice', { action: 'guide' }), /bm_report_preview/);
+  assert.equal(JSON.parse(await manage('alice', validate)).valid, true);
+  assert.equal(ext.registry({ action: 'list' }).packages.length, 0);
+  await assert.rejects(manage('alice', { ...validate, group: 'paper' }), /invalid_extension_package/);
+  await assert.rejects(
+    manage('alice', { ...validate, tools: ['bm_lookup', 'bm_lookup'] }),
+    /invalid_extension_package/,
+  );
+  const { sha256 } = JSON.parse(await manage('alice', registration));
+  await assert.rejects(manage('alice', { ...registration, name: 'copy' }), /extension_duplicate/);
+  assert.equal(ext.registry({ action: 'list' }).packages[0]?.author.name, 'Alice');
+  await assert.rejects(manage('david', registration), /mcp_denied/);
+  assert.equal(ext.page({}).services.length, 0);
+  const { serviceId } = await request<import('../src/extension-packages.ts').RegistryPage>(
+    admin,
+    '/extensions',
+    { action: 'connect', sha256, url: save.url, scope: 'global' },
+  );
+  const checked = await update({ action: 'test', serviceId, version: 1 });
+  const authorized = await update({ ...save, serviceId, version: checked.version, allowed: ['bm_lookup'] });
+  const live = await update({ action: 'enable', serviceId, version: authorized.version });
+  const sees = (id: string) => ext.discover(l.bot(id)).some((t) => t.name === 'bm_lookup');
+  assert.ok(sees('alice') && !sees('david'));
+  const share = {
+    action: 'share',
+    serviceId,
+    version: live.version,
+    audience: { mode: 'selected', bots: ['david'] },
+  };
+  await assert.rejects(manage('david', share), /mcp_denied/);
+  const shared = JSON.parse(await manage('alice', share));
+  assert.ok(sees('david'));
+  const original = l.bot('alice');
+  l.store.transaction(() => l.putMember({ ...original, archived: true }));
+  assert.ok(sees('david'));
+  assert.equal(ext.registry({ action: 'list' }).packages[0]?.author.name, 'Alice');
+  l.store.transaction(() => l.putMember(original));
+  await assert.rejects(manage('david', { ...share, version: shared.version }), /mcp_denied/);
+  await assert.rejects(manage('alice', share), /mcp_denied/);
+  const blocked = await update({
+    ...save,
+    serviceId,
+    version: shared.version,
+    allowed: ['bm_lookup'],
+    blocked: ['david'],
+  });
+  const live2 = await update({ action: 'enable', serviceId, version: blocked.version });
+  await manage('alice', { ...share, version: live2.version, audience: { mode: 'all' } });
+  assert.ok(sees('alice') && !sees('david'));
 });

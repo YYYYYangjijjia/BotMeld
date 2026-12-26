@@ -19,6 +19,7 @@ export const routes = {
   saveHarness: 'harness',
   skills: 'skills',
   library: 'library',
+  extensions: 'extensions',
   connections: 'connections',
   connection: 'connections',
   devices: 'devices',

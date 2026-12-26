@@ -74,6 +74,7 @@ export type Home = Snapshot & {
   usageStats?: boolean;
   serviceMonitors?: boolean;
   connections?: boolean;
+  extensionPackages?: boolean;
   webSearchCn?: boolean;
   library?:boolean;
   memberFiles?: boolean;
@@ -162,6 +163,7 @@ export type Results = {
   harness: HarnessView;
   saveHarness: HarnessView;
   connection:import('../../server/src/connections.ts').ConnectionPage;
+  extensions:import('../../server/src/extension-packages.ts').RegistryPage;
   connections:import('../../server/src/connections.ts').ConnectionPage;
   library:import('../../server/src/library.ts').LibraryResult;
   skills: Awaited<ReturnType<Runtime['skills']>>;

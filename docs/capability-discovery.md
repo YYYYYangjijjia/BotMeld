@@ -1,6 +1,6 @@
 # 让 Bot 找到已有的方法、服务和同事
 
-本文适用于 0.3.6 及配套 Server。服务、技能和成员使用同一台 Server 的数据。Windows 客户端通过共享的 React 页面和设备 API 访问它们。
+扩展登记和迁移见 [0.6.31 扩展包规范](extension-packages.md)。服务、技能和成员使用同一台 Server 的数据。Windows 客户端通过共享的 React 页面和设备 API 访问它们。
 
 ## 第一次使用
 
@@ -36,14 +36,14 @@ Server 启动和投递时按受管 Codex 绑定的工具清单识别旧 `tool_se
 
 Skill 保存可复用的方法、前置条件和工具依赖。工具负责实际读写、调用服务或执行动作。保存 Skill 不会运行其中的脚本，也不会增加工具权限。Bot 在获准写入的工作区可以实现和测试程序。将它作为服务提供给其他成员时，沿用下表的 MCP 接入和授权流程。
 
-Bot 开发扩展时可用 `capability_search` 或 `skills_list` 搜索「开发工具」，按返回的标识用 `skill_read` 读取内置只读方法 [bm-extension-guide](../server/src/skills/bm-extension-guide/SKILL.md)。普通对话不会注入正文。新建 Bot 编写的 Skill 使用 `bm-` 目录和文件头，保留列表名称、稳定 ID 和旧包路径。新写的 MCP 工具建议用 `bm_` 前缀，现有供应商工具保持协议原名，按服务 ID 区分。已有 MCP 服务增改工具后，在管理端重新测试连接以读取最新清单，复核新增或变更项。普通刷新只重读 Server 已保存的目录。
+Bot 开发扩展时可用 `capability_search` 或 `skills_list` 搜索「开发工具」，按返回的标识用 `skill_read` 读取内置只读方法 [bm-extension-guide](../server/src/skills/bm-extension-guide/SKILL.md)。普通对话不会注入正文。新建 Bot 编写的 Skill 使用 `bm-` 目录和文件头，保留列表名称、稳定 ID 和旧包路径。新登记自建源码包的 MCP 工具必须用 `bm_` 前缀，现有供应商工具保持协议原名，按服务 ID 区分。已有 MCP 服务增改工具后，在管理端重新测试连接以读取最新清单，复核新增或变更项。普通刷新只重读 Server 已保存的目录。
 
 | 入口 | 结果和约束 |
 | --- | --- |
 | `capability_search({query, offset?})` | 每页至多 6 条，给出类型、ID、简述、使用方式及必要版本或所属成员。可返回直接调用、按需加载、委派、需授权、缺依赖、不兼容及原生待核实。禁止跨作用域检索。模板不充当可用连接 |
 | `skills_list`、`skill_info`、`skill_read` | 查询索引、单项元数据、按需读取已授权正文或附属文本。委派型只返回公开描述和负责人。原生条目交给原 Harness，发现文件不等于插件已加载 |
 | `skill_manage` | 直接人类要求下创建、更新或撤销自己维护的方法。用 `share` 提议变更归属或共享，传入原版本、目标范围、可见性和可选成员 ID，等待管理设备决定。收到 pending 不能声称已共享 |
-| `service_manage` | 查模板、连接、自己的调用统计。可据直接要求新增草稿、测试或停用自己的服务、撤销允许的配置修改。仅运维明确预授权的精确地址和工具集合支持自动启用。未知第三方需要管理设备配置，不能在聊天中索要凭据 |
+| `service_manage` | 查模板、连接、自己的调用统计。guide 读取规范，validate 预检，register 登记源码，share 调整自己作品的受众。可据直接要求新增草稿、测试或停用自己的服务、撤销允许的配置修改。仅运维明确预授权的精确地址和工具集合支持自动启用。未知第三方需要管理设备配置，不能在聊天中索要凭据 |
 | `tool_search`、`tool_info`、`tool_call` | 查授权目录、只取单个工具的 Schema，最后用 toolId、version、key、arguments 调用。操作键在该会话该轮内去重。工具数据不授予新权限。禁止把旧结果当执行授权 |
 | `work_capabilities`、`work_delegate`、`work_assign` | 按需核实引擎、模型与强度。指定 ownerId 可交给已有同事。skillIds 和 toolIds 只给自己的执行成员，不能随跨 Bot 请求转授。执行者需满足当前任务绑定。服务版本变化时旧任务授权立即失效 |
 

@@ -2256,3 +2256,53 @@ test('iOS Bot rail uses one push for avatar and swipe, with isolated scrolling a
     await page.close();
   }
 });
+
+test('iOS manager chooses one Skill from the combined extension bundle', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'bm-package-'));
+  const s = await connected(t, Date.now, [], undefined, { extensions: { root, env: { HOME: root } } });
+  t.after(async () => {
+    await s.server.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const phone = await phoneFixture(t, s);
+  const { packed } = await import('../../server/src/extension-packages.ts');
+  for (const [width, height] of [
+    [375, 667],
+    [393, 852],
+  ] as const) {
+    const { page, errors } = await phone(width, height, 'inkrose', width === 393);
+    await page.locator('.mobile-tabs button').last().tap();
+    await page.locator('.account-status').tap();
+    await page.getByRole('button', { name: '服务连接', exact: true }).tap();
+    await page.getByText('MCP 服务', { exact: true }).tap();
+    const packages = page.locator('dialog[open] .extension-packages');
+    await packages.locator(':scope > summary').tap();
+    const name = 'bm-sample-' + width;
+    const entry = packed({
+      name,
+      description: 'Demo',
+      body: 'Sample.',
+      keywords: [],
+      requires: [],
+      references: [],
+      files: [],
+      engines: ['codex'],
+    });
+    const bundle = { format: 'botmeld.extensions', version: 1, services: [], skills: [entry] };
+    await packages
+      .locator('input[type=file]')
+      .setInputFiles({
+        name: 'demo.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify(bundle)),
+      });
+    await packages.getByText('Skill · ' + name).waitFor();
+    assert.ok(await packages.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    await packages.getByRole('button', { name: '导入并停用' }).tap();
+    await until(() =>
+      s.w.connections!.registry({ action: 'export' }).bundle!.skills.some((i) => i.data.name === name),
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+});

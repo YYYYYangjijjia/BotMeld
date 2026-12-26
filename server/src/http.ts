@@ -133,7 +133,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       if (peer.permissionRevision !== current.permissionRevision) throw new Fault('stale_device_permission', 409);
       return current;
     };
-    if ((pathname === '/v1/connections'||pathname==='/v1/library'||pathname === '/v1/directories' || pathname === '/v1/harness' || pathname === '/v1/skills') && !peer.manage)
+    if ((pathname === '/v1/extensions'||pathname === '/v1/connections'||pathname==='/v1/library'||pathname === '/v1/directories' || pathname === '/v1/harness' || pathname === '/v1/skills') && !peer.manage)
       throw new Fault('device_admin_required', 403);
     if (request.method === 'GET') {
       if (searchParams.has('sessionId') && app.work.ledger.removedSession(searchParams.get('sessionId')!))
@@ -272,7 +272,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       if (pathname === '/v1/snapshot') return json(response, 200, app.snapshot());
       if (pathname === '/v1/workspace') return json(response, 200, {
         usageStats: peer.manage,
-        ...workspace(app, peer.id), serviceMonitors:true, webSearchCn:peer.manage&&!!app.work.connections, connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, fileLinks: true, generatedImages: true, serverFolders: peer.manage && !!config.folders?.enabled,
+        ...workspace(app, peer.id), extensionPackages:peer.manage&&!!app.work.connections&&!!app.work.library, serviceMonitors:true, webSearchCn:peer.manage&&!!app.work.connections, connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, fileLinks: true, generatedImages: true, serverFolders: peer.manage && !!config.folders?.enabled,
       });
       if (pathname === '/v1/attachments')
         return json(
@@ -368,6 +368,8 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         recheck();
         return json(response, 200, result);
       }
+      if(pathname==='/v1/extensions'&&app.work.connections)
+        return json(response,200,app.work.connections.registry(data));
       if(pathname==='/v1/connections'&&app.work.connections){
         const result=await app.work.connections.command(data,recheck,peer.id);
         recheck();

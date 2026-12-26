@@ -90,3 +90,14 @@
     min-height: 44px;
   }
 }
+.extension-packages summary { cursor: pointer; padding-block: 8px; }
+.extension-packages pre {
+  max-height: 15rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.extension-packages input[hidden] { display: none; }

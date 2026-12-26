@@ -10,6 +10,18 @@ import { directory, displayable, identity, readSmall, withDirectory } from './re
 import type { State } from './store.ts';
 import { fields, identifiers, localId, oneOf, positive, type Member } from './work/model.ts';
 import type { WorkService } from './work/service.ts';
+import {
+  authorStamp,
+  groupName,
+  type Author,
+  type Origin,
+  audience,
+  audienceSchema,
+  includesMember,
+  packed,
+  type Audience,
+  type SkillPackage,
+} from './extension-packages.ts';
 
 const engines = ['codex', 'claude', 'antigravity'] as const;
 const scopes = ['global', 'project', 'bot'] as const;
@@ -40,9 +52,14 @@ type Summary = {
   enabled: boolean;
 };
 type Revision = Omit<Summary, 'ownerName'> & {
-  // Bot-authored packages have a namespaced folder and frontmatter. Leave
+  ownerScope?: Member['scope'];
+  group?: string;
+  author?: Author;
+  editedBy?: Author;
+  // New packages have a namespaced folder and frontmatter. Leave
   // existing paths, display names and stable skill IDs untouched.
   packageName?: string;
+  audience?: Audience;
   visibility: (typeof visibility)[number];
   shareWith: string[];
   keywords: string[];
@@ -57,21 +74,37 @@ type Revision = Omit<Summary, 'ownerName'> & {
   checksums: Record<string, string>;
   deleted?: boolean;
 };
-type Item = Summary & { status: Status; missing?: string[]; nativeFolder?: string };
+type Item = Summary & { origin?: Origin; status: Status; missing?: string[]; nativeFolder?: string };
 export const guideId = 'bm-extension-guide';
 const guide: Item = {
-  skillId: guideId, name: guideId, version: 1, updatedAt: 0, enabled: true,
+  skillId: guideId,
+  name: guideId,
+  origin: 'builtin',
+  version: 2,
+  updatedAt: 0,
+  enabled: true,
   description: '开发工具、接入 MCP 服务、编写 Skill 的命名规范和验证步骤 · Build tools and skills',
-  source: 'managed', scope: 'global', ownerId: 'global', ownerName: 'BotMeld',
-  status: 'unverified', engines: [...engines],
+  source: 'managed',
+  scope: 'global',
+  ownerId: 'global',
+  ownerName: 'BotMeld',
+  status: 'unverified',
+  engines: [...engines],
 };
 export const guideIntent = (query: string) =>
-  /bm-extension-guide|(?:开发|编写|创建|接入|注册|新增|自制|实现|设计|命名|写个|写一个).{0,14}(?:工具|技能|skill|mcp)|(?:工具|技能|skill|mcp).{0,10}(?:开发|接入|命名|规范)|(?:build|develop|author|create|register|write|name|naming)\b.{0,24}\b(?:tools?|skills?|mcp)\b/i.test(query);
+  /bm-extension-guide|(?:开发|编写|创建|接入|注册|新增|自制|实现|设计|命名|写个|写一个).{0,14}(?:工具|技能|插件|扩展包|skill|mcp|tools?)|(?:工具|技能|插件|扩展包|skill|mcp|tools?).{0,10}(?:开发|接入|命名|更新|规范|导入|导出)|(?:build|develop|author|create|register|write|name|naming)\b.{0,24}\b(?:tools?|skills?|plugins?|mcp)\b/i.test(
+    query,
+  );
 const canReadGuide = (v: View) => v.actor?.role === 'bot' && !v.actor.quick && !v.selected;
 type Detail = Item &
   Partial<
     Pick<
       Revision,
+      | 'packageName'
+      | 'author'
+      | 'editedBy'
+      | 'group'
+      | 'audience'
       | 'creator'
       | 'createdAt'
       | 'maintainer'
@@ -374,17 +407,26 @@ export class Library {
   }
   private access(r: Revision, v: View) {
     if (r.scope === 'project' && this.l.removed(r.ownerId)) return;
-    if (r.scope === 'bot' && this.l.db.prepare('SELECT 1 FROM removed_project_members WHERE id=?').get(r.ownerId)) return;
+    if (
+      r.scope === 'bot' &&
+      this.l.db.prepare('SELECT 1 FROM removed_project_members WHERE id=?').get(r.ownerId)
+    )
+      return;
     const m = v.owner;
     if (!m) return 'read';
     if (v.selected && v.selected.size && r.scope === 'bot' && m.scope.kind === 'private') return;
     if (r.deleted || (!r.enabled && r.maintainer !== m.id) || (v.grants && !v.grants.has(r.skillId))) return;
+    if (r.audience && !includesMember(r.audience, r.creator, m)) return;
     if (r.scope === 'global') return 'read';
     if (r.scope === 'project') return this.project(v, r.ownerId) ? 'read' : undefined;
     const owner = this.l.lookup(r.ownerId);
-    if (!owner || owner.departure || owner.archived || this.l.state(owner.sessionId)?.archived) return;
-    if (m.id === owner.id || m.globalId === owner.id) return 'read';
-    if (m.scope.kind !== owner.scope.kind || (m.scope.kind === 'project' && m.scope.id !== owner.scope.id))
+    const inactive = !owner || owner.departure || owner.archived || this.l.state(owner.sessionId)?.archived;
+    // Shared copies retain their granted peer scope. Private access and
+    // delegation still require a live owner.
+    if (inactive && r.visibility !== 'shared') return;
+    if (!inactive && (m.id === r.ownerId || m.globalId === r.ownerId)) return 'read';
+    const scope = r.ownerScope ?? owner?.scope;
+    if (!scope || m.scope.kind !== scope.kind || (m.scope.kind === 'project' && m.scope.id !== scope.id))
       return;
     if (r.visibility === 'private' || (r.shareWith.length && !r.shareWith.includes(m.id))) return;
     if (r.visibility === 'shared') return 'read';
@@ -399,7 +441,7 @@ export class Library {
         ? 'Global'
         : scope === 'project'
           ? this.l.project(ownerId).name
-          : this.l.bot(ownerId).name;
+          : (this.l.lookup(ownerId)?.name ?? r.author?.name ?? '—');
     const item: Detail = {
       skillId,
       version,
@@ -413,6 +455,7 @@ export class Library {
       updatedAt,
       source,
       status: 'unverified',
+      origin: r.author?.origin ?? (r.creator === 'human' ? 'admin' : 'bot'),
     };
     if (access === 'delegate') return { ...item, status: 'delegate' };
     const m = v.actor;
@@ -441,7 +484,17 @@ export class Library {
             })
           : refs,
       });
-      if (!m) Object.assign(item, { creator, createdAt, maintainer, shareWith });
+      Object.assign(item, { packageName: r.packageName, group: r.group });
+      if (!m)
+        Object.assign(item, {
+          creator,
+          createdAt,
+          maintainer,
+          shareWith,
+          author: r.author,
+          editedBy: r.editedBy,
+        });
+      if (!m || m.id === creator) Object.assign(item, { audience: r.audience });
     }
     return item;
   }
@@ -481,6 +534,88 @@ export class Library {
     const content = this.file(r, 'SKILL.md');
     const files = r.paths.map((path) => ({ path, text: this.file(r, path) }));
     return { content, files, body: content.slice(front(r.packageName ?? r.name, r.description).length) };
+  }
+  *portable() {
+    for (const row of this.l.db.prepare('SELECT data FROM library_current ORDER BY skill').iterate()) {
+      const r = JSON.parse(String(row.data)) as Revision;
+      if (r.deleted || !this.access(r, {})) continue;
+      const { body, files } = this.read(r);
+      const references = r.refs.map((id) => {
+        const ref = this.at(id);
+        return ref && !ref.deleted && this.access(ref, {}) ? (ref.packageName ?? ref.name) : 'unresolved';
+      });
+      // Service IDs and native references are local. Preserve a requirement
+      // for the receiver to rebind them instead of borrowing another service.
+      const requires = r.requires.map((name) => name.replace(/^svc_[a-z0-9]+:/i, 'unbound:'));
+      yield packed<SkillPackage>({
+        name: r.packageName ?? r.name,
+        group: r.group,
+        description: r.description,
+        body,
+        files,
+        keywords: r.keywords,
+        engines: r.engines,
+        requires,
+        references,
+      });
+    }
+  }
+  importPackage(input: Dict) {
+    fields(input, [
+      'name',
+      'group',
+      'description',
+      'body',
+      'files',
+      'keywords',
+      'engines',
+      'requires',
+      'references',
+    ]);
+    const name = clean(input.name, 64);
+    if (
+      name === guideId ||
+      this.l.db
+        .prepare(
+          `SELECT 1 FROM library_current
+      WHERE json_extract(data,'$.deleted') IS NOT 1 AND
+      (json_extract(data,'$.name')=? OR json_extract(data,'$.packageName')=?)`,
+        )
+        .get(name, name)
+    )
+      throw new Fault('extension_duplicate', 409);
+    const { references, ...data } = input;
+    const dependencies = tags(references);
+    const result = this.request(
+      {
+        ...data,
+        action: 'create',
+        scope: 'global',
+        enabled: false,
+        requires: tags(data.requires),
+        engines: tags(data.engines),
+        keywords: tags(data.keywords),
+        files: attachments(data.files),
+        refs: dependencies.map((key) => {
+          const matches = this.l.db
+            .prepare(
+              `SELECT skill FROM library_current WHERE
+          json_extract(data,'$.deleted') IS NOT 1 AND
+          (coalesce(json_extract(data,'$.packageName'),json_extract(data,'$.name'))=? OR
+           (json_extract(data,'$.author.origin')='import' AND json_extract(data,'$.name')=?))`,
+            )
+            .all(key, key);
+          if (matches.length !== 1 || key === 'unresolved') throw new Fault('skill_dependency_missing', 409);
+          return String(matches[0]!.skill);
+        }),
+      },
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    if (result.kind !== 'detail') throw invalid();
+    return result.skill.skillId;
   }
   private save(r: Revision, body: string, files: File[]) {
     const content = front(r.packageName ?? r.name, r.description) + body;
@@ -554,6 +689,7 @@ export class Library {
                       skillId,
                       scope: project ? 'project' : 'global',
                       source: 'native',
+                      origin: 'native',
                       ownerId,
                       ownerName: project ? this.l.project(project).name : 'Global',
                       name,
@@ -682,7 +818,8 @@ export class Library {
         if (r.deleted && (!admin || input.status !== 'deleted')) continue;
         if (projectId && r.scope === 'project' && r.ownerId !== projectId) continue;
         if (projectId && r.scope === 'bot') {
-          const owner = this.l.bot(r.ownerId);
+          const owner = this.l.lookup(r.ownerId);
+          if (!owner) continue;
           if (
             owner.scope.kind === 'project'
               ? owner.scope.id !== projectId
@@ -710,7 +847,7 @@ export class Library {
     };
   }
 
-  request(input: Dict, actor?: Member, source?: Ref, signal?: AbortSignal): LibraryResult {
+  request(input: Dict, actor?: Member, source?: Ref, signal?: AbortSignal, imported = false): LibraryResult {
     if (signal?.aborted) throw new Fault('cancelled', 409);
     if (!actor && (input.action === 'approve' || input.action === 'dismiss')) return this.resolve(input);
     const action = oneOf(input.action ?? 'list', ['list', 'info', 'read', ...changes] as const);
@@ -723,10 +860,15 @@ export class Library {
       fields(input, ['action', 'skillId', 'path', 'memberId']);
       const id = safeId(input.skillId);
       if (id === guideId) {
-        if (!actor || !canReadGuide(v) || (input.path !== undefined && input.path !== 'SKILL.md')) throw notFound();
-        return { kind: 'detail', skill: { ...guide }, ...(action === 'read' && {
-          content: readFileSync(new URL('./skills/bm-extension-guide/SKILL.md', import.meta.url), 'utf8'),
-        }) };
+        if (!actor || !canReadGuide(v) || (input.path !== undefined && input.path !== 'SKILL.md'))
+          throw notFound();
+        return {
+          kind: 'detail',
+          skill: { ...guide },
+          ...(action === 'read' && {
+            content: readFileSync(new URL('./skills/bm-extension-guide/SKILL.md', import.meta.url), 'utf8'),
+          }),
+        };
       }
       if (id.startsWith('native_')) {
         const { items, content } = this.native(v, undefined, id);
@@ -767,6 +909,9 @@ export class Library {
         'ownerId',
         'visibility',
         'shareWith',
+        'audience',
+        'maintainer',
+        'group',
         'keywords',
         'engines',
         'refs',
@@ -808,12 +953,18 @@ export class Library {
                 previous.scope !== old.scope ||
                 previous.ownerId !== old.ownerId ||
                 previous.visibility !== old.visibility ||
+                digest(previous.audience ?? null) !== digest(old.audience ?? null) ||
                 digest(previous.shareWith) !== digest(old.shareWith))))
         )
           throw confirm();
         if (!next.deleted) this.read(next);
       } else next = this.edit(input, current, v);
-      next.updatedAt = Date.now();
+      if (action === 'undo' && !next.deleted)
+        this.checkName(next.packageName ?? next.name, current?.deleted ? undefined : current);
+      next.editedBy = authorStamp(this.l, actor, imported);
+      if (!current) next.createdAt = next.editedBy.at;
+      next.author = current ? current.author : next.editedBy;
+      next.updatedAt = next.editedBy.at;
       next.version = (current?.version ?? 0) + 1;
       this.l.db
         .prepare('INSERT INTO library_history VALUES(?,?,?,?,?,?,?)')
@@ -838,7 +989,21 @@ export class Library {
     });
   }
 
-  private edit(input: Dict, current: Revision | undefined, v: View) {
+  private checkName(key: string, current?: Revision) {
+    if (current && (current.packageName ?? current.name) === key) return;
+    if (
+      key === guideId ||
+      this.l.db
+        .prepare(
+          `SELECT 1 FROM library_current WHERE skill<>?
+      AND json_extract(data,'$.deleted') IS NOT 1 AND coalesce(json_extract(data,'$.packageName'),
+        json_extract(data,'$.name'))=?`,
+        )
+        .get(current?.skillId ?? '', key)
+    )
+      throw new Fault('extension_duplicate', 409);
+  }
+  private edit(input: Dict, current: Revision | undefined, v: View, dryRun = false) {
     const m = v.actor;
     const scope = oneOf(input.scope ?? current?.scope ?? 'bot', scopes);
     const defaultOwner =
@@ -854,15 +1019,17 @@ export class Library {
     if (
       m &&
       (moved ||
-        (scope === 'bot' && ownerId !== defaultOwner) ||
+        (scope === 'bot' && ownerId !== defaultOwner && !current) ||
         (scope === 'project' && (m.scope.kind !== 'project' || m.scope.id !== ownerId)))
     )
       throw confirm();
     if (scope === 'global' && ownerId !== 'global') throw invalid();
     if (scope === 'project') this.l.project(ownerId);
+    let ownerScope: Member['scope'] | undefined;
     if (scope === 'bot') {
       const bot = this.l.bot(ownerId);
-      if (bot.archived || bot.departure || bot.globalId) throw invalid();
+      if (bot.globalId || ((bot.archived || bot.departure) && (!current || moved))) throw invalid();
+      ownerScope = (!moved && current?.ownerScope) || bot.scope;
     }
     const access = oneOf(
       input.visibility ??
@@ -904,14 +1071,32 @@ export class Library {
         throw invalid();
     }
     const name = clean(input.name ?? current?.name, 64);
-    const packageName = (current ? current.packageName : m)
-      ? (name.startsWith('bm-') ? name : 'bm-' + name)
-      : undefined;
+    const group = groupName(input.group ?? current?.group);
+    if (current && group !== current.group) throw invalid();
+    const prefix = group ? 'bm-' + group + '-' : 'bm-';
+    const packageName =
+      current && !current.packageName && name === current.name
+        ? undefined
+        : name.startsWith(prefix)
+          ? name
+          : prefix + name.replace(/^bm-/, '');
+    if (packageName && (packageName === 'bm-' || packageName.startsWith('bm-bm-') || name === 'bm'))
+      throw invalid();
     if (packageName && (packageName.length > 64 || packageName === guideId)) throw invalid();
     const description = clean(input.description ?? current?.description, 320).trim();
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || /[\n\r]/.test(description)) throw invalid();
     const enabled = input.enabled ?? current?.enabled ?? true;
     if (typeof enabled !== 'boolean') throw invalid();
+    if (
+      m &&
+      (input.maintainer !== undefined ||
+        (current && !current.enabled && enabled && current.editedBy?.origin !== 'bot'))
+    )
+      throw confirm();
+    const maintainer =
+      input.maintainer !== undefined
+        ? safeId(input.maintainer)
+        : (m?.id ?? (!moved && current ? current.maintainer : scope === 'bot' ? ownerId : 'human'));
     const compatible = tags(input.engines ?? current?.engines ?? [...engines]).map((e) => oneOf(e, engines));
     if (!compatible.length) throw invalid();
     const refs = identifiers(input.refs ?? current?.refs);
@@ -925,6 +1110,11 @@ export class Library {
       }
     }
     const old = current && this.read(current);
+    if (
+      input.audience !== undefined &&
+      (scope === 'bot' || (m && current && (current.creator !== m.id || !current.enabled)))
+    )
+      throw confirm();
     const body = clean(input.body ?? old?.body, 32000);
     const files = attachments(input.files ?? old?.files ?? []);
     const r: Revision = {
@@ -934,9 +1124,13 @@ export class Library {
       source: 'managed',
       name,
       packageName,
+      group,
+      audience:
+        input.audience === undefined ? (moved ? undefined : current?.audience) : audience(input.audience, m),
       description,
       scope,
       ownerId,
+      ownerScope,
       visibility: access,
       shareWith,
       enabled,
@@ -944,15 +1138,20 @@ export class Library {
       requires: tags(input.requires ?? current?.requires ?? []),
       refs,
       engines: compatible,
-      createdAt: current?.createdAt ?? Date.now(),
+      createdAt: current?.createdAt ?? 0,
       creator: current?.creator ?? m?.id ?? 'human',
-      maintainer: m?.id ?? (scope === 'bot' ? ownerId : 'human'),
+      maintainer,
       hash: current?.hash ?? '',
       revision: current?.revision ?? '',
       paths: current?.paths ?? [],
       checksums: current?.checksums ?? {},
     };
-    this.save(r, body, files);
+    if (input.maintainer !== undefined && maintainer !== 'human') {
+      const candidate = this.l.bot(maintainer);
+      if (this.access({ ...r, enabled: true }, this.view(candidate)) !== 'read') throw confirm();
+    }
+    this.checkName(packageName ?? name, current);
+    if (!dryRun) this.save(r, body, files);
     return r;
   }
 
@@ -985,10 +1184,29 @@ export class Library {
         fields(args, Object.keys(properties));
         const m = member();
         if (action) return JSON.stringify(this.request({ ...args, action }, m, undefined, signal));
-        const change = oneOf(args.action, ['create', 'update', 'undo', 'share'] as const);
+        const change = oneOf(args.action, ['create', 'update', 'undo', 'share', 'validate'] as const);
         const epoch = membership(this.l, m);
         const turn = state.active!;
         if (m.role !== 'bot' || turn.taskId || turn.silent || signal.aborted) throw confirm();
+        if (change === 'validate') {
+          const current = args.skillId === undefined ? undefined : this.at(safeId(args.skillId));
+          if (
+            args.skillId !== undefined &&
+            (!current ||
+              current.maintainer !== m.id ||
+              current.deleted ||
+              this.access(current, this.view(m)) !== 'read')
+          )
+            throw notFound();
+          if (current && current.version !== positive(args.version)) throw new Fault('stale_skill', 409);
+          const draft = this.edit(args, current, this.view(m), true);
+          return JSON.stringify({
+            valid: true,
+            packageName: draft.packageName ?? draft.name,
+            group: draft.group,
+            version: current?.version,
+          });
+        }
         const source = direct();
         const original = digest(source);
         const { ref, text } = source;
@@ -1052,9 +1270,9 @@ export class Library {
       list.push(
         tool(
           'skill_manage',
-          'Only on a direct human request to save or revise a reusable method. Search first. Create with lowercase-hyphen name, description and body without frontmatter. Choose global for generic tools, project for this project, bot for personal or unclear scope. Sensitive methods must stay private. Never include secrets. Update or undo needs skillId and version. To propose moving or sharing an existing Skill use share with skillId/version, destination scope, visibility and exact shareWith Bot IDs. This requires human confirmation in chat.',
+          'Use validate to check a draft without saving. On explicit human request create a reusable method (lowercase-hyphen name, description, body without frontmatter). Use bot for personal, project or global for shared. Update/undo needs skillId and version. Authors can set audience within project/global scope. Use share to propose scope changes for human confirmation. No secrets.',
           {
-            action: { ...string, enum: ['create', 'update', 'undo', 'share'] },
+            action: { ...string, enum: ['create', 'update', 'undo', 'share', 'validate'] },
             skillId: string,
             version: { type: 'integer', minimum: 1 },
             name: string,
@@ -1063,6 +1281,8 @@ export class Library {
             scope,
             visibility: { ...string, enum: visibility },
             shareWith: array,
+            audience: audienceSchema,
+            group: string,
             requires: { ...array, description: 'Required exact tool names or serviceId:name.' },
             keywords: array,
             refs: array,
