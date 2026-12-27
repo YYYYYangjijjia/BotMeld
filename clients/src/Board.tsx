@@ -1,3 +1,4 @@
+import { isMobile } from './platform.ts';
 import { tr, translated } from './locale.ts';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -301,7 +302,7 @@ export function BoardPanel({ offsets, section, view }: {
             post={p}
             quote={(r) => {
               quote(r);
-              if (!phone && api.platform.kind !== 'ios') field.current?.focus();
+              if (!phone && !isMobile(api.platform.kind)) field.current?.focus();
             }}
           />
         ))}

@@ -1,5 +1,12 @@
 apply plugin: 'com.android.application'
 
+def clientVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
+def parts = (clientVersion =~ /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/)[0]
+def (major, minor, patch, beta) = parts[1..4].collect { it == null ? 99 : it.toInteger() }
+if (major > 19 || minor > 999 || patch > 999 || (parts[4] && (beta < 1 || beta >= 99))) {
+    throw new GradleException('Client version exceeds Android versionCode range')
+}
+
 android {
     namespace = "app.botmeld.mobile"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +14,8 @@ android {
         applicationId "app.botmeld.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "0.3.7"
+        versionCode (((major * 1000 + minor) * 1000 + patch) * 100 + beta)
+        versionName clientVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -31,24 +38,17 @@ repositories {
 }
 
 dependencies {
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
+    testImplementation "org.json:json:20250517"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
 }
 
 apply from: 'capacitor.build.gradle'
-
-try {
-    def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
-    }
-} catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
-}

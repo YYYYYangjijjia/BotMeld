@@ -171,6 +171,9 @@ export function build(platform, command, check = false, root = results) {
   if (modified) files.push(...git('ls-files','--others','--exclude-standard','-z','--',
     'clients/src','clients/test','server/src','server/test','server/scripts').split('\0')
     .filter(name => /\.(tsx?|css|mjs)$/.test(name)));
+  if (modified && platform === 'android') files.push(...git('ls-files','--others','--exclude-standard','-z','--',
+    'clients/android/app/src','clients/scripts/android-build.sh','clients/scripts/android-device.sh','clients/scripts/android-icons.mjs').split('\0')
+    .filter(name => /\.(java|kt|xml|sh|mjs)$/.test(name)));
   for (const name of files) {
     const file = join(source, name);
     if (!existsSync(file)) continue;

@@ -1,3 +1,4 @@
+import { isMobile } from './platform.ts';
 import { tr } from './locale.ts';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { Home, Issue, Member, Project } from './api.ts';
@@ -51,7 +52,7 @@ export function useNavigation(
   const focus = () => {
     // On touch screens users often collect several quotes or dictate next.
     // Only a direct tap on the editor should summon the software keyboard.
-    if (phone || client.api.platform.kind === 'ios') return;
+    if (phone || isMobile(client.api.platform.kind)) return;
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('#message')?.focus());
   };
   function remember() {

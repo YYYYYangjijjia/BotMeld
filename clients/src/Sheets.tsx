@@ -1,3 +1,4 @@
+import { isMobile } from './platform.ts';
 import { alertTarget, isTimerAlert, routineIssue } from './timeline.ts';
 import { ContextDetails } from './NativeContext.tsx';
 import { tr, translated } from './locale.ts';
@@ -173,7 +174,7 @@ function Search() {
         <input
           type="search"
           aria-label={tr("关键词")}
-          autoFocus={api.platform.kind !== 'ios'}
+          autoFocus={!isMobile(api.platform.kind)}
           maxLength={200}
           placeholder={tr("搜索成员、项目和消息")}
           value={text}
@@ -702,7 +703,7 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
   const { back, close, phone, client, online } = useUI();
   const dialog = useRef<HTMLDialogElement>(null);
   useSheetHandle(dialog, back, true, stack.at(-1));
-  const ios = client.api.platform.kind === 'ios';
+  const mobileShell = isMobile(client.api.platform.kind);
   const page = stack.at(-1)!;
   useLayoutEffect(() => {
     if (!phone || (page.kind !== 'contact' && page.kind !== 'quick')) return;
@@ -759,19 +760,19 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
       const transition = document.activeViewTransition;
       if (transition?.types.has('sheet')) transition.skipTransition();
       closeSheet(el);
-      if (!ios && previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+      if (!mobileShell && previous instanceof HTMLElement) previous.focus({ preventScroll: true });
     };
   }, []);
   useLayoutEffect(() => {
-    if (phone || ios || page.kind !== 'monitors') return;
+    if (phone || mobileShell || page.kind !== 'monitors') return;
     // Measure after showModal. The opening transform must not affect the size.
     // Sampling can change the number of lines in a card while the sheet is open.
     const el = dialog.current!;
     el.style.height = getComputedStyle(el).height;
     return () => { el.style.height = ''; };
-  }, [phone, ios, page.kind, stack.length]);
+  }, [phone, mobileShell, page.kind, stack.length]);
   useLayoutEffect(() => {
-    if (ios) return;
+    if (mobileShell) return;
     const pane = dialog.current?.querySelector<HTMLElement>('.sheet-body:not([hidden])');
     const input = pane?.querySelector<HTMLElement>('input:not([type=checkbox],[type=color]),textarea');
     if (

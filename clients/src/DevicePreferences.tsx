@@ -1,3 +1,4 @@
+import { isMobile } from './platform.ts';
 import { Bell, PanelBottomClose, Pencil, QrCode } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 import { useUI, useAction, useRead } from './context.ts';
@@ -121,14 +122,14 @@ export function NotificationControl() {
   const { data, client, say, api } = useUI();
   const { busy, run } = useAction();
   const test = api.platform.testNotification;
-  const ios = api.platform.kind === 'ios';
-  const label = ios ? tr('本机通知') : tr('桌面通知');
+  const mobileShell = isMobile(api.platform.kind);
+  const label = mobileShell ? tr('本机通知') : tr('桌面通知');
   const check = () =>
     void run(async () => {
       const ack = await test?.();
       if (ack && !ack.ok) throw Error(ack.error);
       if (ack && !ack.data) {
-        if (ios) say(tr('请在 iOS 设置中允许 BotMeld 发送通知'));
+        if (mobileShell) say(api.platform.kind === 'android' ? tr('请在 Android 设置中允许 BotMeld 发送通知') : tr('请在 iOS 设置中允许 BotMeld 发送通知'));
         return;
       }
       if (data.account === client.snapshot().account) {
@@ -161,7 +162,7 @@ export function NotificationControl() {
         </div>
       </div>
       <small>
-        {ios
+        {mobileShell
           ? tr('仅在应用运行且已连接时提醒。应用挂起或退出后，重新打开可同步未读。')
           : tr('查看当前对话时不重复提醒。系统通知不显示聊天正文。退出后停止提醒。')}
       </small>

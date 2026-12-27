@@ -5,6 +5,7 @@ const config: CapacitorConfig = {
   appName: 'BotMeld',
   webDir: 'build/ui',
   ios: { contentInset: 'never', preferredContentMode: 'mobile' },
-  android: { allowMixedContent: false },
+  android: { allowMixedContent: false, loggingBehavior: 'none', webContentsDebuggingEnabled: false },
+  plugins: { SystemBars: { insetsHandling: 'native' } },
 };
 export default config;

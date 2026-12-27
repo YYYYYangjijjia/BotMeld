@@ -1,3 +1,4 @@
+import { isMobile } from './platform.ts';
 import { tr, translated } from './locale.ts';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Mic, Pause, Play, Square, X } from 'lucide-react';
@@ -97,7 +98,7 @@ export function useVoice({
         : [];
     const fileNames = files?.map((f) => f.file.name.replace(/\.[^.]+$/, '')) ?? [];
     if (mobile) field.blur();
-    else if (api.platform.kind !== 'ios') field.focus({ preventScroll: true });
+    else if (!isMobile(api.platform.kind)) field.focus({ preventScroll: true });
     try {
       const capture: Active = {
         held: code && pref.mode === 'hold' ? code : undefined,
@@ -265,6 +266,11 @@ export function useVoice({
         stop(true);
       }
     }
+    const back = (event: Event) => {
+      if (!current.current) return;
+      event.preventDefault();
+      current.current.abort('discard');
+    };
     const interrupt = () => current.current?.abort('speech_cancelled');
     const focus = (e: FocusEvent) => {
       if (
@@ -275,11 +281,13 @@ export function useVoice({
       )
         interrupt();
     };
+    window.addEventListener('botmeldBack', back);
     window.addEventListener('keydown', key, true);
     window.addEventListener('keyup', up, true);
     window.addEventListener('blur', interrupt);
     window.addEventListener('focusin', focus);
     return () => {
+      window.removeEventListener('botmeldBack', back);
       window.removeEventListener('keydown', key, true);
       window.removeEventListener('keyup', up, true);
       window.removeEventListener('blur', interrupt);

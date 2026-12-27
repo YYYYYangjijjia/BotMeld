@@ -1,3 +1,4 @@
+import { isMobile } from './platform.ts';
 import { CacheSettingsLink } from './LocalPreviews.tsx';
 import { ContextOverview } from './NativeContext.tsx';
 import {NotificationControl,TrayControl,DeviceNotifications,DeviceOperations,InviteQR,DeviceName,DevicePermission} from './DevicePreferences.tsx';
@@ -147,7 +148,7 @@ export function Settings() {
           </button>
         </div>
       </section>
-      {api.platform.kind!=='ios'&&<section>
+      {!isMobile(api.platform.kind)&&<section>
         <h3>{tr("键盘操作")}</h3>
         {[
           [tr('全局搜索'), 'Ctrl K'],

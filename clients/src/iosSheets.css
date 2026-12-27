@@ -1,6 +1,6 @@
 /* A sheet chooses a screen fraction once, independent of its data. Safe
    area padding counts toward the height. Keep room for the iOS keyboard. */
-html[data-platform=ios] {
+html:is([data-platform=ios], [data-platform=android]) {
   /* Avoid smart double-tap zoom when touching the app again after an overlay.
      Custom photo and map gestures still use their own touch-action rules. */
   &, & #root, & :is(input, textarea, [contenteditable=true]) { touch-action: manipulation; }

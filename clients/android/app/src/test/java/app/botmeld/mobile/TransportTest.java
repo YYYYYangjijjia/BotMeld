@@ -1,0 +1,112 @@
+package app.botmeld.mobile;
+
+import static org.junit.Assert.*;
+
+import com.getcapacitor.JSObject;
+import java.io.*;
+import java.nio.file.*;
+import java.security.KeyStore;
+import java.security.cert.CertificateFactory;
+import java.util.concurrent.*;
+import org.json.JSONObject;
+import org.junit.Test;
+
+public class TransportTest {
+    private static class MemoryStore implements Transport.PairStore {
+        JSONObject pair;
+        public void save(JSONObject value) { pair = value; }
+        public JSONObject load() { return pair; }
+    }
+
+    private final BlockingQueue<JSObject> frames = new LinkedBlockingQueue<>();
+
+    private JSObject next(String state) throws Exception {
+        JSObject frame = frames.poll(8, TimeUnit.SECONDS);
+        assertNotNull("missing " + state, frame);
+        assertEquals(state, frame.getString("state"));
+        return frame;
+    }
+
+    private void closed() throws Exception {
+        while (true) {
+            JSObject frame = frames.poll(8, TimeUnit.SECONDS);
+            assertNotNull("missing close", frame);
+            if ("closed".equals(frame.getString("state"))) return;
+        }
+    }
+
+    @Test public void rejectsUnsafeRoutes() {
+        for (String origin : new String[]{"http://example.org", "https://user@example.org", "https://example.org/a/../b"})
+            assertThrows(IOException.class, () -> Transport.validateOrigin(origin));
+        for (String path : new String[]{"pair","events?after=0","identity","../pair","/messages","a#b"})
+            assertFalse(Transport.apiPath(path));
+    }
+
+    @Test(timeout=45000) public void pairRestoreWatchReplayAndRevoke() throws Exception {
+        Path run = Path.of(System.getenv("BM_RUN"));
+        Path cert = run.resolve("tmp/loopback.pem"), trust = run.resolve("tmp/loopback.jks");
+        Process server = new ProcessBuilder("node",run.resolve("work/clients/test/android-server.ts").toString(),
+            cert.toString()).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        try (var output = new BufferedReader(new InputStreamReader(server.getInputStream()));
+             var commands = new OutputStreamWriter(server.getOutputStream())) {
+            String line;
+            do { line = output.readLine(); assertNotNull("fixture startup failed", line); } while (!line.startsWith("{"));
+            JSObject invitation = new JSObject(line);
+            // Trust only this test's public certificate in the forked test JVM.
+            KeyStore store = KeyStore.getInstance("JKS");
+            store.load(null);
+            try (var in = Files.newInputStream(cert); var out = Files.newOutputStream(trust)) {
+                store.setCertificateEntry("loopback", CertificateFactory.getInstance("X.509").generateCertificate(in));
+                store.store(out,new char[0]);
+            }
+            System.setProperty("javax.net.ssl.trustStore",trust.toString());
+            System.setProperty("javax.net.ssl.trustStoreType","JKS");
+            Transport network = new Transport(frames::add);
+            MemoryStore saved = new MemoryStore();
+            try {
+                JSObject first = network.connect(saved,invitation,true);
+                assertFalse(first.has("token"));
+                JSObject restored = network.connect(saved,new JSObject(),false);
+                assertFalse(restored.has("token"));
+                assertEquals(first.getString("deviceId"),restored.getString("deviceId"));
+                assertFalse(restored.getBoolean("manage"));
+                JSONObject pair = saved.load();
+                JSONObject devices = (JSONObject) network.api(pair,new JSObject().put("path","devices"));
+                int cursor = devices.getInt("cursor");
+                JSObject watch = new JSObject().put("key","first").put("session","alice").put("after",""+cursor);
+                network.open(pair,"events",watch);
+                next("ready");
+                JSObject message = new JSObject().put("path","messages").put("body",
+                    new JSObject().put("sessionId","alice").put("id","android1").put("text","hello").toString());
+                network.api(pair,message);
+                network.api(pair,message);
+                int seq = cursor;
+                while (true) {
+                    JSONObject row = new JSONObject(next("data").getString("text"));
+                    assertEquals(++seq,row.getInt("seq"));
+                    if (row.getJSONObject("event").getString("type").equals("message.completed")) break;
+                }
+                JSONObject replay = (JSONObject) network.replay(pair,watch);
+                assertTrue(replay.getInt("latest") >= seq);
+                assertEquals(cursor+1,replay.getJSONArray("entries").getJSONObject(0).getInt("seq"));
+                JSONObject page = (JSONObject) network.api(pair,new JSObject().put("path","messages?sessionId=alice"));
+                assertEquals(2,page.getJSONArray("messages").length());
+                commands.write("permission\n");
+                commands.flush();
+                closed();
+                assertEquals("stream_lost",assertThrows(IOException.class,() -> network.replay(pair,watch)).getMessage());
+                assertTrue(network.connect(saved,new JSObject(),false).getBoolean("manage"));
+                network.open(pair,"events",new JSObject().put("key","second").put("after",""+seq));
+                next("ready");
+                assertThrows(IOException.class,() -> network.replay(pair,watch));
+                commands.write("revoke\n");
+                commands.flush();
+                closed();
+                assertEquals("unauthorized",assertThrows(IOException.class,
+                    () -> network.connect(saved,new JSObject(),false)).getMessage());
+            } finally { network.disconnect(); }
+        } finally {
+            if (!server.waitFor(5,TimeUnit.SECONDS)) server.destroyForcibly();
+        }
+    }
+}

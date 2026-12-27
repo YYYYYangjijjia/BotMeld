@@ -1,3 +1,4 @@
+import { isMobile } from './platform.ts';
 import { alertTarget, isTimerAlert, routineIssue } from './timeline.ts';
 import { tr, setLocale, onLocaleChange, locale } from './locale.ts';
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
@@ -23,7 +24,7 @@ import { useDirectoryOrder } from './directoryOrder.ts';
 import { Sheets } from './Sheets.tsx';
 import { nativeTarget } from './native-state.ts';
 import { installHints } from './hints.ts';
-import { closeLocalSheets, guardSheetSelection } from './sheet.ts';
+import { closeLocalSheets, closeSheet, guardSheetSelection } from './sheet.ts';
 import { useDevice } from './useDevice.ts';
 import { useAmbient } from './Ambient.tsx';
 import { TitleBar } from './TitleBar.tsx';
@@ -46,7 +47,7 @@ import './titleBar.css';
 setLocale(localStorage.getItem('language') === 'en' ? 'en' : 'zh-CN');
 function App({ client }: { client: Client }) {
   useVisualViewport();
-  useEffect(() => client.api.platform.kind === 'ios' ? guardSheetSelection() : installHints(), [client]);
+  useEffect(() => isMobile(client.api.platform.kind) ? guardSheetSelection() : installHints(), [client]);
   useSyncExternalStore(onLocaleChange,locale);
   const data = useSyncExternalStore(client.subscribe, client.snapshot);
   useEffect(() => client.start(), [client]);
@@ -76,7 +77,7 @@ function App({ client }: { client: Client }) {
     document.body.className = `pal-${theme} ${dark ? 'dark' : 'light'}`;
     document.body.toggleAttribute('data-duotone', themes.some(([key, , kind]) => key === theme && kind === '撞色'));
     const colors = getComputedStyle(document.body);
-    if (client.api.platform.kind === 'ios') {
+    if (isMobile(client.api.platform.kind)) {
       // The keyboard can pan the scroll view before WebKit paints the new viewport.
       const paper = colors.getPropertyValue('--paper').trim();
       document.documentElement.style.backgroundColor = paper;
@@ -222,7 +223,7 @@ function Workspace(props: Props) {
   );
   const onHome = phone && !!page;
   useLayoutEffect(() => {
-    if (api.platform.kind === 'ios') closeLocalSheets();
+    if (isMobile(api.platform.kind)) closeLocalSheets();
   }, [onHome, panes.drawer, data.selected]);
   const panelOpen = phone && panes.drawer === 'right';
   const panelBack = usePhonePanel(panes.workspace, route, panelOpen, setRoute, bindings.navigateBack);
@@ -319,6 +320,14 @@ function Workspace(props: Props) {
     }
   }, [online, notified, client]);
   const handleBack = () => {
+    if (api.platform.kind === 'android') {
+      if (!window.dispatchEvent(new Event('botmeldBack', { cancelable: true }))) return true;
+      const local = document.querySelector<HTMLDialogElement>('dialog[data-local][open]');
+      if (local) {
+        closeSheet(local);
+        return true;
+      }
+    }
     if (stack.length) {
       back();
       return true;
@@ -508,10 +517,10 @@ const root = createRoot(document.getElementById('root')!);
 const host=(window as Window & {Capacitor?:{getPlatform():string}}).Capacitor?.getPlatform();
 document.documentElement.dataset.platform=window.botmeld?.kind??host??'web';
 if (window.botmeld) root.render(<App client={new Client(window.botmeld)} />);
-else if(host==='ios'){
+else if (host === 'ios' || host === 'android') {
   void import('./mobile.ts').then(({mobilePlatform})=>{
-    window.botmeld=mobilePlatform();
-    root.render(<><App client={new Client(window.botmeld)} /><IOSUpdateNotice platform={window.botmeld} /></>);
+    window.botmeld = mobilePlatform(undefined, host);
+    root.render(<><App client={new Client(window.botmeld)} />{host === 'ios' && <IOSUpdateNotice platform={window.botmeld} />}</>);
   }).catch(()=>root.render(<main className="welcome">{tr('设备连接需要更新')}</main>));
 }
 else

@@ -94,6 +94,11 @@ export function MessageSelection({
   exit.current = close;
   useLayoutEffect(() => {
     const finish = () => exit.current();
+    const cancel = (event: Event) => {
+      event.preventDefault();
+      finish();
+    };
+    window.addEventListener('botmeldBack', cancel);
     const outside = (event: Event) => {
       if (event.target instanceof Node && !source.contains(event.target) && !layer.current?.contains(event.target))
         finish();
@@ -110,6 +115,7 @@ export function MessageSelection({
     update();
     return () => {
       off();
+      window.removeEventListener('botmeldBack', cancel);
       resize.disconnect();
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('focusin', outside, true);

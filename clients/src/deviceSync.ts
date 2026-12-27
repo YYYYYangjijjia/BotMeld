@@ -1,3 +1,4 @@
+import { isMobile } from './platform.ts';
 import type { NotificationSettings } from '../../server/src/devices.ts';
 import { type Api, type Attention } from './api.ts';
 import type { SystemPermission } from './platform.ts';
@@ -17,7 +18,7 @@ export async function registerDevice(api: Api, foreground: boolean, permission: 
         version: 1,
         implementation: 'native',
         system: permission === 'unknown' ? 'ask' : permission,
-        foreground: api.platform.kind === 'ios',
+        foreground: isMobile(api.platform.kind),
         confirmation: false,
       },
     ],

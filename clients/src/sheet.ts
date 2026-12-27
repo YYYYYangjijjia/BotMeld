@@ -1,9 +1,10 @@
+import { isMobile } from './platform.ts';
 import { useLayoutEffect, useRef, type MouseEvent, type ReactElement, type RefObject } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { onPhoneBackground, verticalPan } from './usePhoneSwipe.ts';
 import { commitPage, pageSwipe, type TabDrag } from './phoneTabs.ts';
 
-const ios = () => document.documentElement.dataset.platform === 'ios';
+const mobileShell = () => isMobile(document.documentElement.dataset.platform);
 
 // A long press can outlive the surface it started on. WebKit can retain an
 // invisible collapsed range or leave only its focus end on a static label.
@@ -39,7 +40,7 @@ export function guardSheetSelection() {
 }
 
 export function sheetPortal(element: ReactElement) {
-  return ios() ? createPortal(element, document.body) : element;
+  return mobileShell() ? createPortal(element, document.body) : element;
 }
 
 export function backdrop(e: MouseEvent<HTMLDialogElement>) {
@@ -51,7 +52,7 @@ export function backdrop(e: MouseEvent<HTMLDialogElement>) {
 export function closeSheet(dialog: HTMLDialogElement | null) {
   if (!dialog?.open) return;
   const focus = document.activeElement;
-  if (ios() && focus instanceof HTMLElement && dialog.contains(focus)) focus.blur();
+  if (mobileShell() && focus instanceof HTMLElement && dialog.contains(focus)) focus.blur();
   dialog.close();
 }
 
@@ -62,7 +63,7 @@ export function closeLocalSheets() {
 // WKWebView can treat showModal's first-button focus as keyboard navigation.
 export function showSheet(dialog: HTMLDialogElement) {
   if (dialog.open) return;
-  if (!ios()) return dialog.showModal();
+  if (!mobileShell()) return dialog.showModal();
   closeLocalSheets();
   // showModal remembers the active field and would reopen the keyboard
   // when the menu closes. Preserve the draft, not its editing session.
@@ -85,7 +86,7 @@ export function useLocalSheet(ref: RefObject<HTMLDialogElement | null>, visible:
     el.dataset.local = '';
     // A message in a native-session sheet can open its own action menu.
     // Suspend its parent instead of losing the preview or stacking two modals.
-    const parent = ios() ? document.querySelector<HTMLDialogElement>('dialog.app-sheet[open]') : null;
+    const parent = mobileShell() ? document.querySelector<HTMLDialogElement>('dialog.app-sheet[open]') : null;
     if (parent && !parent.contains(source ?? null)) {
       el.dispatchEvent(new Event('close'));
       return;
@@ -124,7 +125,7 @@ export function useSheetHandle(
   useLayoutEffect(() => { back.current = dismiss; });
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!visible || !el || (!ios() && !matchMedia('(max-width:759px)').matches)) return;
+    if (!visible || !el || (!mobileShell() && !matchMedia('(max-width:759px)').matches)) return;
     let drag: Drag | undefined, pointer: number | undefined, exit: Animation | undefined;
     const reset = () => {
       if (exit) {
@@ -148,7 +149,7 @@ export function useSheetHandle(
       if (!drag.axis) {
         if (Math.max(Math.abs(dx), Math.abs(dy)) <= 8) return;
         if (dy > Math.abs(dx) * 1.25 && !scrollable(drag.target, el, 0)) drag.axis = 'y';
-        else if (ios() && !verticalPan(dx, dy) && !scrollable(drag.target, el, dx)) {
+        else if (mobileShell() && !verticalPan(dx, dy) && !scrollable(drag.target, el, dx)) {
           if (Math.abs(dx) <= 10) return;
           const turn = pageSwipe(el, drag.x, dx, body);
           if (turn && turn !== 'back') drag.turn = turn;
@@ -205,7 +206,7 @@ export function useSheetHandle(
       reset();
       if (e.touches.length !== 1 || !(e.target instanceof Element)) return;
       const t = e.touches[0];
-      if (ios() || e.target.closest('header')) begin(e.target, t.clientX, t.clientY, e.timeStamp);
+      if (mobileShell() || e.target.closest('header')) begin(e.target, t.clientX, t.clientY, e.timeStamp);
     };
     const pan = (e: TouchEvent) => {
       if (!drag) return;

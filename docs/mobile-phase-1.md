@@ -1,6 +1,27 @@
 # Mobile Phase 1 · 试用和验收
 
-Windows 0.3.13 和 iPhone 0.3.13 共用客户端代码，分别发布。先看[手机安装、签名和续签指南](ios-distribution.md)。开发构建不会更新 Windows 正式版本。每台手机要能直接访问自己的 HTTPS 入口，Windows 可以离线。
+Windows、iOS 和 Android 共用客户端代码。每台手机要能直接访问自己的 HTTPS 入口，Windows 可以离线。iPhone 安装见[签名和续签指南](ios-distribution.md)。下文保留早期版本的验收记录。
+
+## Android 本地试装 · 0.6.36 开发基线
+
+Android 使用同一套 React 页面、[移动桥接](../clients/src/mobile.ts)、草稿队列和历史补收逻辑。Android 原生部分见 [BotMeldPlugin](../clients/android/app/src/main/java/app/botmeld/mobile/BotMeldPlugin.java)。仅使用 HTTPS 和 WSS，保留地址的路径前缀，拒绝重定向。协议 1 与 Server 0.6.35 兼容。配对凭据通过 Android Keystore 中的密钥加密，保存到不备份的私有目录。网页只能取得设备摘要。草稿保存在不备份目录，历史与预览按实例和设备分开缓存，系统可回收缓存。
+
+按[版本与构建规范](versioning.md)准备 Node 24、两端锁定依赖、JDK 21、Android SDK Platform 36、Build Tools 35.0.0 和 platform-tools。设置 `JAVA_HOME`、`ANDROID_HOME` 和 PATH。构建脚本使用仓库的 Gradle Wrapper，单独复制会被 Gradle 写入的 Capacitor Android 模块，并在本轮生成启动图标。测试使用 OpenSSL 和 Playwright Chromium。可用 `BM_CHROMIUM` 指定已有 Chromium 可执行文件。
+
+```bash
+node scripts/build-run.mjs check android -- npm run verify --prefix clients
+node scripts/build-run.mjs check android -- bash clients/scripts/android-build.sh --test
+node scripts/build-run.mjs check android -- bash -ec 'cd clients && npm run build:ui && node --test test/android.e2e.ts'
+run=$(node scripts/build-run.mjs build android -- bash clients/scripts/android-build.sh --apk)
+cat "$run/built.json"
+```
+
+- 在 `$run/work/release/` 取调试 APK。包名为 `app.botmeld.mobile`，最低 API 24、目标 API 36，使用更新的系统 WebView。版本号读取客户端 package.json，versionCode 为 `((major × 1000 + minor) × 1000 + patch) × 100 + rank`，beta 的 rank 为 1–98，正式版本为 99。本地调试包沿用源码版本，不占用发布标签。覆盖安装需保留同一签名，遇到签名冲突先保留原应用和草稿。
+- JVM 测试用本机隔离 Server、临时 TLS 证书和内存配对存储，验证 Java 通信、权限修改和撤权。文件测试使用真实临时目录。Chromium 测试模拟 Capacitor 原生回调。三者均不覆盖系统 Keystore 或实际 Android WebView。
+- 真机先用 `adb devices` 核对目标，再用 `adb -s <设备序列号> install -r <APK路径>`。按下文「第一次连接」配对，验证冷启动和同签名更新后身份、草稿、聊天、缓存。检查前后台切换、断网新增与撤回、历史阅读位置、审批和撤权。返回键依次检查输入法、语音或选段、弹窗、抽屉和页面层级，主页返回应退到后台。
+- 复核系统栏、挖孔、手势导航、横屏与软键盘。另测附件拍摄与选择、多图浏览、保存分享、麦克风、语音中断和通知点击定位。相册直接写入需要 API 29 以上。当前只有应用运行时的本机通知，未接入远程推送。Android 无 iOS 应用源入口。
+
+前台恢复主要参考固定 T3 Code 的 `apps/mobile-nitro/src/connection/appStateWakeups.ts`。Agentix 的页面显隐、OpenMausBot 的邀请读取与 Matrix Rust SDK 的同步状态观察分别用于核对边界。只做了源码比较。BotMeld 继续使用现有协议和游标，OkHttp 通过定时 ping 检测连接，前台按每页 64 条补收，连接更替后丢弃迟到结果。
 
 ## 0.3.13 · 连续滑动与项目接入
 
@@ -41,9 +62,9 @@ Windows 0.3.13 和 iPhone 0.3.13 共用客户端代码，分别发布。先看[�
 
 - [Platform](../clients/src/platform.ts)统一路由白名单和参数编码。[Client](../clients/src/client.ts)与 [Api](../clients/src/api.ts)只处理设备身份摘要、状态、命令和事件。桌面主进程仍负责 SSH、Windows 更新和隔离浏览器。手机加载同一个 Vite 输出目录，使用[手机适配器](../clients/src/mobile.ts)与[原生插件](../clients/ios/App/App/BotMeld.swift)。浏览器没有生产凭据接口。
 - iOS 只走 HTTPS 与 WSS。先核对邀请的协议和实例，恢复时再核对设备 ID。原生 URLSession 拒绝重定向，令牌留在仅本机解锁后可读的 Keychain 项中。草稿和普通消息离线队列按设备写入受文件保护、排除备份的应用目录。系统文件选择器交回的待发附件只在进程内保留。不要在操作系统结束进程后假设待发文件仍在。
-- 冷启动先取工作台快照，再从其游标接收增量。应用进后台时保存草稿并停止语音，已就绪的消息连接尽量保留，暂停主动心跳。返回前台时同时检测连接和查询已配对设备的事件增量。按序号合并实时事件和分页补收结果，迟到的旧连接或上轮检查结果无效。短时返回继续上次页面，正常补收不切换到重连状态。连接不可用时恢复订阅，前台持续 1.8 秒仍未恢复才显示横幅。断线后普通私聊按原 ID 重投，审批和设备操作不参加重投。超过 15 分钟回到消息页。通知点击优先，按当前权限重新解析，失效请求回到收件箱。进程重启后的默认页仍为消息。
+- 冷启动先取工作台快照，再从其游标接收增量。应用进后台时保存草稿并停止语音，已就绪的消息连接尽量保留，iOS 暂停主动心跳。返回前台时同时检测连接和查询已配对设备的事件增量。按序号合并实时事件和分页补收结果，迟到的旧连接或上轮检查结果无效。短时返回继续上次页面，正常补收不切换到重连状态。连接不可用时恢复订阅，前台持续 1.8 秒仍未恢复才显示横幅。断线后普通私聊按原 ID 重投，审批和设备操作不参加重投。超过 15 分钟回到消息页。通知点击优先，按当前权限重新解析，失效请求回到收件箱。进程重启后的默认页仍为消息。
 - 手机语音沿用现有麦克风、PCM 分帧、热词与语音服务。音频经过配对 Server。语音接入令牌不会随安装包分发。WebKit 的权限、音频采样和蓝牙路由仍需实机验证。应用支持系统选择器、附件暂存及共享预览，iOS 专用的文件导出和桌面 SSH 暂未接入。
-- iOS 在运行中可显示本地通知。系统可能拒绝或静音。退到后台、被挂起或退出后不维持 WebSocket，也没有 APNs。后续推送需先验证签名权益，再为设备注册独立推送地址，接入相同的通知偏好、领取去重及打开收件箱逻辑。Android 已有独立工程，后续提供同一 Platform 的安全存储、网络、权限、返回和通知实现。
+- iOS 在运行中可显示本地通知。系统可能拒绝或静音。后台连接可能被系统中断，退出后没有 APNs。后续推送需先验证签名权益，再为设备注册独立推送地址，接入相同的通知偏好、领取去重及打开收件箱逻辑。Android 的本地试装流程见本文开头。
 
 ## 多设备协议
 
@@ -84,11 +105,11 @@ GET /v1/devices 返回 manage、owner 和 permissionRevision。POST /v1/devices 
 - Server 跑 `npm run verify --prefix server`，其中[多设备测试](../server/test/mobile.test.ts)使用本地 HTTP、WebSocket、SQLite 和隔离引擎，覆盖三台设备、并发审批、撤权、延迟回执及重启迁移。
 - 共享客户端跑 `npm run verify --prefix clients`，再在有图形会话的主机跑 `npm run test:desktop --prefix clients`。[移动桥接测试](../clients/test/mobile.test.ts)校验二维码、语音、通知、流与冷启动事件。[客户端联调](../clients/test/link.test.ts)用实际 Server 和测试投递回调。[手机界面测试](../clients/test/navigation.e2e.ts)模拟屏幕、触摸、软键盘及后台恢复。Linux 上可在 clients 目录执行 `npx --no-install cap sync ios` 和 `npx --no-install cap sync android`。设备构建在 macOS 验证。
 - 首次真机验收先用 SE 3，依次看安装和冷启动、配对、流式消息、长按引用、小屏键盘、语音、附件、锁屏与断网恢复。再用第二台手机对照 Windows 测试已读、受理同一审批、按 Bot 静音及单机撤权。发送「在这台设备上发一条系统通知，内容为验收完成」，在设备设置核对目标和文字后批准，确认系统实际显示一次。再做续签和覆盖安装，核对身份、设置及草稿。
-- 上线前先完成真机回归，备份并升级 Server，分别确认 Windows 发布、iOS 公开分发及稳定应用源。后续再做 Android 插件、远程推送、日历与闹钟。每项原生能力单独验收。
+- 上线前先完成真机回归，备份并升级 Server，分别确认 Windows 发布、iOS 公开分发及稳定应用源。后续再做远程推送、日历与闹钟。每项原生能力单独验收。
 
 ### 未来考虑 · 客户端与 Server 多对多连接
 
-目前一个 Server 可以同时连接多个客户端，Windows 和 iOS 客户端各保留一组配对信息。Windows 切换 HTTPS 与 SSH 时仍连接同一个 Server。
+目前一个 Server 可以同时连接多个客户端，每个客户端保留一组配对信息。Windows 切换 HTTPS 与 SSH 时仍连接同一个 Server。
 
 未来计划让 Windows、iOS 和 Android 客户端各自同时连接多个 Server，每个 Server 仍可服务多个客户端。界面按 Server 分组展示 Bot、项目、会话和连接状态。用户可以直接打开任一组里的对话，无需先切换当前 Server。
 

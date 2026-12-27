@@ -1,3 +1,4 @@
+import { isMobile } from './platform.ts';
 import { Reveal, usePreview } from './Reveal.tsx';
 import { tr, translated, locale } from './locale.ts';
 import { defaultPet } from '../../server/src/work/companions.ts';
@@ -307,7 +308,7 @@ function Bubble({ m }: { m: Message }) {
             {tr("引用")}
           </button>
         )}
-        {!ui.phone && ui.api.platform.kind !== 'ios' && forwardNative && (
+        {!ui.phone && !isMobile(ui.api.platform.kind) && forwardNative && (
           <button className="reply" aria-description={tr('转达给原生会话')} onClick={forwardNative}>
             <Forward size={13} />{tr('转达')}
           </button>
@@ -346,7 +347,7 @@ function Bubble({ m }: { m: Message }) {
 }
 function LocalMessage({ m }: { m: Outgoing }) {
   const { client, online, phone, api } = useUI();
-  const mobile = phone || api.platform.kind === 'ios';
+  const mobile = phone || isMobile(api.platform.kind);
   const menu = useMessageMenu(m.id, 0);
   return (
     <article className="message mine">

@@ -134,6 +134,9 @@ export type PreviewDirectory = {
   items:{key:string;size:number;at:number;header?:string}[];
 };
 export type PreviewResult = PreviewDirectory | Uint8Array<ArrayBuffer> | null;
+export function isMobile(kind?: string) {
+  return kind === 'ios' || kind === 'android';
+}
 export interface Platform {
   previewCache?(command:PreviewCommand):Promise<Reply<PreviewResult>>;
   historyCache?(command: PreviewCommand, deviceId: string, instanceId: string): Promise<Reply<PreviewResult>>;

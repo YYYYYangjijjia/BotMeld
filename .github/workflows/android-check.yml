@@ -1,0 +1,71 @@
+name: Android checks
+on:
+  push:
+    branches: [codex/android-qa]
+  workflow_dispatch:
+    inputs:
+      previous:
+        description: Previous Android source commit (full SHA, optional for 0.6.36)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  device:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      BM_SUDO_LSOF: '1'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      ANDROID_SERIAL: emulator-5554
+      PREVIOUS: ${{ inputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.20.0
+          package-manager-cache: false
+      - name: Prepare Android tools
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          sudo setfacl -m "u:$USER:rw" /dev/kvm
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          echo no | avdmanager create avd --name botmeld --package 'system-images;android-35;google_apis;x86_64'
+      - name: Check client and Android transport against an isolated Server
+        run: |
+          node scripts/version.mjs
+          npm ci --prefix server
+          npm ci --prefix clients
+          node scripts/build-run.mjs check android -- bash clients/scripts/android-build.sh --test
+      - name: Build previous source with the same disposable signing key
+        if: env.PREVIOUS != ''
+        run: |
+          [[ "$PREVIOUS" =~ ^[a-f0-9]{40}$ ]]
+          git fetch --no-tags --depth=1 origin "$PREVIOUS"
+          git worktree add --detach "$RUNNER_TEMP/previous" "$PREVIOUS"
+          cd "$RUNNER_TEMP/previous"
+          npm ci --prefix clients
+          run=$(node scripts/build-run.mjs build android -- bash clients/scripts/android-build.sh --apk)
+          echo "BM_PREVIOUS_APK=$run/work/release/BotMeld-$(node -p "require('./clients/package.json').version")-debug.apk" >> "$GITHUB_ENV"
+      - name: Verify install, upgrade, data retention and cold start
+        run: |
+          emulator -avd botmeld -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'adb emu kill || true' EXIT
+          for i in {1..150}; do
+            kill -0 "$pid" || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null)" == 1 ]]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed)" = 1
+          adb shell input keyevent 82
+          node scripts/build-run.mjs check android -- bash clients/scripts/android-build.sh --device

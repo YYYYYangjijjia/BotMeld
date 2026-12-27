@@ -1,3 +1,4 @@
+import { isMobile } from './platform.ts';
 import { tr } from './locale.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 
@@ -184,7 +185,7 @@ export function useVisualViewport() {
       reset();
       update();
     };
-    const stopTaps = ios ? dismissOnTap() : undefined;
+    const stopTaps = isMobile(root.dataset.platform) ? dismissOnTap() : undefined;
     measureView();
     if (ios) {
       document.addEventListener('focusin', update);

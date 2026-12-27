@@ -1,3 +1,4 @@
+import { isMobile } from './platform.ts';
 import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex } from '@noble/hashes/utils';
 import { value, type Connection, type Entry, type Member, type Platform, type Timeline } from './api.ts';
@@ -74,7 +75,7 @@ export class HistoryCache {
   private budget: number;
   constructor(host: Host) {
     this.host = host;
-    this.budget = (host.kind === 'ios' ? 32 : 64) * MiB;
+    this.budget = (isMobile(host.kind) ? 32 : 64) * MiB;
   }
   get persistent() {
     return !!this.account?.persistent && !!this.host.historyCache;

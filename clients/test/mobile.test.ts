@@ -9,7 +9,7 @@ import type { Attention } from '../src/api.ts';
 import type { Params, Frame } from '../src/platform.ts';
 import { until } from '../../server/test/util.ts';
 
-function phone() {
+function phone(kind: 'ios' | 'android' = 'ios') {
   const commands: Params[] = [];
   let send: Parameters<NativeBridge['addListener']>[1];
   const platform = mobilePlatform({
@@ -21,7 +21,7 @@ function phone() {
       assert.equal(name, 'frame');
       send = cb;
     },
-  });
+  }, kind);
   return { commands, platform, send: (e: Parameters<typeof send>[0]) => send(e) };
 }
 test('iOS quota inspection stays read-only and only a confirmed selection uses the reset route', async () => {
@@ -215,5 +215,30 @@ test('phone requests thumbnails on the paired server and hands originals to Phot
     {action:'savePhoto',name:'图片.png',content:'AAH/gA=='},
     {action:'shareImage',name:'长图.png',content:'AAH/gA=='},
     {action:'saveFile',name:'演示.pptx',content:'AAH/gA=='},
+  ]);
+});
+
+test('Android shares HTTPS, replay and cache commands and only backgrounds at the root', async () => {
+  const {platform, commands, send} = phone('android');
+  assert.equal(platform.kind, 'android');
+  assert.equal(platform.iosCatalog, undefined);
+  assert.deepEqual(await platform.pair({origin:'http://example.invalid',invitation,name:'Android'}),
+    {ok:false,error:'bad_address'});
+  assert.equal(commands.length,0);
+  await platform.watch('watchA',10,'alice');
+  await platform.replay!('watchA',11);
+  await platform.saveDrafts('device','draft');
+  await platform.historyCache!({kind:'list'},'device','server');
+  const off = platform.onBack!(() => true);
+  send({kind:'back'});
+  assert.equal(commands.length,4);
+  off();
+  send({kind:'back'});
+  assert.deepEqual(commands,[
+    {action:'watch',key:'watchA',after:'10',session:'alice'},
+    {action:'replay',key:'watchA',after:'11'},
+    {action:'drafts',deviceId:'device',contents:'draft'},
+    {action:'historyCache',kind:'list',deviceId:'device',instanceId:'server'},
+    {action:'background'},
   ]);
 });

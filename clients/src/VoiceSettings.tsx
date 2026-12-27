@@ -1,3 +1,4 @@
+import { isMobile } from './platform.ts';
 import { checkDictation } from './recording.ts';
 import { tr } from './locale.ts';
 import { useRef, useState } from 'react';
@@ -35,7 +36,7 @@ export function VoiceLink({ projectId, service }: Options) {
           ? tr('专用词汇与文件名')
           : service
             ? (error ?? state(value))
-            : api.platform.kind==='ios'?tr('轻触持续听写，长按说话') : [key.mode === 'hold' ? tr('按住说话') : tr('按键切换'), key.shortcut].filter(Boolean).join(' · ')
+            : isMobile(api.platform.kind)?tr('轻触持续听写，长按说话') : [key.mode === 'hold' ? tr('按住说话') : tr('按键切换'), key.shortcut].filter(Boolean).join(' · ')
       }
       onClick={() => open({ kind: 'voice', projectId, service })}
     />
@@ -44,7 +45,7 @@ export function VoiceLink({ projectId, service }: Options) {
 
 function KeyboardOptions({ status }: { status: SpeechStatus }) {
   const { data, open, back, api } = useUI();
-  const phone=api.platform.kind==='ios';
+  const phone=isMobile(api.platform.kind);
   const device = data.account!.deviceId;
   const [pref, set] = useState(() => voiceSettings(device));
   const [capture, listen] = useState(false);

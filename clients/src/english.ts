@@ -733,6 +733,7 @@ export const english = {
   '没有可用的在线设备，请先开启系统通知':'No eligible devices online. Enable notifications first.',
   '这台设备已静音':'Notifications muted on this device',
   '本机通知': 'Notifications on this device',
+  '请在 Android 设置中允许 BotMeld 发送通知': 'Allow notifications for BotMeld in Android settings',
   '请在 iOS 设置中允许 BotMeld 发送通知': 'Allow notifications for BotMeld in iOS Settings',
   '仅在应用运行且已连接时提醒。应用挂起或退出后，重新打开可同步未读。': 'Notifications work while connected. Reopen the app after suspension or exit to sync unread messages.',
   '查看当前对话时不重复提醒。系统通知不显示聊天正文。退出后停止提醒。': 'No alerts for the conversation in view. Chat text stays private. Notifications stop on exit.',

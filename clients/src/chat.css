@@ -573,7 +573,7 @@
     mask-image: linear-gradient(transparent, black 10px, black calc(100% - 16px), transparent);
   }
 }
-html[data-platform=ios] {
+html:is([data-platform=ios], [data-platform=android]) {
   & .unread-timers button { min-height: 42px; padding-inline: 10px; }
   & .timer-fold { min-height: 44px; }
   & .timer-alert-foot .link { min-height: 40px; }

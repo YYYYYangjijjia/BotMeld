@@ -1,3 +1,4 @@
+import { isMobile } from './platform.ts';
 import {ScanInvite} from './DevicePreferences.tsx';
 import { Language } from './Language.tsx';
 import { tr } from './locale.ts';
@@ -135,8 +136,8 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
     [remoteAddress, setRemoteAddress] = useState(''),
     [localAddress, setLocalAddress] = useState(loopbackOrigin),
     [invitation, setInvitation] = useState('');
-  const mobile=client.api.platform.kind==='ios';
-  const name = customName ?? (mobile?'iPhone':tr('我的电脑'));
+  const mobile=isMobile(client.api.platform.kind);
+  const name = customName ?? (client.api.platform.kind === 'android' ? 'Android' : mobile ? 'iPhone' : tr('我的电脑'));
   const ssh = method === 'ssh';
   const auto = method === 'auto';
   const needsHost = ssh || auto;

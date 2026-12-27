@@ -1,3 +1,4 @@
+import { isMobile } from './platform.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
 import { Copy, CornerUpLeft, Forward, ImageDown, Pencil, Send, TextSelect, Undo2, X } from 'lucide-react';
 import { value, type Message } from './api.ts';
@@ -107,7 +108,7 @@ function ForwardDraft({ text, mine, cancel }: { text: string; mine: boolean; can
 // withdrawal invalidates both the menu and any pending image render.
 export function useMessageMenu(id: string, version: number, removed = false, quote?: (excerpt: string) => boolean) {
   const bubble = useRef<HTMLDivElement>(null);
-  const ios = document.documentElement.dataset.platform === 'ios';
+  const mobileShell = isMobile(document.documentElement.dataset.platform);
   const [opened, show] = useState<{ id: string; version: number; word?: Range; selecting?: boolean }>();
   const active = !removed && opened?.id === id && opened.version === version ? opened : undefined;
   const press = useRef<{ timer: number; x: number; y: number }>(undefined);
@@ -117,7 +118,7 @@ export function useMessageMenu(id: string, version: number, removed = false, quo
   };
   useLayoutEffect(() => cancel, [id, version, removed]);
   const open = () => {
-    const word = ios && bubble.current ? pressedWord(bubble.current, press.current) : undefined;
+    const word = mobileShell && bubble.current ? pressedWord(bubble.current, press.current) : undefined;
     cancel();
     window.getSelection()?.removeAllRanges();
     show({ id, version, word });
@@ -139,7 +140,7 @@ export function useMessageMenu(id: string, version: number, removed = false, quo
     onPointerLeave: cancel,
     onContextMenu(e) {
       if (!press.current) {
-        if (ios) e.preventDefault();
+        if (mobileShell) e.preventDefault();
         return;
       }
       e.preventDefault();
@@ -148,7 +149,7 @@ export function useMessageMenu(id: string, version: number, removed = false, quo
   };
   return {
     bubble, open,
-    events: { ...events, 'data-message-body': ios ? (active?.selecting ? 'select' : 'menu') : undefined },
+    events: { ...events, 'data-message-body': mobileShell ? (active?.selecting ? 'select' : 'menu') : undefined },
     source: active && !active.selecting ? bubble.current : null,
     select: active?.word ? () => show({ ...active, selecting: true }) : undefined,
     selection: active?.selecting && active.word && bubble.current
@@ -162,7 +163,7 @@ export function ShareableText({ text, children }: { text: string; children?: Rea
   const { phone, api } = useUI();
   const menu = useMessageMenu(text, 0);
   const className = children ? 'board-text' : 'native-body';
-  if (!phone && api.platform.kind !== 'ios') return children ?? <div className={className}>{text}</div>;
+  if (!phone && !isMobile(api.platform.kind)) return children ?? <div className={className}>{text}</div>;
   return <>
     <div className={className} ref={menu.bubble} {...menu.events}>{children ?? text}</div>
     {menu.selection}
@@ -175,8 +176,8 @@ export function MessageActions({ source, close, select, text, mine, quote, relay
   quote?: () => void; relay?: () => void; edit?: Message;
 }) {
   const { api, phone, say, open } = useUI();
-  const mobile = phone || api.platform.kind === 'ios';
-  const short = api.platform.kind === 'ios' && locale() === 'en';
+  const mobile = phone || isMobile(api.platform.kind);
+  const short = isMobile(api.platform.kind) && locale() === 'en';
   const dialog = useRef<HTMLDialogElement>(null);
   const [page, setPage] = useState<'export' | 'forward'>();
   const dismiss = useLocalSheet(dialog, true, source);

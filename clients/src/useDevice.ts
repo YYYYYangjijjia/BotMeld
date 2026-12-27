@@ -1,3 +1,4 @@
+import { isMobile } from './platform.ts';
 import { useEffect, useLayoutEffect } from 'react';
 import type { Client, Data } from './client.ts';
 
@@ -7,7 +8,7 @@ export function useDevice(client: Client, data: Data, visible: boolean) {
   const sid = visible ? data.selected : undefined;
   useLayoutEffect(() => {
     const apply = () =>
-      client.focused(!document.hidden && (client.api.platform.kind === 'ios' || document.hasFocus()));
+      client.focused(!document.hidden && (isMobile(client.api.platform.kind) || document.hasFocus()));
     const online = () => {
       if (client.snapshot().status === 'offline') void client.connect();
     };

@@ -15,6 +15,7 @@ import { tr } from './locale.ts';
 import type { VoiceInput } from './speech.ts';
 
 type Event =
+  | { kind: 'back' }
   | Extract<Frame, { kind: 'lifecycle' | 'openInbox' | 'memoryWarning' }>
   | {
       kind: 'socket';
@@ -62,7 +63,8 @@ type Speech = {
 
 // One adapter per WebView. Only native code sees the device token. Frames from
 // superseded streams are discarded even if an old socket closes during a switch.
-export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld')): Platform {
+export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'), kind: 'ios' | 'android' = 'ios'): Platform {
+  let back: (() => boolean) | undefined;
   const subscribers = new Set<(f: Frame) => void>();
   let pending: (Event & { kind: 'openInbox' }) | undefined;
   const emit = (frame: Frame) => {
@@ -188,6 +190,10 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'))
     if (entries.length) emit({ kind: 'batch', key, entries: entries.splice(0) });
   }
   const listening = native.addListener('frame', (event) => {
+    if (event.kind === 'back') {
+      if (kind === 'android' && !back?.()) void call('background');
+      return;
+    }
     if (event.kind !== 'socket') {
       if (event.kind === 'lifecycle' && !event.active) stopVoice('speech_cancelled');
       return emit(event);
@@ -223,14 +229,19 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'))
     return { ok: true as const, data: bytes };
   }
   return {
-    kind: 'ios',
+    kind,
     voice,
     savePhoto: (name, bytes) => call('savePhoto', { name, content: encode(bytes) }),
     shareImage: (name, bytes) => call('shareImage', { name, content: encode(bytes) }),
     previewCache: command => cache('previewCache', command),
     historyCache: (command, deviceId, instanceId) => cache('historyCache', command, { deviceId, instanceId }),
     saveFile: (name, bytes) => call('saveFile', { name, content: encode(bytes) }),
-    iosCatalog: () => call('iosCatalog'),
+    ...(kind === 'ios' ? { iosCatalog: () => call<import('./iosUpdates.ts').IOSVersion>('iosCatalog') } : {
+      onBack(handler: () => boolean) {
+        back = handler;
+        return () => { if (back === handler) back = undefined; };
+      },
+    }),
     setPageBackground: (color, appearance) => { void call('pageBackground', { color, appearance }); },
     haptic: () => { void call('haptic'); },
     restore: () => call('restore'),
