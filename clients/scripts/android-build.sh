@@ -49,6 +49,13 @@ grep -Fq "package: name='app.botmeld.mobile'" "$BM_CHECKS/manifest.txt"
 grep -Fq "versionName='$version'" "$BM_CHECKS/manifest.txt"
 grep -Fq "launchable-activity: name='app.botmeld.mobile.MainActivity'" "$BM_CHECKS/manifest.txt"
 unzip -p "$apk" assets/public/index.html | cmp - ../build/ui/index.html
+# Compare APK contents across machines without moving either debug signing key.
+unzip -q "$apk" -d "$TMPDIR/payload"
+(
+  cd "$TMPDIR/payload"
+  find . -type f ! -path './META-INF/*.RSA' ! -path './META-INF/*.SF' ! -path './META-INF/MANIFEST.MF' -print0 |
+    LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum
+) | tee "$BM_CHECKS/payload.sha256"
 if [[ "${1:-}" == --apk ]]; then
   cp "$apk" "$BM_ASSETS/BotMeld-$version-debug.apk"
 elif [[ "${1:-}" == --device ]]; then
