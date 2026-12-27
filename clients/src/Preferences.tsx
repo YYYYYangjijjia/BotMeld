@@ -118,7 +118,7 @@ export function Settings() {
       <section>
         <h3>{tr("此设备")}</h3>
         <VoiceLink/>
-        <UpdateEntry />
+        {api.platform.kind!=='android' && <UpdateEntry />}
         <NotificationControl/>
         <TrayControl />
         {titlePet && (

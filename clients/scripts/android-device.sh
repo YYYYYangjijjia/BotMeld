@@ -56,6 +56,7 @@ adb install "$candidate"
 check_version "$new"
 adb shell pm grant "$app" android.permission.CAMERA
 instrument pairingPage clean
+instrument verifyUpdateIdentity clean
 instrument encryptedIdentityAndDraft seed
 adb uninstall "$app.test"
 adb uninstall "$app"

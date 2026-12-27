@@ -8,29 +8,32 @@ import { workspace } from '../src/workspace.ts';
 import { workTools } from '../src/work/tools.ts';
 import { accessories, companions } from '../src/work/companions.ts';
 
-test('Global and Lead may style themselves without gaining profile access or targeting peers', async t => {
-  const {app,cmd,l,script,w} = team(t);
+test('Global can configure itself during its turn, without project access or a separate tool', async t => {
+  const {app,cmd,l,script} = team(t);
   await app.inspect();
-  cmd('global','bot',{name:'Global',instructions:'retain'});
-  const lead = cmd('global','project',{projectId:'studio',name:'Studio'});
-  const peer = cmd(lead.sessionId,'bot',{projectId:'studio',name:'Peer'});
-  const worker = cmd(lead.sessionId,'worker',{name:'Worker'});
-  for (const id of [peer.memberId!,worker.workerId!]) {
-    const m = l.member(id);
-    assert.ok(!workTools(w,m,l.state(m.sessionId)!).some(t => t.name==='bot_style_self'));
+  cmd('global','bot',{name:'Global',model:'small'});
+  cmd('another','bot',{name:'Another'});
+  const project = cmd('global','project',{projectId:'studio',name:'Studio'});
+  const read = (memberId:string) => script('global','work_bot_profile',{memberId});
+  const edit = (args:object) => script('global','work_configure_bot',{key:'change',memberId:'global',...args});
+  const {profileVersion} = JSON.parse(await read('global'));
+  for (const memberId of ['another',project.memberId!]) {
+    assert.match(await read(memberId),/invalid_target/);
+    assert.match(await edit({memberId,pet:{kind:'cat'}}),/invalid_target/);
   }
-  for (const sid of ['global',lead.sessionId]) {
-    const style = (args:object) => script(sid,'bot_style_self',{key:'self',...args});
-    const before = l.appearance(l.actor(sid)!);
-    const pet = {...before,color:'#012345'};
-    assert.deepEqual(JSON.parse(await style({pet:{color:pet.color}})).pet,pet);
-    assert.match(await style({pet:{item:'none'},memberId:peer.memberId}),/unknown_field/);
-    assert.match(await style({pet:{item:'none'},title:'Lead'}),/unknown_field/);
-    assert.match(await style({pet:{color:'invalid'}}),/invalid_appearance/);
-    assert.deepEqual(l.actor(sid)!.pet,pet);
-    assert.throws(()=>cmd(sid,'ownAppearance',{pet}),/not_allowed/);
-  }
-  assert.equal(l.bot('global').instructions,'retain');
+  const result = JSON.parse(await edit({name:'Atlas',title:'Reviewer',instructions:'Check claims',delegation:'Research',
+    model:'large',effort:'high',profileVersion,pet:{color:'#012345'}}));
+  assert.equal(result.engine.model,'large');
+  assert.equal(result.pet.color,'#012345');
+  const profile = JSON.parse(await read('global'));
+  assert.equal(profile.name,'Atlas');
+  assert.equal(profile.instructions,'Check claims');
+  assert.equal(profile.lastEdits.title.by,'self');
+  assert.equal(profile.delegation,'Research');
+  assert.match(await edit({profileVersion,title:'old'}),/stale_profile/);
+  assert.match(await edit({name:'rollback',model:'missing'}),/unknown_model/);
+  assert.equal(l.bot('global').name,'Atlas');
+  assert.throws(()=>cmd('global','configureBot',{memberId:'global',model:'small'}),/coordinator_required/);
 });
 
 test('Lead can mix independent avatar parts or update just one in a project without changing engines', async t => {
@@ -57,7 +60,9 @@ test('Lead can mix independent avatar parts or update just one in a project with
   assert.deepEqual(l.bot(memberId!).pet, {...mixed, color:'#030405', item:'none'});
   assert.equal(l.bot(memberId!).provider, undefined);
   assert.deepEqual(l.appearance(l.bot('global')), before);
-  assert.match(await change(mixed, {memberId:lead.memberId}), /invalid_target/);
+  assert.deepEqual(JSON.parse(await change(mixed,{memberId:lead.memberId})).pet,mixed);
+  assert.match(await change(mixed,{memberId:lead.memberId,instructions:'unexpected',profileVersion:1}),/invalid_target/);
+  assert.deepEqual(l.bot(lead.memberId!).pet,mixed);
 });
 
 test('Lead sees current local instructions and can deliberately replace a newer manual change after reading it', async t => {
@@ -144,7 +149,7 @@ test('Lead configuration is scoped to other current Bots and cannot be forged as
   const peer = cmd(lead.sessionId, 'bot', { projectId:'a', name:'Peer' });
   const worker = cmd(lead.sessionId, 'worker', {name:'Worker'});
   const tool = 'work_configure_bot';
-  for (const id of ['private', peer.memberId!, worker.workerId!]) {
+  for (const id of [peer.memberId!, worker.workerId!]) {
     const m = l.member(id);
     assert.ok(!workTools(w, m, l.state(m.sessionId)!).some(t => t.name === tool));
     assert.ok(!workTools(w, m, l.state(m.sessionId)!).some(t => t.name === 'work_bot_profile'));

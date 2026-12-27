@@ -1,5 +1,11 @@
 // Only UI copy is translated. Runtime names, prompts and messages keep their original text.
 export const english = {
+  '可安装 v': 'Ready to install v',
+  '安装更新': 'Install update',
+  '下载或校验失败，请重试。': 'Download or verification failed. Try again.',
+  '无法检查更新，请稍后重试。': 'Unable to check for updates. Try again later.',
+  '请允许来自 BotMeld 的安装请求，返回后再点安装。': 'Allow installs from BotMeld, then return and tap Install update.',
+  '在应用内下载并校验安装包，确认后由 Android 安装。': 'BotMeld downloads and checks the package. Confirm installation in Android.',
   '扩展包格式、内容或校验值有误。': 'Check the package format, content and checksum.',
   '已有同名 Skill 或已绑定的扩展，请先核对。': 'Check the existing Skill or connected package first.',
   '扩展包超出大小或数量限制。': 'Package size or count exceeds the limit.',

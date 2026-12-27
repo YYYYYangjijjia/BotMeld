@@ -683,7 +683,8 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
   const cfg = m.settings;
   const { busy, run } = useAction();
   const start = proposal ?? initial ?? cfg;
-  const [interval, setInterval] = useState(start?.interval ?? (m.kind === 'gpu' && m.intervals.includes(15) ? 15 : 300));
+  const [interval, setInterval] = useState(start?.interval ?? (
+    m.provider==='doubao' && m.intervals.includes(86400) ? 86400 : m.kind === 'gpu' && m.intervals.includes(15) ? 15 : 300));
   const workspaces = m.nodeWorkspaces;
   const projects = workspaces ? home.projects : home.projects.filter(p => m.nodeProjects?.includes(p.id));
   const canGrant = projects.length > 0 && !proposal;
@@ -938,7 +939,7 @@ export function MonitorAdd() {
               version: 1,
               kind: choices[0]?.kind ?? 'https',
               target: choices[0]?.id ?? 'site',
-              interval: 300,
+              interval: choices[0]?.provider==='doubao' && choices[0].intervals.includes(86400) ? 86400 : 300,
               notify: false,
             })}
           />

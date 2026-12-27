@@ -554,7 +554,8 @@ export class Monitors {
       return;
     }
     const sampled = reading?.kind === 'gpu' ? reading.sampledAt : at;
-    const expiresAt = sampled + settings.interval * 2000 + 5000;
+    const expiresAt = sampled + (t.kind==='service' && t.provider==='doubao' && settings.interval===86400
+      ? 86_400_000 : settings.interval * 2000 + 5000);
     if (reading?.kind === 'https' && reading.status >= 400) issue = 'http';
     if (sampled > at + 5000 || expiresAt <= at) {
       reading = undefined;

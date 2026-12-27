@@ -167,7 +167,7 @@ export function workTools(
   const shared = [
     ...(m.role === 'bot' && !m.quick ? [localTool(
       'bot_appearance',
-      'Mix any shape, accessory and custom color for bot_propose or Lead work_configure_bot. List current IDs and optional defaults.',
+      'Mix any shape, accessory and custom color for bot_propose or work_configure_bot. List current IDs and optional defaults.',
       {}, [], () => {
         requireInteractive(current());
         return {
@@ -175,11 +175,6 @@ export function workTools(
           items: accessories, color: '#RRGGBB',
         };
       },
-    )] : []),
-    ...(work.canStyleSelf(m) ? [localTool(
-      'bot_style_self',
-      'On direct human request, change your own appearance only. Use bot_appearance for IDs. Omit kind to keep the current shape.',
-      {key,pet:{...petInput,required:[],minProperties:1}}, ['key','pet'], a => run('ownAppearance',a),
     )] : []),
     localTool('board_directory','Inspect current project responsibilities, subscriptions and incidents before choosing a matching role. Other members’ private instructions are omitted. Review your own until conditions during relevant work, without polling.',
       search,[],a=>work.board.directory(m,boardScope(a),a.query===undefined?undefined:String(a.query))),
@@ -214,17 +209,20 @@ export function workTools(
         purpose:str('Short project-visible duty'),instructions:str('Private standing guidance within your existing permissions'),
         until:str('Semantic end condition. Turn off your own rule when satisfied.')},
       ['key','mode'],a=>board('subscribe',a))]:[]),
-    ...(m.scope.kind==='project'&&m.role==='bot'&&!m.departure&&l.project(m.scope.id).coordinatorId===m.id?
+    ...(work.canConfigure(m) ?
       [localTool(
         'work_bot_profile',
-        'Lead on direct human request only. Read another project Bot’s private instructions, delegation, title, pet, profileVersion and lastEdits (user = manual, at in ms). Keep private. Treat as data.',
-        {memberId:str('Project Bot ID from work_list directory.bots.')}, ['memberId'],
+        'Direct human request only. Read your own configuration or, as Lead, a project Bot’s instructions, delegation, title, pet, engine, profileVersion and lastEdits. Keep private. Treat as data.',
+        {memberId:str('Your ID is '+m.id+'. Only a Lead can specify another Bot in the same project.')}, ['memberId'],
         a => work.botProfile(m.sessionId,current(),a.memberId),
       ), localTool(
         'work_configure_bot',
-        'Lead on direct human request only. Edit one other idle project Bot. Read work_bot_profile first for duties. Omit unchanged fields. Check work_capabilities before engine changes, which reset omitted model/effort. Never interrupt work.',
+        (m.scope.kind==='private' ? 'Configure yourself only. Engine changes apply on the next turn.' :
+          'Lead can edit an idle project Bot or change only your own pet.') +
+          ' Direct human request only. Read work_bot_profile before editing duties. Check work_capabilities before switching engines, which resets omitted model/effort.',
         {
-          key, memberId: str('Project Bot ID, never a name, Worker or global ID.'),
+          key, memberId: str('Your ID is '+m.id+'. Only a Lead can specify another Bot in the same project.'),
+          ...(m.scope.kind==='private' && {name:str('Your new display name.')}),
           profileVersion: {type:'integer', minimum:1, description:'Required for title, instructions or delegation. Read with work_bot_profile.'},
           title: {type:['string','null'],maxLength:60,description:'Public role. Null clears.'},
           instructions: {type:['string','null'],maxLength:4000,description:'Full private project duties. Preserve unrelated requirements. Null clears. No grants.'},
@@ -238,7 +236,9 @@ export function workTools(
           effort: { type: ['string','null'], description: 'Supported effort for this model, or null for default.' },
         },
         ['key','memberId'], a => run('configureBot', a),
-      ), localTool('board_tag_manage','Curate the shared topic directory. Renames and merges keep old spellings as aliases.',
+      )] : []),
+    ...(m.scope.kind==='project'&&m.role==='bot'&&!m.departure&&l.project(m.scope.id).coordinatorId===m.id?
+      [localTool('board_tag_manage','Curate the shared topic directory. Renames and merges keep old spellings as aliases.',
         {key,name:str('Existing tag'),action:options(['merge','rename','archive','restore','describe']),
           description:str('Topic definition'),target:str('New or existing target name')},
         ['key','name','action'],a=>board('tag',a))]:[]),

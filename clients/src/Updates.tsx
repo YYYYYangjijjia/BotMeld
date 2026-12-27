@@ -28,7 +28,7 @@ function headline(s: UpdateStatus) {
     checking: tr('正在检查更新…'),
     available: tr('发现新版本 v') + s.next,
     downloading: tr('正在下载 · ') + s.percent + '%',
-    ready: tr('可重启更新至 v') + s.next,
+    ready: (window.botmeld?.kind==='android' ? tr('可安装 v') : tr('可重启更新至 v')) + s.next,
     installing: tr('正在准备重启…'),
     error: tr('更新未完成'),
   }[s.phase];
@@ -65,6 +65,7 @@ export function UpdatesPanel({ client }: { client: Client }) {
   const [message, show] = useState('');
   const [pending, wait] = useState(false);
   if (!s) return null;
+  const android = client.api.platform.kind==='android';
   const frozen = pending || ['checking', 'downloading', 'installing'].includes(s.phase);
   const send = async (command: UpdateCommand) => {
     wait(true);
@@ -94,7 +95,7 @@ export function UpdatesPanel({ client }: { client: Client }) {
           <strong>BotMeld</strong>
           <small>
             v{s.version} ·{' '}
-            {s.mode === 'portable' ? tr('便携版') : s.mode === 'development' ? tr('开发版') : 'Windows x64'}
+            {android ? 'Android' : s.mode === 'portable' ? tr('便携版') : s.mode === 'development' ? tr('开发版') : 'Windows x64'}
           </small>
         </div>
         {s.mode !== 'installed' ? (
@@ -136,7 +137,7 @@ export function UpdatesPanel({ client }: { client: Client }) {
               >
                 <Action size={15} />
                 {ready
-                  ? tr('重启并安装')
+                  ? android ? tr('安装更新') : tr('重启并安装')
                   : available
                     ? tr('下载更新')
                     : s.phase === 'error'
@@ -149,7 +150,7 @@ export function UpdatesPanel({ client }: { client: Client }) {
       </section>
       {s.mode === 'installed' && (
         <section>
-          <label className="setting">
+          {!android && <label className="setting">
             {tr("更新通道")}
             <select
               value={channel}
@@ -161,7 +162,7 @@ export function UpdatesPanel({ client }: { client: Client }) {
               <option value="stable">{tr("稳定版")}</option>
               <option value="beta">{tr("测试版 Beta")}</option>
             </select>
-          </label>
+          </label>}
           {(channel === 'beta' || s.version.includes('-beta')) && (
             <small>{tr("测试版可能不稳定。切回稳定版后会等待更高版本，不会降级。")}</small>
           )}
@@ -185,7 +186,7 @@ export function UpdatesPanel({ client }: { client: Client }) {
               onChange={(e) => void send({ ...prefs, autoDownload: e.target.checked })}
             />
           </label>
-          <small>{tr("仅在确认重启后安装。更新客户端不会重启服务器。")}</small>
+          <small>{android ? tr('在应用内下载并校验安装包，确认后由 Android 安装。') : tr("仅在确认重启后安装。更新客户端不会重启服务器。")}</small>
         </section>
       )}
     </div>

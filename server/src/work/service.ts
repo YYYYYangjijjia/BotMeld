@@ -186,20 +186,18 @@ export class WorkService {
     m.effort = typeof c.effort === 'string' ? c.effort : undefined;
   }
 
-  canStyleSelf(m: Member) {
+  canConfigure(m: Member) {
     return m.role === 'bot' && !m.quick && !m.archived && !m.departure &&
       (m.scope.kind === 'private' || this.ledger.project(m.scope.id).coordinatorId === m.id);
   }
 
   private configurationTarget(lead: Member, turnId: string, memberId: unknown) {
     const l = this.ledger;
-    if (lead.scope.kind !== 'project' || lead.role !== 'bot' || lead.departure || lead.archived ||
-        l.project(lead.scope.id).coordinatorId !== lead.id)
-      throw new Fault('coordinator_required', 403);
+    if (!this.canConfigure(lead)) throw new Fault('coordinator_required',403);
     this.directInstruction(lead, turnId);
     // A joined Bot's project identity has its own settings. Never follow globalId.
     const target = l.lookup(safeId(memberId));
-    if (!target || target.id === lead.id || target.role !== 'bot' || target.quick || target.departure || target.archived ||
+    if (!target || (lead.scope.kind === 'private' && target.id !== lead.id) || target.role !== 'bot' || target.quick || target.departure || target.archived ||
         !sameScope(target.scope, lead.scope)) throw new Fault('invalid_target', 403);
     return target;
   }
@@ -208,14 +206,25 @@ export class WorkService {
     const m = this.configurationTarget(this.actor(sessionId),turnId,memberId);
     return {memberId:m.id, name:m.name, profileVersion:m.profileVersion ?? 1, title:m.title ?? '',
       instructions:m.instructions ?? '', delegation:m.delegation ?? '', lastEdits:m.profileEdits ?? {},
-      pet:this.ledger.appearance(m)};
+      pet:this.ledger.appearance(m), engine:requestedEngine(this.ledger.effective(m))};
   }
 
   private configureBot(lead: Member, caller: Caller | undefined, c: Dict) {
     if (!caller) throw new Fault('coordinator_required', 403);
     const l = this.ledger;
     const target = this.configurationTarget(lead, caller.turnId, c.memberId);
-    this.requireModelIdle(target);
+    const self = target.id === lead.id;
+    if (self && lead.scope.kind === 'project' &&
+        (c.pet === undefined || [...profileFields,'name','profileVersion','provider','model','effort'].some(k => c[k] !== undefined)))
+      throw new Fault('invalid_target',403);
+    if (!self) this.requireModelIdle(target);
+    if (c.name !== undefined) {
+      if (!self || lead.scope.kind !== 'private') throw new Fault('invalid_target',403);
+      const before = target.name;
+      target.name = label(c.name);
+      if (before !== target.name) l.store.append(target.sessionId, {type:'session.profileConfigured',actor:lead.id,
+        fields:['name'],profileVersion:target.profileVersion ?? 1});
+    }
     if (this.decisions.ownerAway?.(target.sessionId)) throw new Fault('native_away', 409);
     const changes = profileFields.filter(k => c[k] !== undefined);
     const version = target.profileVersion ?? 1;
@@ -231,7 +240,7 @@ export class WorkService {
       const before = {...target};
       customize(target,patch);
       const changed = changes.filter(k => before[k] !== target[k]);
-      reviseProfile(target, changed, 'lead', this.clock());
+      reviseProfile(target, changed, self ? 'self' : 'lead', this.clock());
       // Keep private instructions out of the shared event stream and receipts.
       if (changed.length) l.store.append(target.sessionId, {type:'session.profileConfigured',actor:lead.id,
         fields:changed,profileVersion:target.profileVersion});
@@ -242,10 +251,10 @@ export class WorkService {
       target.pet = appearance;
       l.store.append(target.sessionId, { type: 'session.appearanceConfigured', actor: lead.id, previous, pet: appearance });
     }
-    const result = {memberId:target.id, ...(appearance && {pet:appearance}),
+    const result = {memberId:target.id, ...(c.name !== undefined && {name:target.name}), ...(appearance && {pet:appearance}),
       ...(changes.length > 0 && {profileVersion:target.profileVersion ?? 1, fields:changes})};
     if (c.provider === undefined && c.model === undefined && c.effort === undefined) {
-      if (!appearance && !changes.length) throw new Fault('missing_field', 400);
+      if (!appearance && !changes.length && c.name === undefined) throw new Fault('missing_field', 400);
       l.putMember(target);
       return result;
     }
@@ -546,7 +555,7 @@ export class WorkService {
     if (
       caller &&
       (sid !== c.sessionId ||
-        !['delegate', 'assign', 'control', 'progress', 'submit', 'review_worker', 'stopJob', 'watchJob', 'configureBot', 'ownAppearance'].includes(String(c.kind)))
+        !['delegate', 'assign', 'control', 'progress', 'submit', 'review_worker', 'stopJob', 'watchJob', 'configureBot'].includes(String(c.kind)))
     )
       throw new Fault('not_allowed', 403);
     const l = this.ledger;
@@ -626,19 +635,8 @@ export class WorkService {
         const basis = caller?.basedOn ?? refs(c.basedOn) ?? [];
         this.checkSources(sid, basis);
         switch (c.kind) {
-          case 'ownAppearance': {
-            check('pet');
-            if (!caller || !this.canStyleSelf(m)) throw new Fault('not_allowed', 403);
-            this.directInstruction(m, caller.turnId);
-            const previous = l.appearance(m);
-            m.pet = botPet(c.pet, previous);
-            l.putMember(m);
-            l.store.append(sid, {type:'session.appearanceConfigured',actor:m.id,previous,pet:m.pet});
-            Object.assign(receipt, {memberId:m.id,pet:m.pet});
-            break;
-          }
           case 'configureBot': {
-            check('memberId', 'provider', 'model', 'effort', 'pet', 'profileVersion', 'title', 'instructions', 'delegation');
+            check('memberId', 'provider', 'model', 'effort', 'name', 'pet', 'profileVersion', 'title', 'instructions', 'delegation');
             Object.assign(receipt, this.configureBot(m, caller, c));
             break;
           }

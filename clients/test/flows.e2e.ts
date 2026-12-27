@@ -4743,6 +4743,14 @@ test('desktop row marks respond to hover and keyboard without moving the labels'
       const css = getComputedStyle(el);
       return {opacity: css.opacity, offset: css.translate, duration: css.transitionDuration};
     });
+    // Compare the row at rest. A parent reveal can still move the entire
+    // panel by a fraction of a pixel after the icon has become visible.
+    await copy.evaluate(async el => {
+      const animations: Animation[] = [];
+      for (let node: Element | null = el; node; node = node.parentElement)
+        animations.push(...node.getAnimations().filter(a=>a.effect?.getComputedTiming().iterations !== Infinity));
+      await Promise.allSettled(animations.map(a=>a.finished));
+    });
     const bounds = await copy.boundingBox();
     const before = await style();
     assert.equal(before.opacity, '0');

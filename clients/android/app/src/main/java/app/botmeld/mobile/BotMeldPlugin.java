@@ -33,12 +33,15 @@ public class BotMeldPlugin extends Plugin {
     private final ExecutorService serial = Executors.newSingleThreadExecutor();
     private final ExecutorService requests = Executors.newFixedThreadPool(4);
     private final Transport network = new Transport(this::frame);
+    private final ExecutorService updater = Executors.newSingleThreadExecutor();
+    private AppUpdates updates;
     private NativeStorage storage;
     private volatile JSONObject account;
     private volatile boolean stopped;
     private volatile boolean destroyed;
 
     @Override public void load() {
+        updates = new AppUpdates(getContext());
         storage = new NativeStorage(getContext().getNoBackupFilesDir(),getContext().getCacheDir());
         getActivity().getOnBackPressedDispatcher().addCallback(getActivity(), new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
@@ -88,6 +91,7 @@ public class BotMeldPlugin extends Plugin {
         voice.shutdownNow();
         serial.shutdown();
         requests.shutdownNow();
+        updater.shutdownNow();
     }
 
     private static void resolve(PluginCall call, Object value) {
@@ -101,6 +105,31 @@ public class BotMeldPlugin extends Plugin {
             case "background": case "haptic": case "pageBackground": case "external": case "copy":
             case "permission": case "notify": case "dismiss": case "saveFile":
                 getActivity().runOnUiThread(() -> ui(call,action));
+                return;
+            case "androidVersion": case "androidCheck": case "androidDownload": case "androidInstall":
+                updater.execute(() -> {
+                    if (destroyed) return;
+                    try {
+                        switch (action) {
+                            case "androidVersion": resolve(call,updates.version()); break;
+                            case "androidCheck": resolve(call,updates.check()); break;
+                            case "androidDownload":
+                                updates.download(p -> frame(new JSObject().put("kind","updateProgress").put("percent",p)));
+                                resolve(call,true);
+                                break;
+                            case "androidInstall":
+                                Intent intent = updates.install();
+                                getActivity().runOnUiThread(() -> {
+                                    if (stopped || destroyed) { call.reject("inactive"); return; }
+                                    try {
+                                        getActivity().startActivity(intent);
+                                        resolve(call,Intent.ACTION_VIEW.equals(intent.getAction()));
+                                    } catch (ActivityNotFoundException | SecurityException e) { call.reject("install_failed"); }
+                                });
+                                break;
+                        }
+                    } catch (Exception e) { call.reject("update_failed"); }
+                });
                 return;
             case "api": case "replay":
                 JSONObject pair = account;

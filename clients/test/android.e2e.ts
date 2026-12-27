@@ -32,6 +32,10 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await page.exposeFunction('invoke', async (args:Params) => {
     const action = String(args.action);
     calls.push(action);
+    if (action === 'androidVersion') return '0.6.37';
+    if (action === 'androidCheck') return '0.6.38';
+    if (action === 'androidDownload') return true;
+    if (action === 'androidInstall') return false;
     if (action === 'pair') {
       assert.equal(args.inviteId, invitation.inviteId);
       assert.equal(args.origin, 'https://example.invalid/service');
@@ -120,6 +124,18 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await back();
   await picker.waitFor({state:'detached'});
   await page.evaluate(prev=>{document.body.className=prev;document.getElementById('shape')!.remove();},previous);
+  const updates = page.locator('.connect-help').filter({hasText:'关于与更新'});
+  await updates.locator('summary').tap();
+  await updates.getByText('发现新版本 v0.6.38').last().waitFor();
+  assert.equal(calls.filter(c=>c==='androidCheck').length,1);
+  assert.ok(!calls.includes('androidDownload'));
+  await updates.getByRole('button',{name:'检查更新'}).tap();
+  await updates.getByRole('button',{name:'下载更新'}).tap();
+  assert.ok(!calls.includes('androidInstall'));
+  await updates.getByRole('button',{name:'安装更新'}).tap();
+  await updates.getByText(/请允许来自 BotMeld/).waitFor();
+  assert.ok(calls.includes('androidInstall') && !calls.includes('external'));
+  await updates.locator('summary').tap();
   const address = page.getByLabel('服务器地址');
   const code = page.getByLabel('一次性配对码');
   const scan = page.getByRole('button',{name:'扫描配对二维码'});
@@ -281,6 +297,14 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await page.locator('main [data-message="append_end"]').waitFor();
   assert.ok(Math.abs((await anchor.boundingBox())!.y-start)<2,'history moved while replaying');
   assert.equal(await input.inputValue(),'保留草稿');
+  await back();
+  await page.locator('[data-phone-view=home]').waitFor();
+  await page.getByRole('button',{name:'我的',exact:true}).tap();
+  await page.locator('.mobile-options').getByText('关于与更新').tap();
+  await page.getByRole('switch',{name:'发现新版本时自动下载'}).check();
+  await page.getByRole('button',{name:'安装更新'}).waitFor();
+  assert.equal(calls.filter(c=>c==='androidDownload').length,2);
+  assert.equal(calls.filter(c=>c==='androidInstall').length,1);
   assert.equal(calls.includes('iosCatalog'),false);
   assert.deepEqual(errors,[]);
 });

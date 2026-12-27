@@ -57,6 +57,21 @@ test('monitor HTTP access, real host measurement, manager preferences, revision 
   restarted.close();
 });
 
+test('daily speech monitor schedules the next check at the end of its 24 hour reading', async t => {
+  const {w} = team(t);
+  const now = Date.now();
+  const m = new Monitors(w,[{id:'speech',kind:'service',provider:'doubao',name:'Speech'}],
+    async()=>{throw Error('unused');},()=>now);
+  t.after(()=>m.close());
+  m.speechProbe = async()=>({kind:'service',provider:'doubao',state:'verified'});
+  const item = () => m.page(administrator).items.find(i=>i.id==='speech')!;
+  m.command(administrator,{kind:'save',id:'enable',target:'speech',revision:item().revision,...settings,interval:86400});
+  m.tick();
+  await until(()=>!item().checking);
+  assert.equal(item().nextAt,now+86_400_000);
+  assert.equal(item().expiresAt,item().nextAt);
+});
+
 test('deferred speech probes retain only unexpired evidence and retry without a full interval', async t => {
   const { w } = team(t);
   let now = Date.now(), busy = true;

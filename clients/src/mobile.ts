@@ -1,3 +1,4 @@
+import { androidUpdates } from './androidUpdates.ts';
 import { encode } from './files.ts';
 import { registerPlugin } from '@capacitor/core';
 import {
@@ -15,6 +16,7 @@ import { tr } from './locale.ts';
 import type { VoiceInput } from './speech.ts';
 
 type Event =
+  | { kind: 'updateProgress'; percent:number }
   | { kind: 'back' }
   | Extract<Frame, { kind: 'lifecycle' | 'openInbox' | 'memoryWarning' }>
   | {
@@ -191,7 +193,10 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'),
     timer = undefined;
     if (entries.length) emit({ kind: 'batch', key, entries: entries.splice(0) });
   }
+  const updates = kind==='android' ? androidUpdates(call) : undefined;
   const listening = native.addListener('frame', (event) => {
+    if (event.kind==='updateProgress') return updates?.progress(event.percent);
+    if (event.kind==='lifecycle' && event.active) updates?.resume();
     if (event.kind === 'back') {
       const choice = kind === 'android' && typeof document !== 'undefined' && document.querySelector<HTMLDialogElement>('dialog.android-choice[open]');
       if (choice) return choice.close();
@@ -241,6 +246,7 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'),
     historyCache: (command, deviceId, instanceId) => cache('historyCache', command, { deviceId, instanceId }),
     saveFile: (name, bytes) => call('saveFile', { name, content: encode(bytes) }),
     ...(kind === 'ios' ? { iosCatalog: () => call<import('./iosUpdates.ts').IOSVersion>('iosCatalog') } : {
+      ...updates!.bridge,
       onBack(handler: () => boolean) {
         back = handler;
         return () => { if (back === handler) back = undefined; };

@@ -132,6 +132,8 @@ v0.4.4、v0.4.5、v0.4.6 未向客户端发布，原标签不再复用。0.4.5 �
 
 [0.6.24](release-0.6.24.md) 联合更新 Windows、iOS 和 Linux Server。支持多条引用、iOS 消息选段复制与引用，调整手机消息菜单与键盘交互。沿用协议 1 和现有数据库。
 
+[0.6.37](release-0.6.37.md) 发行 Windows 和 iOS。Android 仅供试装，Linux Server 保持原版。后续 Android 独立发布使用 android-vX.Y.Z 和 BotMeld-X.Y.Z-android.apk，正式公开且不设 Latest，保留同一应用签名并提高 versionCode。
+
 [0.6.36](release-0.6.36.md) 单独发布 iOS。修复前台重连时的会话跳动，保留已展开的历史和阅读位置。沿用协议 1，Windows 和 Server 仍为 0.6.35。
 
 [0.6.35](release-0.6.35.md) 联合更新三端。完善记忆提案、成员指令与形象配置，支持只读预览 Codex 压缩历史，修复移动端审批和语音输入。协议 1，Server 新增记忆提案表。

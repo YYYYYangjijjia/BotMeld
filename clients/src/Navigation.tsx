@@ -674,6 +674,7 @@ function MobileAccount() {
         <Row icon={History} titleText={tr('独立对话与归档')} aria-label={tr('独立对话与归档')}
           detail={String(quick)} onClick={() => open({ kind: 'history' })} />
         <CacheSettingsLink summary />
+        {window.botmeld?.kind==='android' && <UpdateEntry />}
         <Row icon={Settings2} titleText={tr('设置')} aria-label={tr('设置')}
           detail={language} onClick={() => open({ kind: 'settings' })} />
       </div>

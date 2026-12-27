@@ -11,9 +11,8 @@
 | `capability_search` | 根据任务描述找工具、方法和协作者。返回的负责人可用于派工。详见[检索、权限和失效](capability-discovery.md) |
 | `work_capabilities({provider?, offset?})` | 核对可用引擎、登录、模型及强度，每个引擎每页至多 16 个模型。能力探测不消耗模型轮次，不保证配额 |
 | `bot_appearance`、`bot_propose`、`bot_proposals` | 常驻助手可查询[形象目录](companion-studio.md#bot-选配)，提出、查阅、换版或撤回[自己的建员提案](team-awareness.md)。创建仍需用户确认 |
-| `work_bot_profile` | 仅项目 Lead 按用户直接要求查询本项目其他常驻 Bot。传 `work_list.directory.bots` 的成员 ID，返回角色、完整工作指令、派工偏好、形象、版本及各字段最近修改来源 |
-| `bot_style_self` | Global Bot 和项目 Lead 按当前用户直接要求修改自己的形象。只接收操作键和形象，不能指定成员、改指令或更换引擎 |
-| `work_configure_bot` | 同一 Lead 入口，传 `memberId` 和操作键 `key`，可单独修改空闲成员的形象，或修改角色、工作指令、派工偏好、引擎、模型和思考强度 |
+| `work_bot_profile` | 按当前用户直接要求读取自身配置，项目 Lead 也可读取本项目其他常驻 Bot 的配置。使用成员 ID |
+| `work_configure_bot` | 传 `memberId` 和操作键 `key`。Global Bot 可修改自己的名称、角色、指令、派工偏好、形象、引擎、模型和思考强度。引擎配置从下一轮生效。项目 Lead 可修改自己的形象，原有同项目空闲成员配置范围保持不变 |
 | `work_archive_worker` | 用 `work_list.workers` 中的 `id` 作为 `workerId`，传入操作键 `key`。仅在用户直接要求归档时设置 `userRequested: true`。一次归档一名空闲 Worker，检查回执的 `archived`。 |
 | `work_delegate`、`work_assign` | 新 Worker 可指定 `workerProvider`、`workerModel`、`workerEffort`，复用已有成员时保留其配置。委托另一位 Bot 时指定 `ownerId`，由接手方决定如何执行。用户指定的引擎不可用要报告缺口 |
 | 任务材料及工具 | 委派时以 `attachmentIds` 选择有权使用的来源附件。直接分派 Worker 可指定 `skillIds` 和 `toolIds`，分别最多 12 和 16 个。跨 Bot 委托不转授这些工具。版本变化、撤权或任务结束后重新校验 |
@@ -25,7 +24,11 @@
 
 允许清理语气词、纠正语音转写错误、根据上下文补全指代。原话始终由 Server 按当前输入版本取得，保留在原消息中。提供改写时，独立核验最多参考同一会话前 3 条可见消息各自末尾 480 字符，不能从中新增义务。每次仅写一行，最长 320 字符。已有相同要求返回 `unchanged`，相近要求优先更新已有整行。自动记忆整理和项目笔记仍走各自的规则。
 
-### Lead 核对和修改成员配置
+### 成员配置和权限原则
+
+尽量开放已有授权范围内的能力。新操作优先复用现有身份、项目范围和配置入口，避免新增权限层级、重复开关与重复确认。由 Server 统一校验调用者、当前指令来源、目标范围及状态，保留必要的审计、撤权和受保护操作确认。
+
+### 核对和修改成员配置
 
 先调用 `work_bot_profile` 读取目标当前配置。成员创建后指令可能已改动，建员提案只反映当时的决定。按需把 `title`、`instructions`、`delegation` 的完整新值与 `profileVersion` 交给 `work_configure_bot`。省略字段保持原值，显式传 `null` 清空。版本变化时重读后再决定保留、合并或覆盖，使用最新版本和新的操作键，无需额外确认。
 
