@@ -22,19 +22,6 @@ public class UpgradeTest {
         fail(error);
     }
 
-    @Test public void verifyUpdateIdentity() throws Exception {
-        var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        var pm = context.getPackageManager();
-        var current = pm.getPackageInfo(context.getPackageName(), android.content.pm.PackageManager.GET_SIGNATURES);
-        var apk = pm.getPackageArchiveInfo(context.getApplicationInfo().sourceDir, android.content.pm.PackageManager.GET_SIGNATURES);
-        var candidate = new AppUpdates.Candidate(apk.versionName,apk.versionCode,"",1,"");
-        assertThrows(java.io.IOException.class,()->AppUpdates.validate(current,apk,candidate));
-        current.versionCode--;
-        AppUpdates.validate(current,apk,candidate);
-        apk.signatures = null;
-        assertThrows(java.io.IOException.class,()->AppUpdates.validate(current,apk,candidate));
-    }
-
     @Test public void pairingPage() throws Exception {
         try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
             String query = "!!(window.Capacitor?.getPlatform() === 'android' && " +

@@ -31,7 +31,7 @@ check_version() {
 }
 instrument() {
   local result
-  result=$(adb shell am instrument -w -e class "$app.UpgradeTest#$1" -e phase "$2" \
+  result=$(adb shell am instrument -w -e class "$app.${3:-UpgradeTest}#$1" -e phase "$2" \
     "$app.test/androidx.test.runner.AndroidJUnitRunner")
   echo "$result"
   grep -Fq 'OK (1 test)' <<< "$result"
@@ -56,7 +56,7 @@ adb install "$candidate"
 check_version "$new"
 adb shell pm grant "$app" android.permission.CAMERA
 instrument pairingPage clean
-instrument verifyUpdateIdentity clean
+instrument verifyUpdateIdentity clean UpdateIdentityTest
 instrument encryptedIdentityAndDraft seed
 adb uninstall "$app.test"
 adb uninstall "$app"
