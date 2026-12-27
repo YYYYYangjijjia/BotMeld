@@ -493,7 +493,9 @@ body:has(> #root > .shell[data-caption]) {
 }
 .search-bar svg {
   position: absolute;
-  top: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
   left: 12px;
   color: var(--dim);
 }

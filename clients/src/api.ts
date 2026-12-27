@@ -94,6 +94,7 @@ export type Home = Snapshot & {
   projectDirectories?: boolean;
   projectFolders?: Record<string, { id:string; name:string }[]>;
   petAccessories?: boolean;
+  petCatalog?: ReturnType<typeof workspace>['petCatalog'];
   serverPresets?: boolean;
   presetsVersion?: number;
   sourceLinks?: ReturnType<typeof workspace>['sourceLinks'];

@@ -6,6 +6,65 @@ import { until } from './util.ts';
 import { modelDefaults } from '../src/work/model-defaults.ts';
 import { workspace } from '../src/workspace.ts';
 import { workTools } from '../src/work/tools.ts';
+import { accessories, companions } from '../src/work/companions.ts';
+
+test('Lead can mix independent avatar parts or update just one in a project without changing engines', async t => {
+  const { cmd, l, script, app } = team(t);
+  await app.inspect();
+  cmd('global', 'bot', { name: 'Atlas' });
+  const lead = cmd('global', 'project', { projectId: 'study', name: 'Study' });
+  const { memberId } = cmd('global', 'access', { projectId: 'study', mode: 'join' });
+  const catalog = JSON.parse(await script('global', 'bot_appearance', {}));
+  assert.deepEqual(catalog.shapes.map((p: { kind: string }) => p.kind), companions.map(p => p.kind));
+  assert.deepEqual(catalog.items, accessories);
+  const before = l.appearance(l.bot('global'));
+  const change = (pet: object, other = {}) => script(lead.sessionId, 'work_configure_bot',
+    {key:'look', memberId, pet, ...other});
+  const mixed = { kind: 'koala', color: '#91Ab02', item: 'specs' };
+  assert.deepEqual(JSON.parse(await change(mixed)).pet, mixed);
+  assert.deepEqual(JSON.parse(await change({color:'#030405'})).pet, {...mixed, color:'#030405'});
+  assert.deepEqual(JSON.parse(await change({item:'none'})).pet, {...mixed, color:'#030405', item:'none'});
+  assert.match(await change({kind:'bad'}), /invalid_appearance/);
+  assert.match(await change({color:'url(x)'}), /invalid_appearance/);
+  assert.match(await change({item:'hat'}), /invalid_option/);
+  assert.match(await change({kind:'cat', raw:'svg'}), /unknown_field/);
+  assert.match(await change({kind:'cat'}, {model:'missing'}), /unknown_model|catalog|unsupported/);
+  assert.deepEqual(l.bot(memberId!).pet, {...mixed, color:'#030405', item:'none'});
+  assert.equal(l.bot(memberId!).provider, undefined);
+  assert.deepEqual(l.appearance(l.bot('global')), before);
+  assert.match(await change(mixed, {memberId:lead.memberId}), /invalid_target/);
+});
+
+test('Lead sees current local instructions and can deliberately replace a newer manual change after reading it', async t => {
+  const {cmd, script, l, app} = team(t);
+  await app.inspect();
+  cmd('global','bot',{name:'Global', instructions:'private outside project'});
+  const lead = cmd('global','project',{projectId:'study',name:'Study'});
+  const {memberId} = cmd('global','access',{projectId:'study',mode:'join'});
+  const read = () => script(lead.sessionId,'work_bot_profile',{memberId});
+  const edit = (args: object) => script(lead.sessionId,'work_configure_bot',{key:'edit',memberId,...args});
+  assert.equal(JSON.parse(await read()).instructions,'');
+  cmd(l.bot(memberId!).sessionId,'profile',{instructions:'new manual edit',delegation:'keep this'});
+  assert.match(await edit({profileVersion:1, instructions:'stale'}),/stale_profile/);
+  const current = JSON.parse(await read());
+  assert.equal(current.instructions,'new manual edit');
+  assert.equal(current.lastEdits.instructions.by,'user');
+  assert.ok(current.lastEdits.instructions.at);
+  assert.equal(current.profileVersion,2);
+  const result = JSON.parse(await edit({profileVersion:2,title:'审稿',instructions:'新职责'}));
+  assert.equal(result.profileVersion,3);
+  assert.equal(JSON.stringify(result).includes('新职责'),false);
+  const updated = JSON.parse(await read());
+  assert.equal(updated.title,'审稿');
+  assert.equal(updated.instructions,'新职责');
+  assert.equal(updated.lastEdits.instructions.by,'lead');
+  assert.equal(updated.lastEdits.delegation.by,'user');
+  assert.equal(updated.delegation,'keep this');
+  assert.equal(l.bot('global').instructions,'private outside project');
+  assert.match(await script(lead.sessionId,'work_bot_profile',{memberId:'global'}),/invalid_target/);
+  assert.match(await edit({profileVersion:3, instructions:'api_key=test-value'}),/invalid_text/);
+  assert.throws(() => cmd(l.bot(memberId!).sessionId,'profile',{profileVersion:2,title:'stale'}),/stale_profile/);
+});
 
 test('project Lead configures one project Bot, including a joined identity, on its next turn', async t => {
   const { cmd, l, script, chat, replies, state, app } = team(t, {
@@ -63,6 +122,7 @@ test('Lead configuration is scoped to other current Bots and cannot be forged as
   for (const id of ['private', peer.memberId!, worker.workerId!]) {
     const m = l.member(id);
     assert.ok(!workTools(w, m, l.state(m.sessionId)!).some(t => t.name === tool));
+    assert.ok(!workTools(w, m, l.state(m.sessionId)!).some(t => t.name === 'work_bot_profile'));
   }
   const configure = (memberId: unknown) => script(lead.sessionId, tool, { key:'change', memberId, model:'small' });
   for (const id of [lead.memberId, other.memberId, 'private', worker.workerId])

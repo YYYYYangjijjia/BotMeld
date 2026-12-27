@@ -141,6 +141,40 @@ test('cold inbox tap, stream replacement, background, keyed audio commands and f
   send({ kind: 'lifecycle', active: false });
   assert.deepEqual(frames.at(-1), { kind: 'lifecycle', active: false });
 });
+test('mobile dictation paces a slow handshake backlog, sends finish last and drops cancelled audio', async () => {
+  const {commands,send,platform} = phone();
+  const voice = platform.voice!;
+  async function enqueue(id: string, count: number) {
+    await voice({id,action:'open',hotwords:[],projectHotwords:[],useHotwords:false});
+    const event = {kind:'socket',name:'speech',key:id} as const;
+    for (let i=0; i<count; i++)
+      await voice({id,action:'audio',bytes:new Uint8Array(3200).fill(i)});
+    await voice({id,action:'finish'});
+    send({...event,state:'ready'});
+    const start = performance.now();
+    send({...event,state:'data',text:'{"kind":"ready"}'});
+    return start;
+  }
+  const start = await enqueue('slow', 18);
+  const packets = (id:string) => commands.filter(c=>c.key===id && typeof c.bytes==='string');
+  try {
+    await until(()=>packets('slow').length>0);
+    assert.ok(packets('slow').length < 18);
+    await until(()=>commands.some(c=>c.line==='{"kind":"finish"}'),4000);
+    assert.ok(performance.now()-start >= 1300);
+    assert.deepEqual(packets('slow').map(p=>atob(String(p.bytes)).charCodeAt(0)), Array.from({length:18},(_,i)=>i));
+  } finally {
+    await voice({id:'slow',action:'cancel'});
+  }
+  await enqueue('aborted', 10);
+  await until(()=>packets('aborted').length>0);
+  await voice({id:'aborted',action:'cancel'});
+  const sent = packets('aborted').length;
+  await new Promise(resolve=>setTimeout(resolve,140));
+  assert.equal(packets('aborted').length,sent);
+  assert.equal(commands.some(c=>c.key==='aborted' && c.line==='{"kind":"finish"}'),false);
+});
+
 test('mute wins over overrides and an offline backlog does not trickle in after reconnect', () => {
   const p = { enabled: false, defaultEnabled: false, bots: { a: true } };
   assert.equal(permits(p, 'a'), false);

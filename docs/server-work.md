@@ -10,15 +10,25 @@
 | --- | --- |
 | `capability_search` | 根据任务描述找工具、方法和协作者。返回的负责人可用于派工。详见[检索、权限和失效](capability-discovery.md) |
 | `work_capabilities({provider?, offset?})` | 核对可用引擎、登录、模型及强度，每个引擎每页至多 16 个模型。能力探测不消耗模型轮次，不保证配额 |
-| `work_configure_bot` | 仅项目 Lead 响应当前用户的直接要求。将 `work_list.directory.bots` 中成员的 `id` 作为 `memberId`，传入操作键 `key`，修改本项目另一位空闲 Bot 的 `provider`、`model` 或 `effort`，下轮生效。 |
+| `bot_appearance`、`bot_propose`、`bot_proposals` | 常驻助手可查询[形象目录](companion-studio.md#bot-选配)，提出、查阅、换版或撤回[自己的建员提案](team-awareness.md)。创建仍需用户确认 |
+| `work_bot_profile` | 仅项目 Lead 按用户直接要求查询本项目其他常驻 Bot。传 `work_list.directory.bots` 的成员 ID，返回角色、完整工作指令、派工偏好、形象、版本及各字段最近修改来源 |
+| `work_configure_bot` | 同一 Lead 入口，传 `memberId` 和操作键 `key`，可单独修改空闲成员的形象，或修改角色、工作指令、派工偏好、引擎、模型和思考强度 |
 | `work_archive_worker` | 用 `work_list.workers` 中的 `id` 作为 `workerId`，传入操作键 `key`。仅在用户直接要求归档时设置 `userRequested: true`。一次归档一名空闲 Worker，检查回执的 `archived`。 |
 | `work_delegate`、`work_assign` | 新 Worker 可指定 `workerProvider`、`workerModel`、`workerEffort`，复用已有成员时保留其配置。委托另一位 Bot 时指定 `ownerId`，由接手方决定如何执行。用户指定的引擎不可用要报告缺口 |
 | 任务材料及工具 | 委派时以 `attachmentIds` 选择有权使用的来源附件。直接分派 Worker 可指定 `skillIds` 和 `toolIds`，分别最多 12 和 16 个。跨 Bot 委托不转授这些工具。版本变化、撤权或任务结束后重新校验 |
-| `profile_read`、`profile_update` | 仅当前 Bot 的 `instructions` 或 `delegation`。提交已读版本，新增使用本轮直接人类要求的原文，替换须给出原整行 `previous`，删除另设 `remove`。不接受整份配置覆盖、权限提升或引用他人指令 |
+| `profile_read`、`profile_update` | 当前 Bot 的 `instructions` 或 `delegation`。提交已读版本和字段。可用 `replacement` 提供整理后的单条要求，省略时使用当前原话并合并换行。替换须给出原整行 `previous`，删除另设 `remove` 并省略 `replacement`。不接受整份配置覆盖、权限提升或引用他人指令 |
 
 多模型独立审阅每个引擎一个新任务、独立会话和操作键。只分发共同的原始材料。入口 Bot 立即返回聊天，按异步回报检查缺失、失败和分歧。对已收到的报告单独验收。新建 Worker 的临时显示状态与原生会话持久化分别决定，见[运行时约束](work-continuity.md)。
 
-工作偏好以来源消息和版本去重。Codex 和 Claude Code 通过无工具的独立核验确认持久修改意图。Antigravity 留给人类在原消息旁确认。返回 `pending` 时不得宣称已生效。聊天页的 `profileChanges` 展示差异和可操作状态。撤回或更正来源时，只能回退仍是最新的变更，禁止覆盖后续人工修改。新规则在下一独立轮次生效，当前明确要求优先。偏好不增加授权。
+工作偏好以来源消息和版本去重。Codex 和 Claude Code 通过无工具的独立核验确认持久修改意图。Antigravity 留给人类在原消息旁确认。返回 `pending` 时不得宣称已生效。聊天页的 `profileChanges` 展示差异和可操作状态。工作指令和派工偏好可通过 `profile_update(review=true)` 主动要求人工确认，核验无法辨明长期意图时也可由 Bot 用这一方式提交整理后的内容。与[项目记忆](memory.md)共用提案卡，标明仅适用于哪位助手。人工确认仍检查来源和版本，能撤销最近一次变更。撤回或更正来源时，只能回退仍是最新的变更，禁止覆盖后续人工修改。新规则在下一独立轮次生效，当前明确要求优先。偏好不增加授权。
+
+允许清理语气词、纠正语音转写错误、根据上下文补全指代。原话始终由 Server 按当前输入版本取得，保留在原消息中。提供改写时，独立核验最多参考同一会话前 3 条可见消息各自末尾 480 字符，不能从中新增义务。每次仅写一行，最长 320 字符。已有相同要求返回 `unchanged`，相近要求优先更新已有整行。自动记忆整理和项目笔记仍走各自的规则。
+
+### Lead 核对和修改成员配置
+
+先调用 `work_bot_profile` 读取目标当前配置。成员创建后指令可能已改动，建员提案只反映当时的决定。按需把 `title`、`instructions`、`delegation` 的完整新值与 `profileVersion` 交给 `work_configure_bot`。省略字段保持原值，显式传 `null` 清空。版本变化时重读后再决定保留、合并或覆盖，使用最新版本和新的操作键，无需额外确认。
+
+`lastEdits` 按字段记录最近一次变动的版本、毫秒时间和来源。`user` 表示用户手动修改，`lead` 表示协调者修改，`self` 表示本人通过对话更新，`undo` 表示回退。没有记录时来源未知。共享事件只记录修改者、字段名及版本。Lead 读取范围不包含私聊、记忆、凭据或全局身份的指令，工作指令不会改变工具授权。与引擎一同提交时任一项校验失败都会回滚。
 
 ### Worker 归档
 
@@ -66,6 +76,7 @@
 1. 用 `GET /v1/requests?sessionId=...` 取入口待办。`scope=related` 取经手者和执行者的未结请求。`scope=history` 按最近一次变更序号增量取历史，支持 `after`。可按 `projectId`、`taskId`、`requestId` 过滤。通知跳转用 `sessionId`、`scope=history` 和 `requestId` 精确查当前状态。历史页过滤后即使为空，若 `more=true` 仍按返回的 `after` 继续。读取不唤醒模型。`path` 从执行会话到当前有权入口，`executorSession` 始终指向真实执行者。请求关联任务时还会给出 `taskId`、`taskVersion`、`run` 和范围。
 2. 用 `GET /v1/requests/counts` 取 `sessions`、`projects`、`total`。上述例子的两个 Worker 分别提问和审批，得到 Alice 2、项目 2、总计 2。缺项按 0 处理。无需自动展开 Worker。`GET /v1/inbox` 返回同一 `requestId`，`requestRevision` 用于答题，收件箱自己的 `revision` 只用于已读和通知回执。
 3. 入口卡片提交 `POST /v1/commands`。`sessionId` 填实际作答入口，服务端自行找到目标原生调用。`requestId`、`revision` 都从当前卡片取得。多题使用各自的题目 ID，只有 `allowOther` 为真才可提交选项之外的答案。批准、拒绝或取消必须显式选择本次申请支持的操作。
+   客户端收到成功回执或匹配的 `input.answered` 后，立即从待办和收件箱移除该 `requestId` 与 `revision` 对应的审批，并关闭对应弹窗。请求过期或版本失效也只移除旧版，后台继续同步。权限不足、超时等失败保留待办直至服务端确认。待办更新无需等待收件箱全部分页。
 4. 正常输入框处于“回复问题”状态时，使用 `POST /v1/messages` 和 `kind: "reply"`。只处理单题。省略请求 ID 时仅允许当前入口恰有一道可回答的问题，其他情况返回 `clarification_required`。离线草稿必须保留明确的请求 ID 和版本，重连时先核对。普通聊天不走答题接口。输入“好的”“批准”或转述某个决定都不会授权。
 5. 监听 `session.request`、`task.access` 及设备撤销事件。收到变更或重连时按事件游标补齐，并重查入口计数和卡片。权限变化时丢弃旧链接及缓存。审批原始 RPC、引擎原生线程编号和设备凭据都不交给客户端。所有配对端当前属于同一位用户，完整回放仅面向该用户。Bot 工具另按角色、委派和授权过滤。
 

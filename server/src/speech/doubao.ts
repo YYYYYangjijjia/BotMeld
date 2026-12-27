@@ -48,8 +48,9 @@ export function providerError(error: unknown) {
     case 'insufficient_balance':
       return 'speech_quota';
     case 'rate_limit_error':
+      return 'speech_provider_limited';
     case 'server_overloaded':
-      return 'speech_rate_limited';
+      return 'speech_provider_busy';
     case 'empty_audio':
       return 'speech_no_audio';
     case 'invalid_audio':
@@ -158,7 +159,7 @@ export function checkSpeech(
         finish(
           reason === 'speech_auth'
             ? 'auth'
-            : reason === 'speech_rate_limited'
+            : reason === 'speech_provider_limited' || reason === 'speech_provider_busy'
               ? 'limited'
               : reason === 'speech_quota'
                 ? 'quota'

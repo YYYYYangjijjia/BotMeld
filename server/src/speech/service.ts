@@ -118,7 +118,7 @@ class Dictation {
         status === 401 || status === 403
           ? 'speech_auth'
           : status === 429
-            ? 'speech_rate_limited'
+            ? 'speech_provider_limited'
             : 'speech_open_failed',
       );
       response.destroy();
@@ -167,7 +167,7 @@ class Dictation {
     this.bytes += chunk.length;
     if (this.bytes > 300 * 32000) return this.stop('speech_duration');
     if (this.bytes > 32 * (elapsed + 1500) || ++this.frames > 150 + elapsed / 10)
-      return this.stop('speech_rate_limited');
+      return this.stop('speech_audio_rate');
     if (this.upstream?.readyState !== WebSocket.OPEN || this.upstream.bufferedAmount > 256 * 1024)
       return this.stop('speech_incomplete');
     if (!this.paused) this.timeout(15000);
@@ -291,9 +291,10 @@ export class SpeechService {
   accept(peer: Peer, client: WebSocket) {
     client.on('error', () => client.terminate());
     if (this.active.size >= 3 || this.active.has(peer.id)) return finish(client, 'speech_busy');
-    const now = Date.now();
-    const starts = (this.starts.get(peer.id) ?? []).filter((t) => now - t < 60_000);
-    if (starts.length >= 10) return finish(client, 'speech_rate_limited');
+    // Only guard rapid reconnect loops. Short utterances have no minute quota.
+    const now = performance.now();
+    const starts = (this.starts.get(peer.id) ?? []).filter(t => now - t < 5000);
+    if (starts.length >= 10) return finish(client, 'speech_device_limit');
     this.starts.set(peer.id, [...starts, now]);
     this.checking?.abort();
     this.active.set(

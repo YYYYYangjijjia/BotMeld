@@ -146,11 +146,13 @@ function Workspace(props: Props) {
   useEffect(() => {
     if (data.status !== 'ready') return;
     stackTo((pages) => {
-      const page = pages.at(-1);
-      if (page?.kind !== 'issue' || page.issue.phase !== 'open' || page.issue.request.kind !== 'approval')
-        return pages;
-      return data.issues.some(i => i.requestId === page.issue.requestId && i.available && !i.automatic &&
-        i.revision === page.issue.revision) ? pages : pages.slice(0, -1);
+      const remaining = pages.filter(page => {
+        if (page.kind !== 'issue' || page.issue.phase !== 'open' || page.issue.request.kind !== 'approval')
+          return true;
+        return data.issues.some(i => i.requestId === page.issue.requestId && i.available && !i.automatic &&
+          i.revision === page.issue.revision);
+      });
+      return remaining.length === pages.length ? pages : remaining;
     });
   }, [data.issues, data.status]);
   const api = client.api;

@@ -32,6 +32,7 @@ function page(sessionId: string, count = 1): Timeline {
     skillChanges: [],
     serviceChanges: [],
     botProposals: [],
+    memoryProposals: [],
     profileChanges: [],
     messages: Array.from({ length: count }, (_, i) => ({
       seq: i + 1,
@@ -94,7 +95,13 @@ test('native disk cache restores by identity, clears by Bot or project and leave
   const { cache, previews, members, host } = await fixture(t);
   const previewKey = 'f'.repeat(64);
   await previews({ kind: 'write', key: previewKey, bytes: new Uint8Array([1, 2]) });
-  for (const m of members) cache.save(m.id, page(m.id));
+  for (const m of members) cache.save(m.id, {
+    ...page(m.id),
+    memoryProposals: [{
+      id: 'proposal', messageId: '0', sourceVersion: 1, projectId: 'lab', botId: m.id, epoch: 0,
+      text: 'unconfirmed', status: 'pending', previous: undefined, outdated: false,
+    }],
+  });
   const saved = await cache.directory(members);
   assert.equal(saved.items.length, 3);
   assert.equal(saved.limitMiB, 256);

@@ -123,19 +123,11 @@ export function Question({ issue }: { issue: Issue }) {
   const action = (answer: unknown) => {
     if (disabled) return;
     void run(async () => {
-      try {
-        await api.post('command', {
-          kind: 'answer',
-          sessionId: target,
-          requestId: i.requestId,
-          revision: i.revision,
-          answer,
-        });
-      } finally {
-        client.scheduleAttention();
-      }
+      await client.answerRequest(i, target, answer);
       finish(true);
-      back();
+      // Approval sheets follow the pending revision. A late receipt must
+      // never pop a different sheet the user has since opened.
+      if (q.kind !== 'approval') back();
     }, tr('已提交，可在收件箱查看处理状态'));
   };
   function choose(id: string, value: string) {

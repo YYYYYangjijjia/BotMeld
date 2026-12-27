@@ -7,6 +7,7 @@ import { Icon } from './shared.tsx';
 import { PhoneVoice } from './PhoneVoice.tsx';
 import { appendVoice, chord, insertVoice, voiceSettings } from './speech.ts';
 import { recordVoice, type Phase } from './recording.ts';
+import { explain } from './errors.ts';
 import './voice.css';
 
 type Props = {
@@ -19,6 +20,12 @@ type Props = {
   mobileSend?: () => void;
   disabled?: boolean;
 };
+
+function interrupted(reason: string) {
+  return ['speech_device_limit','speech_provider_limited','speech_provider_busy','speech_audio_rate'].includes(reason)
+    ? tr('{0} 已保留听写草稿。', explain(reason))
+    : tr('听写中断，已保留未确认的文字');
+}
 const hints: Record<Phase, string> = translated({
   starting: '正在连接',
   recording: '听写中',
@@ -120,7 +127,7 @@ export function useVoice({
                 const latest = live.drafts[draftKey];
                 const full = appendVoice(latest?.text ?? '', text);
                 client.draft(draftKey, full, latest?.quotes, latest?.paste);
-                if (reason) say(tr('听写中断，已保留未确认的文字'));
+                if (reason) say(interrupted(reason));
                 else if (full.length > field.maxLength) say(tr('草稿超出长度限制，请删减后发送'));
                 else if (auto) {
                   if (
@@ -176,7 +183,7 @@ export function useVoice({
                 selection.current = { field, key: draftKey, value: full, from: end, to: end, scroll: true };
                 client.draft(draftKey, full, draft?.quotes, draft?.paste);
                 if (!within) say(tr('草稿超出长度限制，请删减后发送'));
-                if (reason) say(tr('听写中断，已保留未确认的文字'));
+                if (reason) say(interrupted(reason));
               }
             } else if (reason && reason !== 'speech_cancelled') {
               if (reason === 'speech_not_configured' || reason === 'speech_disabled') open({ kind: 'voice' });

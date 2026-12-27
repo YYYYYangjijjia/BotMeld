@@ -186,3 +186,15 @@ test('managed pre-catalog threads get the current delegate and assign schemas on
   const current = await open(t, { nativeId: 'current', resumeTools: [...saved, 'work_capabilities'], tools });
   assert.equal(await current.ask('list'), '');
 });
+
+test('pre-studio Codex sessions can discover current proposal, configuration and rewrite schemas', async t => {
+  const saved = ['bot_propose', 'work_configure_bot', 'profile_update', 'memory_write'];
+  const names = [...saved, 'bot_appearance'];
+  const tools: LocalTool[] = names.map(name => ({
+    name, description: name, inputSchema: { type:'object', properties:{} }, async run() { return ''; },
+  }));
+  const old = await open(t, { nativeId: 'older', resumeTools: ['botmeld_ask', ...saved], tools });
+  assert.equal(await old.ask('list'), [...names].sort().join(','));
+  const current = await open(t, { nativeId: 'current', resumeTools: ['botmeld_ask', ...names], tools });
+  assert.equal(await current.ask('list'), '');
+});

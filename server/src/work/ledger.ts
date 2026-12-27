@@ -1,4 +1,5 @@
 import { effectiveMember, type ModelDefaults } from './model-defaults.ts';
+import { defaultPet } from './companions.ts';
 import { Fault, safeId } from '../common.ts';
 import type { Ref } from '../commands.ts';
 import type { State, Store } from '../store.ts';
@@ -18,7 +19,7 @@ import {
 
 type Row = Record<string, unknown>;
 const decode = <T>(row?: Row): T | undefined => (row ? (JSON.parse(String(row.data)) as T) : undefined);
-export const fallback: Pet = { kind: 'bear', color: '#79a6a0' };
+export const fallback: Pet = defaultPet;
 export type RuntimeState = (sessionId: string) => State | undefined;
 
 // Keep the canonical task in its owner's scope. Lists in other scopes are

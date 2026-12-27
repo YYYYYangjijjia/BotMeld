@@ -1,4 +1,5 @@
 import { serverVersion } from './version.ts';
+import { petCatalog } from './work/companions.ts';
 import { quoteExcerptLimit } from './commands.ts';
 import { visibleMessage as visible } from './messages.ts';
 import { inputText } from './common.ts';
@@ -92,6 +93,7 @@ export function workspace(app: Runtime, device = 'server') {
     sourceLinks: app.independent.links(),
     quickArchiveDays: app.quick.days(),
     petAccessories: true,
+    petCatalog,
     projects,
     members: [...members.filter((m) => m.departure !== 'left'), ...direct],
     counts,
@@ -252,6 +254,8 @@ export function timeline(app: Runtime, sessionId: string, before: number, limit:
     serviceChanges:app.work.connections?.feedback(sessionId,page.messages.map(m=>m.id)),
     botProposals: app.work.proposals.page(sessionId,page.messages) as
       ReturnType<typeof app.work.proposals.page> | undefined,
+    memoryProposals: app.notes.page(sessionId, page.messages) as
+      ReturnType<typeof app.notes.page> | undefined,
     profileChanges: app.work.preferences.page(sessionId,page.messages) as
       ReturnType<typeof app.work.preferences.page> | undefined,
     tools: [...tools.values()],

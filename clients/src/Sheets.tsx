@@ -350,7 +350,7 @@ function Past({ read }: { read: Attention[] }) {
 }
 
 function Inbox() {
-  const { home, pending, data, client, api, online, open, say } = useUI();
+  const { home, pending, data, client, online, open, say } = useUI();
   const { busy, run } = useAction();
   const [history, past] = useState(false);
   const proposals = data.account?.manage && !!home.protectedServices?.pending;
@@ -372,21 +372,20 @@ function Inbox() {
       client.snapshot().status === 'ready';
     const count = await client.markInbox(unread, 'readMany');
     let approved = 0;
-    try {
-      for (const i of approvals) {
-        if (!valid()) break;
-        if (!client.snapshot().issues.some(q=>q.requestId === i.requestId && q.revision === i.revision &&
-            q.available && !q.automatic && q.commandGrant === i.commandGrant)) continue;
-        try {
-          await api.post('command', {kind:'answer', sessionId:i.sessionId, requestId:i.requestId,
-            revision:i.revision, answer:{decision:'accept'}});
-          approved++;
-        } catch (e) {
-          if (!['stale_request','request_expired'].includes(code(e))) throw e;
-        }
+    // Both operations schedule reconciliation. Close on the last receipt,
+    // without waiting for another full inbox download.
+    for (const i of approvals) {
+      if (!valid()) break;
+      if (!client.snapshot().issues.some(q=>q.requestId === i.requestId && q.revision === i.revision &&
+          q.available && !q.automatic && q.commandGrant === i.commandGrant)) continue;
+      try {
+        await client.answerRequest(i, i.sessionId, {decision:'accept'});
+        approved++;
+      } catch (e) {
+        if (!['stale_request','request_expired'].includes(code(e))) throw e;
       }
-      say(tr('已读 {0} 条，已批准 {1} 项，未处理 {2} 项',count,approved,approvals.length-approved));
-    } finally { await client.refreshAttention(); }
+    }
+    say(tr('已读 {0} 条，已批准 {1} 项，未处理 {2} 项',count,approved,approvals.length-approved));
   };
   const apply = () => {
     if (!approvals.length) return void run(()=>all(()=>true));

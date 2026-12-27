@@ -1,3 +1,4 @@
+import { timeline } from '../src/workspace.ts';
 import { DreamPolicy } from '../src/dream-policy.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -203,7 +204,7 @@ test('project memory writes bind one instruction to one note and recheck the sou
   assert.equal(app.notes.list(project).items.length, 1);
   app.notes.save({ ...project, memoryId: JSON.parse(saved).memoryId, version: 1, remove: true });
   await assert.rejects(writer.run({ text }, signal), /stale_memory/);
-  const stale = app.notes.writer(state, direct, async () => {
+  const stale = app.notes.writer(state, () => ({ ...direct(), text: '请记下刚才的计划' }), async () => {
     ref.version++;
     return { allow: true };
   });
@@ -214,6 +215,83 @@ test('project memory writes bind one instruction to one note and recheck the sou
     /stale_turn/,
   );
   assert.equal(app.notes.list(project).items.length, 0);
+});
+
+test('a memory proposal is one immutable draft, confirmed in chat or dismissed across devices', async t => {
+  const { app, cmd, server, pair, admin, state, replies } = await connected(t);
+  t.after(() => server.close());
+  const mobile = (await pair('ios')).c;
+  const { sessionId } = cmd('home', 'project', { ...project, name: 'Study' });
+  const other = cmd(sessionId, 'bot', { ...project, name: 'Reader' });
+  const feed = () => timeline(app, sessionId, 0, 50).memoryProposals!;
+  const notes = () => app.notes.list(project).items;
+  const send = async (id: string, text: string) => {
+    const count = replies(sessionId).length;
+    await request(admin, '/messages', { sessionId, id, text });
+    await until(() => !state(sessionId)?.active && replies(sessionId).length > count);
+    return feed().find(p => p.messageId === id)!;
+  };
+  const pending = await send('draft', '先把刚才讨论的结论整理成项目记忆给我确认');
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.text, '每周三复核样本，结论由两位成员独立确认。');
+  assert.equal(notes().length, 0);
+  assert.deepEqual(await tools(app, other.sessionId).index(), []);
+  const approve = { action:'memoryProposal', sessionId, proposalId:pending.id, id:'accept', decision:'approve' };
+  await assert.rejects(request(mobile, '/memory', { ...approve, text:'altered' }), /unknown_field/);
+  await assert.rejects(request(mobile, '/memory', { ...approve, sessionId:other.sessionId }), /stale_memory/);
+  await Promise.all([
+    request(mobile, '/memory', approve), request(admin, '/memory', { ...approve, id:'accept2' }),
+  ]);
+  await request(mobile, '/memory', approve);
+  assert.equal(notes().length, 1);
+  assert.equal(notes()[0]!.text, pending.text);
+  assert.equal(feed()[0]!.status, 'saved');
+  assert.equal(feed()[0]!.text, '');
+  assert.equal((await tools(app,other.sessionId).index()).length, 1);
+  await request(admin, '/messages', { id:'remove', sessionId, kind:'withdraw', messageId:'draft', version:1 });
+  assert.equal(notes().length, 0);
+  assert.equal(feed().length, 0);
+  await assert.rejects(request(mobile, '/memory', { ...approve, id:'again' }), /stale_memory/);
+  const fallback = await send('unchecked', '可以写入项目记忆吗？');
+  assert.equal(fallback.status, 'pending');
+  assert.equal(notes().length, 0);
+  const next = { ...approve, proposalId: fallback.id, id:'later' };
+  await request(mobile, '/memory', { ...next, decision:'dismiss' });
+  await assert.rejects(request(admin, '/memory', { ...next, id:'late' }), /stale_memory/);
+  assert.equal(notes().length, 0);
+  const before = await send('before', '先把刚才讨论的结论整理成项目记忆给我确认');
+  await request(admin, '/messages', { id:'correct-draft', kind:'edit', sessionId, messageId:'before', version:1, text:'先不存了' });
+  await assert.rejects(request(mobile, '/memory', { ...approve, proposalId:before.id, id:'old' }), /stale_memory/);
+});
+
+test('project edits show both versions, require approval and do not overwrite later changes or private notes', async t => {
+  const { app, cmd, server, admin, state, replies } = await connected(t);
+  t.after(() => server.close());
+  const { sessionId } = cmd('home', 'project', { ...project, name: 'Study' });
+  const existing = app.notes.save({ ...project, text:'周三', visibility:'scope' }).memoryId;
+  const hidden = app.notes.save({ ...project, text:'private' }).memoryId;
+  const feed = () => timeline(app, sessionId, 0, 50).memoryProposals!;
+  const propose = async (id: string, memoryId: string | undefined, version: number) => {
+    const text = 'Test tool:' + JSON.stringify({ tool:'memory_write', args:{text: version === 1 ? '周五' : '周日',memoryId,version} });
+    const n = replies(sessionId).length;
+    await request(admin,'/messages',{sessionId,id,text});
+    await until(() => !state(sessionId)?.active && replies(sessionId).length > n);
+    return feed().find(p => p.messageId === id);
+  };
+  assert.equal(await propose('hidden',hidden,1), undefined);
+  const p = (await propose('change',existing,1))!;
+  assert.equal(p.previous, '周三');
+  assert.equal(p.text, '周五');
+  const approve = {id:'save',action:'memoryProposal',sessionId,proposalId:p.id,decision:'approve'};
+  await request(admin,'/memory',approve);
+  const note = () => app.notes.list(project).items.find(n => n.id === existing)!;
+  assert.equal(note().text,'周五');
+  assert.equal(note().version,2);
+  const old = (await propose('old',existing,2))!;
+  app.notes.save({ ...project, memoryId:existing, version:2, text:'周二', visibility:'human' });
+  assert.equal(feed().find(x=>x.id===old.id)!.outdated,true);
+  await assert.rejects(request(admin,'/memory',{...approve,id:'stale',proposalId:old.id}), /stale_memory/);
+  assert.equal(note().text,'周二');
 });
 
 test('paired devices review one bounded human selection, dismiss, adopt, undo and reject a stale concurrent write', async (t) => {

@@ -397,7 +397,7 @@ test('one stream per device, cancellation, backpressure, revoke and key rotation
   const d = await start();
   for (let i = 0; i < 25; i++) d.socket.send(Buffer.alloc(6400));
   await until(() => d.remote.readyState === WebSocket.CLOSED);
-  assert.equal(d.replies.at(-1)?.error, 'speech_rate_limited');
+  assert.equal(d.replies.at(-1)?.error, 'speech_audio_rate');
   const e = await start();
   app.devices.command(administrator, { kind: 'revoke', deviceId: viewer.device.id });
   await until(() => e.remote.readyState === WebSocket.CLOSED);
@@ -414,7 +414,8 @@ test('missing tails are never silently promoted and service hints are bounded', 
   t.accept({ type: partial, item_id: 'a', partial_transcript: '草稿' });
   assert.throws(() => t.final(), { code: 'speech_incomplete' });
   assert.throws(() => new Transcript().final(), { code: 'speech_no_text' });
-  assert.equal(providerError({ code: 'rate_limit_error' }), 'speech_rate_limited');
+  assert.equal(providerError({ code: 'rate_limit_error' }), 'speech_provider_limited');
+  assert.equal(providerError({ code: 'server_overloaded' }), 'speech_provider_busy');
   assert.equal(providerError({ code: 'audio_input_timeout' }), 'speech_timeout');
   assert.equal(hotwords(Array.from({ length: 36 }, (_, i) => 'word' + i)).length, 32);
   assert.deepEqual(hotwords(['ＡＢ  词'], ['ab 词'], ['A']), ['ＡＢ 词', 'A']);
@@ -447,5 +448,22 @@ test('unready and empty uploads cannot start billing loops and unrelated devices
   }
   const limited = await stream();
   await until(() => limited.socket.readyState === WebSocket.CLOSED);
-  assert.equal(limited.replies.at(-1)?.error, 'speech_rate_limited');
+  assert.equal(limited.replies.at(-1)?.error, 'speech_device_limit');
+});
+
+test('short dictations have no minute quota and errors identify the limiting side', async t => {
+  const {configure,start,upstreams} = await fixture(t);
+  await configure();
+  let now = performance.now();
+  t.mock.method(performance, 'now', () => now);
+  for (let i = 0; i < 31; i++) {
+    const d = await start();
+    if (i === 0) {
+      send(d.remote, {type:'session.failed',error:{code:'server_overloaded'}});
+    } else d.control({kind:'cancel'});
+    await until(() => d.socket.readyState === WebSocket.CLOSED);
+    if (!i) assert.equal(d.replies.at(-1)?.error,'speech_provider_busy');
+    now += 1800;
+  }
+  assert.equal(upstreams.length,31);
 });

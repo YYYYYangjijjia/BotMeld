@@ -560,8 +560,10 @@ test('resident Bot proposals need a human decision, native binding is independen
     assert.ok(p, replies(sessionId).at(-1)?.text);
     return p;
   }
-  const profile = { name: 'Vera', title: 'Reviewer', instructions: 'Review papers independently.' };
+  const profile = { name: 'Vera', title: 'Reviewer', instructions: 'Review papers independently.',
+    pet: { kind: 'owl', color: '#6289ab', item: 'bow' } };
   const p = await ask('newbot', 'bot_propose', profile);
+  assert.deepEqual(p.profile?.pet, profile.pet);
   assert.equal(p.status, 'pending');
   assert.equal(p.projectId, projectId);
   const proposal = { kind: 'botProposal', sessionId, proposalId: p.id, action: 'approve' };
@@ -586,6 +588,7 @@ test('resident Bot proposals need a human decision, native binding is independen
   assert.equal(accepted.memberId, again.memberId);
   assert.equal(names().length, 1);
   const bot = l.bot(accepted.memberId);
+  assert.deepEqual(l.appearance(bot), profile.pet);
   assert.deepEqual(bot.scope, { kind: 'project', id: projectId });
   assert.equal(bot.instructions, profile.instructions);
   assert.equal(app.native!.forBot(projectId, bot.id).length, 0);
@@ -883,6 +886,18 @@ test('a guest cannot delegate a project link and revocation while the Worker rea
   await until(() => !!l.task(task.id).reports.length);
   assert.equal(l.task(task.id).reports[0]?.summary, 'denied');
   assert.equal(app.native!.forBot(projectId, owner.id).length, 0);
+});
+
+test('a matching rollout header never transfers a write grant across a compression boundary', async t => {
+  const { snapshots, list, app, edit, grant } = await suite(t);
+  const current = snapshots.get('one')!;
+  current.rollout = { compressed: false, pin: 'same' };
+  const row = (await list()).items.find(item => item.title === 'one')!;
+  const linked = await grant(await edit(row, 'link'));
+  current.profile = 'different-inode';
+  current.rollout.compressed = true;
+  await list();
+  assert.equal(app.native!.journal.get(linked.key)?.invalid, 'native_changed');
 });
 
 test('passive links accept verified profile refresh and normal compacted history without a review', async t => {

@@ -1,14 +1,22 @@
 import { Fault, digest, inputText, record, safeId, type Dict } from '../common.ts';
 import type { Ref, Role } from '../commands.ts';
 import type { Receipt } from '../store.ts';
+import { accessoryIds, companions, type Accessory } from './companions.ts';
 
 export type Scope = { kind: 'private' | 'project'; id: string };
 export type Access = 'none' | 'view' | 'delegate' | 'join';
-const accessories = ['none', 'leaf', 'bloom', 'specs', 'band', 'star'] as const;
 // Missing item uses the shape's original accessory. 'none' explicitly removes it.
-export type Pet = { kind: string; color: string; item?: (typeof accessories)[number] };
+export type Pet = { kind: string; color: string; item?: Accessory };
 export const tools = ['auto', 'lens', 'wrench', 'brush', 'pencil', 'graph', 'book', 'none'] as const;
 export type Prop = (typeof tools)[number];
+export const profileFields = ['title', 'instructions', 'delegation'] as const;
+type ProfileEdit = { by: 'user' | 'lead' | 'self' | 'undo'; at: number; version: number };
+export function reviseProfile(m: Member, fields: readonly typeof profileFields[number][], by: ProfileEdit['by'], at: number) {
+  if (!fields.length) return;
+  const version = m.profileVersion = (m.profileVersion ?? 1) + 1;
+  m.profileEdits ??= {};
+  for (const field of fields) m.profileEdits[field] = {by, at, version};
+}
 export type Member = {
   id: string;
   sessionId: string;
@@ -18,6 +26,7 @@ export type Member = {
   instructions?: string;
   delegation?: string;
   profileVersion?: number;
+  profileEdits?: Partial<Record<typeof profileFields[number], ProfileEdit>>;
   quick?: true;
   hidden?: boolean;
   archivePending?: boolean;
@@ -211,8 +220,18 @@ export function pet(value: unknown): Pet {
   if (kind.length > 32 || typeof value.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(value.color))
     throw new Fault('invalid_appearance', 400);
   const result: Pet = { kind, color: value.color };
-  if (value.item !== undefined) result.item = oneOf(value.item, accessories);
+  if (value.item !== undefined) result.item = oneOf(value.item, accessoryIds);
   return result;
+}
+// Older profiles can contain legacy shapes. New Bot choices must be renderable.
+export function botPet(value: unknown, current?: Pet): Pet {
+  fields(value, ['kind', 'color', 'item']);
+  if (!Object.keys(value).length) throw new Fault('invalid_appearance', 400);
+  if (current && (value.kind === undefined || value.kind === current.kind))
+    return pet({ ...current, ...value });
+  const preset = companions.find(p => p.kind === value.kind);
+  if (!preset) throw new Fault('invalid_appearance', 400);
+  return pet({ kind: preset.kind, color: preset.color, ...value });
 }
 export function label(v: unknown) {
   return inputText(v, 120).trim();

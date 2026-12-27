@@ -3,7 +3,8 @@ import { restricted } from '../history.ts';
 import type { Independent } from '../independent.ts';
 import { membership } from '../recall.ts';
 import type { Entry, State } from '../store.ts';
-import { label, localId, oneOf, type Member } from './model.ts';
+import { botPet, label, localId, oneOf, type Member, type Pet } from './model.ts';
+import { petInput } from './companions.ts';
 import { localTool } from './tools.ts';
 import type { WorkService } from './service.ts';
 
@@ -25,10 +26,14 @@ type Proposal = {
     provider: 'codex' | 'claude' | 'antigravity';
     model?: string;
     delegation?: string;
+    pet?: Pet;
   };
   status: 'pending' | 'created' | 'dismissed';
   resolvedAt?: number;
   memberId?: string;
+  withdrawnByAuthor?: true;
+  supersededBy?: string;
+  replaces?: string;
 };
 const decode = (row: Record<string, unknown>): Proposal => JSON.parse(String(row.data));
 const stale = (): never => {
@@ -90,7 +95,7 @@ export class BotProposals {
     state: State,
     ref: { messageId: string; version: number },
     m: Member,
-    details: Pick<Proposal, 'profile' | 'hint'>,
+    details: Pick<Proposal, 'profile' | 'hint' | 'replaces'>,
   ) {
     const l = this.work.ledger;
     const epoch = membership(l, m);
@@ -104,8 +109,10 @@ export class BotProposals {
     });
     const same = previous.find((p) => p.id === id);
     if (same) return reply(same);
-    if (previous.length >= 6 || previous.some((p) => p.profile?.name === details.profile?.name))
+    const live = previous.filter(p => !p.withdrawnByAuthor && p.id !== details.replaces);
+    if (live.length >= 6 || live.some((p) => p.profile?.name === details.profile?.name))
       throw new Fault('proposal_conflict', 409);
+    if (details.replaces) this.withdraw(m, details.replaces, id);
     const p: Proposal = {
       id,
       messageId: ref.messageId,
@@ -122,6 +129,70 @@ export class BotProposals {
       .run(id, state.id, p.messageId, p.sourceVersion, JSON.stringify(p));
     l.store.append(state.id, { type: 'session.botProposed', proposalId: id, messageId: p.messageId });
     return reply(p);
+  }
+
+  // A Bot owns its unapproved member proposals only. Resolve and create the
+  // successor in one transaction so a failed edit leaves the original usable.
+  private own(m: Member, id: string) {
+    const row = this.work.ledger.db.prepare('SELECT data FROM bot_proposals WHERE session=? AND id=?')
+      .get(m.sessionId, id);
+    if (!row) return stale();
+    const p = decode(row);
+    if (!p.profile || p.boundAt || !this.available(m,p) ||
+        !this.work.messages.sourceCurrent(m.sessionId, {messageId:p.messageId, version:p.sourceVersion}))
+      return stale();
+    return p;
+  }
+  private withdraw(m: Member, id: string, successor?: string) {
+    const p = this.own(m,id);
+    if (p.withdrawnByAuthor && !successor) return;
+    if (p.status !== 'pending') return stale();
+    const l = this.work.ledger;
+    p.status = 'dismissed';
+    p.withdrawnByAuthor = true;
+    p.supersededBy = successor;
+    p.resolvedAt = this.clock();
+    l.db.prepare('UPDATE bot_proposals SET data=? WHERE id=?').run(JSON.stringify(p),id);
+    l.store.append(m.sessionId,{type:'session.botProposalResolved', proposalId:id,
+      messageId:p.messageId, status:p.status, withdrawnByAuthor:true, supersededBy:successor});
+  }
+
+  managementTool(state: State) {
+    const l = this.work.ledger;
+    return localTool('bot_proposals',
+      'List or read your own pending resident Bot proposals. Withdraw an obsolete one by ID. To revise in one step use bot_propose with replaces. Cannot create members or change decisions.',
+      {
+        action: {type:'string', enum:['list','read','withdraw']},
+        proposalId: {type:'string', description:'Required for read and withdraw.'},
+        offset: {type:'integer', minimum:0},
+      }, ['action'], args => l.store.transaction(() => {
+        const m = l.actor(state.id);
+        if (!m || m.role !== 'bot' || m.departure || m.archived || m.quick ||
+            state.active?.phase !== 'running' || state.active.taskId || state.active.silent ||
+            this.work.board.routines.scope(m,state.active.turnId))
+          throw new Fault('not_allowed',403);
+        const action = oneOf(args.action,['list','read','withdraw'] as const);
+        if (action === 'list') {
+          const offset = args.offset ?? 0;
+          if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0)
+            throw new Fault('invalid_offset',400);
+          const rows = l.db.prepare(`SELECT data FROM bot_proposals WHERE session=?
+            AND json_extract(data,'$.epoch')=? AND json_extract(data,'$.author')=?
+            AND json_extract(data,'$.status')='pending' AND json_extract(data,'$.profile') IS NOT NULL
+            ORDER BY rowid DESC LIMIT 13 OFFSET ?`).all(state.id,membership(l,m),m.id,offset);
+          return {items:rows.slice(0,12).map(decode).map(p => ({
+            proposalId:p.id, name:p.profile!.name, title:p.profile!.title, pet:p.profile!.pet, at:p.at,
+          })), ...(rows.length>12 && {nextOffset:offset+12})};
+        }
+        const proposalId = safeId(args.proposalId);
+        if (action === 'read') {
+          const p = this.own(m,proposalId);
+          if (p.status !== 'pending') return stale();
+          return {proposalId, profile:p.profile};
+        }
+        this.withdraw(m,proposalId);
+        return {proposalId,status:'withdrawn'};
+      }));
   }
 
   bindingTool(state: State, direct: () => ReturnType<Independent['direct']>) {
@@ -206,6 +277,8 @@ export class BotProposals {
           description: 'Optional exact model ID from work_capabilities. Otherwise use engine default.',
         },
         delegation: { type: 'string', maxLength: 320, description: 'Optional delegation preference.' },
+        pet: petInput,
+        replaces: {type:'string', description:'Optional pending ID from bot_proposals. Supersede your prior draft atomically.'},
       },
       ['name', 'title', 'instructions'],
       (args) =>
@@ -222,7 +295,7 @@ export class BotProposals {
             state.active?.silent
           )
             throw new Fault('human_instruction_required', 403);
-          const profile: NonNullable<Proposal['profile']> = {
+          const profile: Omit<NonNullable<Proposal['profile']>, 'pet'> = {
             name: label(args.name),
             title: inputText(args.title, 60).trim(),
             instructions: inputText(args.instructions, 4000).trim(),
@@ -240,7 +313,10 @@ export class BotProposals {
             [profile.name, profile.title, profile.model ?? ''].some((v) => /[\p{Cc}]/u.test(v))
           )
             throw new Fault('invalid_text', 400);
-          return this.save(state, ref, m, { profile });
+          return this.save(state, ref, m, {
+            ...(args.replaces !== undefined && {replaces: safeId(args.replaces)}),
+            profile: args.pet === undefined ? profile : { ...profile, pet: botPet(args.pet) },
+          });
         }),
     );
   }

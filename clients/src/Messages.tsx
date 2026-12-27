@@ -1,5 +1,6 @@
 import { Reveal, usePreview } from './Reveal.tsx';
 import { tr, translated, locale } from './locale.ts';
+import { defaultPet } from '../../server/src/work/companions.ts';
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { alertTarget, feedbackAnchors, receipt, routineIssue, unreadTimers } from './timeline.ts';
 import { Chips } from './Attachments.tsx';
@@ -38,6 +39,11 @@ const tools: Record<string, string> = translated({
   imageGeneration: '生成图片',
   contextCompaction: '压缩上下文',
   bot_propose: '提议创建常驻助手',
+  bot_appearance: '查看形象素材',
+  memory_write: '项目记忆',
+  bot_proposals: '管理常驻助手提案',
+  work_bot_profile: '查看项目成员配置',
+  work_configure_bot: '修改项目成员配置',
   native_binding_propose: '提议绑定原生会话',
   profile_update:'更新工作约定',
   profile_read:'查看工作约定',
@@ -805,6 +811,7 @@ export function Messages() {
                 ...((!data.historyPending && b.message ? feedback.get(b.message.id) : undefined) ?? []).map((source) => (
                   <Fragment key={'feedback:' + source.id}>
                     <BotProposals message={source} />
+                    <MemoryProposal message={source} />
                     <Agreement message={source} />
                     <ExtensionFeedback message={source} />
                     <MonitorProposals message={source} />
@@ -942,8 +949,12 @@ function BotProposals({ message }: { message: Message }) {
           if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' });
         }}>
           <summary>
-            <span><b>{profile.name}</b><small>{profile.title}</small></span>
-            <small>{p.status === 'pending' ? tr('查看提议') : p.status === 'created' ? tr('已创建 ') : tr('已放弃提案')}</small>
+            <span className="proposal-member">
+              <Avatar pet={profile.pet ?? defaultPet} size={34} />
+              <span><b>{profile.name}</b><small>{profile.title}</small></span>
+            </span>
+            <small>{p.status === 'pending' ? tr('查看提议') : p.status === 'created' ? tr('已创建 ')
+              : p.supersededBy ? tr('已有新版提案') : p.withdrawnByAuthor ? tr('提议者已撤回') : tr('已放弃提案')}</small>
             <ChevronRight size={16} aria-hidden />
           </summary>
           <small>
@@ -986,6 +997,69 @@ function BotProposals({ message }: { message: Message }) {
   }
 }
 
+function TextProposal({ title, scope, previous, text, outdated, confirm, resolve }: {
+  title: string;
+  scope: string;
+  previous?: string;
+  text: string;
+  outdated: boolean;
+  confirm: string;
+  resolve: (accept: boolean) => Promise<unknown>;
+}) {
+  const { online, client } = useUI();
+  const { busy, run } = useAction();
+  const [handled, setHandled] = useState(false);
+  const decide = (accept: boolean) => void run(async () => {
+    try {
+      await resolve(accept);
+      setHandled(true);
+    } finally {
+      // A delayed event stream must not leave a handled proposal actionable.
+      client.invalidateTimeline();
+    }
+  });
+  if (handled) return null;
+  return <section className="bot-proposals change-proposal" aria-label={title}>
+    <div className="proposal-heading">
+      <Pencil size={15} aria-hidden />
+      <strong>{title}</strong>
+      <span>{outdated ? tr('已失效') : tr('待确认更改')}</span>
+    </div>
+    <div className="bot-proposal">
+      <small>{scope}</small>
+      {outdated ? <p>{tr('原内容已变，请让助手根据最新内容重新提议。')}</p> : <>
+        {previous && <div className="previous"><small>{tr('修改前')}</small><div>{previous}</div></div>}
+        {previous && <small>{text ? tr('修改后') : tr('将删除这条约定')}</small>}
+        {text && <div className="plain">{text}</div>}
+      </>}
+      <div className="actions">
+        <button className="secondary" disabled={busy || !online} onClick={() => decide(false)}>{tr('放弃提案')}</button>
+        {!outdated && <button className="primary" disabled={busy || !online} onClick={() => decide(true)}>{confirm}</button>}
+      </div>
+    </div>
+  </section>;
+}
+
+function MemoryProposal({ message }: { message: Message }) {
+  const { data, home, api, showProject } = useUI();
+  const p = data.timeline?.memoryProposals?.find(v => v.messageId === message.id && v.sourceVersion === message.version);
+  if (!p || p.status === 'dismissed') return null;
+  const project = home.projects.find(v => v.id === p.projectId);
+  if (!project) return null;
+  if (p.status === 'saved') return <div className="agreement">
+    <Check size={14} aria-hidden />{tr('已写入项目记忆')} · {project.name}
+    <button className="link" onClick={() => showProject(project, 'memory')}>{tr('查看项目记忆')}</button>
+  </div>;
+  return <TextProposal key={p.id}
+    title={p.target ? tr('修改项目记忆') : tr('新增项目记忆')}
+    scope={memberName(home, p.botId) + ' · ' + project.name + ' · ' + tr('项目成员可检索')}
+    previous={p.previous} text={p.text} outdated={p.outdated}
+    confirm={p.target ? tr('确认修改') : tr('确认写入')}
+    resolve={accept => api.post('saveMemory', {
+      sessionId: message.sessionId, action: 'memoryProposal', proposalId: p.id, decision: accept ? 'approve' : 'dismiss',
+    })} />;
+}
+
 function Agreement({ message }: { message: Message }) {
   const {data, home, api, online} = useUI();
   const {busy,run} = useAction();
@@ -993,24 +1067,25 @@ function Agreement({ message }: { message: Message }) {
   if(!c || c.status==='dismissed') return null;
   const member=home.members.find(m=>m.sessionId===message.sessionId);
   const current=member?.profileVersion===c.version;
-  const update=(action:'apply'|'undo'|'dismiss')=>void run(()=>api.post('work',{
+  const update=(action:'apply'|'undo'|'dismiss')=>api.post('work',{
     kind:'profileChange', sessionId:message.sessionId, messageId:message.id, sourceVersion:c.sourceVersion,version:c.version,action,
-  }));
-  const pending=c.status==='pending';
+  });
+  if (c.status === 'pending') return <TextProposal key={c.id}
+    title={c.field === 'delegation' ? tr('派工偏好') : tr('工作指令')}
+    scope={memberName(home, message.sessionId) + ' · ' + tr('仅适用于此助手')}
+    previous={c.previous} text={c.replacement} outdated={!current}
+    confirm={tr('应用更改')} resolve={accept => update(accept ? 'apply' : 'dismiss')} />;
   const label=c.field==='delegation'?tr('已更新派工偏好'):tr('已更新工作指令');
   return <div className="agreement">
     <details>
-      <summary>{c.status==='undone'?tr('已撤销更改'):pending?tr('待确认更改'):<><Check size={14} aria-hidden /> {label}</>} · {tr('查看')}</summary>
+      <summary>{c.status==='undone'?tr('已撤销更改'):<><Check size={14} aria-hidden /> {label}</>} · {tr('查看')}</summary>
       <small>{c.field==='delegation'?tr('派工偏好'):tr('工作指令')} · v{c.version} · <Time at={c.resolvedAt??c.at} full /></small>
       {c.previous && <del>− {c.previous}</del>}
+      {c.replacement && c.replacement !== message.text.trim() && <small>{tr('整理后的长期要求')}</small>}
       {c.replacement && <div>+ {c.replacement}</div>}
       {!current && c.status!=='undone' && <small>{tr('已被后续更改替代')}</small>}
-    {pending && <>
-      {current && <button className="link" disabled={busy||!online} onClick={()=>update('apply')}>{tr('应用更改')}</button>}
-      <button className="link" disabled={busy||!online} onClick={()=>update('dismiss')}>{tr('放弃更改')}</button>
-    </>}
     </details>
-    {current && c.status==='applied' && <button className="link" disabled={busy||!online} onClick={()=>update('undo')}>{tr('撤销更改')}</button>}
+    {current && c.status==='applied' && <button className="link" disabled={busy||!online} onClick={()=>void run(() => update('undo'))}>{tr('撤销更改')}</button>}
 
   </div>;
 }

@@ -10,6 +10,7 @@ import { build } from 'esbuild';
 import { webkit, type Locator, type Page } from 'playwright';
 import { connected, request } from '../../server/test/connected.ts';
 import { engineFixture } from '../../server/test/chat-fixture.ts';
+import { accessoryIds, companions } from '../../server/src/work/companions.ts';
 import { upload } from '../../server/test/material-fixture.ts';
 
 // WebKit's Playwright touchscreen exposes tap only. Replay the panel's
@@ -123,6 +124,175 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
     return {page,shot,errors,backgrounds,copied};
   };
 }
+
+test('iOS Bot appearance decodes every shape and accessory combination for Bots and Workers', async t => {
+  const browser = await webkit.launch({executablePath: webkit.executablePath()});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:1050,height:1000}});
+  const renderer = await build({
+    write:false, bundle:true, format:'iife', platform:'browser', entryPoints:['./src/portraits.ts'],
+    globalName:'portraits', loader:{'.css':'text'},
+  });
+  await page.addScriptTag({content:renderer.outputFiles[0].text});
+  for (const worker of [false,true]) {
+    const count = await page.evaluate(async ({items, worker}) => {
+      const art = (window as unknown as {portraits:typeof import('../src/portraits.ts')}).portraits;
+      const nodes: HTMLImageElement[] = [];
+      document.body.replaceChildren();
+      document.body.style.cssText = 'display:grid;grid-template-columns:repeat('+items.length+',1fr);justify-items:center;gap:6px';
+      for (const p of art.pets) for (const item of items) {
+        const img = new Image();
+        img.src = art.imageFor({...p,item},72,'idle',worker?'none':undefined);
+        document.body.appendChild(img);
+        nodes.push(img);
+      }
+      await Promise.all(nodes.map(img => img.decode()));
+      return new Set(nodes.map(img => img.src)).size;
+    },{items:accessoryIds, worker});
+    assert.equal(count,companions.length * accessoryIds.length);
+    if (process.env.BM_SCREENSHOTS) await page.screenshot({
+      path:join(process.env.BM_SCREENSHOTS,worker?'worker-looks.png':'bot-looks.png'),fullPage:true,
+    });
+  }
+});
+
+test('iOS chat proposals show the exact project draft and resolve with one tap', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const {sessionId} = s.cmd('home','project',{projectId:'work',name:'Work4',coordinatorName:'Alice'});
+  const phone = await phoneFixture(t,s);
+  for (const [w,h] of [[375,667],[393,852]]) {
+    const count = s.replies(sessionId).length;
+    await request(s.admin,'/messages',{sessionId, id:'draft'+w, text:'先把刚才讨论的结论整理成项目记忆给我确认'});
+    await until(() => s.replies(sessionId).length > count && !s.state(sessionId)?.active);
+    const { page, shot, errors } = await phone(w,h,'inkrose',w === 393);
+    await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+    const card = page.locator('main .change-proposal');
+    await card.getByText('Alice · Work4 · 项目成员可检索').waitFor();
+    await card.getByText('每周三复核样本，结论由两位成员独立确认。').waitFor();
+    await card.scrollIntoViewIfNeeded();
+    assert.equal(await card.evaluate(el => el.scrollWidth <= el.clientWidth),true);
+    await shot('memory-proposal');
+    await card.getByRole('button',{name:w===375?'放弃提案':'确认写入'}).tap();
+    await card.waitFor({state:'detached'});
+    if (w === 393) await page.getByRole('button',{name:'查看项目记忆'}).waitFor();
+    assert.equal(s.app.notes.list({projectId:'work'}).items.length, w===375?0:1);
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
+});
+
+test('iOS Bot appearance previews fit project proposals with and without custom avatars', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const {sessionId} = s.cmd('home','project',{projectId:'work',name:'Work4',coordinatorName:'Alice'});
+  await request(s.admin,'/messages',{sessionId, id:'team', text:'请提议组建研究团队'});
+  await until(() => s.replies(sessionId).length && !s.state(sessionId)?.active);
+  const phone = await phoneFixture(t,s);
+  for (const [w,h] of [[375,667],[393,852]]) {
+    const {page,shot,errors} = await phone(w,h,'inkrose',w === 393);
+    await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+    const group = page.locator('main .bot-proposals');
+    await group.getByText('5 项待确认').waitFor();
+    const images = group.locator('summary .avatar img');
+    assert.equal(await images.count(),5);
+    await images.evaluateAll(imgs => Promise.all(imgs.map(img => (img as HTMLImageElement).decode())));
+    assert.equal(await group.locator('summary').evaluateAll(rows => rows.every(row => row.scrollWidth <= row.clientWidth)),true);
+    await page.waitForFunction(() => {
+      const row = document.querySelector('main .bot-proposals summary');
+      if (!row) return false;
+      const rect = row.getBoundingClientRect();
+      return rect.x > 0 && rect.right <= innerWidth && row.contains(document.elementFromPoint(rect.x + 20,rect.y + 20));
+    });
+    await shot('bot-proposals');
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
+});
+
+test('iOS project folder filter reserves the search icon and accepts taps on it', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'bm-filter-'));
+  const prior = process.env.BOTMELD_PROJECT_ROOTS;
+  process.env.BOTMELD_PROJECT_ROOTS = root;
+  t.after(() => {
+    if (prior === undefined) delete process.env.BOTMELD_PROJECT_ROOTS;
+    else process.env.BOTMELD_PROJECT_ROOTS = prior;
+    rmSync(root, {recursive:true,force:true});
+  });
+  for (const name of ['server','shared']) mkdirSync(join(root,name));
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.w.register('anna','Anna');
+  const phone = await phoneFixture(t,s);
+  for (const width of [360,375,393]) {
+    const {page,errors} = await phone(width, width === 393 ? 852 : 667, 'inkrose', width === 393);
+    await page.locator('.mobile-tabs').getByRole('button',{name:'项目'}).tap();
+    await page.getByRole('button',{name:'接入已有项目',exact:true}).first().tap();
+    const filter = page.getByRole('searchbox',{name:'筛选服务器目录'});
+    await filter.waitFor();
+    const gap = await filter.evaluate(el => {
+      const icon = el.previousElementSibling!.getBoundingClientRect();
+      return el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft) - icon.right;
+    });
+    assert.ok(gap >= 6, 'icon gap: ' + gap);
+    await filter.tap({position:{x:20,y:21}});
+    assert.ok(await filter.evaluate(el => el === document.activeElement));
+    await filter.fill('serv');
+    await page.locator('.repo-entries').getByText('server',{exact:true}).waitFor();
+    assert.equal(await page.locator('.repo-entries .item').count(), 1);
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
+});
+
+async function stallAttentionSync(page: Page) {
+  await page.evaluate(() => {
+    const respond = Reflect.get(window,'respond');
+    Reflect.set(window,'respond', (args:{path?:string}) =>
+      args.path?.includes('inbox') || args.path?.includes('requests') ? new Promise(() => {}) : respond(args));
+  });
+}
+
+test('iOS approval receipt dismisses the sheet and badge without waiting for inbox sync', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.w.register('anna','Anna');
+  await s.chat('anna','hello');
+  await until(() => s.replies('anna').at(-1)?.status === 'complete');
+  const task = s.task('anna','review','decision');
+  await until(() => s.app.decisions.list('anna').items.some(i => i.taskId === task));
+  const phone = await phoneFixture(t,s);
+  const {page,errors} = await phone(375,667,'inkrose',false);
+  await page.locator('.mobile-record').filter({hasText:'Anna'}).first().tap();
+  const badge = page.locator('.phone-attention');
+  await badge.tap();
+  await stallAttentionSync(page);
+  await page.getByRole('button',{name:'批准本次',exact:true}).tap();
+  await page.locator('dialog[open]').waitFor({state:'hidden'});
+  await badge.waitFor({state:'hidden'});
+  assert.ok(!s.app.decisions.list('anna').items.some(i => i.taskId === task));
+  assert.deepEqual(errors,[]);
+});
+
+test('iOS approval receipts dismiss batch confirmation while the inbox refresh stalls', async t => {
+  const s = await connected(t, Date.now, [], undefined, {harness:{}});
+  t.after(() => s.server.close());
+  const {sessionId} = s.cmd('home','project',{projectId:'work',name:'Work4',coordinatorName:'Alice'});
+  const id = s.task(sessionId,'review','two-identical');
+  const pending = () => s.app.decisions.list(sessionId).items.filter(i => i.taskId === id);
+  await until(() => pending().length === 2);
+  const phone = await phoneFixture(t,s);
+  const {page,errors} = await phone(375,667,'inkrose',false);
+  await page.locator('.mobile-inbox').tap();
+  await page.getByRole('button',{name:'一键已读并批准'}).tap();
+  await page.getByText('确认批准 2 项',{exact:true}).waitFor();
+  await stallAttentionSync(page);
+  await page.getByRole('button',{name:'批准本次',exact:true}).tap();
+  await page.getByRole('button',{name:'处理记录',exact:true}).waitFor();
+  assert.equal(pending().length,0);
+  assert.equal(await page.getByRole('button',{name:'一键已读并批准'}).count(),0);
+  assert.deepEqual(errors,[]);
+});
 
 test('iOS foreground stays silent on a healthy stream and transient reconnect, reports sustained loss', async t => {
   const s = await connected(t);

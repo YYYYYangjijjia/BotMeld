@@ -1,14 +1,15 @@
-import { lstatSync, realpathSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { join } from 'node:path';
 import { digest, Fault, object, record, string, type Dict } from '../common.ts';
 import { accountKey } from '../codex/session.ts';
 import { codexEnvironment, Host } from '../codex/host.ts';
 import { Wire } from '../codex/wire.ts';
 import { execute } from './codex-turn.ts';
 import { withControlHost, type ControlHost } from './codex-socket.ts';
-import type { NativeIdentity, NativeMessage, NativeProvider, NativeThread } from './provider.ts';
+import { repacked, type NativeIdentity, type NativeMessage, type NativeProvider, type NativeThread } from './provider.ts';
 
+import { compressedHistory, rollout } from './codex-rollout.ts';
 import { directory } from './personal.ts';
 import { writerState } from '../codex/writers.ts';
 export { writerState } from '../codex/writers.ts';
@@ -27,23 +28,13 @@ const scope = (x: unknown): unknown =>
         )
       : x;
 
-function rollout(t: Dict, home: string) {
-  if (typeof t.path !== 'string' || typeof t.id !== 'string' || !/^[\w-]{1,100}$/.test(t.id)) return;
-  const path = t.path;
-  const part = relative(join(home, 'sessions'), path);
-  if (part.startsWith('..' + sep) || isAbsolute(part) || !path.endsWith('-' + t.id + '.jsonl')) return;
-  try {
-    const stat = lstatSync(path);
-    if (!stat.isFile() || stat.uid !== process.getuid!() || realpathSync(path) !== path) return;
-    return { path, file: [stat.dev, stat.ino], stamp: [stat.size, stat.mtimeMs] };
-  } catch {
-    return;
-  }
-}
-
 type Handler = (method: string, p: unknown, id?: number | string) => void;
-type Entry = { thread: NativeThread; path: string; loaded: boolean };
-function threadInfo(
+type Entry = {
+  thread: NativeThread;
+  file: NonNullable<Awaited<ReturnType<typeof rollout>>>;
+  loaded: boolean;
+};
+async function threadInfo(
   t: Dict,
   cwd: string,
   home: string,
@@ -56,6 +47,7 @@ function threadInfo(
     t.cwd !== (readLocation?.cwd ?? cwd) ||
     !usable.has(String(t.source)) ||
     t.ephemeral ||
+    t.archived ||
     t.parentThreadId ||
     t.attachedToThreadId ||
     t.agentRole ||
@@ -63,9 +55,10 @@ function threadInfo(
     (!allowManaged && (t.originator === 'botmeld' || t.originator === 'botmeld-managed'))
   )
     return;
-  const file = rollout(t, home);
+  const file = await rollout(t, home, allowManaged);
   if (!file) return;
-  const profile = digest([config, t.modelProvider, home, file.file, t.originator]);
+  const profile = digest([config, t.modelProvider, home, file.file, t.originator,
+    ...(file.compressed ? ['zst', file.header] : [])]);
   const state = object(t.status).type;
   const id = string(t.id);
   const text = String(t.name || t.preview || 'Codex')
@@ -73,13 +66,20 @@ function threadInfo(
     .trim()
     .slice(0, 100);
   const model = typeof t.model === 'string' ? t.model : undefined;
+  const root = directory(cwd);
   const item: NativeThread = {
     id,
     engine: 'codex',
     cwd,
     account,
     profile,
-    readIdentity: digest([directory(cwd), home, file.file, t.modelProvider, t.originator]),
+    readIdentity: digest([root, home, file.file, t.modelProvider, t.originator,
+      ...(file.compressed ? ['zst', file.header] : [])]),
+    fileIdentity: file.header,
+    rollout: {
+      compressed: file.compressed,
+      pin: digest([root, config, home, file.path.replace(/\.zst$/, ''), file.header, t.modelProvider, t.originator]),
+    },
     title: text,
     model,
     updatedAt: Number(t.updatedAt) * 1000,
@@ -96,12 +96,14 @@ function threadInfo(
       images: true,
     },
   };
-  return { thread: item, path: file.path, loaded: state === 'active' || state === 'idle' };
+  return { thread: item, file, loaded: state === 'active' || state === 'idle' };
 }
 
 function applyOwnership(items: Entry[], pid?: number) {
-  const { known, foreign } = writerState(new Set(items.map((r) => r.path)), pid);
-  for (const { thread, path } of items) {
+  const { known, foreign } = writerState(new Set(items.map((r) => r.file.path)), pid);
+  for (const { thread, file } of items) {
+    if (file.compressed) continue;
+    const { path } = file;
     if (foreign.has(path) || thread.state === 'busy') {
       thread.state = 'busy';
       thread.reason = 'native_busy';
@@ -146,7 +148,8 @@ function message(turn: Dict, item: Dict): NativeMessage | undefined {
   }
 }
 
-async function history(wire: Wire, id: string, before?: string) {
+async function history(wire: Wire, { thread, file }: Entry, before?: string) {
+  const id = thread.id;
   let cursor: string | undefined,
     skip = !!before,
     bytes = 0;
@@ -162,6 +165,8 @@ async function history(wire: Wire, id: string, before?: string) {
       }),
     );
     if (!Array.isArray(page.data)) throw unknown();
+    if (!k && file.compressed && !page.data.length && !page.nextCursor)
+      return compressedHistory(thread, file, before);
     for (const v of page.data) {
       const turn = object(v);
       if (!Array.isArray(turn.items)) throw unknown();
@@ -206,7 +211,7 @@ export function createCodexProvider(controlSocket?: string): NativeProvider {
       wire: Wire;
       host: Host;
       lookup: (id: string, managed?: boolean, pin?: (cwd: string) => string) => Promise<Entry>;
-      parse: (raw: Dict) => Entry | undefined;
+      parse: (raw: Dict) => Promise<Entry | undefined>;
       handle: (cb: Handler, failed: () => void) => void;
     }) => Promise<T>,
   ) {
@@ -238,7 +243,7 @@ export function createCodexProvider(controlSocket?: string): NativeProvider {
           pin && !managed && raw.cwd !== cwd && typeof raw.cwd === 'string'
             ? { cwd: raw.cwd, pin: pin(raw.cwd) }
             : undefined;
-        const entry = parse(raw, managed, location);
+        const entry = await parse(raw, managed, location);
         if (!entry || entry.thread.id !== id) throw new Fault('native_not_found', 404);
         applyOwnership([entry], host.child.pid);
         if (location) {
@@ -271,10 +276,12 @@ export function createCodexProvider(controlSocket?: string): NativeProvider {
       await host.close();
     }
   }
-  function verified(item: NativeThread, key: NativeIdentity) {
+  function verified(item: NativeThread, key: NativeIdentity, readOnly = false) {
+    if (readOnly && repacked(key, item)) return;
     if (
       key.engine !== 'codex' ||
       key.account !== item.account ||
+      (key.fileIdentity && key.fileIdentity !== item.fileIdentity) ||
       key.profile !== item.profile ||
       key.cwd !== item.cwd ||
       key.id !== item.id
@@ -293,13 +300,14 @@ export function createCodexProvider(controlSocket?: string): NativeProvider {
     if (
       !entry ||
       !entry.loaded ||
+      entry.file.compressed ||
       entry.thread.state !== 'busy' ||
       !key.model ||
       entry.thread.model !== key.model
     )
       throw changed();
     verified(entry.thread, key);
-    const { path } = entry;
+    const { path } = entry.file;
     const { known, own, foreign } = writerState(new Set([path]), owner.pid);
     if (!known || !own.has(path) || foreign.has(path)) throw unknown();
     owner.check();
@@ -312,7 +320,7 @@ export function createCodexProvider(controlSocket?: string): NativeProvider {
     const parse = await context(owner.wire, key.cwd);
     const threadId = key.id;
     const data = object(await owner.wire.request('thread/read', { threadId }, 3000));
-    const { thread } = verifyLive(owner, parse(object(data.thread)), key);
+    const { thread } = verifyLive(owner, await parse(object(data.thread)), key);
     const page = object(
       await owner.wire.request(
         'thread/turns/list',
@@ -339,18 +347,18 @@ export function createCodexProvider(controlSocket?: string): NativeProvider {
   }
   async function observe(entries: Entry[]) {
     if (!controlSocket) return;
-    const busy = entries.filter(({ thread }) => thread.state === 'busy' && thread.model);
+    const busy = entries.filter(({ thread, file }) => !file.compressed && thread.state === 'busy' && thread.model);
     if (!busy.length) return;
     try {
       const deadline = AbortSignal.timeout(6000);
       await withControlHost(
         controlSocket,
         async (owner) => {
-          const { known, own, foreign } = writerState(new Set(busy.map((e) => e.path)), owner.pid);
+          const { known, own, foreign } = writerState(new Set(busy.map((e) => e.file.path)), owner.pid);
           if (!known) return;
           for (const item of busy) {
             if (deadline.aborted) return;
-            if (!own.has(item.path) || foreign.has(item.path)) continue;
+            if (!own.has(item.file.path) || foreign.has(item.file.path)) continue;
             try {
               item.thread = await live(owner, item.thread);
             } catch {
@@ -380,7 +388,7 @@ export function createCodexProvider(controlSocket?: string): NativeProvider {
     inspectReadOnly: (key, pin) =>
       use(key.cwd, async ({ lookup }) => {
         const entry = await lookup(key.id, false, pin);
-        verified(entry.thread, key);
+        verified(entry.thread, key, true);
         if (!entry.thread.readLocation && key.externalTurn) await observe([entry]);
         return entry.thread;
       }),
@@ -400,7 +408,7 @@ export function createCodexProvider(controlSocket?: string): NativeProvider {
           );
           if (!Array.isArray(list.data)) throw unknown();
           for (const t of list.data) {
-            const item = parse(object(t));
+            const item = await parse(object(t));
             if (item) items.push(item);
           }
           if (!list.nextCursor) break;
@@ -417,15 +425,15 @@ export function createCodexProvider(controlSocket?: string): NativeProvider {
           return key.readLocation.pin;
         });
         if (entry.thread.readLocation?.pin !== key.readLocation?.pin) throw changed();
-        verified(entry.thread, key);
+        verified(entry.thread, key, true);
         if (!key.readLocation) await observe([entry]);
-        return { thread: entry.thread, ...(await history(wire, key.id, before)) };
+        return { thread: entry.thread, ...(await history(wire, entry, before)) };
       }),
     run: (input) =>
       use(input.thread.cwd, async ({ wire, host, lookup, handle }) => {
         const key = input.thread;
         if (key.readLocation) throw changed();
-        const { thread, path } = await lookup(key.id);
+        const { thread, file: { path } } = await lookup(key.id);
         verified(thread, key);
         if (!thread.features.send) throw new Fault(thread.reason ?? 'native_unverified', 409);
         if (thread.version !== key.version) throw changed();
@@ -483,7 +491,7 @@ export function createCodexProvider(controlSocket?: string): NativeProvider {
                     if (r.model !== key.model || r.cwd !== key.cwd) throw changed();
                     sandboxOf(r, key.cwd);
                     const parse = await context(owner.wire, key.cwd);
-                    verifyLive(owner, parse(t), key);
+                    verifyLive(owner, await parse(t), key);
                     const tail = Array.isArray(t.turns) && t.turns.at(-1);
                     if (
                       !record(tail) ||

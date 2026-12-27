@@ -11,10 +11,19 @@ export type NativeIdentity = {
   fileIdentity?: string;
   // Private evidence for verified read-only profile changes, never a write grant.
   readIdentity?: string;
+  // Server-only proof that a Codex rollout changed storage format.
+  rollout?: { compressed: boolean; pin: string };
   beforeGit?: string;
   // Server-only. A verified alternate cwd permits history reads only.
   readLocation?: { cwd: string; pin: string };
 };
+// Only a format transition may use this evidence instead of the pinned inode.
+// Grant and execution checks remain the responsibility of the link owner.
+export function repacked(a: NativeIdentity, b: NativeIdentity) {
+  return a.engine === 'codex' && b.engine === 'codex' && a.id === b.id && a.cwd === b.cwd &&
+    a.account === b.account && !!a.rollout && !!b.rollout &&
+    a.rollout.compressed !== b.rollout.compressed && a.rollout.pin === b.rollout.pin;
+}
 export type NativeFeatures = {
   read: boolean;
   send: boolean;

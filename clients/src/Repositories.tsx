@@ -194,6 +194,7 @@ export function DirectoryPicker({ binding, onFolder }: { binding?: FolderBinding
           <div className="search-bar">
             <Search size={16} />
             <input
+              type="search"
               aria-label={tr('筛选服务器目录')}
               placeholder={tr('按目录名筛选')}
               value={filter}
@@ -243,6 +244,7 @@ function Picker({ list }: { list: List }) {
       <div className="search-bar">
         <Search size={16} />
         <input
+          type="search"
           aria-label={tr("筛选服务器目录")}
           placeholder={tr("按目录名筛选")}
           value={query}

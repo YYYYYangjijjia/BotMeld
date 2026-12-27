@@ -54,7 +54,8 @@ type Speech = {
   start: string;
   ready: boolean;
   finishing: boolean;
-  queue: Params[];
+  queue: {data: Params; duration: number}[];
+  audioAt: number;
   sending: boolean;
   timer: ReturnType<typeof setTimeout>;
 };
@@ -91,7 +92,18 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'))
     if (t.sending || !t.ready) return;
     t.sending = true;
     while (speech === t && t.queue.length) {
-      const r = await call('audio', { key: t.id, ...t.queue.shift() });
+      const {data,duration} = t.queue.shift()!;
+      if (duration) {
+        // The microphone can start before the transport is ready. A fast
+        // drain after a slow open must not look like faster-than-live PCM.
+        const wait = t.audioAt - performance.now() - 300;
+        if (wait > 0) {
+          await new Promise(resolve => setTimeout(resolve, wait));
+          if (speech !== t) return;
+        }
+        t.audioAt = Math.max(t.audioAt,performance.now()) + duration;
+      }
+      const r = await call('audio', { key: t.id, ...data });
       if (!r.ok && speech === t) stopVoice(r.error);
     }
     t.sending = false;
@@ -107,6 +119,7 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'))
         finishing: false,
         sending: false,
         queue: [],
+        audioAt: 0,
         start: JSON.stringify({ kind: 'start', hotwords, projectHotwords, useHotwords }),
         timer: setTimeout(() => stopVoice('speech_timeout'), 14000),
       };
@@ -126,8 +139,8 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'))
       if (action === 'finish') t.finishing = true;
       t.queue.push(
         action === 'audio'
-          ? { bytes: btoa(String.fromCharCode(...input.bytes)) }
-          : { line: JSON.stringify({ kind: action }) },
+          ? { data: { bytes: btoa(String.fromCharCode(...input.bytes)) }, duration: input.bytes.length / 32 }
+          : { data: { line: JSON.stringify({ kind: action }) }, duration: 0 },
       );
       void drain(t);
     }

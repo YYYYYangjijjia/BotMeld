@@ -1134,6 +1134,8 @@ html[data-platform=ios] {
   border-radius: 12px;
 }
 .bot-proposal summary::-webkit-details-marker { display: none; }
+.proposal-member { display: flex; gap: 9px; align-items: center; overflow-wrap: anywhere; }
+.proposal-member .avatar { flex: none; }
 .bot-proposal summary small { display: block; color: var(--dim); font-size: 13px; }
 .bot-proposal summary svg { color: var(--dim); }
 @media (hover: hover) {
@@ -1145,6 +1147,12 @@ html[data-platform=ios] {
 .bot-proposal details > small { display: block; margin-bottom: 10px; color: var(--dim); }
 .bot-proposal .plain { white-space: pre-wrap; margin: 2px 0 8px; }
 .bot-proposal .actions { margin-top: 10px; }
+.change-proposal .bot-proposal { padding: 10px 14px 13px; }
+.change-proposal .bot-proposal small { display: block; color: var(--dim); }
+.change-proposal .previous { white-space: pre-wrap; margin-block: 9px; color: var(--dim); }
+.change-proposal .bot-proposal .plain { margin-top: 6px; }
+.change-proposal .actions { display: flex; flex-wrap: wrap; }
+.change-proposal button { min-height: 40px; }
 .agreement details[open] { flex-basis: 100%; }
 .agreement del, .agreement small { display: block; opacity: .75; }
 .citation.question-quote {

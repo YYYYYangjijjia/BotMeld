@@ -52,6 +52,12 @@ const teamNames = ['Sophia', 'Nova', 'Iris', 'Atlas', 'Athena'];
 function proposeMember(i) {
   call('member-' + i, 'bot_propose', {
     name: teamNames[i],
+    pet: [
+      {kind:'owl',color:'#6475c8',item:'moon'},
+      {kind:'mouse',item:'bow'},
+      {kind:'koala',item:'beret'},
+      {kind:'pup',color:'#ff9988',item:'none'},
+    ][i],
     title: ['首席科研合作者', '独立科研审查员', '实验设计与科学验证研究员', '主代码与实验负责人', '文献研究与知识管理负责人'][i],
     instructions: '独立完成分配的研究工作并提交报告。',
   });
@@ -259,6 +265,21 @@ input.on('close', () => {
 for await (const line of input) {
   const { id, method, params: p, result: value, error } = JSON.parse(line);
   if (!method) {
+    if (id === 'find-edit-note' && value?.success) {
+      const { items } = JSON.parse(value.contentItems[0].text);
+      call('read-edit-note','memory_read',{ handle:items[0].handle });
+      continue;
+    }
+    if (id === 'read-edit-note' && value?.success) {
+      const { memoryId,version } = JSON.parse(value.contentItems[0].text);
+      call('chat-draft','memory_write',{memoryId,version,text:'由两位成员独立复核样本。'});
+      continue;
+    }
+    if (id === 'chat-draft' && value?.success) {
+      const draft = JSON.parse(value.contentItems[0].text);
+      answer(draft.status === 'pending' ? '我整理了一条项目记忆，请确认后再写入。' : '没有待确认的提案。');
+      continue;
+    }
     if (typeof id === 'string' && id.startsWith('member-')) {
       const next = Number(id.slice(7)) + 1;
       if (!value?.success) answer('Proposal failed');
@@ -646,6 +667,14 @@ for await (const line of input) {
         call('script','skill_manage',{action:'create',name:'sample-audit',description:'Check sample',body:'Check samples one by one.',scope:'global'});
         break;
       }
+      if (text === '以后啊，就照刚才说的那样跟我说。') {
+        call('pref-chat','profile_update',{field:'instructions',version:1,previous:'避免防御性的表述。',replacement:'和我说话时避免使用防御性措辞。'});
+        break;
+      }
+      if (text === '以后跟我说话不要用防御性\n措辞。') {
+        call('pref-chat','profile_update',{field:'instructions',version:1});
+        break;
+      }
       if (['以后正式审阅文章时，都让三个引擎分别审阅一下。','这次让 Claude Code 审阅。','我比较喜欢 Claude Code 给出的审稿意见。'].includes(text)) {
         call('pref-chat','profile_update',{field:'delegation',version:1});
         break;
@@ -801,6 +830,18 @@ for await (const line of input) {
         break;
       }
       const saveNote = text.replace(/^\[更正 [^\n]+\]\n/, '');
+      if (text === '请把项目记忆里的样本复核要求改为两个人独立复核') {
+        call('find-edit-note','memory_index',{query:'复核样本'});
+        break;
+      }
+      if (text === '先把刚才讨论的结论整理成项目记忆给我确认') {
+        call('chat-draft','memory_write',{text:'每周三复核样本，结论由两位成员独立确认。',review:true});
+        break;
+      }
+      if (text === '先提议更新长期工作指令') {
+        call('pref-chat','profile_update',{field:'instructions',version:1,review:true,replacement:'优先使用简短直接的表述。'});
+        break;
+      }
       if (saveNote.startsWith('写入项目记忆：')) {
         call('script', 'memory_write', { text: saveNote.slice('写入项目记忆：'.length) });
         break;

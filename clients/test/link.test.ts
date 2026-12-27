@@ -983,6 +983,45 @@ test('foreground resume replays the missed range, retains drafts and handles aut
   assert.equal(banners.length,2);
 });
 
+test('an approval retires on receipt while a failed answer and sibling stay pending', async t => {
+  const { bridge, grant, w, task } = await setup(t);
+  w.register('alice');
+  const id = task('alice', 'review', 'two-identical');
+  const client = new Client(bridge);
+  t.after(client.start());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  const pending = () => client.snapshot().issues.filter(i => i.taskId === id && i.available);
+  await until(() => pending().length === 2 &&
+    client.snapshot().inbox.filter(i => i.taskId === id && i.kind === 'approval').length === 2);
+  const [first, other] = pending();
+  const call = bridge.call;
+  const release = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
+  let failure = 'device_admin_required';
+  bridge.call = async (route, params) => {
+    if (route === 'command' && failure) return {ok:false,error:failure};
+    const reply = await call(route,params);
+    if (route === 'inbox' || route === 'requests') await release.promise;
+    return reply;
+  };
+  const decide = () => client.answerRequest(first!, 'alice', {decision:'accept'});
+  await assert.rejects(decide(), /device_admin_required/);
+  assert.equal(pending().length,2);
+  failure = 'stale_request';
+  await assert.rejects(client.answerRequest({...first!,revision:'older'}, 'alice', {decision:'accept'}), /stale_request/);
+  assert.equal(pending().length,2);
+  failure = '';
+  await decide();
+  assert.deepEqual(pending().map(i => i.requestId),[other!.requestId]);
+  assert.ok(!client.snapshot().inbox.some(i => i.requestId === first!.requestId));
+  assert.ok(client.snapshot().inbox.some(i => i.requestId === other!.requestId));
+  failure = 'request_expired';
+  await assert.rejects(client.answerRequest(other!, 'alice',{decision:'decline'}), /request_expired/);
+  assert.equal(pending().length,0);
+  release.resolve();
+});
+
 test('an older inbox read cannot resurrect an approval settled during a slow workspace refresh', async t => {
   const { bridge, grant, w, app, task } = await setup(t);
   w.register('alice');
@@ -994,7 +1033,9 @@ test('an older inbox read cannot resurrect an approval settled during a slow wor
   let waiting = false;
   bridge.call = async (route, params) => {
     const reply = await call(route, params);
-    if (hold && (route === 'workspace' || (route === 'requests' && !waiting))) {
+    // No polling response can help here. The other device's decision must
+    // retire this exact revision via the live event stream alone.
+    if (hold && (route === 'workspace' || route === 'requests' || route === 'inbox')) {
       if (route === 'requests') waiting = true;
       await release.promise;
     }

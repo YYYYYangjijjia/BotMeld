@@ -4,6 +4,69 @@ import { connected, request } from './connected.ts';
 import { until } from './util.ts';
 import { timeline } from '../src/workspace.ts';
 
+test('authors can list, withdraw and atomically revise only their own pending resident proposals', async t => {
+  const {admin,server,app,cmd,replies,state,l} = await connected(t);
+  t.after(() => server.close());
+  cmd('alice','bot',{name:'Alice'});
+  cmd('bob','bot',{name:'Bob'});
+  let i = 0;
+  async function ask(tool: string, args: object, sessionId = 'alice') {
+    const n = replies(sessionId).length;
+    await request(admin,'/messages',{sessionId,id:'call'+(++i),text:'Test tool:'+JSON.stringify({tool,args})});
+    await until(() => replies(sessionId).length>n && !state(sessionId)?.active);
+    return replies(sessionId).at(-1)!.text;
+  }
+  const profile = {name:'Vera',title:'Reviewer',instructions:'Review papers.'};
+  const old = JSON.parse(await ask('bot_propose',profile)).proposalId;
+  const pending = async () => JSON.parse(await ask('bot_proposals',{action:'list'})).items;
+  assert.equal((await pending())[0].proposalId,old);
+  const withdraw = {action:'withdraw',proposalId:old};
+  assert.match(await ask('bot_proposals',withdraw,'bob'),/stale_bot_proposal/);
+  assert.match(await ask('bot_propose',{...profile,replaces:old,pet:{kind:'invented'}}),/invalid_appearance/);
+  assert.equal((await pending())[0].proposalId,old);
+  const pet = {kind:'penguin',item:'feather',color:'#229991'};
+  const next = JSON.parse(await ask('bot_propose',{...profile,replaces:old,pet})).proposalId;
+  const cards = timeline(app,'alice',0,50).botProposals!;
+  assert.equal(cards.find(p=>p.id === old)?.supersededBy,next);
+  assert.equal((await pending()).length,1);
+  assert.deepEqual(JSON.parse(await ask('bot_proposals',{action:'read',proposalId:next})).profile.pet,pet);
+  assert.throws(() => cmd('alice','botProposal',{action:'approve',proposalId:old}), /stale_bot_proposal/);
+  const created = cmd('alice','botProposal',{action:'approve',proposalId:next});
+  assert.deepEqual(l.bot(created.memberId!).pet,pet);
+  assert.match(await ask('bot_proposals',{action:'withdraw',proposalId:next}), /stale_bot_proposal/);
+  const other = JSON.parse(await ask('bot_propose',{...profile,name:'Iris'})).proposalId;
+  for (let n=0;n<2;n++)
+    assert.equal(JSON.parse(await ask('bot_proposals',{action:'withdraw',proposalId:other})).status,'withdrawn');
+  assert.equal((await pending()).length,0);
+});
+
+test('dictation can be rewritten in context or saved across line breaks, retaining the original message', async t => {
+  const { admin, server, app, l, cmd, replies, state } = await connected(t);
+  t.after(() => server.close());
+  const send = async (sessionId: string, id: string, text: string) => {
+    const n = replies(sessionId).length;
+    await request(admin, '/messages', { sessionId, id, text });
+    await until(() => replies(sessionId).length > n && !state(sessionId)?.active);
+    return replies(sessionId).at(-1)!.text;
+  };
+  cmd('sophia','bot',{name:'Sophia', instructions:'first\n避免防御性的表述。'});
+  await send('sophia','context','跟我说话时避免防御性措辞。');
+  const spoken = '以后啊，就照刚才说的那样跟我说。';
+  assert.equal(JSON.parse(await send('sophia','spoken',spoken)).status, 'applied');
+  const page = timeline(app, 'sophia', 0, 50);
+  assert.equal(page.messages.find(x => x.id === 'spoken')?.text, spoken);
+  const change = page.profileChanges![0]!;
+  assert.equal(change.messageId, 'spoken');
+  assert.equal(change.replacement, '和我说话时避免使用防御性措辞。');
+  assert.equal(l.bot('sophia').instructions, 'first\n' + change.replacement);
+  cmd('sophia','profileChange',{action:'undo',messageId:'spoken',sourceVersion:1,version:2});
+  assert.equal(l.bot('sophia').instructions, 'first\n避免防御性的表述。');
+  cmd('vera','bot',{name:'Vera'});
+  const raw = '以后跟我说话不要用防御性\n措辞。';
+  assert.equal(JSON.parse(await send('vera','raw',raw)).status, 'applied');
+  assert.equal(l.bot('vera').instructions, raw.replace('\n',''));
+});
+
 test('standing agreement is bound to the latest human input, shows a line diff and supports atomic undo', async (t) => {
   const { admin, server, app, l, cmd, replies, state, pair } = await connected(t);
   t.after(() => server.close());
@@ -69,11 +132,22 @@ test('only one exact line can change. Proposals need a matching revision, source
   await assert.rejects(update()({ ...args, memberId: 'other' }, signal), /unknown_field/);
   await assert.rejects(update()({ ...args, field: 'write' }, signal), /invalid_option/);
   await assert.rejects(update()({ ...args, previous: 'second part' }, signal), /stale_profile/);
+  await assert.rejects(update()({ ...args, replacement: 'new', remove:true }, signal), /explicit_intent_required/);
+  await assert.rejects(update()({ ...args, replacement: 'new\u202e' }, signal), /explicit_intent_required/);
+  await assert.rejects(update()({ ...args, replacement: 'api_key=test-value' }, signal), /explicit_intent_required/);
+  const rejected = app.work.preferences.tools(s, source, async (input) => {
+    assert.equal(input.utterance, 'delayed-start');
+    assert.equal(input.replacement, 'unrelated');
+    return {allow:false};
+  })[1]!;
+  await assert.rejects(rejected.run({...args, replacement:'unrelated'},signal), /explicit_intent_required/);
   await assert.rejects(
     update(() => Promise.resolve({ allow: false }))(args, signal),
     /explicit_intent_required/,
   );
-  const pending = await update()(args, signal);
+  const pending = await update(async () => assert.fail('explicit review must not infer consent'))(
+    { ...args, review: true }, signal,
+  );
   assert.equal(await update()(args, signal), pending);
   assert.equal(JSON.parse(pending).status, 'pending');
   assert.equal(l.bot('alice').instructions, 'first\nsecond');

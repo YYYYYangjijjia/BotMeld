@@ -653,6 +653,8 @@ export class Client {
       }
       this.cursor = entry.seq;
       const e = entry.event;
+      if (e.type === 'input.answered' && typeof e.requestId === 'string' && typeof e.revision === 'string')
+        this.dismissApproval(e.requestId, e.revision);
       if (e.type === 'session.request' || e.type === 'session.directories' || e.type === 'session.harness' ||
           e.type === 'board.reminder' || e.type === 'board.routine' ||
           e.type === 'input.answered' || e.type === 'request.closed' || e.type === 'inbox.read' ||
@@ -695,7 +697,8 @@ export class Client {
       // A task milestone, Skill receipt or service card may live in another
       // conversation. In particular, device edits use 'library' and 'services'
       // as their event origin instead of the conversation that owns the card.
-      if (e.type.startsWith('task.') || e.type === 'session.skill' || e.type === 'session.connection') {
+      if (e.type.startsWith('task.') || e.type === 'session.skill' || e.type === 'session.connection' ||
+          (e.type === 'session.memory' && e.memoryId && typeof e.scope === 'string' && e.scope.startsWith('project:'))) {
         this.history.invalidate();
         this.pageDirty = true;
       }
@@ -783,6 +786,32 @@ export class Client {
       this.patch({home:{...prior, sessions:prior.sessions.map(s=>s.id === id ? row : s)}});
     }
   }
+  // A confirmed decision retires just this revision, even if the inbox is
+  // still paging or a workspace read started before the server received it.
+  private dismissApproval(requestId: string, revision: string) {
+    const issues = this.data.issues.filter(i => !(i.requestId === requestId && i.revision === revision &&
+      i.request.kind === 'approval' && i.phase === 'open'));
+    const inbox = this.data.inbox.filter(i => !(i.requestId === requestId && i.requestRevision === revision &&
+      i.kind === 'approval' && i.phase === 'open'));
+    if (issues.length === this.data.issues.length && inbox.length === this.data.inbox.length) return;
+    this.attentionRevision++;
+    this.patch({ issues, inbox });
+  }
+  async answerRequest(issue: Issue, sessionId: string, answer: unknown) {
+    const generation = this.generation, scope = this.data.scopeVersion;
+    const valid = () => generation === this.generation && scope === this.data.scopeVersion;
+    const { requestId, revision } = issue;
+    try {
+      await this.api.post('command', { kind: 'answer', sessionId, requestId, revision, answer });
+      if (valid()) this.dismissApproval(requestId, revision);
+    } catch (error) {
+      if (valid() && ['request_expired', 'stale_request'].includes(code(error)))
+        this.dismissApproval(requestId, revision);
+      throw error;
+    } finally {
+      if (valid()) this.scheduleAttention();
+    }
+  }
   private async loadInbox() {
     let after = 0;
     const all: Attention[] = [];
@@ -812,9 +841,14 @@ export class Client {
     const stale = () => revision !== this.attentionRevision || generation !== this.generation ||
       scope !== this.data.scopeVersion || this.data.status !== 'ready';
     try {
-      const [issues, inbox] = await Promise.all([this.api.call('requests', { scope: 'related' }), this.loadInbox()]);
+      const [, inbox] = await Promise.all([
+        this.api.call('requests', { scope: 'related' }).then(issues => {
+          if (!stale()) this.patch({ issues: issues.items });
+        }),
+        this.loadInbox(),
+      ]);
       if (stale()) return;
-      this.patch({ issues: issues.items, inbox });
+      this.patch({ inbox });
       this.notifications(inbox);
     } catch (error) {
       if (stale()) return;
@@ -831,6 +865,10 @@ export class Client {
     clearTimeout(this.timer);
     this.timer = undefined;
     return this.refresh(false);
+  }
+  invalidateTimeline() {
+    this.pageDirty = true;
+    this.schedule(0);
   }
   async refresh(force = true) {
     if (this.suspended || this.data.status !== 'ready') return;

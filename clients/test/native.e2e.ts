@@ -599,6 +599,10 @@ test('team proposals follow the matching reply on phone and desktop and retain i
   assert.equal(await p.locator('.mine .bot-proposal').count(), 0);
   const rows = group.locator('.bot-proposal');
   assert.deepEqual(await rows.locator('summary b').allTextContents(), ['Sophia', 'Nova', 'Iris', 'Atlas', 'Athena']);
+  const looks = rows.locator('summary .avatar img');
+  assert.equal(await looks.count(), 5);
+  assert.match(decodeURIComponent((await looks.first().getAttribute('src'))!), /#6475c8/);
+  assert.match(decodeURIComponent((await looks.last().getAttribute('src'))!), /#79a6a0/);
   for (const width of [1440, 375]) {
     await size(width, 800);
     // Resizing follows the newest reply. Read both rectangles in the same
@@ -618,9 +622,14 @@ test('team proposals follow the matching reply on phone and desktop and retain i
   await group.getByText('4 项待确认').waitFor();
   await rows.nth(2).getByText('已放弃提案').waitFor();
   await size(1440, 900);
+  const proposalId = app.work.proposals.page(sid,app.messages.page(sid).messages).find(p=>p.profile?.name==='Nova')!.id;
+  await composer.fill('Test tool:' + JSON.stringify({tool:'bot_proposals',args:{action:'withdraw',proposalId}}));
+  await composer.press('Enter');
+  await rows.nth(1).getByText('提议者已撤回').waitFor();
+  await group.getByText('3 项待确认').waitFor();
   await composer.fill('下一条消息');
   await composer.press('Enter');
-  await p.locator('main .theirs').nth(1).waitFor();
+  await p.locator('main .theirs').nth(2).waitFor();
   assert.equal(await rows.count(), 5);
   assert.ok((await group.boundingBox())!.y < (await p.locator('main .mine').last().boundingBox())!.y);
   const source = app.messages.page(sid).messages[0]!;

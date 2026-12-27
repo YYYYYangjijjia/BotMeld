@@ -1082,6 +1082,12 @@ test(
     await button('成员设置').click();
     await sheet.getByLabel('职责').fill('负责质量审查');
     await openStudio();
+    await sheet.getByLabel('外形').selectOption('penguin');
+    await sheet.getByLabel('配饰').selectOption('feather');
+    const feather = await draft();
+    await sheet.getByLabel('配饰').selectOption('cherry');
+    assert.notEqual(await draft(), feather);
+    assert.equal(await sheet.getByLabel('外形').inputValue(), 'penguin');
     await button('小波').click();
     await p.keyboard.press('Escape');
     assert.equal(await sheet.getByLabel('职责').inputValue(), '负责质量审查');
@@ -3224,6 +3230,33 @@ test('native compaction and switching are distinct in chat and member settings',
   assert.equal(view().revision,after);
   await p.getByText('近期原生会话',{exact:true}).click();
   await p.getByText(/手动 1.*19,265/).waitFor();
+});
+
+test('chat text proposals distinguish project edits and personal instructions', {timeout:30000},async t=>{
+  const { p, app, sid, send, l, button, shot } = await open(t);
+  const target = { projectId:'sample' };
+  app.notes.save({ ...target, visibility:'scope', text:'由一位成员复核样本。' });
+  const card = p.locator('main .change-proposal');
+  await send('请把项目记忆里的样本复核要求改为两个人独立复核');
+  await card.getByText('修改项目记忆').waitFor();
+  await card.getByText('由一位成员复核样本。').waitFor();
+  await card.getByText('由两位成员独立复核样本。').waitFor();
+  await shot('project-edit');
+  await card.getByRole('button',{name:'确认修改'}).click();
+  await button('查看项目记忆').waitFor();
+  assert.equal(app.notes.list(target).items[0]!.text, '由两位成员独立复核样本。');
+  await send('先提议更新长期工作指令');
+  await card.getByText('Alice · 仅适用于此助手').waitFor();
+  await card.getByText('优先使用简短直接的表述。').waitFor();
+  assert.ok(!l.actor(sid)?.instructions);
+  await card.getByRole('button',{name:'应用更改'}).click();
+  await button('撤销更改').waitFor();
+  assert.equal(l.actor(sid)?.instructions,'优先使用简短直接的表述。');
+  await button('撤销更改').click();
+  await p.getByText('已撤销更改', {exact:false}).waitFor();
+  assert.ok(!l.actor(sid)?.instructions);
+  await button('查看项目记忆').click();
+  await p.getByRole('button',{name:'记忆',exact:true}).waitFor();
 });
 
 test('chat profile change shows a diff, syncs with settings and can be undone', {timeout:30000},async t=>{

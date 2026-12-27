@@ -127,12 +127,26 @@ export function projectEvents(
   const messages = [...page.messages],
     tools = [...page.tools];
   let reminders = page.reminders;
+  let proposals = page.botProposals;
+  let memory = page.memoryProposals;
   let cursor = page.cursor;
   for (const entry of entries) {
     const { event: e, seq, at } = entry;
     if (seq <= cursor) continue;
     cursor = seq;
     if (entry.sessionId !== member.sessionId) continue;
+    if (memory && e.type === 'session.memory' && e.proposalId &&
+        (e.status === 'dismissed' || e.status === 'saved')) {
+      const status = e.status;
+      memory = memory.map(p => p.id === e.proposalId ? { ...p, status, text: '', previous: undefined } : p);
+    }
+    if (proposals && e.type === 'session.botProposalResolved' && e.status === 'dismissed') {
+      proposals = proposals.map(p => p.id !== e.proposalId ? p : {
+        ...p, status:'dismissed', resolvedAt:at,
+        ...(e.withdrawnByAuthor === true && {withdrawnByAuthor:true}),
+        ...(typeof e.supersededBy === 'string' && {supersededBy:e.supersededBy}),
+      });
+    }
     if (reminders && e.type === 'board.reminder' && e.status !== 'fired')
       reminders = reminders.filter(r => r.timerId !== e.id);
     if (e.type === 'input.accepted' || e.type === 'input.reply') {
@@ -232,7 +246,7 @@ export function projectEvents(
       });
     }
   }
-  return { ...page, cursor, messages, tools, ...(reminders && {reminders}) };
+  return { ...page, cursor, messages, tools, ...(reminders && {reminders}), ...(proposals && {botProposals:proposals}), ...(memory && {memoryProposals:memory}) };
 }
 
 // The before cursor stays on the oldest loaded page while a live update
@@ -254,6 +268,10 @@ export function mergePages(older: Timeline, newer: Timeline): Timeline {
     ],
     skillChanges:[...(older.skillChanges??[]).filter(c=>!known.has(c.messageId)),...(newer.skillChanges??[])],
     serviceChanges:[...(older.serviceChanges??[]).filter(c=>!known.has(c.messageId)),...(newer.serviceChanges??[])],
+    ...((older.memoryProposals || newer.memoryProposals) && { memoryProposals: [
+      ...(older.memoryProposals ?? []).filter(p => !known.has(p.messageId)),
+      ...(newer.memoryProposals ?? []),
+    ] }),
     profileChanges: [
       ...(older.profileChanges ?? []).filter(c=>!known.has(c.messageId)),
       ...(newer.profileChanges ?? []),

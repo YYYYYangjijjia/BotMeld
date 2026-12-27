@@ -2,7 +2,7 @@ import { codeOf, digest, Fault, inputText, record, safeId, type Dict } from '../
 import type { Peer } from '../devices.ts';
 import type { Runtime } from '../runtime.ts';
 import { fields, identifiers, label } from '../work/model.ts';
-import type { NativeEngine, NativeHistory, NativeProvider, NativeThread } from './provider.ts';
+import { repacked, type NativeEngine, type NativeHistory, type NativeProvider, type NativeThread } from './provider.ts';
 import type { NativePage, NativeRow } from './contracts.ts';
 import { Access, changed, denied, missing, sourceOf, unavailable } from './access.ts';
 import { bindingKey, NativeJournal, sameBinding, version, type Link } from './journal.ts';
@@ -272,6 +272,13 @@ export class NativeSessions {
     );
     return { items: [...items, ...this.managed.rows(projectId)], issues };
   }
+  private sameRead(l: Link, t: NativeThread) {
+    if (sameBinding(l.thread, t)) return true;
+    // A storage transition never renews a write grant, a pending operation,
+    // a stale link or an unconfirmed candidate.
+    return !!l.generation && !l.invalid && !l.writable && !l.controller &&
+      !this.runs.latest(l.key) && repacked(l.thread, t);
+  }
   private observe(l: Link, t: NativeThread) {
     if (this.runs.busy(l.key)) return;
     const old = l.thread;
@@ -284,7 +291,8 @@ export class NativeSessions {
         old.account === t.account && old.profile !== t.profile &&
         ((t.engine === 'claude' && old.fileIdentity && old.fileIdentity === t.fileIdentity &&
           old.profile === t.beforeGit) ||
-         (t.engine === 'codex' && old.readIdentity && old.readIdentity === t.readIdentity))) {
+         (t.engine === 'codex' && old.readIdentity && old.readIdentity === t.readIdentity &&
+          (!old.fileIdentity || old.fileIdentity === t.fileIdentity)))) {
       this.app.store.transaction(() => {
         l.thread = t;
         delete l.invalid;
@@ -304,7 +312,7 @@ export class NativeSessions {
       }
       t = restrict({ ...t, readLocation: l.thread.readLocation });
     }
-    if (l.invalid || !sameBinding(l.thread, t)) l.invalid = 'native_changed';
+    if (l.invalid || !this.sameRead(l, t)) l.invalid = 'native_changed';
     else if (!updated && digest(t) === digest(l.thread)) return;
     else l.thread = t;
     this.app.store.transaction(() => {
@@ -324,7 +332,7 @@ export class NativeSessions {
               messages: [],
             }
           : await provider.read(l.thread, before);
-      if (!sameBinding(l.thread, h.thread)) throw changed();
+      if (!this.sameRead(l, h.thread)) throw changed();
       if (
         h.thread.readLocation?.pin !== l.thread.readLocation?.pin &&
         !(
@@ -373,7 +381,7 @@ export class NativeSessions {
     if (
       this.closing ||
       !this.access.matches(l, this.access.directory(l.projectId)) ||
-      !sameBinding(l.thread, h.thread)
+      !this.sameRead(l, h.thread)
     )
       throw changed();
     const current = this.current(l);

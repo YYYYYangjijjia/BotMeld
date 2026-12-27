@@ -53,6 +53,7 @@ export function recentPage(page: Timeline): Timeline {
     botProposals: page.botProposals?.filter((p) => ids.has(p.messageId)),
     skillChanges: page.skillChanges?.filter((p) => ids.has(p.messageId)),
     serviceChanges: page.serviceChanges?.filter((p) => ids.has(p.messageId)),
+    memoryProposals: page.memoryProposals?.filter(p => ids.has(p.messageId)),
     profileChanges: page.profileChanges?.filter((p) => ids.has(p.messageId)),
   };
 }
@@ -217,7 +218,11 @@ export class HistoryCache {
     this.cleared.delete(id);
     if (!this.persistent || !key) return;
     // Recheck the source and permissions on the Server before showing alerts offline.
-    this.pending.set(key, recentPage({ ...page, reminders: undefined }));
+    this.pending.set(key, recentPage({
+      ...page, reminders: undefined,
+      memoryProposals: page.memoryProposals?.filter(p => p.status === 'saved'),
+      profileChanges: page.profileChanges?.filter(p => p.status !== 'pending'),
+    }));
     this.timer ??= setTimeout(() => this.flush(), 500);
   }
   flush() {

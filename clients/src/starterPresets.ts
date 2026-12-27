@@ -1,4 +1,4 @@
-import { pets, shape } from './portraits.ts';
+import { quickPets as pets, shape } from './portraits.ts';
 import type { Spec } from './presets.ts';
 
 export const person = (name: string, title: string, n: number, instructions = ''): Spec => ({

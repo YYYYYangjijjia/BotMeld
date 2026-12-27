@@ -1,23 +1,22 @@
-import { tr, translated } from './locale.ts';
+import { tr } from './locale.ts';
+import { accessories, accessoryIds } from '../../server/src/work/companions.ts';
 import { useRef, useState, type CSSProperties } from 'react';
 import { Palette, Pipette, RotateCcw, Trash2 } from 'lucide-react';
 import type { Member, Prop } from './api.ts';
 import { type Sheet, useAction, useUI } from './context.ts';
-import { feelings, pets, presetFor, samePet, shape, type Mood } from './portraits.ts';
+import { feelings, pets, quickPets, presetFor, samePet, shape, type Mood } from './portraits.ts';
 import { presetLocation } from './presets.ts';
 import { Avatar, Field, Icon } from './shared.tsx';
 import './pet-studio.css';
 
 type Pet = Member['pet'];
-const animals = translated({ cat: '小猫', pup: '小犬', bunny: '垂耳兔', bear: '小熊', fox: '小狐', bot: '机灵球' });
-const extras = translated({ none: '无配饰', leaf: '新芽', bloom: '小花', specs: '眼镜', band: '耳机', star: '星星' });
-const colors = [...pets.map((p) => p.color), '#F2C35A', '#6EC8C5'];
+const colors = [...quickPets.map((p) => p.color), '#F2C35A', '#6EC8C5'];
 
 export function Appearance({ pet, set, prop }: { pet: Pet; set: (pet: Pet) => void; prop?: Prop }) {
   const { open } = useUI();
   return (
     <div className="appearance">
-      {pets.map((p) => (
+      {quickPets.map((p) => (
         <button
           key={p.kind}
           type="button"
@@ -59,7 +58,10 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
   const [notice, show] = useState('');
   const nameInput = useRef<HTMLInputElement>(null);
   const saved = data.presets.pets ?? [];
-  const library = [...pets, ...saved];
+  const catalog = home.petCatalog;
+  const animals = catalog ? pets.filter(p => catalog.kinds.includes(p.kind)) : quickPets;
+  const extras = catalog ? accessoryIds.filter(id => catalog.items.includes(id)) : accessoryIds.slice(0, 6);
+  const library = [...animals, ...saved];
   const match =
     library.find((p) => p.name === name && samePet(p, draft)) ?? library.find((p) => samePet(p, draft));
   const stored = presetLocation(home.serverPresets, data.account?.persistent);
@@ -149,7 +151,7 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
               {library.map((p) => (
                 <button
                   type="button"
-                  key={p.name}
+                  key={saved.includes(p) ? 'saved-' + p.name : p.kind}
                   aria-description={p.name}
                   aria-pressed={p === match}
                   onClick={() => choose(p, p.name)}
@@ -169,10 +171,10 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
                     change({ kind: e.target.value, item: home.petAccessories ? item : undefined })
                   }
                 >
-                  {!Object.hasOwn(animals, draft.kind) && <option value={draft.kind}>{tr("原有外形")}</option>}
-                  {Object.entries(animals).map(([key, title]) => (
-                    <option value={key} key={key}>
-                      {title}
+                  {!animals.some(p => p.kind === draft.kind) && <option value={draft.kind}>{tr("原有外形")}</option>}
+                  {animals.map(({kind, label}) => (
+                    <option value={kind} key={kind}>
+                      {tr(label)}
                     </option>
                   ))}
                 </select>
@@ -183,9 +185,9 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
                   disabled={!home.petAccessories}
                   onChange={(e) => change({ item: e.target.value as Pet['item'] })}
                 >
-                  {Object.entries(extras).map(([key, title]) => (
+                  {extras.map(key => (
                     <option value={key} key={key}>
-                      {title}
+                      {tr(accessories[key])}
                     </option>
                   ))}
                 </select>
