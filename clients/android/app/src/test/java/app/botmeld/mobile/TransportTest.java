@@ -14,8 +14,24 @@ import org.junit.Test;
 public class TransportTest {
     private static class MemoryStore implements Transport.PairStore {
         JSONObject pair;
+        String revision, box;
         public void save(JSONObject value) { pair = value; }
         public JSONObject load() { return pair; }
+        public String speechPublicKey(JSONObject owner) { throw new AssertionError("unexpected key enrollment"); }
+        public boolean hasSynced(JSONObject owner, String rev) {
+            return owner == pair && rev.equals(revision) && box != null;
+        }
+        public String syncedSpeechKey(JSONObject owner, String rev) {
+            throw new AssertionError("sync must never decrypt");
+        }
+        public void saveSynced(JSONObject owner, String rev, String ciphertext) {
+            assertSame(pair,owner);
+            revision = rev;
+            box = ciphertext;
+        }
+        public void clearSynced(String token) {
+            if (token.equals(pair.optString("token"))) box = null;
+        }
     }
 
     private final BlockingQueue<JSObject> frames = new LinkedBlockingQueue<>();
@@ -48,8 +64,10 @@ public class TransportTest {
         assertEquals("https://openspeech.bytedance.com/api/v3/speech-to-text/realtime",request.url().toString());
         assertEquals("voice-test-key",request.header("X-Api-Key"));
         assertNull(request.header("Authorization"));
-        Transport network = new Transport(frames::add);
-        JSONObject pair = new JSONObject();
+        MemoryStore saved = new MemoryStore();
+        Transport network = new Transport(frames::add,saved);
+        JSONObject pair = new JSONObject().put("token","test-token");
+        saved.save(pair);
         JSObject args = new JSObject().put("route","synced").put("key","turn");
         var pending = network.beginSync(pair,"first");
         assertSame(pending,network.beginSync(pair,"first"));
@@ -57,6 +75,29 @@ public class TransportTest {
         assertNotSame(pending,network.beginSync(pair,"first"));
         assertThrows(IOException.class, () -> network.direct(pair,args,"local-test-key"));
         network.disconnect();
+    }
+
+    @Test public void persistedKeyNeedsFreshGrantAndExpiresOnRevoke() throws Exception {
+        MemoryStore saved = new MemoryStore();
+        Transport network = new Transport(frames::add,saved);
+        JSONObject pair = new JSONObject().put("token","test-token");
+        saved.save(pair);
+        saved.saveSynced(pair,"first","cached-box");
+        JSONObject status = new JSONObject().put("manage",true).put("enabled",true)
+            .put("syncAvailable",true).put("revision","first");
+        network.observeSpeech(pair,status);
+        network.completeSync(network.beginSync(pair,"first"));
+        assertNull(network.beginSync(pair,"first"));
+        network.disconnect();
+        assertEquals("cached-box",saved.box);
+        var pending = network.beginSync(pair,"first");
+        assertNotNull(pending);
+        network.observeSpeech(pair,status.put("manage",false));
+        assertNull(saved.box);
+        assertThrows(IOException.class, () -> network.completeSync(pending));
+        saved.saveSynced(pair,"second","another-box");
+        network.observeSpeech(pair,status.put("manage",true).put("syncAvailable",false));
+        assertNull(saved.box);
     }
 
     @Test(timeout=45000) public void pairRestoreWatchReplayAndRevoke() throws Exception {
@@ -78,12 +119,12 @@ public class TransportTest {
             }
             System.setProperty("javax.net.ssl.trustStore",trust.toString());
             System.setProperty("javax.net.ssl.trustStoreType","JKS");
-            Transport network = new Transport(frames::add);
             MemoryStore saved = new MemoryStore();
+            Transport network = new Transport(frames::add,saved);
             try {
-                JSObject first = network.connect(saved,invitation,true);
+                JSObject first = network.connect(invitation,true);
                 assertFalse(first.has("token"));
-                JSObject restored = network.connect(saved,new JSObject(),false);
+                JSObject restored = network.connect(new JSObject(),false);
                 assertFalse(restored.has("token"));
                 assertEquals(first.getString("deviceId"),restored.getString("deviceId"));
                 assertFalse(restored.getBoolean("manage"));
@@ -130,7 +171,7 @@ public class TransportTest {
                 commands.flush();
                 closed();
                 assertEquals("stream_lost",assertThrows(IOException.class,() -> network.replay(pair,watch)).getMessage());
-                assertTrue(network.connect(saved,new JSObject(),false).getBoolean("manage"));
+                assertTrue(network.connect(new JSObject(),false).getBoolean("manage"));
                 network.open(pair,"events",new JSObject().put("key","second").put("after",""+seq));
                 next("ready");
                 assertThrows(IOException.class,() -> network.replay(pair,watch));
@@ -138,7 +179,7 @@ public class TransportTest {
                 commands.flush();
                 closed();
                 assertEquals("unauthorized",assertThrows(IOException.class,
-                    () -> network.connect(saved,new JSObject(),false)).getMessage());
+                    () -> network.connect(new JSObject(),false)).getMessage());
             } finally { network.disconnect(); }
         } finally {
             if (!server.waitFor(5,TimeUnit.SECONDS)) server.destroyForcibly();

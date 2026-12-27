@@ -278,6 +278,7 @@ for (const os of ['ios','android'] as const) for (const route of ['synced','loca
     assert.deepEqual(sent()[0].session.audio.input.transcription.keywords, ['BotMeld']);
     assert.equal(sent().length,1);
     data('session.created');
+    platform.unwatch(); // A BotMeld reconnect must not interrupt the independent provider socket.
     await until(()=>sent().length === 3);
     assert.deepEqual(sent().map(f=>f.type),['session.create','input_audio_buffer.append','session.close']);
     assert.equal(sent()[1].audio, 'KgE=');

@@ -315,7 +315,7 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'),
       if (key) void call('stop', { name: 'events', key });
       key = '';
       entries = [];
-      stopVoice('speech_cancelled');
+      if (!speech?.direct) stopVoice('speech_cancelled');
     },
     subscribe(fn) {
       subscribers.add(fn);

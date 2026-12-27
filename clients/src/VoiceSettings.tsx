@@ -113,7 +113,7 @@ function KeyboardOptions({ status }: { status: SpeechStatus }) {
               <option value="relay">{tr('使用 Server 密钥（转发）')}</option>
             </select>
           </Field>
-          {route === 'synced' && <small>{tr('启用听写后自动同步豆包语音密钥，仅在连接期间保留。')}</small>}
+          {route === 'synced' && <small>{tr('自动同步豆包语音密钥，加密保存在本机。')}</small>}
           {route === 'local' && (
             <Field label={tr('本机语音 API Key')} hint={tr('仅保存在本机，解绑时移除。无需在 Server 配置密钥。')}>
               <input type="password" ref={localKey} maxLength={512} minLength={8} autoComplete="new-password"

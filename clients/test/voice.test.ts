@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { Api } from '../src/api.ts';
+import type { Platform } from '../src/platform.ts';
+import { canDictateOffline, forgetSpeech, recordingProfile } from '../src/recording.ts';
 import { DirectSpeech } from '../src/directSpeech.ts';
 import { voiceRoute, availableChord, chord, initialVoice, insertVoice, keywords } from '../src/speech.ts';
 test('dictation hotkeys preserve app shortcuts, editing and composition', () => {
@@ -55,4 +58,27 @@ test('an interrupted or incomplete direct transcript never becomes a final messa
   assert.deepEqual(d.receive({type:'session.closed'}),{kind:'error',error:'speech_incomplete'});
   assert.deepEqual(d.receive({type:'error',error:{code:'authentication_error', message:'private'}}),
     {kind:'error',error:'speech_auth'});
+});
+
+test('offline dictation starts without a Server request, retains only same-project hints and never falls back to relay', async () => {
+  const commands:string[]=[];
+  const api = new Api({
+    call:async () => {
+      commands.push('status');
+      return {ok:true,data:{configured:true,enabled:true,manage:true,syncAvailable:true,revision:'r1',
+        delay:'medium',hotwords:[],projectWords:['研究'],useHotwords:true}};
+    },
+    speechKey:async command => {commands.push(command.op);return {ok:true,data:true};},
+  } as Partial<Platform> as Platform);
+  const target = {deviceId:'device',projectId:'project'};
+  assert.equal(canDictateOffline(api,target),false);
+  assert.equal((await recordingProfile(api,target)).route,'synced');
+  assert.equal(canDictateOffline(api,target),true);
+  assert.equal((await recordingProfile(api,target,true)).route,'synced');
+  assert.equal((await recordingProfile(api,{...target,route:'local'},true)).route,'local');
+  await assert.rejects(recordingProfile(api,{...target,route:'relay'},true),/connection_lost/);
+  await assert.rejects(recordingProfile(api,{...target,projectId:'other'},true),/connection_lost/);
+  forgetSpeech(api);
+  assert.equal(canDictateOffline(api,target),false);
+  assert.deepEqual(commands,['status','sync']);
 });

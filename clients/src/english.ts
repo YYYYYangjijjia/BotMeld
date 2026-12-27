@@ -1,10 +1,11 @@
 // Only UI copy is translated. Runtime names, prompts and messages keep their original text.
 export const english = {
+  '语音密钥与当前配对不匹配。请重新配对或选择 Server 转发。': 'Speech key does not match this pairing. Pair again or use Server relay.',
   '语音转写方式': 'Transcription method',
   '配置 / 同步 Server 密钥（直连）': 'Sync Server key (direct)',
   '使用本机密钥（直连）': 'Use device key (direct)',
   '使用 Server 密钥（转发）': 'Use Server key (relay)',
-  '启用听写后自动同步豆包语音密钥，仅在连接期间保留。': 'Dictation syncs the Doubao speech key automatically and keeps it in memory until disconnect.',
+  '自动同步豆包语音密钥，加密保存在本机。': 'The Doubao speech key syncs automatically and is stored encrypted on this device.',
   '本机语音 API Key': 'Device speech API key',
   '仅保存在本机，解绑时移除。无需在 Server 配置密钥。': 'Stored only on this device and removed on unpairing. No Server key required.',
   '保存时删除本机语音密钥': 'Remove the device speech key on save',

@@ -27,6 +27,9 @@ export class SpeechStream {
   get active() {
     return this.turn !== undefined;
   }
+  get direct() {
+    return !!this.turn?.direct;
+  }
   get synced() {
     return this.turn?.synced === true;
   }

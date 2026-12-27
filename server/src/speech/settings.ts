@@ -25,6 +25,7 @@ type Preferences = {
   delay: 'medium' | 'high';
   useHotwords: boolean;
 };
+const speechOrigin = 'botmeld:speech-asr';
 const iamOrigin = 'botmeld:speech-monitor';
 type Iam = { source: 'off' } | { source: 'shared'; project: string }
   | { source: 'dedicated'; project: string; auth?: BillingAuth; cipher?: string };
@@ -137,14 +138,16 @@ function load(path: string): Stored {
     const info = fstatSync(fd);
     if (info.ino !== f.ino || info.dev !== f.dev || info.size > 16384) throw invalid();
     const data: unknown = JSON.parse(readFileSync(fd, 'utf8'));
-    fields(data, ['version', 'apiKey', 'enabled', 'delay', 'useHotwords', 'hotwords', 'iam']);
-    if (data.version !== 1) throw invalid();
-    return {
-      version: 1,
-      ...preferences(data),
-      apiKey: data.apiKey === undefined ? undefined : key(data.apiKey),
-      iam: loadIam(path, data.iam),
-    };
+    fields(data, ['version', 'apiKey', 'sealedKey', 'enabled', 'delay', 'useHotwords', 'hotwords', 'iam']);
+    if (data.version !== 1 || (data.sealedKey !== undefined && data.apiKey !== undefined)) throw invalid();
+    if (data.sealedKey !== undefined && typeof data.sealedKey !== 'string') throw invalid();
+    const apiKey = data.sealedKey !== undefined
+      ? key(new Vault(dirname(path), 'speech.key').open(data.sealedKey, speechOrigin))
+      : data.apiKey === undefined ? undefined : key(data.apiKey);
+    const config: Stored = { version: 1, ...preferences(data), apiKey, iam: loadIam(path, data.iam) };
+    // Migrate a validated legacy file by atomic replacement only.
+    if (data.apiKey !== undefined) persist(path, config);
+    return config;
   } finally {
     closeSync(fd);
   }
@@ -158,7 +161,9 @@ function persist(path: string | undefined, config: Stored) {
     const fd = openSync(tmp, 'wx', 0o600);
     created = true;
     try {
-      writeFileSync(fd, JSON.stringify({ ...config, iam: storedIam(path, config.iam) }));
+      const { apiKey, iam, ...prefs } = config;
+      const sealedKey = apiKey && new Vault(dirname(path), 'speech.key').seal(apiKey, speechOrigin);
+      writeFileSync(fd, JSON.stringify({ ...prefs, sealedKey, iam: storedIam(path, iam) }));
       fsyncSync(fd);
     } finally {
       closeSync(fd);

@@ -32,7 +32,7 @@ public class BotMeldPlugin extends Plugin {
     private final ExecutorService voice = Executors.newSingleThreadExecutor();
     private final ExecutorService serial = Executors.newSingleThreadExecutor();
     private final ExecutorService requests = Executors.newFixedThreadPool(4);
-    private final Transport network = new Transport(this::frame);
+    private Transport network;
     private final ExecutorService updater = Executors.newSingleThreadExecutor();
     private AppUpdates updates;
     private NativeStorage storage;
@@ -43,6 +43,7 @@ public class BotMeldPlugin extends Plugin {
     @Override public void load() {
         updates = new AppUpdates(getContext());
         storage = new NativeStorage(getContext().getNoBackupFilesDir(),getContext().getCacheDir());
+        network = new Transport(this::frame,storage);
         getActivity().getOnBackPressedDispatcher().addCallback(getActivity(), new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
                 var view = bridge.getWebView();
@@ -146,34 +147,33 @@ public class BotMeldPlugin extends Plugin {
                     call.reject("not_paired");
                     return;
                 }
-                switch (args.optString("op")) {
-                    case "forget":
-                        network.forgetSynced();
-                        resolve(call,true);
-                        return;
-                    case "sync":
-                        try {
-                            Transport.Sync pending = network.beginSync(pair,args.optString("revision"));
-                            if (pending == null) { resolve(call,true); return; }
-                            requests.execute(() -> {
-                                if (pair != account) { call.reject("not_paired"); return; }
-                                try {
-                                    network.completeSync(pending);
-                                    if (pair != account) call.reject("not_paired");
-                                    else resolve(call,true);
-                                } catch (Exception e) { call.reject(Transport.error(e)); }
-                            });
-                        } catch (IOException e) { call.reject(Transport.error(e)); }
-                        return;
-                    default:
-                        serial.execute(() -> {
-                            if (pair != account) { call.reject("not_paired"); return; }
-                            try { resolve(call,storage.speechKey(pair,args)); }
-                            catch (java.security.GeneralSecurityException e) { call.reject("keyring_unavailable"); }
-                            catch (Exception e) { call.reject(Transport.error(e)); }
-                        });
-                        return;
-                }
+                serial.execute(() -> {
+                    if (pair != account) { call.reject("not_paired"); return; }
+                    try {
+                        switch (args.optString("op")) {
+                            case "forget":
+                                network.clearSynced(pair.getString("token"));
+                                resolve(call,true);
+                                break;
+                            case "sync":
+                                Transport.Sync pending = network.beginSync(pair,args.optString("revision"));
+                                if (pending == null) { resolve(call,true); return; }
+                                requests.execute(() -> {
+                                    if (pair != account) { call.reject("not_paired"); return; }
+                                    try {
+                                        network.completeSync(pending);
+                                        if (pair != account) call.reject("not_paired");
+                                        else resolve(call,true);
+                                    } catch (java.security.GeneralSecurityException e) { call.reject("keyring_unavailable"); }
+                                    catch (Exception e) { call.reject(Transport.error(e)); }
+                                });
+                                break;
+                            default: resolve(call,storage.speechKey(pair,args));
+                        }
+                    } catch (java.security.GeneralSecurityException e) { call.reject("keyring_unavailable"); }
+                    catch (Exception e) { call.reject(Transport.error(e)); }
+                });
+                return;
             }
             case "api": case "replay":
                 JSONObject pair = account;
@@ -202,9 +202,9 @@ public class BotMeldPlugin extends Plugin {
     private Object handle(String action, JSObject args) throws Exception {
         switch (action) {
             case "pair": case "restore":
-                network.forgetSynced();
-                JSObject info = network.connect(storage,args,action.equals("pair"));
-                if (info != null) account = storage.load();
+                JSObject info = network.connect(args,action.equals("pair"));
+                if (info != null && (account == null || !account.optString("deviceId").equals(info.optString("deviceId"))))
+                    account = storage.load();
                 return info;
             case "forget":
                 account = null;

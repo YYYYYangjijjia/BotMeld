@@ -147,8 +147,8 @@ export function inventory(env: NodeJS.ProcessEnv, project?: string) {
 // exports, engine workspaces, settings snapshots and undo records.
 export class Vault {
   private readonly path: string;
-  constructor(root: string) {
-    this.path = join(root, 'connection.key');
+  constructor(root: string, file: 'connection.key' | 'speech.key' = 'connection.key') {
+    this.path = join(root, file);
   }
   private key(create: boolean) {
     if (create && !existsSync(this.path))

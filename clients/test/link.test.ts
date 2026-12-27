@@ -1,3 +1,5 @@
+import { sealSpeech, speechRecipient } from '../../server/src/speech/envelope.ts';
+import { openSpeechKey } from '../electron/speechKey.ts';
 import { SshTunnel } from '../electron/ssh.ts';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -1367,19 +1369,45 @@ test('native speech sync never returns secrets, caches one revision and rejects 
     assert.equal(headers.get('x-botmeld-speech-key'),'sync');
     assert.equal(headers.get('x-api-key'),null);
     assert.equal(init.redirect,'error');
-    if (++calls===2) await deferred;
-    return Response.json({apiKey:serverKey,revision:String(calls)});
+    calls++;
+    const {key} = speechRecipient(headers.get('x-botmeld-speech-public'));
+    return Response.json(sealSpeech(key,deviceId,{apiKey:serverKey,revision:String(calls)}));
   });
   const sync = (revision:string) => link.speechKey({op:'sync',deviceId,revision});
   assert.equal(await sync('1'),true);
   assert.equal(await sync('1'),true);
   assert.equal(calls,1);
   assert.ok(!JSON.stringify(vault.value).includes(serverKey));
+  const { serverSpeech, speechIdentity } = vault.value!;
+  assert.ok(serverSpeech && speechIdentity);
+  assert.equal(openSpeechKey(speechIdentity,deviceId,serverSpeech),serverKey);
+  assert.throws(()=>openSpeechKey(speechIdentity,'other',serverSpeech),/speech_key_mismatch/);
+  assert.throws(()=>openSpeechKey(speechIdentity,deviceId,{...serverSpeech,revision:'9'}),/speech_key_mismatch/);
+  assert.equal(vault.value?.speechApiKey,deviceKey);
+  mock.mock.restore();
+  link.disconnect();
+  const restored=await link.restore();
+  assert.ok(restored && !JSON.stringify(restored).includes(serverKey) && !JSON.stringify(restored).includes(deviceKey));
+  assert.ok(!JSON.stringify(restored).includes('PRIVATE KEY'));
+  const status=t.mock.method(globalThis,'fetch', async (url:string) => {
+    assert.equal(new URL(url).pathname,'/v1/speech');
+    return Response.json({manage:true,syncAvailable:true,enabled:true,revision:'1'});
+  });
+  await link.call('speech',{kind:'status'});
+  assert.equal(await sync('1'),true);
+  assert.equal(status.mock.callCount(),1); // No second key download.
+  status.mock.restore();
+  const late=t.mock.method(globalThis,'fetch',async () => {
+    await deferred;
+    return Response.json({...serverSpeech,revision:'2'});
+  });
   const pending=sync('2');
   await link.speechKey({op:'forget',deviceId});
   resume();
   await assert.rejects(pending,/speech_cancelled/);
-  mock.mock.restore();
+  late.mock.restore();
+  assert.equal(vault.value?.serverSpeech,undefined);
+  assert.equal(await link.speechKey({op:'has',deviceId}),true);
   assert.equal(await link.speechKey({op:'clear',deviceId}),false);
   assert.equal(await link.speechKey({op:'has',deviceId}),false);
   link.forget();

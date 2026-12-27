@@ -7,7 +7,7 @@ import { useUI } from './context.ts';
 import { Icon } from './shared.tsx';
 import { PhoneVoice } from './PhoneVoice.tsx';
 import { appendVoice, chord, insertVoice, voiceSettings } from './speech.ts';
-import { recordVoice, warmSpeech, type Phase } from './recording.ts';
+import { canDictateOffline, recordVoice, warmSpeech, type Phase } from './recording.ts';
 import { explain } from './errors.ts';
 import './voice.css';
 
@@ -33,7 +33,7 @@ const hints: Record<Phase, string> = translated({
   paused: '已暂停',
   finishing: '等待定稿',
 });
-type Active = ReturnType<typeof recordVoice> & { held?: string; auto: boolean; stopping?: boolean };
+type Active = ReturnType<typeof recordVoice> & { interrupted: boolean; held?: string; auto: boolean; stopping?: boolean };
 
 export function useVoice({
   input,
@@ -63,6 +63,9 @@ export function useVoice({
   } | undefined>(undefined);
   const supported = !!home.speech && !!api.platform.voice;
   const preferences = voiceSettings(device);
+  const available = online || canDictateOffline(api, {
+    deviceId: device, route: preferences.route, projectId: project?.id,
+  });
   useEffect(() => {
     if (!supported || !device || !online || disabled || !preferences.consent || !api.platform.speechKey) return;
     return warmSpeech(api, { deviceId: device, route: preferences.route, projectId: project?.id });
@@ -78,7 +81,7 @@ export function useVoice({
   };
   const start = (code?: string, provisional = false) => {
     const field = input.current;
-    if (!supported || !online || disabled || !field || field.disabled || field.readOnly || current.current)
+    if (!supported || !available || disabled || !field || field.disabled || field.readOnly || current.current)
       return;
     const pref = voiceSettings(device);
     if (!pref.consent) {
@@ -105,10 +108,12 @@ export function useVoice({
     else if (!isMobile(api.platform.kind)) field.focus({ preventScroll: true });
     try {
       const capture: Active = {
+        interrupted: !online,
         held: code && pref.mode === 'hold' ? code : undefined,
         auto: false,
         ...recordVoice(api, {
           provisional,
+          offline: !online,
           deviceId: device,
           route: pref.route,
           projectId: project?.id,
@@ -124,7 +129,7 @@ export function useVoice({
           done: (text, reason) => {
             const live = client.snapshot();
             if (current.current !== capture) return;
-            const auto = current.current.auto;
+            const auto = current.current.auto && !capture.interrupted;
             current.current = undefined;
             set(undefined);
             if (mobileSend) {
@@ -217,9 +222,10 @@ export function useVoice({
     };
   }, [target, draftKey, mobile ? undefined : draft, device, mobile]);
   useLayoutEffect(() => {
+    if (current.current && !online) current.current.interrupted = true;
     if (
       current.current &&
-      (!online || disabled || !supported || (mobile && input.current?.closest('[inert]')))
+      (!available || disabled || !supported || (mobile && input.current?.closest('[inert]')))
     )
       current.current.abort('speech_cancelled');
   });
@@ -309,7 +315,7 @@ export function useVoice({
       supported && mobile ? (
         <PhoneVoice
           key={draftKey}
-          disabled={!online || !!disabled}
+          disabled={!available || !!disabled}
           hasDraft={!!(draft || (direct && files?.length))}
           preview={preview}
           prime={isMobile(api.platform.kind) && preferences.consent ? () => start(undefined,true) : undefined}
@@ -324,7 +330,7 @@ export function useVoice({
           icon={Mic}
           label={tr('语音输入')}
           title={[tr('语音输入'), preferences.shortcut].filter(Boolean).join(' · ')}
-          disabled={!online || disabled}
+          disabled={!available || disabled}
           onClick={() => start()}
           onContextMenu={(e) => {
             e.preventDefault();

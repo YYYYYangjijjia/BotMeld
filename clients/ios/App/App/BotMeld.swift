@@ -128,13 +128,94 @@ private struct Failure: Error {
     init(_ code: String) { self.code = code }
 }
 
+private enum SpeechIdentity {
+    static func generate() throws -> Data {
+        let options: [String: Any] = [
+            kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
+            kSecAttrKeySizeInBits as String: 2048,
+            kSecPrivateKeyAttrs as String: [kSecAttrIsPermanent as String: false]
+        ]
+        guard let key = SecKeyCreateRandomKey(options as CFDictionary, nil),
+              let bytes = SecKeyCopyExternalRepresentation(key, nil) else { throw Failure("keyring_unavailable") }
+        return bytes as Data
+    }
+    static func load(_ data: Data) throws -> SecKey {
+        let options: [String: Any] = [
+            kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
+            kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
+            kSecAttrKeySizeInBits as String: 2048
+        ]
+        guard let key = SecKeyCreateWithData(data as CFData, options as CFDictionary, nil),
+              SecKeyGetBlockSize(key) == 256 else { throw Failure("speech_key_mismatch") }
+        return key
+    }
+    @MainActor
+    static func publicKey(_ device: String) async throws -> String {
+        guard let pair = try Pair.load(), pair.deviceId == device else { throw Failure("not_paired") }
+        var data = pair.speechPrivateKey
+        if data == nil {
+            guard pair.syncedSpeech == nil else { throw Failure("speech_key_mismatch") }
+            // Generation is the only expensive operation; commit before sending
+            // the public key so a lost response can safely retry the same binding.
+            let generated = try await Task.detached { try SpeechIdentity.generate() }.value
+            try Task.checkCancellation()
+            try Pair.editSpeech(device) {
+                if $0.speechPrivateKey == nil { $0.speechPrivateKey = generated }
+                data = $0.speechPrivateKey
+            }
+        }
+        guard let bytes = data, let key = SecKeyCopyPublicKey(try load(bytes)),
+              let encoded = SecKeyCopyExternalRepresentation(key, nil) else { throw Failure("speech_key_mismatch") }
+        return (encoded as Data).base64EncodedString() // PKCS#1 RSA public key DER
+    }
+}
+
+private struct SyncedSpeech: Codable, Equatable {
+    let revision: String
+    let box: String
+
+    static func parts(_ value: String) throws -> [Data] {
+        guard value.utf8.count <= 1071 else { throw Failure("speech_invalid_settings") }
+        let fields = try value.split(separator: ".", omittingEmptySubsequences: false).map { field -> Data in
+            guard let data = Data(base64Encoded: String(field)), data.base64EncodedString() == String(field)
+            else { throw Failure("speech_invalid_settings") }
+            return data
+        }
+        guard fields.count == 4, fields[0].count == 256, fields[1].count == 12,
+              (8...512).contains(fields[2].count), fields[3].count == 16 else { throw Failure("speech_invalid_settings") }
+        return fields
+    }
+
+    // Only the provider handshake may open a box. Keep the original envelope
+    // in both the active session and the pairing record.
+    func open(_ device: String) throws -> String {
+        guard let stored = try Pair.load(), stored.deviceId == device, stored.syncedSpeech == self,
+              let privateData = stored.speechPrivateKey else { throw Failure("speech_key_mismatch") }
+        let key = try SpeechIdentity.load(privateData)
+        let parts = try Self.parts(box)
+        guard let unwrapped = SecKeyCreateDecryptedData(key, .rsaEncryptionOAEPSHA256, parts[0] as CFData, nil),
+              CFDataGetLength(unwrapped) == 32 else { throw Failure("speech_key_mismatch") }
+        let aad = Data(("botmeld-speech-v1:" + device + ":" + revision).utf8)
+        let symmetric = SymmetricKey(data: unwrapped as Data)
+        guard let nonce = try? AES.GCM.Nonce(data: parts[1]),
+              let sealed = try? AES.GCM.SealedBox(nonce: nonce, ciphertext: parts[2], tag: parts[3]),
+              let clear = try? AES.GCM.open(sealed, using: symmetric, authenticating: aad),
+              let secret = String(data: clear, encoding: .utf8), validSpeechKey(secret)
+        else { throw Failure("speech_key_mismatch") }
+        return secret
+    }
+}
+
 private struct Pair: Codable {
     let origin: String
     let instanceId: String
     let deviceId: String
     let token: String
-    // Local-only. A Server-provided key must never be written to this record.
+    // The private key stays bound to this pairing even when a user switches
+    // routes and removes the encrypted copy. Unpairing deletes the whole record.
     var localSpeechKey: String?
+    var speechPrivateKey: Data?
+    var syncedSpeech: SyncedSpeech?
 
     static var key: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
@@ -158,13 +239,16 @@ private struct Pair: Codable {
         query[kSecValueData as String] = try JSONEncoder().encode(self)
         guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw Failure("keyring_unavailable") }
     }
-    func withSpeechKey(_ value: String?) throws -> Pair {
-        var next = self
-        next.localSpeechKey = value
-        let update = [kSecValueData as String: try JSONEncoder().encode(next)]
+    // Re-read before each mutation. An in-flight sync cannot overwrite a
+    // newly entered local key, and a local edit cannot resurrect a revoked key.
+    static func editSpeech(_ device: String, _ change: (inout Pair) -> Void) throws {
+        guard var stored = try load(), stored.deviceId == device else { throw Failure("not_paired") }
+        let previous = (stored.localSpeechKey, stored.speechPrivateKey, stored.syncedSpeech)
+        change(&stored)
+        if previous == (stored.localSpeechKey, stored.speechPrivateKey, stored.syncedSpeech) { return }
+        let update = [kSecValueData as String: try JSONEncoder().encode(stored)]
         guard SecItemUpdate(Self.key as CFDictionary, update as CFDictionary) == errSecSuccess
         else { throw Failure("keyring_unavailable") }
-        return next
     }
     static func clear() throws {
         let status = SecItemDelete(key as CFDictionary)
@@ -313,11 +397,14 @@ private final class Transport: NSObject, URLSessionWebSocketDelegate, @unchecked
                     didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {}
 
     func fetch(_ origin: String, _ path: String, _ token: String? = nil, _ body: String? = nil,
-               syncSpeech: Bool = false) async throws -> Any {
+               speechPublicKey: String? = nil) async throws -> Any {
         guard let url = URL(string: origin + "/v1/" + path), url.scheme == "https" else { throw Failure("bad_address") }
         var request = URLRequest(url: url, timeoutInterval: url.lastPathComponent == "engine" ? 45 : 30)
         if let token = token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
-        if syncSpeech { request.setValue("sync", forHTTPHeaderField: "X-BotMeld-Speech-Key") }
+        if let speechPublicKey {
+            request.setValue("sync", forHTTPHeaderField: "X-BotMeld-Speech-Key")
+            request.setValue(speechPublicKey, forHTTPHeaderField: "X-BotMeld-Speech-Public")
+        }
         if let body = body {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -335,6 +422,12 @@ private final class Transport: NSObject, URLSessionWebSocketDelegate, @unchecked
         }
         guard (200..<300).contains(http.statusCode) else {
             let code = (value as? ObjectMap)?["error"] as? String ?? ""
+            if speechPublicKey != nil {
+                if http.statusCode == 403 { throw Failure("device_admin_required") }
+                if http.statusCode == 409 && code == "speech_key_mismatch" { throw Failure(code) }
+                if code == "speech_disabled" || code == "speech_not_configured" { throw Failure(code) }
+                throw Failure("speech_open_failed")
+            }
             throw Failure(validID(code) ? code : "connection_lost")
         }
         return value
@@ -354,8 +447,8 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
     private var probeRevision = 0
     private var backgrounded = false
     private var keys = [String: String]()
-    private var syncedSpeech: (revision: String, apiKey: String)?
     private var speechSync: (revision: String, request: Task<String, Error>)?
+    private var approvedSpeechRevision: String?
     private var speechEpoch = 0
     private var speechRoute = ""
     private var observers: [NSObjectProtocol] = []
@@ -417,13 +510,23 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
         keys.removeValue(forKey: name)
         sockets.removeValue(forKey: name)?.cancel(with: .goingAway, reason: nil)
     }
-    private func forgetSyncedSpeech() {
+    private func releaseSyncedSpeech() {
         speechEpoch += 1
+        approvedSpeechRevision = nil
         speechSync?.request.cancel()
         speechSync = nil
-        syncedSpeech = nil
+        account?.syncedSpeech = nil
         if speechRoute == "synced", let key = keys["speech"] {
             closeStream("speech", key: key, error: Failure("speech_cancelled"))
+        }
+    }
+    private func forgetSyncedSpeech() throws {
+        releaseSyncedSpeech()
+        if let device = account?.deviceId {
+            try Pair.editSpeech(device) { $0.syncedSpeech = nil }
+        } else if let stored = try Pair.load(), stored.syncedSpeech != nil {
+            // The initial restore itself may have been rejected.
+            try Pair.editSpeech(stored.deviceId) { $0.syncedSpeech = nil }
         }
     }
     // Prewarming and pressing the microphone may overlap. Only the request
@@ -431,24 +534,50 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
     @MainActor
     private func syncSpeech(_ pair: Pair, revision: String) async throws -> Bool {
         guard validID(revision) else { throw Failure("speech_invalid_settings") }
-        if syncedSpeech?.revision == revision { return true }
+        if account?.syncedSpeech?.revision == revision { return true }
         if speechSync?.revision != revision {
-            forgetSyncedSpeech()
-            let request = Task { [network] () throws -> String in
-                let response = try await network.fetch(pair.origin, "speech-key", pair.token, syncSpeech: true)
-                guard let result = response as? ObjectMap, let secret = result["apiKey"] as? String,
-                      validSpeechKey(secret), result["revision"] as? String == revision
+            let approved = approvedSpeechRevision == revision
+            releaseSyncedSpeech()
+            guard let stored = try Pair.load(), stored.deviceId == pair.deviceId else { throw Failure("not_paired") }
+            if let cached = stored.syncedSpeech {
+                guard stored.speechPrivateKey != nil else { throw Failure("speech_key_mismatch") }
+                if approved && cached.revision == revision {
+                    _ = try SyncedSpeech.parts(cached.box)
+                    account?.syncedSpeech = cached
+                    return true
+                }
+                if cached.revision != revision {
+                    try Pair.editSpeech(pair.deviceId) { $0.syncedSpeech = nil }
+                }
+            }
+            let request = Task { [network, origin = pair.origin, token = pair.token, device = pair.deviceId] () async throws -> String in
+                let publicKey = try await SpeechIdentity.publicKey(device)
+                try Task.checkCancellation()
+                let response = try await network.fetch(origin, "speech-key", token, speechPublicKey: publicKey)
+                guard let result = response as? ObjectMap, result.count == 2, let box = result["box"] as? String,
+                      result["revision"] as? String == revision
                 else { throw Failure("speech_invalid_settings") }
-                return secret
+                _ = try SyncedSpeech.parts(box)
+                return box
             }
             speechSync = (revision, request)
         }
         guard let request = speechSync?.request else { throw Failure("speech_cancelled") }
         let expected = speechEpoch
         defer { if expected == speechEpoch { speechSync = nil } }
-        let secret = try await request.value
+        let box: String
+        do { box = try await request.value }
+        catch {
+            if expected == speechEpoch && ["device_admin_required", "speech_disabled", "speech_not_configured",
+                                           "speech_key_mismatch"].contains(failureCode(error)) {
+                try forgetSyncedSpeech()
+            }
+            throw error
+        }
         guard expected == speechEpoch, account?.deviceId == pair.deviceId else { throw Failure("speech_cancelled") }
-        syncedSpeech = (revision, secret)
+        let current = SyncedSpeech(revision: revision, box: box)
+        try Pair.editSpeech(pair.deviceId) { $0.syncedSpeech = current }
+        account?.syncedSpeech = current
         return true
     }
     // A VPN route change may leave an old TCP stream open without a close frame.
@@ -476,7 +605,8 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
         }
     }
     private func closeStream(_ name: String, key: String, error: Error?) {
-        if name == "events" { forgetSyncedSpeech() }
+        // A lost event stream does not revoke authorization or interrupt
+        // dictation on the independent provider connection.
         stop(name)
         frame(["kind":"socket","state":"closed","key":key,"name":name,
                "error":error.map(failureCode) ?? "stream_lost"])
@@ -510,8 +640,11 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             request = URLRequest(url: url, timeoutInterval: 15)
             request.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
         case "synced", "local":
-            guard name == "speech", let secret = (route == "local" ? pair.localSpeechKey : syncedSpeech?.apiKey),
-                  validSpeechKey(secret) else { throw Failure("speech_not_configured") }
+            guard name == "speech" else { throw Failure("invalid_route") }
+            let value: String?
+            if route == "local" { value = pair.localSpeechKey }
+            else { value = try pair.syncedSpeech?.open(pair.deviceId) }
+            guard let secret = value, validSpeechKey(secret) else { throw Failure("speech_not_configured") }
             let url = URL(string: "wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime")!
             request = URLRequest(url: url, timeoutInterval: 10)
             request.setValue(secret, forHTTPHeaderField: "X-Api-Key")
@@ -529,10 +662,18 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
 
     @objc public func invoke(_ call: CAPPluginCall) {
         Task { @MainActor in
+            let generation = self.epoch
             do {
                 let data = try await self.handle(call)
                 call.resolve(["data":data])
-            } catch { call.reject(failureCode(error)) }
+            } catch {
+                let code = failureCode(error)
+                if generation == self.epoch && code == "unauthorized" {
+                    do { try self.forgetSyncedSpeech() }
+                    catch { call.reject(failureCode(error)); return }
+                }
+                call.reject(code)
+            }
         }
     }
 
@@ -579,7 +720,10 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             let create = action == "pair"
             pairing = true
             defer { pairing = false }
-            let old = try Pair.load()
+            var old = try Pair.load()
+            // Never activate a stored copy before fresh authorization.
+            old?.speechPrivateKey = nil
+            old?.syncedSpeech = nil
             if create && old != nil { throw Failure("already_paired") }
             if !create && old == nil { return NSNull() }
             let origin = old?.origin ?? text("origin")
@@ -613,10 +757,11 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
                 try pair.save()
             }
             guard generation == epoch else { throw Failure("not_paired") }
-            if account?.deviceId != pair.deviceId || device["manage"] as? Bool != true {
-                forgetSyncedSpeech()
-            }
+            if account?.deviceId != pair.deviceId { releaseSyncedSpeech() }
+            let active = account?.syncedSpeech
             account = pair
+            account?.syncedSpeech = active
+            if device["manage"] as? Bool != true { try forgetSyncedSpeech() }
             return pair.publicInfo(device)
         case "forget":
             guard !pairing else { throw Failure("pairing_busy") }
@@ -624,7 +769,7 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             defer { pairing = false }
             epoch += 1
             stop("events"); stop("speech")
-            forgetSyncedSpeech()
+            releaseSyncedSpeech()
             account = nil
             if let pair = try Pair.load() {
                 _ = try? await PreviewCache.shared.perform(pair, kind: "forget")
@@ -666,10 +811,7 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             return NSNull()
         case "stop":
             let name = text("name")
-            if text("key").isEmpty || keys[name] == text("key") {
-                if name == "events" { forgetSyncedSpeech() }
-                stop(name)
-            }
+            if text("key").isEmpty || keys[name] == text("key") { stop(name) }
             return NSNull()
         default: break
         }
@@ -749,14 +891,23 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
                   String(base).range(of:"^[a-z-]+(/[a-z-]+)?$",options:.regularExpression) != nil,
                   !["pair","identity","events","speech-key"].contains(String(base)), !path.contains("#"), !path.contains("\\")
             else { throw Failure("invalid_route") }
+            let speechGeneration = speechEpoch
             let response = try await network.fetch(pair.origin, path, pair.token, call.getString("body"))
             guard generation == epoch else { throw Failure("not_paired") }
             if let result = response as? ObjectMap {
                 if base == "devices", let device = result["self"] as? ObjectMap, device["manage"] as? Bool == false {
-                    forgetSyncedSpeech()
+                    try forgetSyncedSpeech()
                 }
-                if base == "speech", result["manage"] as? Bool == false || result["enabled"] as? Bool == false {
-                    forgetSyncedSpeech()
+                if base == "speech" {
+                    if result["manage"] as? Bool != true || result["enabled"] as? Bool != true ||
+                       result["syncAvailable"] as? Bool != true {
+                        try forgetSyncedSpeech()
+                    } else if speechGeneration == speechEpoch, let revision = result["revision"] as? String {
+                        if let active = account?.syncedSpeech?.revision ?? speechSync?.revision, active != revision {
+                            try forgetSyncedSpeech()
+                        }
+                        approvedSpeechRevision = revision
+                    }
                 }
             }
             return response
@@ -778,13 +929,14 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
                 guard !pairing else { throw Failure("pairing_busy") }
                 let value = text("op") == "save" ? text("apiKey") : nil
                 if let value, !validSpeechKey(value) { throw Failure("speech_invalid_settings") }
-                account = try pair.withSpeechKey(value)
+                try Pair.editSpeech(pair.deviceId) { $0.localSpeechKey = value }
+                account?.localSpeechKey = value
                 if speechRoute == "local", let key = keys["speech"] {
                     closeStream("speech", key: key, error: Failure("speech_cancelled"))
                 }
                 return value != nil
             case "forget":
-                forgetSyncedSpeech()
+                try forgetSyncedSpeech()
                 return true
             case "sync":
                 return try await syncSpeech(pair, revision: text("revision"))

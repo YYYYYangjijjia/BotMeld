@@ -2,13 +2,26 @@ package app.botmeld.mobile;
 
 import static org.junit.Assert.*;
 import android.content.Context;
+import android.util.Base64;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.getcapacitor.JSObject;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.SecureRandom;
+import java.security.spec.MGF1ParameterSpec;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.Arrays;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.OAEPParameterSpec;
+import javax.crypto.spec.PSource;
+import javax.crypto.spec.SecretKeySpec;
 import org.json.JSONObject;
 import org.junit.Test;
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 // Run in separate processes before and after Package Manager replaces the APK.
 public class UpgradeTest {
@@ -96,6 +109,26 @@ public class UpgradeTest {
         }
     }
 
+    private static String b64(byte[] bytes) { return Base64.encodeToString(bytes,Base64.NO_WRAP); }
+
+    private static String envelope(String publicKey, String device, String revision) throws Exception {
+        var key = KeyFactory.getInstance("RSA").generatePublic(
+            new X509EncodedKeySpec(Base64.decode(publicKey,Base64.NO_WRAP)));
+        Cipher rsa = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
+        rsa.init(Cipher.ENCRYPT_MODE,key,new OAEPParameterSpec("SHA-256","MGF1",
+            MGF1ParameterSpec.SHA256,PSource.PSpecified.DEFAULT));
+        byte[] aes = new byte[32], iv = new byte[12];
+        SecureRandom random = new SecureRandom();
+        random.nextBytes(aes);
+        random.nextBytes(iv);
+        Cipher gcm = Cipher.getInstance("AES/GCM/NoPadding");
+        gcm.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(aes,"AES"),new GCMParameterSpec(128,iv));
+        gcm.updateAAD(("botmeld-speech-v1:"+device+":"+revision).getBytes(UTF_8));
+        byte[] data = gcm.doFinal("synced-test-key".getBytes(UTF_8));
+        return b64(rsa.doFinal(aes))+"."+b64(iv)+"."+b64(Arrays.copyOf(data,data.length-16))+"."+
+            b64(Arrays.copyOfRange(data,data.length-16,data.length));
+    }
+
     @Test public void encryptedIdentityAndDraft() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         assertEquals("app.botmeld.mobile", context.getPackageName());
@@ -119,11 +152,33 @@ public class UpgradeTest {
         if ("verify".equals(phase)) {
             JSObject input = new JSObject().put("op","save").put("apiKey","voice-test-key");
             assertTrue(storage.speechKey(restored,input));
+            String spki = storage.speechPublicKey(restored);
+            String box = envelope(spki,"test-phone","v1");
+            storage.saveSynced(restored,"v1",box);
             NativeStorage reopened = new NativeStorage(context.getNoBackupFilesDir(),context.getCacheDir());
             assertFalse(reopened.load().has("localSpeechKey"));
+            assertFalse(reopened.load().has("syncedSpeech"));
+            assertFalse(reopened.load().has("speechWrapping"));
+            assertEquals(spki,reopened.speechPublicKey(restored));
+            assertTrue(reopened.hasSynced(restored,"v1"));
+            assertEquals("synced-test-key",reopened.syncedSpeechKey(restored,null));
+            assertEquals("synced-test-key",reopened.syncedSpeechKey(restored,"v1"));
+            reopened.clearSynced("another-pair");
+            assertEquals("synced-test-key",storage.syncedSpeechKey(restored,"v1"));
+            reopened.clearSynced(restored.optString("token"));
+            assertNull(storage.syncedSpeechKey(restored,"v1"));
             assertEquals("voice-test-key",reopened.localSpeechKey(restored));
+            assertEquals(spki,reopened.speechPublicKey(restored));
+            reopened.saveSynced(restored,"v2",box);
+            assertThrows(GeneralSecurityException.class, () -> reopened.syncedSpeechKey(restored,"v2"));
+            reopened.saveSynced(restored,"v2",envelope(spki,"other-device","v2"));
+            assertThrows(GeneralSecurityException.class, () -> reopened.syncedSpeechKey(restored,"v2"));
+            reopened.saveSynced(restored,"v2",envelope(spki,"test-phone","v2"));
             assertFalse(reopened.speechKey(restored,new JSObject().put("op","clear")));
             assertEquals("",storage.localSpeechKey(restored));
+            assertEquals("synced-test-key",storage.syncedSpeechKey(restored,"v2"));
+            assertNull(storage.syncedSpeechKey(restored,"v3"));
+            assertNull(storage.syncedSpeechKey(restored,"v2"));
             assertEquals("test-phone",storage.load().getString("deviceId"));
         }
     }

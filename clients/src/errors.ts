@@ -46,6 +46,7 @@ const errors: Record<string, string> = translated({
   remote_grant_not_found: '找不到本次远程目录授权。',
   remote_plan_expired: '本次目录申请已失效，请重新核对范围。',
   directory_limit: '目录规则已达上限，请先移除不再使用的设置。',
+  speech_key_mismatch: '语音密钥与当前配对不匹配。请重新配对或选择 Server 转发。',
   speech_not_configured: '请先配置豆包语音识别密钥。',
   speech_disabled: '豆包语音识别尚未开启。',
   speech_microphone: '无法开启麦克风，请检查设备和系统麦克风权限。',

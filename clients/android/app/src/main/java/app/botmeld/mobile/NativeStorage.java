@@ -6,6 +6,7 @@ import androidx.core.util.AtomicFile;
 import okio.ByteString;
 import com.getcapacitor.JSObject;
 import java.io.*;
+import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import javax.crypto.*;
 import javax.crypto.spec.GCMParameterSpec;
@@ -74,18 +75,86 @@ final class NativeStorage implements Transport.PairStore {
 
     @Override public synchronized JSONObject load() throws Exception {
         JSONObject pair = readDevice();
-        if (pair != null) pair.remove("localSpeechKey");
+        if (pair != null) {
+            pair.remove("localSpeechKey");
+            pair.remove("syncedSpeech");
+            pair.remove("speechWrapping");
+        }
         return pair;
     }
 
-    // Keep the local key inside the same encrypted, non-backed-up pairing.
-    // Never include it in the in-memory account or a general bridge reply.
+    // Keep the local key, the Server envelope and the wrapping identity
+    // inside the encrypted, non-backed-up pairing, outside bridge replies.
     private JSONObject speechDevice(JSONObject pair) throws Exception {
         JSONObject stored = readDevice();
         if (stored == null || !pair.getString("deviceId").equals(stored.optString("deviceId")) ||
-                !pair.getString("instanceId").equals(stored.optString("instanceId")))
+                !pair.getString("instanceId").equals(stored.optString("instanceId")) ||
+                !pair.optString("token").equals(stored.optString("token")))
             throw new IOException("not_paired");
         return stored;
+    }
+
+    // Older AndroidKeyStore RSA providers fix MGF1 to SHA-1. Use ordinary
+    // JCA RSA for SHA-256 interoperability and wrap PKCS#8 with our existing
+    // Keystore-protected AES record. Persist before Server binds the SPKI.
+    @Override public synchronized String speechPublicKey(JSONObject pair) throws Exception {
+        JSONObject stored = speechDevice(pair);
+        if (!stored.has("speechWrapping") && !stored.has("syncedSpeech")) {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+            generator.initialize(2048);
+            var keys = generator.generateKeyPair();
+            stored.put("speechWrapping",new JSONObject()
+                .put("public",ByteString.of(keys.getPublic().getEncoded()).base64())
+                .put("private",ByteString.of(keys.getPrivate().getEncoded()).base64()));
+            save(stored);
+        }
+        return wrapping(stored).getString("public");
+    }
+
+    private static JSONObject wrapping(JSONObject stored) throws IOException {
+        JSONObject identity = stored.optJSONObject("speechWrapping");
+        if (identity == null || identity.optString("public").isEmpty() || identity.optString("private").isEmpty())
+            throw new IOException("speech_key_mismatch");
+        return identity;
+    }
+
+    private JSONObject envelope(JSONObject stored, String revision) throws Exception {
+        JSONObject cached = stored.optJSONObject("syncedSpeech");
+        if (cached == null) return null;
+        if ((revision == null || revision.equals(cached.optString("revision"))) &&
+                Transport.validId(cached.optString("revision")) && cached.opt("box") instanceof String) {
+            wrapping(stored);
+            return cached;
+        }
+        stored.remove("syncedSpeech");
+        save(stored);
+        return null;
+    }
+
+    @Override public synchronized boolean hasSynced(JSONObject pair, String revision) throws Exception {
+        return envelope(speechDevice(pair),revision) != null;
+    }
+
+    @Override public synchronized String syncedSpeechKey(JSONObject pair, String revision) throws Exception {
+        JSONObject stored = speechDevice(pair);
+        JSONObject cached = envelope(stored,revision);
+        if (cached == null) return null;
+        SpeechBox box = new SpeechBox(cached.getString("box"));
+        return box.open(wrapping(stored).getString("private"),pair.getString("deviceId"),cached.getString("revision"));
+    }
+
+    @Override public synchronized void saveSynced(JSONObject pair, String revision, String box) throws Exception {
+        JSONObject stored = speechDevice(pair);
+        wrapping(stored);
+        new SpeechBox(box); // Check canonical encoding and sizes, without decrypting.
+        stored.put("syncedSpeech", new JSONObject().put("revision",revision).put("box",box));
+        save(stored);
+    }
+
+    @Override public synchronized void clearSynced(String token) throws Exception {
+        JSONObject stored = readDevice();
+        if (stored != null && token.equals(stored.optString("token")) && stored.remove("syncedSpeech") != null)
+            save(stored);
     }
 
     synchronized String localSpeechKey(JSONObject pair) throws Exception {

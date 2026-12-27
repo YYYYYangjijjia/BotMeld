@@ -1,5 +1,5 @@
 import { operationId, value, type Api } from './api.ts';
-import { keywords, voiceRoute, type VoiceRoute, type VoiceInput } from './speech.ts';
+import { keywords, voiceRoute, type VoiceRoute, type VoiceInput, type SpeechStatus } from './speech.ts';
 import { code } from './errors.ts';
 
 export type Phase = 'starting' | 'recording' | 'paused' | 'finishing';
@@ -7,6 +7,7 @@ type Source = { deviceId: string; route?: VoiceRoute; projectId?: string };
 type RecordingOptions = {
   deviceId?: string;
   route?: VoiceRoute;
+  offline?: boolean;
   provisional?: boolean;
   projectId?: string;
   names: string[];
@@ -15,32 +16,67 @@ type RecordingOptions = {
   done: (text: string, reason?: string) => void;
 };
 
-// Warm settings on entering a conversation, never the microphone. Cache one
-// non-secret result briefly. When the native socket is replaced, sync checks
-// the revision again even if the same conversation stays on screen.
-async function prepare(api: Api, source: Source) {
-  const { deviceId, projectId } = source;
-  const status = await api.call('speech', { kind: 'status', projectId });
-  const route = voiceRoute(source.route, status, !!deviceId && !!api.platform.speechKey);
-  if (route !== 'local' && (!status.configured || !status.enabled))
-    throw Error(status.configured ? 'speech_disabled' : 'speech_not_configured');
-  if (route === 'synced') value(await api.platform.speechKey!({ op: 'sync', deviceId, revision: status.revision }));
-  return { route, status };
-}
-type Warm = { key: string; until: number; ready: ReturnType<typeof prepare> };
+// The last authorized direct route stays available in the open workspace
+// through Server outages. Do not cache a secret or reuse another project's hints.
+type Profile = { route: VoiceRoute; status: SpeechStatus };
+type Warm = { key: string; ready: Promise<Profile>; profile?: Profile; at: number };
 const warmed = new WeakMap<Api, Warm>();
 const sourceKey = (s: Source) => JSON.stringify([s.deviceId, s.route, s.projectId]);
 export function forgetSpeech(api: Api) {
   warmed.delete(api);
 }
-export function warmSpeech(api: Api, source: Source) {
+export function canDictateOffline(api: Api, source: Source) {
+  if (!api.platform.speechKey || source.route === 'relay') return false;
+  if (source.route === 'local') return true;
+  const entry = warmed.get(api);
+  return entry?.key === sourceKey(source) && entry.profile?.route === 'synced';
+}
+function prepare(api: Api, source: Source) {
+  const { deviceId, projectId } = source;
   const key = sourceKey(source);
-  const entry = { key, until: Date.now() + 30_000, ready: prepare(api, source) };
+  const prior = warmed.get(api);
+  const ready: Promise<Profile> = api.call('speech', { kind: 'status', projectId }).then(async status => {
+    const route = voiceRoute(source.route, status, !!deviceId && !!api.platform.speechKey);
+    if (warmed.get(api) !== entry) throw Error('speech_cancelled');
+    if (route !== 'local' && (!status.configured || !status.enabled)) {
+      entry.profile = undefined;
+      throw Error(status.configured ? 'speech_disabled' : 'speech_not_configured');
+    }
+    if (entry.profile && (route !== entry.profile.route || entry.profile.status.revision !== status.revision))
+      entry.profile = undefined;
+    if (route === 'synced') value(await api.platform.speechKey!({ op: 'sync', deviceId, revision: status.revision }));
+    entry.profile = { route, status };
+    return entry.profile;
+  });
+  const entry: Warm = { key, ready, at: Date.now(), profile: prior?.key === key ? prior.profile : undefined };
   warmed.set(api, entry);
-  const clear = () => { if (warmed.get(api) === entry) warmed.delete(api); };
-  // A warm-up failure is retried and reported on the next real recording.
-  void entry.ready.catch(clear);
-  return clear;
+  void ready.catch(() => {
+    if (warmed.get(api) !== entry) return;
+    if (!entry.profile) warmed.delete(api);
+    else entry.at = 0;
+  });
+  return entry;
+}
+export function warmSpeech(api: Api, source: Source) {
+  if (source.route === 'relay') return;
+  const last = warmed.get(api);
+  if (last?.key !== sourceKey(source) || Date.now() - last.at > 1000) prepare(api, source);
+}
+export async function recordingProfile(api: Api, source: Source, offline = false) {
+  const warm = warmed.get(api);
+  const prior = warm?.key === sourceKey(source) ? warm : undefined;
+  if (prior?.profile && prior.profile.route !== 'relay') {
+    if (!offline && Date.now() - prior.at > 30_000) prepare(api,source);
+    return prior.profile;
+  }
+  if (source.route === 'local' && api.platform.speechKey) {
+    // Local credentials are independent of the Server, even on the first press.
+    return { route:'local' as const, status: { delay:'medium' as const, useHotwords:false,
+      hotwords:[], projectWords:[], includeFilenames:false } };
+  }
+  if (offline) throw Error('connection_lost');
+  if (prior && !prior.profile && Date.now() - prior.at < 30_000) return prior.ready;
+  return prepare(api,source).ready;
 }
 
 // One microphone at a time, even when the board and private chat are both visible.
@@ -176,12 +212,8 @@ export function recordVoice(api: Api, options: RecordingOptions) {
   };
   async function connect() {
     const source = { deviceId: options.deviceId ?? '', route: options.route, projectId: options.projectId };
-    const warm = warmed.get(api);
-    const cached = warm?.key === sourceKey(source) && warm.until > Date.now();
-    const { status, route } = await (cached ? warm.ready : prepare(api, source));
+    const { status, route } = await recordingProfile(api,source,options.offline);
     if (!alive()) return;
-    if (cached && route === 'synced')
-      value(await api.platform.speechKey!({ op: 'sync', deviceId: source.deviceId, revision: status.revision }));
     if (gesture) await gesture;
     if (!alive()) return;
     const words = keywords([...options.names, ...(status.includeFilenames ? options.files : [])]);

@@ -142,7 +142,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       // request bridge cannot set this header, even on older clients.
       if (pathname === '/v1/speech-key') {
         if (request.headers['x-botmeld-speech-key'] !== 'sync') throw new Fault('not_found', 404);
-        return json(response, 200, speech.syncKey(recheck()));
+        return json(response, 200, speech.syncKey(recheck(), request.headers['x-botmeld-speech-public']));
       }
       if (pathname === '/v1/directories' && app.directories) return json(response,200,app.directories.read(searchParams.get('memberId') ?? undefined, searchParams.get('path') || undefined, peer));
       if(pathname==='/v1/connections'&&app.work.connections)return json(response,200,app.work.connections.page(Object.fromEntries(searchParams)));

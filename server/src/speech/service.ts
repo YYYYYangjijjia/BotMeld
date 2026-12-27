@@ -3,6 +3,7 @@ import { WebSocket } from 'ws';
 import { Fault, record, safeId } from '../common.ts';
 import type { Devices, Peer } from '../devices.ts';
 import type { Ledger } from '../work/ledger.ts';
+import { sealSpeech, speechRecipient } from './envelope.ts';
 import { fields } from '../work/model.ts';
 import { checkSpeech, createSession, frame, openDoubao, providerError, speechModel, Transcript } from './doubao.ts';
 import { SpeechSettings, hotwords, type SpeechStatus } from './settings.ts';
@@ -250,15 +251,26 @@ export class SpeechService {
     ledger.db.exec(
       'CREATE TABLE IF NOT EXISTS speech_projects(project TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT',
     );
+    ledger.db.exec('CREATE TABLE IF NOT EXISTS speech_devices(device TEXT PRIMARY KEY, recipient TEXT NOT NULL) STRICT');
     this.settings = new SpeechSettings(options.directory, options.apiKey, options.billing, options.speechProject);
     this.connect = options.connect ?? openDoubao;
     this.unbind = devices.onRevoke((id) => {
+      ledger.db.prepare('DELETE FROM speech_devices WHERE device=?').run(id);
       this.active.get(id)?.stop('speech_cancelled');
       this.starts.delete(id);
     });
   }
-  syncKey(peer: Peer) {
-    return this.settings.syncKey(peer);
+  syncKey(peer: Peer, header: unknown) {
+    const settings = this.settings.syncKey(peer);
+    const { key, pin } = speechRecipient(header);
+    // First authenticated sync binds this pairing. Rotations replace only the
+    // encrypted speech key. Replacing the recipient requires a new pairing.
+    const db = this.ledger.db;
+    const row = db.prepare('SELECT recipient FROM speech_devices WHERE device=?').get(peer.id);
+    if (row && row.recipient !== pin) throw new Fault('speech_key_mismatch', 409);
+    const sealed = sealSpeech(key, peer.id, settings);
+    if (!row) db.prepare('INSERT INTO speech_devices VALUES(?,?)').run(peer.id, pin);
+    return sealed;
   }
   command(peer: Peer, input: unknown): SpeechStatus {
     if (!record(input)) throw new Fault('speech_invalid_settings', 400);

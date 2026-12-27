@@ -25,7 +25,11 @@ final class Transport {
         .writeTimeout(60, TimeUnit.SECONDS).pingInterval(10, TimeUnit.SECONDS).build();
     private final Map<String, Stream> streams = new HashMap<>();
     private final Consumer<JSObject> emit;
-    Transport(Consumer<JSObject> emit) { this.emit = emit; }
+    private final PairStore storage;
+    Transport(Consumer<JSObject> emit, PairStore storage) {
+        this.emit = emit;
+        this.storage = storage;
+    }
 
     static String error(Throwable t) {
         if (t instanceof UnknownHostException) return "dns_failed";
@@ -58,13 +62,17 @@ final class Transport {
     }
 
     private Object fetch(String origin, String path, String token, String body) throws Exception {
+        return fetch(origin,path,token,body,null);
+    }
+
+    private Object fetch(String origin, String path, String token, String body, String spki) throws Exception {
         Request.Builder request = new Request.Builder().url(origin + "/v1/" + path);
         if (token != null) request.header("Authorization", "Bearer " + token);
-        if ("speech-key".equals(path)) request.header("X-BotMeld-Speech-Key","sync");
+        if (spki != null) request.header("X-BotMeld-Speech-Key","sync").header("X-BotMeld-Speech-Public",spki);
         if (body != null) request.post(RequestBody.create(body, MediaType.get("application/json")));
         try (Response response = client.newCall(request.build()).execute()) {
             if (response.code() == 401) {
-                forgetSynced();
+                if (token != null) clearSynced(token);
                 throw new IOException("unauthorized");
             }
             ResponseBody data = response.body();
@@ -80,8 +88,10 @@ final class Transport {
             Object result = new JSONTokener(data.string()).nextValue();
             if (!response.isSuccessful()) {
                 String code = result instanceof JSONObject obj ? obj.optString("error") : "";
+                if ("speech-key".equals(path) && (response.code() == 403 ||
+                        code.matches("speech_disabled|speech_not_configured|not_found|speech_key_mismatch"))) clearSynced(token);
                 if ("speech-key".equals(path) &&
-                        !code.matches("device_admin_required|speech_disabled|speech_not_configured|not_found"))
+                        !code.matches("device_admin_required|speech_disabled|speech_not_configured|not_found|speech_key_mismatch"))
                     throw new IOException("speech_open_failed");
                 throw new IOException(validId(code) ? code : "connection_lost");
             }
@@ -93,20 +103,41 @@ final class Transport {
         String path = args.optString("path");
         if (!apiPath(path)) throw new IOException("invalid_route");
         Object reply = fetch(pair.getString("origin"), path, pair.getString("token"), args.getString("body", null));
-        if (path.equals("speech") && reply instanceof JSONObject status &&
-                (!status.optBoolean("manage") || !status.optBoolean("enabled"))) forgetSynced();
+        if (path.equals("speech") && reply instanceof JSONObject status) observeSpeech(pair,status);
+        if (path.equals("devices") && reply instanceof JSONObject devices &&
+                devices.opt("self") instanceof JSONObject self && !self.optBoolean("manage"))
+            clearSynced(pair.getString("token"));
         return reply;
     }
 
-    // Only this dedicated request can read the Server credential. A delayed
-    // response cannot reinstate a key after disconnect, rotation or revocation.
+    // Keep only metadata in memory. A delayed response cannot reinstate
+    // an envelope after disconnect, rotation or revocation.
     static final class Sync {
         final JSONObject pair;
         final String revision;
-        private String apiKey;
+        private boolean authorized;
+        private boolean ready;
         Sync(JSONObject pair, String revision) { this.pair = pair; this.revision = revision; }
     }
     private Sync sync;
+
+    // A WebView-supplied revision is not authority to open a persisted key.
+    // Use only an actual paired status reply, or fetch a fresh authorized key.
+    synchronized void observeSpeech(JSONObject pair, JSONObject status) throws Exception {
+        String revision = status.optString("revision");
+        if (!status.optBoolean("manage") || !status.optBoolean("enabled") ||
+                !Boolean.TRUE.equals(status.opt("syncAvailable")) || !validId(revision)) {
+            clearSynced(pair.getString("token"));
+            return;
+        }
+        beginSync(pair,revision);
+        sync.authorized = true;
+    }
+
+    synchronized void clearSynced(String token) throws Exception {
+        if (sync == null || token.equals(sync.pair.optString("token"))) forgetSynced();
+        storage.clearSynced(token);
+    }
 
     synchronized void forgetSynced() {
         sync = null;
@@ -120,20 +151,33 @@ final class Transport {
     synchronized Sync beginSync(JSONObject pair, String revision) throws IOException {
         if (!validId(revision)) throw new IOException("speech_invalid_settings");
         if (sync == null || sync.pair != pair || !sync.revision.equals(revision)) {
-            forgetSynced();
+            if (sync != null) forgetSynced();
             sync = new Sync(pair,revision);
         }
-        return sync.apiKey == null ? sync : null;
+        return sync.ready ? null : sync;
     }
 
     void completeSync(Sync pending) throws Exception {
-        Object result = fetch(pending.pair.getString("origin"),"speech-key",pending.pair.getString("token"),null);
         synchronized (this) {
             if (sync != pending) throw new IOException("speech_cancelled");
-            if (!(result instanceof JSONObject reply) || !pending.revision.equals(reply.optString("revision")) ||
-                    !(reply.opt("apiKey") instanceof String key) || !key.matches("[!-~]{8,512}"))
+            if (sync.ready) return;
+            if (pending.authorized && storage.hasSynced(pending.pair,pending.revision)) {
+                sync.ready = true;
+                return;
+            }
+        }
+        String spki = storage.speechPublicKey(pending.pair);
+        synchronized (this) {
+            if (sync != pending) throw new IOException("speech_cancelled");
+        }
+        Object result = fetch(pending.pair.getString("origin"),"speech-key",pending.pair.getString("token"),null,spki);
+        synchronized (this) {
+            if (sync != pending) throw new IOException("speech_cancelled");
+            if (!(result instanceof JSONObject reply) || reply.length() != 2 ||
+                    !pending.revision.equals(reply.opt("revision")) || !(reply.opt("box") instanceof String box))
                 throw new IOException("speech_invalid_settings");
-            sync.apiKey = key;
+            storage.saveSynced(pending.pair,pending.revision,box);
+            sync.ready = true;
         }
     }
 
@@ -158,9 +202,14 @@ final class Transport {
     interface PairStore {
         JSONObject load() throws Exception;
         void save(JSONObject account) throws Exception;
+        String speechPublicKey(JSONObject pair) throws Exception;
+        boolean hasSynced(JSONObject pair, String revision) throws Exception;
+        String syncedSpeechKey(JSONObject pair, String revision) throws Exception;
+        void saveSynced(JSONObject pair, String revision, String box) throws Exception;
+        void clearSynced(String token) throws Exception;
     }
 
-    JSObject connect(PairStore storage, JSObject args, boolean create) throws Exception {
+    JSObject connect(JSObject args, boolean create) throws Exception {
         JSONObject pair = storage.load();
         if (create && pair != null) throw new IOException("already_paired");
         if (!create && pair == null) return null;
@@ -194,6 +243,7 @@ final class Transport {
             if (devices != null) for (int i=0; i<devices.length(); i++) {
                 if (id.equals(devices.getJSONObject(i).optString("id"))) device = devices.getJSONObject(i);
             }
+            if (!device.optBoolean("manage")) clearSynced(pair.getString("token"));
         }
         return new JSObject().put("origin",origin).put("instanceId",instance)
             .put("deviceId",device.getString("id")).put("name",device.optString("name","Android"))
@@ -241,16 +291,25 @@ final class Transport {
         }
         Request request = new Request.Builder().url(pair.getString("origin") + "/v1/" + path)
             .header("Authorization", "Bearer " + pair.getString("token")).build();
-        start(name,key,request,false,name.equals("events") ? Long.parseLong(args.optString("after")) : 0);
+        start(name,key,request,false,pair.getString("token"),name.equals("events") ? Long.parseLong(args.optString("after")) : 0);
     }
 
-    synchronized void direct(JSONObject pair, JSObject args, String local) throws IOException {
+    synchronized void direct(JSONObject pair, JSObject args, String local) throws Exception {
         String key = args.optString("key");
         if (!validId(key)) throw new IOException("invalid_cursor");
         boolean synced = "synced".equals(args.optString("route"));
-        String secret = synced ? (sync != null && sync.pair == pair ? sync.apiKey : null) : local;
+        // A previously authorized device can dictate through a Server outage.
+        // Never reuse an old revision while its replacement is being fetched.
+        String secret = local;
+        if (synced) {
+            if (sync == null) secret = storage.syncedSpeechKey(pair,null);
+            else {
+                if (sync.pair != pair) throw new IOException("not_paired");
+                secret = (sync.ready || sync.authorized) ? storage.syncedSpeechKey(pair,sync.revision) : null;
+            }
+        }
         if (secret == null || secret.isEmpty()) throw new IOException("speech_not_configured");
-        start("speech",key,providerRequest(secret),synced,0);
+        start("speech",key,providerRequest(secret),synced,synced ? pair.getString("token") : null,0);
     }
 
     static Request providerRequest(String secret) {
@@ -259,9 +318,9 @@ final class Transport {
             .header("X-Api-Key",secret).build();
     }
 
-    private void start(String name, String key, Request request, boolean synced, long after) {
+    private void start(String name, String key, Request request, boolean synced, String pairToken, long after) {
         stop(name,"");
-        Stream stream = new Stream(name,key);
+        Stream stream = new Stream(name,key,pairToken);
         stream.after = after;
         stream.synced = synced;
         stream.socket = client.newWebSocket(request,stream);
@@ -286,20 +345,17 @@ final class Transport {
     }
 
     private final class Stream extends WebSocketListener {
-        private final String name, key;
+        private final String name, key, pairToken;
         private WebSocket socket;
         private Timer retry;
         private boolean synced;
         private long after;
         private int delay = 2;
-        Stream(String name, String key) { this.name = name; this.key = key; }
+        Stream(String name, String key, String pairToken) { this.name = name; this.key = key; this.pairToken = pairToken; }
         void frame(String state, String text, String failure) {
             synchronized (Transport.this) {
                 if (streams.get(name) != this) return;
-                if (state.equals("closed")) {
-                    streams.remove(name);
-                    if (name.equals("events")) forgetSynced();
-                }
+                if (state.equals("closed")) streams.remove(name);
                 JSObject data = new JSObject().put("kind","socket").put("name",name).put("key",key).put("state",state);
                 if (text != null) data.put("text",text);
                 if (failure != null) data.put("error",failure);
@@ -336,18 +392,33 @@ final class Transport {
             frame("data",text,null);
         }
         @Override public void onMessage(WebSocket ws, ByteString bytes) { ws.cancel(); }
+        private boolean revokeKey(WebSocket ws) {
+            synchronized (Transport.this) {
+                if (streams.get(name) != this || ws != socket) return true;
+                try {
+                    if (pairToken != null) clearSynced(pairToken);
+                    return true;
+                } catch (Exception e) {
+                    return false;
+                }
+            }
+        }
         @Override public void onClosing(WebSocket ws, int code, String reason) {
             ws.close(1000,null);
-            frame("closed",null,null);
+            boolean changed = name.equals("events") && code == 1012 && "permissions changed".equals(reason);
+            frame("closed",null,changed && !revokeKey(ws) ? "keyring_unavailable" : null);
         }
         @Override public void onFailure(WebSocket ws, Throwable t, Response response) {
             String reason = error(t);
             synchronized (Transport.this) {
                 if (streams.get(name) != this || ws != socket) return;
-                if (name.equals("events")) forgetSynced();
                 if (ws.request().header("X-Api-Key") != null)
                     reason = response != null && (response.code() == 401 || response.code() == 403)
                         ? "speech_auth" : "speech_open_failed";
+                if (response != null && (response.code() == 401 || response.code() == 403)) {
+                    synced = false; // report the authentication failure, not a cancellation
+                    if (!revokeKey(ws)) reason = "keyring_unavailable";
+                }
                 // A dropped network can leave idle HTTP sockets in the same pool.
                 // Discard them before replay without retrying non-idempotent POSTs.
                 if (name.equals("events") && response == null) client.connectionPool().evictAll();

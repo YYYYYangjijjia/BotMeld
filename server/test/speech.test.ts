@@ -1,8 +1,8 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync } from 'node:fs';
+import { randomBytes, generateKeyPairSync } from 'node:crypto';
+import { writeFileSync, chmodSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { Client } from '../scripts/client.ts';
@@ -470,8 +470,11 @@ test('short dictations have no minute quota and errors identify the limiting sid
 
 test('native speech sync is separate from status, management-only, revocable and never returns billing keys', async t => {
   const { manager, viewer, command, configure, key, admin, app } = await fixture(t);
-  const sync = (c: Client, native = true) => fetch(c.root + '/speech-key', {
-    headers: { ...c.headers, ...(native && { 'X-BotMeld-Speech-Key': 'sync' }) },
+  const { publicKey } = generateKeyPairSync('rsa', {modulusLength:2048});
+  const spki = publicKey.export({type:'spki',format:'der'}).toString('base64');
+  const ios = publicKey.export({type:'pkcs1',format:'der'}).toString('base64');
+  const sync = (c: Client, native = true, recipient = spki) => fetch(c.root + '/speech-key', {
+    headers: { ...c.headers, ...(native && { 'X-BotMeld-Speech-Key': 'sync', 'X-BotMeld-Speech-Public': recipient }) },
   });
   assert.equal((await sync(manager.client)).status, 409);
   const saved = await configure({ iam: { source: 'dedicated', accessKey: secret(), secretKey: secret(), project: 'lab' } });
@@ -483,15 +486,34 @@ test('native speech sync is separate from status, management-only, revocable and
   assert.equal((await sync(manager.client, false)).status, 404);
   const result = await sync(manager.client);
   assert.equal(result.headers.get('cache-control'), 'no-store');
-  assert.deepEqual(await result.json(), { apiKey: key, revision: saved.revision });
+  async function readBox(response: Response) {
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.ok(body && typeof body === 'object' && 'box' in body && 'revision' in body);
+    assert.equal(typeof body.box, 'string');
+    return body;
+  }
+  const sealed = await readBox(result);
+  assert.equal(sealed.revision,saved.revision);
+  assert.deepEqual(Object.keys(sealed).sort(), ['box','revision']);
+  assert.ok(!JSON.stringify(sealed).includes(key));
+  assert.equal((await sync(manager.client,true,ios)).status,200);
+  const other = generateKeyPairSync('rsa', {modulusLength:2048}).publicKey.export({type:'spki',format:'der'});
+  assert.equal((await sync(manager.client,true,other.toString('base64'))).status,409);
+  assert.equal((await sync(manager.client,true,'malformed')).status,409);
   const rotated = secret();
   const next = await configure({ apiKey: rotated });
   assert.notEqual(next.revision, saved.revision);
-  assert.deepEqual(await (await sync(manager.client)).json(), { apiKey: rotated, revision: next.revision });
+  const updated = await readBox(await sync(manager.client));
+  assert.equal(updated.revision,next.revision);
+  assert.notEqual(updated.box,sealed.box);
+  assert.ok(!JSON.stringify(updated).includes(rotated));
   await configure({ enabled: false });
   assert.equal((await sync(manager.client)).status, 409);
   await configure();
-  let revision = manager.device.permissionRevision;
+  const original = manager.device.permissionRevision;
+  assert.equal(typeof original, 'number');
+  let revision = Number(original);
   for (const [level, expected] of [['manager', 200], ['standard', 403], ['owner', 200]] as const) {
     app.devices.command(administrator, { kind: 'permission', deviceId: manager.device.id, revision, level });
     assert.equal((await sync(manager.client)).status, expected);
@@ -499,4 +521,24 @@ test('native speech sync is separate from status, management-only, revocable and
   }
   app.devices.command(administrator, { kind: 'revoke', deviceId: manager.device.id });
   assert.equal((await sync(manager.client)).status, 401);
+});
+
+test('legacy speech configuration becomes encrypted and missing wrapping key cannot overwrite it', t => {
+  const {root} = team(t);
+  const directory = join(root,'legacy');
+  mkdirSync(directory,{mode:0o700});
+  const apiKey = secret();
+  const path = join(directory,'speech.json');
+  writeFileSync(path,JSON.stringify({version:1,enabled:true,apiKey,delay:'medium',useHotwords:true,hotwords:[]}),{mode:0o600});
+  for (let i=0;i<2;i++) {
+    const settings = new SpeechSettings(directory);
+    assert.equal(settings.session({kind:'start'}).apiKey,apiKey);
+    assert.ok(!readFileSync(path,'utf8').includes(apiKey));
+  }
+  const sealed = readFileSync(path,'utf8');
+  const file = join(directory,'speech.key');
+  assert.equal(statSync(file).mode & 0o777,0o600);
+  renameSync(file,file+'.saved');
+  assert.throws(()=>new SpeechSettings(directory).status(administrator),{code:'speech_storage'});
+  assert.equal(readFileSync(path,'utf8'),sealed);
 });
