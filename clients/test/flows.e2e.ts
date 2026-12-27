@@ -14,7 +14,8 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 
 async function open(t: TestContext, monitors: Target[] = [], engines = false, folder?: string, extensions?:import('../../server/src/connections.ts').Extensions, jobs?:import('../../server/src/work/jobs.ts').JobOptions) {
-  const s = await connected(t, Date.now, monitors, undefined, engines ?
+  let batchTime: number | undefined;
+  const s = await connected(t, () => batchTime ?? Date.now(), monitors, undefined, engines ?
     { chatEngines: engineFixture(t), harness: {},extensions } : jobs?{jobs,harness:{network:true}}:extensions?{extensions}:undefined, folder ? serverFolders(folder, []) : undefined);
   t.after(() => s.server.close());
   const sid = s.cmd('home', 'project', {
@@ -46,7 +47,21 @@ async function open(t: TestContext, monitors: Target[] = [], engines = false, fo
   await d.size(1440, 900);
   await pair(p, s.server.port, await s.invite(s.admin, true));
   await mark('Alice');
-  return { ...s, ...d, sid, p, sheet, button, composer, send, tab, see, contact, close, closed, mark, read };
+  // Keep the deadline in the future for every insert, even if CI stalls
+  // between synchronous SQLite writes. Use real time again for delivery.
+  const remindTogether = async (alerts: {id:string; text:string}[]) => {
+    batchTime = Date.now();
+    const at = batchTime + 150;
+    try {
+      for (const {id,text} of alerts)
+        s.app.work.board.command({kind:'remind', sessionId:sid, mode:'alert', id, text, at});
+    } finally {
+      batchTime = undefined;
+    }
+    await until(() => Date.now() >= at);
+    await s.app.sweep();
+  };
+  return { ...s, ...d, sid, p, sheet, button, composer, send, tab, see, contact, close, closed, mark, read, remindTogether };
 }
 
 test('desktop form footers share dialog glass and shield scrolling fields only while pinned', async t => {
@@ -4353,15 +4368,11 @@ test('fired reminders stay in their Bot timeline and inbox clicks locate them wi
 
 test('folded reminders retain unread items until opened and quote into the existing draft',
   {timeout:40000}, async t => {
-    const {app,sid,p,contact,mark,button,shot,composer} = await open(t);
+    const {remindTogether,app,sid,p,contact,mark,button,shot,composer} = await open(t);
     await contact('Bob').click();
     await mark('Bob');
-    const at = Date.now()+150;
     const texts = ['检查实验结果\n核对表格', '整理数据', '核对报告', '检查合成帧的边缘清晰度，记录异常帧编号。', '核对显存占用和今晚实验队列，确认空闲卡位。'];
-    for (const [i,text] of texts.entries())
-      app.work.board.command({kind:'remind',id:'fold'+i,sessionId:sid,mode:'alert',text,at});
-    await until(() => Date.now() >= at);
-    await app.sweep();
+    await remindTogether(texts.map((text,i) => ({id:'fold'+i,text})));
     await contact('Alice').locator('..').getByText('5',{exact:true}).waitFor();
     await p.locator('nav').getByText('[5 条提醒]',{exact:true}).waitFor();
     await contact('Alice').click();
@@ -4388,16 +4399,12 @@ test('folded reminders retain unread items until opened and quote into the exist
 
 test('batch read reminders excludes both kinds of routine warning and retains the latest position',
   {timeout:40000}, async t => {
-    const {app,sid,p,chat,replies,contact,mark,button,shot} = await open(t);
+    const {remindTogether,app,sid,p,chat,replies,contact,mark,button,shot} = await open(t);
     await p.evaluate(() => {localStorage.palette='inkrose'; localStorage.dark='true';});
     await p.reload();
     await contact('Bob').click();
     await mark('Bob');
-    const at = Date.now()+150;
-    for (let i=0;i<5;i++)
-      app.work.board.command({kind:'remind',sessionId:sid,mode:'alert',id:'old'+i,text:'核对实验安排 '+i,at});
-    await until(() => Date.now() >= at);
-    await app.sweep();
+    await remindTogether(Array.from({length:5},(_,i) => ({id:'old'+i,text:'核对实验安排 '+i})));
     app.store.transaction(() => {
       app.store.append(sid,{type:'board.routine',id:'blocked',revision:1,status:'active',blocked:true});
       app.store.append(sid,{type:'board.routine',id:'invalid',revision:1,status:'invalid'});
@@ -4440,17 +4447,12 @@ test('scheduled reminder followup labels the ordinary reply without a centered c
 
 test('same-time Bot alerts keep distinct unread receipts, including identical text and offscreen alerts',
   {timeout: 40000}, async t => {
-    const { app, sid, p, contact, mark, shot } = await open(t);
+    const { remindTogether, app, sid, p, contact, mark, shot } = await open(t);
     const cards = p.locator('main .timer-alert');
     const fire = async (prefix:string, text:string) => {
       await contact('Bob').click();
       await mark('Bob');
-      const at = Date.now()+150;
-      for (const id of [prefix+'A',prefix+'B']) app.work.board.command({
-        kind:'remind', sessionId:sid, mode:'alert', id, text, at,
-      });
-      await until(() => Date.now() >= at);
-      await app.sweep();
+      await remindTogether([prefix+'A',prefix+'B'].map(id => ({id,text})));
       await contact('Alice').locator('..').getByText('2',{exact:true}).waitFor();
       await contact('Alice').click();
       await mark('Alice');
@@ -4476,16 +4478,11 @@ test('same-time Bot alerts keep distinct unread receipts, including identical te
 
 test('all unread reminders remain reachable beneath later Bot replies, even while a sheet covers the chat',
   {timeout: 40000}, async t => {
-    const { app, sid, p, chat, replies, button, close, closed, shot, contact, mark } = await open(t);
+    const { remindTogether, app, sid, p, chat, replies, button, close, closed, shot, contact, mark } = await open(t);
     const cards = p.locator('main .timer-alert');
     await button('成员设置').click();
     await p.locator('dialog[open]').waitFor();
-    const at = Date.now()+150;
-    for (const id of ['early','late']) app.work.board.command({
-      kind:'remind', sessionId:sid, mode:'alert', id, text:'meeting '+id, at,
-    });
-    await until(() => Date.now() >= at);
-    await app.sweep();
+    await remindTogether(['early','late'].map(id => ({id,text:'meeting '+id})));
     await chat(sid,'最新进度\n' + '实验结果已记录\n'.repeat(70));
     await until(() => replies(sid).some(m => m.status==='complete'));
     await p.locator('main .theirs').filter({hasText:'最新进度'}).waitFor();
@@ -4508,12 +4505,7 @@ test('all unread reminders remain reachable beneath later Bot replies, even whil
     await button('回到最新消息').waitFor({state:'hidden'});
     await contact('Bob').click();
     await mark('Bob');
-    const later = Date.now()+150;
-    for (const id of ['againA','againB']) app.work.board.command({
-      kind:'remind', sessionId:sid, mode:'alert', id, text:'check '+id, at:later,
-    });
-    await until(() => Date.now() >= later);
-    await app.sweep();
+    await remindTogether(['againA','againB'].map(id => ({id,text:'check '+id})));
     await chat(sid,'后续回复\n' + '工具已处理\n'.repeat(70));
     await until(() => replies(sid).filter(m => m.status==='complete').length===2);
     await contact('Alice').locator('..').getByText('3',{exact:true}).waitFor();
