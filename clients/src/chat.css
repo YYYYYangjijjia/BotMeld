@@ -549,6 +549,20 @@
 }
 /* Reserve the pill's own hit area above the log, even on a short phone. */
 .thread { --timer-top: 8px; }
+.thread > .network {
+  position: absolute;
+  z-index: 3;
+  inset: var(--timer-top) 8px auto;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  gap: 8px;
+  background: var(--paper);
+  & button { min-height: 38px; flex-shrink: 0; }
+}
+.thread:has(> .unread-timers) > .network { top: calc(var(--timer-top) + 46px); }
 .workspace[data-ambient] .pet-head + .thread { --timer-top: 36px; }
 .workspace[data-ambient] .phone-head.pet-head + .thread { --timer-top: 28px; }
 :root .workspace .chat > .thread:has(> .unread-timers) {

@@ -889,7 +889,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     </div>
   );
 }
-export function Conversation(controls: PaneControls) {
+export function Conversation({banner, ...controls}: PaneControls & { banner?: React.ReactNode }) {
   const { current, data, session, pending, tasks, answer, show, api, online, open, home, ambient } = useUI();
   const { busy, run } = useAction();
   const m = current!;
@@ -917,7 +917,7 @@ export function Conversation(controls: PaneControls) {
           </button>
         </div>
       ) : <SessionNotice m={m} />}
-      <Messages key={m.sessionId} />
+      <Messages key={m.sessionId} banner={banner} />
       <div className="composer-area">
         <div className="column">
           {decision && (

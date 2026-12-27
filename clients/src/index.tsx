@@ -394,6 +394,7 @@ function Workspace(props: Props) {
   const localDialog = panelDialog && !!route && panes.right;
   const half = phone && route?.kind === 'bot' && !route.full;
   const hide = phone ? panelBack : panes.toggleRight;
+  const chatBanner = !desktop && phone && current && !onHome && !panes.drawer && !panes.expanded && !rail;
   const banner = (
     <>
       {online && home.maintenance && (
@@ -414,7 +415,7 @@ function Workspace(props: Props) {
   return (
     <Context value={ui}><MonitorProvider>
       <div className="shell" data-caption={desktop || undefined}>
-        {!desktop && banner}
+        {!desktop && !chatBanner && banner}
         <div
           {...(onHome ? swipe : {})}
           ref={panes.workspace}
@@ -451,7 +452,8 @@ function Workspace(props: Props) {
           {panes.separator('left')}
           <main className="stage" inert={onHome || !!panes.drawer || panes.expanded || rail === 'open'}>
             <div className="stage-content">
-              {current ? <Conversation {...{ toggleLeft, toggleRight }} panelOpen={panes.right} /> : <Fresh start={toggleLeft} />}
+              {current ? <Conversation {...{ toggleLeft, toggleRight }} panelOpen={panes.right}
+                banner={chatBanner && banner} /> : <Fresh start={toggleLeft} />}
             </div>
           </main>
           {railBot && <PhoneBotRail key={railBot.id} bot={railBot} state={rail} close={closeRail} view={view} />}

@@ -325,6 +325,78 @@ test('iOS foreground stays silent on a healthy stream and transient reconnect, r
   await page.close();
 });
 
+test('iOS reconnect keeps the reading position on every frame, including expanded history', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const { sessionId } = s.cmd('home','project',{projectId:'work',name:'Work',coordinatorName:'Alice'});
+  async function add(i: number) {
+    await request(s.admin,'/messages',{kind:'message',sessionId,text:'消息 '+i+'，重连定位。',id:'probe'+i});
+    await until(() => s.app.messages.page(sessionId,0,100).messages.filter(m => m.direction === 'out').length === i+1 &&
+      !s.state(sessionId)?.active);
+  }
+  for (let i=0; i<34; i++) await add(i);
+  const phone = await phoneFixture(t,s);
+  for (const [width,height] of [[375,667],[393,852]]) {
+    const { page, errors } = await phone(width,height,'inkrose',width === 393);
+    await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+    const chat = page.locator('main .bubbles');
+    await chat.locator('.earlier:enabled').waitFor();
+    await page.waitForTimeout(450);
+    async function reconnect(top: number, delay: number, incoming = false) {
+      await chat.evaluate((el,top) => el.scrollTop = top < 0 ? el.scrollHeight : top, top);
+      await page.waitForTimeout(200);
+      const probe = await chat.evaluateHandle((el,delay) => {
+        const edge = el.getBoundingClientRect().top + 70;
+        const row = [...el.querySelectorAll('[data-message]')].find(n => n.getBoundingClientRect().top > edge)!;
+        const y = row.getBoundingClientRect().top;
+        let drift = 0, banner = false, frame = 0, missing = false;
+        const sample = () => {
+          missing ||= !row.isConnected;
+          drift = Math.max(drift, Math.abs(row.getBoundingClientRect().top - y));
+          banner ||= !!document.querySelector('.thread > .network');
+          frame = requestAnimationFrame(sample);
+        };
+        sample();
+        Object.assign(window, {testDelay:delay});
+        window.dispatchEvent(new CustomEvent('test-activity',{detail:false}));
+        window.dispatchEvent(new Event('test-disconnect'));
+        return () => {
+          cancelAnimationFrame(frame);
+          return {missing,drift,banner};
+        };
+      },delay);
+      if (incoming) await add(34);
+      const ready = await page.evaluate(() => {
+        const count = Reflect.get(window,'testReady');
+        window.dispatchEvent(new CustomEvent('test-activity',{detail:true}));
+        return count;
+      });
+      await page.waitForFunction(n => Reflect.get(window,'testReady') > n, ready);
+      if (incoming) await chat.locator('[data-message="probe34"]').waitFor();
+      await chat.locator('.reply:enabled').first().waitFor();
+      await page.waitForTimeout(150);
+      const sample = await probe.evaluate(read => read());
+      await probe.dispose();
+      assert.ok(!sample.missing && sample.drift <= 1, JSON.stringify({width,top,delay,...sample}));
+      assert.equal(sample.banner,delay > 2000);
+    }
+    await reconnect(1200,140);
+    await reconnect(-1,2450);
+    if (width === 375) {
+      await chat.locator('.earlier').evaluate(el => (el as HTMLButtonElement).click());
+      await chat.locator('[data-message="probe0"]').waitFor();
+      await reconnect(200,140);
+      assert.equal(await chat.locator('[data-message]').count(),68);
+    } else {
+      // Two new messages shift the server's page boundary while reading history.
+      await reconnect(1200,140,true);
+      assert.equal(await chat.locator('[data-message]').count(),52);
+    }
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
+});
+
 test('iOS Doubao Search opens an opt-in editor without running a query', async t => {
   const root = mkdtempSync(join(tmpdir(), 'bm-phone-search-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

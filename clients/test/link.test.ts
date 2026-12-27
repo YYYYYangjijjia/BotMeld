@@ -1126,6 +1126,61 @@ test('library and service changes refresh receipts across conversations and do n
   await until(() => pages.length > before && pages.at(-1) === 'alice');
 });
 
+test('reconnect checks expanded history atomically and drops late pages after switching Bots', async t => {
+  const { bridge, grant, w, app, chat, disconnect } = await setup(t);
+  w.register('alice');
+  w.register('bob');
+  await chat('alice','hello');
+  await until(() => app.messages.page('alice').messages.some(m => m.status === 'complete'));
+  await app.command({kind:'pause',id:'pause_a',sessionId:'alice'});
+  await chat('alice','remove me','old');
+  await chat('alice','second','second');
+  await chat('alice','latest','latest');
+  const original = bridge.call;
+  let hold: PromiseWithResolvers<void> | undefined;
+  let waiting = 0;
+  bridge.call = async (route,params) => {
+    if (route !== 'timeline' || params?.sessionId !== 'alice') return original(route,params);
+    const page = await original(route,{...params,limit:2});
+    if (params.before && hold) {
+      waiting++;
+      await hold.promise;
+    }
+    return page;
+  };
+  const client = new Client(bridge);
+  t.after(client.start());
+  t.after(() => hold?.resolve());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => !!client.snapshot().timeline?.more);
+  await client.older();
+  const prior = client.snapshot().timeline!;
+  assert.equal(prior.messages[1].text,'remove me');
+  disconnect();
+  await app.command({kind:'withdraw',id:'remove',sessionId:'alice',messageId:'old',version:1});
+  hold = Promise.withResolvers<void>();
+  await client.connect();
+  await until(() => waiting === 1);
+  assert.equal(client.snapshot().historyPending,'reconnect');
+  assert.equal(client.snapshot().timeline,prior);
+  hold.resolve();
+  await until(() => !client.snapshot().historyPending);
+  const checked = client.snapshot().timeline!;
+  assert.equal(checked.messages.length,4);
+  assert.equal(checked.messages[1].withdrawn,true);
+  assert.equal(checked.messages[1].text,'');
+  hold = Promise.withResolvers<void>();
+  await client.connect();
+  await until(() => waiting === 2);
+  await client.select('bob');
+  await until(() => !!client.snapshot().timeline);
+  hold.resolve();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(client.snapshot().selected,'bob');
+  assert.deepEqual(client.snapshot().timeline!.messages,[]);
+});
+
 test('inactive sessions receive edits, withdrawals and live deltas before HTTP catches up', async t => {
   const { bridge, grant, w, app, chat, store } = await setup(t);
   w.register('alice');

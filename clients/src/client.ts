@@ -63,7 +63,7 @@ export type Data = {
   selected?: string;
   timeline?: Timeline;
   // A disk snapshot or a replay gap is for reading only until reconciled.
-  historyPending?: boolean;
+  historyPending?: 'cache' | 'reconnect';
   board?: Board;
   desk?: Desk;
   // Only the common project view survives while the next member's desk loads.
@@ -376,7 +376,11 @@ export class Client {
       this.prune(new Set(pending.filter((id) => !ids.has(id))));
       for (const m of home.members) if (m.quick) this.draftMarks.set(m.sessionId, !!m.deviceDraft);
       const selected = this.choose(home);
+      const previous = this.data.home?.members.find(m => m.sessionId === selected);
+      const next = home.members.find(m => m.sessionId === selected);
       const keep = selected && selected === this.data.selected && this.data.account?.manage === account.manage &&
+        previous && next && previous.id === next.id && previous.scope.kind === next.scope.kind &&
+        previous.scope.id === next.scope.id &&
         this.data.timeline && this.data.timeline.cursor <= home.cursor ? this.data.timeline : undefined;
       this.changePage();
       this.patch({
@@ -386,7 +390,7 @@ export class Client {
         pendingLibrary,
         selected,
         timeline: keep,
-        historyPending: !!keep,
+        historyPending: keep ? this.data.historyPending ?? 'reconnect' : undefined,
         desk: undefined,
         board: undefined,
         issues: [],
@@ -422,7 +426,7 @@ export class Client {
       staged: keep(staged),
       transfers: keep(transfers),
       outbox: outbox.filter((item) => !ids.has(item.sessionId)),
-      ...(selected && ids.has(selected) && {timeline: undefined, historyPending: false, moreBusy: false}),
+      ...(selected && ids.has(selected) && {timeline: undefined, historyPending: undefined, moreBusy: false}),
       scopeVersion: this.data.scopeVersion + 1,
     });
     this.saveSoon();
@@ -531,7 +535,7 @@ export class Client {
       selected: sessionId,
       projectActivity,
       timeline: hit?.page,
-      historyPending: !!hit?.stale,
+      historyPending: hit?.stale ? 'cache' : undefined,
       desk: undefined,
       board: undefined,
       moreBusy: false,
@@ -556,7 +560,7 @@ export class Client {
     if (!page || selection !== this.selection || id !== this.data.selected || this.data.timeline ||
         page.cursor > this.cursor) return;
     // Never splice a live suffix onto an unverified disk snapshot.
-    this.patch({ timeline: page, historyPending: true });
+    this.patch({ timeline: page, historyPending: 'cache' });
   }
   // The visible conversation has its own HTTP lane. A previous Bot's board,
   // inbox or slow HTTP response must never delay it, including A -> B -> A.
@@ -569,14 +573,29 @@ export class Client {
     this.collecting = collected;
     this.pageDirty = false;
     try {
-      const page = await this.api.call('timeline', { sessionId: selected });
+      // Restore the open conversation's range, never its unverified contents.
+      // Publish only once, after all pages have been checked against the server.
+      const range = this.data.historyPending === 'reconnect' ? this.data.timeline : undefined;
+      let page = await this.api.call('timeline', { sessionId: selected });
       if (this.collecting !== collected) return;
+      while (range?.after && page.more && page.after > range.after) {
+        // Two new messages need only two displaced rows, not another full
+        // page of unrelated history on every reconnect.
+        const before = page.after;
+        const displaced = range.messages.findIndex(m => m.seq >= before);
+        const earlier = await this.api.call('timeline', {
+          sessionId: selected, before, ...(displaced > 0 && displaced < 50 && { limit: displaced }),
+        });
+        if (this.collecting !== collected) return;
+        if (earlier.more && earlier.after >= before) throw Error('invalid_cursor');
+        page = mergePages(earlier, page);
+      }
       const prev = this.data.historyPending ? undefined : this.data.timeline;
       const timeline = projectEvents(
         prev && page.more && prev.after < page.after ? mergePages(prev, page) : page, collected, m);
       const outbox = this.data.outbox.filter(item =>
         item.accepted === undefined || (selected === item.sessionId && item.accepted > page.cursor));
-      this.patch({ timeline, historyPending: false, outbox });
+      this.patch({ timeline, historyPending: undefined, outbox });
       this.history.save(selected, timeline);
       // An event needing server projection may have arrived while this
       // request was outstanding and already consumed its refresh timer.
@@ -677,7 +696,7 @@ export class Client {
         this.changePage();
         void this.history.clear().catch(() => {});
         this.patch({ scopeVersion: this.data.scopeVersion + 1, desk: undefined, board: undefined, issues: [], inbox: [],
-          timeline: undefined, historyPending: false, moreBusy: false });
+          timeline: undefined, historyPending: undefined, moreBusy: false });
       }
       if (e.type === 'device.revoked' && e.deviceId === this.data.account?.deviceId) {
         this.lost('device_revoked');
@@ -938,7 +957,7 @@ export class Client {
         desk,
         board,
         projectActivity: undefined,
-        ...(selected !== pick && {timeline: undefined, historyPending: false, moreBusy: false}),
+        ...(selected !== pick && {timeline: undefined, historyPending: undefined, moreBusy: false}),
         ...(this.queuedOpen ? { openItem: this.queuedOpen } : {}),
         refresh: this.data.refresh + 1,
       });

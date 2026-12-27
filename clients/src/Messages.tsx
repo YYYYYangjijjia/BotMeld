@@ -1,7 +1,7 @@
 import { Reveal, usePreview } from './Reveal.tsx';
 import { tr, translated, locale } from './locale.ts';
 import { defaultPet } from '../../server/src/work/companions.ts';
-import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Component, createRef, Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { alertTarget, feedbackAnchors, receipt, routineIssue, unreadTimers } from './timeline.ts';
 import { Chips } from './Attachments.tsx';
 import { MonitorProposals } from './Monitors.tsx';
@@ -192,7 +192,8 @@ function Bubble({ m }: { m: Message }) {
   const worker = who?.role === 'worker';
   const latest = m.delivery === 'received' || m.delivery === 'sending';
   const canEdit = !data.historyPending && mine && !m.requestId && !m.taskId && !m.withdrawn;
-  const canQuote = !data.historyPending && !m.withdrawn && !who?.taskId && m.status !== 'streaming' && !!m.text;
+  const quotable = !m.withdrawn && !who?.taskId && m.status !== 'streaming' && !!m.text;
+  const canQuote = !data.historyPending && quotable;
   const projectId = who?.scope.kind === 'project' && who.role === 'bot' ? who.scope.id : undefined;
   const relay = !data.historyPending && projectId && ui.home.nativeSessions && ui.data.account?.manage && !m.hidden &&
     !m.withdrawn && !m.requestId && !who?.nativeAway && m.delivery !== 'refused' && m.delivery !== 'cancelled' &&
@@ -300,8 +301,8 @@ function Bubble({ m }: { m: Message }) {
           </span>
         )}
         {m.needsNotice && <span>{tr("已通知相关成员")}</span>}
-        {canQuote && (
-          <button className="reply" onClick={() => quote()}>
+        {quotable && data.historyPending !== 'cache' && (
+          <button className="reply" disabled={!canQuote} onClick={() => quote()}>
             <CornerUpLeft size={13} />
             {tr("引用")}
           </button>
@@ -585,7 +586,42 @@ type Bookmark = { messageId?: string; offset: number; top: number };
 // Account lifetime only. Anchor by message so reflow and incoming activity
 // do not move somebody who is reading history away from their place.
 const positions = new WeakMap<object, Map<string, Bookmark>>();
-export function Messages() {
+// Read the old DOM immediately before React replaces a reconnect snapshot.
+// The reader can scroll while the request is in flight. Exclude the unread
+// pill's inset (handled separately), but include the first day's margin.
+function contentTop(area: HTMLElement) {
+  return area.getBoundingClientRect().top + parseFloat(getComputedStyle(area).paddingTop);
+}
+
+class MessageColumn extends Component<{
+  children: React.ReactNode;
+  atEnd: React.RefObject<boolean>;
+  reconnecting: boolean;
+}> {
+  private column = createRef<HTMLDivElement>();
+  getSnapshotBeforeUpdate(prev: Readonly<this['props']>) {
+    const column = this.column.current;
+    if (!column || prev.reconnecting === this.props.reconnecting || this.props.atEnd.current) return null;
+    const top = contentTop(column.parentElement!);
+    for (const row of column.querySelectorAll<HTMLElement>('[data-message], [data-tool-turn], .milestone')) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > top) return { row, offset: rect.top - top };
+    }
+    return null;
+  }
+  componentDidUpdate(_prev: unknown, _state: unknown, anchor: {row: HTMLElement; offset: number} | null) {
+    const column = this.column.current;
+    if (!column || !anchor || !column.contains(anchor.row)) return;
+    const area = column.parentElement!;
+    const offset = anchor.row.getBoundingClientRect().top - contentTop(area);
+    if (offset !== anchor.offset) area.scrollTop += offset - anchor.offset;
+  }
+  render() {
+    return <div ref={this.column} className="column">{this.props.children}</div>;
+  }
+}
+
+export function Messages({banner}: {banner?: React.ReactNode}) {
   const ui = useUI();
   const { data, session, current, client, jumpTo, clearJump } = ui;
   const timeline = data.timeline,
@@ -767,14 +803,14 @@ export function Messages() {
         aria-live="off"
         onScroll={() => scroll()}
       >
-        <div className="column">
+        <MessageColumn atEnd={atEnd} reconnecting={data.historyPending === 'reconnect'}>
           {!timeline ? (
             data.status === 'offline' ? <Empty>{tr('离线，暂无此会话的本机记录')}</Empty> : <Loading />
           ) : (
             <>
-              {data.historyPending && data.status === 'ready' && <small role="status">{tr('正在同步会话…')}</small>}
-              {canPage && timeline.more && (
-                <button className="link earlier" disabled={data.moreBusy} onClick={older}>
+              {data.historyPending === 'cache' && data.status === 'ready' && <small role="status">{tr('正在同步会话…')}</small>}
+              {timeline.more && (
+                <button className="link earlier" disabled={!canPage || data.moreBusy} onClick={older}>
                   {data.moreBusy ? tr('正在加载…') : tr('查看更早的消息')}
                 </button>
               )}
@@ -845,8 +881,9 @@ export function Messages() {
               {session.queue.length} {tr("条待投递")}{session.waiting ? tr(' · 正在等候引擎资源') : ''}
             </div>
           ) : null}
-        </div>
+        </MessageColumn>
       </div>
+      {banner}
       {showUnread && <UnreadTimers items={unread} />}
       {down && (
         <Icon
