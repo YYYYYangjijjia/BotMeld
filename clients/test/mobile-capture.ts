@@ -26,6 +26,7 @@ export async function checkCapture(browser: Browser, kind: 'android' | 'ios') {
         subscribe: (listener:typeof emit) => {emit = listener; return () => {};},
         voice: async (frame:VoiceInput) => {
           log.push(frame.action==='audio' ? 'pcm'+frame.bytes[0] : frame.action);
+          if (frame.action === 'open' && frame.route !== 'relay') log.push(String(frame.route));
           id = frame.id;
           return {ok:true};
         },
@@ -54,7 +55,9 @@ export async function checkCapture(browser: Browser, kind: 'android' | 'ios') {
         disconnect() {}
       },
     });
-    const start = () => Reflect.get(window,'fixture').recordVoice(api,{
+    const fixture = Reflect.get(window,'fixture');
+    const start = (options = {}) => fixture.recordVoice(api,{
+      ...options,
       provisional:true, names:[], files:[], change:()=>{},
       done:(text:string,reason?:string)=>log.push(reason ?? text),
     });
@@ -84,12 +87,37 @@ export async function checkCapture(browser: Browser, kind: 'android' | 'ios') {
     third.confirm();
     status!(false);
     await tick();
-    return {immediate,waiting,sent,discarded,disabled:log};
+    const disabled = log.splice(0);
+    // Prime while online, then start a new press with the Server unavailable.
+    // Both direct routes must retain the first frame and the final worklet tail.
+    Object.assign(api.platform, { speechKey: async () => {
+      log.push('sync');
+      return {ok:true,data:true};
+    }});
+    Object.assign(api, {call: async () => ({configured:true,enabled:true,manage:true,
+      syncAvailable:true,revision:'first',delay:'medium',useHotwords:false})});
+    const source = {deviceId:'phone',route:'synced'};
+    await fixture.recordingProfile(api,source);
+    Object.assign(api, {call: async () => { throw Error('unexpected_server_request'); }});
+    for (const route of ['synced','local']) {
+      const direct = start({...source,route,offline:true});
+      await tick();
+      audio(6);
+      direct.confirm();
+      await tick();
+      audio(7);
+      direct.finish();
+      await tick();
+      emit!({kind:'voice',event:{id,kind:'final',text:'complete'}});
+    }
+    return {immediate,waiting,sent,discarded,disabled,direct:log};
   },kind);
   assert.deepEqual(results.immediate,['mic','status']);
   assert.deepEqual(results.waiting,['stop']);
   assert.deepEqual(results.sent,['open','pcm1','pcm2','pcm3','finish','complete']);
   assert.deepEqual(results.discarded,['mic','status','stop','cancel','discard']);
   assert.deepEqual(results.disabled,['mic','status','stop','cancel','speech_disabled']);
+  assert.deepEqual(results.direct,['sync', ...['synced','local'].flatMap(route =>
+    ['mic','open',route,'pcm6','pcm7','pcm3','stop','finish','complete'])]);
   await page.close();
 }

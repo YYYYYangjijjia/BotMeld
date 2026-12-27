@@ -302,11 +302,9 @@ final class Transport {
         // Never reuse an old revision while its replacement is being fetched.
         String secret = local;
         if (synced) {
-            if (sync == null) secret = storage.syncedSpeechKey(pair,null);
-            else {
-                if (sync.pair != pair) throw new IOException("not_paired");
-                secret = (sync.ready || sync.authorized) ? storage.syncedSpeechKey(pair,sync.revision) : null;
-            }
+            if (sync == null || !sync.ready) throw new IOException("speech_not_configured");
+            if (sync.pair != pair) throw new IOException("not_paired");
+            secret = storage.syncedSpeechKey(pair,sync.revision);
         }
         if (secret == null || secret.isEmpty()) throw new IOException("speech_not_configured");
         start("speech",key,providerRequest(secret),synced,synced ? pair.getString("token") : null,0);

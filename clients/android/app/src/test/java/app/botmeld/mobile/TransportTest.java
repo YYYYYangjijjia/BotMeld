@@ -90,6 +90,8 @@ public class TransportTest {
         assertNull(network.beginSync(pair,"first"));
         network.disconnect();
         assertEquals("cached-box",saved.box);
+        JSObject start = new JSObject().put("route","synced").put("key","turn");
+        assertThrows(IOException.class, () -> network.direct(pair,start,null));
         var pending = network.beginSync(pair,"first");
         assertNotNull(pending);
         network.observeSpeech(pair,status.put("manage",false));
