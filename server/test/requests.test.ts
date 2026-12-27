@@ -824,8 +824,9 @@ test('a consultation sent before receipt of an add reaches the actual delegate a
   assert.equal(q.viaSession,b);
   assert.equal(q.routingReason,'owner_decided');
   assert.equal(l.task(id).version,2);
+  assert.deepEqual(l.task(id).reports.map(r=>r.version),[2]);
   assert.deepEqual(l.task(id).pendingQuestions,[]);
-  assert.equal(w.read(bob.memberId!,id,1).markdown,'include');
+  assert.equal(w.read(bob.memberId!,id,2).markdown,'include');
   assert.equal(pending().length,0);
   const row = l.activity(l.task(id),0).find(r=>r.kind==='decision' && r.requestId===q.requestId)!;
   assert.equal(row.version,2);
@@ -843,6 +844,7 @@ for (const version of [1,2,undefined]) {
     control(a,id,'add','Check the revised result');
     await until(()=>l.task(id).progress==='examined 2');
     assert.equal(l.task(id).interventions.at(-1)?.outcome,'delivered');
+    assert.equal(l.task(id).checkpoint?.version,2);
     assert.deepEqual(l.task(id).pendingQuestions,[issue.requestId]);
     assert.equal(app.decisions.get(issue.requestId)?.revision,issue.revision);
     assert.equal(app.decisions.commandFor(issue.requestId,a),undefined);
@@ -856,7 +858,7 @@ for (const version of [1,2,undefined]) {
     assert.throws(()=>answer('reviewAgain'),/stale_request/);
     await app.sweep();
     await until(()=>l.task(id).status==='submitted');
-    assert.equal(w.read(bob.memberId!,id,1).markdown,'include');
+    assert.equal(w.read(bob.memberId!,id,2).markdown,'include');
     assert.deepEqual(l.task(id).pendingQuestions,[]);
     assert.equal(history(a).filter(q=>q.requestId===issue.requestId && q.actor==='member').length,1);
     assert.equal(l.task(id).commandPolicy,undefined);
