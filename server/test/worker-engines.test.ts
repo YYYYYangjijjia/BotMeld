@@ -21,9 +21,11 @@ test('Global can configure itself during its turn, without project access or a s
     assert.match(await read(memberId),/invalid_target/);
     assert.match(await edit({memberId,pet:{kind:'cat'}}),/invalid_target/);
   }
+  assert.match(await edit({model:'large',effort:'high'}),/unsupported_effort/);
   const result = JSON.parse(await edit({name:'Atlas',title:'Reviewer',instructions:'Check claims',delegation:'Research',
-    model:'large',effort:'high',profileVersion,pet:{color:'#012345'}}));
+    model:'large',effort:'low',profileVersion,pet:{color:'#012345'}}));
   assert.equal(result.engine.model,'large');
+  assert.equal(result.engine.effort,'low');
   assert.equal(result.pet.color,'#012345');
   const profile = JSON.parse(await read('global'));
   assert.equal(profile.name,'Atlas');

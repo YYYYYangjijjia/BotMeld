@@ -42,7 +42,7 @@ import { caption, useUI, type HomePage } from './context.ts';
 import { MonitorDock, MonitorSummary } from './Monitors.tsx';
 import { ordered, useDirectoryDrag, useProjectBots } from './directoryOrder.ts';
 import { MessageRail } from './MessageRail.tsx';
-import { UpdateEntry } from './Updates.tsx';
+import { UpdateEntry, useUpdateStatus } from './Updates.tsx';
 import { Avatar, Badge, Icon, Logo, ProjectIcon, Swatches, Time } from './shared.tsx';
 
 // Message notices can represent several unseen messages in the same session.
@@ -715,6 +715,8 @@ export function MobileHome({ page, selectPage, overview, active, toggleOverview 
   overview: boolean; active: boolean; toggleOverview: () => void;
 }) {
   const { members, home, data, open, go, showProject, client } = useUI();
+  const update = useUpdateStatus();
+  const hasUpdate = update?.next && ['available','downloading','ready'].includes(update.phase);
   const [directory, setDirectory] = useState(false);
   const positions = useRef(new Map<string, number>());
   const deck = useRef<HTMLDivElement>(null);
@@ -772,12 +774,14 @@ export function MobileHome({ page, selectPage, overview, active, toggleOverview 
               key={id}
               aria-label={name}
               aria-description={id === 'messages' && messageUnread + pendingCount > 0
-                ? messageUnread + tr(' 条未读') + ' · ' + pendingCount + tr(' 项待处理') : undefined}
+                ? messageUnread + tr(' 条未读') + ' · ' + pendingCount + tr(' 项待处理')
+                : id==='me' && hasUpdate ? tr('有新版本 {0}',update.next!) : undefined}
               aria-current={id === page ? 'page' : undefined}
               onClick={() => navigate(id)}
             >
               <span className="tab-mark">
                 <Glyph size={21} />
+                {id==='me' && hasUpdate && <span aria-hidden="true" className="update-dot" />}
                 {id === 'messages' && (
                   <Badge count={pendingCount + messageUnread} unread={!pendingCount} />
                 )}

@@ -299,6 +299,7 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   assert.equal(await input.inputValue(),'保留草稿');
   await back();
   await page.locator('[data-phone-view=home]').waitFor();
+  await page.locator('.mobile-tabs .update-dot').waitFor();
   await page.getByRole('button',{name:'我的',exact:true}).tap();
   await page.locator('.mobile-options').getByText('关于与更新').tap();
   await page.getByRole('switch',{name:'发现新版本时自动下载'}).check();

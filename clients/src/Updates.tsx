@@ -6,7 +6,7 @@ import type { Client } from './client.ts';
 import { useUI } from './context.ts';
 import { Row } from './shared.tsx';
 
-function useUpdateStatus() {
+export function useUpdateStatus() {
   const [state, set] = useState<UpdateStatus>();
   useEffect(() => {
     const bridge = window.botmeld;

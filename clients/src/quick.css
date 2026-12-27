@@ -712,6 +712,16 @@
 @media (max-height: 480px) {
   .mobile-tab-slider::before { width: 82%; height: 32px; }
 }
+.mobile-tabs .update-dot {
+  position: absolute;
+  top: 0;
+  left: calc(50% + 10px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bm-phone-tabs, var(--paper));
+}
 .mobile-tabs .badge {
   position: absolute;
   top: -3px;
