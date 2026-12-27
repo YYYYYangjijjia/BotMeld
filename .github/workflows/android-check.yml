@@ -37,9 +37,15 @@ jobs:
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          if [[ ! -x "$tools/sdkmanager" ]]; then
+            tools=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -printf '%h\n' | sort -V | tail -1)
+          fi
+          test -x "$tools/sdkmanager"
           sudo setfacl -m "u:$USER:rw" /dev/kvm
-          sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'emulator' 'system-images;android-35;google_apis;x86_64'
-          echo no | avdmanager create avd --name botmeld --package 'system-images;android-35;google_apis;x86_64'
+          "$tools/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          echo no | "$tools/avdmanager" create avd --name botmeld --package 'system-images;android-35;google_apis;x86_64'
       - name: Check client and Android transport against an isolated Server
         run: |
           node scripts/version.mjs
@@ -57,6 +63,8 @@ jobs:
           run=$(node scripts/build-run.mjs build android -- bash clients/scripts/android-build.sh --apk)
           echo "BM_PREVIOUS_APK=$run/work/release/BotMeld-$(node -p "require('./clients/package.json').version")-debug.apk" >> "$GITHUB_ENV"
       - name: Verify install, upgrade, data retention and cold start
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           emulator -avd botmeld -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           pid=$!
