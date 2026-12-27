@@ -106,9 +106,19 @@ test(
       assert.equal(await sheet.getByLabel('本机语音 API Key').count(), 0);
       await sheet.getByRole('switch', { name: '允许此设备听写' }).check();
       await button('保存').click();
+      // Saving waits for the native key store. The modal owns keyboard
+      // focus until the write finishes and the sheet restores focus.
+      await p.locator('dialog[open]').waitFor({ state: 'detached' });
+      const preferences = await p.evaluate(() => {
+        const key = Object.keys(localStorage).find(k => k.startsWith('voice:'));
+        const pref = key && JSON.parse(localStorage.getItem(key)!);
+        return [pref?.consent, pref?.route];
+      });
+      assert.deepEqual(preferences, [true, 'relay']);
       await field.fill('请参考这篇论文。');
       await field.press('Enter');
       await p.locator('main .theirs').first().waitFor();
+      assert.deepEqual(sent().map(m => m.text), ['请参考这篇论文。']);
       const desktop = p.locator('main .composer-buttons');
       await field.fill('私聊草稿');
       for (let n = 0; n < 12; n++) {
