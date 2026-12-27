@@ -1,9 +1,12 @@
 import { operationId, value, type Api } from './api.ts';
-import { keywords, type VoiceInput } from './speech.ts';
+import { keywords, voiceRoute, type VoiceRoute, type VoiceInput } from './speech.ts';
 import { code } from './errors.ts';
 
 export type Phase = 'starting' | 'recording' | 'paused' | 'finishing';
+type Source = { deviceId: string; route?: VoiceRoute; projectId?: string };
 type RecordingOptions = {
+  deviceId?: string;
+  route?: VoiceRoute;
   provisional?: boolean;
   projectId?: string;
   names: string[];
@@ -11,6 +14,34 @@ type RecordingOptions = {
   change: (phase: Phase, peak: number, text: string) => void;
   done: (text: string, reason?: string) => void;
 };
+
+// Warm settings on entering a conversation, never the microphone. Cache one
+// non-secret result briefly. When the native socket is replaced, sync checks
+// the revision again even if the same conversation stays on screen.
+async function prepare(api: Api, source: Source) {
+  const { deviceId, projectId } = source;
+  const status = await api.call('speech', { kind: 'status', projectId });
+  const route = voiceRoute(source.route, status, !!deviceId && !!api.platform.speechKey);
+  if (route !== 'local' && (!status.configured || !status.enabled))
+    throw Error(status.configured ? 'speech_disabled' : 'speech_not_configured');
+  if (route === 'synced') value(await api.platform.speechKey!({ op: 'sync', deviceId, revision: status.revision }));
+  return { route, status };
+}
+type Warm = { key: string; until: number; ready: ReturnType<typeof prepare> };
+const warmed = new WeakMap<Api, Warm>();
+const sourceKey = (s: Source) => JSON.stringify([s.deviceId, s.route, s.projectId]);
+export function forgetSpeech(api: Api) {
+  warmed.delete(api);
+}
+export function warmSpeech(api: Api, source: Source) {
+  const key = sourceKey(source);
+  const entry = { key, until: Date.now() + 30_000, ready: prepare(api, source) };
+  warmed.set(api, entry);
+  const clear = () => { if (warmed.get(api) === entry) warmed.delete(api); };
+  // A warm-up failure is retried and reported on the next real recording.
+  void entry.ready.catch(clear);
+  return clear;
+}
 
 // One microphone at a time, even when the board and private chat are both visible.
 let owner: string | undefined;
@@ -144,16 +175,25 @@ export function recordVoice(api: Api, options: RecordingOptions) {
     draw();
   };
   async function connect() {
-    const status = await api.call('speech', { kind: 'status', projectId: options.projectId });
+    const source = { deviceId: options.deviceId ?? '', route: options.route, projectId: options.projectId };
+    const warm = warmed.get(api);
+    const cached = warm?.key === sourceKey(source) && warm.until > Date.now();
+    const { status, route } = await (cached ? warm.ready : prepare(api, source));
     if (!alive()) return;
-    if (!status.configured || !status.enabled)
-      return done(status.configured ? 'speech_disabled' : 'speech_not_configured');
+    if (cached && route === 'synced')
+      value(await api.platform.speechKey!({ op: 'sync', deviceId: source.deviceId, revision: status.revision }));
     if (gesture) await gesture;
     if (!alive()) return;
     const words = keywords([...options.names, ...(status.includeFilenames ? options.files : [])]);
     await send({
       action: 'open',
       id,
+      route,
+      ...(route !== 'relay' && { hints: {
+        delay: status.delay,
+        keywords: status.useHotwords
+          ? keywords([...(status.projectWords ?? []), ...status.hotwords, ...words]).slice(0, 32) : [],
+      } }),
       hotwords: status.useHotwords ? words.slice(0, 32) : [],
       projectHotwords: status.useHotwords ? (status.projectWords ?? []) : [],
       useHotwords: status.useHotwords,

@@ -1,6 +1,18 @@
 export type { SpeechStatus } from '../../server/src/speech/settings.ts';
+export type VoiceRoute = 'synced' | 'local' | 'relay';
+export type SpeechKeyCommand = { deviceId: string } & (
+  | { op: 'has' | 'clear' | 'forget' }
+  | { op: 'save'; apiKey: string }
+  | { op: 'sync'; revision: string }
+);
+export function voiceRoute(requested: VoiceRoute | undefined,
+    status: { manage: boolean; syncAvailable?: boolean }, native: boolean): VoiceRoute {
+  if (!native || requested === 'relay') return 'relay';
+  if (requested === 'local') return 'local';
+  return status.manage && status.syncAvailable ? 'synced' : 'relay';
+}
 export type VoiceInput =
-  | { action: 'open'; id: string; hotwords: string[]; projectHotwords: string[]; useHotwords: boolean }
+  | { action: 'open'; id: string; route?: VoiceRoute; hints?: { delay: 'medium' | 'high'; keywords: string[] }; hotwords: string[]; projectHotwords: string[]; useHotwords: boolean }
   | { action: 'audio'; id: string; bytes: Uint8Array }
   | { action: 'pause' | 'resume' | 'finish' | 'cancel'; id: string };
 export type VoiceOutput = { id: string } & (
@@ -9,6 +21,7 @@ export type VoiceOutput = { id: string } & (
   | { kind: 'error'; error: string }
 );
 export type DictationOptions = {
+  route?: VoiceRoute;
   shortcut: string;
   mode: 'hold' | 'toggle';
   autoSend: boolean;
@@ -26,6 +39,7 @@ export function voiceSettings(device: string): DictationOptions {
     const row = JSON.parse(localStorage.getItem(prefKey(device)) ?? 'null');
     if (row && typeof row.shortcut === 'string')
       return {
+        route: ['local','synced','relay'].includes(row.route) ? row.route : undefined,
         shortcut: row.shortcut,
         mode: row.mode === 'toggle' ? 'toggle' : 'hold',
         autoSend: row.autoSend === true,

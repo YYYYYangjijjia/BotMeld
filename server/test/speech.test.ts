@@ -467,3 +467,36 @@ test('short dictations have no minute quota and errors identify the limiting sid
   }
   assert.equal(upstreams.length,31);
 });
+
+test('native speech sync is separate from status, management-only, revocable and never returns billing keys', async t => {
+  const { manager, viewer, command, configure, key, admin, app } = await fixture(t);
+  const sync = (c: Client, native = true) => fetch(c.root + '/speech-key', {
+    headers: { ...c.headers, ...(native && { 'X-BotMeld-Speech-Key': 'sync' }) },
+  });
+  assert.equal((await sync(manager.client)).status, 409);
+  const saved = await configure({ iam: { source: 'dedicated', accessKey: secret(), secretKey: secret(), project: 'lab' } });
+  assert.ok(saved.syncAvailable);
+  const status = await command({ kind: 'status' }, viewer.client);
+  assert.ok(!status.syncAvailable && !JSON.stringify(status).includes(key));
+  assert.equal((await sync(admin)).status, 403);
+  assert.equal((await sync(viewer.client)).status, 403);
+  assert.equal((await sync(manager.client, false)).status, 404);
+  const result = await sync(manager.client);
+  assert.equal(result.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await result.json(), { apiKey: key, revision: saved.revision });
+  const rotated = secret();
+  const next = await configure({ apiKey: rotated });
+  assert.notEqual(next.revision, saved.revision);
+  assert.deepEqual(await (await sync(manager.client)).json(), { apiKey: rotated, revision: next.revision });
+  await configure({ enabled: false });
+  assert.equal((await sync(manager.client)).status, 409);
+  await configure();
+  let revision = manager.device.permissionRevision;
+  for (const [level, expected] of [['manager', 200], ['standard', 403], ['owner', 200]] as const) {
+    app.devices.command(administrator, { kind: 'permission', deviceId: manager.device.id, revision, level });
+    assert.equal((await sync(manager.client)).status, expected);
+    revision++;
+  }
+  app.devices.command(administrator, { kind: 'revoke', deviceId: manager.device.id });
+  assert.equal((await sync(manager.client)).status, 401);
+});

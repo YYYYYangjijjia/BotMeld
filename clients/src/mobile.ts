@@ -13,6 +13,7 @@ import {
   type Params,
 } from './platform.ts';
 import { tr } from './locale.ts';
+import { DirectSpeech } from './directSpeech.ts';
 import type { VoiceInput } from './speech.ts';
 
 type Event =
@@ -55,6 +56,7 @@ export function phoneInvitation(payload: string) {
 type Speech = {
   id: string;
   start: string;
+  direct?: DirectSpeech;
   ready: boolean;
   finishing: boolean;
   queue: {data: Params; duration: number}[];
@@ -119,17 +121,20 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'),
     if (action === 'open') {
       if (speech) return { ok: false, error: 'speech_busy' };
       const { hotwords, projectHotwords, useHotwords } = input;
+      const direct = input.route === 'synced' || input.route === 'local'
+        ? new DirectSpeech(input.hints!) : undefined;
       speech = {
+        direct,
         id,
         ready: false,
         finishing: false,
         sending: false,
         queue: [],
         audioAt: 0,
-        start: JSON.stringify({ kind: 'start', hotwords, projectHotwords, useHotwords }),
+        start: direct?.start() ?? JSON.stringify({ kind: 'start', hotwords, projectHotwords, useHotwords }),
         timer: setTimeout(() => stopVoice('speech_timeout'), 14000),
       };
-      const r = await call<null>('speech', { key: id });
+      const r = await call<null>('speech', { key: id, ...(direct && { route: input.route }) });
       if (!r.ok && speech?.id === id) stopVoice();
       return r;
     }
@@ -142,11 +147,19 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'),
         stopVoice('speech_timeout');
         return { ok: false, error: 'speech_timeout' };
       }
-      if (action === 'finish') t.finishing = true;
+      if (t.direct && (action === 'pause' || action === 'resume')) return { ok: true, data: null };
+      if (action === 'finish') {
+        t.finishing = true;
+        if (t.ready) {
+          clearTimeout(t.timer);
+          t.timer = setTimeout(() => stopVoice('speech_incomplete'), 18000);
+        }
+      }
+      const audio = action === 'audio' ? btoa(String.fromCharCode(...input.bytes)) : '';
       t.queue.push(
         action === 'audio'
-          ? { data: { bytes: btoa(String.fromCharCode(...input.bytes)) }, duration: input.bytes.length / 32 }
-          : { data: { line: JSON.stringify({ kind: action }) }, duration: 0 },
+          ? { data: t.direct ? { line: t.direct.audio(audio) } : { bytes: audio }, duration: input.bytes.length / 32 }
+          : { data: { line: t.direct?.finish() ?? JSON.stringify({ kind: action }) }, duration: 0 },
       );
       void drain(t);
     }
@@ -162,14 +175,18 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'),
       });
       return;
     }
-    if (e.state === 'closed') return stopVoice('speech_open_failed');
+    if (e.state === 'closed')
+      return stopVoice(e.error && /^speech_[a-z_]+$/.test(e.error) ? e.error : 'speech_open_failed');
     try {
-      const { kind, error, text } = JSON.parse(e.text!);
+      const event = JSON.parse(e.text!);
+      const result = t.direct ? t.direct.receive(event) : event;
+      if (t.direct && !result) return;
+      const { kind, error, text } = result;
       if (kind === 'error') return stopVoice(/^speech_[a-z_]{1,60}$/.test(error) ? error : 'speech_provider');
       if (kind === 'ready' && !t.ready) {
         t.ready = true;
         clearTimeout(t.timer);
-        t.timer = setTimeout(() => stopVoice('speech_duration'), 310000);
+        t.timer = t.finishing ? setTimeout(() => stopVoice('speech_incomplete'), 18000) : setTimeout(() => stopVoice('speech_duration'), 310000);
         void drain(t);
         emit({ kind: 'voice', event: { id, kind } });
       } else if (
@@ -240,6 +257,7 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'),
   return {
     kind,
     voice,
+    speechKey: command => call<boolean>('speechKey', { ...command }),
     savePhoto: (name, bytes) => call('savePhoto', { name, content: encode(bytes) }),
     shareImage: (name, bytes) => call('shareImage', { name, content: encode(bytes) }),
     previewCache: command => cache('previewCache', command),

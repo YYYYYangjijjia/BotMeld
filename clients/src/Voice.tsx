@@ -1,13 +1,13 @@
 import { isMobile } from './platform.ts';
 import { tr, translated } from './locale.ts';
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Mic, Pause, Play, Square, X } from 'lucide-react';
 import { type Member, type Project } from './api.ts';
 import { useUI } from './context.ts';
 import { Icon } from './shared.tsx';
 import { PhoneVoice } from './PhoneVoice.tsx';
 import { appendVoice, chord, insertVoice, voiceSettings } from './speech.ts';
-import { recordVoice, type Phase } from './recording.ts';
+import { recordVoice, warmSpeech, type Phase } from './recording.ts';
 import { explain } from './errors.ts';
 import './voice.css';
 
@@ -63,6 +63,10 @@ export function useVoice({
   } | undefined>(undefined);
   const supported = !!home.speech && !!api.platform.voice;
   const preferences = voiceSettings(device);
+  useEffect(() => {
+    if (!supported || !device || !online || disabled || !preferences.consent || !api.platform.speechKey) return;
+    return warmSpeech(api, { deviceId: device, route: preferences.route, projectId: project?.id });
+  }, [api, device, data.scopeVersion, supported, online, disabled, preferences.consent, preferences.route, project?.id]);
   const stop = (auto: boolean) => {
     const capture = current.current;
     if (capture && !capture.stopping) {
@@ -105,6 +109,8 @@ export function useVoice({
         auto: false,
         ...recordVoice(api, {
           provisional,
+          deviceId: device,
+          route: pref.route,
           projectId: project?.id,
           names,
           files: fileNames,

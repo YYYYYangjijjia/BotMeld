@@ -133,6 +133,8 @@ private struct Pair: Codable {
     let instanceId: String
     let deviceId: String
     let token: String
+    // Local-only. A Server-provided key must never be written to this record.
+    var localSpeechKey: String?
 
     static var key: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
@@ -155,6 +157,14 @@ private struct Pair: Codable {
         query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         query[kSecValueData as String] = try JSONEncoder().encode(self)
         guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw Failure("keyring_unavailable") }
+    }
+    func withSpeechKey(_ value: String?) throws -> Pair {
+        var next = self
+        next.localSpeechKey = value
+        let update = [kSecValueData as String: try JSONEncoder().encode(next)]
+        guard SecItemUpdate(Self.key as CFDictionary, update as CFDictionary) == errSecSuccess
+        else { throw Failure("keyring_unavailable") }
+        return next
     }
     static func clear() throws {
         let status = SecItemDelete(key as CFDictionary)
@@ -261,6 +271,9 @@ private actor PreviewCache {
 private func validID(_ value: String) -> Bool {
     value.range(of: "^[a-zA-Z0-9_-]{1,100}$", options: .regularExpression) != nil
 }
+private func validSpeechKey(_ value: String) -> Bool {
+    (8...512).contains(value.utf8.count) && value.utf8.allSatisfy { (33...126).contains($0) }
+}
 private func failureCode(_ error: Error) -> String {
     if let failure = error as? Failure { return failure.code }
     if let urlError = error as? URLError {
@@ -299,10 +312,12 @@ private final class Transport: NSObject, URLSessionWebSocketDelegate, @unchecked
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
                     didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {}
 
-    func fetch(_ origin: String, _ path: String, _ token: String? = nil, _ body: String? = nil) async throws -> Any {
+    func fetch(_ origin: String, _ path: String, _ token: String? = nil, _ body: String? = nil,
+               syncSpeech: Bool = false) async throws -> Any {
         guard let url = URL(string: origin + "/v1/" + path), url.scheme == "https" else { throw Failure("bad_address") }
         var request = URLRequest(url: url, timeoutInterval: url.lastPathComponent == "engine" ? 45 : 30)
         if let token = token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        if syncSpeech { request.setValue("sync", forHTTPHeaderField: "X-BotMeld-Speech-Key") }
         if let body = body {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -339,6 +354,10 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
     private var probeRevision = 0
     private var backgrounded = false
     private var keys = [String: String]()
+    private var syncedSpeech: (revision: String, apiKey: String)?
+    private var speechSync: (revision: String, request: Task<String, Error>)?
+    private var speechEpoch = 0
+    private var speechRoute = ""
     private var observers: [NSObjectProtocol] = []
     static weak var current: BotMeldPlugin?
     static var pending: String?
@@ -394,8 +413,43 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
     }
     private func stop(_ name: String) {
         if name == "events" { probeRevision += 1 }
+        if name == "speech" { speechRoute = "" }
         keys.removeValue(forKey: name)
         sockets.removeValue(forKey: name)?.cancel(with: .goingAway, reason: nil)
+    }
+    private func forgetSyncedSpeech() {
+        speechEpoch += 1
+        speechSync?.request.cancel()
+        speechSync = nil
+        syncedSpeech = nil
+        if speechRoute == "synced", let key = keys["speech"] {
+            closeStream("speech", key: key, error: Failure("speech_cancelled"))
+        }
+    }
+    // Prewarming and pressing the microphone may overlap. Only the request
+    // for the current pairing, permission and settings revision can fill the cache.
+    @MainActor
+    private func syncSpeech(_ pair: Pair, revision: String) async throws -> Bool {
+        guard validID(revision) else { throw Failure("speech_invalid_settings") }
+        if syncedSpeech?.revision == revision { return true }
+        if speechSync?.revision != revision {
+            forgetSyncedSpeech()
+            let request = Task { [network] () throws -> String in
+                let response = try await network.fetch(pair.origin, "speech-key", pair.token, syncSpeech: true)
+                guard let result = response as? ObjectMap, let secret = result["apiKey"] as? String,
+                      validSpeechKey(secret), result["revision"] as? String == revision
+                else { throw Failure("speech_invalid_settings") }
+                return secret
+            }
+            speechSync = (revision, request)
+        }
+        guard let request = speechSync?.request else { throw Failure("speech_cancelled") }
+        let expected = speechEpoch
+        defer { if expected == speechEpoch { speechSync = nil } }
+        let secret = try await request.value
+        guard expected == speechEpoch, account?.deviceId == pair.deviceId else { throw Failure("speech_cancelled") }
+        syncedSpeech = (revision, secret)
+        return true
     }
     // A VPN route change may leave an old TCP stream open without a close frame.
     // A suspended timer or late pong cannot retire a newer foreground probe.
@@ -422,6 +476,7 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
         }
     }
     private func closeStream(_ name: String, key: String, error: Error?) {
+        if name == "events" { forgetSyncedSpeech() }
         stop(name)
         frame(["kind":"socket","state":"closed","key":key,"name":name,
                "error":error.map(failureCode) ?? "stream_lost"])
@@ -431,6 +486,12 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             DispatchQueue.main.async {
                 guard let self = self, let task = task, self.sockets[name] === task else { return }
                 if case .success(.string(let text)) = result {
+                    // Never bridge an echoed credential, including in provider diagnostics.
+                    if name == "speech", let secret = task.originalRequest?.value(forHTTPHeaderField: "X-Api-Key"),
+                       text.contains(secret) {
+                        self.closeStream(name, key: key, error: Failure("speech_provider"))
+                        return
+                    }
                     self.frame(["kind":"socket","state":"data","key":key,"name":name,"text":text])
                     self.receive(task, name: name, key: key)
                 } else if case .failure(let error) = result {
@@ -439,14 +500,27 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             }
         }
     }
-    private func socket(_ pair: Pair, name: String, path: String, key: String) throws {
-        guard validID(key), let url = URL(string: "wss" + String(pair.origin.dropFirst(5)) + "/v1/" + path)
-        else { throw Failure("invalid_cursor") }
+    private func socket(_ pair: Pair, name: String, path: String, key: String, route: String = "") throws {
+        guard validID(key) else { throw Failure("invalid_cursor") }
+        var request: URLRequest
+        switch route {
+        case "", "relay":
+            guard let url = URL(string: "wss" + String(pair.origin.dropFirst(5)) + "/v1/" + path)
+            else { throw Failure("invalid_cursor") }
+            request = URLRequest(url: url, timeoutInterval: 15)
+            request.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
+        case "synced", "local":
+            guard name == "speech", let secret = (route == "local" ? pair.localSpeechKey : syncedSpeech?.apiKey),
+                  validSpeechKey(secret) else { throw Failure("speech_not_configured") }
+            let url = URL(string: "wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime")!
+            request = URLRequest(url: url, timeoutInterval: 10)
+            request.setValue(secret, forHTTPHeaderField: "X-Api-Key")
+        default: throw Failure("invalid_route")
+        }
         stop(name)
-        var request = URLRequest(url: url, timeoutInterval: 15)
-        request.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
+        if name == "speech" { speechRoute = route }
         let task = network.session.webSocketTask(with: request)
-        task.maximumMessageSize = 8 * 1024 * 1024
+        task.maximumMessageSize = route == "synced" || route == "local" ? 256 * 1024 : 8 * 1024 * 1024
         sockets[name] = task
         keys[name] = key
         task.resume()
@@ -539,12 +613,19 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
                 try pair.save()
             }
             guard generation == epoch else { throw Failure("not_paired") }
+            if account?.deviceId != pair.deviceId || device["manage"] as? Bool != true {
+                forgetSyncedSpeech()
+            }
             account = pair
             return pair.publicInfo(device)
         case "forget":
             guard !pairing else { throw Failure("pairing_busy") }
+            pairing = true
+            defer { pairing = false }
             epoch += 1
             stop("events"); stop("speech")
+            forgetSyncedSpeech()
+            account = nil
             if let pair = try Pair.load() {
                 _ = try? await PreviewCache.shared.perform(pair, kind: "forget")
                 _ = try? await PreviewCache.shared.perform(pair, kind: "forget", history: true)
@@ -552,7 +633,6 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
                 if FileManager.default.fileExists(atPath: path.path) { try FileManager.default.removeItem(at: path) }
             }
             try Pair.clear()
-            account = nil
             UNUserNotificationCenter.current().removeAllDeliveredNotifications()
             return NSNull()
         case "permission", "notify":
@@ -586,7 +666,10 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             return NSNull()
         case "stop":
             let name = text("name")
-            if text("key").isEmpty || keys[name] == text("key") { stop(name) }
+            if text("key").isEmpty || keys[name] == text("key") {
+                if name == "events" { forgetSyncedSpeech() }
+                stop(name)
+            }
             return NSNull()
         default: break
         }
@@ -664,10 +747,18 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             let path = text("path")
             guard let base = path.split(separator:"?").first, !base.contains(".."),
                   String(base).range(of:"^[a-z-]+(/[a-z-]+)?$",options:.regularExpression) != nil,
-                  !["pair","identity","events"].contains(String(base)), !path.contains("#"), !path.contains("\\")
+                  !["pair","identity","events","speech-key"].contains(String(base)), !path.contains("#"), !path.contains("\\")
             else { throw Failure("invalid_route") }
             let response = try await network.fetch(pair.origin, path, pair.token, call.getString("body"))
             guard generation == epoch else { throw Failure("not_paired") }
+            if let result = response as? ObjectMap {
+                if base == "devices", let device = result["self"] as? ObjectMap, device["manage"] as? Bool == false {
+                    forgetSyncedSpeech()
+                }
+                if base == "speech", result["manage"] as? Bool == false || result["enabled"] as? Bool == false {
+                    forgetSyncedSpeech()
+                }
+            }
             return response
         case "replay":
             guard let after = Int(text("after")), after >= 0,
@@ -679,13 +770,36 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             let after = text("after"), session = text("session")
             guard Int(after) != nil, session.isEmpty || validID(session) else { throw Failure("invalid_cursor") }
             try socket(pair, name:"events", path:"events?after=" + after + (session.isEmpty ? "" : "&watch=" + session), key:text("key"))
+        case "speechKey":
+            guard pair.deviceId == text("deviceId") else { throw Failure("not_paired") }
+            switch text("op") {
+            case "has": return pair.localSpeechKey != nil
+            case "save", "clear":
+                guard !pairing else { throw Failure("pairing_busy") }
+                let value = text("op") == "save" ? text("apiKey") : nil
+                if let value, !validSpeechKey(value) { throw Failure("speech_invalid_settings") }
+                account = try pair.withSpeechKey(value)
+                if speechRoute == "local", let key = keys["speech"] {
+                    closeStream("speech", key: key, error: Failure("speech_cancelled"))
+                }
+                return value != nil
+            case "forget":
+                forgetSyncedSpeech()
+                return true
+            case "sync":
+                return try await syncSpeech(pair, revision: text("revision"))
+            default: throw Failure("invalid_route")
+            }
         case "speech":
-            try socket(pair, name:"speech", path:"speech", key:text("key"))
+            try socket(pair, name:"speech", path:"speech", key:text("key"), route:text("route"))
         case "audio":
             guard let task = sockets["speech"], keys["speech"] == text("key") else { throw Failure("speech_cancelled") }
-            if let data = Data(base64Encoded:text("bytes")), !data.isEmpty, data.count <= 3200 {
+            if speechRoute != "local" && speechRoute != "synced",
+               let data = Data(base64Encoded:text("bytes")), !data.isEmpty, data.count <= 3200 {
                 try await task.send(.data(data))
-            } else if let line = call.getString("line") { try await task.send(.string(line)) }
+            } else if let line = call.getString("line"), !line.isEmpty, line.utf8.count <= 131072 {
+                try await task.send(.string(line))
+            }
             else { throw Failure("speech_protocol") }
         default: throw Failure("invalid_route")
         }

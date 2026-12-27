@@ -97,6 +97,13 @@ test(
       await sheet.getByLabel(/^API Key/).fill(randomBytes(24).toString('hex'));
       await sheet.getByRole('switch', { name: '启用流式语音识别' }).check();
       await button('保存').click();
+      // Direct connections go to the real provider. Exercise the relay against our local fixture.
+      const route = sheet.getByLabel('语音转写方式');
+      assert.equal(await route.inputValue(), 'synced');
+      await route.selectOption('local');
+      await sheet.getByLabel('本机语音 API Key').fill(randomBytes(24).toString('hex'));
+      await route.selectOption('relay');
+      assert.equal(await sheet.getByLabel('本机语音 API Key').count(), 0);
       await sheet.getByRole('switch', { name: '允许此设备听写' }).check();
       await button('保存').click();
       await field.fill('请参考这篇论文。');

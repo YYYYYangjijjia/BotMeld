@@ -147,6 +147,7 @@ export interface Platform {
   notificationPermission?(): Promise<Reply<SystemPermission>>;
   dismiss?(item: string): void;
   haptic?(): void;
+  speechKey?(command: import('./speech.ts').SpeechKeyCommand): Promise<Reply<boolean>>;
   voice?(frame: import('./speech.ts').VoiceInput): Promise<Reply<null>>;
   transports?(): Promise<Reply<Routes | null>>;
   switchTransport?(target: Transport): Promise<Reply<Connection>>;

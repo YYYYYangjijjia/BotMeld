@@ -38,8 +38,25 @@ public class TransportTest {
     @Test public void rejectsUnsafeRoutes() {
         for (String origin : new String[]{"http://example.org", "https://user@example.org", "https://example.org/a/../b"})
             assertThrows(IOException.class, () -> Transport.validateOrigin(origin));
-        for (String path : new String[]{"pair","events?after=0","identity","../pair","/messages","a#b"})
+        for (String path : new String[]{"pair","events?after=0","identity","../pair","/messages","a#b",
+                "speech-key","speech-key?x=1","%73peech-key","speech-key/.."})
             assertFalse(Transport.apiPath(path));
+    }
+
+    @Test public void directSpeechSeparatesCredentials() throws Exception {
+        var request = Transport.providerRequest("voice-test-key");
+        assertEquals("https://openspeech.bytedance.com/api/v3/speech-to-text/realtime",request.url().toString());
+        assertEquals("voice-test-key",request.header("X-Api-Key"));
+        assertNull(request.header("Authorization"));
+        Transport network = new Transport(frames::add);
+        JSONObject pair = new JSONObject();
+        JSObject args = new JSObject().put("route","synced").put("key","turn");
+        var pending = network.beginSync(pair,"first");
+        assertSame(pending,network.beginSync(pair,"first"));
+        network.forgetSynced();
+        assertNotSame(pending,network.beginSync(pair,"first"));
+        assertThrows(IOException.class, () -> network.direct(pair,args,"local-test-key"));
+        network.disconnect();
     }
 
     @Test(timeout=45000) public void pairRestoreWatchReplayAndRevoke() throws Exception {

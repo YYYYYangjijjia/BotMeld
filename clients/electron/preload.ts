@@ -16,6 +16,7 @@ const platform: Platform = {
   notificationPermission:()=>ipcRenderer.invoke('bm:permission'),
   dismiss:item=>{void ipcRenderer.invoke('bm:dismiss',item)},
   voice: frame=>ipcRenderer.invoke('bm:voice',frame),
+  speechKey: command=>ipcRenderer.invoke('bm:speech-key',command),
   setLocale: (language) => ipcRenderer.send('bm:locale', language),
   setCaptionColors: (background, symbols) => ipcRenderer.send('bm:caption', background, symbols),
   sshProfile: () => ipcRenderer.invoke('bm:ssh-profile'),

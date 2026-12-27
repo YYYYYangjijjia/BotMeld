@@ -51,7 +51,7 @@ final class NativeStorage implements Transport.PairStore {
         }
     }
 
-    @Override public void save(JSONObject account) throws Exception {
+    @Override public synchronized void save(JSONObject account) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, secret(true));
         if (cipher.getIV().length != 12) throw new IOException("keyring_unavailable");
@@ -61,7 +61,7 @@ final class NativeStorage implements Transport.PairStore {
         write(new File(root, "device"), record::writeTo);
     }
 
-    @Override public JSONObject load() throws Exception {
+    private JSONObject readDevice() throws Exception {
         byte[] record;
         try {
             record = new AtomicFile(new File(root, "device")).readFully();
@@ -72,7 +72,43 @@ final class NativeStorage implements Transport.PairStore {
         return new JSONObject(new String(cipher.doFinal(record, 12, record.length - 12), UTF_8));
     }
 
-    void forget() throws Exception {
+    @Override public synchronized JSONObject load() throws Exception {
+        JSONObject pair = readDevice();
+        if (pair != null) pair.remove("localSpeechKey");
+        return pair;
+    }
+
+    // Keep the local key inside the same encrypted, non-backed-up pairing.
+    // Never include it in the in-memory account or a general bridge reply.
+    private JSONObject speechDevice(JSONObject pair) throws Exception {
+        JSONObject stored = readDevice();
+        if (stored == null || !pair.getString("deviceId").equals(stored.optString("deviceId")) ||
+                !pair.getString("instanceId").equals(stored.optString("instanceId")))
+            throw new IOException("not_paired");
+        return stored;
+    }
+
+    synchronized String localSpeechKey(JSONObject pair) throws Exception {
+        return speechDevice(pair).optString("localSpeechKey", "");
+    }
+
+    synchronized boolean speechKey(JSONObject pair, JSObject args) throws Exception {
+        JSONObject stored = speechDevice(pair);
+        switch (args.optString("op")) {
+            case "has": return stored.has("localSpeechKey");
+            case "save":
+                if (!(args.opt("apiKey") instanceof String key) || !key.matches("[!-~]{8,512}"))
+                    throw new IOException("speech_invalid_settings");
+                stored.put("localSpeechKey",key);
+                break;
+            case "clear": stored.remove("localSpeechKey"); break;
+            default: throw new IOException("invalid_route");
+        }
+        save(stored);
+        return stored.has("localSpeechKey");
+    }
+
+    synchronized void forget() throws Exception {
         new AtomicFile(new File(root, "device")).delete();
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);

@@ -1,5 +1,6 @@
 import { isMobile } from './platform.ts';
-import { checkDictation } from './recording.ts';
+import { value } from './api.ts';
+import { checkDictation, forgetSpeech } from './recording.ts';
 import { tr } from './locale.ts';
 import { useRef, useState } from 'react';
 import { AudioLines, Keyboard, Mic, RotateCcw } from 'lucide-react';
@@ -11,6 +12,8 @@ import {
   initialVoice,
   setVoiceSettings,
   voiceSettings,
+  voiceRoute,
+  type VoiceRoute,
   type SpeechStatus,
 } from './speech.ts';
 
@@ -48,6 +51,12 @@ function KeyboardOptions({ status }: { status: SpeechStatus }) {
   const phone=isMobile(api.platform.kind);
   const device = data.account!.deviceId;
   const [pref, set] = useState(() => voiceSettings(device));
+  const localKey = useRef<HTMLInputElement>(null);
+  const [remove, setRemove] = useState(false);
+  const keyring = api.platform.speechKey;
+  const local = useRead('speech-key:' + device, async () =>
+    value(await keyring!({ op: 'has', deviceId: device })), false, !!keyring);
+  const route = voiceRoute(pref.route, status, !!keyring);
   const [capture, listen] = useState(false);
   const [invalid, issue] = useState(false);
   const { busy, run } = useAction();
@@ -57,7 +66,20 @@ function KeyboardOptions({ status }: { status: SpeechStatus }) {
       onSubmit={(e) => {
         e.preventDefault();
         void run(async () => {
-          setVoiceSettings(device, pref);
+          if (keyring) {
+            const apiKey = localKey.current?.value.trim();
+            if (route === 'local' && apiKey) {
+              if (!/^[!-~]{8,512}$/.test(apiKey)) throw Error('speech_invalid_settings');
+              value(await keyring({ op: 'save', deviceId: device, apiKey }));
+              localKey.current!.value = '';
+            } else if (route === 'local' && !local.value) throw Error('speech_not_configured');
+            if (route === 'synced' && pref.consent && status.enabled)
+              value(await keyring({ op: 'sync', deviceId: device, revision: status.revision }));
+            else value(await keyring({ op: 'forget', deviceId: device }));
+            if (remove && route !== 'local') value(await keyring({ op: 'clear', deviceId: device }));
+          }
+          forgetSpeech(api);
+          setVoiceSettings(device, { ...pref, route: pref.route ? route : undefined });
           back();
         }, tr('已保存语音偏好'));
       }}
@@ -78,7 +100,37 @@ function KeyboardOptions({ status }: { status: SpeechStatus }) {
             onChange={(e) => set({ ...pref, consent: e.target.checked })}
           />
         </label>
-        <small>{tr("仅在你开始听写时开启麦克风。音频和启用的热词经 Server 发往豆包，BotMeld 不保存录音。")}</small>
+        {keyring && <>
+          <Field label={tr('语音转写方式')}>
+            <select aria-label={tr('语音转写方式')} value={route} disabled={busy}
+              onChange={e => {
+                setRemove(false);
+                set({ ...pref, route: e.target.value as VoiceRoute });
+              }}>
+              {status.manage && status.syncAvailable &&
+                <option value="synced">{tr('配置 / 同步 Server 密钥（直连）')}</option>}
+              <option value="local">{tr('使用本机密钥（直连）')}</option>
+              <option value="relay">{tr('使用 Server 密钥（转发）')}</option>
+            </select>
+          </Field>
+          {route === 'synced' && <small>{tr('启用听写后自动同步豆包语音密钥，仅在连接期间保留。')}</small>}
+          {route === 'local' && (
+            <Field label={tr('本机语音 API Key')} hint={tr('仅保存在本机，解绑时移除。无需在 Server 配置密钥。')}>
+              <input type="password" ref={localKey} maxLength={512} minLength={8} autoComplete="new-password"
+                required={!local.value} placeholder={local.value ? tr('已设置 · 留空保留原密钥') : tr('填写火山引擎 API Key')} />
+            </Field>
+          )}
+          {local.error && <small role="alert">{local.error}</small>}
+          {route !== 'local' && local.value && (
+            <label className="setting voice-choice">
+              <span>{tr('保存时删除本机语音密钥')}</span>
+              <input type="checkbox" checked={remove} onChange={e => setRemove(e.target.checked)} />
+            </label>
+          )}
+        </>}
+        <small>{route === 'relay'
+          ? tr("仅在你开始听写时开启麦克风。音频和启用的热词经 Server 发往豆包，BotMeld 不保存录音。")
+          : tr('听写时，本机将音频和启用的热词直接发往豆包。BotMeld 不保存录音。')}</small>
       </section>
       <section>
         {!phone&&<>
@@ -174,7 +226,7 @@ function ConnectionOptions({
   projectId?: string;
   reload: () => void;
 }) {
-  const { api, open, home, back } = useUI();
+  const { api, open, home, back, data } = useUI();
   const { busy, run } = useAction();
   const secret = useRef<HTMLInputElement>(null);
   const access = useRef<HTMLInputElement>(null);
@@ -237,6 +289,7 @@ function ConnectionOptions({
                     access.current?.value || privateKey.current?.value) && { iam: iamInput() }),
                 },
           );
+          forgetSpeech(api);
           if (secret.current) secret.current.value = '';
           if (access.current) access.current.value = '';
           if (privateKey.current) privateKey.current.value = '';
@@ -414,7 +467,7 @@ function ConnectionOptions({
                   kind: 'confirm',
                   title: tr('移除语音密钥'),
                   action: tr('移除'),
-                  description: tr('移除后所有设备将暂停听写。已生成的文字不受影响。'),
+                  description: tr('移除后，使用 Server 密钥的设备将暂停听写。本机密钥和已生成的文字不受影响。'),
                   danger: true,
                   onConfirm: async () => {
                     await api.call('speech', {
@@ -426,6 +479,9 @@ function ConnectionOptions({
                       useHotwords: status.useHotwords,
                       hotwords: status.hotwords,
                     });
+                    forgetSpeech(api);
+                    if (api.platform.speechKey)
+                      value(await api.platform.speechKey({ op: 'forget', deviceId: data.account!.deviceId }));
                     reload();
                   },
                 })

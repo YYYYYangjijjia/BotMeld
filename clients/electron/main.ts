@@ -155,6 +155,7 @@ async function launch() {
     return link.forget();
   });
   bind('call', link.call.bind(link));
+  bind('speech-key', link.speechKey.bind(link));
   bind('voice',(frame:VoiceInput)=>{
     if(frame?.action==='open' && !win?.isFocused()) throw Error('speech_cancelled');
     return link.voice(frame);

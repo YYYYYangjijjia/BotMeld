@@ -1348,3 +1348,40 @@ test('an inbox check marks a notification read and stale clears preserve a newer
   await client.refreshAttention();
   await until(()=>client.snapshot().inbox.some(i=>i.id===first.id && i.revision>first.revision && !i.readAt));
 });
+
+test('native speech sync never returns secrets, caches one revision and rejects a late reply after forget', async t => {
+  const {link,grant,vault}=await setup(t);
+  const {deviceId}=await link.pair(grant);
+  const deviceKey='local-test-voice';
+  const serverKey='server-test-voice';
+  assert.equal(await link.speechKey({op:'save',deviceId,apiKey:deviceKey}),true);
+  assert.equal(await link.speechKey({op:'has',deviceId}),true);
+  assert.ok(!JSON.stringify(await link.restore()).includes(deviceKey));
+  await assert.rejects(link.speechKey({op:'has',deviceId:'other'}), /not_paired/);
+  let calls=0;
+  let resume = () => {};
+  const deferred = new Promise<void>(done=>{resume=done;});
+  const mock=t.mock.method(globalThis,'fetch', async (url: string, init:RequestInit) => {
+    assert.equal(new URL(url).pathname,'/v1/speech-key');
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get('x-botmeld-speech-key'),'sync');
+    assert.equal(headers.get('x-api-key'),null);
+    assert.equal(init.redirect,'error');
+    if (++calls===2) await deferred;
+    return Response.json({apiKey:serverKey,revision:String(calls)});
+  });
+  const sync = (revision:string) => link.speechKey({op:'sync',deviceId,revision});
+  assert.equal(await sync('1'),true);
+  assert.equal(await sync('1'),true);
+  assert.equal(calls,1);
+  assert.ok(!JSON.stringify(vault.value).includes(serverKey));
+  const pending=sync('2');
+  await link.speechKey({op:'forget',deviceId});
+  resume();
+  await assert.rejects(pending,/speech_cancelled/);
+  mock.mock.restore();
+  assert.equal(await link.speechKey({op:'clear',deviceId}),false);
+  assert.equal(await link.speechKey({op:'has',deviceId}),false);
+  link.forget();
+  assert.equal(vault.value,null);
+});

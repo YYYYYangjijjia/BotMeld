@@ -1,5 +1,14 @@
 // Only UI copy is translated. Runtime names, prompts and messages keep their original text.
 export const english = {
+  '语音转写方式': 'Transcription method',
+  '配置 / 同步 Server 密钥（直连）': 'Sync Server key (direct)',
+  '使用本机密钥（直连）': 'Use device key (direct)',
+  '使用 Server 密钥（转发）': 'Use Server key (relay)',
+  '启用听写后自动同步豆包语音密钥，仅在连接期间保留。': 'Dictation syncs the Doubao speech key automatically and keeps it in memory until disconnect.',
+  '本机语音 API Key': 'Device speech API key',
+  '仅保存在本机，解绑时移除。无需在 Server 配置密钥。': 'Stored only on this device and removed on unpairing. No Server key required.',
+  '保存时删除本机语音密钥': 'Remove the device speech key on save',
+  '听写时，本机将音频和启用的热词直接发往豆包。BotMeld 不保存录音。': 'During dictation, this device sends audio and enabled hotwords directly to Doubao. BotMeld does not store recordings.',
   '可安装 v': 'Ready to install v',
   '安装更新': 'Install update',
   '下载或校验失败，请重试。': 'Download or verification failed. Try again.',
@@ -2703,8 +2712,8 @@ export const english = {
     'One per line. Up to 32 unique terms in order of priority, starting with project terms, then global terms, project and member names.',
   '仅管理设备可修改服务设置。': 'Only an administrator device can change service settings.',
   移除语音密钥: 'Remove speech API key',
-  '移除后所有设备将暂停听写。已生成的文字不受影响。':
-    'Dictation will stop on all devices. Existing text will be kept.',
+  '移除后，使用 Server 密钥的设备将暂停听写。本机密钥和已生成的文字不受影响。':
+    'Dictation using the Server key will stop. Device keys and existing text will be kept.',
   移除密钥: 'Remove key',
   执行者: 'Assignee',
   '新建独立 Worker': 'New independent Worker',

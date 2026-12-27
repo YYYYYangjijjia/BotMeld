@@ -53,16 +53,20 @@ final class Transport {
 
     static boolean apiPath(String path) {
         String base = path.split("\\?",2)[0];
-        return base.matches("[a-z-]+(/[a-z-]+)?") && !base.matches("identity|pair|events") &&
+        return base.matches("[a-z-]+(/[a-z-]+)?") && !base.matches("identity|pair|events|speech-key") &&
             !path.contains("#") && !path.contains("\\") && !path.matches("(?s).*\\p{Cntrl}.*");
     }
 
     private Object fetch(String origin, String path, String token, String body) throws Exception {
         Request.Builder request = new Request.Builder().url(origin + "/v1/" + path);
         if (token != null) request.header("Authorization", "Bearer " + token);
+        if ("speech-key".equals(path)) request.header("X-BotMeld-Speech-Key","sync");
         if (body != null) request.post(RequestBody.create(body, MediaType.get("application/json")));
         try (Response response = client.newCall(request.build()).execute()) {
-            if (response.code() == 401) throw new IOException("unauthorized");
+            if (response.code() == 401) {
+                forgetSynced();
+                throw new IOException("unauthorized");
+            }
             ResponseBody data = response.body();
             if (data == null || data.contentType() == null || !"application".equals(data.contentType().type())
                     || !"json".equals(data.contentType().subtype())) {
@@ -76,6 +80,9 @@ final class Transport {
             Object result = new JSONTokener(data.string()).nextValue();
             if (!response.isSuccessful()) {
                 String code = result instanceof JSONObject obj ? obj.optString("error") : "";
+                if ("speech-key".equals(path) &&
+                        !code.matches("device_admin_required|speech_disabled|speech_not_configured|not_found"))
+                    throw new IOException("speech_open_failed");
                 throw new IOException(validId(code) ? code : "connection_lost");
             }
             return result;
@@ -85,7 +92,49 @@ final class Transport {
     Object api(JSONObject pair, JSObject args) throws Exception {
         String path = args.optString("path");
         if (!apiPath(path)) throw new IOException("invalid_route");
-        return fetch(pair.getString("origin"), path, pair.getString("token"), args.getString("body", null));
+        Object reply = fetch(pair.getString("origin"), path, pair.getString("token"), args.getString("body", null));
+        if (path.equals("speech") && reply instanceof JSONObject status &&
+                (!status.optBoolean("manage") || !status.optBoolean("enabled"))) forgetSynced();
+        return reply;
+    }
+
+    // Only this dedicated request can read the Server credential. A delayed
+    // response cannot reinstate a key after disconnect, rotation or revocation.
+    static final class Sync {
+        final JSONObject pair;
+        final String revision;
+        private String apiKey;
+        Sync(JSONObject pair, String revision) { this.pair = pair; this.revision = revision; }
+    }
+    private Sync sync;
+
+    synchronized void forgetSynced() {
+        sync = null;
+        Stream speech = streams.get("speech");
+        if (speech != null && speech.synced) {
+            speech.frame("closed",null,"speech_cancelled");
+            speech.socket.cancel();
+        }
+    }
+
+    synchronized Sync beginSync(JSONObject pair, String revision) throws IOException {
+        if (!validId(revision)) throw new IOException("speech_invalid_settings");
+        if (sync == null || sync.pair != pair || !sync.revision.equals(revision)) {
+            forgetSynced();
+            sync = new Sync(pair,revision);
+        }
+        return sync.apiKey == null ? sync : null;
+    }
+
+    void completeSync(Sync pending) throws Exception {
+        Object result = fetch(pending.pair.getString("origin"),"speech-key",pending.pair.getString("token"),null);
+        synchronized (this) {
+            if (sync != pending) throw new IOException("speech_cancelled");
+            if (!(result instanceof JSONObject reply) || !pending.revision.equals(reply.optString("revision")) ||
+                    !(reply.opt("apiKey") instanceof String key) || !key.matches("[!-~]{8,512}"))
+                throw new IOException("speech_invalid_settings");
+            sync.apiKey = key;
+        }
     }
 
     // Never hold the socket lock during HTTP. A replaced watch invalidates
@@ -175,6 +224,7 @@ final class Transport {
     }
 
     synchronized void disconnect() {
+        forgetSynced();
         stop("events","");
         stop("speech","");
         client.dispatcher().cancelAll();
@@ -191,9 +241,29 @@ final class Transport {
         }
         Request request = new Request.Builder().url(pair.getString("origin") + "/v1/" + path)
             .header("Authorization", "Bearer " + pair.getString("token")).build();
+        start(name,key,request,false,name.equals("events") ? Long.parseLong(args.optString("after")) : 0);
+    }
+
+    synchronized void direct(JSONObject pair, JSObject args, String local) throws IOException {
+        String key = args.optString("key");
+        if (!validId(key)) throw new IOException("invalid_cursor");
+        boolean synced = "synced".equals(args.optString("route"));
+        String secret = synced ? (sync != null && sync.pair == pair ? sync.apiKey : null) : local;
+        if (secret == null || secret.isEmpty()) throw new IOException("speech_not_configured");
+        start("speech",key,providerRequest(secret),synced,0);
+    }
+
+    static Request providerRequest(String secret) {
+        return new Request.Builder()
+            .url("wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime")
+            .header("X-Api-Key",secret).build();
+    }
+
+    private void start(String name, String key, Request request, boolean synced, long after) {
         stop(name,"");
         Stream stream = new Stream(name,key);
-        if (name.equals("events")) stream.after = Long.parseLong(args.optString("after"));
+        stream.after = after;
+        stream.synced = synced;
         stream.socket = client.newWebSocket(request,stream);
         streams.put(name,stream);
     }
@@ -203,6 +273,7 @@ final class Transport {
         if (stream == null || !stream.key.equals(args.optString("key"))) throw new IOException("speech_cancelled");
         boolean sent;
         if (args.has("bytes")) {
+            if (stream.socket.request().header("X-Api-Key") != null) throw new IOException("speech_protocol");
             byte[] data = Base64.decode(args.optString("bytes"),Base64.DEFAULT);
             if (data.length < 1 || data.length > 3200) throw new IOException("speech_protocol");
             sent = stream.socket.send(ByteString.of(data));
@@ -218,13 +289,17 @@ final class Transport {
         private final String name, key;
         private WebSocket socket;
         private Timer retry;
+        private boolean synced;
         private long after;
         private int delay = 2;
         Stream(String name, String key) { this.name = name; this.key = key; }
         void frame(String state, String text, String failure) {
             synchronized (Transport.this) {
                 if (streams.get(name) != this) return;
-                if (state.equals("closed")) streams.remove(name);
+                if (state.equals("closed")) {
+                    streams.remove(name);
+                    if (name.equals("events")) forgetSynced();
+                }
                 JSObject data = new JSObject().put("kind","socket").put("name",name).put("key",key).put("state",state);
                 if (text != null) data.put("text",text);
                 if (failure != null) data.put("error",failure);
@@ -241,6 +316,12 @@ final class Transport {
         }
         @Override public void onOpen(WebSocket ws, Response response) { frame("ready",null,null); }
         @Override public void onMessage(WebSocket ws, String text) {
+            String secret = ws.request().header("X-Api-Key");
+            if (secret != null && (text.length() > 262144 || text.contains(secret))) {
+                frame("closed",null,"speech_provider");
+                ws.cancel();
+                return;
+            }
             if (text.length() > 8388608) { ws.cancel(); return; }
             synchronized (Transport.this) {
                 if (name.equals("events")) {
@@ -263,6 +344,10 @@ final class Transport {
             String reason = error(t);
             synchronized (Transport.this) {
                 if (streams.get(name) != this || ws != socket) return;
+                if (name.equals("events")) forgetSynced();
+                if (ws.request().header("X-Api-Key") != null)
+                    reason = response != null && (response.code() == 401 || response.code() == 403)
+                        ? "speech_auth" : "speech_open_failed";
                 // A dropped network can leave idle HTTP sockets in the same pool.
                 // Discard them before replay without retrying non-idempotent POSTs.
                 if (name.equals("events") && response == null) client.connectionPool().evictAll();

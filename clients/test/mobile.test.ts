@@ -258,3 +258,31 @@ test('Android shares HTTPS, replay and cache commands and only backgrounds at th
     {action:'background'},
   ]);
 });
+
+for (const os of ['ios','android'] as const) for (const route of ['synced','local'] as const)
+  test(os+' '+route+' direct speaks provider JSON, preserves pre-roll, and only accepts complete finals', async () => {
+    const { commands, send, platform } = phone(os);
+    const frames: Frame[] = [];
+    platform.subscribe(frame => frames.push(frame));
+    const voice = platform.voice!;
+    const id = 'direct';
+    await voice({ action:'open', id, route, hints:{ delay:'high', keywords:['BotMeld'] },
+      useHotwords:true, projectHotwords:[], hotwords:[] });
+    assert.deepEqual(commands.at(-1), { action:'speech', key:id, route });
+    await voice({ id, action:'audio', bytes:new Uint8Array([42,1]) });
+    await voice({ id, action:'finish' });
+    const socket = {kind:'socket',name:'speech',key:id} as const;
+    const data = (type:string, fields = {}) => send({ ...socket, state:'data', text:JSON.stringify({type, ...fields}) });
+    send({ ...socket, state:'ready' });
+    const sent = () => commands.filter(c=>c.action === 'audio').map(c=>JSON.parse(String(c.line)));
+    assert.deepEqual(sent()[0].session.audio.input.transcription.keywords, ['BotMeld']);
+    assert.equal(sent().length,1);
+    data('session.created');
+    await until(()=>sent().length === 3);
+    assert.deepEqual(sent().map(f=>f.type),['session.create','input_audio_buffer.append','session.close']);
+    assert.equal(sent()[1].audio, 'KgE=');
+    data('conversation.item.input_audio_transcription.partial',{item_id:'a',partial_transcript:'开'});
+    data('conversation.item.input_audio_transcription.completed',{item_id:'a',transcript:'开头'});
+    data('session.closed');
+    assert.deepEqual(frames.at(-1), {kind:'voice',event:{kind:'final',id,text:'开头'}});
+  });

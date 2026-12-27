@@ -140,6 +140,41 @@ public class BotMeldPlugin extends Plugin {
                     } catch (Exception e) { call.reject("update_failed"); }
                 });
                 return;
+            case "speechKey": {
+                JSONObject pair = account;
+                if (pair == null || !args.optString("deviceId").equals(pair.optString("deviceId"))) {
+                    call.reject("not_paired");
+                    return;
+                }
+                switch (args.optString("op")) {
+                    case "forget":
+                        network.forgetSynced();
+                        resolve(call,true);
+                        return;
+                    case "sync":
+                        try {
+                            Transport.Sync pending = network.beginSync(pair,args.optString("revision"));
+                            if (pending == null) { resolve(call,true); return; }
+                            requests.execute(() -> {
+                                if (pair != account) { call.reject("not_paired"); return; }
+                                try {
+                                    network.completeSync(pending);
+                                    if (pair != account) call.reject("not_paired");
+                                    else resolve(call,true);
+                                } catch (Exception e) { call.reject(Transport.error(e)); }
+                            });
+                        } catch (IOException e) { call.reject(Transport.error(e)); }
+                        return;
+                    default:
+                        serial.execute(() -> {
+                            if (pair != account) { call.reject("not_paired"); return; }
+                            try { resolve(call,storage.speechKey(pair,args)); }
+                            catch (java.security.GeneralSecurityException e) { call.reject("keyring_unavailable"); }
+                            catch (Exception e) { call.reject(Transport.error(e)); }
+                        });
+                        return;
+                }
+            }
             case "api": case "replay":
                 JSONObject pair = account;
                 if (pair == null) { call.reject("not_paired"); return; }
@@ -167,6 +202,7 @@ public class BotMeldPlugin extends Plugin {
     private Object handle(String action, JSObject args) throws Exception {
         switch (action) {
             case "pair": case "restore":
+                network.forgetSynced();
                 JSObject info = network.connect(storage,args,action.equals("pair"));
                 if (info != null) account = storage.load();
                 return info;
@@ -185,7 +221,13 @@ public class BotMeldPlugin extends Plugin {
         switch (action) {
             case "watch": case "speech":
                 if (stopped) throw new IOException("connection_lost");
-                network.open(pair,action.equals("watch") ? "events" : "speech",args);
+                if (action.equals("watch")) network.open(pair,"events",args);
+                else switch (args.optString("route","relay")) {
+                    case "relay": network.open(pair,"speech",args); break;
+                    case "synced": network.direct(pair,args,null); break;
+                    case "local": network.direct(pair,args,storage.localSpeechKey(pair)); break;
+                    default: throw new IOException("speech_invalid_settings");
+                }
                 if (destroyed || pair != account) network.stop(action.equals("watch") ? "events" : "speech",args.optString("key"));
                 else if (stopped) network.stop("speech","");
                 break;

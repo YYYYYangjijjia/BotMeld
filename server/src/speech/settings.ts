@@ -31,6 +31,7 @@ type Iam = { source: 'off' } | { source: 'shared'; project: string }
 type Stored = Preferences & { version: 1; apiKey?: string; iam?: Iam };
 export type SpeechStatus = Preferences & {
   configured: boolean;
+  syncAvailable?: boolean;
   source: 'none' | 'env' | 'file';
   revision: string;
   manage: boolean;
@@ -230,6 +231,7 @@ export class SpeechSettings {
       source,
       revision: this.#revision,
       manage: peer.manage,
+      ...(peer.manage && peer.id !== administrator.id && { syncAvailable: true }),
       ...(peer.manage && { iam: {
         source: iam.source, project,
         sharedAvailable: !!this.#shared,
@@ -289,6 +291,12 @@ export class SpeechSettings {
     this.#config = next;
     this.#revision = revision();
     return !prefs.enabled || cfg.apiKey !== apiKey;
+  }
+  // Separate from settings and status. Never return billing credentials.
+  syncKey(peer: Peer) {
+    if (!peer.manage || peer.id === administrator.id) throw new Fault('device_admin_required', 403);
+    const { apiKey } = this.session({ kind: 'start', useHotwords: false });
+    return { apiKey, revision: this.#revision };
   }
   session(body: unknown) {
     const cfg = this.current;

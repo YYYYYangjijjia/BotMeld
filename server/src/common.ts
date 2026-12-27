@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { Fault, record, type Dict } from './wire.ts';
+export { Fault, record, type Dict };
 
 // Leave room for the live database, journals and normal work on this volume.
 // A deployment's disk maintenance reserve is independent of the upload quota.
@@ -10,24 +12,10 @@ export function digest(input: unknown) {
   return createHash('sha256').update(JSON.stringify(input)).digest('hex');
 }
 
-// Errors crossing the local API carry stable codes, never native stderr or RPC payloads.
-export class Fault extends Error {
-  readonly code: string;
-  readonly status: number;
-  constructor(code: string, status = 502) {
-    super(code);
-    this.code = code;
-    this.status = status;
-  }
-}
 export function codeOf(error: unknown): string {
   return error instanceof Fault ? error.code : 'internal_error';
 }
 
-export type Dict = Record<string, unknown>;
-export function record(value: unknown): value is Dict {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 export function object(value: unknown): Dict {
   if (!record(value)) throw new Fault('invalid_engine_payload');
   return value;

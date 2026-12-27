@@ -1,6 +1,6 @@
 import WebSocket from 'ws';
-import { SpeechStream } from './speech.ts';
-import type { VoiceInput } from '../src/speech.ts';
+import { SpeechStream, speechKeyValid } from './speech.ts';
+import type { SpeechKeyCommand, VoiceInput } from '../src/speech.ts';
 import { issueOverSsh, SshTunnel } from './ssh.ts';
 import {
   parseInvite,
@@ -19,6 +19,8 @@ import {
 
 export type Credential = Omit<Connection, 'persistent'> & {
   token: string;
+  // This device's key lives inside the encrypted pairing, never in Connection.
+  speechApiKey?: string;
   direct?: string;
   lastSsh?: { host: string; port: number };
 };
@@ -125,9 +127,72 @@ export class Link {
   private pairing?: AbortController;
   private emit: (frame: Frame) => void;
   readonly speech = new SpeechStream((event) => this.emit({ kind: 'voice', event }));
+  private syncedSpeech?: { apiKey: string; revision: string };
+  private speechGeneration = 0;
+  private forgetSyncedSpeech() {
+    this.speechGeneration++;
+    this.syncedSpeech = undefined;
+    if (this.speech.synced) this.speech.stop('speech_cancelled');
+  }
+  async speechKey(command: SpeechKeyCommand): Promise<boolean> {
+    const c = this.current();
+    if (command?.deviceId !== c.deviceId) throw Error('not_paired');
+    switch (command.op) {
+      case 'has':
+        return speechKeyValid(c.speechApiKey);
+      case 'save':
+      case 'clear': {
+        if (this.busy) throw Error('pairing_busy');
+        if (!this.vault.persistent) throw Error('keyring_unavailable');
+        if (command.op === 'save' && !speechKeyValid(command.apiKey)) throw Error('speech_invalid_settings');
+        const next = { ...c, speechApiKey: command.op === 'save' ? command.apiKey : undefined };
+        this.vault.write(next);
+        this.credentials = next;
+        return command.op === 'save';
+      }
+      case 'forget':
+        this.forgetSyncedSpeech();
+        return true;
+      case 'sync': {
+        if (!c.manage) throw Error('device_admin_required');
+        if (!id(command.revision)) throw Error('speech_invalid_settings');
+        if (this.syncedSpeech?.revision === command.revision) return true;
+        this.forgetSyncedSpeech();
+        const generation = this.speechGeneration;
+        // Keep this header and the result out of the generic renderer request bridge.
+        const response = await fetch(this.endpoint(c) + '/v1/speech-key', {
+          headers: { authorization: 'Bearer ' + c.token, 'X-BotMeld-Speech-Key': 'sync' },
+          cache: 'no-store',
+          redirect: 'error',
+          signal: AbortSignal.timeout(10000),
+        });
+        if (response.status === 401) throw Error('unauthorized');
+        if (response.status === 403) throw Error('device_admin_required');
+        if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json'))
+          throw Error('speech_open_failed');
+        const data = await response.json();
+        if (generation !== this.speechGeneration || this.current().deviceId !== c.deviceId)
+          throw Error('speech_cancelled');
+        if (data?.revision !== command.revision) throw Error('speech_stale_settings');
+        if (!speechKeyValid(data.apiKey)) throw Error('speech_not_configured');
+        this.syncedSpeech = { revision: data.revision, apiKey: data.apiKey };
+        return true;
+      }
+      default:
+        throw Error('speech_invalid_settings');
+    }
+  }
   voice(frame: VoiceInput) {
     const c = this.current();
-    return this.speech.command(frame, this.endpoint(c), c.token);
+    let apiKey: string | undefined;
+    if (frame?.action === 'open') {
+      if (frame.route === 'local') apiKey = c.speechApiKey;
+      if (frame.route === 'synced') {
+        if (!c.manage) throw Error('device_admin_required');
+        apiKey = this.syncedSpeech?.apiKey;
+      }
+    }
+    return this.speech.command(frame, this.endpoint(c), c.token, apiKey);
   }
   constructor(vault: Vault, emit: (frame: Frame) => void, tunnel = new SshTunnel(), issue = issueOverSsh) {
     this.issue = issue;
@@ -196,6 +261,7 @@ export class Link {
       if (this.endpoint(next) !== url) throw new Error('connection_lost');
       next.manage = !!data.self.manage;
       this.vault.write(next);
+      this.forgetSyncedSpeech();
       this.epoch++;
       this.unwatch();
       if (c.sshHost) {
@@ -214,6 +280,7 @@ export class Link {
     }
   }
   private opened(value: Credential) {
+    if (!value.manage) this.forgetSyncedSpeech();
     this.credentials = value;
     const { origin, sshHost, name, instanceId, deviceId, manage } = value;
     return {
@@ -270,11 +337,12 @@ export class Link {
       if (epoch !== this.epoch) throw new Error('not_paired');
       return this.opened(
         this.rememberDirect(
-          { ...c, origin: serverAddress(c.origin), manage: !!d.self.manage },
+          { ...(this.credentials ?? c), origin: serverAddress(c.origin), manage: !!d.self.manage },
           d.publicOrigin,
         ),
       );
     } catch (error) {
+      if (epoch === this.epoch && problem(error) === 'unauthorized') this.forgetSyncedSpeech();
       if (c.sshHost && epoch === this.epoch) this.tunnel.close();
       throw error;
     }
@@ -336,6 +404,7 @@ export class Link {
   }
   disconnect() {
     this.epoch++;
+    this.forgetSyncedSpeech();
     this.pairing?.abort();
     this.unwatch();
     this.tunnel.close();
@@ -354,6 +423,8 @@ export class Link {
     const epoch = this.epoch;
     const response = await json(this.endpoint(c), path, reads.has(route) ? undefined : params, c.token);
     if (epoch !== this.epoch) throw new Error('not_paired');
+    if (route === 'speech' && (!response.manage || !response.enabled ||
+        (this.syncedSpeech && response.revision !== this.syncedSpeech.revision))) this.forgetSyncedSpeech();
     return response as unknown;
   }
   drafts(deviceId?: string, contents?: string) {
@@ -409,7 +480,10 @@ export class Link {
       flush();
       active = false;
       socket.terminate();
-      if (error) this.emit({ kind: 'closed', key, error });
+      if (error) {
+        this.forgetSyncedSpeech();
+        this.emit({ kind: 'closed', key, error });
+      }
     };
     this.close = () => end();
     socket.on('pong', () => {

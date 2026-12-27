@@ -115,5 +115,16 @@ public class UpgradeTest {
         assertEquals("local", restored.getString("instanceId"));
         assertEquals("test-phone", restored.getString("deviceId"));
         assertEquals("跨版本草稿", storage.access("drafts", restored, new JSObject()));
+        // Seed also runs against the previous APK, which has no local key API.
+        if ("verify".equals(phase)) {
+            JSObject input = new JSObject().put("op","save").put("apiKey","voice-test-key");
+            assertTrue(storage.speechKey(restored,input));
+            NativeStorage reopened = new NativeStorage(context.getNoBackupFilesDir(),context.getCacheDir());
+            assertFalse(reopened.load().has("localSpeechKey"));
+            assertEquals("voice-test-key",reopened.localSpeechKey(restored));
+            assertFalse(reopened.speechKey(restored,new JSObject().put("op","clear")));
+            assertEquals("",storage.localSpeechKey(restored));
+            assertEquals("test-phone",storage.load().getString("deviceId"));
+        }
     }
 }

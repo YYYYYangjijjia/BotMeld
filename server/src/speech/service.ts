@@ -257,6 +257,9 @@ export class SpeechService {
       this.starts.delete(id);
     });
   }
+  syncKey(peer: Peer) {
+    return this.settings.syncKey(peer);
+  }
   command(peer: Peer, input: unknown): SpeechStatus {
     if (!record(input)) throw new Fault('speech_invalid_settings', 400);
     const project =
