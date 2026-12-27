@@ -28,6 +28,8 @@ import org.json.JSONObject;
 public class BotMeldPlugin extends Plugin {
     private static final String CHANNEL = "messages";
     private static final String OPEN = "app.botmeld.mobile.OPEN_INBOX";
+    // Cache reads, preview exports and Keystore I/O must not queue ahead of PCM.
+    private final ExecutorService voice = Executors.newSingleThreadExecutor();
     private final ExecutorService serial = Executors.newSingleThreadExecutor();
     private final ExecutorService requests = Executors.newFixedThreadPool(4);
     private final Transport network = new Transport(this::frame);
@@ -69,18 +71,21 @@ public class BotMeldPlugin extends Plugin {
     }
     @Override protected void handleOnStop() {
         stopped = true;
+        network.background(true);
         network.stop("speech","");
         frame(new JSObject().put("kind","lifecycle").put("active",false));
     }
     @Override protected void handleOnStart() {
         if (!stopped) return;
         stopped = false;
+        network.background(false);
         frame(new JSObject().put("kind","lifecycle").put("active",true));
     }
     @Override protected void handleOnDestroy() {
         destroyed = true;
         account = null;
         network.disconnect();
+        voice.shutdownNow();
         serial.shutdown();
         requests.shutdownNow();
     }
@@ -110,7 +115,9 @@ public class BotMeldPlugin extends Plugin {
                 });
                 return;
             default:
-                serial.execute(() -> {
+                boolean dictation = action.equals("speech") || action.equals("audio") ||
+                    (action.equals("stop") && args.optString("name").equals("speech"));
+                (dictation ? voice : serial).execute(() -> {
                     if (destroyed) return;
                     try { resolve(call,handle(action,args)); }
                     catch (java.security.GeneralSecurityException e) { call.reject("keyring_unavailable"); }
@@ -141,7 +148,7 @@ public class BotMeldPlugin extends Plugin {
             case "watch": case "speech":
                 if (stopped) throw new IOException("connection_lost");
                 network.open(pair,action.equals("watch") ? "events" : "speech",args);
-                if (destroyed) network.disconnect();
+                if (destroyed || pair != account) network.stop(action.equals("watch") ? "events" : "speech",args.optString("key"));
                 else if (stopped) network.stop("speech","");
                 break;
             case "audio": network.audio(args); break;

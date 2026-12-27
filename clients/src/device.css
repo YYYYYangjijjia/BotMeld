@@ -59,6 +59,29 @@
   flex: 1 1 100%;
   min-width: 0;
 }
+.pair-actions {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.pair-actions > button { flex: 1 1 auto; min-height: 44px; padding-inline: 8px; }
+.pair-camera {
+  width: min(92vw, 420px);
+  background: var(--paper);
+  color: var(--ink);
+  border: 0;
+  border-radius: 20px;
+  padding: 16px;
+  text-align: center;
+}
+.pair-camera::backdrop { background: rgb(0 0 0 / .65); }
+.pair-camera video {
+  width: 100%;
+  height: min(70vw, 55dvh);
+  object-fit: contain;
+  background: black;
+  border-radius: 12px;
+}
 .pair-qr {
   margin: 10px auto;
   text-align: center;
@@ -69,7 +92,8 @@
 .pair-qr img {
   display: block;
   margin: 8px auto;
-  width: min(220px, 100%);
+  width: min(280px, 100%);
+  image-rendering: pixelated;
   border-radius: 12px;
 }
 .device-action {

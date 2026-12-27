@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { delegatedWorkers } from '../src/context.ts';
 import { OrbitLayout, collaboration, hierarchy, human, initialView, zoom } from '../src/graph.ts';
 import type { Member, Task, Post } from '../src/api.ts';
 
@@ -25,6 +26,18 @@ test('the collaboration graph uses the delegator, not the Worker creator, and su
     { from: human, to: 'peer', kind: 'mention' },
   ]);
   assert.deepEqual(collaboration(members, [], [{ ...post, withdrawn: true }]).edges, []);
+});
+test('delegated Workers are scoped to the requesting desk, live tasks and current manager', () => {
+  const lead = {id:'sophia'} as Member;
+  const worker = {id:'worker',managerId:'atlas',creatorId:lead.id} as Member;
+  const task = {ownerId:'atlas', related:true, executor:{id:worker.id,name:"Worker",sessionId:"one"}, updatedAt:2} as Task;
+  const desk = {botId:lead.id, current:[{...task, updatedAt:1}, task,
+    {...task,related:false,executor:{id:'unrelated'}}, {...task,stale:true,executor:{id:'withdrawn'}},
+    {...task,ownerId:lead.id,executor:{id:'direct'}}, {...task,executor:undefined}]} as import('../src/api.ts').Desk;
+  assert.deepEqual(delegatedWorkers(lead,[worker],desk),[task]);
+  assert.deepEqual(delegatedWorkers(lead,[{...worker, archived:true}],desk),[]);
+  assert.deepEqual(delegatedWorkers(lead,[{...worker, managerId:lead.id}],desk),[]);
+  assert.deepEqual(delegatedWorkers(lead,[worker],{...desk, botId:'atlas'}),[]);
 });
 test('the graph anchors zoom at the gesture midpoint and clamps only the zoom factor', () => {
   const p = { x: 61, y: 55 },

@@ -12,19 +12,34 @@ import org.junit.Test;
 
 // Run in separate processes before and after Package Manager replaces the APK.
 public class UpgradeTest {
+    private void awaitPage(ActivityScenario<MainActivity> app, String query, String error) throws Exception {
+        for (int i = 0; i < 60; i++) {
+            ArrayBlockingQueue<String> result = new ArrayBlockingQueue<>(1);
+            app.onActivity(a -> a.getBridge().getWebView().evaluateJavascript(query, result::offer));
+            if ("true".equals(result.poll(2, TimeUnit.SECONDS))) return;
+            Thread.sleep(500);
+        }
+        fail(error);
+    }
+
     @Test public void pairingPage() throws Exception {
         try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
             String query = "!!(window.Capacitor?.getPlatform() === 'android' && " +
                     "window.Capacitor.isPluginAvailable('BotMeld') && " +
                     "document.querySelector('main.welcome button.primary.wide') && " +
                     "!document.querySelector('.connection-method'))";
-            for (int i = 0; i < 60; i++) {
-                ArrayBlockingQueue<String> result = new ArrayBlockingQueue<>(1);
-                app.onActivity(a -> a.getBridge().getWebView().evaluateJavascript(query, result::offer));
-                if ("true".equals(result.poll(2, TimeUnit.SECONDS))) return;
-                Thread.sleep(500);
-            }
-            fail("Android WebView did not render the mobile pairing page with BotMeld available");
+            awaitPage(app, query, "Android WebView did not render the mobile pairing page with BotMeld available");
+            awaitPage(app, "document.querySelector('main.welcome').clientWidth === innerWidth && " +
+                    "!!document.querySelector('[data-pair-camera]')", "Pairing layout or camera entry missing");
+            app.onActivity(a -> a.getBridge().getWebView().evaluateJavascript(
+                    "document.querySelector('[data-pair-camera]').click()", null));
+            awaitPage(app, "!!(document.querySelector('.pair-camera video')?.videoWidth > 0 && " +
+                    "document.querySelector('.pair-camera video').readyState >= 2)", "No live camera frames");
+            app.onActivity(a -> a.getBridge().getWebView().evaluateJavascript(
+                    "window.track=document.querySelector('.pair-camera video').srcObject.getVideoTracks()[0];" +
+                    "document.querySelector('.pair-camera button').click()", null));
+            awaitPage(app, "window.track?.readyState === 'ended' && !document.querySelector('.pair-camera')",
+                    "Camera still active after cancel");
         }
     }
 

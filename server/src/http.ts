@@ -162,6 +162,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         return json(response, 200, {
           ...app.devices.identity,
           self: peer,
+          ownerTransfer: !!peer.owner,
           devices: app.deviceActions.registry.directory(),
           notifications: app.devices.notifications(peer.id),
           publicOrigin: config.publicOrigin,

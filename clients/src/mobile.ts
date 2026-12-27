@@ -98,7 +98,9 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'),
       if (duration) {
         // The microphone can start before the transport is ready. A fast
         // drain after a slow open must not look like faster-than-live PCM.
-        const wait = t.audioAt - performance.now() - 300;
+        // Android may buffer while the speech socket opens. Leave at least
+        // 500 ms of the Server's 1500 ms allowance for scheduling jitter.
+        const wait = t.audioAt - performance.now() - (kind === 'android' ? 900 : 300);
         if (wait > 0) {
           await new Promise(resolve => setTimeout(resolve, wait));
           if (speech !== t) return;
@@ -191,6 +193,8 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'),
   }
   const listening = native.addListener('frame', (event) => {
     if (event.kind === 'back') {
+      const choice = typeof document !== 'undefined' && document.querySelector<HTMLDialogElement>('dialog.android-choice[open]');
+      if (choice) return choice.close();
       if (kind === 'android' && !back?.()) void call('background');
       return;
     }

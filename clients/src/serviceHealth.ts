@@ -13,7 +13,7 @@ export const health = translated({
   invalid: '响应无法验证',
   unknown: '暂未验证',
   disabled: '未启用',
-  busy: '听写中，稍后检查',
+  busy: '检查已推迟',
 } satisfies Record<Health, Parameters<typeof tr>[0]>);
 
 export function amount(n: number) {

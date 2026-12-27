@@ -55,10 +55,14 @@ export function MessageRail({ open, active, toggle }: { open: boolean; active: b
     const inbox = list.querySelector<HTMLElement>('.mobile-inbox')!;
     // Track only the visible part of the inbox. The rail has its own scroll
     // range so a long pin list can never move the conversation being read.
-    let top = 0, height = 0;
+    const linked = window.botmeld?.kind === 'android' && CSS.supports('timeline-scope: --inbox') &&
+      CSS.supports('animation-range: 0px 10px');
+    let top = 0, height = 0, last = -1;
     const align = () => {
       const visible = Math.max(0, height - Math.max(0, list.scrollTop));
-      panel.style.top = top + visible + 'px';
+      if (top + visible === last) return;
+      last = top + visible;
+      panel.style.top = last + 'px';
     };
     const measure = () => {
       // Keep the last usable geometry across layout changes.
@@ -68,12 +72,15 @@ export function MessageRail({ open, active, toggle }: { open: boolean; active: b
       panel.style.setProperty('--list-insets', list.offsetWidth - inbox.offsetWidth + 'px');
       top = list.offsetTop + inbox.offsetTop;
       height = list.querySelector<HTMLElement>('.message-rows')!.offsetTop - inbox.offsetTop;
-      align();
+      if (linked) {
+        panel.style.top = top + 'px';
+        panel.style.setProperty('--inbox-height', height + 'px');
+      } else align();
     };
     const observer = new ResizeObserver(measure);
     observer.observe(inbox);
     observer.observe(list);
-    list.addEventListener('scroll', align, { passive: true });
+    if (!linked) list.addEventListener('scroll', align, { passive: true });
     measure();
     return () => {
       observer.disconnect();

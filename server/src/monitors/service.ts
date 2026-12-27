@@ -542,6 +542,17 @@ export class Monitors {
     // A pause, edit, removal or shutdown invalidates in-flight checks.
     if (!this.active || this.checks.get(t.id) !== check) return;
     const at = this.clock();
+    // An active speech session preempts the health probe. It is not a
+    // measurement. Keep a valid sample's original time and expiry, and
+    // retry the deferred check without waiting for the whole billing interval.
+    if (reading?.kind === 'service' && reading.state === 'busy') {
+      const due = at + 30_000;
+      const prior = check.reading;
+      if (prior?.kind === 'service' && prior.state !== 'busy' && check.expiresAt && check.expiresAt > at)
+        this.checks.set(t.id, {...check, pending:undefined, due});
+      else this.checks.set(t.id, {at, due, failures:check.failures, reading, expiresAt:due+5000});
+      return;
+    }
     const sampled = reading?.kind === 'gpu' ? reading.sampledAt : at;
     const expiresAt = sampled + settings.interval * 2000 + 5000;
     if (reading?.kind === 'https' && reading.status >= 400) issue = 'http';
@@ -554,7 +565,7 @@ export class Monitors {
     const failures = issue ? check.failures + 1 : 0;
     const due = at + settings.interval * 1000 * 2 ** Math.min(2, Math.max(0, failures - 1));
     this.checks.set(t.id, { at, failures, due, expiresAt: reading ? expiresAt : undefined, reading, issue });
-    if (!settings.notify || (reading?.kind === 'service' && reading.state === 'busy')) return;
+    if (!settings.notify) return;
     const config = this.config(t.id);
     // Observed tool failures affect alerts, not the probe backoff or subsequent live observations.
     const incident =

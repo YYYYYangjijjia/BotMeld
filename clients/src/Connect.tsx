@@ -4,7 +4,7 @@ import { Language } from './Language.tsx';
 import { tr } from './locale.ts';
 import { explain } from './errors.ts';
 import { UpdateOnConnect } from './Updates.tsx';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, ChevronRight, Link2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { loopbackOrigin } from './platform.ts';
 import type { Client, Data } from './client.ts';
@@ -136,6 +136,11 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
     [remoteAddress, setRemoteAddress] = useState(''),
     [localAddress, setLocalAddress] = useState(loopbackOrigin),
     [invitation, setInvitation] = useState('');
+  const fillInvite = useCallback((address:string, code:string) => {
+    setRemoteAddress(address);
+    setInvitation(code);
+    setSubmitted(undefined);
+  }, []);
   const mobile=isMobile(client.api.platform.kind);
   const name = customName ?? (client.api.platform.kind === 'android' ? 'Android' : mobile ? 'iPhone' : tr('我的电脑'));
   const ssh = method === 'ssh';
@@ -198,7 +203,7 @@ export function Connect({ client, data }: { client: Client; data: Data }) {
                     ? tr('连接本机服务或已有的端口转发。')
                     : tr('输入你自己的 HTTPS 地址和一次性配对码。')}
             </p>
-            {mobile?<ScanInvite disabled={connecting} fill={(address,code)=>{setRemoteAddress(address);setInvitation(code);setSubmitted(undefined)}}/>:<div className="connection-method" role="group" aria-label={tr('连接方式')}>
+            {mobile?<ScanInvite disabled={connecting} fill={fillInvite}/>:<div className="connection-method" role="group" aria-label={tr('连接方式')}>
               <button
                 type="button"
                 disabled={connecting}

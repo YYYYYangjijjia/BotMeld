@@ -56,7 +56,10 @@ export function usePhoneChat(
     let stroke: Stroke | undefined;
     let animations: Animation[] = [];
     let leaving = false;
+    let draw = 0;
     const stop = () => {
+      cancelAnimationFrame(draw);
+      draw = 0;
       for (const a of animations) {
         a.onfinish = null;
         a.cancel();
@@ -93,14 +96,14 @@ export function usePhoneChat(
       const to = Number(open);
       reset();
       if (reduced() || from === to) return;
-      setRail(open ? 'open' : 'moving');
+      setRail('moving');
       const a = railFrame(from, width), b = railFrame(to, width);
       animations = [stage, drawer, dim].map((el,i) => el.animate([a[i], b[i]], {
         duration: 235, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'both',
       }));
       animations[0].onfinish = () => {
+        flushSync(() => setRail(open ? 'open' : undefined));
         stop();
-        setRail(open ? 'open' : undefined);
       };
     };
     if (drawer) toggle.current = open => {
@@ -146,7 +149,7 @@ export function usePhoneChat(
     const move = (e: TouchEvent) => {
       const s = stroke;
       if (!s) return;
-      if (e.touches.length !== 1 || !e.cancelable || blocked()) return reset();
+      if (e.touches.length !== 1 || !e.cancelable || (s.offset === undefined && blocked())) return reset();
       const dx = e.touches[0].clientX - s.x, dy = e.touches[0].clientY - s.y;
       if (s.offset === undefined) {
         if (!horizontalPan(dx,dy)) {
@@ -160,10 +163,10 @@ export function usePhoneChat(
         // Catch an unfinished push or snap-back at its rendered position.
         s.rail = expanded || dx < 0;
         s.offset = animations.length || expanded ? position() : 0;
+        if (s.rail) s.width = drawer!.offsetWidth;
         stop();
         clearStyles();
         if (s.rail) {
-          s.width = drawer!.offsetWidth;
           if (!expanded) dismissKeyboard();
           if (!expanded && !reduced()) setRail('moving');
         } else {
@@ -176,17 +179,15 @@ export function usePhoneChat(
       if (dt > 0) s.speed = (dx - s.last) / dt;
       s.last = dx;
       s.at = e.timeStamp;
-      if (s.rail) {
-        if (!reduced()) {
-          const p = Math.max(0, Math.min(1, -(dx + s.offset) / s.width));
-          const next = railFrame(p, s.width);
-          [stage, drawer!, dim!].forEach((el,i) => Object.assign(el.style, next[i]));
-        }
-        return;
-      }
-      if (!returnsHome || reduced()) return;
-      const current = frame(progress(s));
-      surfaces.forEach((el,i) => Object.assign(el.style, current[i]));
+      if (draw || reduced() || (!s.rail && !returnsHome)) return;
+      draw = requestAnimationFrame(() => {
+        draw = 0;
+        if (stroke !== s) return;
+        const current = s.rail
+          ? railFrame(Math.max(0, Math.min(1, -(s.last + s.offset!) / s.width)), s.width)
+          : frame(progress(s));
+        (s.rail ? [stage, drawer!, dim!] : surfaces).forEach((el,i) => Object.assign(el.style, current[i]));
+      });
     };
     const end = (e: TouchEvent) => {
       const s = stroke;

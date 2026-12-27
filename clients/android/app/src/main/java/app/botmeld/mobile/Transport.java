@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.net.*;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Timer;
+import java.util.TimerTask;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.net.ssl.*;
@@ -149,10 +151,20 @@ final class Transport {
             .put("manage",device.optBoolean("manage")).put("persistent",true);
     }
 
+    private boolean background;
+    synchronized void background(boolean hidden) {
+        background = hidden;
+        Stream stream = streams.get("events");
+        // On resume the shared client immediately replays its own cursor.
+        // A pending native retry must never race that foreground watch.
+        if (!hidden && stream != null && stream.retry != null) stop("events",stream.key);
+    }
+
     synchronized void stop(String name, String key) {
         Stream old = streams.get(name);
         if (old != null && (key.isEmpty() || old.key.equals(key))) {
             streams.remove(name);
+            if (old.retry != null) old.retry.cancel();
             old.socket.cancel();
         }
     }
@@ -176,6 +188,7 @@ final class Transport {
             .header("Authorization", "Bearer " + pair.getString("token")).build();
         stop(name,"");
         Stream stream = new Stream(name,key);
+        if (name.equals("events")) stream.after = Long.parseLong(args.optString("after"));
         stream.socket = client.newWebSocket(request,stream);
         streams.put(name,stream);
     }
@@ -199,6 +212,9 @@ final class Transport {
     private final class Stream extends WebSocketListener {
         private final String name, key;
         private WebSocket socket;
+        private Timer retry;
+        private long after;
+        private int delay = 2;
         Stream(String name, String key) { this.name = name; this.key = key; }
         void frame(String state, String text, String failure) {
             synchronized (Transport.this) {
@@ -212,8 +228,18 @@ final class Transport {
         }
         @Override public void onOpen(WebSocket ws, Response response) { frame("ready",null,null); }
         @Override public void onMessage(WebSocket ws, String text) {
-            if (text.length() <= 8388608) frame("data",text,null);
-            else ws.cancel();
+            if (text.length() > 8388608) { ws.cancel(); return; }
+            synchronized (Transport.this) {
+                if (name.equals("events")) {
+                    // The native cursor limits traffic on background reconnect.
+                    // It never advances the UI's authoritative replay cursor.
+                    try { after = new JSONObject(text).optLong("seq", after); }
+                    catch (org.json.JSONException malformed) { ws.cancel(); return; }
+                    delay = 2;
+                    if (background) return;
+                }
+            }
+            frame("data",text,null);
         }
         @Override public void onMessage(WebSocket ws, ByteString bytes) { ws.cancel(); }
         @Override public void onClosing(WebSocket ws, int code, String reason) {
@@ -221,7 +247,29 @@ final class Transport {
             frame("closed",null,null);
         }
         @Override public void onFailure(WebSocket ws, Throwable t, Response response) {
-            frame("closed",null,error(t));
+            String reason = error(t);
+            synchronized (Transport.this) {
+                if (streams.get(name) != this || ws != socket) return;
+                if (background && name.equals("events") && response == null && t instanceof IOException &&
+                        !(t instanceof SSLException) && !(t instanceof ProtocolException)) {
+                    Request request = ws.request().newBuilder().url(ws.request().url().newBuilder()
+                        .setQueryParameter("after",Long.toString(after)).build()).build();
+                    retry = new Timer("BotMeld events reconnect",true);
+                    retry.schedule(new TimerTask() {
+                        @Override public void run() {
+                            synchronized (Transport.this) {
+                                if (!background || streams.get(name) != Stream.this || retry == null) return;
+                                retry.cancel();
+                                retry = null;
+                                socket = client.newWebSocket(request,Stream.this);
+                            }
+                        }
+                    },delay * 1000L);
+                    delay = Math.min(delay * 2,60);
+                    return;
+                }
+            }
+            frame("closed",null,reason);
         }
     }
 }

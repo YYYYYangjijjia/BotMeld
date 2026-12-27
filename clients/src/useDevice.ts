@@ -92,5 +92,5 @@ export function useDevice(client: Client, data: Data, visible: boolean) {
       window.removeEventListener('focus', check);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [client, sid, through, alerts, watching, data.inbox, data.historyPending, data.notificationSettings]);
+  }, [client, sid, through, alerts, watching, data.suspended, data.status, data.inbox, data.historyPending, data.notificationSettings]);
 }

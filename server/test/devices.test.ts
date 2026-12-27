@@ -390,6 +390,38 @@ test('Windows trust comes from the issuing authority, never a client platform cl
   assert.equal(app.devices.device(second.id).manage, true);
 });
 
+test('ownership handover validates both revisions, expires grants and changes both peers atomically', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const pc = await s.pair('windows', true);
+  const target = await s.pair('windows', true, pc.c);
+  const phone = await s.pair('android', true, pc.c);
+  const devices = s.app.devices;
+  const transfer = {kind:'transferOwner', deviceId:target.id, revision:0, ownerRevision:0};
+  const send = (args: object) => request(pc.c, '/devices', {...transfer, ...args});
+  await assert.rejects(request(target.c, '/devices', transfer), /device_owner_required/);
+  await assert.rejects(send({deviceId:phone.id}), /invalid_permission/);
+  await assert.rejects(send({deviceId:pc.id}), /device_self_permission/);
+  await assert.rejects(send({revision:1}), /stale_device_permission/);
+  await assert.rejects(send({ownerRevision:1}), /stale_device_permission/);
+  const grants = await Promise.all([pc,target].map(d => request<Device & {inviteId:string; code:string}>(
+    d.c, '/devices', {kind:'invite', manage:true})));
+  const observed: boolean[][] = [];
+  const off = devices.onPermission(() => observed.push([!!devices.device(pc.id).owner, !!devices.device(target.id).owner]));
+  await send({});
+  off();
+  assert.deepEqual(observed, [[false,true],[false,true]]);
+  for (const d of [pc,target]) {
+    assert.equal(devices.device(d.id).manage, true);
+    assert.equal(devices.device(d.id).permissionRevision, 1);
+  }
+  for (const g of grants) assert.throws(() => devices.pair({...devices.identity, inviteId:g.inviteId,
+    code:g.code, name:'expired', platform:'windows'}), /invalid_invitation/);
+  await assert.rejects(send({}), /device_owner_required/);
+  await request(target.c, '/devices', {...transfer, deviceId:pc.id, revision:1, ownerRevision:1});
+  assert.ok(devices.device(pc.id).owner && !devices.device(target.id).owner);
+});
+
 test('legacy Windows manager preserves its credential and cursor through migration and explicit promotion', async () => {
   const { Store } = await import('../src/store.ts');
   const { Devices, administrator } = await import('../src/devices.ts');

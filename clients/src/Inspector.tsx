@@ -31,7 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { providerName, type Member, type Task } from './api.ts';
-import { botSchedules, caption, memberName, openTask, projectTabs, status, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
+import { botSchedules, delegatedWorkers, caption, memberName, openTask, projectTabs, status, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
 import { TextChevron, Avatar, Badge, Empty, Icon, ProjectIcon, Row, Time } from './shared.tsx';
 import { IssueRow } from './Questions.tsx';
 import { useProjectBots } from './directoryOrder.ts';
@@ -226,6 +226,7 @@ function ScheduleEntry() {
 function Overview({ read }: { read: (t: Task) => void }) {
   const ui = useUI();
   const { home, project, bot, current, show, open, data, tasks } = ui;
+  const delegated = bot ? delegatedWorkers(bot, home.members, data.desk) : [];
   const currentTasks = (data.desk ?? data.projectActivity ?? ui.panelPreview)?.current ?? [];
   const files = tasks.filter((t) => t.report).slice(0, 3);
   const active = tasks.toSorted((a, b) => b.updatedAt - a.updatedAt).slice(0, 4);
@@ -237,6 +238,19 @@ function Overview({ read }: { read: (t: Task) => void }) {
   return (
     <>
       <Roster />
+      {!!delegated.length && bot && <Group name={tr('委派协作') + ' · ' + delegated.length}>
+        <div className="activity-list">
+          {delegated.map(t => (
+            <button key={t.taskId} onClick={() => open({kind:'task', botId:bot.id, taskId:t.taskId})}>
+              <span>
+                <b className="clip">{t.executor!.name} · {taskStatusLabel(t)}</b>
+                <small>{tr('负责人 · {0}', memberName(home, t.ownerId))}</small>
+              </span>
+              <span>{t.title}</span>
+            </button>
+          ))}
+        </div>
+      </Group>}
       {project && <ComputeLinks />}
       {project && home.nativeSessions && data.account?.manage && (
         <Row aria-haspopup="dialog" icon={SquareTerminal} titleText={tr('外部会话')} detail={tr('查阅或继续原生会话')}

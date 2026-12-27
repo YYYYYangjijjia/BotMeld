@@ -261,34 +261,54 @@ export class Devices {
     if (level === 'owner' && before.platform !== 'windows') throw new Fault('invalid_permission', 400);
     if (before.permissionRevision !== input.revision) throw new Fault('stale_device_permission', 409);
     if (levelOf(before) === level) return before;
-    const device = this.store.transaction(() => {
-      this.db
-        .prepare('UPDATE devices SET manage=?,owner=?,permission_revision=permission_revision+1 WHERE id=?')
-        .run(Number(level !== 'standard'), Number(level === 'owner'), id);
-      this.db.prepare('DELETE FROM invitations WHERE issuer=?').run(id);
-      const next = this.device(id);
-      this.store.append(
-        'server',
-        {
-          type: 'device.permission',
-          deviceId: id,
-          actor: peer.id,
-          previous: levelOf(before),
-          level,
-          revision: next.permissionRevision,
-        },
-        'user',
-      );
-      return next;
-    });
+    const device = this.store.transaction(() => this.applyLevel(peer, before, level));
     for (const listener of this.permissions) listener(device);
     return device;
+  }
+  private applyLevel(peer: Peer, before: Device, level: DeviceLevel) {
+    const id = before.id;
+    this.db
+      .prepare('UPDATE devices SET manage=?,owner=?,permission_revision=permission_revision+1 WHERE id=?')
+      .run(Number(level !== 'standard'), Number(level === 'owner'), id);
+    this.db.prepare('DELETE FROM invitations WHERE issuer=?').run(id);
+    const next = this.device(id);
+    this.store.append(
+      'server',
+      {
+        type: 'device.permission',
+        deviceId: id,
+        actor: peer.id,
+        previous: levelOf(before),
+        level,
+        revision: next.permissionRevision,
+      },
+      'user',
+    );
+    return next;
+  }
+  private transferOwner(peer: Peer, input: Record<string, unknown>) {
+    fields(input, ['kind', 'deviceId', 'revision', 'ownerRevision']);
+    if (!peer.owner || peer.id === administrator.id) throw new Fault('device_owner_required', 403);
+    const id = safeId(input.deviceId);
+    if (id === peer.id) throw new Fault('device_self_permission', 403);
+    const [target, source] = this.store.transaction(() => {
+      const from = this.device(peer.id), to = this.device(id);
+      if (from.permissionRevision !== input.ownerRevision || to.permissionRevision !== input.revision)
+        throw new Fault('stale_device_permission', 409);
+      if (to.platform !== 'windows' || to.owner) throw new Fault('invalid_permission', 400);
+      return [this.applyLevel(peer, to, 'owner'), this.applyLevel(peer, from, 'manager')];
+    });
+    // Neither connection may observe a partially applied handover.
+    for (const device of [target, source]) for (const listener of this.permissions) listener(device);
+    return target;
   }
   command(peer: Peer, input: unknown) {
     if (!record(input)) throw new Fault('invalid_device_command', 400);
     if (!this.active(peer.id)) throw new Fault('device_revoked', 403);
     if (!this.current(peer)) throw new Fault('stale_device_permission', 409);
     switch (input.kind) {
+      case 'transferOwner':
+        return this.transferOwner(peer, input);
       case 'permission':
         return this.changePermission(peer, input);
       case 'rename': {

@@ -59,6 +59,29 @@
   -webkit-user-select: none;
   user-select: none;
 }
+/* Android WebView computes the fold once on release. The scroll timeline
+   follows the inbox on the compositor, independently of horizontal motion. */
+html[data-platform=android] .workspace .mobile-page[data-view='messages'] {
+  transition: none;
+  & > .scroll { overflow-x: hidden; }
+  @supports (timeline-scope: --inbox) and (animation-range: 0px 10px) {
+    timeline-scope: --inbox;
+    & > .scroll { scroll-timeline: --inbox block; }
+    & .message-rail {
+      translate: 0 calc(var(--inbox-height) + var(--pull));
+      transition: none;
+      animation: track-inbox linear both;
+      animation-timeline: --inbox;
+      animation-range: 0px var(--inbox-height);
+      /* Leave the last control reachable even with the entire inbox visible. */
+      &::after { content: ''; display: block; height: var(--inbox-height); }
+    }
+  }
+}
+@keyframes track-inbox {
+  from { translate: 0 calc(var(--inbox-height) + var(--pull)); }
+  to { translate: 0 var(--pull); }
+}
 .message-rail[inert] { pointer-events: none; }
 .message-rail .mon-mini {
   grid-template-columns: minmax(0, 1fr);

@@ -57,6 +57,39 @@ test('monitor HTTP access, real host measurement, manager preferences, revision 
   restarted.close();
 });
 
+test('deferred speech probes retain only unexpired evidence and retry without a full interval', async t => {
+  const { w } = team(t);
+  let now = Date.now(), busy = true;
+  const m = new Monitors(w,[{id:'speech',kind:'service',provider:'doubao',name:'Speech'}],
+    async () => { throw Error('unused'); }, () => now);
+  t.after(() => m.close());
+  m.speechProbe = async () => ({kind:'service',provider:'doubao',state:busy ? 'busy' : 'verified'});
+  const item = () => m.page(administrator).items.find(i=>i.id==='speech')!;
+  m.command(administrator,{kind:'save',id:'enable',target:'speech',revision:item().revision,...settings,interval:300});
+  m.tick();
+  await until(()=>!item().checking);
+  assert.equal(item().nextAt,now+30_000);
+  busy = false;
+  now += 30_000;
+  m.tick();
+  await until(()=>!item().checking);
+  const verified = item();
+  assert.equal(verified.at,now);
+  assert.equal(verified.nextAt,now+300_000);
+  busy = true;
+  now += 300_000;
+  m.tick();
+  await until(()=>!item().checking);
+  assert.deepEqual(item().reading,verified.reading);
+  assert.equal(item().at,verified.at);
+  assert.equal(item().expiresAt,verified.expiresAt);
+  assert.equal(item().nextAt,now+30_000);
+  now += 310_000;
+  m.tick();
+  await until(()=>!item().checking);
+  assert.deepEqual(item().reading,{kind:'service',provider:'doubao',state:'busy'});
+});
+
 test('catalog rejects credential fields, arbitrary command fields, ambiguous destinations and unsafe files', (t) => {
   const { root } = team(t);
   const cwd = join(root, 'workspace');

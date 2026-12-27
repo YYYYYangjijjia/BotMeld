@@ -587,7 +587,7 @@ type Bookmark = { messageId?: string; offset: number; top: number };
 // Account lifetime only. Anchor by message so reflow and incoming activity
 // do not move somebody who is reading history away from their place.
 const positions = new WeakMap<object, Map<string, Bookmark>>();
-// Read the old DOM immediately before React replaces a reconnect snapshot.
+// Snapshot the live viewport at commit time for paging, replay and refreshed rows.
 // The reader can scroll while the request is in flight. Exclude the unread
 // pill's inset (handled separately), but include the first day's margin.
 function contentTop(area: HTMLElement) {
@@ -597,25 +597,30 @@ function contentTop(area: HTMLElement) {
 class MessageColumn extends Component<{
   children: React.ReactNode;
   atEnd: React.RefObject<boolean>;
-  reconnecting: boolean;
+  items: Block[];
+  history?: string;
 }> {
   private column = createRef<HTMLDivElement>();
   getSnapshotBeforeUpdate(prev: Readonly<this['props']>) {
     const column = this.column.current;
-    if (!column || prev.reconnecting === this.props.reconnecting || this.props.atEnd.current) return null;
+    if (!column || this.props.atEnd.current ||
+        (prev.items === this.props.items && prev.history === this.props.history)) return null;
+    const visible: {row: HTMLElement; offset: number}[] = [];
     const top = contentTop(column.parentElement!);
     for (const row of column.querySelectorAll<HTMLElement>('[data-message], [data-tool-turn], .milestone')) {
       const rect = row.getBoundingClientRect();
-      if (rect.bottom > top) return { row, offset: rect.top - top };
+      if (rect.bottom > top) visible.push({row, offset: rect.top - top});
+      if (visible.length === 3) break;
     }
-    return null;
+    return visible;
   }
-  componentDidUpdate(_prev: unknown, _state: unknown, anchor: {row: HTMLElement; offset: number} | null) {
+  componentDidUpdate(_prev: unknown, _state: unknown, rows: {row: HTMLElement; offset: number}[] | null) {
     const column = this.column.current;
-    if (!column || !anchor || !column.contains(anchor.row)) return;
+    const anchor = rows?.find(item => column?.contains(item.row));
+    if (!column || !anchor) return;
     const area = column.parentElement!;
     const offset = anchor.row.getBoundingClientRect().top - contentTop(area);
-    if (offset !== anchor.offset) area.scrollTop += offset - anchor.offset;
+    if (Math.abs(offset - anchor.offset) >= .5) area.scrollTop += offset - anchor.offset;
   }
   render() {
     return <div ref={this.column} className="column">{this.props.children}</div>;
@@ -634,7 +639,6 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
     el.scrollTop = el.scrollHeight;
     pinnedTop.current = el.scrollTop;
   }
-  const preserve = useRef<number>(undefined);
   const [down, arrow] = useState(false);
   const account = data.account;
   const rest = useRef<Bookmark | undefined>(
@@ -724,9 +728,7 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
   }
   function older() {
     if (!canPage || data.moreBusy || !area.current) return;
-    preserve.current = area.current.scrollHeight - area.current.scrollTop;
     void client.older().catch((e) => {
-      preserve.current = undefined;
       clearJump();
       client.warn(e);
     });
@@ -734,10 +736,6 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
   useLayoutEffect(() => {
     const el = area.current;
     if (!el || !timeline) return;
-    if (preserve.current !== undefined && !data.moreBusy) {
-      el.scrollTop = el.scrollHeight - preserve.current;
-      preserve.current = undefined;
-    }
     if (jumpTo) rest.current = undefined;
     if (rest.current && el.clientHeight) {
       const pos = rest.current;
@@ -804,7 +802,7 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
         aria-live="off"
         onScroll={() => scroll()}
       >
-        <MessageColumn atEnd={atEnd} reconnecting={data.historyPending === 'reconnect'}>
+        <MessageColumn atEnd={atEnd} items={items} history={data.historyPending}>
           {!timeline ? (
             data.status === 'offline' ? <Empty>{tr('离线，暂无此会话的本机记录')}</Empty> : <Loading />
           ) : (

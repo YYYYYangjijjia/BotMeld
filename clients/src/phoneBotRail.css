@@ -28,6 +28,10 @@
   &[data-bot-rail] > :is(.bot-rail, .bot-dim) {
     visibility: visible;
   }
+  &[data-bot-rail='moving'] {
+    & > :is(.stage, .bot-rail) { will-change: transform; }
+    & > .bot-dim { will-change: opacity; }
+  }
   &[data-bot-rail='open'] {
     & > .stage {
       transform: translate3d(calc(-1 * var(--rail-width)), 0, 0);

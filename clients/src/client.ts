@@ -678,6 +678,8 @@ export class Client {
           e.type === 'board.reminder' || e.type === 'board.routine' ||
           e.type === 'input.answered' || e.type === 'request.closed' || e.type === 'inbox.read' ||
           e.type === 'session.retry' || e.type === 'session.recovery' || e.type === 'session.recovered') this.scheduleAttention();
+      if (e.type === 'inbox.read' && entry.sessionId && typeof e.through === 'number')
+        this.applyRead(entry.sessionId, e.through);
       if (e.type === 'device.operation') this.checkActions();
       if (e.type === 'session.directories') this.patch({ directoryRevision: entry.seq });
       if (e.type === 'session.connection') this.patch({ connectionRevision: entry.seq });
@@ -1073,6 +1075,14 @@ export class Client {
       for (const i of items) this.reading.delete(i.id);
     }
   }
+  // A session receipt covers only completed messages through that revision.
+  // Reject earlier in-flight inbox pages without touching prompts or newer replies.
+  private applyRead(sessionId: string, through: number) {
+    this.attentionRevision++;
+    const inbox = this.data.inbox.filter(i => i.kind !== 'message' ||
+      i.sessionId !== sessionId || i.revision > through);
+    if (inbox.length !== this.data.inbox.length) this.patch({ inbox });
+  }
   async readVisible(sessionId: string, through: number) {
     if (
       !this.data.notificationSettings ||
@@ -1092,8 +1102,11 @@ export class Client {
       return;
     this.reading.add(sessionId);
     try {
+      const generation = this.generation, scope = this.data.scopeVersion;
       await this.api.call('mark', { kind: 'readSession', sessionId, through });
-      this.schedule(0);
+      if (generation !== this.generation || scope !== this.data.scopeVersion) return;
+      this.applyRead(sessionId, through);
+      this.scheduleAttention();
     } catch (e) {
       this.warn(e);
     } finally {

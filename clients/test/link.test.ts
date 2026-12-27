@@ -952,6 +952,7 @@ test('foreground resume replays the missed range, retains drafts and handles aut
   await client.readVisible('alice',0);
   assert.equal(app.inbox.page(id,0,true).items[0]?.unreadCount,1);
   await client.readVisible('alice',app.store.latest());
+  assert.ok(!client.snapshot().inbox.some(i=>i.kind==='message'&&!i.readAt), 'receipt updates badges immediately');
   await until(()=>!client.snapshot().inbox.some(i=>i.kind==='message'&&!i.readAt));
   client.draft('alice','local only');
   emit({kind:'lifecycle',active:false});

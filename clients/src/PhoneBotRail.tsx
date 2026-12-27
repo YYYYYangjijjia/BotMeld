@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { AlarmClock, ChevronDown, ChevronRight, Repeat2 } from 'lucide-react';
 import type { Desk, Member } from './api.ts';
-import { botSchedules, teamBots, useRead, useUI, type PanelRoute } from './context.ts';
+import { botSchedules, delegatedWorkers, memberName, taskStatusLabel, teamBots, useRead, useUI, type PanelRoute } from './context.ts';
 import { tr } from './locale.ts';
 import { Avatar, Time } from './shared.tsx';
 import './phoneBotRail.css';
@@ -139,6 +139,7 @@ function Contents({ bot, state, view }: Omit<Props, 'close'>) {
   ).value;
   const desk = fresh && (!cached || fresh.cursor > cached.cursor) ? fresh : cached;
   const workers = groupWorkers(bot, home.members, desk);
+  const delegated = delegatedWorkers(bot, home.members, desk);
   const active = workers.filter((w) => w.order < 2).length;
   const timers = botSchedules(bot, home, desk);
   const schedule = () => open(project ? { kind: 'remind' } : { kind: 'routines', member: bot });
@@ -194,6 +195,23 @@ function Contents({ bot, state, view }: Omit<Props, 'close'>) {
             );
           }}
         />
+        {!!delegated.length && <Group
+          title={tr('委派协作')}
+          rows={delegated}
+          limit={3}
+          empty={null}
+          render={task => (
+            <button key={task.taskId} className="rail-card"
+              onClick={() => open({kind:'task', botId:bot.id, taskId:task.taskId})}>
+              <span>
+                <strong className="clip">{task.executor!.name}</strong>
+                <span className="rail-state">{taskStatusLabel(task)}</span>
+              </span>
+              <span className="clip">{tr('负责人 · {0}', memberName(home, task.ownerId))}</span>
+              <span className="clip">{task.title}</span>
+            </button>
+          )}
+        />}
         <Group
           title={tr('定时任务')}
           rows={timers}

@@ -2,7 +2,7 @@ import { routineIssue, isTimerAlert } from './timeline.ts';
 import { Reveal } from './Reveal.tsx';
 import { CacheSettingsLink } from './LocalPreviews.tsx';
 import { tr,locale } from './locale.ts';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, createRef, Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Empty, Row } from './shared.tsx';
 import { ArchiveUndo, useQuickActions } from './QuickChats.tsx';
 import { assistant, hasDraft, mobileConversations, recentConversations } from './quick.ts';
@@ -682,6 +682,33 @@ function MobileAccount() {
   );
 }
 
+// Keep the visible neighbours stable when a recent reply promotes a row.
+// The list is keyed by session, so surviving nodes retain their identity.
+class MessageRows extends Component<{order: string; children: ReactNode}> {
+  private rows = createRef<HTMLDivElement>();
+  getSnapshotBeforeUpdate(prev: Readonly<this['props']>) {
+    const rows = this.rows.current!;
+    const list = rows.parentElement!;
+    if (prev.order === this.props.order || list.scrollTop <= 0) return null;
+    const top = list.getBoundingClientRect().top;
+    const anchors: {row: Element; y: number}[] = [];
+    for (const row of rows.children) {
+      const box = row.getBoundingClientRect();
+      if (box.bottom > top) anchors.push({row, y:box.top});
+      if (anchors.length === 3) break;
+    }
+    return anchors;
+  }
+  componentDidUpdate(_prev: unknown, _state: unknown, anchors: {row: Element; y: number}[] | null) {
+    if (!anchors) return;
+    const rows = this.rows.current!;
+    const shifts = anchors.filter(a => rows.contains(a.row))
+      .map(a => a.row.getBoundingClientRect().top - a.y).sort((a,b) => a-b);
+    if (shifts.length) rows.parentElement!.scrollTop += shifts[Math.floor(shifts.length / 2)];
+  }
+  render() { return <div className="message-rows" ref={this.rows}>{this.props.children}</div>; }
+}
+
 export function MobileHome({ page, selectPage, overview, active, toggleOverview }: {
   page: HomePage; selectPage: (p: HomePage) => void;
   overview: boolean; active: boolean; toggleOverview: () => void;
@@ -843,7 +870,7 @@ export function MobileHome({ page, selectPage, overview, active, toggleOverview 
                 }
                 onClick={() => open({ kind: 'inbox' })}
               />
-              <div className="message-rows">
+              <MessageRows order={rows.map(r => r.member.sessionId).join(",")}>
                 {rows.map(({ member, others }, index) => {
                   const id = member.scope.id;
                   const group = others.length ? {
@@ -862,7 +889,7 @@ export function MobileHome({ page, selectPage, overview, active, toggleOverview 
                   );
                 })}
                 {!rows.length && <Empty>{tr('点右上角的加号找助手，或从右下角开始独立对话。')}</Empty>}
-              </div>
+              </MessageRows>
             </>
           ))}
         {page === 'projects' && (

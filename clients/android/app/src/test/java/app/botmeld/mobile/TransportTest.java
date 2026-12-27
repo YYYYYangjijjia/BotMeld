@@ -91,6 +91,13 @@ public class TransportTest {
                 assertEquals(cursor+1,replay.getJSONArray("entries").getJSONObject(0).getInt("seq"));
                 JSONObject page = (JSONObject) network.api(pair,new JSObject().put("path","messages?sessionId=alice"));
                 assertEquals(2,page.getJSONArray("messages").length());
+                network.background(true);
+                frames.clear();
+                commands.write("drop\n");
+                commands.flush();
+                next("ready");
+                network.background(false);
+                assertTrue(((JSONObject) network.replay(pair,watch)).getInt("latest") >= seq);
                 commands.write("permission\n");
                 commands.flush();
                 closed();

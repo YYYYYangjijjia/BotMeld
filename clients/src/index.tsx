@@ -1,3 +1,4 @@
+import { AndroidChoice } from './AndroidChoice.tsx';
 import { isMobile } from './platform.ts';
 import { alertTarget, isTimerAlert, routineIssue } from './timeline.ts';
 import { tr, setLocale, onLocaleChange, locale } from './locale.ts';
@@ -516,11 +517,12 @@ function Fresh({ start }: { start: () => void }) {
 const root = createRoot(document.getElementById('root')!);
 const host=(window as Window & {Capacitor?:{getPlatform():string}}).Capacitor?.getPlatform();
 document.documentElement.dataset.platform=window.botmeld?.kind??host??'web';
-if (window.botmeld) root.render(<App client={new Client(window.botmeld)} />);
+if (window.botmeld) root.render(<><App client={new Client(window.botmeld)} />
+  {window.botmeld.kind === 'android' && <AndroidChoice />}</>);
 else if (host === 'ios' || host === 'android') {
   void import('./mobile.ts').then(({mobilePlatform})=>{
     window.botmeld = mobilePlatform(undefined, host);
-    root.render(<><App client={new Client(window.botmeld)} />{host === 'ios' && <IOSUpdateNotice platform={window.botmeld} />}</>);
+    root.render(<><App client={new Client(window.botmeld)} />{host === 'ios' ? <IOSUpdateNotice platform={window.botmeld} /> : <AndroidChoice />}</>);
   }).catch(()=>root.render(<main className="welcome">{tr('设备连接需要更新')}</main>));
 }
 else

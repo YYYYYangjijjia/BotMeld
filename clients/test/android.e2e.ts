@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
+import QRCode from 'qrcode';
 import { chromium } from 'playwright';
 import { connected, request } from '../../server/test/connected.ts';
 import { until } from '../../server/test/util.ts';
@@ -11,6 +12,10 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   const s = await connected(t);
   t.after(() => s.server.close());
   s.w.register('alice','Alice');
+  for (let i = 0; i < 14; i++) {
+    s.w.register('other'+i,'Bot '+i);
+    await request(s.admin,'/work',{kind:'markConversationUnread',sessionId:'other'+i,id:'mark'+i});
+  }
   await s.chat('alice','Hello from a phone');
   await until(() => s.replies('alice').at(-1)?.status === 'complete');
   const browser = await chromium.launch({executablePath:process.env.BM_CHROMIUM});
@@ -63,6 +68,7 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   `});
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
+    if (url.protocol === 'data:') return route.continue();
     if (url.origin !== 'https://localhost') return route.abort();
     return route.fulfill({path:join('build/ui',url.pathname === '/' ? 'index.html' : url.pathname)});
   });
@@ -70,10 +76,129 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   const back = () => page.evaluate(() => Reflect.get(window,'frame')({kind:'back'}));
   assert.equal(await page.getByLabel('设备名称').inputValue(),'Android');
   assert.equal(await page.locator('.connection-method').count(),0);
+  const language = page.locator('.welcome select');
+  const picker = page.locator('dialog.android-choice[open]');
+  await language.tap();
+  await picker.getByRole('option',{name:'简体中文',selected:true}).waitFor();
+  assert.equal(await picker.getAttribute('data-direction'),'down');
+  await back();
+  await picker.waitFor({state:'detached'});
+  assert.equal(await language.inputValue(),'zh-CN');
+  await language.tap();
+  await picker.getByText('English').tap();
+  await page.waitForFunction(()=>document.documentElement.lang.startsWith('en'));
+  await language.tap();
+  await picker.getByText('简体中文').tap();
+  await picker.waitFor({state:'detached'});
+  const previous = await page.evaluate(() => {
+    const menu = document.createElement('select');
+    menu.id = 'shape';
+    menu.style.cssText = 'position:fixed;bottom:34px;right:20px;width:165px;z-index:500';
+    menu.innerHTML = '<optgroup label="外形"><option disabled>小犬</option><option selected>小熊</option>' +
+      '<option>考拉</option>'.repeat(13) + '</optgroup>';
+    document.body.append(menu);
+    return document.body.className;
+  });
+  await page.locator('#shape').tap();
+  assert.equal(await picker.getAttribute('data-direction'),'up');
+  assert.ok(await picker.getByText('小犬').isDisabled());
+  assert.ok(await picker.evaluate(el=>el.scrollHeight>el.clientHeight &&
+    Math.abs(el.getBoundingClientRect().bottom-document.getElementById('shape')!.getBoundingClientRect().top+5)<1));
+  const palette = (mode:string) => picker.evaluate(async (el,mode)=>{
+    document.body.className='pal-rose '+mode;
+    await Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished));
+    return [getComputedStyle(el).backgroundColor, getComputedStyle(el.querySelector('[aria-selected=true]')!).color];
+  },mode);
+  const light = await palette('light'), dark = await palette('dark');
+  assert.notEqual(light[0], dark[0]);
+  assert.notEqual(light[1], dark[1]);
+  await back();
+  await picker.waitFor({state:'detached'});
+  await page.evaluate(prev=>{document.body.className=prev;document.getElementById('shape')!.remove();},previous);
+  const address = page.getByLabel('服务器地址');
+  const code = page.getByLabel('一次性配对码');
+  const scan = page.getByRole('button',{name:'扫描配对二维码'});
+  const preview = page.locator('.pair-camera video');
+  const qr = await QRCode.toBuffer(JSON.stringify({
+    origin:'https://example.invalid/service/', invitation:inviteText(invitation),
+  }), {width:440,margin:4});
+  const image = page.locator('.welcome input[type=file]');
+  await image.setInputFiles({name:'unknown.png',mimeType:'image/png',buffer:await QRCode.toBuffer('not an invitation')});
+  await page.getByRole('alert').waitFor();
+  assert.equal(await code.inputValue(), '');
+  await image.setInputFiles({name:'windows.png',mimeType:'image/png',buffer:qr});
+  await page.waitForFunction(() => document.querySelector<HTMLInputElement>('input[type=password]')?.value);
+  assert.equal(await address.inputValue(),'https://example.invalid/service');
+  assert.equal(await code.inputValue(),inviteText(invitation));
+  await address.fill('');
+  await code.fill('');
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('denied','NotAllowedError'); };
+  });
+  await scan.tap();
+  await page.getByText(/无法打开相机/).waitFor();
+  await page.evaluate(async src => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 440;
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    navigator.mediaDevices.getUserMedia = async options => {
+      Object.assign(window,{options});
+      const stream = canvas.captureStream(8);
+      const track = stream.getVideoTracks()[0];
+      let show = false;
+      Object.assign(window,{track, showQR:()=>{ show = true; }});
+      const paint = () => {
+        if (track.readyState === 'ended') return;
+        const ctx = canvas.getContext('2d')!;
+        if (show) ctx.drawImage(img,0,0);
+        else ctx.fillRect(0,0,440,440);
+        setTimeout(paint,100);
+      };
+      paint();
+      return stream;
+    };
+  }, 'data:image/png;base64,'+qr.toString('base64'));
+  await scan.tap();
+  await preview.waitFor();
+  await back();
+  await preview.waitFor({state:'detached'});
+  assert.equal(await page.evaluate(()=>Reflect.get(window,'track').readyState),'ended');
+  await scan.tap();
+  await preview.waitFor();
+  await page.waitForFunction(()=>document.querySelector<HTMLVideoElement>('.pair-camera video')!.readyState >= 2);
+  await page.evaluate(()=>Reflect.get(window,'showQR')());
+  await preview.waitFor({state:'detached'});
+  assert.deepEqual(await page.evaluate(()=>[Reflect.get(window,'track').readyState,Reflect.get(window,'options').video.facingMode.ideal]), ['ended','environment']);
+  assert.equal(await address.inputValue(),'https://example.invalid/service');
+  assert.equal(await code.inputValue(),inviteText(invitation));
+  assert.equal(calls.includes('pair'),false);
+  assert.equal(await page.locator('.welcome').evaluate(el=>el.clientWidth === innerWidth && el.scrollWidth === el.clientWidth),true);
   await page.getByLabel('服务器地址').fill('https://example.invalid/service/');
   await page.getByLabel('一次性配对码').fill(inviteText(invitation));
   await page.getByRole('button',{name:'连接工作台',exact:true}).tap();
   const contact = page.locator('.mobile-record').filter({hasText:'Alice'});
+  await contact.waitFor();
+  assert.equal(await page.locator('[data-view=messages] > .scroll').evaluate(el=>getComputedStyle(el).scrollbarWidth),'none');
+  const touch = await page.context().newCDPSession(page);
+  async function swipe(from:number, to:number) {
+    for (let i = 0; i <= 6; i++) {
+      await touch.send('Input.dispatchTouchEvent',{type:i ? 'touchMove' : 'touchStart',
+        touchPoints:[{x:from+(to-from)*i/6,y:365}]});
+    }
+    await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  }
+  await swipe(106,255);
+  await page.locator('.mobile-home[data-overview]').waitFor();
+  const list = page.locator('[data-view=messages] > .scroll');
+  await list.evaluate(el=>{el.scrollTop=35;});
+  await page.waitForFunction(()=>Math.abs(document.querySelector('.message-rail')!.getBoundingClientRect().top -
+    document.querySelector('.message-rows')!.getBoundingClientRect().top)<2);
+  assert.equal(await list.evaluate(el=>el.scrollTop),35);
+  await list.evaluate(el=>{el.scrollTop=0;});
+  await swipe(310,152);
+  await page.locator('.mobile-home:not([data-overview])').waitFor();
   await contact.tap();
   const input = page.locator('main #message');
   await input.fill('保留草稿');
@@ -94,6 +219,7 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await page.locator('main .mine .message-more').first().tap();
   const menu = page.locator('dialog.message-sheet[open]');
   await menu.waitFor();
+  assert.equal(await menu.evaluate(el=>getComputedStyle(el).getPropertyValue('-webkit-tap-highlight-color')),'rgba(0, 0, 0, 0)');
   await back();
   await menu.waitFor({state:'hidden'});
   await page.locator('main .mine .message-more').first().tap();
@@ -102,6 +228,10 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await selection.waitFor();
   await back();
   await selection.waitFor({state:'hidden'});
+  await swipe(307,132);
+  await page.locator('[data-bot-rail=open]').waitFor();
+  await back();
+  await page.waitForFunction(() => !document.querySelector('[data-bot-rail]'));
   await page.locator('.phone-head .who').tap();
   await page.locator('[data-bot-rail=open]').waitFor();
   await back();

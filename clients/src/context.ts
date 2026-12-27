@@ -317,6 +317,21 @@ export function memberName(home: Home, id?: string) {
   if (id === 'human' || id === 'user') return tr('我');
   return home.members.find((m) => m.id === id || m.sessionId === id)?.name ?? tr('成员');
 }
+// Only the selected Bot's desk has a meaningful "related" flag. A project
+// overview includes other members' assignments and is not a delegation chain.
+export function delegatedWorkers(bot: Member, members: Member[], desk?: Desk) {
+  if (!desk || desk.botId !== bot.id) return [];
+  const roster = new Map(members.map(m => [m.id, m]));
+  const seen = new Set<string>();
+  return desk.current.filter(t => t.related && !t.stale && t.executor && t.ownerId !== bot.id)
+    .sort((a,b) => b.updatedAt - a.updatedAt)
+    .filter(t => {
+      const id = t.executor!.id, worker = roster.get(id);
+      if (worker?.archived || (worker?.managerId ?? worker?.creatorId) === bot.id || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+}
 export function botSchedules(bot: Member, home: Home, desk?: Desk) {
   const timers = [
     ...home.reminders.filter(r => r.sessionId === bot.sessionId)

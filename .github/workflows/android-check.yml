@@ -1,11 +1,11 @@
 name: Android checks
 on:
   push:
-    branches: [codex/android-qa]
+    branches: [codex/android-qa, codex/android-0637]
   workflow_dispatch:
     inputs:
       previous:
-        description: Previous Android source commit (full SHA, optional for 0.6.36)
+        description: Previous Android source commit (full SHA, defaults to 0.6.36)
         type: string
 
 permissions:
@@ -23,7 +23,7 @@ jobs:
       BM_SUDO_LSOF: '1'
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       ANDROID_SERIAL: emulator-5554
-      PREVIOUS: ${{ inputs.previous || vars.ANDROID_PREVIOUS_SHA }}
+      PREVIOUS: ${{ inputs.previous || vars.ANDROID_PREVIOUS_SHA || '96fa7cbbbe37d475829874983e878458bc798b41' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,7 +72,7 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          emulator -avd botmeld -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator -avd botmeld -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -camera-back emulated -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
           pid=$!
           trap 'adb emu kill || true' EXIT
           for i in {1..150}; do

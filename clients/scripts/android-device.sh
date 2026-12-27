@@ -54,6 +54,7 @@ echo 'Uninstall and cold start a fresh candidate in Android WebView'
 adb uninstall "$app"
 adb install "$candidate"
 check_version "$new"
+adb shell pm grant "$app" android.permission.CAMERA
 instrument pairingPage clean
 instrument encryptedIdentityAndDraft seed
 adb uninstall "$app.test"

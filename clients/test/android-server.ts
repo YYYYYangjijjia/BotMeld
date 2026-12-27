@@ -16,7 +16,10 @@ test('Android loopback TLS endpoint', async t => {
   const key = execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1',
     '-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1','-keyout','-','-out',cert],
     {stdio:['ignore','pipe','ignore']});
+  const sockets = new Set<import('node:tls').TLSSocket>();
   const tls = createServer({key, cert:readFileSync(cert)}, socket => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
     const upstream = connect(s.server.port,'127.0.0.1');
     socket.on('error', () => upstream.destroy());
     upstream.on('error', () => socket.destroy());
@@ -32,7 +35,8 @@ test('Android loopback TLS endpoint', async t => {
   for await (const kind of input) {
     const device = s.app.devices.list().find(d => d.platform === 'android');
     if (!device) throw Error('expected Android pairing');
-    if (kind === 'permission') await request(s.admin,'/devices',{kind,deviceId:device.id,level:'manager',revision:0});
+    if (kind === 'drop') for (const socket of sockets) socket.destroy();
+    else if (kind === 'permission') await request(s.admin,'/devices',{kind,deviceId:device.id,level:'manager',revision:0});
     else if (kind === 'revoke') await request(s.admin,'/devices',{kind,deviceId:device.id});
     else throw Error('unexpected command');
   }

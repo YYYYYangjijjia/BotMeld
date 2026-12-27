@@ -175,6 +175,22 @@ test('mobile dictation paces a slow handshake backlog, sends finish last and dro
   assert.equal(commands.some(c=>c.key==='aborted' && c.line==='{"kind":"finish"}'),false);
 });
 
+test('Android catches up a short handshake backlog without dropping frames or overtaking finish', async () => {
+  const {commands,send,platform} = phone('android');
+  const id = 'delayed';
+  await platform.voice!({id,action:'open',hotwords:[],projectHotwords:[],useHotwords:false});
+  for (let i=0; i<9; i++)
+    await platform.voice!({id,action:'audio',bytes:new Uint8Array(3200).fill(i)});
+  await platform.voice!({id,action:'finish'});
+  const event = {kind:'socket',name:'speech',key:id} as const;
+  send({...event,state:'ready'});
+  assert.equal(commands.some(c=>c.bytes),false);
+  send({...event,state:'data',text:'{"kind":"ready"}'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(commands.filter(c=>c.bytes).map(c=>atob(String(c.bytes)).charCodeAt(0)),[0,1,2,3,4,5,6,7,8]);
+  assert.equal(commands.at(-1)?.line,'{"kind":"finish"}');
+  await platform.voice!({id,action:'cancel'});
+});
 test('mute wins over overrides and an offline backlog does not trickle in after reconnect', () => {
   const p = { enabled: false, defaultEnabled: false, bots: { a: true } };
   assert.equal(permits(p, 'a'), false);

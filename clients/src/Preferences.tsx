@@ -228,6 +228,20 @@ export function Devices() {
               </small>)}
               <div className="device-role">
                 <DevicePermission device={d} editable={owner && self.deviceId !== d.id} retry={retry} />
+                {owner && info.ownerTransfer && d.platform === 'windows' && !d.owner && d.id !== self.deviceId &&
+                  <button type="button" className="link danger" disabled={!d.online} onClick={() => open({
+                    kind:'confirm', title:tr('移交最高权限'), danger:true,
+                    description:tr('确认将最高权限移交给「{0}」？本机将降为管理设备。两台设备会重新连接，之前生成的配对码全部失效。',d.name),
+                    action:tr('确认移交'),
+                    onConfirm:async () => {
+                      try {
+                        await api.call('device', {kind:'transferOwner', deviceId:d.id,
+                          revision:d.permissionRevision, ownerRevision:info.self.permissionRevision});
+                        set('');
+                        setGrant('standard');
+                      } finally { retry(); }
+                    },
+                  })}>{tr('移交最高权限')}</button>}
                 <small>{tr("· 配对于")} <Time at={d.createdAt} /></small>
               </div>
             </div>
@@ -275,7 +289,7 @@ export function Devices() {
               : tr('可聊天和使用已接入的项目。')}</small>
           {invite ? (
             <>
-              <InviteQR origin={self.origin.startsWith('https://')?self.origin:info?.publicOrigin??''} invitation={invite}/>
+              {grant !== 'windows' && <InviteQR origin={self.origin.startsWith('https://')?self.origin:info?.publicOrigin??''} invitation={invite}/>}
               <small>{tr("三分钟内可用一次。仅在你自己的设备上输入。")}</small>
               <div className="row">
                 <input

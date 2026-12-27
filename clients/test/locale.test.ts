@@ -9,6 +9,7 @@ test('labels update at access time, untranslated text and substitutions stay lit
   const words = translated({ settings: '设置' });
   try {
     assert.equal(words.settings, '设置');
+    assert.equal(summary({kind:'service',provider:'doubao',state:'busy'}),'检查已推迟');
     setLocale('en');
     assert.equal(words.settings, 'Settings');
     assert.equal(tr('向{0}添加 Bot', '我的{0}$&'), 'Add Bot to 我的{0}$&');

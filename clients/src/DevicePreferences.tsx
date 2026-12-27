@@ -302,6 +302,18 @@ export function InviteQR({ origin, invitation }: { origin: string; invitation: s
     <small>{tr('手机配对需要可访问的 HTTPS 地址。也可手动输入地址和配对码。')}</small>
   );
 }
+function readFrame(source: ImageBitmap | HTMLVideoElement, width: number, height: number,
+    canvas: HTMLCanvasElement, decode: typeof import('jsqr').default, limit: number) {
+  const scale = Math.min(1, limit / Math.max(width, height));
+  const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
+  const ctx = canvas.getContext('2d', {willReadFrequently:true})!;
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  return decode(data, canvas.width, canvas.height)?.data;
+}
+
 export function ScanInvite({
   fill,
   disabled,
@@ -309,59 +321,124 @@ export function ScanInvite({
   fill: (origin: string, invitation: string) => void;
   disabled: boolean;
 }) {
+  const android = window.botmeld?.kind === 'android';
   const picker = useRef<HTMLInputElement>(null);
-  const [error, setError] = useState(false);
+  const video = useRef<HTMLVideoElement>(null);
+  const [camera, setCamera] = useState(false);
+  const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!camera) return;
+    const preview = video.current!;
+    const dialog = preview.closest('dialog')!;
+    dialog.showModal();
+    let stream: MediaStream | undefined;
+    let timer: number | undefined;
+    let closed = false;
+    const stop = () => {
+      closed = true;
+      clearTimeout(timer);
+      stream?.getTracks().forEach(track => track.stop());
+      preview.srcObject = null;
+    };
+    const cancel = () => { stop(); setCamera(false); return true; };
+    const off = window.botmeld?.onBack?.(cancel);
+    // The Android permission prompt can pause the activity before permission is granted.
+    const hide = () => { if (document.hidden && stream) cancel(); };
+    const pause = () => { if (stream) cancel(); };
+    document.addEventListener('visibilitychange', hide);
+    document.addEventListener('pause', pause);
+    async function start() {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio:false, video:{facingMode:{ideal:'environment'}, width:{ideal:1280}, height:{ideal:720}},
+      });
+      if (closed) return stop();
+      if (document.hidden) { cancel(); return; }
+      preview.srcObject = stream;
+      await preview.play();
+      const [{default:decode}, {phoneInvitation}] = await Promise.all([import('jsqr'), import('./mobile.ts')]);
+      const canvas = document.createElement('canvas');
+      const scan = () => {
+        if (closed) return;
+        const text = preview.readyState >= 2 &&
+          readFrame(preview, preview.videoWidth, preview.videoHeight, canvas, decode, 960);
+        if (text) {
+          cancel();
+          try {
+            const pair = phoneInvitation(text);
+            fill(pair.origin, pair.invitation);
+          } catch {
+            setError(tr('未识别到有效的 BotMeld 配对码'));
+          }
+          return;
+        }
+        timer = window.setTimeout(scan, 160);
+      };
+      scan();
+    }
+    void start().catch(() => {
+      if (closed) return;
+      cancel();
+      setError(tr('无法打开相机。请检查相机权限，或从相册选择二维码。'));
+    });
+    return () => {
+      stop();
+      off?.();
+      document.removeEventListener('visibilitychange', hide);
+      document.removeEventListener('pause', pause);
+      dialog.close();
+    };
+  }, [camera, fill]);
+
   async function scan(file: File) {
     setBusy(true);
-    setError(false);
+    setError('');
     try {
       const [{ default: decode }, { phoneInvitation }] = await Promise.all([
-        import('jsqr'),
-        import('./mobile.ts'),
+        import('jsqr'), import('./mobile.ts'),
       ]);
       const bitmap = await createImageBitmap(file);
-      const canvas = document.createElement('canvas');
-      const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
-      canvas.width = bitmap.width * scale;
-      canvas.height = bitmap.height * scale;
-      const ctx = canvas.getContext('2d')!;
-      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      bitmap.close();
-      const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const result = decode(image.data, image.width, image.height);
-      if (!result) throw Error('bad_invitation');
-      const { origin, invitation } = phoneInvitation(result.data);
-      fill(origin, invitation);
+      try {
+        const canvas = document.createElement('canvas');
+        // Screen photos can have moiré at full resolution. Retry at a smaller scale.
+        const text = readFrame(bitmap, bitmap.width, bitmap.height, canvas, decode, 1920)
+          || readFrame(bitmap, bitmap.width, bitmap.height, canvas, decode, 960);
+        const pair = phoneInvitation(text ?? '');
+        fill(pair.origin, pair.invitation);
+      } finally {
+        bitmap.close();
+      }
     } catch {
-      setError(true);
+      setError(tr('未识别到有效的 BotMeld 配对码'));
     } finally {
       setBusy(false);
     }
   }
   return (
     <>
-      <input
-        type="file"
-        hidden
-        ref={picker}
-        accept="image/*"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = '';
-          if (file) void scan(file);
-        }}
-      />
-      <button
-        type="button"
-        className="secondary wide"
-        disabled={busy || disabled}
-        onClick={() => picker.current?.click()}
-      >
-        <QrCode size={18} />
-        {tr('拍摄或选择配对二维码')}
-      </button>
-      {error && <small role="alert">{tr('未识别到有效的 BotMeld 配对码')}</small>}
+      <input type="file" hidden ref={picker} accept="image/*" onChange={e => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (file) void scan(file);
+      }} />
+      <div className="pair-actions">
+        {android && <button data-pair-camera type="button" className="secondary" disabled={busy || disabled}
+          onClick={() => { setError(''); setCamera(true); }}>
+          <QrCode size={18} />{tr('扫描配对二维码')}
+        </button>}
+        <button type="button" className="secondary" disabled={busy || disabled}
+            onClick={() => picker.current?.click()}>
+          {!android && <QrCode size={18} />}
+          {android ? tr('从相册选择') : tr('拍摄或选择配对二维码')}
+        </button>
+      </div>
+      {camera && <dialog className="pair-camera" aria-label={tr('扫描配对二维码')} onCancel={() => setCamera(false)}>
+        <video ref={video} muted playsInline />
+        <p>{tr('将 Windows 上的配对二维码对准取景框')}</p>
+        <button type="button" className="secondary wide" onClick={() => setCamera(false)}>{tr('取消')}</button>
+      </dialog>}
+      {error && <small role="alert">{error}</small>}
     </>
   );
 }
