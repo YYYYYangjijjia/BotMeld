@@ -113,8 +113,8 @@ html:is([data-platform=ios], [data-platform=android]) .composer-area:has(.phone-
 }
 .phone-composer .voice-pad svg { color: var(--accent); }
 .phone-composer .voice-pad:active { background: var(--ring); }
-html[style*="--viewport-height"]:not([data-sheet-keyboard]) .phone-composer,
-html:is([data-platform=ios], [data-platform=android]) .composer-area .phone-composer:focus-within {
+html:not([data-platform=android])[style*="--viewport-height"]:not([data-sheet-keyboard]) .phone-composer,
+html[data-platform=ios] .composer-area .phone-composer:focus-within {
   padding-block: 4px;
   gap: 2px;
   & .composer-buttons :is(.send, .phone-plus, .voice-pad) { height: 38px; }

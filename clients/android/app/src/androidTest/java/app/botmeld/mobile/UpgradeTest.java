@@ -40,6 +40,16 @@ public class UpgradeTest {
                     "document.querySelector('.pair-camera button').click()", null));
             awaitPage(app, "window.track?.readyState === 'ended' && !document.querySelector('.pair-camera')",
                     "Camera still active after cancel");
+            app.onActivity(a -> {
+                var web = a.getBridge().getWebView();
+                web.requestFocus();
+                web.evaluateJavascript("window.restHeight=innerHeight;" +
+                        "document.querySelector('main.welcome input[type=password]').focus()", ignored ->
+                    a.getWindow().getInsetsController().show(android.view.WindowInsets.Type.ime()));
+            });
+            awaitPage(app, "innerHeight < window.restHeight - 90", "Keyboard did not resize WebView");
+            app.onActivity(a -> a.getWindow().getInsetsController().hide(android.view.WindowInsets.Type.ime()));
+            awaitPage(app, "Math.abs(innerHeight - window.restHeight) < 2", "Height did not recover after IME");
         }
     }
 

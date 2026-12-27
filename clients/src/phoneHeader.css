@@ -90,7 +90,7 @@
 @media (max-width: 809px), (pointer: coarse) and (max-height: 539px) {
   body .sheet-engine { max-height: min(72dvh, calc(var(--content-height) - env(safe-area-inset-top) - 12px)); }
 }
-:is(html[data-soft-keyboard]:not([data-sheet-keyboard]), html:has(#message:focus)) .workspace[data-ambient] .chat:has(> .phone-head.pet-head) {
+:is(html:not([data-platform=android])[data-soft-keyboard]:not([data-sheet-keyboard]), html:not([data-platform=android]):has(#message:focus), html[data-chat-input]) .workspace[data-ambient] .chat:has(> .phone-head.pet-head) {
   --pet-inset: 52px;
   /* Move the avatar aside before lifting the labels. Reverse that order on blur. */
   --head-horizontal: var(--head-lead);
@@ -108,7 +108,7 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .workspace[data-ambient] .phone-head.pet-head {
+  html:not([data-platform=android]) .workspace[data-ambient] .phone-head.pet-head {
     & .identity { transition: padding-left var(--head-horizontal); }
     & .who { transition: padding var(--head-vertical), padding-left var(--head-horizontal), color var(--t-quick); }
     & .who .avatar { transition: left var(--head-horizontal), top var(--head-vertical), transform var(--head-horizontal); }

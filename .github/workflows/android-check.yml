@@ -16,6 +16,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  mobile-ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BM_SUDO_LSOF: '1'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.20.0
+          package-manager-cache: false
+      - name: Prepare Chromium and WebKit
+        run: |
+          npm ci --prefix server
+          npm ci --prefix clients
+          clients/node_modules/.bin/playwright install --with-deps chromium webkit
+      - name: Exercise Android pairing, selectors, gestures, IME and replay
+        run: node scripts/build-run.mjs check android -- bash -ec 'cd clients && npm run build:ui && node --test test/android.e2e.ts'
+      - name: Exercise iOS keyboard, foreground, reading position, sheets and drawer
+        if: ${{ !cancelled() }}
+        run: |
+          node scripts/build-run.mjs check ios -- bash -ec 'cd clients && npm run build:ui && node --test --test-name-pattern="iOS reconnect|iOS foreground|iOS message selection|iOS manual unread|iOS pin boundary|iOS Bot rail" test/ios-sheets.e2e.ts'
   device:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -82,4 +107,7 @@ jobs:
           done
           test "$(adb shell getprop sys.boot_completed)" = 1
           adb shell input keyevent 82
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+          du -sm "$ANDROID_HOME/emulator" "$ANDROID_HOME/system-images/android-35/google_apis/x86_64" "$ANDROID_AVD_HOME"
           node scripts/build-run.mjs check android -- bash clients/scripts/android-build.sh --device
+          du -sm "$ANDROID_AVD_HOME"

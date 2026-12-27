@@ -110,6 +110,54 @@ function dismissOnTap() {
   return () => controller.abort();
 }
 
+// Android resizes the WebView for the IME. Commit the compact header once
+// and move its visible parts with transforms instead of reflowing the log
+// and resizing the input buttons on every frame of that same animation.
+function androidInput(root: HTMLElement) {
+  let animations: Animation[] = [];
+  let frame = 0;
+  const cancel = () => {
+    animations.forEach(a => a.cancel());
+    animations = [];
+  };
+  const apply = (field: HTMLElement, active: boolean) => {
+    if (root.hasAttribute('data-chat-input') === active) return;
+    const header = field.closest('.chat')?.querySelector('.phone-head.pet-head');
+    const parts = header && !matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? Array.from(header.querySelectorAll<HTMLElement>('.who .avatar,.phone-name,.project-route,.phone-attention')) : [];
+    const before = parts.map(el => el.getBoundingClientRect());
+    cancel();
+    root.toggleAttribute('data-chat-input', active);
+    const after = parts.map(el => el.getBoundingClientRect());
+    parts.forEach((el,i) => {
+      const a = before[i], b = after[i];
+      if (!a.height || !b.height) return;
+      const x = a.left + a.width/2 - b.left - b.width/2;
+      const y = a.top + a.height/2 - b.top - b.height/2;
+      animations.push(el.animate([
+        {translate:x+'px '+y+'px'},
+        {translate:'0 0'},
+      ], {duration:190, easing:'cubic-bezier(.22,.75,.25,1)'}));
+    });
+  };
+  const focus = (e: FocusEvent) => {
+    const field = e.target;
+    if (!(field instanceof HTMLElement) || field.id !== 'message') return;
+    // Keep the tapped message action under the finger through its click.
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => apply(field, document.activeElement === field));
+  };
+  document.addEventListener('focusin', focus, true);
+  document.addEventListener('focusout', focus, true);
+  return () => {
+    document.removeEventListener('focusin', focus, true);
+    document.removeEventListener('focusout', focus, true);
+    cancel();
+    cancelAnimationFrame(frame);
+    delete root.dataset.chatInput;
+  };
+}
+
 // Some WebViews resize with the software keyboard. Others only pan and
 // shrink the visual viewport. Apply the overlap once, never while zooming.
 export function useVisualViewport() {
@@ -118,6 +166,7 @@ export function useVisualViewport() {
     if (!view) return;
     const root = document.documentElement;
     const ios = root.dataset.platform === 'ios';
+    const stopInput = root.dataset.platform === 'android' ? androidInput(root) : undefined;
     const style = root.style;
     type KeyboardFrame = { width: number; height: number; available: number };
     let native: KeyboardFrame | undefined;
@@ -155,7 +204,7 @@ export function useVisualViewport() {
         return;
       }
       root.toggleAttribute('data-soft-keyboard', innerHeight - height > 90);
-      const field = ios && document.activeElement?.matches(editor) ? document.activeElement : null;
+      const field = (ios || stopInput) && document.activeElement?.matches(editor) ? document.activeElement : null;
       // Keep the background still through the last keyboard frame, even if
       // the sheet closes before the keyboard does. A new field takes over.
       if (field) root.toggleAttribute('data-sheet-keyboard', !!field.closest('dialog[open]'));
@@ -202,6 +251,7 @@ export function useVisualViewport() {
     window.addEventListener('resize', update);
     return () => {
       stopTaps?.();
+      stopInput?.();
       if (ios) {
         document.removeEventListener('focusin', update);
         window.removeEventListener('botmeldKeyboardChanging', keyboardFrame);

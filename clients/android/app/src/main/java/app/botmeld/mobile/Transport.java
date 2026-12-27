@@ -250,6 +250,9 @@ final class Transport {
             String reason = error(t);
             synchronized (Transport.this) {
                 if (streams.get(name) != this || ws != socket) return;
+                // A dropped network can leave idle HTTP sockets in the same pool.
+                // Discard them before replay without retrying non-idempotent POSTs.
+                if (name.equals("events") && response == null) client.connectionPool().evictAll();
                 if (background && name.equals("events") && response == null && t instanceof IOException &&
                         !(t instanceof SSLException) && !(t instanceof ProtocolException)) {
                     Request request = ws.request().newBuilder().url(ws.request().url().newBuilder()

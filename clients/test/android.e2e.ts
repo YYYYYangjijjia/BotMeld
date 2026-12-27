@@ -201,6 +201,16 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await page.locator('.mobile-home:not([data-overview])').waitFor();
   await contact.tap();
   const input = page.locator('main #message');
+  const composer = page.locator('.phone-composer');
+  const controlHeight = await composer.evaluate(el=>el.clientHeight);
+  await input.tap();
+  await page.locator('html[data-chat-input]').waitFor();
+  for (const height of [740,620,520,620,740,852]) {
+    await page.setViewportSize({width:393,height});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const box = await composer.boundingBox();
+    assert.ok(box && box.y+box.height<=height+1 && Math.abs(box.height-controlHeight)<2);
+  }
   await input.fill('保留草稿');
   const activity = (active:boolean) => page.evaluate(active =>
     Reflect.get(window,'frame')({kind:'lifecycle',active}), active);
