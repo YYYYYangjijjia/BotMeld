@@ -72,13 +72,22 @@ public class BotMeldPlugin extends Plugin {
         if (item != null && !item.isEmpty() && item.length() <= 256)
             frame(new JSObject().put("kind","openInbox").put("item",item));
     }
-    @Override protected void handleOnStop() {
+    // A short screen-off may end after pause, before the Activity stops.
+    // A permission dialog on an interactive display must not suspend the workspace.
+    @Override protected void handleOnPause() {
+        if (!getContext().getSystemService(android.os.PowerManager.class).isInteractive()) suspendWorkspace();
+    }
+    @Override protected void handleOnStop() { suspendWorkspace(); }
+    private void suspendWorkspace() {
+        if (stopped) return;
         stopped = true;
         network.background(true);
         network.stop("speech","");
         frame(new JSObject().put("kind","lifecycle").put("active",false));
     }
-    @Override protected void handleOnStart() {
+    @Override protected void handleOnStart() { resumeWorkspace(); }
+    @Override protected void handleOnResume() { resumeWorkspace(); }
+    private void resumeWorkspace() {
         if (!stopped) return;
         stopped = false;
         network.background(false);

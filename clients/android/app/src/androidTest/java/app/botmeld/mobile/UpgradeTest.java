@@ -32,23 +32,36 @@ public class UpgradeTest {
 
     @Test public void screenOffAndResume() throws Exception {
         try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
-            awaitPage(app, "!!document.querySelector('main.welcome')", "No pairing page before sleep");
-            awaitPage(app, "(window.resumeEvents=[],window.botmeld.subscribe(" +
+            awaitPage(app, "!!document.querySelector('main.welcome') && !document.hidden && document.hasFocus()",
+                    "Pairing page did not reach the foreground before sleep");
+            awaitPage(app, "(window.resumeEvents ??= [],window.resumeListener ??= window.botmeld.subscribe(" +
                     "e=>{if(e.kind==='lifecycle')window.resumeEvents.push(e.active)}),true)", "Listener missing");
-            var power = InstrumentationRegistry.getInstrumentation().getTargetContext()
-                    .getSystemService(android.os.PowerManager.class);
-            try {
-                shell("input keyevent KEYCODE_SLEEP");
-                for (int n=0; n<50 && power.isInteractive(); n++) Thread.sleep(100);
-                assertFalse(power.isInteractive());
-                Thread.sleep(2500);
-            } finally {
-                shell("input keyevent KEYCODE_WAKEUP");
-                shell("wm dismiss-keyguard");
+            var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+            var power = context.getSystemService(android.os.PowerManager.class);
+            var lock = context.getSystemService(android.app.KeyguardManager.class);
+            for (int cycle = 1; cycle <= 3; cycle++) {
+                try {
+                    shell("input keyevent KEYCODE_SLEEP");
+                    for (int n=0; n<50 && power.isInteractive(); n++) Thread.sleep(100);
+                    assertFalse("Screen did not sleep", power.isInteractive());
+                    Thread.sleep(2500);
+                } finally {
+                    shell("input keyevent KEYCODE_WAKEUP");
+                    for (int n=0; n<50 && !power.isInteractive(); n++) Thread.sleep(100);
+                    assertTrue("Screen did not wake", power.isInteractive());
+                    shell("wm dismiss-keyguard");
+                    for (int n=0; n<50 && lock.isKeyguardLocked(); n++) Thread.sleep(100);
+                    assertFalse("Emulator remained locked", lock.isKeyguardLocked());
+                }
+                awaitPage(app, "!!document.querySelector('main.welcome') && !document.hidden && document.hasFocus()",
+                        "Pairing page did not return to the foreground in cycle " + cycle);
+                awaitPage(app, "Array.isArray(window.resumeEvents)", "WebView document was replaced");
+                awaitPage(app, "window.resumeEvents.includes(false)", "Missing background event in cycle " + cycle);
+                awaitPage(app, "window.resumeEvents.at(-1) === true", "Missing resume event in cycle " + cycle);
+                awaitPage(app, "JSON.stringify(window.resumeEvents) === '[false,true]'",
+                        "Duplicate or out-of-order lifecycle events in cycle " + cycle);
+                awaitPage(app, "(window.resumeEvents.length=0,true)", "Cannot reset event history");
             }
-            awaitPage(app, "!!(window.resumeEvents?.includes(false) && window.resumeEvents.at(-1) === true " +
-                    "&& document.querySelector('main.welcome') && !document.hidden)",
-                    "WebView did not receive the background and resume events in the same document");
         }
     }
 
