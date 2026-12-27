@@ -403,7 +403,7 @@ export function ScanInvite({
         const canvas = document.createElement('canvas');
         // Screen photos can have moiré at full resolution. Retry at a smaller scale.
         const text = readFrame(bitmap, bitmap.width, bitmap.height, canvas, decode, 1920)
-          || readFrame(bitmap, bitmap.width, bitmap.height, canvas, decode, 960);
+          || (android ? readFrame(bitmap, bitmap.width, bitmap.height, canvas, decode, 960) : undefined);
         const pair = phoneInvitation(text ?? '');
         fill(pair.origin, pair.invitation);
       } finally {
@@ -422,17 +422,17 @@ export function ScanInvite({
         e.target.value = '';
         if (file) void scan(file);
       }} />
-      <div className="pair-actions">
-        {android && <button data-pair-camera type="button" className="secondary" disabled={busy || disabled}
+      {android ? <div className="pair-actions">
+        <button data-pair-camera type="button" className="secondary" disabled={busy || disabled}
           onClick={() => { setError(''); setCamera(true); }}>
           <QrCode size={18} />{tr('扫描配对二维码')}
-        </button>}
-        <button type="button" className="secondary" disabled={busy || disabled}
-            onClick={() => picker.current?.click()}>
-          {!android && <QrCode size={18} />}
-          {android ? tr('从相册选择') : tr('拍摄或选择配对二维码')}
         </button>
-      </div>
+        <button type="button" className="secondary" disabled={busy || disabled}
+            onClick={() => picker.current?.click()}>{tr('从相册选择')}</button>
+      </div> : <button type="button" className="secondary wide" disabled={busy || disabled}
+        onClick={() => picker.current?.click()}>
+        <QrCode size={18} />{tr('拍摄或选择配对二维码')}
+      </button>}
       {camera && <dialog className="pair-camera" aria-label={tr('扫描配对二维码')} onCancel={() => setCamera(false)}>
         <video ref={video} muted playsInline />
         <p>{tr('将 Windows 上的配对二维码对准取景框')}</p>

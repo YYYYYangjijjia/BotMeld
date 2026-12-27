@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { join } from 'node:path';
 import QRCode from 'qrcode';
 import { chromium } from 'playwright';
+import { Client } from '../../server/scripts/client.ts';
 import { connected, request } from '../../server/test/connected.ts';
 import { until } from '../../server/test/util.ts';
 import { inviteText, type Params } from '../src/platform.ts';
@@ -24,9 +25,9 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   page.setDefaultTimeout(7000);
   const errors: string[] = [], calls: string[] = [];
   page.on('pageerror',e=>errors.push(e.message));
-  const invitation = await s.invite();
-  let paired = false;
-  const device = await s.pair('android');
+  const windows = await s.pair('windows',true);
+  const invitation = await s.invite(windows.c);
+  let device: {id:string; c:Client} | undefined;
   let drafts = '';
   await page.exposeFunction('invoke', async (args:Params) => {
     const action = String(args.action);
@@ -34,14 +35,18 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
     if (action === 'pair') {
       assert.equal(args.inviteId, invitation.inviteId);
       assert.equal(args.origin, 'https://example.invalid/service');
-      paired = true;
+      const {instanceId,inviteId,code,protocol,name} = args;
+      const response = await request<{device:{id:string;platform:string};token:string}>(s.admin,'/pair',
+        {instanceId,inviteId,code,protocol,name,platform:'android'},true);
+      assert.equal(response.device.platform,'android');
+      device = {id:response.device.id, c:new Client(s.server.port,response.token)};
     }
-    if (action === 'pair' || action === 'restore') return paired ? {
+    if (action === 'pair' || action === 'restore') return device ? {
       origin:'https://example.invalid/service',instanceId:invitation.instanceId,deviceId:device.id,
       name:'Android',manage:false,persistent:true,
     } : null;
-    if (action === 'api') return request(device.c,'/'+args.path,args.body ? JSON.parse(String(args.body)) : undefined);
-    if (action === 'replay') return request(device.c,'/events?after='+args.after+'&limit=64');
+    if (action === 'api') return request(device!.c,'/'+args.path,args.body ? JSON.parse(String(args.body)) : undefined);
+    if (action === 'replay') return request(device!.c,'/events?after='+args.after+'&limit=64');
     if (action === 'permission') return 'ask';
     if (action === 'drafts') {
       if (args.contents === undefined) return drafts;
@@ -123,6 +128,11 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
     origin:'https://example.invalid/service/', invitation:inviteText(invitation),
   }), {width:440,margin:4});
   const image = page.locator('.welcome input[type=file]');
+  await address.fill('https://example.invalid/service/');
+  await code.fill(inviteText(invitation));
+  assert.ok(await page.getByRole('button',{name:'连接工作台',exact:true}).isEnabled());
+  await address.fill('');
+  await code.fill('');
   await image.setInputFiles({name:'unknown.png',mimeType:'image/png',buffer:await QRCode.toBuffer('not an invitation')});
   await page.getByRole('alert').waitFor();
   assert.equal(await code.inputValue(), '');
@@ -175,8 +185,7 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   assert.equal(await code.inputValue(),inviteText(invitation));
   assert.equal(calls.includes('pair'),false);
   assert.equal(await page.locator('.welcome').evaluate(el=>el.clientWidth === innerWidth && el.scrollWidth === el.clientWidth),true);
-  await page.getByLabel('服务器地址').fill('https://example.invalid/service/');
-  await page.getByLabel('一次性配对码').fill(inviteText(invitation));
+  // Submit exactly the scanner output, with no manual edits after decoding.
   await page.getByRole('button',{name:'连接工作台',exact:true}).tap();
   const contact = page.locator('.mobile-record').filter({hasText:'Alice'});
   await contact.waitFor();
@@ -256,6 +265,22 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await contact.tap();
   assert.equal(await input.inputValue(),'保留草稿');
   assert.equal(calls.filter(c=>c==='pair').length,1);
+  await activity(false);
+  for (let i=0;i<12;i++) await s.chat('alice','历史消息 '+i+'。'.repeat(120),'history_'+i);
+  await activity(true);
+  const anchor = page.locator('main [data-message="history_6"]');
+  await page.locator('main [data-message="history_11"]').waitFor();
+  await page.waitForFunction(()=>!document.querySelector("[data-chat-motion]"));
+  await anchor.evaluate(el=>el.scrollIntoView({block:'center'}));
+  await page.waitForFunction(()=>document.querySelector('main .chat.reading'));
+  const start = (await anchor.boundingBox())!.y;
+  await activity(false);
+  await s.app.command({kind:'withdraw',id:'withdraw_history',sessionId:'alice',messageId:'history_1',version:1});
+  await s.chat('alice','新消息','append_end');
+  await activity(true);
+  await page.locator('main [data-message="append_end"]').waitFor();
+  assert.ok(Math.abs((await anchor.boundingBox())!.y-start)<2,'history moved while replaying');
+  assert.equal(await input.inputValue(),'保留草稿');
   assert.equal(calls.includes('iosCatalog'),false);
   assert.deepEqual(errors,[]);
 });

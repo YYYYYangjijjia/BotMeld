@@ -186,6 +186,11 @@ export class WorkService {
     m.effort = typeof c.effort === 'string' ? c.effort : undefined;
   }
 
+  canStyleSelf(m: Member) {
+    return m.role === 'bot' && !m.quick && !m.archived && !m.departure &&
+      (m.scope.kind === 'private' || this.ledger.project(m.scope.id).coordinatorId === m.id);
+  }
+
   private configurationTarget(lead: Member, turnId: string, memberId: unknown) {
     const l = this.ledger;
     if (lead.scope.kind !== 'project' || lead.role !== 'bot' || lead.departure || lead.archived ||
@@ -541,7 +546,7 @@ export class WorkService {
     if (
       caller &&
       (sid !== c.sessionId ||
-        !['delegate', 'assign', 'control', 'progress', 'submit', 'review_worker', 'stopJob', 'watchJob', 'configureBot'].includes(String(c.kind)))
+        !['delegate', 'assign', 'control', 'progress', 'submit', 'review_worker', 'stopJob', 'watchJob', 'configureBot', 'ownAppearance'].includes(String(c.kind)))
     )
       throw new Fault('not_allowed', 403);
     const l = this.ledger;
@@ -621,6 +626,17 @@ export class WorkService {
         const basis = caller?.basedOn ?? refs(c.basedOn) ?? [];
         this.checkSources(sid, basis);
         switch (c.kind) {
+          case 'ownAppearance': {
+            check('pet');
+            if (!caller || !this.canStyleSelf(m)) throw new Fault('not_allowed', 403);
+            this.directInstruction(m, caller.turnId);
+            const previous = l.appearance(m);
+            m.pet = botPet(c.pet, previous);
+            l.putMember(m);
+            l.store.append(sid, {type:'session.appearanceConfigured',actor:m.id,previous,pet:m.pet});
+            Object.assign(receipt, {memberId:m.id,pet:m.pet});
+            break;
+          }
           case 'configureBot': {
             check('memberId', 'provider', 'model', 'effort', 'pet', 'profileVersion', 'title', 'instructions', 'delegation');
             Object.assign(receipt, this.configureBot(m, caller, c));

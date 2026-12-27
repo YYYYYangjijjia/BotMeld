@@ -39,6 +39,7 @@ export function usePhoneChat(
     previous.current = view;
     if (view !== 'chat' || !active) return;
     const root = workspace.current!;
+    const android = window.botmeld?.kind === 'android';
     const stage = root.querySelector<HTMLElement>(':scope > .stage')!;
     const home = root.querySelector<HTMLElement>(':scope > .home-layer')!;
     const shade = home.querySelector<HTMLElement>('.chat-shade')!;
@@ -96,14 +97,15 @@ export function usePhoneChat(
       const to = Number(open);
       reset();
       if (reduced() || from === to) return;
-      setRail('moving');
+      setRail(open && !android ? 'open' : 'moving');
       const a = railFrame(from, width), b = railFrame(to, width);
       animations = [stage, drawer, dim].map((el,i) => el.animate([a[i], b[i]], {
         duration: 235, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'both',
       }));
       animations[0].onfinish = () => {
-        flushSync(() => setRail(open ? 'open' : undefined));
+        if (android) flushSync(() => setRail(open ? 'open' : undefined));
         stop();
+        if (!android) setRail(open ? 'open' : undefined);
       };
     };
     if (drawer) toggle.current = open => {
@@ -149,7 +151,7 @@ export function usePhoneChat(
     const move = (e: TouchEvent) => {
       const s = stroke;
       if (!s) return;
-      if (e.touches.length !== 1 || !e.cancelable || (s.offset === undefined && blocked())) return reset();
+      if (e.touches.length !== 1 || !e.cancelable || ((!android || s.offset === undefined) && blocked())) return reset();
       const dx = e.touches[0].clientX - s.x, dy = e.touches[0].clientY - s.y;
       if (s.offset === undefined) {
         if (!horizontalPan(dx,dy)) {
@@ -163,10 +165,11 @@ export function usePhoneChat(
         // Catch an unfinished push or snap-back at its rendered position.
         s.rail = expanded || dx < 0;
         s.offset = animations.length || expanded ? position() : 0;
-        if (s.rail) s.width = drawer!.offsetWidth;
+        if (s.rail && android) s.width = drawer!.offsetWidth;
         stop();
         clearStyles();
         if (s.rail) {
+          if (!android) s.width = drawer!.offsetWidth;
           if (!expanded) dismissKeyboard();
           if (!expanded && !reduced()) setRail('moving');
         } else {
@@ -180,14 +183,16 @@ export function usePhoneChat(
       s.last = dx;
       s.at = e.timeStamp;
       if (draw || reduced() || (!s.rail && !returnsHome)) return;
-      draw = requestAnimationFrame(() => {
+      const paint = () => {
         draw = 0;
         if (stroke !== s) return;
         const current = s.rail
           ? railFrame(Math.max(0, Math.min(1, -(s.last + s.offset!) / s.width)), s.width)
           : frame(progress(s));
         (s.rail ? [stage, drawer!, dim!] : surfaces).forEach((el,i) => Object.assign(el.style, current[i]));
-      });
+      };
+      if (android) draw = requestAnimationFrame(paint);
+      else paint();
     };
     const end = (e: TouchEvent) => {
       const s = stroke;

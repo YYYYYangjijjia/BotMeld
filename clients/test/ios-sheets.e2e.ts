@@ -349,10 +349,14 @@ test('iOS reconnect keeps the reading position on every frame, including expande
         const edge = el.getBoundingClientRect().top + 70;
         const row = [...el.querySelectorAll('[data-message]')].find(n => n.getBoundingClientRect().top > edge)!;
         const y = row.getBoundingClientRect().top;
+        const geometry = () => [el.scrollTop,el.scrollHeight,el.clientHeight,!!el.closest('.reading'),row.getBoundingClientRect().top];
+        const initial = geometry();
+        let shifted: ReturnType<typeof geometry> | undefined;
         let drift = 0, banner = false, frame = 0, missing = false;
         const sample = () => {
           missing ||= !row.isConnected;
           drift = Math.max(drift, Math.abs(row.getBoundingClientRect().top - y));
+          if (drift > 1) shifted ??= geometry();
           banner ||= !!document.querySelector('.thread > .network');
           frame = requestAnimationFrame(sample);
         };
@@ -362,7 +366,7 @@ test('iOS reconnect keeps the reading position on every frame, including expande
         window.dispatchEvent(new Event('test-disconnect'));
         return () => {
           cancelAnimationFrame(frame);
-          return {missing,drift,banner};
+          return {missing,drift,banner,initial,shifted,final:geometry()};
         };
       },delay);
       if (incoming) await add(34);

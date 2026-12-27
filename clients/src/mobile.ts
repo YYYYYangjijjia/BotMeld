@@ -193,7 +193,7 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'),
   }
   const listening = native.addListener('frame', (event) => {
     if (event.kind === 'back') {
-      const choice = typeof document !== 'undefined' && document.querySelector<HTMLDialogElement>('dialog.android-choice[open]');
+      const choice = kind === 'android' && typeof document !== 'undefined' && document.querySelector<HTMLDialogElement>('dialog.android-choice[open]');
       if (choice) return choice.close();
       if (kind === 'android' && !back?.()) void call('background');
       return;

@@ -21,6 +21,7 @@ const purposes: Record<string, string> = {
   work_archive_worker: '归档 Worker 执行者 管理者 暂停 空闲 archive idle paused worker manager',
   work_bot_profile: '项目协调者 读取成员当前完整私有指令 职责 派工偏好 形象 lead read bot profile instructions',
   work_configure_bot: '项目协调者 切换成员引擎 修改模型 思考强度 修改形象 修改工作指令 角色职责 委派偏好 project lead change bot engine model reasoning effort avatar duties',
+  bot_style_self: '修改自己的形象 头像 外形 配饰 毛色 change my own avatar appearance',
   bot_appearance: '形象工坊 头像素材 外形 毛色 配饰 avatar appearance color accessories',
   bot_propose: '创建常驻助手 增加团队成员 新建 Bot propose permanent team member',
   bot_proposals: '查看 撤回 放弃 更新 换版 旧提案 常驻助手 pending proposals list withdraw replace',

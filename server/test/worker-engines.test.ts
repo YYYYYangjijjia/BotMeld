@@ -8,6 +8,31 @@ import { workspace } from '../src/workspace.ts';
 import { workTools } from '../src/work/tools.ts';
 import { accessories, companions } from '../src/work/companions.ts';
 
+test('Global and Lead may style themselves without gaining profile access or targeting peers', async t => {
+  const {app,cmd,l,script,w} = team(t);
+  await app.inspect();
+  cmd('global','bot',{name:'Global',instructions:'retain'});
+  const lead = cmd('global','project',{projectId:'studio',name:'Studio'});
+  const peer = cmd(lead.sessionId,'bot',{projectId:'studio',name:'Peer'});
+  const worker = cmd(lead.sessionId,'worker',{name:'Worker'});
+  for (const id of [peer.memberId!,worker.workerId!]) {
+    const m = l.member(id);
+    assert.ok(!workTools(w,m,l.state(m.sessionId)!).some(t => t.name==='bot_style_self'));
+  }
+  for (const sid of ['global',lead.sessionId]) {
+    const style = (args:object) => script(sid,'bot_style_self',{key:'self',...args});
+    const before = l.appearance(l.actor(sid)!);
+    const pet = {...before,color:'#012345'};
+    assert.deepEqual(JSON.parse(await style({pet:{color:pet.color}})).pet,pet);
+    assert.match(await style({pet:{item:'none'},memberId:peer.memberId}),/unknown_field/);
+    assert.match(await style({pet:{item:'none'},title:'Lead'}),/unknown_field/);
+    assert.match(await style({pet:{color:'invalid'}}),/invalid_appearance/);
+    assert.deepEqual(l.actor(sid)!.pet,pet);
+    assert.throws(()=>cmd(sid,'ownAppearance',{pet}),/not_allowed/);
+  }
+  assert.equal(l.bot('global').instructions,'retain');
+});
+
 test('Lead can mix independent avatar parts or update just one in a project without changing engines', async t => {
   const { cmd, l, script, app } = team(t);
   await app.inspect();

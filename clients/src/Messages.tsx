@@ -636,6 +636,12 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
   const atEnd = useRef(true);
   const pinnedTop = useRef(0);
   function pin(el: HTMLElement) {
+    // WebKit may deliver the scroll event after a reconnect commit or resize.
+    // Honour an upward move already visible in the live scroll position.
+    if (el.scrollTop < pinnedTop.current - 1 && el.scrollHeight - el.clientHeight - el.scrollTop >= 80) {
+      scroll(true);
+      return;
+    }
     el.scrollTop = el.scrollHeight;
     pinnedTop.current = el.scrollTop;
   }

@@ -176,6 +176,11 @@ export function workTools(
         };
       },
     )] : []),
+    ...(work.canStyleSelf(m) ? [localTool(
+      'bot_style_self',
+      'On direct human request, change your own appearance only. Use bot_appearance for IDs. Omit kind to keep the current shape.',
+      {key,pet:{...petInput,required:[],minProperties:1}}, ['key','pet'], a => run('ownAppearance',a),
+    )] : []),
     localTool('board_directory','Inspect current project responsibilities, subscriptions and incidents before choosing a matching role. Other members’ private instructions are omitted. Review your own until conditions during relevant work, without polling.',
       search,[],a=>work.board.directory(m,boardScope(a),a.query===undefined?undefined:String(a.query))),
     localTool('board_tags','Find standard attributes, existing tag names, aliases, descriptions and usage. All attributes are optional.',
