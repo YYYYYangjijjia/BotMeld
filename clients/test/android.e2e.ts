@@ -325,7 +325,11 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   const activity = (active:boolean) => page.evaluate(active =>
     Reflect.get(window,'frame')({kind:'lifecycle',active}), active);
   const watches = calls.filter(c => c === 'watch').length;
+  const draftHeight = await composer.evaluate(el=>el.clientHeight);
   await activity(false);
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator('.phone-target [data-hint="离线暂存"], .network').count(),0);
+  assert.equal(await composer.evaluate(el=>el.clientHeight),draftHeight);
   await s.app.command({kind:'pause',id:'pause_a',sessionId:'alice'});
   await s.chat('alice','withdraw this','remove_me');
   await s.chat('alice','offline message','keep_me');

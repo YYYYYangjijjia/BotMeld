@@ -22,6 +22,36 @@ public class UpgradeTest {
         fail(error);
     }
 
+    private void shell(String command) throws Exception {
+        var automation = InstrumentationRegistry.getInstrumentation().getUiAutomation();
+        try (var output = new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                automation.executeShellCommand(command))) {
+            while (output.read() != -1) { /* wait for the emulator command */ }
+        }
+    }
+
+    @Test public void screenOffAndResume() throws Exception {
+        try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
+            awaitPage(app, "!!document.querySelector('main.welcome')", "No pairing page before sleep");
+            awaitPage(app, "(window.resumeEvents=[],window.botmeld.subscribe(" +
+                    "e=>{if(e.kind==='lifecycle')window.resumeEvents.push(e.active)}),true)", "Listener missing");
+            var power = InstrumentationRegistry.getInstrumentation().getTargetContext()
+                    .getSystemService(android.os.PowerManager.class);
+            try {
+                shell("input keyevent KEYCODE_SLEEP");
+                for (int n=0; n<50 && power.isInteractive(); n++) Thread.sleep(100);
+                assertFalse(power.isInteractive());
+                Thread.sleep(2500);
+            } finally {
+                shell("input keyevent KEYCODE_WAKEUP");
+                shell("wm dismiss-keyguard");
+            }
+            awaitPage(app, "!!(window.resumeEvents?.includes(false) && window.resumeEvents.at(-1) === true " +
+                    "&& document.querySelector('main.welcome') && !document.hidden)",
+                    "WebView did not receive the background and resume events in the same document");
+        }
+    }
+
     @Test public void pairingPage() throws Exception {
         try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
             String query = "!!(window.Capacitor?.getPlatform() === 'android' && " +

@@ -36,7 +36,7 @@ export async function checkCapture(browser: Browser, kind: 'android' | 'ios') {
       log.push('mic');
       return {getTracks:()=>[track],getAudioTracks:()=>[track]};
     }}});
-    let audio:(value:number)=>void;
+    let audio = (_:number):void => { throw Error('Microphone not connected'); };
     Object.assign(window,{
       AudioContext: class {
         sampleRate = 16000;

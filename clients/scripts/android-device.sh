@@ -56,6 +56,8 @@ adb install "$candidate"
 check_version "$new"
 adb shell pm grant "$app" android.permission.CAMERA
 instrument pairingPage clean
+echo 'Verify short screen sleep and resume in the same WebView'
+instrument screenOffAndResume clean
 instrument verifyUpdateIdentity clean UpdateIdentityTest
 instrument encryptedIdentityAndDraft seed
 adb uninstall "$app.test"

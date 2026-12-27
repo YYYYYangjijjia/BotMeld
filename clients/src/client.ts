@@ -368,9 +368,13 @@ export class Client {
       // Replace visible badges and requests atomically with the newly authorized
       // workspace. Clearing them for a frame also dismisses open approval sheets.
       const mobile = this.bridge.kind === 'android' || this.bridge.kind === 'ios';
-      const [inbox, requests] = mobile && this.data.home && (this.data.inbox.length || this.data.issues.length)
+      const previousHome = this.data.home;
+      const identities = new Map(home.members.map(m => [m.id, m.sessionId]));
+      const sameScope = previousHome && this.data.account?.manage === account.manage &&
+        previousHome.members.every(old => identities.get(old.id) === old.sessionId);
+      const attention = mobile && sameScope && (this.data.inbox.length || this.data.issues.length)
         ? await Promise.all([this.loadInbox(), this.api.call('requests', { scope: 'related' })])
-        : [[], undefined] as const;
+        : undefined;
       if (g !== this.generation) return;
       this.cursor = home.cursor;
       // Reconcile before the offline queue can replay. Colons are reserved
@@ -402,8 +406,8 @@ export class Client {
         historyPending: keep ? this.data.historyPending ?? 'reconnect' : undefined,
         desk: undefined,
         board: undefined,
-        issues: requests?.items ?? [],
-        inbox: [...inbox],
+        issues: attention?.[1].items ?? [],
+        inbox: attention?.[0] ?? [],
         moreBusy: false,
         scopeVersion: this.data.scopeVersion + 1,
       });

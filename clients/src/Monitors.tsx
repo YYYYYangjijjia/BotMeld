@@ -96,11 +96,11 @@ const warning = (m: Monitor) =>
   !!m.issue || (m.reading?.kind === 'service' && !['busy', 'verified'].includes(m.reading.state));
 
 export function MonitorSummary() {
-  const { online, open } = useUI();
+  const { showOffline, open } = useUI();
   const { items, error } = useMonitors();
   const active = items.filter(m => !m.settings?.paused);
   const issue = active.some(warning);
-  const available = online && !error && (issue || active.some(m => m.reading));
+  const available = !showOffline && !error && (issue || active.some(m => m.reading));
   const waiting = active.some(m => !m.reading || (m.reading.kind === 'service' && m.reading.state === 'busy'));
   const nodes = active.filter(m => m.kind === 'gpu');
   const cards = nodes.reduce((n, m) => n + (m.reading?.kind === 'gpu' ? m.reading.cards.length : 0), 0);

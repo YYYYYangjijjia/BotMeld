@@ -98,6 +98,8 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
       window.botmeld = fixture.mobilePlatform({
         addListener: async (_, handler) => { frame = handler },
         invoke: async args => {
+          if (args.action === 'replay' && window.testReplayDelay)
+            await new Promise(resolve => setTimeout(resolve, window.testReplayDelay));
           if (args.action === 'watch') {
             eventKey = args.key;
             setTimeout(() => {
@@ -341,6 +343,15 @@ test('iOS foreground stays silent on a healthy stream and transient reconnect, r
   await page.evaluate(() => window.dispatchEvent(new Event('test-disconnect')));
   await page.waitForFunction(() => Reflect.get(window,'testReady') === 2);
   assert.equal(await page.locator('body').getAttribute('data-warning'),null);
+  await page.evaluate(() => {
+    Object.assign(window,{testReplayDelay:2400});
+    for (const detail of [false,true])
+      window.dispatchEvent(new CustomEvent('test-activity',{detail}));
+  });
+  const syncing = page.locator('.network').filter({hasText:'正在同步'});
+  await syncing.waitFor();
+  await syncing.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>Reflect.get(window,'testReady')),2);
   await page.evaluate(() => {
     Object.assign(window, {testDelay:2400});
     window.dispatchEvent(new Event('test-disconnect'));

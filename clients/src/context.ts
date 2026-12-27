@@ -200,7 +200,7 @@ export function useAction() {
 // Keep the last successful read during a background refresh, but never across
 // resource or authorization changes. Ignore responses to unmounted panels.
 export function useRead<T>(key: string, load: () => Promise<T>, watch: boolean | 'workspace' = false, enabled = true) {
-  const { data, online } = useUI();
+  const { data, online, showOffline } = useUI();
   key = data.scopeVersion + ':' + key;
   const [version, retry] = useState(0);
   const [state, set] = useState<{ key: string; value?: T; error?: string }>();
@@ -226,7 +226,7 @@ export function useRead<T>(key: string, load: () => Promise<T>, watch: boolean |
   const s = state?.key === key ? state : undefined;
   return {
     value: s?.value,
-    error: s?.error ?? (!online ? tr('连接恢复后可刷新') : undefined),
+    error: s?.error ?? (showOffline ? tr('连接恢复后可刷新') : undefined),
     retry: () => retry((n) => n + 1),
   };
 }

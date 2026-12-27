@@ -698,7 +698,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     </button>
   );
   const offlineText = files?.length ? tr('等待联网') : tr('离线暂存');
-  const offline = !online && !team && !answer && !m.taskId && (
+  const offline = ui.showOffline && !team && !answer && !m.taskId && (
     <small data-hint={offlineText}>
       {!phone && <WifiOff size={15} aria-label={offlineText} />}
       <span>{offlineText}</span>
