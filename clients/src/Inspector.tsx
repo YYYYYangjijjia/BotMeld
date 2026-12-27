@@ -239,7 +239,7 @@ function Overview({ read }: { read: (t: Task) => void }) {
     <>
       <Roster />
       {bot && !bot.quick && <Group name={tr('委派协作') + ' · ' + delegated.length}>
-        {!delegated.length && <Empty>{tr('暂无委派协作')}</Empty>}
+        {!delegated.length ? <Empty>{tr('暂无委派协作')}</Empty> :
         <div className="activity-list">
           {delegated.map(t => (
             <button key={t.taskId} onClick={() => open({kind:'task', botId:bot.id, taskId:t.taskId})}>
@@ -250,7 +250,7 @@ function Overview({ read }: { read: (t: Task) => void }) {
               <span>{t.title}</span>
             </button>
           ))}
-        </div>
+        </div>}
       </Group>}
       {project && <ComputeLinks />}
       {project && home.nativeSessions && data.account?.manage && (
