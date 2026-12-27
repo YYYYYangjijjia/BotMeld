@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$PWD" == "${BM_RUN:?Use scripts/build-run.mjs}/work/clients" && "$TMPDIR" == "$BM_RUN/tmp" ]]
 case "${1:-}" in
-  ""|--apk|--test|--device) ;;
-  *) echo "Expected --apk, --test or --device" >&2; exit 2 ;;
+  ""|--apk|--release|--test|--device) ;;
+  *) echo "Expected --apk, --release, --test or --device" >&2; exit 2 ;;
 esac
 npm run build:ui
 # Gradle writes into library projects. Never build through the shared node_modules link.
@@ -29,7 +29,6 @@ fi
 apk=app/build/outputs/apk/debug/app-debug.apk
 tasks=(:app:assembleDebug)
 if [[ "${1:-}" == --device ]]; then
-  tasks+=(:app:assembleDebugAndroidTest)
   if [[ -z "${BM_PREVIOUS_APK:-}" ]]; then
     # First Android build only. Change metadata in the disposable Gradle input.
     node -e 'const p = require("../package.json"); if (p.version !== "0.6.36") throw Error("Provide BM_PREVIOUS_APK")
@@ -39,6 +38,15 @@ if [[ "${1:-}" == --device ]]; then
     cp "$apk" "$BM_PREVIOUS_APK"
     cp "$BM_RUN/work/clients/package.json" ../package.json
   fi
+fi
+if [[ "${1:-}" == --release || "${1:-}" == --device ]]; then
+  if [[ "$1" == --release ]]; then
+    [[ -s "$HOME/.android/debug.keystore" && -n "${BM_PREVIOUS_APK:-}" ]]
+    test -f "$BM_PREVIOUS_APK"
+  fi
+  tasks=(-PbotmeldSignedRelease :app:assembleRelease)
+  if [[ "$1" == --device ]]; then tasks+=(:app:assembleReleaseAndroidTest); fi
+  apk=app/build/outputs/apk/release/app-release.apk
 fi
 ./gradlew --no-daemon --max-workers=2 "${tasks[@]}"
 tools="${ANDROID_HOME:?}/build-tools/35.0.0"
@@ -56,8 +64,25 @@ unzip -q "$apk" -d "$TMPDIR/payload"
   find . -type f ! -path './META-INF/*.RSA' ! -path './META-INF/*.SF' ! -path './META-INF/MANIFEST.MF' -print0 |
     LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum
 ) | tee "$BM_CHECKS/payload.sha256"
-if [[ "${1:-}" == --apk ]]; then
+if [[ "${1:-}" == --release || "${1:-}" == --device ]]; then
+  "$tools/aapt" dump badging "$apk" > "$TMPDIR/badging.txt"
+  if grep -q '^application-debuggable' "$TMPDIR/badging.txt"; then
+    echo "Refusing debuggable release" >&2
+    exit 1
+  fi
+fi
+if [[ "${1:-}" == --release ]]; then
+  signer() {
+    "$tools/apksigner" verify --print-certs "$1" | awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}'
+  }
+  identity=$(signer "$BM_PREVIOUS_APK")
+  [[ -n "$identity" && "$identity" == "$(signer "$apk")" ]]
+  printf '%s\n' "$identity" > "$BM_CHECKS/signer.sha256"
+  name="BotMeld-$version-android.apk"
+  cp "$apk" "$BM_ASSETS/$name"
+  (cd "$BM_ASSETS" && sha256sum "$name" > "$name.sha256")
+elif [[ "${1:-}" == --apk ]]; then
   cp "$apk" "$BM_ASSETS/BotMeld-$version-debug.apk"
 elif [[ "${1:-}" == --device ]]; then
-  bash "$BM_RUN/work/clients/scripts/android-device.sh" "$apk" app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+  bash "$BM_RUN/work/clients/scripts/android-device.sh" "$apk" app/build/outputs/apk/androidTest/release/app-release-androidTest.apk
 fi

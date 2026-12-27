@@ -27,8 +27,14 @@ android {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
     }
+    // Exercise the non-debuggable APK on CI with its disposable identity.
+    // On the distribution host the script also checks the last delivered signer.
+    if (project.hasProperty('botmeldSignedRelease')) {
+        testBuildType 'release'
+    }
     buildTypes {
         release {
+            if (project.hasProperty('botmeldSignedRelease')) signingConfig signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
