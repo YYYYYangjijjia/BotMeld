@@ -4714,6 +4714,8 @@ test('desktop row marks respond to hover and keyboard without moving the labels'
   const jump = panel.locator('button.item').filter({hasText:'查看 Alice 的工作'});
   await dialog.waitFor();
   await jump.waitFor();
+  await panel.getByText('委派协作 · 0', {exact:true}).waitFor();
+  await panel.getByText('暂无委派协作', {exact:true}).waitFor();
   assert.ok(await p.evaluate(() => matchMedia('(hover:hover) and (pointer:fine)').matches));
   assert.equal(await p.locator('.pet-name-line svg, .bar-main .entry-mark').count(), 0);
   for (const label of ['全部', '任务看板']) {

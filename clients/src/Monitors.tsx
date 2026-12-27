@@ -356,14 +356,14 @@ function SyncStatus({ item }: { item?: Monitor }) {
   return <small role="status" className={sync ? 'accent' : undefined}>{text}</small>;
 }
 function Connections() {
-  const { home, data, open, online } = useUI();
+  const { home, data, open, showOffline } = useUI();
   return (
     <section>
       <h3>{tr("服务器连接")}</h3>
       <Row
         icon={Device}
         titleText={data.account?.name ?? tr('当前设备')}
-        detail={online ? tr('已连接 · 设备管理') : tr('等待重连')}
+        detail={!showOffline ? tr('已连接 · 设备管理') : tr('等待重连')}
         onClick={() => open({ kind: 'devices' })}
       />
       <Row

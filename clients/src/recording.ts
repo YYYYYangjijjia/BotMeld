@@ -4,6 +4,7 @@ import { code } from './errors.ts';
 
 export type Phase = 'starting' | 'recording' | 'paused' | 'finishing';
 type RecordingOptions = {
+  provisional?: boolean;
   projectId?: string;
   names: string[];
   files: string[];
@@ -52,6 +53,13 @@ export function recordVoice(api: Api, options: RecordingOptions) {
   let input: MediaStream | undefined, context: AudioContext | undefined, node: AudioWorkletNode | undefined;
   let timer: ReturnType<typeof setTimeout>;
   const alive = () => owner === id;
+  const mobile = api.platform.kind === 'android' || api.platform.kind === 'ios';
+  // Only this press can confirm the recording. Hold PCM in memory until the
+  // current project's settings and this gesture have both been confirmed.
+  let confirm = () => {};
+  const gesture = options.provisional ? new Promise<void>(resolve => { confirm = resolve; }) : undefined;
+  let connected = false;
+  const buffered: VoiceInput[] = [];
   const draw = () => options.change(phase, peak, transcript);
   const release = () => {
     if (node) {
@@ -76,12 +84,21 @@ export function recordVoice(api: Api, options: RecordingOptions) {
     owner = undefined;
     clearTimeout(timer);
     off();
+    confirm();
+    buffered.length = 0;
     release();
     if (reason) void api.platform.voice!({ action: 'cancel', id }).catch(() => {});
     options.done(transcript, reason);
   };
   const send = async (frame: VoiceInput) => {
     if (!alive()) return;
+    if (!connected && frame.action !== 'open') {
+      // Match the mobile transport's upper bound. Never discard just the
+      // beginning of an utterance or submit a truncated recording.
+      if (buffered.length >= 120) return done('speech_timeout');
+      buffered.push(frame);
+      return;
+    }
     try {
       value(await api.platform.voice!(frame));
     } catch (e) {
@@ -126,11 +143,13 @@ export function recordVoice(api: Api, options: RecordingOptions) {
     peak = 0;
     draw();
   };
-  async function start() {
+  async function connect() {
     const status = await api.call('speech', { kind: 'status', projectId: options.projectId });
     if (!alive()) return;
     if (!status.configured || !status.enabled)
       return done(status.configured ? 'speech_disabled' : 'speech_not_configured');
+    if (gesture) await gesture;
+    if (!alive()) return;
     const words = keywords([...options.names, ...(status.includeFilenames ? options.files : [])]);
     await send({
       action: 'open',
@@ -140,22 +159,39 @@ export function recordVoice(api: Api, options: RecordingOptions) {
       useHotwords: status.useHotwords,
     });
     if (!alive()) return;
-    if (!navigator.mediaDevices?.getUserMedia) return done('speech_microphone');
+    // The bridge enqueues synchronously and drains in order after ready.
+    connected = true;
+    for (const frame of buffered) void send(frame);
+    buffered.length = 0;
+  }
+  async function capture() {
+    if (!alive()) return;
+    if (!navigator.mediaDevices?.getUserMedia) throw Error('speech_microphone');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
-        video: false,
-      });
-      if (!alive()) {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      input = stream;
-      const mic = stream.getAudioTracks()[0];
-      mic.onended = () => done('speech_microphone');
-      mic.onmute = () => done('speech_cancelled');
-      const ctx = (context = new AudioContext({ sampleRate: 16000 }));
-      await ctx.audioWorklet.addModule(new URL('./microphone.js', document.baseURI).href);
+      const acquire = async () => {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+          video: false,
+        });
+        if (!alive()) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        input = stream;
+        const mic = stream.getAudioTracks()[0];
+        mic.onended = () => done('speech_microphone');
+        mic.onmute = () => done('speech_cancelled');
+        return stream;
+      };
+      // Prepare the bundled worklet alongside the mobile microphone, without
+      // opening or reserving audio hardware before the user's gesture.
+      const init = async () => {
+        const ctx = (context = new AudioContext({ sampleRate: 16000 }));
+        await ctx.audioWorklet.addModule(new URL('./microphone.js', document.baseURI).href);
+        return ctx;
+      };
+      const [stream, ctx] = mobile ? await Promise.all([acquire(), init()]) : [await acquire(), alive() ? await init() : undefined] as const;
+      if (!stream || !ctx) return;
       if (!alive()) return;
       await ctx.resume();
       if (!alive()) return;
@@ -193,6 +229,9 @@ export function recordVoice(api: Api, options: RecordingOptions) {
     }
   }
   timer = setTimeout(() => done('speech_timeout'), 20000);
-  void start().catch((e) => done(code(e)));
-  return { finish, pause, abort: (reason: string) => done(reason) };
+  // Keep the existing desktop permission order. A mobile user may finish
+  // speaking before the status request has even returned.
+  const start = mobile ? Promise.all([capture(), connect()]) : connect().then(capture);
+  void start.catch((e) => done(code(e)));
+  return { confirm, finish, pause, abort: (reason: string) => done(reason) };
 }

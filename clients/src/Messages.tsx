@@ -813,7 +813,7 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
             data.status === 'offline' ? <Empty>{tr('离线，暂无此会话的本机记录')}</Empty> : <Loading />
           ) : (
             <>
-              {data.historyPending === 'cache' && data.status === 'ready' && <small role="status">{tr('正在同步会话…')}</small>}
+              {!ui.phone && data.historyPending === 'cache' && data.status === 'ready' && <small role="status">{tr('正在同步会话…')}</small>}
               {timeline.more && (
                 <button className="link earlier" disabled={!canPage || data.moreBusy} onClick={older}>
                   {data.moreBusy ? tr('正在加载…') : tr('查看更早的消息')}

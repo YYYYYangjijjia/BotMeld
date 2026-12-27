@@ -1,3 +1,4 @@
+import { checkCapture } from './mobile-capture.ts';
 // Chromium exercises the bundled Capacitor entry. Native HTTPS is covered by TransportTest.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -17,6 +18,10 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
     s.w.register('other'+i,'Bot '+i);
     await request(s.admin,'/work',{kind:'markConversationUnread',sessionId:'other'+i,id:'mark'+i});
   }
+  const study = s.cmd('home','project',{projectId:'study',name:'Work4',coordinatorName:'Atlas',
+    team:[{name:'Nova',title:'Reviewer'}]});
+  await s.chat(study.sessionId,'Project with a folding label');
+  await until(() => s.replies(study.sessionId).at(-1)?.status === 'complete');
   await s.chat('alice','Hello from a phone');
   await until(() => s.replies('alice').at(-1)?.status === 'complete');
   const browser = await chromium.launch({executablePath:process.env.BM_CHROMIUM});
@@ -68,6 +73,7 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
         if (plugin === 'BotMeld' && args.eventName === 'frame') window.frame = listener;
       },
       nativePromise: async (plugin,method,args) => {
+        if (args.action === 'watch') window.lastKey = args.key;
         if (args.action === 'watch') setTimeout(()=>window.frame({
           kind:'socket',name:'events',key:args.key,state:'ready'
         }),0);
@@ -214,16 +220,95 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
     }
     await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   }
-  await swipe(106,255);
+  // Check intermediate positions, not just the settled layout. Right-aligned
+  // times stay fixed while the project label folds and its icon fades in.
+  await page.mouse.move(92,365);
+  await page.mouse.down();
+  await page.mouse.move(145,365,{steps:4});
+  const mid = await page.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    const rect = (s:string) => document.querySelector(s)!.getBoundingClientRect();
+    const opacity = (s:string) => Number(getComputedStyle(document.querySelector(s)!).opacity);
+    return {shift:rect('.message-rows').left-rect('.mobile-inbox').left,
+      right:rect('.message-rows').right-rect('.mobile-inbox').right,
+      text:opacity('.project-tag .clip'), icon:opacity('.project-tag svg'),
+      team:opacity('.project-fold > .clip')};
+  });
+  assert.ok(Math.abs(mid.shift-53)<2 && Math.abs(mid.right)<1, JSON.stringify(mid));
+  assert.ok([mid.text, mid.icon, mid.team].every(v=>v>0 && v<1), JSON.stringify(mid));
+  await page.mouse.up();
   await page.locator('.mobile-home[data-overview]').waitFor();
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.message-rail')!)
+    .getPropertyValue('--rail-progress')==='1');
+  await swipe(310,152);
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.message-rail')!)
+    .getPropertyValue('--rail-progress')==='0');
+  await swipe(106,255);
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.message-rail')!)
+    .getPropertyValue('--rail-progress')==='1');
   const list = page.locator('[data-view=messages] > .scroll');
   await list.evaluate(el=>{el.scrollTop=35;});
   await page.waitForFunction(()=>Math.abs(document.querySelector('.message-rail')!.getBoundingClientRect().top -
     document.querySelector('.message-rows')!.getBoundingClientRect().top)<2);
   assert.equal(await list.evaluate(el=>el.scrollTop),35);
+  const restores = calls.filter(c=>c==='restore').length;
+  await list.evaluate(el=>{
+    const inbox = el.querySelector('.mobile-inbox')!;
+    const text = inbox.textContent, top = inbox.getBoundingClientRect().top;
+    const sample = () => {
+      if (document.querySelector('.network') || inbox.textContent !== text ||
+          Math.abs(inbox.getBoundingClientRect().top-top)>1 || el.scrollTop!==35)
+        el.setAttribute('data-jitter','true');
+      if (!el.hasAttribute('data-stop')) requestAnimationFrame(sample);
+    };
+    sample();
+    Reflect.get(window,'frame')({kind:'socket',name:'events',key:Reflect.get(window,'lastKey'),state:'closed'});
+  });
+  await until(()=>calls.filter(c=>c==='restore').length>restores);
+  await page.waitForTimeout(350);
+  await list.evaluate(el=>el.setAttribute('data-stop',''));
+  assert.equal(await list.getAttribute('data-jitter'),null);
   await list.evaluate(el=>{el.scrollTop=0;});
+  await page.waitForFunction(()=>Math.abs(document.querySelector('.message-rail')!.getBoundingClientRect().top -
+    document.querySelector('.message-rows')!.getBoundingClientRect().top)<2);
+  // Sample drag, cancellation below threshold, refresh and release. The rail must
+  // stay attached to the row boundary even when refresh completes mid-spring.
+  for (const dy of [55,170]) {
+    const trace = await list.evaluate(async (el,dy) => {
+      const rail = document.querySelector('.message-rail')!, rows = el.querySelector('.message-rows')!;
+      const top = () => rows.getBoundingClientRect().top;
+      const rest = top();
+      const touch = (type:string, y:number) => {
+        const event = new Event(type,{bubbles:true,cancelable:true});
+        Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[{clientX:300,clientY:245+y}]});
+        el.dispatchEvent(event);
+      };
+      touch('touchstart',0);
+      touch('touchmove',dy);
+      const ready = el.parentElement!.dataset.pull;
+      await new Promise(requestAnimationFrame);
+      const travel = top()-rest;
+      let drift = Math.abs(rail.getBoundingClientRect().top-top());
+      touch('touchend',dy);
+      let frames = 0, between = 0;
+      const start = performance.now();
+      do {
+        await new Promise(requestAnimationFrame);
+        const offset = top()-rest;
+        if (offset>1 && offset<travel-1) between++;
+        drift = Math.max(drift,Math.abs(rail.getBoundingClientRect().top-top()));
+        frames++;
+      } while (performance.now()-start<410 || (performance.now()-start<2500 && Math.abs(top()-rest)>1));
+      return {ready,travel,frames,between,drift,end:top()-rest};
+    },dy);
+    console.log('Rail refresh frames',JSON.stringify(trace));
+    assert.equal(trace.ready,dy===55?'drag':'ready');
+    assert.ok(trace.drift<1.5 && trace.between>0 && Math.abs(trace.end)<1,JSON.stringify(trace));
+  }
   await swipe(310,152);
   await page.locator('.mobile-home:not([data-overview])').waitFor();
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.message-rail')!)
+    .getPropertyValue('--rail-progress')==='0');
   await contact.tap();
   const input = page.locator('main #message');
   const composer = page.locator('.phone-composer');
@@ -263,12 +348,41 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await selection.waitFor();
   await back();
   await selection.waitFor({state:'hidden'});
+  await page.waitForFunction(()=>!document.querySelector('[data-chat-motion]'));
+  const turns = await page.evaluate(() => {
+    const stage = document.querySelector<HTMLElement>('.workspace > .stage')!;
+    const root = stage.parentElement!;
+    const left = () => stage.getBoundingClientRect().left;
+    function drag(target:Element, dx:number) {
+      const send = (type:string,x:number) => {
+        const event = new Event(type,{bubbles:true,cancelable:true});
+        Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[{clientX:x,clientY:320}]});
+        target.dispatchEvent(event);
+      };
+      const before = left();
+      send('touchstart',190);
+      send('touchmove',190+dx);
+      const distance = left()-before;
+      send('touchend',190+dx);
+      for (const a of stage.getAnimations()) a.currentTime = 12;
+      return distance;
+    }
+    const result = [drag(stage,-110),drag(root,65),drag(root,-65)];
+    drag(root,350);
+    return result;
+  });
+  assert.ok(turns.every((dx,i)=>Math.abs(dx-[-110,65,-65][i])<2),JSON.stringify(turns));
+  await page.waitForFunction(() => !document.querySelector('[data-bot-rail]'));
   await swipe(307,132);
   await page.locator('[data-bot-rail=open]').waitFor();
+  assert.deepEqual(await page.locator('.rail-scroll section header').allInnerTexts(),
+    ['Worker · 0','委派协作 · 0','定时任务 · 0']);
   await back();
   await page.waitForFunction(() => !document.querySelector('[data-bot-rail]'));
   await page.locator('.phone-head .who').tap();
   await page.locator('[data-bot-rail=open]').waitFor();
+  assert.deepEqual(await page.locator('.rail-scroll section header').allInnerTexts(),
+    ['Worker · 0','委派协作 · 0','定时任务 · 0']);
   await back();
   await page.waitForFunction(() => !document.querySelector('[data-bot-rail]'));
   assert.equal(await input.inputValue(),'保留草稿');
@@ -315,4 +429,10 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   assert.equal(calls.filter(c=>c==='androidInstall').length,1);
   assert.equal(calls.includes('iosCatalog'),false);
   assert.deepEqual(errors,[]);
+});
+
+test('android captures the first frames before status and never sends a cancelled press', async t => {
+  const browser = await chromium.launch({executablePath:process.env.BM_CHROMIUM});
+  t.after(() => browser.close());
+  await checkCapture(browser,'android');
 });

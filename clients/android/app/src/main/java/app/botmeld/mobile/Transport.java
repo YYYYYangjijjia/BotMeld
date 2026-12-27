@@ -155,9 +155,14 @@ final class Transport {
     synchronized void background(boolean hidden) {
         background = hidden;
         Stream stream = streams.get("events");
-        // On resume the shared client immediately replays its own cursor.
-        // A pending native retry must never race that foreground watch.
-        if (!hidden && stream != null && stream.retry != null) stop("events",stream.key);
+        // Keep the same subscription key for the foreground cursor replay.
+        // Resume a pending retry immediately, without replacing a healthy socket.
+        if (!hidden && retryPending()) stream.reconnect();
+    }
+
+    synchronized boolean retryPending() {
+        Stream stream = streams.get("events");
+        return stream != null && stream.retry != null;
     }
 
     synchronized void stop(String name, String key) {
@@ -226,6 +231,14 @@ final class Transport {
                 emit.accept(data);
             }
         }
+        // Called under the transport lock by either the timer or foreground resume.
+        void reconnect() {
+            retry.cancel();
+            retry = null;
+            Request request = socket.request().newBuilder().url(socket.request().url().newBuilder()
+                .setQueryParameter("after",Long.toString(after)).build()).build();
+            socket = client.newWebSocket(request,this);
+        }
         @Override public void onOpen(WebSocket ws, Response response) { frame("ready",null,null); }
         @Override public void onMessage(WebSocket ws, String text) {
             if (text.length() > 8388608) { ws.cancel(); return; }
@@ -255,16 +268,12 @@ final class Transport {
                 if (name.equals("events") && response == null) client.connectionPool().evictAll();
                 if (background && name.equals("events") && response == null && t instanceof IOException &&
                         !(t instanceof SSLException) && !(t instanceof ProtocolException)) {
-                    Request request = ws.request().newBuilder().url(ws.request().url().newBuilder()
-                        .setQueryParameter("after",Long.toString(after)).build()).build();
-                    retry = new Timer("BotMeld events reconnect",true);
+                    Timer pending = retry = new Timer("BotMeld events reconnect",true);
                     retry.schedule(new TimerTask() {
                         @Override public void run() {
                             synchronized (Transport.this) {
-                                if (!background || streams.get(name) != Stream.this || retry == null) return;
-                                retry.cancel();
-                                retry = null;
-                                socket = client.newWebSocket(request,Stream.this);
+                                if (!background || streams.get(name) != Stream.this || retry != pending) return;
+                                reconnect();
                             }
                         }
                     },delay * 1000L);

@@ -72,7 +72,7 @@ export function useVoice({
       capture.finish();
     }
   };
-  const start = (code?: string) => {
+  const start = (code?: string, provisional = false) => {
     const field = input.current;
     if (!supported || !online || disabled || !field || field.disabled || field.readOnly || current.current)
       return;
@@ -104,6 +104,7 @@ export function useVoice({
         held: code && pref.mode === 'hold' ? code : undefined,
         auto: false,
         ...recordVoice(api, {
+          provisional,
           projectId: project?.id,
           names,
           files: fileNames,
@@ -305,7 +306,8 @@ export function useVoice({
           disabled={!online || !!disabled}
           hasDraft={!!(draft || (direct && files?.length))}
           preview={preview}
-          start={() => start()}
+          prime={isMobile(api.platform.kind) && preferences.consent ? () => start(undefined,true) : undefined}
+          start={() => current.current ? current.current.confirm() : start()}
           stop={stop}
           pause={() => current.current?.pause()}
           abort={(reason) => current.current?.abort(reason)}

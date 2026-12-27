@@ -238,7 +238,8 @@ function Overview({ read }: { read: (t: Task) => void }) {
   return (
     <>
       <Roster />
-      {!!delegated.length && bot && <Group name={tr('委派协作') + ' · ' + delegated.length}>
+      {bot && !bot.quick && <Group name={tr('委派协作') + ' · ' + delegated.length}>
+        {!delegated.length && <Empty>{tr('暂无委派协作')}</Empty>}
         <div className="activity-list">
           {delegated.map(t => (
             <button key={t.taskId} onClick={() => open({kind:'task', botId:bot.id, taskId:t.taskId})}>

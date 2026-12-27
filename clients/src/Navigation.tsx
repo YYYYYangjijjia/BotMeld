@@ -422,6 +422,19 @@ function QuickRow({ member: m }: { member: Member }) {
   );
 }
 
+// All visible previews resize together as the rail opens. Finish reading
+// widths before any mask changes can invalidate the next row's measurement.
+let previewObserver: ResizeObserver | undefined;
+function observePreview(text: HTMLElement) {
+  previewObserver ??= new ResizeObserver(entries => {
+    const overflow = entries.map(({target}) => target.scrollWidth > target.clientWidth);
+    entries.forEach(({target}, i) => target.toggleAttribute('data-overflow', overflow[i]));
+  });
+  const observer = previewObserver;
+  observer.observe(text);
+  return () => observer.unobserve(text);
+}
+
 function MobileContact({ member: m, group, nested, afterPins }: {
   member: Member;
   group?: { others: Member[]; expanded: boolean; toggle: () => void };
@@ -453,6 +466,7 @@ function MobileContact({ member: m, group, nested, afterPins }: {
   const summary = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const text = summary.current!;
+    if (window.botmeld?.kind === 'android') return observePreview(text);
     const measure = () => text.toggleAttribute('data-overflow', text.scrollWidth > text.clientWidth);
     measure();
     const observer = new ResizeObserver(measure);
@@ -651,7 +665,8 @@ const pages = {
 };
 
 function MobileAccount() {
-  const { data, home, online, open } = useUI();
+  const { data, home, showOffline, open } = useUI();
+  const online = !showOffline;
   const { account } = data;
   const status = online ? tr('已连接') : tr('连接中');
   const quick = home.members.filter(m => m.quick && (m.recent || hasDraft(data, m.sessionId))).length;

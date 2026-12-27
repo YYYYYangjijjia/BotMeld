@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       previous:
-        description: Previous Android source commit (full SHA, defaults to 0.6.37)
+        description: Previous Android source commit (full SHA, defaults to 0.6.38)
         type: string
 
 permissions:
@@ -51,7 +51,7 @@ jobs:
       BM_SUDO_LSOF: '1'
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       ANDROID_SERIAL: emulator-5554
-      PREVIOUS: ${{ inputs.previous || vars.ANDROID_PREVIOUS_SHA || '3acf000762de393ccb03d4bb9ce02a24946fc450' }}
+      PREVIOUS: ${{ inputs.previous || vars.ANDROID_PREVIOUS_SHA || '42a7da8c76518090f8a884953f3844408d1e6f23' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,13 +72,13 @@ jobs:
           fi
           test -x "$tools/sdkmanager"
           sudo setfacl -m "u:$USER:rw" /dev/kvm
-          "$tools/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          "$tools/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'emulator' 'system-images;android-36;google_apis;x86_64'
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
           mkdir "$ANDROID_AVD_HOME"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          echo no | "$tools/avdmanager" create avd --name botmeld --path "$ANDROID_AVD_HOME/botmeld.avd" --package 'system-images;android-35;google_apis;x86_64'
+          echo no | "$tools/avdmanager" create avd --name botmeld --path "$ANDROID_AVD_HOME/botmeld.avd" --package 'system-images;android-36;google_apis;x86_64'
           test -s "$ANDROID_AVD_HOME/botmeld.avd/config.ini"
-          printf 'path=%s/botmeld.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/botmeld.ini"
+          printf 'path=%s/botmeld.avd\ntarget=android-36\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/botmeld.ini"
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx botmeld
       - name: Check client and Android transport against an isolated Server
         run: |
@@ -109,8 +109,9 @@ jobs:
             sleep 2
           done
           test "$(adb shell getprop sys.boot_completed)" = 1
+          test "$(adb shell getprop ro.build.version.sdk)" = 36
           adb shell input keyevent 82
           adb shell settings put secure show_ime_with_hard_keyboard 1
-          du -sm "$ANDROID_HOME/emulator" "$ANDROID_HOME/system-images/android-35/google_apis/x86_64" "$ANDROID_AVD_HOME"
+          du -sm "$ANDROID_HOME/emulator" "$ANDROID_HOME/system-images/android-36/google_apis/x86_64" "$ANDROID_AVD_HOME"
           node scripts/build-run.mjs check android -- bash clients/scripts/android-build.sh --device
           du -sm "$ANDROID_AVD_HOME"

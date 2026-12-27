@@ -17,6 +17,7 @@ type Props = {
   disabled: boolean;
   hasDraft: boolean;
   preview?: { phase: Phase; text: string; levels: number[] };
+  prime?: () => void;
   start: () => void;
   pause: () => void;
   stop: (send: boolean) => void;
@@ -24,7 +25,7 @@ type Props = {
   haptic?: () => void;
 };
 
-export function PhoneVoice({ disabled, hasDraft, preview, start, pause, stop, abort, haptic }: Props) {
+export function PhoneVoice({ disabled, hasDraft, preview, prime, start, pause, stop, abort, haptic }: Props) {
   const press = useRef<Press | undefined>(undefined);
   const pad = useRef<HTMLButtonElement>(null);
   const arcs = useRef<SVGSVGElement>(null);
@@ -88,6 +89,13 @@ export function PhoneVoice({ disabled, hasDraft, preview, start, pause, stop, ab
       }, 280),
     };
     press.current = p;
+    // Acquire the local input on touch. The timer only distinguishes tap
+    // from hold, and neither gesture may upload a cancelled press.
+    if (prime) {
+      hold(true);
+      select('keep');
+      prime();
+    }
   }
   function hit(e: PointerEvent, p: Press) {
     const box = arcs.current?.getBoundingClientRect();
@@ -107,7 +115,10 @@ export function PhoneVoice({ disabled, hasDraft, preview, start, pause, stop, ab
     const p = press.current;
     if (!p || p.id !== e.pointerId) return;
     if (!p.holding) {
-      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 12) clear();
+      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 12) {
+        clear();
+        if (prime) abort('discard');
+      }
       return;
     }
     const next = hit(e, p);
@@ -125,7 +136,7 @@ export function PhoneVoice({ disabled, hasDraft, preview, start, pause, stop, ab
       if (Math.hypot(e.clientX - p.x, e.clientY - p.y) <= 12) {
         hold(false);
         start();
-      }
+      } else if (prime) abort('discard');
       return;
     }
     // A stray pointerup in the right arc must never initiate a send.

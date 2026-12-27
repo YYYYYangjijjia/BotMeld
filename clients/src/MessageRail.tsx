@@ -12,7 +12,7 @@ import './messageRail.css';
 const defaultProvider = [undefined] as const;
 
 function RailBalances({ active }: { active: boolean }) {
-  const { home, data, client, online } = useUI();
+  const { home, data, client, online, showOffline } = useUI();
   const providers = home.chatEngines ? chatProviders : defaultProvider;
   const now = useLocalMinute(active);
   useEffect(() => {
@@ -40,7 +40,7 @@ function RailBalances({ active }: { active: boolean }) {
         {providers.map(provider => {
           const engine = provider ? data.engines?.[provider] : data.engine;
           return <Balance key={provider ?? 'codex'} provider={provider} usageOnly
-            pct={online ? remaining(engine, undefined, now.getTime()) : undefined} />;
+            pct={!showOffline ? remaining(engine, undefined, now.getTime()) : undefined} />;
         })}
       </div>
     </div>
@@ -56,7 +56,7 @@ export function MessageRail({ open, active, toggle }: { open: boolean; active: b
     // Track only the visible part of the inbox. The rail has its own scroll
     // range so a long pin list can never move the conversation being read.
     const linked = window.botmeld?.kind === 'android' && CSS.supports('timeline-scope: --inbox') &&
-      CSS.supports('animation-range: 0px 10px');
+      CSS.supports('animation-range: 0px 10px') && CSS.supports('animation-composition: add');
     let top = 0, height = 0, last = -1;
     const align = () => {
       const visible = Math.max(0, height - Math.max(0, list.scrollTop));

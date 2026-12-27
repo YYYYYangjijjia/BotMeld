@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, Ellipsis, HardDrive, Search, Settings2 } from 'lucide-react';
 import { providerName, type Member } from './api.ts';
-import { caption, status, useUI } from './context.ts';
+import { caption, requestOrigin, status, useUI } from './context.ts';
 import { Avatar, EngineIcon, Icon } from './shared.tsx';
 import { tr } from './locale.ts';
 import { chatTitle } from './quick.ts';
@@ -36,7 +36,7 @@ export function Balance({ provider, pct, model, usageOnly }: {
 export function PhoneHeader({ m, route, controls }: {
   m: Member; route: ReactNode; controls: ReactNode;
 }) {
-  const { open, openRail, session, pending, data, client, online, navigateBack } = useUI();
+  const { home, open, openRail, session, pending, data, client, online, showOffline, navigateBack } = useUI();
   const bot = m.role === 'bot' && !m.quick && !m.direct;
   const menu = useRef<HTMLDialogElement>(null);
   const [visible, show] = useState(false);
@@ -50,7 +50,7 @@ export function PhoneHeader({ m, route, controls }: {
   const modelName = selectedModel(engine, model)?.name ?? model;
   const exhausted = session?.recovery?.category === 'quota';
   const active = !!session?.active;
-  const pct = online ? remaining(engine, model) : undefined;
+  const pct = !showOffline ? remaining(engine, model) : undefined;
   useEffect(() => {
     if (!online || (active && engine)) return;
     // Recheck on return to the foreground and after a turn. The client
@@ -78,14 +78,17 @@ export function PhoneHeader({ m, route, controls }: {
     }
   };
   const streaming = data.timeline?.messages.at(-1)?.status === 'streaming';
-  const mood = !online || session?.paused || m.archived || pct === 0 || exhausted ? 'paused' :
+  const mood = showOffline || session?.paused || m.archived || pct === 0 || exhausted ? 'paused' :
     issue ? 'asking' : streaming ? 'done' : session?.active ? 'working' : 'idle';
   return (
     <header className={'chat-head conversation-head phone-head' + (bot ? ' pet-head' : '')}>
       <div className="head-tools">
         <Icon label={tr('返回')} icon={ChevronLeft} size={25} onClick={navigateBack} />
-        {bot && issue && <button className="phone-attention" onClick={() => open({kind:'issue', issue})}>
-          {approvals.length ? tr('待审批 {0}', approvals.length) : tr('待回复 {0}', questions.length)}
+        {bot && issue && <button className="phone-attention"
+          aria-description={requestOrigin(home, issue).chain}
+          onClick={() => questions.length > 1 ? openRail() : open({kind:'issue', issue})}>
+          {approvals.length && approvals.length !== questions.length ? tr('待处理 {0}',questions.length)
+            : approvals.length ? tr('待审批 {0}', approvals.length) : tr('待回复 {0}', questions.length)}
         </button>}
       </div>
       <div className="identity">
@@ -111,7 +114,7 @@ export function PhoneHeader({ m, route, controls }: {
         {m.role === 'worker' && <small className="clip">{status(m, session)}</small>}
       </div>
       <div className="head-tools">
-        <Balance provider={m.provider} model={modelName} pct={online && exhausted ? 0 : pct} />
+        <Balance provider={m.provider} model={modelName} pct={!showOffline && exhausted ? 0 : pct} />
         <Icon label={tr('更多会话操作')} icon={Ellipsis} size={22}
           onClick={() => show(true)} />
       </div>

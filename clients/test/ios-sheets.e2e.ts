@@ -1,3 +1,4 @@
+import { checkCapture } from './mobile-capture.ts';
 // Run after build:ui with Playwright WebKit installed. Exercise the iOS adapter
 // against a loopback fixture without loading a Keychain or contacting a device.
 import assert from 'node:assert/strict';
@@ -252,6 +253,32 @@ async function stallAttentionSync(page: Page) {
       args.path?.includes('inbox') || args.path?.includes('requests') ? new Promise(() => {}) : respond(args));
   });
 }
+
+test('iOS shows the delegation chain and opens its pending decision from the rail', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const {sessionId:a} = s.cmd('home','project',{projectId:'chain',name:'Review',coordinatorName:'Alice'});
+  const bob = s.cmd(a,'bot',{projectId:'chain',name:'Bob'});
+  await s.chat(a,'hello');
+  await until(() => s.replies(a).at(-1)?.status === 'complete');
+  const task = s.task(a,'review','decision',{ownerId:bob.memberId});
+  await until(() => s.app.decisions.list(a).items.some(i => i.taskId === task));
+  const c = s.worker(task);
+  const chain = 'Alice → Bob → '+c.name;
+  assert.deepEqual(s.app.decisions.list(a).items[0].path,[c.sessionId,bob.sessionId,a]);
+  const phone = await phoneFixture(t,s);
+  const {page,errors} = await phone(375,667,'inkrose',false);
+  await page.locator('.mobile-record').filter({hasText:'Alice'}).first().tap();
+  const origin = page.locator('.request-origin');
+  await origin.getByText(chain,{exact:true}).waitFor();
+  await origin.getByText('查看侧栏').tap();
+  await page.locator('[data-bot-rail=open]').waitFor();
+  await page.locator('.rail-card[data-order="0"]').filter({hasText:chain}).tap();
+  await page.locator('dialog[open]').getByRole('button',{name:'批准本次',exact:true}).tap();
+  await page.locator('.phone-attention').waitFor({state:'hidden'});
+  assert.ok(!s.app.decisions.list(a).items.some(i => i.taskId === task));
+  assert.deepEqual(errors,[]);
+});
 
 test('iOS approval receipt dismisses the sheet and badge without waiting for inbox sync', async t => {
   const s = await connected(t);
@@ -2444,7 +2471,11 @@ test('iOS Bot rail uses one push for avatar and swipe, with isolated scrolling a
       const box = (await rail.boundingBox())!;
       assert.ok(Math.abs(box.width - width*.618034)<1 && Math.abs(box.height-height)<1, JSON.stringify(box));
       assert.ok(Math.abs((await page.locator('main').boundingBox())!.x+box.width)<1);
-      const [workers,timers] = [rail.locator('section').first(),rail.locator('section').last()];
+      const sections = rail.locator('section');
+      assert.equal(await sections.count(),3);
+      const [workers,timers] = [sections.first(),sections.last()];
+      assert.equal(await sections.nth(1).locator('header').innerText(), '委派协作 · 0');
+      await sections.nth(1).getByText('暂无委派协作').waitFor();
       if (detailed) {
         assert.ok(await input.evaluate(el=>document.activeElement!==el));
         const foot = rail.locator('.rail-foot');
@@ -2568,4 +2599,10 @@ test('iOS manager chooses one Skill from the combined extension bundle', async (
     assert.deepEqual(errors, []);
     await page.close();
   }
+});
+
+test('ios captures the first frames before status and never sends a cancelled press', async t => {
+  const browser = await webkit.launch();
+  t.after(() => browser.close());
+  await checkCapture(browser,'ios');
 });

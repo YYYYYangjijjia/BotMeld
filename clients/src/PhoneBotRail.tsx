@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { AlarmClock, ChevronDown, ChevronRight, Repeat2 } from 'lucide-react';
 import type { Desk, Member } from './api.ts';
-import { botSchedules, delegatedWorkers, memberName, taskStatusLabel, teamBots, useRead, useUI, type PanelRoute } from './context.ts';
+import { botSchedules, delegatedWorkers, issueText, memberName, requestOrigin, taskStatusLabel, teamBots, useRead, useUI, type PanelRoute } from './context.ts';
 import { tr } from './locale.ts';
 import { Avatar, Time } from './shared.tsx';
 import './phoneBotRail.css';
@@ -129,7 +129,8 @@ function Orbits() {
 }
 
 function Contents({ bot, state, view }: Omit<Props, 'close'>) {
-  const { home, data, api, project, go, open } = useUI();
+  const { home, data, api, project, go, open, pending } = useUI();
+  const questions = pending.filter(i => i.path.includes(bot.sessionId));
   const cached = data.desk?.botId === bot.id ? data.desk : undefined;
   const fresh = useRead(
     'rail:' + bot.id,
@@ -163,6 +164,26 @@ function Contents({ bot, state, view }: Omit<Props, 'close'>) {
         </div>
       </div>
       <div className="rail-scroll">
+        {!!questions.length && <Group
+          title={tr('待处理')}
+          rows={questions}
+          limit={3}
+          empty={null}
+          render={issue => {
+            const source = requestOrigin(home,issue);
+            return (
+              <button key={issue.requestId} className="rail-card" data-order="0"
+                aria-haspopup="dialog" onClick={() => open({kind:'issue',issue})}>
+                <span>
+                  <strong>{source.label}</strong>
+                  <span className="rail-state">{issue.request.kind === 'approval' ? tr('待审批') : tr('待回复')}</span>
+                </span>
+                <span className="rail-chain" dir="ltr">{source.chain}</span>
+                <span className="clip">{issueText(issue)}</span>
+              </button>
+            );
+          }}
+        />}
         <Group
           title="Worker"
           rows={workers}
@@ -195,11 +216,11 @@ function Contents({ bot, state, view }: Omit<Props, 'close'>) {
             );
           }}
         />
-        {!!delegated.length && <Group
+        <Group
           title={tr('委派协作')}
           rows={delegated}
           limit={3}
-          empty={null}
+          empty={<div className="rail-empty">{tr('暂无委派协作')}</div>}
           render={task => (
             <button key={task.taskId} className="rail-card"
               onClick={() => open({kind:'task', botId:bot.id, taskId:task.taskId})}>
@@ -211,7 +232,7 @@ function Contents({ bot, state, view }: Omit<Props, 'close'>) {
               <span className="clip">{task.title}</span>
             </button>
           )}
-        />}
+        />
         <Group
           title={tr('定时任务')}
           rows={timers}

@@ -126,18 +126,32 @@ function androidInput(root: HTMLElement) {
     const parts = header && !matchMedia('(prefers-reduced-motion: reduce)').matches
       ? Array.from(header.querySelectorAll<HTMLElement>('.who .avatar,.phone-name,.project-route,.phone-attention')) : [];
     const before = parts.map(el => el.getBoundingClientRect());
+    const fonts = parts.map(el => parseFloat(getComputedStyle(el).fontSize));
     cancel();
     root.toggleAttribute('data-chat-input', active);
     const after = parts.map(el => el.getBoundingClientRect());
+    // The same two curves as the iOS header, including the reverse ordering
+    // on dismissal. Capture the rendered bounds before cancelling a reversal.
+    const lead = {duration:150, easing:'cubic-bezier(.28,.3,.2,1)'};
+    const follow = {duration:260, easing:'cubic-bezier(.58,0,.28,1)'};
+    const styles = parts.map(el => {
+      const style = getComputedStyle(el);
+      return {transform:style.transform === 'none' ? '' : style.transform, font:parseFloat(style.fontSize)};
+    });
     parts.forEach((el,i) => {
       const a = before[i], b = after[i];
       if (!a.height || !b.height) return;
-      const x = a.left + a.width/2 - b.left - b.width/2;
-      const y = a.top + a.height/2 - b.top - b.height/2;
-      animations.push(el.animate([
-        {translate:x+'px '+y+'px'},
-        {translate:'0 0'},
-      ], {duration:190, easing:'cubic-bezier(.22,.75,.25,1)'}));
+      const {transform, font} = styles[i];
+      const scale = el.classList.contains('avatar') ? a.height / b.height : fonts[i] / font;
+      const x = a.left - b.left;
+      const y = a.top - b.top;
+      animations.push(
+        el.animate([
+          {transform:'translateX('+x+'px) '+transform+' scale('+scale+')'},
+          {transform:transform || 'none'},
+        ], active ? lead : follow),
+        el.animate([{translate:'0 '+y+'px'}, {translate:'0 0'}], active ? follow : lead),
+      );
     });
   };
   const focus = (e: FocusEvent) => {

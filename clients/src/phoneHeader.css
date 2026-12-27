@@ -118,6 +118,9 @@
     & + .thread { transition: margin-top var(--head-vertical); }
   }
 }
+html[data-platform=android] .phone-head.pet-head :is(.phone-name,.project-route,.phone-attention) {
+  transform-origin: top left;
+}
 .ios-update {
   position: fixed;
   z-index: 10;

@@ -38,11 +38,11 @@ function readPrefs(key: string): Preferences {
 // One status read per connected, visible window. It never changes the
 // transport's chat readiness or sends a probe request directly to a service.
 export function MonitorProvider({ children }: { children: ReactNode }) {
-  const { api, online, data, say, home } = useUI();
+  const { api, online, data, say, home, phone, showOffline } = useUI();
   const key = 'monitors:' + data.account?.instanceId + ':' + data.account?.deviceId;
   const [prefs, change] = useState(() => readPrefs(key));
   // The navigation drawer and the message rail share one read. Only IDs persist.
-  const showServices = online && home.connections && data.account?.manage &&
+  const showServices = !showOffline && home.connections && data.account?.manage &&
     prefs.pins.some(id => id.startsWith(connectionPinKey('')));
   const { value: connections } = useRead(
     'connection-pins:' + data.connectionRevision, () => api.call('connections'), false, !!showServices,
@@ -80,7 +80,7 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!online || !visible) {
       setSync(undefined);
-      fail(tr('正在同步'));
+      if (!phone) fail(tr('正在同步'));
       return;
     }
     let cancelled = false,
@@ -133,7 +133,7 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [api, online, visible, data.monitorRevision, home.serviceMonitors, epoch]);
+  }, [api, online, visible, phone, data.monitorRevision, home.serviceMonitors, epoch]);
   // Expire each target independently even while the next read is in flight.
   // Anchor to server time so a skewed device clock cannot revive stale data.
   useEffect(() => {
@@ -161,7 +161,7 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
     );
     return () => window.clearTimeout(timer);
   }, [page, online, visible]);
-  const problem = !online ? tr('连接中断') : !visible ? tr('等待重新连接') : error;
+  const problem = showOffline ? tr('连接中断') : !phone && !visible ? tr('等待重新连接') : error;
   const items = !problem ? page?.items : page?.items.map((item) => ({ ...item, reading: undefined }));
   return (
     <MonitorContext

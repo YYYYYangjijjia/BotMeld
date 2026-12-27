@@ -180,6 +180,11 @@ body.dark .bot-rail {
     color: var(--dim);
     text-align: center;
   }
+  & .rail-card > .rail-chain {
+    display: block;
+    overflow-wrap: anywhere;
+    color: var(--ink);
+  }
   & .rail-card {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -190,7 +195,7 @@ body.dark .bot-rail {
     padding: 6.5px 10px;
     font-size: 11.5px;
     color: var(--dim);
-    & > span:not(.clip) {
+    & > span:not(.clip, .rail-chain) {
       display: flex;
       align-items: center;
       gap: 5px;

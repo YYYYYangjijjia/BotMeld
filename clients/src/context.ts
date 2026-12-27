@@ -141,6 +141,7 @@ type Workspace = {
   };
   pending: Issue[];
   online: boolean;
+  showOffline: boolean;
   panel: Panel;
   show: (panel: Panel) => void;
   linkedFile?: PanelRoute['linkedFile'];
@@ -316,6 +317,15 @@ export function inboxScope(home: Home, sessionId: string, projectId?: string) {
 export function memberName(home: Home, id?: string) {
   if (id === 'human' || id === 'user') return tr('我');
   return home.members.find((m) => m.id === id || m.sessionId === id)?.name ?? tr('成员');
+}
+// Requests travel back from the executor. Show the user the forward chain
+// of this particular assignment, even when the worker has changed managers.
+export function requestOrigin(home: Home, issue: Issue) {
+  const path = [...issue.path].reverse();
+  const executor = home.members.find(m => m.sessionId === issue.executorSession);
+  const label = path.length === 1 ? tr('本会话')
+    : path.length === 2 && executor?.role === 'worker' ? tr('直属 Worker') : tr('委派协作');
+  return {label, path, chain:path.map(id => memberName(home,id)).join(' → ')};
 }
 // Only the selected Bot's desk has a meaningful "related" flag. A project
 // overview includes other members' assignments and is not a delegation chain.

@@ -98,6 +98,17 @@ public class TransportTest {
                 next("ready");
                 network.background(false);
                 assertTrue(((JSONObject) network.replay(pair,watch)).getInt("latest") >= seq);
+                network.background(true);
+                frames.clear();
+                commands.write("drop\n");
+                commands.flush();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (!network.retryPending() && System.nanoTime() < deadline) Thread.sleep(10);
+                assertTrue(network.retryPending());
+                network.background(false);
+                assertFalse(network.retryPending());
+                next("ready");
+                assertTrue(((JSONObject) network.replay(pair,watch)).getInt("latest") >= seq);
                 commands.write("permission\n");
                 commands.flush();
                 closed();

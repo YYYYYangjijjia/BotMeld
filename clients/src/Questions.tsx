@@ -3,7 +3,7 @@ import { RemoteApproval } from './RemoteAccess.tsx';
 import { useState } from 'react';
 import { Check, ChevronRight, MessageCircleReply, MessageSquareText, ShieldCheck } from 'lucide-react';
 import type { Issue } from './api.ts';
-import { inboxScope, issueText, memberName, phases, useAction, useRead, useUI } from './context.ts';
+import { inboxScope, issueText, memberName, requestOrigin, phases, useAction, useRead, useUI } from './context.ts';
 import { Avatar, Footer, Icon, Row, Time } from './shared.tsx';
 
 function origin(i: Issue, selected?: string) {
@@ -11,6 +11,7 @@ function origin(i: Issue, selected?: string) {
 }
 export function IssueRow({ issue: i }: { issue: Issue }) {
   const { home, open } = useUI();
+  const source = requestOrigin(home,i);
   return (
     <Row aria-haspopup="dialog"
       accent={i.available}
@@ -19,7 +20,7 @@ export function IssueRow({ issue: i }: { issue: Issue }) {
       detail={
         <>
           {inboxScope(home, i.executorSession, i.projectId) ?? tr('成员')} ·{' '}
-          {i.path.map((s) => memberName(home, s)).join(' → ')} ·{' '}
+          {source.label} · {source.chain} ·{' '}
           {i.request.kind === 'approval' ? tr('审批') : tr('提问')} · {phases[i.phase]} <Time at={i.updatedAt} />
         </>
       }
@@ -29,43 +30,51 @@ export function IssueRow({ issue: i }: { issue: Issue }) {
 }
 
 export function QuestionCards({ questions }: { questions: Issue[] }) {
-  const { home, open, reply, answer } = useUI();
+  const { home, open, reply, answer, current, phone, openRail } = useUI();
+  const rail = phone && current?.role === 'bot' && !current.quick && !current.direct;
   return (
     <div className="requests scroll" aria-label={tr("待处理请求")}>
       {questions.map((i) => {
         const worker = home.members.find((m) => m.sessionId === i.executorSession);
         const approval = i.request.kind === 'approval';
-        const via = i.path.slice(1, -1).map((s) => memberName(home, s));
+        const source = requestOrigin(home, i);
         const single =
           i.request.kind === 'question' &&
           i.request.questions.length === 1 &&
           i.request.questions[0].allowOther;
         const read = () => open({ kind: 'issue', issue: i });
         return (
-          <div key={i.requestId} className="request">
-            <button className="details" onClick={read}>
-              <Avatar member={worker} size={31} mood="asking" />
-              <span>
-                <small>
-                  <b>{worker?.name}</b>
-                  {via.length > 0 && <span>{tr("经")} {via.join(' → ')}</span>}
-                  <span className={approval ? 'caution' : 'accent'}>{approval ? tr('申请授权') : tr('提问')}</span>
-                  <Time at={i.at} />
-                </small>
-                <span className="clip">{issueText(i)}</span>
-              </span>
-            </button>
-            <button className={approval ? 'primary' : 'subtle'} onClick={read}>
-              {approval ? tr('查看审批') : tr('回答')}
-            </button>
-            {single && (
-              <Icon
-                label={tr("在输入框回答")}
-                icon={MessageCircleReply}
-                aria-pressed={answer?.requestId === i.requestId}
-                onClick={() => reply(i)}
-              />
-            )}
+          <div key={i.requestId} className="request-item">
+            <div className="request-origin">
+              <b>{source.label}</b>
+              <span dir="ltr">{source.chain}</span>
+              {rail && source.path.length > 1 && (
+                <button className="link" onClick={openRail}>{tr('查看侧栏')}<ChevronRight size={13} /></button>
+              )}
+            </div>
+            <div className="request">
+              <button className="details" onClick={read}>
+                <Avatar member={worker} size={31} mood="asking" />
+                <span>
+                  <small>
+                    <span className={approval ? 'caution' : 'accent'}>{approval ? tr('申请授权') : tr('提问')}</span>
+                    <Time at={i.at} />
+                  </small>
+                  <span className="clip">{issueText(i)}</span>
+                </span>
+              </button>
+              <button className={approval ? 'primary' : 'subtle'} onClick={read}>
+                {approval ? tr('查看审批') : tr('回答')}
+              </button>
+              {single && (
+                <Icon
+                  label={tr("在输入框回答")}
+                  icon={MessageCircleReply}
+                  aria-pressed={answer?.requestId === i.requestId}
+                  onClick={() => reply(i)}
+                />
+              )}
+            </div>
           </div>
         );
       })}
@@ -144,7 +153,7 @@ export function Question({ issue }: { issue: Issue }) {
   return (
     <div className="form">
       <div className="route">
-        {i.path.map((sid, n) => {
+        {requestOrigin(home, i).path.map((sid, n) => {
           const member = home.members.find((m) => m.sessionId === sid);
           return (
             <span key={sid}>

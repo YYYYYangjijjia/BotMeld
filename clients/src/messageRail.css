@@ -59,18 +59,22 @@
   -webkit-user-select: none;
   user-select: none;
 }
-/* Android WebView computes the fold once on release. The scroll timeline
-   follows the inbox on the compositor, independently of horizontal motion. */
+/* The list and rail share the exact same pull transition. Add the visible
+   inbox offset separately, so scrolling cannot override the spring on release. */
 html[data-platform=android] .workspace .mobile-page[data-view='messages'] {
-  transition: none;
   & > .scroll { overflow-x: hidden; }
-  @supports (timeline-scope: --inbox) and (animation-range: 0px 10px) {
+  & .message-rows > .mobile-contact {
+    /* Keep actual row heights across scroll, resume and font changes. */
+    contain: layout style;
+  }
+  @supports (timeline-scope: --inbox) and (animation-range: 0px 10px) and (animation-composition: add) {
     timeline-scope: --inbox;
     & > .scroll { scroll-timeline: --inbox block; }
     & .message-rail {
-      translate: 0 calc(var(--inbox-height) + var(--pull));
-      transition: none;
+      /* Fallback for a short list without an active scroll timeline. */
+      transform: translate3d(calc((100% + var(--rail-gap)) * (var(--rail-progress) - 1)), var(--inbox-height), 0);
       animation: track-inbox linear both;
+      animation-composition: add;
       animation-timeline: --inbox;
       animation-range: 0px var(--inbox-height);
       /* Leave the last control reachable even with the entire inbox visible. */
@@ -79,8 +83,8 @@ html[data-platform=android] .workspace .mobile-page[data-view='messages'] {
   }
 }
 @keyframes track-inbox {
-  from { translate: 0 calc(var(--inbox-height) + var(--pull)); }
-  to { translate: 0 var(--pull); }
+  from { transform: translateY(0); }
+  to { transform: translateY(calc(-1 * var(--inbox-height))); }
 }
 .message-rail[inert] { pointer-events: none; }
 .message-rail .mon-mini {

@@ -960,9 +960,21 @@ html:is([data-platform=ios], [data-platform=android]) {
   align-items: center;
   padding: 11px 13px;
 }
-.request + .request {
+.request-item + .request-item {
   border-top: 1px solid var(--line);
 }
+.request-origin {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 0;
+  font-size: 12px;
+  color: var(--dim);
+  & b { flex: none; color: var(--bm-mandate); }
+  & span { min-width: 0; overflow-wrap: anywhere; }
+  & button { flex: none; margin-left: auto; min-height: 30px; padding: 0; gap: 2px; font-size: inherit; }
+}
+.request-item .request { padding-top: 3px; }
 .request .details {
   flex: 1;
   display: flex;

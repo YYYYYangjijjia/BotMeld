@@ -117,7 +117,7 @@ type Drag = {
   lastX: number;
   lastTime: number;
   velocity: number;
-  layers?: {panel: HTMLElement; rows: HTMLElement; progress: number};
+  rail?: {page: HTMLElement; start: number; progress: number; frame: number};
   mode?: 'overview' | 'close' | 'edge' | HomePage;
 };
 
@@ -131,18 +131,16 @@ export function usePhoneSwipe(
   const drag = useRef<Drag>(undefined);
   const swiped = useRef(false);
   const [overview, setOverview] = useState(false);
-  const settling = useRef<Animation[]>([]);
-  function clearLayers(s: Drag) {
-    if (!s.layers) return;
-    s.layers.panel.style.removeProperty('opacity');
-    s.layers.panel.style.removeProperty('transform');
-    s.layers.rows.style.removeProperty('transform');
-    delete s.layers;
+  function clearRail(s: Drag) {
+    if (!s.rail) return;
+    cancelAnimationFrame(s.rail.frame);
+    s.rail.page.style.removeProperty('--overview');
+    delete s.rail;
   }
   function reset() {
     const s = drag.current;
     if (!s) return;
-    clearLayers(s);
+    clearRail(s);
     delete s.root.dataset.drag;
     s.deck.style.removeProperty('--swipe');
     s.deck.style.removeProperty('--overview');
@@ -153,7 +151,6 @@ export function usePhoneSwipe(
   function finish(id: number, time: number, x?: number) {
     const s = drag.current;
     if (!s || s.id !== id) return;
-    const layers = s.layers;
     reset();
     if (!page || !s.mode || s.mode === 'edge' || document.hidden || document.querySelector('dialog[open]')) return;
     // Cancel/lost-capture can report (0, 0). Settle from the last tracked
@@ -162,23 +159,6 @@ export function usePhoneSwipe(
     const speed = time - s.lastTime <= 90 ? s.sign * s.velocity : 0;
     const threshold = s.mode === 'close' ? 40 : Math.min(48, s.deck.clientWidth * .1);
     const commit = distance >= 16 && (speed > .38 || distance >= threshold);
-    if (layers) {
-      // Change column widths once. Animate only the remaining displacement
-      // from the last painted position to the committed layout.
-      const {panel, rows, progress} = layers;
-      const next = commit ? s.sign > 0 : overview;
-      setOverview(next);
-      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        const options = {duration:195, easing:'cubic-bezier(.22,1,.36,1)'};
-        const shift = (x: number) => ({transform:'translate3d(' + x * s.width + 'px,0,0)'});
-        const slide = (p: number) => ({...shift(p - 1), opacity:Math.min(1, 2 * p)});
-        settling.current = [
-          rows.animate([shift(progress - Number(next)), shift(0)], options),
-          panel.animate([slide(progress), slide(Number(next))], options),
-        ];
-      }
-      return;
-    }
     if (!commit) return;
     if (s.mode === 'overview') setOverview(s.sign > 0);
     else if (s.mode === 'close') toggle();
@@ -257,7 +237,7 @@ export function usePhoneSwipe(
       // Lock the axis, not the initial direction. Crossing the starting
       // point can switch between the rail and Projects in the same drag.
       if (!s.mode || dx * s.sign < 0) {
-        clearLayers(s);
+        clearRail(s);
         s.sign = dx > 0 ? 1 : -1;
         s.deck.style.removeProperty('--swipe');
         s.deck.style.removeProperty('--overview');
@@ -268,8 +248,11 @@ export function usePhoneSwipe(
           const panel = s.deck.querySelector<HTMLElement>('.message-rail')!;
           s.width = panel.offsetWidth + 11;
           if (window.botmeld?.kind === 'android') {
-            for (const animation of settling.current) animation.cancel();
-            s.layers = {panel, rows:s.deck.querySelector<HTMLElement>('.message-rows')!, progress:Number(overview)};
+            // Pick up the visible position if the previous spring is still running.
+            const page = panel.closest<HTMLElement>('.mobile-page')!;
+            const start = parseFloat(getComputedStyle(page).getPropertyValue('--rail-progress'));
+            s.rail = {page, start, progress:start, frame:0};
+            page.style.setProperty('--overview', String(start));
           }
         } else {
           s.mode = pageOrder[pageOrder.indexOf(page) - s.sign] ?? 'edge';
@@ -286,13 +269,16 @@ export function usePhoneSwipe(
       s.lastTime = e.timeStamp;
       const offset = Math.max(-s.width, Math.min(s.width, dx));
       if (s.mode === 'overview') {
-        const progress = Math.max(0, Math.min(1, Number(overview) + dx / s.width));
-        if (s.layers) {
-          const {panel, rows} = s.layers;
-          s.layers.progress = progress;
-          rows.style.transform = 'translate3d(' + (progress - Number(overview)) * s.width + 'px,0,0)';
-          panel.style.transform = 'translate3d(' + (progress - 1) * s.width + 'px,0,0)';
-          panel.style.opacity = String(Math.min(1, 2 * progress));
+        const rail = s.rail;
+        const progress = Math.max(0, Math.min(1, (rail?.start ?? Number(overview)) + dx / s.width));
+        if (rail) {
+          // Keep the shared staged fold. Only update the active page once per
+          // frame, even when the digitizer produces several samples per frame.
+          rail.progress = progress;
+          if (!rail.frame) rail.frame = requestAnimationFrame(() => {
+            rail.frame = 0;
+            rail.page.style.setProperty('--overview', String(rail.progress));
+          });
         } else s.deck.style.setProperty('--overview', String(progress));
       } else if (s.mode === 'close') {
         const remaining = s.width + Math.min(0, offset);

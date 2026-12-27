@@ -119,6 +119,20 @@ html[data-platform=ios] .composer-area .phone-composer:focus-within {
   gap: 2px;
   & .composer-buttons :is(.send, .phone-plus, .voice-pad) { height: 38px; }
 }
+/* Reserve the editor's layout slot while the WebView resizes. Compact
+   the visible controls without making the message log reflow each frame. */
+html[data-platform=android] .phone-composer {
+  @media (prefers-reduced-motion: no-preference) {
+    & .composer-buttons { transition: translate 260ms cubic-bezier(.58,0,.28,1); }
+    & .composer-buttons :is(.send, .phone-plus, .voice-pad) {
+      transition: scale 150ms cubic-bezier(.28,.3,.2,1);
+    }
+  }
+}
+html[data-platform=android][data-chat-input] .phone-composer {
+  & .composer-buttons { translate: 0 -4px; }
+  & .composer-buttons :is(.send, .phone-plus, .voice-pad) { scale: 1 calc(38 / 42); }
+}
 .phone-actions.sheet {
   width: min(100%, 540px);
   max-width: 100%;

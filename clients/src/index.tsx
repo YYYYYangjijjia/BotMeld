@@ -122,9 +122,14 @@ function Workspace(props: Props) {
   const online = data.status === 'ready';
   const panes = useLayout(!!current);
   const { narrow, phone, toggleLeft } = panes;
+  // Keep permissions and writes bound to the actual transport state. Delay
+  // only the mobile presentation, including the first catch-up after resume.
+  const syncing = !!data.replayPending || !!data.historyPending;
+  const waiting = !online || syncing;
   const [showPhoneDisconnect, showDisconnect] = useState(false);
+  const showOffline = !online && (!phone || showPhoneDisconnect);
   useEffect(() => {
-    if (!phone || online) {
+    if (!phone || !waiting || data.suspended) {
       showDisconnect(false);
       return;
     }
@@ -140,7 +145,7 @@ function Workspace(props: Props) {
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [phone, online]);
+  }, [phone, waiting, data.suspended]);
   const [notified, ack] = useState(false);
   const pending = data.issues.filter((i) => i.available && !i.automatic);
   // A peer can finish the open approval while this device is showing it.
@@ -266,6 +271,7 @@ function Workspace(props: Props) {
     close,
     back,
     online: online && !data.suspended,
+    showOffline,
     pending,
     tasks,
     say,
@@ -410,7 +416,10 @@ function Workspace(props: Props) {
       {online && home.maintenance && (
         <div role="status" className="network">{tr('服务器正在准备升级，消息会保留，恢复后自动投递。')}</div>
       )}
-      {!online && (!phone || showPhoneDisconnect) && (
+      {phone && online && syncing && showPhoneDisconnect && (
+        <div role="status" className="network">{data.replayPending ? tr('正在同步') : tr('正在同步会话…')}</div>
+      )}
+      {showOffline && (
         <div role="status" className="network">
           {phone ? tr('连接异常，正在尝试重连…') : data.problem ?? tr('正在重新连接…')}
           <span>{tr("普通私聊可暂存，恢复后自动发送")}</span>

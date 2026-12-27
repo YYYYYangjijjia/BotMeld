@@ -57,6 +57,7 @@ export type Outgoing = {
 };
 export type Data = {
   suspended?: boolean;
+  replayPending?: boolean;
   status: 'boot' | 'pair' | 'connecting' | 'ready' | 'offline' | 'locked';
   account?: Connection;
   home?: Home;
@@ -236,6 +237,7 @@ export class Client {
     this.generation++;
     this.inspections.clear();
     this.replaying = undefined;
+    if (this.data.replayPending) this.patch({replayPending:false});
     if (!keepStream) {
       this.watchKey = '';
       this.bridge.unwatch();
@@ -363,6 +365,13 @@ export class Client {
           });
         } else this.patch({ notificationSettings: undefined, savingNotifications: false });
       }
+      // Replace visible badges and requests atomically with the newly authorized
+      // workspace. Clearing them for a frame also dismisses open approval sheets.
+      const mobile = this.bridge.kind === 'android' || this.bridge.kind === 'ios';
+      const [inbox, requests] = mobile && this.data.home && (this.data.inbox.length || this.data.issues.length)
+        ? await Promise.all([this.loadInbox(), this.api.call('requests', { scope: 'related' })])
+        : [[], undefined] as const;
+      if (g !== this.generation) return;
       this.cursor = home.cursor;
       // Reconcile before the offline queue can replay. Colons are reserved
       // for local reply / board drafts, never server session identifiers.
@@ -393,8 +402,8 @@ export class Client {
         historyPending: keep ? this.data.historyPending ?? 'reconnect' : undefined,
         desk: undefined,
         board: undefined,
-        issues: [],
-        inbox: [],
+        issues: requests?.items ?? [],
+        inbox: [...inbox],
         moreBusy: false,
         scopeVersion: this.data.scopeVersion + 1,
       });
@@ -441,6 +450,7 @@ export class Client {
   }
   private async watch() {
     this.replaying = undefined;
+    if (this.data.replayPending) this.patch({replayPending:false});
     const key = (this.watchKey = operationId());
     const r = await this.bridge.watch(key, this.cursor, this.data.selected);
     if (key === this.watchKey && !r.ok) this.lost(r.error);
@@ -450,6 +460,7 @@ export class Client {
   private async resumeStream() {
     const key = this.watchKey;
     const replay = this.replaying = { through: this.cursor };
+    this.patch({replayPending:true});
     try {
       do {
         const after = this.cursor;
@@ -646,8 +657,9 @@ export class Client {
     }
     if (this.suspended) return;
     if (frame.kind === 'ready') {
+      if (this.replaying) return; // A resumed native socket must not outrun cursor replay.
       this.retryDelay = 900;
-      this.patch({ status: 'ready', problem: undefined });
+      this.patch({ status: 'ready', problem: undefined, replayPending:false });
       for (const sid of this.unreadChanges.keys()) void this.syncUnread(sid);
       void this.readPage();
       if (this.data.notificationSettings && !this.registering) void this.register();
