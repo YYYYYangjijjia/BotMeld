@@ -296,6 +296,13 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await activity(true);
   await page.locator('main [data-message="append_end"]').waitFor();
   assert.ok(Math.abs((await anchor.boundingBox())!.y-start)<2,'history moved while replaying');
+  const latest = page.getByRole('button',{name:'回到最新消息',exact:true});
+  await latest.tap();
+  await latest.waitFor({state:'hidden'});
+  await page.waitForFunction(()=>{
+    const log = document.querySelector('main .bubbles')!;
+    return log.scrollHeight - log.clientHeight - log.scrollTop <= 2;
+  });
   assert.equal(await input.inputValue(),'保留草稿');
   await back();
   await page.locator('[data-phone-view=home]').waitFor();

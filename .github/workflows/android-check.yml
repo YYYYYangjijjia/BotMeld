@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       previous:
-        description: Previous Android source commit (full SHA, defaults to 0.6.36)
+        description: Previous Android source commit (full SHA, defaults to 0.6.37)
         type: string
 
 permissions:
@@ -51,7 +51,7 @@ jobs:
       BM_SUDO_LSOF: '1'
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       ANDROID_SERIAL: emulator-5554
-      PREVIOUS: ${{ inputs.previous || vars.ANDROID_PREVIOUS_SHA || '96fa7cbbbe37d475829874983e878458bc798b41' }}
+      PREVIOUS: ${{ inputs.previous || vars.ANDROID_PREVIOUS_SHA || '3acf000762de393ccb03d4bb9ce02a24946fc450' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

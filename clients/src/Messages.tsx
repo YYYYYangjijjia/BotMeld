@@ -635,10 +635,10 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
   const area = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const pinnedTop = useRef(0);
-  function pin(el: HTMLElement) {
+  function pin(el: HTMLElement, explicit = false) {
     // WebKit may deliver the scroll event after a reconnect commit or resize.
     // Honour an upward move already visible in the live scroll position.
-    if (el.scrollTop < pinnedTop.current - 1 && el.scrollHeight - el.clientHeight - el.scrollTop >= 80) {
+    if (!explicit && el.scrollTop < pinnedTop.current - 1 && el.scrollHeight - el.clientHeight - el.scrollTop >= 80) {
       scroll(true);
       return;
     }
@@ -897,7 +897,9 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
           icon={ArrowDown}
           onClick={() => {
             atEnd.current = true;
-            pin(area.current!);
+            // An explicit jump always overrides the pre-scroll reading guard.
+            pin(area.current!, true);
+            scroll(true);
           }}
         />
       )}
