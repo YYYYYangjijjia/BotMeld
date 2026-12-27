@@ -2720,6 +2720,7 @@ export const english = {
   任务名称: 'Task name',
   '选填，建议 8–16 字': 'Optional short title',
   '例如，复核实验结论': 'For example, verify the experiment results',
+  '（请求基于 v{0}）': ' (request based on v{0})',
   要求和交付物: 'Requirements and deliverables',
   '说明要解决的问题，以及怎样算完成': 'Describe the problem and what a complete result looks like',
   '关联 T-': 'Link T-',

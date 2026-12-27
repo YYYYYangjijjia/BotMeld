@@ -1160,6 +1160,14 @@ for await (const line of input) {
         result(id, { turnId });
         break;
       }
+      if (assignment?.brief === 'consult-before-steer') {
+        // The question was written before the new instruction was observed.
+        call('preference', 'botmeld_consult', {question:'Sample policy?',options:['exclude','include']});
+        observed(p);
+        assignment = JSON.parse(p.input[0].text.slice(p.input[0].text.indexOf('{')));
+        result(id, { turnId });
+        break;
+      }
       if (assignment?.brief === 'approval-before-steer' || assignment?.brief === 'approval-after-steer') {
         const late = assignment.brief === 'approval-before-steer';
         if (!late) observed(p);

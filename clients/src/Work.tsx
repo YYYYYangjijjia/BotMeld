@@ -558,14 +558,17 @@ export function TaskView({ botId, taskId }: { botId: string; taskId: string }) {
         <details>
           <summary>{tr("活动记录")}</summary>
           <div className="milestones">
-            {d.activity.toReversed().map((a) => (
-              <div key={a.seq}>
+            {d.activity.toReversed().map((a) => {
+              const version = a.kind === 'decision' ? a.requestVersion ??
+                d.outcomes.find(q => q.requestId === a.requestId)?.taskVersion : undefined;
+              return <div key={a.seq}>
                 <span>
                   {logs[String(a.kind)] ?? tr('状态变更')} · v{String(a.version)}
+                  {typeof version === 'number' && version !== a.version && tr('（请求基于 v{0}）',version)}
                 </span>
                 <Time at={a.at} full />
-              </div>
-            ))}
+              </div>;
+            })}
           </div>
         </details>
       ) : null}

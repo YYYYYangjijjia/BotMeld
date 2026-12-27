@@ -36,7 +36,7 @@ jobs:
           npm ci --prefix clients
           clients/node_modules/.bin/playwright install --with-deps chromium webkit
       - name: Exercise Bot configuration and voice health
-        run: node scripts/build-run.mjs check server -- bash -ec 'cd server && node --test test/worker-engines.test.ts test/monitors.test.ts'
+        run: node scripts/build-run.mjs check server -- bash -ec 'cd server && node --test test/worker-engines.test.ts test/monitors.test.ts test/requests.test.ts'
       - name: Exercise Android pairing, selectors, gestures, IME and replay
         if: ${{ !cancelled() }}
         run: node scripts/build-run.mjs check android -- bash -ec 'cd clients && npm run build:ui && node --test test/android.e2e.ts'

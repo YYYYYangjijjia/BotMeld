@@ -2980,7 +2980,10 @@ export class Runtime {
       // A message after a profile edit belongs to the next independent turn.
       (!binding?.profileHash ||
         binding.profileHash === digest(managedProfile(actor && this.work.ledger.effective(actor)) ?? '')) &&
-      !state.active.questions.some((q) => q.request.kind === 'approval' || q.request.blocking)
+      // An ordinary consultation can overlap new instructions for the
+      // same Worker run. Its answer and the steer receipt are independent.
+      !state.active.questions.some(q => q.request.kind === 'approval' ||
+        (q.request.blocking && !(state.role === 'worker' && q.via === 'botmeld_consult' && q.request.routine)))
     );
   }
   private async supplement(s: Slot) {

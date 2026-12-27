@@ -813,6 +813,56 @@ test('an unanswered ordinary Worker question goes to the current assigning Bot, 
   assert.equal(pending()[0]?.request.kind,'question');
 });
 
+test('a consultation sent before receipt of an add reaches the actual delegate and submits the new version', async t => {
+  const {a,b,bob,l,w,task,control,history,pending} = project(t);
+  const id = task(a,'consult during add','consult-before-steer',{ownerId:bob.memberId});
+  await until(()=>l.task(id).progress === 'examined 1');
+  control(a,id,'add','Include the latest comparison');
+  await until(()=>l.task(id).status === 'submitted');
+  const q = history(a).find(row=>row.taskId===id)!;
+  assert.equal(q.taskVersion,1);
+  assert.equal(q.viaSession,b);
+  assert.equal(q.routingReason,'owner_decided');
+  assert.equal(l.task(id).version,2);
+  assert.deepEqual(l.task(id).pendingQuestions,[]);
+  assert.equal(w.read(bob.memberId!,id,1).markdown,'include');
+  assert.equal(pending().length,0);
+  const row = l.activity(l.task(id),0).find(r=>r.kind==='decision' && r.requestId===q.requestId)!;
+  assert.equal(row.version,2);
+  assert.equal(row.requestVersion,1);
+});
+
+for (const version of [1,2,undefined]) {
+  test('live Worker review survives an add and accepts the bound answer with version '+version, async t => {
+    const {a,b,bob,app,l,w,state,task,control,related,history} = project(t);
+    const id = task(a,'hold review','routine',{ownerId:bob.memberId});
+    await until(()=>related(b).some(q=>q.taskId===id && q.routingReason==='owner_started'));
+    const issue = related(b).find(q=>q.taskId===id)!;
+    const turnId = state(b)!.active!.turnId;
+    assert.equal(l.delivery(turnId)?.requestId,issue.requestId);
+    control(a,id,'add','Check the revised result');
+    await until(()=>l.task(id).progress==='examined 2');
+    assert.equal(l.task(id).interventions.at(-1)?.outcome,'delivered');
+    assert.deepEqual(l.task(id).pendingQuestions,[issue.requestId]);
+    assert.equal(app.decisions.get(issue.requestId)?.revision,issue.revision);
+    assert.equal(app.decisions.commandFor(issue.requestId,a),undefined);
+    assert.ok(app.decisions.commandFor(issue.requestId,b)?.question);
+    const answer = (key:string) => w.command({kind:'review_worker',sessionId:b,id:key,taskId:id,
+      ...(version!==undefined && {version}),action:'answer_worker',text:'include'},
+      {member:l.bot(bob.memberId!),turnId,basedOn:[]});
+    const receipt = answer('reviewAnswer');
+    assert.equal(receipt.version,2);
+    assert.deepEqual(answer('reviewAnswer'),receipt);
+    assert.throws(()=>answer('reviewAgain'),/stale_request/);
+    await app.sweep();
+    await until(()=>l.task(id).status==='submitted');
+    assert.equal(w.read(bob.memberId!,id,1).markdown,'include');
+    assert.deepEqual(l.task(id).pendingQuestions,[]);
+    assert.equal(history(a).filter(q=>q.requestId===issue.requestId && q.actor==='member').length,1);
+    assert.equal(l.task(id).commandPolicy,undefined);
+  });
+}
+
 test('a queued owner review does not time out during an unrelated chat, only after its own turn starts',async t=>{
   let now = Date.now();
   const {app,a,task,pending,related,chat,state,l,store} = project(t,{harness:{},clock:()=>now});

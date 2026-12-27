@@ -124,12 +124,15 @@ export class Decisions {
     if (worker.role === 'worker') {
       const t = this.l.current(worker.id);
       if (!t || t.id !== q.taskId || t.executorId !== worker.id || t.run !== q.run || t.stale ||
-          t.version !== q.taskVersion || t.stop || t.assignedBy !== owner.id || t.ownerId !== owner.id ||
+          t.stop || t.assignedBy !== owner.id || t.ownerId !== owner.id ||
           !sameScope(t.scope, worker.scope) || !['waiting', 'running'].includes(t.status)) return;
-      policy = t.commandPolicy;
+      // The Worker may still be reading the previous brief while an add is
+      // in flight. A consultation resolves one live question, not an operation.
       if (q.via === 'botmeld_consult' && q.request.kind === 'question' && q.request.routine &&
           q.request.questions.length === 1 && q.request.questions[0]?.id === 'answer')
         return { consult:true, personal:true, commandGrant:'work_preference', sessionId:owner.sessionId };
+      if (t.version !== q.taskVersion) return;
+      policy = t.commandPolicy;
     }
     if (q.request.kind !== 'approval') return;
     if (q.via === 'botmeld_ask' && q.request.directory && !q.request.directory.remote &&
@@ -178,7 +181,7 @@ export class Decisions {
   }
 
   // Never wait on a model before delivering a human-only request. The owner
-  // can decide exactly one live call, under the same grant and task version.
+  // can decide one live call. Approvals also require the same task version.
   private referee(q: RequestRecord, path: string[]) {
     const f = q.referral;
     if (!f || this.unavailable(f) || q.reason === 'manual_required') return;
