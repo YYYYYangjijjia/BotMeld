@@ -243,7 +243,7 @@ export type ProjectEntry = Extract<Results['projectFiles'], { items: unknown }>[
 export type FileLocation =
   | { projectId: string; folder?: string }
   | { memberId: string; generated?: string }
-  | { server: '1' };
+  | { server: '1' | 'hidden' };
 export async function readProjectFile(
   api: Api,
   location: FileLocation,
@@ -259,7 +259,7 @@ export async function readProjectFile(
     if (cachedOnly) throw Error('preview_not_cached');
     return downloadProjectFile(api, location, path, item, valid, progress);
   };
-  if (!item.revision) return download();
+  if (!item.revision || ('server' in location && location.server === 'hidden')) return download();
   return cachedPreview(
     api,
     ['file', location, path, item.revision],

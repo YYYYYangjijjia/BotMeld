@@ -25,7 +25,15 @@ type Result =
   | { items: Child[]; limited: boolean }
   | { text: string }
   | (ReadChunk & { content: string; bytes: number });
-const revision = (s: Stats) => digest([identity(s), s.size, s.mtimeMs, s.ctimeMs, s.nlink]);
+export const fileRevision = (s: Stats) => digest([identity(s), s.size, s.mtimeMs, s.ctimeMs, s.nlink]);
+
+// A device can opt into ordinary dotfiles without changing project, Bot or
+// Worker grants. Strip only a single leading dot, never traversal segments.
+export function deviceNameAllowed(name: string, hidden: boolean) {
+  if (displayable(name)) return true;
+  if (!hidden || !name.startsWith('.') || !displayable(name.slice(1))) return false;
+  return /^\.(?:gitignore|gitattributes|gitkeep|editorconfig|dockerignore|prettierignore|ignore|npmignore|eslintignore|notes|docs|assets|images|work|archive|drafts)$/i.test(name);
+}
 
 // The browser remains manager-only. The agent broker separately checks grants
 // against this same set of pinned roots on every call.
@@ -100,7 +108,7 @@ export function serverFolders(input: string, reserved: string[], writeRoots = ''
     get enabled() {
       return folders.size > 0;
     },
-    async browse(path: string, chunk?: ReadChunk, owner = true): Promise<Result> {
+    async browse(path: string, chunk?: ReadChunk, owner = true, hidden = false): Promise<Result> {
       if (!path && !chunk)
         return {
           items: [...folders.keys()]
@@ -127,6 +135,7 @@ export function serverFolders(input: string, reserved: string[], writeRoots = ''
         chunk,
         'projects',
         pins,
+        undefined, hidden,
       );
       if ('items' in result)
         result.items = result.items.filter((item) => !denied(join(folder.root, ...parts, item.name)));
@@ -141,7 +150,7 @@ export function serverFolders(input: string, reserved: string[], writeRoots = ''
 // redirect a preview outside the workspace. No caller-selected base path.
 export function projectFiles(
   root: string, projectId: string, path: string, externalId?: string, chunk?: ReadChunk,
-  group?: 'projects' | 'bots', pins?: ReadonlyMap<string, string>,
+  group?: 'projects' | 'bots', pins?: ReadonlyMap<string, string>, detail?: undefined, hidden?: boolean,
 ): Promise<Result>;
 export function projectFiles(
   root: string, projectId: string, path: string, externalId: string | undefined, chunk: undefined,
@@ -156,13 +165,14 @@ export async function projectFiles(
   group: 'projects' | 'bots' = 'projects',
   pins?: ReadonlyMap<string, string>,
   detail?: 'file' | 'thumbnail',
+  hidden = false,
 ): Promise<Result | FileDetail> {
   const parts = path ? path.split('/') : [];
   if (
     (detail && !path) || path.length > 1300 ||
     parts.length > 18 ||
     (!externalId && parts[0] === 'reports') ||
-    parts.some((n) => !displayable(n)) ||
+    parts.some((n) => !deviceNameAllowed(n, hidden)) ||
     (chunk &&
       (!path ||
         !Number.isSafeInteger(chunk.offset) ||
@@ -205,20 +215,20 @@ export async function projectFiles(
       }
       if (!last || !info.isFile() || info.nlink !== 1) throw new Fault('project_file_unavailable', 404);
       if (detail) {
-        const item = { name, folder: false, bytes: info.size, updatedAt: Math.floor(info.mtimeMs), revision: revision(info) };
+        const item = { name, folder: false, bytes: info.size, updatedAt: Math.floor(info.mtimeMs), revision: fileRevision(info) };
         const thumb = detail === 'thumbnail' ? await thumbnail(child, name, info.size) : undefined;
-        if (revision(await child.stat()) !== item.revision) throw new Fault('project_file_changed', 409);
+        if (fileRevision(await child.stat()) !== item.revision) throw new Fault('project_file_changed', 409);
         return { item, thumbnail: thumb };
       }
       // Open and authorize each chunk independently. A rename or in-place edit
       // must invalidate the reader, including one racing this individual read.
       if (chunk) {
         if (info.size > maxDownload) throw new Fault('project_file_too_large', 409);
-        if (revision(info) !== chunk.revision || chunk.offset >= Math.max(1, info.size))
+        if (fileRevision(info) !== chunk.revision || chunk.offset >= Math.max(1, info.size))
           throw new Fault('project_file_changed', 409);
         const bytes = Buffer.alloc(Math.min(info.size - chunk.offset, maxBytes));
         const { bytesRead } = await child.read(bytes, 0, bytes.length, chunk.offset);
-        if (bytesRead !== bytes.length || revision(await child.stat()) !== chunk.revision)
+        if (bytesRead !== bytes.length || fileRevision(await child.stat()) !== chunk.revision)
           throw new Fault('project_file_changed', 409);
         return { ...chunk, bytes: info.size, content: bytes.toString('base64') };
       }
@@ -242,7 +252,7 @@ export async function projectFiles(
         break;
       }
       if (
-        !displayable(row.name) ||
+        !deviceNameAllowed(row.name, hidden) ||
         (!externalId && !path && row.name === 'reports') ||
         (!row.isDirectory() && !row.isFile())
       )
@@ -260,7 +270,7 @@ export async function projectFiles(
         folder: info.isDirectory(),
         bytes: info.size,
         updatedAt: Math.floor(info.mtimeMs),
-        revision: info.isFile() ? revision(info) : undefined,
+        revision: info.isFile() || pins ? fileRevision(info) : undefined,
       });
     }
     items.sort((a, b) => Number(b.folder) - Number(a.folder) || a.name.localeCompare(b.name));

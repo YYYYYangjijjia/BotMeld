@@ -6,12 +6,13 @@ import { useAction, useRead, useUI } from './context.ts';
 import { Empty, Field, Icon, Loading, Time } from './shared.tsx';
 import { ModelPicker } from './Preferences.tsx';
 import type { Choice } from './presets.ts';
+import { MemberMemories, NoteInfo } from './MemberMemories.tsx';
 import './memory.css';
 
 type Note = Results['memory']['items'][number];
 type Dream = NonNullable<Results['memory']['dream']>;
 type Candidate = Dream['pending'][number];
-type Draft = { note?: Note; text: string; visibility: Note['visibility']; core?: boolean };
+type Draft = { title?: string; tags?: string; note?: Note; text: string; visibility: Note['visibility']; core?: boolean };
 
 const status = translated({
   idle: '尚未整理',
@@ -340,6 +341,73 @@ export function Memory({ worker }: { worker?: { botId: string; taskId: string } 
     await api.post('saveMemory', { ...subject, ...p });
     query.retry();
   };
+  const indexed = !!query.value?.memberIndex && !project && !worker;
+  const extra = <>
+      {enabled && !worker && !project && bot?.scope.kind === 'private' && <SharedNotes />}
+      {dream && (
+        <DreamReview worker={!!worker} dream={dream} disabled={locked || !!draft} save={(p) => void run(() => save(p))} />
+      )}
+  </>;
+  const render = (n: Note) => (
+    <article key={n.id}>
+      {enabled &&
+        (n.source?.valid === false ? (
+          <small className="caution">{tr('来源已变更，已停止检索')}</small>
+        ) : (
+          <small>{n.core && <b>{tr('核心记忆')} · </b>}{labels[n.visibility]}</small>
+        ))}
+      <p className="plain">{n.text}</p>
+      {indexed && <NoteInfo note={n} />}
+      {n.source && (
+        <small>
+          {n.source.automatic ? tr('自动采纳') : tr('已采纳')} ·{' '}
+          {!worker && project ? tr('共享板决策') : tr('你的消息')} · <Time at={n.source.at} /> · v
+          {n.source.version}
+        </small>
+      )}
+      <div className="row">
+        <Time at={n.updatedAt} full />
+        <span className="fill" />
+        {n.source && n.version === 1 && (
+          <Icon
+            icon={Undo2}
+            label={tr('撤销采纳')}
+            size={14}
+            disabled={!!draft || locked}
+            onClick={() =>
+              void run(
+                () => save({ action: 'undo', memoryId: n.id, version: n.version }),
+                tr('已撤销采纳'),
+              )
+            }
+          />
+        )}
+        <Icon
+          icon={Pencil}
+          size={14}
+          label={tr('编辑笔记')}
+          disabled={!!draft || locked || n.source?.valid === false}
+          onClick={() => edit({ note: n, title: n.customTitle ? n.title : '', tags: n.tags, text: n.text, visibility: n.visibility ?? 'human', core: n.core })}
+        />
+        <Icon
+          icon={Trash2}
+          size={14}
+          label={tr('删除笔记')}
+          disabled={!!draft || locked}
+          onClick={() =>
+            open({
+              kind: 'confirm',
+              title: tr('删除笔记？'),
+              description: n.text,
+              action: tr('删除'),
+              danger: true,
+              onConfirm: () => save({ memoryId: n.id, version: n.version, remove: true }),
+            })
+          }
+        />
+      </div>
+    </article>
+  );
   return (
     <section className="group notes">
       <div className="section-title">
@@ -375,6 +443,7 @@ export function Memory({ worker }: { worker?: { botId: string; taskId: string } 
             void run(async () => {
               await save({
                 text: draft.text.trim(),
+                ...(indexed && {title: draft.title?.trim() || '', tags: draft.tags?.trim() || ''}),
                 memoryId: note?.id,
                 version: note?.version,
                 visibility: enabled ? draft.visibility : undefined,
@@ -384,6 +453,10 @@ export function Memory({ worker }: { worker?: { botId: string; taskId: string } 
             }, tr('笔记已保存'));
           }}
         >
+          {indexed && <Field label={tr('记忆标题')}>
+            <input maxLength={48} value={draft.title ?? ''} placeholder={tr('留空时从正文提取')}
+              disabled={busy} onChange={e => edit({...draft,title:e.target.value})}/>
+          </Field>}
           <Field label={note ? tr('编辑笔记') : tr('新笔记')}>
             <textarea
               rows={4}
@@ -394,6 +467,10 @@ export function Memory({ worker }: { worker?: { botId: string; taskId: string } 
               onChange={(e) => edit({ ...draft, text: e.target.value })}
             />
           </Field>
+          {indexed && <Field label={tr('标签')}>
+            <input maxLength={100} value={draft.tags ?? ''} placeholder={tr('最多 3 个，用逗号分隔')}
+              disabled={busy} onChange={e => edit({...draft,tags:e.target.value})}/>
+          </Field>}
           {enabled && (
             <Field label={tr('检索范围')}>
               <Visibility
@@ -434,75 +511,13 @@ export function Memory({ worker }: { worker?: { botId: string; taskId: string } 
           </div>
         </form>
       )}
-      {enabled && !worker && !project && bot?.scope.kind === 'private' && <SharedNotes />}
-      {dream && (
-        <DreamReview worker={!!worker} dream={dream} disabled={locked || !!draft} save={(p) => void run(() => save(p))} />
-      )}
-      {!notes ? (
-        <Loading {...query} />
-      ) : !notes.length && !draft && !dream?.pending.length ? (
-        <Empty>{tr('还没有笔记')}</Empty>
-      ) : (
-        notes.map((n) => (
-          <article key={n.id}>
-            {enabled &&
-              (n.source?.valid === false ? (
-                <small className="caution">{tr('来源已变更，已停止检索')}</small>
-              ) : (
-                <small>{n.core && <b>{tr('核心记忆')} · </b>}{labels[n.visibility]}</small>
-              ))}
-            <p className="plain">{n.text}</p>
-            {n.source && (
-              <small>
-                {n.source.automatic ? tr('自动采纳') : tr('已采纳')} ·{' '}
-                {!worker && project ? tr('共享板决策') : tr('你的消息')} · <Time at={n.source.at} /> · v
-                {n.source.version}
-              </small>
-            )}
-            <div className="row">
-              <Time at={n.updatedAt} full />
-              <span className="fill" />
-              {n.source && n.version === 1 && (
-                <Icon
-                  icon={Undo2}
-                  label={tr('撤销采纳')}
-                  size={14}
-                  disabled={!!draft || locked}
-                  onClick={() =>
-                    void run(
-                      () => save({ action: 'undo', memoryId: n.id, version: n.version }),
-                      tr('已撤销采纳'),
-                    )
-                  }
-                />
-              )}
-              <Icon
-                icon={Pencil}
-                size={14}
-                label={tr('编辑笔记')}
-                disabled={!!draft || locked || n.source?.valid === false}
-                onClick={() => edit({ note: n, text: n.text, visibility: n.visibility ?? 'human', core: n.core })}
-              />
-              <Icon
-                icon={Trash2}
-                size={14}
-                label={tr('删除笔记')}
-                disabled={!!draft || locked}
-                onClick={() =>
-                  open({
-                    kind: 'confirm',
-                    title: tr('删除笔记？'),
-                    description: n.text,
-                    action: tr('删除'),
-                    danger: true,
-                    onConfirm: () => save({ memoryId: n.id, version: n.version, remove: true }),
-                  })
-                }
-              />
-            </div>
-          </article>
-        ))
-      )}
+      {indexed && notes && notes.length ? (
+        <MemberMemories key={bot!.id} notes={notes} render={render} extra={extra} disabled={!!draft}/>
+      ) : <>
+        {extra}
+        {!notes ? <Loading {...query} /> : !notes.length && !draft && !dream?.pending.length
+          ? <Empty>{tr('还没有笔记')}</Empty> : notes.map(render)}
+      </>}
     </section>
   );
 }

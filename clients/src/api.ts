@@ -82,6 +82,7 @@ export type Home = Snapshot & {
   generatedImages?: boolean;
   serverFolders?: boolean;
   directoryAccess?: boolean;
+  serverFileMode?: 'read' | 'manage';
   protectedServices?: { version: number; revision: number; pending: number };
   serverVersion?: string;
   memoryTools?: boolean;
@@ -160,6 +161,7 @@ export type Results = {
   presets: ReturnType<Runtime['presets']['read']>;
   savePresets: ReturnType<Runtime['presets']['read']>;
   directories: ReturnType<NonNullable<Runtime['directories']>['read']>;
+  manageFile: { ok: boolean };
   saveDirectory: ReturnType<NonNullable<Runtime['directories']>['save']>;
   harness: HarnessView;
   saveHarness: HarnessView;

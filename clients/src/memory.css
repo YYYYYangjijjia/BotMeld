@@ -64,3 +64,62 @@
   border-top: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
+
+.notes .note-launch, .notes .member-note > summary, .notes .note-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.notes .note-launch {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--muted);
+  background: var(--soft);
+}
+.notes .note-launch small { margin-inline-start: auto; }
+.notes .note-group { margin-top: 18px; }
+.notes .note-group h4 { margin: 0 0 5px; font-size: 13px; font-weight: 600; }
+.notes .member-note { border-bottom: 1px solid var(--line); }
+.notes .member-note > summary {
+  list-style: none;
+  min-height: 40px;
+  cursor: pointer;
+  padding-block: 8px;
+}
+.notes .member-note > summary::-webkit-details-marker { display: none; }
+.notes .member-note > summary svg { flex: none; color: var(--muted); }
+.notes .member-note:not([open]) > summary svg { transform: rotate(-90deg); }
+.notes .member-note > summary span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.notes .member-note:not([open]) > summary span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.notes .member-note > summary small { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.notes .member-note[open] > summary span { font-weight: 600; }
+.notes .member-note > article { border: 0; padding: 0 0 10px 22px; overflow-wrap: anywhere; }
+.notes .member-note p { margin-block: 6px; white-space: pre-wrap; }
+.note-info { display: grid; gap: 4px; margin-top: 8px; }
+.notes .note-tools { margin: 12px 0 4px; }
+.notes .note-tools input { min-width: 0; flex: 1; }
+.notes .note-tools select { max-width: 60%; width: auto; }
+.notes .note-tools .link { min-width: 34px; justify-content: center; }
+.note-filters {
+  margin: 10px 0;
+  border-radius: 12px;
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%, 125px),1fr));
+  background: var(--soft);
+}
+.note-filters > label:first-child { display: flex; gap: 6px; align-items: center; }
+.note-filters :is(.field,input[type=date],select) { min-width: 0; max-width: 100%; }
+.note-filters input[type=date] { width: 100%; padding-inline: 6px; }
+@media (hover:hover) {
+  .notes .note-launch:hover, .notes .member-note > summary:hover span { color: var(--accent); }
+}
+@media (pointer:coarse) {
+  .notes .member-note > summary, .notes .note-launch, .notes .note-tools .link { min-height: 44px; }
+  .notes .note-tools .link { min-width: 44px; }
+}

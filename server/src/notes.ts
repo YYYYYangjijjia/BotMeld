@@ -6,7 +6,7 @@ import type { Entry, State } from './store.ts';
 import type { Independent } from './independent.ts';
 import { localTool } from './work/tools.ts';
 import { coreBudget, coreText, Dreams } from './dreams.ts';
-import { membership, memoryTools, visibility, workerMemory, type Note } from './recall.ts';
+import { membership, memoryTools, noteTitle, visibility, workerMemory, type Note } from './recall.ts';
 import { restricted } from './history.ts';
 
 // At most one member and one project scope. The serialized bound also
@@ -21,6 +21,7 @@ type Proposal = {
   sourceVersion: number;
   // Missing self on pre-upgrade proposals always means project.
   self?: true;
+  title?: string;
   projectId?: string;
   botId: string;
   epoch: number;
@@ -28,6 +29,19 @@ type Proposal = {
   target?: { memoryId: string; version: number };
   status: 'pending' | 'dismissed' | 'saved' | 'undone';
 };
+
+function shortTitle(value: unknown) {
+  const title = inputText(value, 48).trim();
+  if (/[\r\n\u202a-\u202e\u2066-\u2069]/u.test(title) || restricted.test(title)) throw new Fault('invalid_text', 400);
+  return title;
+}
+
+function noteTags(value: unknown) {
+  if (typeof value !== 'string' || value.length > 100) throw new Fault('invalid_text', 400);
+  const tags = [...new Set(value.split(/[,，]/u).map(v => v.trim()).filter(Boolean))];
+  if (tags.length > 3 || tags.some(v => v.length > 24)) throw new Fault('invalid_text', 400);
+  return tags.map(shortTitle).join(',');
+}
 
 function deviceCommand(value: unknown) {
   const id = safeId(value);
@@ -53,8 +67,10 @@ export class Notes {
     return this.work.ledger;
   }
   readonly dreams: Dreams;
+  private readonly clock: () => number;
   constructor(work: WorkService, clock: () => number, engine: ConstructorParameters<typeof Dreams>[2]) {
     this.work = work;
+    this.clock = clock;
     const { ledger } = work;
     ledger.store.transaction(() => {
       ledger.db.exec(`CREATE TABLE IF NOT EXISTS notes(
@@ -66,7 +82,20 @@ export class Notes {
           ALTER TABLE notes ADD COLUMN origin TEXT;`);
       if (!ledger.db.prepare("SELECT 1 FROM pragma_table_info('notes') WHERE name='core'").get())
         ledger.db.exec('ALTER TABLE notes ADD COLUMN core INTEGER NOT NULL DEFAULT 0');
-      ledger.db.exec(`CREATE INDEX IF NOT EXISTS core_notes ON notes(scope,id) WHERE core=1;
+      if (!ledger.db.prepare("SELECT 1 FROM pragma_table_info('notes') WHERE name='title'").get())
+        ledger.db.exec(`ALTER TABLE notes ADD COLUMN title TEXT;
+          ALTER TABLE notes ADD COLUMN tags TEXT NOT NULL DEFAULT '';
+          ALTER TABLE notes ADD COLUMN createdBy TEXT NOT NULL DEFAULT 'legacy';
+          ALTER TABLE notes ADD COLUMN editedBy TEXT;
+          DROP TRIGGER IF EXISTS member_memory_changed;`);
+      ledger.db.exec(`CREATE TABLE IF NOT EXISTS note_reads(
+          scope TEXT NOT NULL,id TEXT NOT NULL,readCount INTEGER NOT NULL,lastReadAt INTEGER NOT NULL,
+          lastTurn TEXT NOT NULL,PRIMARY KEY(scope,id)
+        ) STRICT;
+        CREATE TRIGGER IF NOT EXISTS forget_note_reads AFTER DELETE ON notes BEGIN
+          DELETE FROM note_reads WHERE scope=OLD.scope AND id=OLD.id;
+        END;
+        CREATE INDEX IF NOT EXISTS core_notes ON notes(scope,id) WHERE core=1;
         CREATE TABLE IF NOT EXISTS memory_proposals(
           id TEXT PRIMARY KEY, session TEXT NOT NULL, data TEXT NOT NULL
         ) STRICT;
@@ -74,7 +103,7 @@ export class Notes {
           scope TEXT NOT NULL, id TEXT NOT NULL, proposal TEXT NOT NULL, previous TEXT NOT NULL,
           PRIMARY KEY(scope,id)
         ) STRICT;
-        CREATE TRIGGER IF NOT EXISTS member_memory_changed AFTER UPDATE ON notes BEGIN
+        CREATE TRIGGER IF NOT EXISTS member_memory_changed AFTER UPDATE OF text,version,origin,visibility,core,updatedAt ON notes BEGIN
           DELETE FROM member_memory_undo WHERE scope=OLD.scope AND id=OLD.id;
         END;
         CREATE TRIGGER IF NOT EXISTS member_memory_removed AFTER DELETE ON notes BEGIN
@@ -83,12 +112,14 @@ export class Notes {
         CREATE TABLE IF NOT EXISTS core_receipts(
           target TEXT PRIMARY KEY, revision TEXT NOT NULL
         ) STRICT;`);
+      if (!ledger.db.prepare("SELECT 1 FROM pragma_table_info('member_memory_undo') WHERE name='title'").get())
+        ledger.db.exec('ALTER TABLE member_memory_undo ADD COLUMN title TEXT');
     });
     this.dreams = new Dreams(ledger, clock, engine);
   }
 
   tools(state: State) {
-    return memoryTools(this.work, state, (origin) => !!this.dreams.source(origin)?.valid);
+    return memoryTools(this.work, state, (origin) => !!this.dreams.source(origin)?.valid, this.clock);
   }
   private proposal(session: string, id: string): Proposal | undefined {
     const row = this.ledger.db.prepare('SELECT data FROM memory_proposals WHERE id=? AND session=?').get(id, session);
@@ -133,7 +164,7 @@ export class Notes {
       const current = p.self && p.status === 'saved' ? this.previous(scope, this.saved(p)) !== undefined : undefined;
       // An older client would otherwise show a personal draft as a project write.
       return [{ ...p, projectId: p.self ? undefined : p.projectId, previous, outdated, ...(current !== undefined && {current}),
-        text: outdated ? '' : p.text }];
+        ...(outdated && {title: undefined}), text: outdated ? '' : p.text }];
     });
   }
   // A single undo snapshot exists only until the next write, including device
@@ -143,15 +174,18 @@ export class Notes {
     const scope = this.scope(p);
     const { memoryId } = this.saved(p);
     if (!p.target) {
-      db.prepare("INSERT INTO notes(scope,id,text,updatedAt,version,visibility,core) VALUES(?,?,?,?,1,'scope',0)")
-        .run(scope, memoryId, p.text, at);
+      db.prepare("INSERT INTO notes(scope,id,text,updatedAt,version,visibility,core,title,createdBy) VALUES(?,?,?,?,1,'scope',0,?,'bot')")
+        .run(scope, memoryId, p.text, at, p.title ?? null);
       return;
     }
     const previous = this.previous(scope, p.target);
     if (previous === undefined) stale();
-    db.prepare('UPDATE notes SET text=?,updatedAt=?,version=version+1 WHERE scope=? AND id=? AND version=?')
-      .run(p.text, at, scope, memoryId, p.target.version);
-    if (p.self) db.prepare('INSERT INTO member_memory_undo VALUES(?,?,?,?)').run(scope, memoryId, p.id, previous);
+    const oldTitle = db.prepare('SELECT title FROM notes WHERE scope=? AND id=?').get(scope, memoryId)!.title;
+    db.prepare(`UPDATE notes SET text=?,title=coalesce(?,title),editedBy='bot',updatedAt=?,version=version+1
+      WHERE scope=? AND id=? AND version=?`)
+      .run(p.text, p.title ?? null, at, scope, memoryId, p.target.version);
+    if (p.self) db.prepare('INSERT INTO member_memory_undo(scope,id,proposal,previous,title) VALUES(?,?,?,?,?)')
+      .run(scope, memoryId, p.id, previous, oldTitle ?? null);
   }
   private undo(p: Proposal, at: number) {
     const { db } = this.ledger;
@@ -161,11 +195,11 @@ export class Notes {
     if (!p.target) {
       return !!db.prepare('DELETE FROM notes WHERE scope=? AND id=? AND version=1').run(scope, memoryId).changes;
     }
-    const backup = db.prepare('SELECT previous FROM member_memory_undo WHERE scope=? AND id=? AND proposal=?')
+    const backup = db.prepare('SELECT previous,title FROM member_memory_undo WHERE scope=? AND id=? AND proposal=?')
       .get(scope, memoryId, p.id);
     if (!backup) return false;
-    return !!db.prepare('UPDATE notes SET text=?,updatedAt=?,version=version+1 WHERE scope=? AND id=? AND version=?')
-      .run(String(backup.previous), at, scope, memoryId, version).changes;
+    return !!db.prepare(`UPDATE notes SET text=?,title=?,editedBy='human',updatedAt=?,version=version+1 WHERE scope=? AND id=? AND version=?`)
+      .run(String(backup.previous), backup.title ?? null, at, scope, memoryId, version).changes;
   }
   private resolve(input: Dict) {
     fields(input, ['id', 'action', 'sessionId', 'proposalId', 'decision']);
@@ -197,7 +231,7 @@ export class Notes {
       if (approving) this.apply(p, at);
       if (undo && !this.undo(p, at)) stale();
       // Confirm only the immutable draft. A second device cannot rewrite or revive it.
-      db.prepare('UPDATE memory_proposals SET data=? WHERE id=?').run(JSON.stringify({ ...p, status, text: '' }), p.id);
+      db.prepare('UPDATE memory_proposals SET data=? WHERE id=?').run(JSON.stringify({ ...p, status, text: '', title: undefined }), p.id);
       store.finish(id, { value: { sessionId, id } });
       return { ok: true };
     });
@@ -213,6 +247,7 @@ export class Notes {
       'Save a requested fact or preference. scope=self for this Bot, project only for shared project decisions. For edits pass memoryId and version from memory_read. Use review=true for suggestions or uncertainty. Only saved means written. On pending use the confirmation card. No secrets or grants.',
       {
         scope: { type: 'string', enum: ['self', 'project'] },
+        title: { type: 'string', maxLength: 48, description: 'Optional short title for self memory only.' },
         text: { type: 'string', maxLength: 1200 }, review: { type: 'boolean' },
         memoryId: { type: 'string' }, version: { type: 'integer', minimum: 1 },
       },
@@ -249,6 +284,8 @@ export class Notes {
         const original = context();
         const { source, projectId, botId, self } = original;
         const text = inputText(args.text, 1200).trim();
+        if (!self && args.title !== undefined) throw new Fault('invalid_scope', 400);
+        const title = args.title === undefined ? undefined : shortTitle(args.title);
         if (restricted.test(text) || restricted.test(source.text) || /[\u202a-\u202e\u2066-\u2069]/u.test(text))
           throw new Fault('memory_unavailable', 403);
         if ((args.review !== undefined && typeof args.review !== 'boolean') ||
@@ -283,10 +320,10 @@ export class Notes {
           const { messageId, version } = source.ref;
           const { command } = writeIds(state.id, messageId, version);
           const { scope, sid } = this.target(self ? { botId } : { projectId });
-          const receipt = store.reserve(command, state.id, digest([scope, botId, text, ...(target ? [target] : [])]));
+          const receipt = store.reserve(command, state.id, digest([scope, botId, text, ...(title ? [title] : []), ...(target ? [target] : [])]));
           const draft: Proposal = {
             id: command, messageId, sourceVersion: version, projectId, botId, epoch: original.epoch,
-            ...(self && { self: true }), text, target, status: approved ? 'saved' : 'pending',
+            ...(self && { self: true }), title, text, target, status: approved ? 'saved' : 'pending',
           };
           const saved = this.saved(draft);
           if (receipt) {
@@ -300,7 +337,7 @@ export class Notes {
             if (target && this.previous(scope, target) === undefined) stale();
             if (!approved || self)
               db.prepare('INSERT INTO memory_proposals VALUES(?,?,?)').run(command, state.id,
-                JSON.stringify({ ...draft, text: approved ? '' : text }));
+                JSON.stringify({ ...draft, text: approved ? '' : text, title: approved ? undefined : title }));
             if (approved) {
               const { at } = store.append(sid, {
                 type: 'session.memory', scope, memoryId: saved.memoryId, botId, source: source.ref,
@@ -410,18 +447,24 @@ export class Notes {
     }
     const rows = this.ledger.db
       .prepare(
-        `SELECT id,text,updatedAt,version,visibility,origin,core FROM notes WHERE scope=? AND (? OR visibility='grant') ORDER BY updatedAt DESC,rowid DESC`,
+        `SELECT n.id,n.text,n.updatedAt,n.version,n.visibility,n.origin,n.core,n.title,n.tags,n.createdBy,n.editedBy,
+          coalesce(r.readCount,0) readCount,r.lastReadAt FROM notes n LEFT JOIN note_reads r USING(scope,id)
+          WHERE n.scope=? AND (? OR n.visibility='grant') ORDER BY n.updatedAt DESC,n.rowid DESC`,
       )
-      .all(scope, Number(epoch === undefined)) as (Note & { core: number })[];
+      .all(scope, Number(epoch === undefined)) as (Note & { core: number; readCount: number; lastReadAt: number | null })[];
     const items = rows
       .map(({ origin, core, ...n }) => ({
         ...n,
+        title: n.title ?? noteTitle(n.text),
+        customTitle: !!n.title,
+        createdBy: origin ? 'dream' as const : n.createdBy,
         core: !!core,
         source: origin ? this.dreams.source(origin) : undefined,
       }))
       .filter((n) => epoch === undefined || n.source?.valid !== false);
     return {
       items,
+      memberIndex: scope.startsWith('bot:'),
       epoch,
       coreBudget: epoch === undefined && input.details === '1' ? coreBudget : undefined,
       dream: epoch === undefined && input.details === '1' ? this.dreams.list(target) : undefined,
@@ -435,6 +478,8 @@ export class Notes {
       'projectId',
       'botId',
       'action',
+      'title',
+      'tags',
       'text',
       'memoryId',
       'version',
@@ -475,6 +520,8 @@ export class Notes {
           'projectId',
           'botId',
           'taskId',
+          'title',
+          'tags',
           'text',
           'memoryId',
           'version',
@@ -486,6 +533,10 @@ export class Notes {
           throw new Fault('invalid_request', 400);
         if (creating && (input.remove || input.version !== undefined))
           throw new Fault('invalid_request', 400);
+        if ((input.tags !== undefined || input.title !== undefined) && (!scope.startsWith('bot:') || input.remove))
+          throw new Fault('invalid_scope', 400);
+        const title = input.title === undefined || input.title === '' ? null : shortTitle(input.title);
+        const tags = input.tags === undefined ? null : noteTags(input.tags);
         const text = input.remove ? '' : inputText(input.text, 6000).trim();
         if (input.taskId !== undefined && input.core) throw new Fault('invalid_scope',400);
         const access = input.visibility === undefined ? null : visibility(input.visibility, scope);
@@ -509,8 +560,9 @@ export class Notes {
         }
         if (creating)
           db.prepare(
-            'INSERT INTO notes(scope,id,text,updatedAt,version,visibility,core) VALUES(?,?,?,?,1,?,?)',
-          ).run(scope, id, text, at, access ?? 'human', Number(core));
+            `INSERT INTO notes(scope,id,text,updatedAt,version,visibility,core,title,tags,createdBy)
+              VALUES(?,?,?,?,1,?,?,?,?,'human')`,
+          ).run(scope, id, text, at, access ?? 'human', Number(core), title, tags ?? '');
         else {
           const v = positive(input.version);
           const origin = db.prepare('SELECT origin FROM notes WHERE scope=? AND id=?').get(scope, id)?.origin;
@@ -520,10 +572,11 @@ export class Notes {
             ? db.prepare('DELETE FROM notes WHERE scope=? AND id=? AND version=?').run(scope, id, v)
             : db
                 .prepare(
-                  `UPDATE notes SET text=?,updatedAt=?,version=version+1,visibility=coalesce(?,visibility),core=?
+                  `UPDATE notes SET text=?,updatedAt=?,version=version+1,visibility=coalesce(?,visibility),core=?,
+                  title=CASE WHEN ? THEN ? ELSE title END,tags=coalesce(?,tags),editedBy='human'
                 WHERE scope=? AND id=? AND version=?`,
                 )
-                .run(text, at, access, Number(core), scope, id, v);
+                .run(text, at, access, Number(core), Number(input.title !== undefined), title, tags, scope, id, v);
           if (!result.changes) throw new Fault('stale_memory', 409);
         }
       }

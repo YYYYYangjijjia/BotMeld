@@ -6,6 +6,8 @@ import {
   fsyncSync,
   linkSync,
   lstatSync,
+  mkdirSync,
+  rmdirSync,
   openSync,
   renameSync,
   unlinkSync,
@@ -18,7 +20,7 @@ import { administrator, type Peer } from './devices.ts';
 import { digest, Fault, inputText, safeId, type Dict } from './common.ts';
 import type { Runtime } from './runtime.ts';
 import type { State } from './store.ts';
-import { projectFiles, type serverFolders } from './project-files.ts';
+import { deviceNameAllowed, fileRevision, projectFiles, type serverFolders } from './project-files.ts';
 import {
   directory,
   displayable,
@@ -50,13 +52,13 @@ function parts(value: unknown) {
 
 // No shell, absolute names or paths returned by an engine. The parent is
 // pinned throughout the operation. Create without replacing an existing name.
-function writeText(parent: string, name: string, content: string, revision: unknown) {
+function writeText(parent: string, name: string, content: string, revision: unknown, device = false) {
   const path = join(parent, name);
   const info = lstatSync(path, { throwIfNoEntry: false });
   if (info && (!info.isFile() || !trusted(info) || info.nlink !== 1 || info.size > limit)) throw blocked();
   const bytes = info && readSmall(path, limit);
   if (bytes && (bytes.includes(0) || !Buffer.from(bytes.toString('utf8')).equals(bytes))) throw blocked();
-  const before = bytes && digest(bytes.toString('base64'));
+  const before = device && info ? fileRevision(info) : bytes && digest(bytes.toString('base64'));
   if (
     content.includes('\0') ||
     Buffer.byteLength(content) > limit ||
@@ -119,6 +121,79 @@ export class DirectoryAccess {
   private get ledger() {
     return this.app.work.ledger;
   }
+  // A device operation is never delegated to a model. Each operation is
+  // synchronous after HTTP reauthentication, including the final commit.
+  manageFile(input: unknown, peer: Peer) {
+    if (!peer.owner || peer.id === administrator.id) throw new Fault('device_owner_required', 403);
+    fields(input, ['action','path','revision','name','content','confirmed']);
+    const action = oneOf(input.action, ['create','mkdir','edit','rename','remove'] as const);
+    const path = inputText(input.path,1300);
+    const [key, ...rest] = path.split('/');
+    const root = this.roots.folders.get(key!);
+    const name = rest.pop();
+    if (!root || !name || rest.length >= 18 || ![...rest,name].every(n => deviceNameAllowed(n,true)))
+      throw blocked();
+    const base = join(root.root, ...rest);
+    const protect = (entry: string) => {
+      const abs = join(base,entry);
+      if (this.roots.denied(abs) || within(abs,source) || within(source,abs) ||
+          [...this.roots.folders.values()].some(r => within(r.root,abs)) ||
+          this.db.prepare("SELECT 1 FROM project_locations WHERE path=? OR instr(path,?||'/')=1").get(abs,abs))
+        throw blocked();
+    };
+    protect(name);
+    const next = action === 'rename' ? inputText(input.name,255) : undefined;
+    if (next) {
+      if (!deviceNameAllowed(next,true)) throw blocked();
+      protect(next);
+    }
+    const commit = (parent: string) => {
+      const target = join(parent,name);
+      const info = lstatSync(target,{throwIfNoEntry:false});
+      if (action === 'create' || action === 'mkdir') {
+        if (info || input.revision !== undefined) throw new Fault('project_file_changed',409);
+        if (action === 'mkdir') { mkdirSync(target,{mode:0o700}); return; }
+      } else {
+        if (!info || !trusted(info) || fileRevision(info) !== input.revision ||
+            !(info.isDirectory() || (info.isFile() && info.nlink === 1))) throw new Fault('project_file_changed',409);
+        if (action === 'remove') {
+          if (input.confirmed !== true) throw blocked();
+          // Never traverse a directory on delete. rmdir fails unless empty.
+          if (info.isDirectory()) rmdirSync(target);
+          else unlinkSync(target);
+          return;
+        }
+        if (!info.isFile()) throw blocked();
+        if (next) {
+          // A hard link cannot clobber an existing destination.
+          linkSync(target,join(parent,next));
+          unlinkSync(target);
+          return;
+        }
+      }
+      if (typeof input.content !== 'string') throw new Fault('invalid_text',400);
+      writeText(parent,name,input.content,input.revision,true);
+    };
+    const descend = (parent: string, depth: number): void => {
+      const child = rest[depth];
+      if (!child) return commit(parent);
+      const path = join(parent,child);
+      const stat = lstatSync(path);
+      const nested = [...this.roots.folders.values()].find(r => r.root === join(root.root,...rest.slice(0,depth+1)));
+      if (!stat.isDirectory() || !trusted(stat) || (nested && nested.identity !== identity(stat))) throw blocked();
+      withDirectory(path,identity(stat),fd => descend(fd,depth+1));
+    };
+    try {
+      withDirectory(root.root,root.identity,fd => descend(fd,0));
+      return {ok:true};
+    } catch (e) {
+      if (e instanceof Fault) throw e;
+      if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new Fault('project_file_changed',409);
+      if ((e as NodeJS.ErrnoException).code === 'ENOTEMPTY') throw new Fault('folder_not_empty',409);
+      throw new Fault('project_file_unavailable',404);
+    }
+  }
+
   private homePath(abs: string) {
     const home = homedir();
     const key = basename(home);

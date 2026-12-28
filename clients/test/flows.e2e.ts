@@ -5524,3 +5524,57 @@ test('desktop schedule entry is scoped to Bot work and never shown on project ta
   await entry.filter({hasText:'其他成员提醒'}).waitFor();
   assert.equal(await entry.count(),1);
 });
+
+test('member memory shelf and paired owner file actions stay scoped', {timeout:45000}, async t => {
+  const base = mkdtempSync(join(tmpdir(),'bm-owner-files-'));
+  const folder = join(base,'Lab');
+  mkdirSync(folder);
+  writeFileSync(join(folder,'.gitignore'),'temp');
+  t.after(()=>rmSync(base,{recursive:true,force:true}));
+  const {p,app,button,sid,tab,shot} = await open(t,[],false,folder);
+  const botId = app.work.ledger.actor(sid)!.id;
+  for(let i=0;i<11;i++) {
+    const {memoryId}=app.notes.save({botId, title:'周报规则 '+i, tags:'报告,格式', text:'项目资料正文 '+i,
+      visibility:i===0?'human':'scope'});
+    if(i>=8) app.store.db.prepare('INSERT INTO note_reads VALUES(?,?,?,?,?)').run('bot:'+botId,memoryId!,i,Date.now(),'fixture');
+  }
+  await p.locator('.who').click();
+  await tab('记忆').click();
+  const notes=p.locator('.notes:visible');
+  await notes.locator('.note-launch').waitFor();
+  assert.equal(await notes.locator('.member-note').count(),8);
+  assert.equal(await notes.locator('.member-note[open]').count(),0);
+  await notes.locator('.member-note summary').first().click();
+  await notes.getByText('主动读取 10 次',{exact:false}).waitFor();
+  await shot('memory-shelf');
+  await notes.locator('.note-launch').click();
+  await notes.getByLabel('检索记忆',{exact:true}).fill('资料正文 0');
+  assert.equal(await notes.locator('.member-note').count(),1);
+  await notes.locator('.member-note summary').click();
+  await notes.getByText('仅自己可见',{exact:true}).waitFor();
+  await notes.getByLabel('检索记忆',{exact:true}).fill('报告');
+  await button('筛选记忆').click();
+  await notes.getByLabel('记忆排序').selectOption('reads');
+  assert.equal(await notes.locator('.member-note summary span').first().innerText(),'周报规则 10');
+  await notes.getByLabel('只搜标题').check();
+  await notes.getByText('尚无匹配项').waitFor();
+  await button('清除筛选').click();
+  await shot('memory-find');
+  await tab('文件').click();
+  await button('服务器目录').click();
+  await p.locator('.right').getByText('Lab',{exact:true}).click();
+  await button('文件浏览选项').click();
+  await p.getByLabel('显示普通隐藏项').check();
+  await p.locator('.right').getByText('.gitignore',{exact:true}).waitFor();
+  await p.getByLabel('管理服务器文件').check();
+  await button('新建文本文件').click();
+  await p.getByLabel('文件名',{exact:true}).fill('demo.txt');
+  await p.getByLabel('文件内容',{exact:true}).fill('hello');
+  await p.locator('form.file-options button.primary').click();
+  await until(()=>existsSync(join(folder,'demo.txt')));
+  await p.getByLabel('选择要管理的文件').selectOption('demo.txt');
+  await button('编辑文件').click();
+  await p.getByLabel('文件内容',{exact:true}).fill('updated');
+  await p.locator('form.file-options button.primary').click();
+  await until(()=>readFileSync(join(folder,'demo.txt'),'utf8')==='updated');
+});

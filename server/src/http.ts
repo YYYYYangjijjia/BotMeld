@@ -244,9 +244,10 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
             searchParams.get('generated'), path, chunk);
         } else if (searchParams.has('server')) {
           if (!peer.manage) throw new Fault('device_admin_required', 403);
-          if (searchParams.get('server') !== '1' || !config.folders?.enabled)
+          const hidden = searchParams.get('server') === 'hidden';
+          if ((!hidden && searchParams.get('server') !== '1') || !config.folders?.enabled)
             throw new Fault('invalid_project_path', 400);
-          page = await config.folders.browse(path, chunk, !!peer.owner);
+          page = await config.folders.browse(path, chunk, !!peer.owner, hidden);
         } else if (searchParams.has('memberId')) {
           const member = app.work.ledger.member(safeId(searchParams.get('memberId')));
           page = await app.work.files.browseMember(member.scope, path, chunk);
@@ -279,7 +280,9 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       if (pathname === '/v1/snapshot') return json(response, 200, app.snapshot());
       if (pathname === '/v1/workspace') return json(response, 200, {
         usageStats: peer.manage,
-        ...workspace(app, peer.id), extensionPackages:peer.manage&&!!app.work.connections&&!!app.work.library, serviceMonitors:true, webSearchCn:peer.manage&&!!app.work.connections, connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, fileLinks: true, generatedImages: true, serverFolders: peer.manage && !!config.folders?.enabled,
+        ...workspace(app, peer.id),
+          serverFileMode: peer.manage && config.folders?.enabled ? (peer.owner && peer !== administrator ? 'manage' : 'read') : undefined,
+          extensionPackages:peer.manage&&!!app.work.connections&&!!app.work.library, serviceMonitors:true, webSearchCn:peer.manage&&!!app.work.connections, connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, fileLinks: true, generatedImages: true, serverFolders: peer.manage && !!config.folders?.enabled,
       });
       if (pathname === '/v1/attachments')
         return json(
@@ -316,6 +319,8 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       const data = await body(request);
       // A revoke may race a slow upload. Do not trust the check before await.
       recheck();
+      if (pathname === '/v1/project-files' && app.directories)
+        return json(response, 200, app.directories.manageFile(data, recheck()));
       if (pathname === '/v1/engine/reset') {
         if (!peer.manage) throw new Fault('device_admin_required', 403);
         const result = await app.redeemReset(data, recheck);

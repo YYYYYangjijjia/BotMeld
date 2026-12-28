@@ -159,6 +159,40 @@ test('iOS Bot appearance decodes every shape and accessory combination for Bots 
   }
 });
 
+test('iOS member memory titles, hidden notes and search controls fit a narrow panel', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const phone = await phoneFixture(t,s);
+  const {memberId:botId,sessionId} = s.cmd('alice','bot',{name:'Alice'});
+  await request(s.admin,'/messages',{sessionId,id:'intro',text:'Hello'});
+  await until(() => s.replies(sessionId).length > 0 && !s.state(sessionId)?.active);
+  const titles = ['周报撰写习惯','论文检索范围','图表排版','服务维护窗口','项目目录约定','终端日志格式','出差行程','个人笔记','每周工作回顾','实验报告交付方式'];
+  for (const [i,title] of titles.entries()) {
+    const {memoryId} = s.app.notes.save({botId,title,text:'每周五按约定格式汇总工作，附上原始记录。',tags:'工作,格式',visibility:i?'scope':'human'});
+    if (i>6) s.app.store.db.prepare('INSERT INTO note_reads VALUES(?,?,?,?,?)').run('bot:'+botId,memoryId!,i,Date.now(),'fixture');
+  }
+  for (const w of [375,393]) {
+    const {page,errors}=await phone(w,w===375?667:852,'inkrose',w===393);
+    await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+    await page.locator('.phone-head .who').tap();
+    await page.getByRole('button',{name:'全部工作与文件',exact:true}).tap();
+    await page.locator('.panel-head .tabs').getByText('记忆',{exact:true}).tap();
+    const notes=page.locator('.notes:visible');
+    await notes.locator('.note-launch').waitFor();
+    assert.equal(await notes.locator('.member-note').count(),8);
+    if(process.env.BM_CHECKS) await page.screenshot({path:join(process.env.BM_CHECKS,'member-'+w+'.png')});
+    await notes.locator('.note-launch').tap();
+    await notes.getByLabel('筛选记忆').tap();
+    await notes.getByLabel('检索记忆',{exact:true}).fill('周报');
+    await notes.locator('.member-note summary').tap();
+    await notes.getByText('仅自己可见',{exact:true}).waitFor();
+    assert.ok(await notes.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if(process.env.BM_CHECKS) await page.screenshot({path:join(process.env.BM_CHECKS,'search-'+w+'.png')});
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
+});
+
 test('iOS member memory uses the personal scope and supports confirmation and undo', async t => {
   const s = await connected(t);
   t.after(() => s.server.close());

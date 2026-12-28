@@ -1113,7 +1113,7 @@ function MemoryProposal({ message }: { message: Message }) {
     title={project ? (p.target ? tr('修改项目记忆') : tr('新增项目记忆'))
       : (p.target ? tr('修改成员记忆') : tr('新增成员记忆'))}
     scope={memberName(home, p.botId) + ' · ' + audience}
-    previous={p.previous} text={p.text} outdated={p.outdated}
+    previous={p.previous} text={p.title ? p.title + '\n' + p.text : p.text} outdated={p.outdated}
     confirm={p.target ? tr('确认修改') : project ? tr('确认写入') : tr('确认保存')}
     resolve={accept => decide(accept ? 'approve' : 'dismiss')} />;
 }

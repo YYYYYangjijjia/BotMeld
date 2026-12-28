@@ -1,11 +1,12 @@
 import { tr } from './locale.ts';
-import { ArrowLeft, Download, FileText, Folder, FolderLock, Paperclip, RefreshCw } from 'lucide-react';
+import { ArrowLeft, SlidersHorizontal, Download, FileText, Folder, FolderLock, Paperclip, RefreshCw } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { value, type Member } from './api.ts';
 import { useAction, useRead, useUI, type PanelRoute } from './context.ts';
 import { explain } from './errors.ts';
 import { maxFile, readProjectFile, sizeLabel, type FileLocation, type ProjectEntry } from './files.ts';
 import { Empty, Icon, Loading, Row, Time } from './shared.tsx';
+import { FileManager } from './FileManager.tsx';
 import { FilePreview } from './FilePreview.tsx';
 
 type Source = { location: FileLocation; path: string; item: ProjectEntry; speaker?: Member };
@@ -70,7 +71,7 @@ function Document({ source }: { source: Source }) {
             {tr('保存副本')}
           </button>
         )}
-        {current?.sessionId === data.selected && current && !audience.team && !!size && (
+        {!('server' in source.location && source.location.server === 'hidden') && current?.sessionId === data.selected && current && !audience.team && !!size && (
           <button
             type="button"
             className="link"
@@ -117,7 +118,14 @@ export function ProjectFiles({ projectId, children, directory, browse }: {
     if (member && !member.direct && home.memberFiles) return { memberId: member.id };
   }, [scope, folder, member?.direct, member?.id, home.memberFiles]);
   const server = admin && (remote || !work);
-  const location = useMemo<FileLocation | undefined>(() => server ? { server: '1' } : work, [server, work]);
+  const [options, configure] = useState(false);
+  const [hidden, reveal] = useState(false);
+  const [editing, edit] = useState(false);
+  const management = server && home.serverFileMode === 'manage' && editing;
+  const extra = !!home.serverFileMode && hidden;
+  const location = useMemo<FileLocation | undefined>(() => server ? { server: extra ? 'hidden' : '1' } : work,
+    [server, work, extra]);
+  useEffect(() => { configure(false); reveal(false); edit(false); },[server, data.scopeVersion, home.serverFileMode]);
   // Navigation retains only the path and revision. Reads still go through
   // readProjectFile and its normal access and revision checks on every visit.
   const source = useMemo<Source | undefined>(() => {
@@ -177,14 +185,25 @@ export function ProjectFiles({ projectId, children, directory, browse }: {
             )}
             <h3 className="clip fill" title={heading}>
               {heading ||
-                (server ? tr('服务器文件 · 只读') : projectId ? tr('项目文件') : tr('服务器工作目录'))}
+                (server ? (management ? tr('管理服务器文件') : tr('服务器文件 · 只读')) : projectId ? tr('项目文件') : tr('服务器工作目录'))}
             </h3>
             {server && home.directoryAccess && path && !source && current?.role==='bot' && !current.quick && !current.direct && (
               <Icon label={tr('为 {0} 设置此目录权限',current.name)} icon={FolderLock}
                 onClick={()=>open({kind:'directories',memberId:current.id,path})} />
             )}
+            {server && home.serverFileMode && !source &&
+              <Icon label={tr('文件浏览选项')} icon={SlidersHorizontal} aria-expanded={options} onClick={() => configure(!options)} />}
             {!source && <Icon label={tr('刷新文件列表')} icon={RefreshCw} onClick={result.retry} />}
           </div>
+          {server && home.serverFileMode && !source && options && <div className="file-options">
+            <label className="setting"><span className="fill">{tr('显示普通隐藏项')}</span>
+              <input type="checkbox" checked={extra} onChange={e => {
+                reveal(e.target.checked);
+                if (!e.target.checked && path.split('/').some(n => n.startsWith('.'))) browse({ folder, remote, path:'' });
+              }}/></label>
+            {home.serverFileMode === 'manage' && <label className="setting"><span className="fill">{tr('管理服务器文件')}</span>
+              <input type="checkbox" checked={!!management} onChange={e => edit(e.target.checked)}/></label>}
+          </div>}
           {source ? (
             <div className="project-file">
               <Document key={source.path} source={source} />
@@ -196,6 +215,8 @@ export function ProjectFiles({ projectId, children, directory, browse }: {
           ) : (
             'items' in v && (
               <>
+                {management && path && <FileManager key={path+':'+extra} path={path} items={v.items} hidden={extra}
+                  refresh={result.retry}/>}
                 {v.items.map((i) => (
                   <Row
                     key={i.name}

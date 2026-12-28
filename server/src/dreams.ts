@@ -248,8 +248,8 @@ export class Dreams {
     }
     this.l.db
       .prepare(
-        `INSERT INTO notes(scope,id,text,version,updatedAt,visibility,origin,core)
-        VALUES(?,?,?,1,?,?,?,?)`,
+        `INSERT INTO notes(scope,id,text,version,updatedAt,visibility,origin,core,createdBy)
+        VALUES(?,?,?,1,?,?,?,?,'dream')`,
       )
       .run(t.scope, id, text, this.clock(), visibility, origin, Number(core));
   }

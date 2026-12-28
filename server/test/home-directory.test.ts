@@ -224,3 +224,42 @@ test('an explicitly disabled child write ceiling cannot be reopened by adding HO
   await assert.rejects(save('person/Library', 'write', bot.id), /denied/);
   assert.match(await io('person/public/new.md', 'ok'), /saved/);
 });
+
+test('paired owner manages ordinary documents, managers can opt into safe dotfiles only',async t => {
+  const { app, owner, phone, library, add, pair } = await fixture(t);
+  await request(owner,'/directories',add());
+  const standard=(await pair('ios',false)).c;
+  const at='/project-files?server=hidden&path=Library';
+  const items=async ()=>(await request<{items:{name:string;revision:string}[]}>(owner,at)).items;
+  const mutate=(action:string,name:string,params={}) => request(owner,'/project-files',{action,path:'Library/'+name,...params});
+  writeFileSync(join(library,'.env'),'hidden');
+  writeFileSync(join(library,'.gitignore'),'ignored');
+  const read=await request<{items:{name:string}[]}>(phone,at);
+  assert.ok(read.items.some(i => i.name==='.gitignore'));
+  assert.ok(!read.items.some(i => i.name==='.env'));
+  await assert.rejects(request(standard,at),/admin_required/);
+  await assert.rejects(request(phone,'/project-files',{action:'create',path:'Library/new',content:'data'}),/owner_required/);
+  await assert.rejects(request(phone,at+'%2F.env'),/invalid_project_path/);
+  await assert.rejects(request(owner,'/project-files?server=hidden&path=person%2F.ssh'),/invalid_project_path/);
+  for (const name of ['../escape','.ssh/k','secret','auth.json','.env','.config/t','a//b']) {
+    await assert.rejects(mutate('create',name,{content:'a'}));
+  }
+  await mutate('mkdir','new');
+  await mutate('create','new/note.md',{content:'one'});
+  await assert.rejects(mutate('create','new/note.md',{content:'other'}),/changed/);
+  const folder=(await items()).find(i => i.name==='new')!;
+  await assert.rejects(mutate('remove','new',{revision:folder.revision,confirmed:true}),/folder_not_empty/);
+  const list=async ()=>(await request<{items:{name:string;revision:string}[]}>(owner,at+'%2Fnew')).items;
+  const first=(await list())[0]!;
+  await mutate('edit','new/note.md',{revision:first.revision, content:'two'});
+  await assert.rejects(mutate('edit','new/note.md',{revision:first.revision,content:'stale'}),/changed/);
+  assert.equal(readFileSync(join(library,'new/note.md'),'utf8'),'two');
+  await mutate('rename','new/note.md',{revision:(await list())[0]!.revision,name:'notes.md'});
+  const renamed=(await list())[0]!;
+  assert.equal(renamed.name,'notes.md');
+  await assert.rejects(mutate('remove','new/notes.md',{revision:renamed.revision}),/denied/);
+  await mutate('remove','new/notes.md',{revision:renamed.revision,confirmed:true});
+  await mutate('remove','new',{revision:(await items()).find(i=>i.name==='new')!.revision,confirmed:true});
+  assert.ok(!(await items()).some(i=>i.name==='new'));
+  assert.ok(app.directories);
+});

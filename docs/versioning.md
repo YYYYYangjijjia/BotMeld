@@ -133,6 +133,8 @@ v0.4.4、v0.4.5、v0.4.6 未向客户端发布，原标签不再复用。0.4.5 �
 
 [0.6.24](release-0.6.24.md) 联合更新 Windows、iOS 和 Linux Server。支持多条引用、iOS 消息选段复制与引用，调整手机消息菜单与键盘交互。沿用协议 1 和现有数据库。
 
+[0.6.44](release-0.6.44.md) 联合发行 Windows、Android、iOS 和 Linux Server。新增成员记忆索引、检索与主动读取统计，以及按设备权限管理服务器文件。沿用协议 1。
+
 [0.6.43](release-0.6.43.md) 联合发行 Windows、Android、iOS 和 Linux Server。常驻助手可新增及修改自身成员记忆，客户端支持核对提案、查看和撤销。
 
 [0.6.42](release-0.6.42.md) 联合发行 Windows、Android、iOS 和 Linux Server。Android 改进消息侧栏拖动、反向接管和刷新跟随。三端支持[豆包直连与转发](speech-server.md)。使用本机密钥直连和转发兼容 0.6.39 Server。同步密钥直连需要 0.6.42 Server 和管理权限，沿用协议 1。

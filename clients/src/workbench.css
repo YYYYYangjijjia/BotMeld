@@ -531,3 +531,18 @@ html[data-platform=windows] {
   top: max(0px, 100% - 61.8034dvh);
   & .panel-body { overscroll-behavior-y: contain; }
 }
+
+.file-options {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 10px;
+  background: var(--soft);
+  border-radius: 12px;
+  padding: 12px;
+  margin-block: 8px;
+  overflow-wrap: anywhere;
+}
+.file-options .setting { margin: 0; }
+.file-options .wrap { justify-content: space-between; }
+.file-options textarea { font-family: ui-monospace,monospace; resize: vertical; }
+.file-options select { width: 100%; }
