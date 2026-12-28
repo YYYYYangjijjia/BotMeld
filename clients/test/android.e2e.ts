@@ -243,6 +243,50 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await swipe(310,152);
   await page.waitForFunction(()=>getComputedStyle(document.querySelector('.message-rail')!)
     .getPropertyValue('--rail-progress')==='0');
+  // Release from a partial drag, then grab the moving rail in the other
+  // direction. Pause the real CSS transitions at a reproducible point.
+  await page.mouse.move(110,365);
+  await page.mouse.down();
+  await page.mouse.move(160,365,{steps:3});
+  await page.evaluate(() => {
+    const read = () => {
+      const panel = document.querySelector('.message-rail')!;
+      const box = (s:string) => document.querySelector(s)!.getBoundingClientRect();
+      return {
+        travel:box('.message-rows').left-box('.mobile-inbox').left,
+        gap:box('.message-rows').left-panel.getBoundingClientRect().right,
+        edge:box('.message-rows').right-box('.mobile-inbox').right,
+      };
+    };
+    Reflect.set(window,'railBounds',read);
+    read();
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector('.mobile-home[data-overview]')) return;
+      observer.disconnect();
+      for (const a of document.getAnimations()) {
+        if (a instanceof CSSTransition && ['--rail-progress','--row-progress'].includes(a.transitionProperty)) {
+          a.pause();
+          a.currentTime = 42;
+        }
+      }
+    });
+    observer.observe(document.querySelector('.mobile-home')!, {attributes:true, attributeFilter:['data-overview']});
+  });
+  await page.mouse.up();
+  const bounds = () => page.evaluate(() => Reflect.get(window,'railBounds')());
+  const released = await bounds();
+  assert.ok(released.travel>51 && released.travel<139, JSON.stringify(released));
+  assert.ok(Math.abs(released.gap-11)<1 && Math.abs(released.edge)<1, JSON.stringify(released));
+  await page.mouse.move(265,365);
+  await page.mouse.down();
+  await page.mouse.move(239,365);
+  const grabbed = await bounds();
+  assert.ok(Math.abs(grabbed.travel-released.travel+26)<2, JSON.stringify({grabbed,released}));
+  assert.ok(Math.abs(grabbed.gap-11)<1 && Math.abs(grabbed.edge)<1);
+  await page.mouse.move(185,365);
+  await page.mouse.up();
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.message-rail')!)
+    .getPropertyValue('--rail-progress')==='0');
   await swipe(106,255);
   await page.waitForFunction(()=>getComputedStyle(document.querySelector('.message-rail')!)
     .getPropertyValue('--rail-progress')==='1');

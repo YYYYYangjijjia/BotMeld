@@ -237,7 +237,7 @@ function Workspace(props: Props) {
   const railBot = phone && !onHome && current?.role === 'bot' && !current.quick && !current.direct ? current : undefined;
   const { rail, openRail, closeRail, chatBack } = usePhoneChat(panes.workspace, phoneView, !stack.length && !panes.drawer,
     data.selected, returnsHome, bindings.navigateBack, !!railBot);
-  const { handlers: swipe, overview, toggleOverview } = usePhoneSwipe(
+  const { handlers: swipe, overview } = usePhoneSwipe(
     panes.workspace,
     onHome && !stack.length && panes.drawer !== 'right' ? page : undefined,
     panes.drawer === 'left', selectPage, toggleLeft,
@@ -450,7 +450,7 @@ function Workspace(props: Props) {
           {desktop && banner}
           {phone && (
             <div className="home-layer" inert={!onHome || !!panes.drawer}>
-              <MobileHome page={lastPage} selectPage={selectPage} overview={overview} active={onHome} toggleOverview={toggleOverview} />
+              <MobileHome page={lastPage} selectPage={selectPage} overview={overview} active={onHome} />
               <span className="chat-shade" aria-hidden="true" />
             </div>
           )}

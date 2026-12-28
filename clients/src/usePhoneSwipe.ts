@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type HTMLAttributes, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type HTMLAttributes, type RefObject } from 'react';
 import type { Client } from './client.ts';
 import type { HomePage } from './context.ts';
 
@@ -104,12 +104,17 @@ export function useHomeRefresh(deck: RefObject<HTMLDivElement | null>, view: Hom
   }, [client, deck, view]);
 }
 
+// The rail owns the open state. Re-rendering the workspace on pointerup
+// would put the entire contact list between the last drag and the settle.
+export type Overview = { open: boolean; setOpen?: (open: boolean) => void };
+
 type Drag = {
   root: HTMLElement;
   id: number;
   x: number;
   y: number;
   width: number;
+  viewport: number;
   deck: HTMLElement;
   nav: HTMLElement;
   shade: HTMLElement;
@@ -117,7 +122,7 @@ type Drag = {
   lastX: number;
   lastTime: number;
   velocity: number;
-  rail?: {page: HTMLElement; start: number; progress: number; frame: number};
+  rail?: {rows: HTMLElement; parts: HTMLElement[]; start: number};
   mode?: 'overview' | 'close' | 'edge' | HomePage;
 };
 
@@ -130,11 +135,11 @@ export function usePhoneSwipe(
 ) {
   const drag = useRef<Drag>(undefined);
   const swiped = useRef(false);
-  const [overview, setOverview] = useState(false);
+  const overview = useRef<Overview>({open: false});
   function clearRail(s: Drag) {
     if (!s.rail) return;
-    cancelAnimationFrame(s.rail.frame);
-    s.rail.page.style.removeProperty('--overview');
+    s.rail.rows.style.removeProperty('--row-progress');
+    for (const part of s.rail.parts) part.style.removeProperty('--rail-progress');
     delete s.rail;
   }
   function reset() {
@@ -157,10 +162,10 @@ export function usePhoneSwipe(
     // position, never from those coordinates or a timeout while holding.
     const distance = (s.mode === 'close' ? -1 : s.sign) * ((x ?? s.lastX) - s.x);
     const speed = time - s.lastTime <= 90 ? s.sign * s.velocity : 0;
-    const threshold = s.mode === 'close' ? 40 : Math.min(48, s.deck.clientWidth * .1);
+    const threshold = s.mode === 'close' ? 40 : Math.min(48, s.viewport * .1);
     const commit = distance >= 16 && (speed > .38 || distance >= threshold);
     if (!commit) return;
-    if (s.mode === 'overview') setOverview(s.sign > 0);
+    if (s.mode === 'overview') overview.current.setOpen?.(s.sign > 0);
     else if (s.mode === 'close') toggle();
     else select(s.mode);
   }
@@ -186,7 +191,7 @@ export function usePhoneSwipe(
       root.removeEventListener('touchmove', move);
       window.removeEventListener('blur', cancel);
     };
-  }, [workspace, page, drawer, overview]);
+  }, [workspace, page, drawer]);
 
   const handlers: HTMLAttributes<HTMLDivElement> = {
     onPointerDownCapture(e) {
@@ -218,6 +223,7 @@ export function usePhoneSwipe(
         lastTime: e.timeStamp,
         velocity: 0,
         width: nav.clientWidth,
+        viewport: root.clientWidth,
       };
     },
     onPointerMoveCapture(e) {
@@ -242,17 +248,24 @@ export function usePhoneSwipe(
         s.deck.style.removeProperty('--swipe');
         s.deck.style.removeProperty('--overview');
         if (drawer) s.mode = 'close';
-        else if (s.deck.dataset.page === 'messages' && (dx > 0 || overview)) {
+        else if (s.deck.dataset.page === 'messages' && (dx > 0 || overview.current.open)) {
           // Use the same distance as the rendered column, including its gutter.
           s.mode = 'overview';
           const panel = s.deck.querySelector<HTMLElement>('.message-rail')!;
           s.width = panel.offsetWidth + 11;
           if (window.botmeld?.kind === 'android') {
-            // Pick up the visible position if the previous spring is still running.
+            // Pick up the visible position if the previous transition is still running.
             const page = panel.closest<HTMLElement>('.mobile-page')!;
-            const start = parseFloat(getComputedStyle(page).getPropertyValue('--rail-progress'));
-            s.rail = {page, start, progress:start, frame:0};
-            page.style.setProperty('--overview', String(start));
+            const start = parseFloat(getComputedStyle(panel).getPropertyValue('--rail-progress'));
+            // Take ownership of both columns together. A running transition
+            // can otherwise override the new drag's first inline style.
+            if (start > 0 && start < 1) for (const a of page.getAnimations({subtree: true})) {
+              if (a instanceof CSSTransition &&
+                (a.transitionProperty === '--rail-progress' || a.transitionProperty === '--row-progress')) a.cancel();
+            }
+            const rows = page.querySelector<HTMLElement>('.message-rows')!;
+            const tags = rows.querySelectorAll<HTMLElement>('.project-tag, .project-fold, .nested .nav-title small');
+            s.rail = {rows, parts: [panel, ...tags], start};
           }
         } else {
           s.mode = pageOrder[pageOrder.indexOf(page) - s.sign] ?? 'edge';
@@ -270,15 +283,14 @@ export function usePhoneSwipe(
       const offset = Math.max(-s.width, Math.min(s.width, dx));
       if (s.mode === 'overview') {
         const rail = s.rail;
-        const progress = Math.max(0, Math.min(1, (rail?.start ?? Number(overview)) + dx / s.width));
+        const progress = Math.max(0, Math.min(1, (rail?.start ?? Number(overview.current.open)) + dx / s.width));
         if (rail) {
-          // Keep the shared staged fold. Only update the active page once per
-          // frame, even when the digitizer produces several samples per frame.
-          rail.progress = progress;
-          if (!rail.frame) rail.frame = requestAnimationFrame(() => {
-            rail.frame = 0;
-            rail.page.style.setProperty('--overview', String(rail.progress));
-          });
+          // Pointer events already run before paint. Write only the elements
+          // that fold, without invalidating all avatars or dropping the last
+          // movement when pointerup arrives before the next animation frame.
+          const value = String(progress);
+          rail.rows.style.setProperty('--row-progress', value);
+          for (const part of rail.parts) part.style.setProperty('--rail-progress', value);
         } else s.deck.style.setProperty('--overview', String(progress));
       } else if (s.mode === 'close') {
         const remaining = s.width + Math.min(0, offset);
@@ -306,5 +318,5 @@ export function usePhoneSwipe(
       }
     },
   };
-  return { handlers, overview, toggleOverview: () => setOverview(value => !value) };
+  return { handlers, overview };
 }

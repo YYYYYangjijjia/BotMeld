@@ -2,11 +2,11 @@ import { routineIssue, isTimerAlert } from './timeline.ts';
 import { Reveal } from './Reveal.tsx';
 import { CacheSettingsLink } from './LocalPreviews.tsx';
 import { tr,locale } from './locale.ts';
-import { Component, createRef, Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, createRef, Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Empty, Row } from './shared.tsx';
 import { ArchiveUndo, useQuickActions } from './QuickChats.tsx';
 import { assistant, hasDraft, mobileConversations, recentConversations } from './quick.ts';
-import { onPhoneBackground, pageOrder, rowGesture, useHomeRefresh } from './usePhoneSwipe.ts';
+import { type Overview, onPhoneBackground, pageOrder, rowGesture, useHomeRefresh } from './usePhoneSwipe.ts';
 import './quick.css';
 import {
   Archive,
@@ -725,9 +725,9 @@ class MessageRows extends Component<{order: string; children: ReactNode}> {
   render() { return <div className="message-rows" ref={this.rows}>{this.props.children}</div>; }
 }
 
-export function MobileHome({ page, selectPage, overview, active, toggleOverview }: {
+export function MobileHome({ page, selectPage, overview, active }: {
   page: HomePage; selectPage: (p: HomePage) => void;
-  overview: boolean; active: boolean; toggleOverview: () => void;
+  overview: RefObject<Overview>; active: boolean;
 }) {
   const { members, home, data, open, go, showProject, client } = useUI();
   const update = useUpdateStatus();
@@ -754,7 +754,7 @@ export function MobileHome({ page, selectPage, overview, active, toggleOverview 
   const messageUnread = unread + extraMarks(data.inbox, members);
   const pendingCount = home.counts.total + (data.account?.manage ? home.protectedServices?.pending ?? 0 : 0);
   return (
-    <div className="mobile-home" data-page={view} data-overview={overview || undefined}>
+    <div className="mobile-home" data-page={view}>
       <div className="mobile-deck" ref={deck}>
         {pageOrder.map(id => {
           const key = id === 'messages' && directory ? 'directory' : id;
@@ -767,7 +767,7 @@ export function MobileHome({ page, selectPage, overview, active, toggleOverview 
                 </span>
               )}
               {renderHeader(id)}
-              {key === 'messages' && <MessageRail open={overview} active={active && overview && page === 'messages'} toggle={toggleOverview} />}
+              {key === 'messages' && <MessageRail overview={overview} active={active && page === 'messages'} />}
               <div className="scroll" key={key} onScroll={e => positions.current.set(key, e.currentTarget.scrollTop)}>
                 {renderPage(id)}
               </div>

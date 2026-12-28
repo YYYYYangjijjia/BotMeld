@@ -5,23 +5,54 @@
   initial-value: 0;
   inherits: true;
 }
-.mobile-home[data-overview] { --overview: 1; }
+@property --row-progress {
+  syntax: '<number>';
+  initial-value: 0;
+  inherits: false;
+}
+html:not([data-platform=android]) .mobile-home[data-overview] { --overview: 1; }
 .mobile-page[data-view='messages'] {
   --rail-progress: var(--overview, 0);
   --rail-gap: 11px;
+  --rail-settle: 280ms cubic-bezier(.2, .8, .25, 1);
   --rail-share: .381966;
+  & > .scroll { position: relative; overflow-anchor: none; }
+}
+.mobile-page[data-view='messages'],
+html[data-platform=android] .message-rows :is(.project-tag, .nested .nav-title small, .project-fold) {
   --fold: clamp(0, (var(--rail-progress) - .28) / .60, 1);
   --fade: clamp(0, (var(--rail-progress) - .04) / .41, 1);
   --team-fade: clamp(0, (var(--rail-progress) - .11) / .51, 1);
-  & > .scroll { position: relative; overflow-anchor: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .workspace:not([data-drag]) .mobile-page[data-view='messages'] {
-    transition: --rail-progress 280ms cubic-bezier(.2, .8, .25, 1);
+    transition: --rail-progress var(--rail-settle);
   }
 }
 .message-rows {
-  margin-inline-start: calc(((100% - var(--rail-gap)) * var(--rail-share) + var(--rail-gap)) * var(--rail-progress));
+  --travel: calc((100% - var(--rail-gap)) * var(--rail-share) + var(--rail-gap));
+  margin-inline-start: calc(var(--travel) * var(--rail-progress));
+}
+/* Only the column needs new bounds. Keep continuous progress out of the
+   inherited style of every conversation, preview, badge and portrait. */
+html[data-platform=android] .mobile-home {
+  & .message-rows { margin-inline-start: calc(var(--travel) * var(--row-progress)); }
+  &[data-overview] {
+    & .message-rows { --row-progress: 1; }
+    & :is(.message-rail, .project-tag, .project-fold, .nested .nav-title small) { --rail-progress: 1; }
+  }
+  & .message-rail > * { --rail-progress: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-platform=android] .workspace:not([data-drag]) {
+    & .message-rows { transition: --row-progress var(--rail-settle); }
+    & .message-rows :is(.project-tag, .project-fold, .nested .nav-title small) {
+      transition: --rail-progress var(--rail-settle);
+    }
+    & .message-rail {
+      transition: translate var(--return), --rail-progress var(--rail-settle);
+    }
+  }
 }
 .rail-toggle:not(:focus-visible) {
   position: absolute;
@@ -41,6 +72,7 @@
   padding: 0;
   background: var(--card);
 }
+.message-rail-track { display: contents; }
 .message-rail {
   position: absolute;
   z-index: 1;
@@ -70,13 +102,27 @@ html[data-platform=android] .workspace .mobile-page[data-view='messages'] {
   @supports (timeline-scope: --inbox) and (animation-range: 0px 10px) and (animation-composition: add) {
     timeline-scope: --inbox;
     & > .scroll { scroll-timeline: --inbox block; }
-    & .message-rail {
-      /* Fallback for a short list without an active scroll timeline. */
-      transform: translate3d(calc((100% + var(--rail-gap)) * (var(--rail-progress) - 1)), var(--inbox-height), 0);
+    /* A scroll-driven transform on the panel itself can sample its
+       horizontal base transform at the endpoint of an unfinished swipe.
+       Keep scroll tracking and horizontal motion on separate layers. */
+    & .message-rail-track {
+      display: block;
+      position: absolute;
+      z-index: 1;
+      left: 14px;
+      bottom: 0;
+      width: calc((100% - var(--list-insets) - var(--rail-gap)) * var(--rail-share));
+      pointer-events: none;
+      transform: translateY(var(--inbox-height));
       animation: track-inbox linear both;
       animation-composition: add;
       animation-timeline: --inbox;
       animation-range: 0px var(--inbox-height);
+    }
+    & .message-rail {
+      inset: 0;
+      width: 100%;
+      &:not([inert]) { pointer-events: auto; }
       /* Leave the last control reachable even with the entire inbox visible. */
       &::after { content: ''; display: block; height: var(--inbox-height); }
     }
