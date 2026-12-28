@@ -28,7 +28,8 @@
   &[data-bot-rail] > :is(.bot-rail, .bot-dim) {
     visibility: visible;
   }
-  html[data-platform=android] &[data-bot-rail='moving'] {
+  &[data-rail-settling] > :is(.bot-rail, .bot-dim) { pointer-events: none; }
+  html[data-platform=android] &[data-bot-rail] {
     & > :is(.stage, .bot-rail) { will-change: transform; }
     & > .bot-dim { will-change: opacity; }
   }

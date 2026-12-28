@@ -122,6 +122,7 @@ export function usePhoneChat(
     let settlingRail = false;
     const stop = () => {
       settlingRail = false;
+      delete root.dataset.railSettling;
       cancelAnimationFrame(draw);
       draw = 0;
       for (const a of animations) {
@@ -158,9 +159,19 @@ export function usePhoneChat(
       expanded = open;
       const width = drawer.offsetWidth;
       const to = Number(open);
-      reset();
-      if (reduced() || from === to) return;
-      setRail(open && !android ? 'open' : 'moving');
+      if (reduced() || from === to) return reset();
+      if (android) {
+        // Keep the composited layers, drawer and chat inert state unchanged
+        // from the last drag frame through release. A rerender here used
+        // to expose the entire chat tree before the first settling frame.
+        stop();
+        stroke = undefined;
+        if (!root.hasAttribute('data-bot-rail')) flushSync(() => setRail('moving'));
+        root.dataset.railSettling = '';
+      } else {
+        reset();
+        setRail(open ? 'open' : 'moving');
+      }
       const a = railFrame(from, width), b = railFrame(to, width);
       // Preserve the full-length curve for taps. On a flick, match the
       // initial slope to the release velocity over the remaining distance.
@@ -168,13 +179,18 @@ export function usePhoneChat(
       const distance = Math.abs(to - from);
       const duration = android ? Math.max(80, 235 * Math.sqrt(distance)) : 235;
       const speed = velocity * (open ? -1 : 1);
-      const y = android && speed > 0 ? Math.min(1, .22 * speed * duration / (width * distance)) : 1;
+      const y = android && speed > 0 ? Math.max(.25, Math.min(1, .22 * speed * duration / (width * distance))) : 1;
       animations = [stage, drawer, dim].map((el,i) => el.animate([a[i], b[i]], {
         duration, easing: 'cubic-bezier(.22,' + y + ',.36,1)', fill: 'both',
       }));
+      if (android) {
+        const start = document.timeline.currentTime;
+        if (start != null) for (const a of animations) a.startTime = start;
+      }
       animations[0].onfinish = () => {
         if (android) flushSync(() => setRail(open ? 'open' : undefined));
         stop();
+        clearStyles();
         if (!android) setRail(open ? 'open' : undefined);
       };
     };
@@ -210,10 +226,7 @@ export function usePhoneChat(
       stroke = undefined;
       slide(position() / stage.clientWidth, 1, 260);
     };
-    const resumeRail = () => {
-      if (stroke?.caught && settlingRail) for (const a of animations) a.play();
-      stroke = undefined;
-    };
+    const releaseTouch = () => { stroke = undefined; };
     const start = (e: TouchEvent) => {
       if (leaving) return;
       if (stroke) reset();
@@ -222,19 +235,19 @@ export function usePhoneChat(
       // workspace itself may receive the next touch, even above the drawer.
       const caught = android && settlingRail;
       if (!caught && !(expanded ? drawer?.contains(e.target) || dim === e.target : stage.contains(e.target))) return;
-      if (caught) for (const a of animations) a.pause();
+      // Only take over a running settle once horizontal intent is clear.
       const {clientX:x, clientY:y} = e.touches[0];
       stroke = {x, y, last:0, speed:0, at:e.timeStamp, width:stage.clientWidth, caught};
     };
     const move = (e: TouchEvent) => {
       const s = stroke;
       if (!s) return;
-      if (e.defaultPrevented && s.offset === undefined) return resumeRail();
-      if (e.touches.length !== 1 || !e.cancelable || ((!android || s.offset === undefined) && blocked())) return s.caught && s.offset === undefined ? resumeRail() : reset();
+      if (e.defaultPrevented && s.offset === undefined) return releaseTouch();
+      if (e.touches.length !== 1 || !e.cancelable || ((!android || s.offset === undefined) && blocked())) return s.caught && s.offset === undefined ? releaseTouch() : reset();
       const dx = e.touches[0].clientX - s.x, dy = e.touches[0].clientY - s.y;
       if (s.offset === undefined) {
         if (!horizontalPan(dx,dy)) {
-          if (Math.abs(dy) >= 18) resumeRail();
+          if (Math.abs(dy) >= 18) releaseTouch();
           return;
         }
         if ((!s.caught && !expanded && ownsSwipe(e.target as Element, stage, dx)) || (dx < 0 && !drawer)) {
@@ -251,7 +264,7 @@ export function usePhoneChat(
           if (!android) s.width = drawer!.offsetWidth;
           if (!expanded) dismissKeyboard();
           if (!expanded && !reduced()) {
-            if (android && !s.caught) flushSync(() => setRail('moving'));
+            if (android && !s.caught && !drawer!.firstElementChild) flushSync(() => setRail('moving'));
             else setRail('moving');
           }
         } else {
@@ -261,7 +274,10 @@ export function usePhoneChat(
       }
       e.preventDefault();
       const dt = e.timeStamp - s.at;
-      if (dt > 0) s.speed = (dx - s.last) / dt;
+      if (dt > 0) {
+        const speed = (dx - s.last) / dt;
+        s.speed = android && s.rail && s.last && dt<80 ? .65*speed+.35*s.speed : speed;
+      }
       s.last = dx;
       s.at = e.timeStamp;
       if (draw || reduced() || (!s.rail && !returnsHome)) return;
@@ -280,12 +296,15 @@ export function usePhoneChat(
     };
     const end = (e: TouchEvent) => {
       const s = stroke;
-      if (s?.offset === undefined) return resumeRail();
+      if (s?.offset === undefined) return releaseTouch();
       stroke = undefined;
       if (e.cancelable) e.preventDefault();
       if (blocked()) return reset();
       if (s.rail) {
-        const p = Math.max(0, Math.min(1, -(s.last + s.offset) / s.width));
+        // A fast Android swipe can end between two delivered move events.
+        const endX = android ? e.changedTouches?.[0]?.clientX : undefined;
+        const dx = endX == null ? s.last : endX - s.x;
+        const p = Math.max(0, Math.min(1, -(dx + s.offset) / s.width));
         const flick = Math.abs(s.last) >= 16 && e.timeStamp - s.at <= 90 && Math.abs(s.speed) >= .38;
         const target = flick ? s.speed < 0 : s.caught ? p >= .5 : expanded ? p > .68 : p >= .32;
         return settleRail(p, target, flick ? s.speed : 0);
@@ -301,7 +320,7 @@ export function usePhoneChat(
       slide(p, commit ? 1 : 0, commit ? 200 : 180);
     };
     const cancel = () => {
-      if (stroke?.offset === undefined) resumeRail();
+      if (stroke?.offset === undefined) releaseTouch();
       else if (android && stroke.rail) settleRail(Math.min(1, Math.max(0, -position()/stroke.width)), expanded);
       else reset();
     };

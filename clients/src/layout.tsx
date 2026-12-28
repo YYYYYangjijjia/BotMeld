@@ -211,7 +211,11 @@ export function useVisualViewport() {
         // viewport may still describe the previous frame during dismissal.
         layoutHeight = innerHeight;
         clearTimeout(settled);
-        settled = window.setTimeout(() => { settled = 0; update(); }, 100);
+        settled = window.setTimeout(() => {
+          settled = 0;
+          update();
+          revealAndroidField();
+        }, 100);
         clear();
         return;
       }
@@ -247,6 +251,15 @@ export function useVisualViewport() {
       previousField = field;
       previousHeight = height;
     };
+    function revealAndroidField() {
+      const field = document.activeElement;
+      if (stopInput && !document.hidden && field?.matches(editor) && field.id !== 'message') revealField(field);
+    }
+    const focusField = () => {
+      if (settled) return;
+      update();
+      requestAnimationFrame(revealAndroidField);
+    };
     const update = () => {
       if (!document.hidden && !frame) frame = requestAnimationFrame(measureView);
     };
@@ -269,6 +282,7 @@ export function useVisualViewport() {
     };
     const stopTaps = isMobile(root.dataset.platform) ? dismissOnTap() : undefined;
     measureView();
+    if (stopInput) document.addEventListener('focusin', focusField);
     if (ios) {
       document.addEventListener('focusin', update);
       window.addEventListener('botmeldKeyboardChanging', keyboardFrame);
@@ -284,6 +298,7 @@ export function useVisualViewport() {
     window.addEventListener('resize', update);
     return () => {
       stopTaps?.();
+      document.removeEventListener('focusin', focusField);
       stopInput?.();
       if (ios) {
         document.removeEventListener('focusin', update);

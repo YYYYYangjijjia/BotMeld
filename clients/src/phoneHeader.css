@@ -118,6 +118,12 @@
     & + .thread { transition: margin-top var(--head-vertical); }
   }
 }
+/* androidInput captures both endpoints before animating. The generic
+   avatar hover transition would return an intermediate transform instead. */
+html[data-platform=android] .workspace[data-ambient] .phone-head.pet-head {
+  & .who .avatar { transition: none; }
+  &:has(.project-route) .identity { justify-self: center; max-width: 100%; }
+}
 html[data-platform=android] .phone-head.pet-head :is(.phone-name,.project-route,.phone-attention) {
   transform-origin: top left;
 }

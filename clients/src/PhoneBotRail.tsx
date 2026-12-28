@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AlarmClock, ChevronDown, ChevronRight, Repeat2 } from 'lucide-react';
 import type { Desk, Member } from './api.ts';
 import { workerPriority, delegatedStatus, delegatedWorkers, issueText, memberName, requestOrigin, scheduleDetail, teamBots, useRead, useUI, type PanelRoute } from './context.ts';
@@ -355,6 +355,15 @@ function Contents({ bot, state, view }: Omit<Props, 'close'>) {
 
 export function PhoneBotRail(props: Props) {
   const hidden = props.state !== 'open';
+  // Prepare a non-interactive preview after navigation, without requesting
+  // a desk or timer history. Never build the first list on a drag frame.
+  const [ready,prepare] = useState(false);
+  useEffect(()=>{
+    if (window.botmeld?.kind !== 'android') return;
+    if (props.state) { prepare(false); return; }
+    const id = window.setTimeout(()=>prepare(true),340);
+    return ()=>clearTimeout(id);
+  },[props.state]);
   return (
     <>
       <button
@@ -371,7 +380,7 @@ export function PhoneBotRail(props: Props) {
         inert={hidden}
         aria-hidden={hidden}
       >
-        {props.state && <Contents {...props} />}
+        {(props.state || ready) && <Contents {...props} />}
       </div>
     </>
   );

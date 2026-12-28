@@ -150,6 +150,21 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
     origin:'https://example.invalid/service/', invitation:inviteText(invitation),
   }), {width:440,margin:4});
   const image = page.locator('.welcome input[type=file]');
+  async function checkField(field:ReturnType<typeof page.locator>,height:number) {
+    await field.focus();
+    await page.setViewportSize({width:393,height});
+    await page.waitForFunction(()=> {
+      const field=document.activeElement;
+      if (!field?.matches('textarea,input')) return false;
+      const rect=field.getBoundingClientRect();
+      const scroll=field.closest('.sheet-body, .welcome')?.getBoundingClientRect();
+      return rect.top>=Math.max(0,scroll?.top??0)-1 && rect.bottom<=Math.min(innerHeight,scroll?.bottom??innerHeight)+1;
+    });
+  }
+  await checkField(code,510);
+  await checkField(address,510);
+  await address.blur();
+  await page.setViewportSize({width:393,height:852});
   await address.fill('https://example.invalid/service/');
   await code.fill(inviteText(invitation));
   assert.ok(await page.getByRole('button',{name:'连接工作台',exact:true}).isEnabled());
@@ -353,6 +368,34 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await page.locator('.mobile-home:not([data-overview])').waitFor();
   await page.waitForFunction(()=>getComputedStyle(document.querySelector('.message-rail')!)
     .getPropertyValue('--rail-progress')==='0');
+  await page.locator('.mobile-record').filter({hasText:'Atlas'}).first().tap();
+  await page.locator('.phone-head .project-route').waitFor();
+  await page.waitForFunction(()=>!document.querySelector('[data-chat-motion]'));
+  const frames = await page.evaluate(async ()=>{
+    const avatar=document.querySelector<HTMLElement>('.phone-head .who .avatar')!;
+    const name=document.querySelector<HTMLElement>('.phone-name')!;
+    const input=document.querySelector<HTMLElement>('main #message')!;
+    const sample=()=>{
+      const a=avatar.getBoundingClientRect(), n=name.getBoundingClientRect();
+      return {x:a.x,w:a.width,gap:n.x-a.right,vertical:n.y-a.bottom};
+    };
+    const positions=[sample()];
+    input.focus();
+    const start=performance.now();
+    do {
+      await new Promise(requestAnimationFrame);
+      positions.push(sample());
+    } while(performance.now()-start<360);
+    input.blur();
+    return positions;
+  });
+  const compact=frames.at(-1)!;
+  assert.ok(Math.abs(compact.w-30)<1 && compact.gap>=0 && compact.gap<24,JSON.stringify(frames));
+  assert.ok(frames.every((f,i)=>!i || (f.w<=frames[i-1].w+1 && f.x>=compact.x-1 &&
+    f.x<=frames[i-1].x+1 && (f.gap>=-1 || f.vertical>=-1))),JSON.stringify(frames));
+  await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-chat-input'));
+  await back();
+  await page.locator('[data-phone-view=home]').waitFor();
   await contact.tap();
   const input = page.locator('main #message');
   const composer = page.locator('.phone-composer');
@@ -454,6 +497,45 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await page.locator('[data-bot-rail=open]').waitFor();
   assert.deepEqual(await page.locator('.rail-scroll section header > span').allInnerTexts(),
     ['Worker · 0','委派协作 · 0','定时任务 · 0']);
+  await page.getByRole('button',{name:'查看全部 · 定时任务'}).tap();
+  const dialog=page.locator('dialog[open]');
+  await checkField(dialog.getByRole('searchbox'),490);
+  await dialog.getByRole('searchbox').fill('进度');
+  await dialog.getByRole('button',{name:'添加提醒',exact:true}).tap();
+  await checkField(dialog.locator('textarea:visible'),450);
+  await dialog.locator('textarea:visible').fill('第一行\n第二行');
+  await checkField(dialog.locator('input[maxlength="80"]:visible'),450);
+  await page.setViewportSize({width:393,height:852});
+  await dialog.getByRole('button',{name:'关闭窗口'}).tap();
+  await dialog.waitFor({state:'hidden'});
+  await page.locator('.phone-head .who').tap();
+  await page.locator('[data-bot-rail=open]').waitFor();
+  // A new finger resting on the moving surface must not pause dismissal.
+  const settle = await page.evaluate(async ()=>{
+    const root=document.querySelector<HTMLElement>('.workspace')!;
+    const stage=root.querySelector<HTMLElement>('.stage')!;
+    const rail=root.querySelector<HTMLElement>('.bot-rail')!;
+    function send(el:HTMLElement,type:string,x:number) {
+      const event=new Event(type,{bubbles:true,cancelable:true});
+      Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[{clientX:x,clientY:300}]});
+      el.dispatchEvent(event);
+    }
+    send(rail,'touchstart',180);
+    send(rail,'touchmove',278);
+    const release=rail.getBoundingClientRect().left;
+    send(rail,'touchend',278);
+    send(root,'touchstart',190);
+    const inert=stage.inert;
+    const running=stage.getAnimations().every(a=>a.playState!=='paused');
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const next=rail.getBoundingClientRect().left;
+    send(root,'touchend',190);
+    return {release,next,inert,running};
+  });
+  assert.ok(settle.inert && settle.running && settle.next>settle.release,JSON.stringify(settle));
+  await page.waitForFunction(() => !document.querySelector('[data-bot-rail]'));
+  await page.locator('.phone-head .who').tap();
+  await page.locator('[data-bot-rail=open]').waitFor();
   await back();
   await page.waitForFunction(() => !document.querySelector('[data-bot-rail]'));
   assert.equal(await input.inputValue(),'保留草稿');
