@@ -1,6 +1,6 @@
 # 在 iPhone 上安装 BotMeld 开发版
 
-[返回首页](../README.zh-CN.md) · [English](ios-install.md) · [构建与分发说明](ios-distribution.md)
+[返回首页](https://github.com/YYYYYangjijjia/BotMeld/blob/main/README.zh-CN.md) · [English](ios-install.md) · [构建与分发说明](ios-distribution.md)
 
 当前提供未签名的 IPA，需在手机上签名安装。下面以第三方工具 [siboot](https://github.com/FrizzleM/siboot) 为例。**已有 siboot 且 Loopback 可用？直接跳到[添加应用源](#添加应用源)。** 已安装 BotMeld 的用户请看[更新和续签](#更新和续签)。
 

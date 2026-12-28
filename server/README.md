@@ -2,6 +2,34 @@
 
 **协议 1 · 仅正式支持 Linux**　[当前 Server 版本](package.json) · [版本记录、归档包与升级验证](../docs/versioning.md) · [宿主平台边界](../docs/platform-architecture.md)。使用独立压缩包时进入解压目录下的 server 操作，保留同级 shared 文件夹。
 
+## 第一次部署
+
+**交给 Agent**　把下面这段话发给目标 Linux 主机上的 Agent。若下载了独立包，也可直接让它阅读同级 [Agent 安装指南](../docs/install-agent.md)。
+
+```text
+请在这台 Linux 主机上按下方指南检查并配置 BotMeld Server。先检查已有实例、账户、数据和访问入口。保留原有服务及任务。根据我使用的设备配置连接，逐项验证并告诉我如何私下配对。登录由我自己完成。
+https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/main/docs/install-agent.md
+```
+
+**自己安装**　从 [Releases](https://github.com/YYYYYangjijjia/BotMeld/releases) 选择实际附有 `BotMeld-Server-X.Y.Z.tar.gz` 和同名 `.sha256` 的版本。[下载、校验与解压](../docs/install-agent.md#3-install-a-fresh-instance)后，在包含 `server/` 和 `shared/` 的根目录执行以下命令。已有实例请直接看[升级流程](#升级已有服务)，不要启动第二份。
+
+```bash
+umask 077
+npm ci --ignore-scripts --prefix server && npm run check --prefix server
+```
+
+| 要完成的事 | 准备与核对 |
+| --- | --- |
+| 运行 Server | 普通 Linux 账户、`/proc`、Node.js 24.15 或更高的 24.x、npm、带 pidfd 支持的 `/usr/bin/python3`。只需安装 Server 依赖 |
+| 让 Bot 工作 | 在同一服务账户下配置至少一个已登录的引擎。Codex 需要支持 `app-server` 和可识别的 ChatGPT 登录，Claude Code 用 `claude`，Antigravity 用支持 ACP 的 `agy`。能配对不代表能执行任务 |
+| 仅 Windows | 可选内置 SSH 隧道或本机已有端口转发，无需域名。Windows 也支持 HTTPS |
+| Android 或 iOS | 准备手机可达、证书受信的 [HTTPS 与 WSS 入口](#https-接入)。允许手机独立连接，电脑无需在线 |
+| 启动与配对 | 上述命令成功后，在私有交互终端执行 `npm run desktop --prefix server`。默认仅监听回环端口 47380。若已指定 `BOTMELD_PORT`，代理与 SSH 转发都要使用该端口。初次用完整 `BM1.` 邀请，三分钟内一次有效。长期运行、开机启动与[非交互设置](#手动启动)另行安排 |
+
+先检查本机和所选入口的实例是否一致，再配对、验证实时消息和断线补收。最后按需启用[语音输入](../docs/speech-server.md)、项目目录和监控。无需为文字对话配置豆包、IAM 或远程计算节点。独立包没有客户端源码，安装入口见 [Windows](https://github.com/YYYYYangjijjia/BotMeld/releases/latest)、[Android](../docs/android-install.md) 和 [iOS](../docs/ios-install.zh-CN.md)。
+
+## Server 职责
+
 这是 BotMeld 的单用户本机服务。用户可以连续给常驻 Bot 发消息。Worker 共用引擎适配和消息存储，各有独立执行会话。Server 管理通用派工、项目共享板、原委托对话中的提问与审批、设备配对及重连。先读[协作协议与联调边界](../docs/server-work.md)和[开发计划](../docs/v0.1-plan.md#第一阶段开发与验收)。受管成员可通过 [Codex、Claude Code 或 Antigravity 执行任务](../docs/desktop-v0.3.4.md)。独立对话中的 Claude Code 与 Antigravity 仍仅支持文字。另有[原生会话直连](../docs/desktop-native-sessions.md)，支持 Codex、Claude Code 和只读的 Antigravity。
 
 0.3.17 起管理设备可在客户端[管理服务器目录](../docs/file-previews.md)，设置全局默认与单个 Bot 的目录权限，无需编辑启动参数。可用 `BOTMELD_FILE_ROOTS` 和 `BOTMELD_FILE_WRITE_ROOTS` 预置目录和写入范围。未设置时初始列表为空。升级保留已有规则，管理设备可以明确确认后开放写入。
@@ -10,9 +38,9 @@
 
 安装并配对后，可让 Bot 按[部署指引](../docs/install-agent.md)查找 Linux 宿主上的重要常驻服务，在管理设备批准后启用[服务保护](../docs/protected-services.md)。[公开示例](examples/protected-services.example.json)只说明格式。实际清单、历史版本和审批记录保存在私有状态数据库中，随完整状态一起备份。服务保护与[监控](../docs/monitoring.md)分别配置。
 
-配合 Windows 和 iOS 0.3.18，升级至包含 `memory_write` 的 Server 主线版本后，可在项目 Bot 私聊中[按指令保存项目记忆](../docs/memory.md#让项目-bot-写入记忆)。客户端标签对应的源码早于这项 Server 更新，单独更新客户端不会开启写入。
+在项目 Bot 私聊中可[按指令保存项目记忆](../docs/memory.md#让项目-bot-写入记忆)。
 
-0.3.6 支持[共享 Skill、服务连接和能力发现](../docs/capability-discovery.md)。需使用配套管理客户端。只使用受管技能和远程 HTTPS MCP 时，可从客户端直接配置，无需增加环境变量。已有原生连接只读发现。逐项确认匹配的认证来源，测试、选择工具后再启用。不要把个人配置写入仓库、日志或公开构建。
+支持[共享 Skill、服务连接和能力发现](../docs/capability-discovery.md)。需使用配套管理客户端。只使用受管技能和远程 HTTPS MCP 时，可从客户端直接配置，无需增加环境变量。已有原生连接只读发现。逐项确认匹配的认证来源，测试、选择工具后再启用。不要把个人配置写入仓库、日志或公开构建。
 
 以下可选配置仅由部署者提供，均为 JSON 对象。未配置时不开放对应能力。
 
@@ -26,7 +54,7 @@
 
 ## 本地验收
 
-Server 采用 [SUL 1.0](../LICENSE)。企业可免费自托管供内部使用，面向客户提供收费托管服务或商业再分发需取得[独立商业授权](../COMMERCIAL.md)。
+Server 采用 [SUL 1.0](../LICENSE)。企业可免费自托管供内部使用，面向客户提供收费托管服务或商业再分发需取得[独立商业授权](https://github.com/YYYYYangjijjia/BotMeld/blob/main/COMMERCIAL.md)。
 
 Linux、Node.js 24.15 及以上的 24.x、npm。SQLite 来自 Node，TypeScript 源码直接运行。Linux 进程核对使用 `/proc`，有残留子进程时调用 `/usr/bin/python3` 的标准库 pidfd 接口。没有安装额外的 Python 包。
 
@@ -70,6 +98,8 @@ npm run verify
 
 ## 升级已有服务
 
+先分别核对运行中的 Server 版本、客户端版本和实际加载的代理配置。0.6.39 与 0.6.42 沿用协议 1，基础配对、聊天和已配置的语音转发可以跨版本使用。新功能按能力协商。首次加载旧语音配置会加密 API Key，备份整个状态目录，尤其保留配套的 `speech.json` 和 `speech.key`（如有），另行保全外部凭据。回退到旧版前要恢复其能读取的配置。升级 Server 不会替你更新代理文件。
+
 离线检查可用原数据库的完整副本，或使用已停止的服务目录。以服务账户在 Server 包目录执行 `npm run upgrade:check`，传入原服务的 `BOTMELD_STATE_DIR`。运行中的 Server 对数据库持有独占锁，检查器返回 `database_in_use` 时应使用在线维护状态或客户端核对当前任务。检查器只读打开现有数据库，不运行迁移，只输出数量和任务编号、状态。退出码 2 表示存在前台执行、未处理回执或队列等，1 表示无法核对。退出码 0 仅说明该次快照没有命中这些条件。对仍接受工作的进程，快照随时可能过期。
 
 支持维护准备的版本，在交互控制台单独输入 `prepare-upgrade`，用 `upgrade-status` 复查。放弃本次维护可输入 `cancel-upgrade`。非交互部署可用本机操作员令牌调用 `GET /v1/maintenance`，或 POST 单个 `action` 字段为 `prepare`、`cancel`。配对设备没有这项控制权限。新消息仍入队，未完成的前台执行、原生直连轮次和正在发出的作业会影响 `ready`。已独立运行的后台作业可跨 Server 重启。先确认正在等待的授权、外部副作用和当前作业状态，再决定停服。准备操作不会自行下载、重启或替用户暂停工作。
@@ -108,7 +138,7 @@ python3 -IB scripts/upgrade_retention.py --current "$snapshot" --apply "$preview
 
 ### 后续待办 · Server 更新
 
-当前 Server 由部署者手动升级，Windows 或 iOS 客户端更新不会触发 Server 升级。以下能力尚未上线。
+当前 Server 由部署者手动升级，Windows、Android 或 iOS 客户端更新不会触发 Server 升级。以下能力尚未上线。
 
 - [ ] 按需升级。支持在服务器检查稳定版本、查看变更、校验来源和兼容性，选择目标版本并升级。
 - [ ] 客户端控制。由 Owner 针对指定实例发起升级或延期，多端共享进度，断线重连可查看结果。客户端仅能选择可信版本，不能提交任意命令、下载地址或启动参数。
@@ -118,15 +148,23 @@ python3 -IB scripts/upgrade_retention.py --current "$snapshot" --apply "$preview
 
 ## 连接桌面客户端
 
-在本机交互式终端中进入 `server/` 后执行 `npm run desktop`。服务已经运行时，直接在 Windows 配对页选 HTTPS 或 [SSH](../clients/README.md#个人-ssh-配置)，客户端会自行管理 SSH 隧道。若要从 Windows 临时启动服务，也可以用 [Windows 包里的 Connect.cmd](../clients/scripts/Connect.cmd) 通过已有 SSH 登录自己的 Linux 服务器，指定仓库中 server 目录的绝对路径并转发端口。两种启动方式都以前台运行，**只启动一份**。详见[桌面操作说明](../clients/README.md)。
+在 Linux 主机私有交互式终端中进入 `server/` 后执行 `npm run desktop`。服务已经运行时，直接在 Windows 配对页选 HTTPS 或 [SSH](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/README.md#个人-ssh-配置)，客户端会自行管理 SSH 隧道。若要从 Windows 临时启动服务，也可以用 [Windows 包里的 Connect.cmd](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/scripts/Connect.cmd) 通过已有 SSH 登录自己的 Linux 服务器，指定仓库中 server 目录的绝对路径并转发端口。两种启动方式都以前台运行，**只启动一份**。详见[桌面操作说明](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/README.md)。
 
 - 桌面模式默认仅监听 `127.0.0.1:47380`。未设置工作目录时创建 `~/.local/share/botmeld/workspace`，状态目录仍为 `~/.local/state/botmeld`。已配置的环境变量优先。切换目录前核实状态库对应的工作区。
-- 未提供 `BOTMELD_TOKEN` 时在进程内生成本次管理令牌。仅在交互式终端显示短期一次性**管理设备**配对码。不要截屏、转发或重定向。回车可另发一份，每份各自三分钟内一次有效。其他设备可经已配对的管理设备取得普通邀请。设备令牌保存在客户端安全存储，服务端仅存摘要。
+- 未提供 `BOTMELD_TOKEN` 时在进程内生成本次管理令牌。仅在交互式终端显示短期一次性**管理设备**配对码。不要截屏、转发或重定向。回车可另发一份，每份各自三分钟内一次有效。终端邀请在 Windows 上授予最高权限，在手机上授予管理权限。其他设备可经管理设备取得普通或管理邀请。设备令牌保存在客户端安全存储，服务端仅存摘要。
 - 关闭客户端不取消工作。关闭启动服务的终端会停止服务，可能中断工作，恢复时查看待核对状态。重开后仍用原状态目录，已有设备能重连。前台模式不修改启动项、SSH、系统服务或网络配置。
 
 ## HTTPS 接入
 
 多设备长期使用时，让各设备连接同一个可信的 HTTPS 基地址。可以使用外部域名或仅在私网可达的地址。客户端根据基地址建立 WSS 实时连接。手机在蜂窝网络上需要能访问这个地址。Server 仍只监听回环端口，不需要把 47380 暴露给外网。SSH 转发适合临时试用。
+
+在含有[配置生成脚本](scripts/prepare-https.ts)的仓库或安装包根目录执行下方命令。把两个参数分别改为对外路径和 Server 实际监听端口。命令只生成两份私有临时文件并打印目录，不会修改站点、申请证书或启用服务。对外地址示例为 `https://server.example.com/botmeld`，手机不要填 Linux 主机的回环地址。
+
+```bash
+node server/scripts/prepare-https.ts /botmeld 47380
+```
+
+**使用已发布的 0.6.42 包或标签时**，包内没有这个脚本。可以直接使用两份模板，按下文补齐请求头，或对照[当前仓库示例](https://github.com/YYYYYangjijjia/BotMeld/tree/main/server/deploy)。已有站点只合并差异，保留原域名、证书、前缀与后端端口。
 
 以已经有有效 TLS 证书、与 Server 同机的 Nginx 为例。为 BotMeld 预留独立的 `/botmeld` 前缀，确认与现有站点无冲突。先备份现有配置，由管理员审阅后将两个示例分别复制到 Nginx 的受控配置目录，避免从可写的开发目录直接加载配置。
 
@@ -135,7 +173,14 @@ python3 -IB scripts/upgrade_retention.py --current "$snapshot" --apply "$preview
 3. 用 `nginx -t` 检查，通过后平滑重载。检查原站点和 `/botmeld/v1/identity` 正常，未登录访问 `/botmeld/v1/workspace` 应返回 401。用测试设备配对，确认实时更新、断线重连和撤权，再撤销测试设备。如需下线，移除新增的两个引用并校验后重载。
 4. 在客户端输入类似 `https://server.example.com/botmeld` 的实际地址，不要附加 `/v1`。每台设备单独配对。识别与配对接口可从入口访问，其他请求需有效的设备凭据。本机启动令牌不可通过该代理使用。此入口只提供 API，不提供网页工作台。
 
-从旧配置升级时，请对照模板补转发 `X-BotMeld-Speech-Key` 与 `X-BotMeld-Speech-Public`，保留请求头白名单。缺少前者时，`GET /v1/speech-key` 会返回 404，即使 Server 已支持同步。仅检查身份接口无法验证同步，请用已配对的管理设备检查[语音输入](../docs/speech-server.md)中的密钥同步。
+**语音和实时消息**　保留 API 路径前缀，去掉站点前缀后，代理需支持 `/v1/events` 与 `/v1/speech` 两条 WebSocket 连接。语音配置走 `POST /v1/speech`，密钥同步走 `GET /v1/speech-key`。若使用请求头白名单，请在现有 API location 中与 Authorization 一起转发以下两项，值来自客户端。更新后重新检查配置并平滑重载。
+
+```nginx
+proxy_set_header X-BotMeld-Speech-Key $http_x_botmeld_speech_key;
+proxy_set_header X-BotMeld-Speech-Public $http_x_botmeld_speech_public;
+```
+
+不要把同步标记写成固定值，也不要在代理里填写豆包密钥。缺少第一项时，新版 Server 同样会返回 404。仅检查身份接口无法验证同步，请分开验收[语音同步和转发](../docs/speech-server.md#语音连接排查)。
 
 ### 通过 SSH 自动配对
 

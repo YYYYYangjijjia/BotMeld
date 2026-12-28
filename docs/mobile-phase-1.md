@@ -1,6 +1,6 @@
 # Mobile Phase 1 · 试用和验收
 
-Windows、iOS 和 Android 共用客户端代码。每台手机要能直接访问自己的 HTTPS 入口，Windows 可以离线。iPhone 安装见[签名和续签指南](ios-distribution.md)。下文保留早期版本的验收记录。
+Windows、iOS 和 Android 共用客户端代码。每台手机要能直接访问自己的 HTTPS 入口，Windows 可以离线。安装请看 [Android APK](android-install.md#安卓安装与更新) 和 [iOS 签名与续签](ios-install.zh-CN.md)。下文保留早期版本的验收记录。
 
 ## 0.6.39 开发验收
 
@@ -11,7 +11,7 @@ Windows、iOS 和 Android 共用客户端代码。每台手机要能直接访问
 
 ## Android 本地试装 · 0.6.36 开发基线
 
-Android 使用同一套 React 页面、[移动桥接](../clients/src/mobile.ts)、草稿队列和历史补收逻辑。Android 原生部分见 [BotMeldPlugin](../clients/android/app/src/main/java/app/botmeld/mobile/BotMeldPlugin.java)。仅使用 HTTPS 和 WSS，保留地址的路径前缀，拒绝重定向。协议 1 与 Server 0.6.35 兼容。配对凭据通过 Android Keystore 中的密钥加密，保存到不备份的私有目录。网页只能取得设备摘要。草稿保存在不备份目录，历史与预览按实例和设备分开缓存，系统可回收缓存。
+Android 使用同一套 React 页面、[移动桥接](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/src/mobile.ts)、草稿队列和历史补收逻辑。Android 原生部分见 [BotMeldPlugin](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/android/app/src/main/java/app/botmeld/mobile/BotMeldPlugin.java)。仅使用 HTTPS 和 WSS，保留地址的路径前缀，拒绝重定向。协议 1 与 Server 0.6.35 兼容。配对凭据通过 Android Keystore 中的密钥加密，保存到不备份的私有目录。网页只能取得设备摘要。草稿保存在不备份目录，历史与预览按实例和设备分开缓存，系统可回收缓存。
 
 按[版本与构建规范](versioning.md)准备 Node 24、两端锁定依赖、JDK 21、Android SDK Platform 36、Build Tools 35.0.0 和 platform-tools。设置 `JAVA_HOME`、`ANDROID_HOME` 和 PATH。构建脚本使用仓库的 Gradle Wrapper，单独复制会被 Gradle 写入的 Capacitor Android 模块，并在本轮生成启动图标。测试使用 OpenSSL 和 Playwright Chromium。可用 `BM_CHROMIUM` 指定已有 Chromium 可执行文件。
 
@@ -57,31 +57,31 @@ cat "$run/built.json"
 
 ## 第一次连接
 
-1. 在已配对的管理设备上打开「设置 → 服务器与设备 → 配对另一台设备」。首次试用建议先不给手机管理其他设备的权限。点「生成一次性配对码」，每台设备用一个。也可以在 Server 终端生成。配对码和二维码三分钟内可用一次，不要转发或长期保存截图。
-2. 在手机上点「拍摄或选择配对二维码」。识别在本机完成。核对填入的 HTTPS 域名和路径，给两台手机取不同的名字后再连接。二维码只包含地址和 BM1 邀请。电脑通过 SSH 或回环地址连接且服务没有声明公网地址时，只显示配对码。手机手动填写能访问的 HTTPS 地址，保留路径前缀，末尾不加 `/v1`。
+1. 首台设备可直接用 Linux 私有终端中的管理邀请。添加设备时，在已有管理设备上打开「设置 → 服务器与设备 → 配对另一台设备」，按需要选择普通或管理权限，生成一次性配对码。每台设备一份，三分钟内一次有效，不要转发或保存截图。
+2. 在手机上扫描或选择配对二维码。识别在本机完成，核对 HTTPS 域名和路径，给每台设备取不同的名字。若没有二维码，手动输入同一实例的 HTTPS 基地址和整段 `BM1.` 邀请，保留路径前缀，末尾不加 `/v1`。电脑仅通过 SSH 或回环地址连接且服务没有声明 HTTPS 地址时，只显示文字码。
 3. 打开「消息」，用加号找已有助手或直接新建独立对话。刚创建的团队留在「项目」，与人类实际交流后再出现在最近消息。在 Bot 会话点头像打开抽屉，再点底部入口打开工作面板。点项目名进入项目整页，长按切换成员。长按气泡可引用、复制，自己的消息可编辑或撤回。
-4. 通过「我的」进入设备设置，选择是否启用通知并测试。先让 SE 3 对论文助手开启、其余默认关闭。Windows 保持原来的偏好。第二台手机可启用默认通知并将论文助手单独静音。成员设置与设备列表修改同一份本机偏好。总开关关闭后任何 Bot 都无法绕过。
+4. 在「我的」里设置本机通知并测试。可按 Bot 静音，不影响其他设备。总开关关闭时所有 Bot 都静音。
 5. 如果手机丢失，在另一台管理设备上按设备名撤销访问。改名不改变身份。更换签名导致无法读取原凭据时，用新邀请配对并移除旧设备。清除连接会丢弃这台设备未发送的本地草稿和队列。
 
-0.3.6 Server 仍可使用旧版设备邀请和聊天协议。每台设备的 Bot 偏好、已读联动、在线状态与系统操作需要升级配套 Server。没有新版协议时应用继续使用旧的本机通知开关。正式 Windows 0.3.6 只有文字邀请。两种配对方式都不需要 Apple 凭据。
+0.6.39 与 0.6.42 共用协议 1。升级通常保留配对。扫码只传地址和一次性邀请，不传 Apple 账号、长期设备凭据或语音密钥。
 
 ## 客户端边界
 
-- [Platform](../clients/src/platform.ts)统一路由白名单和参数编码。[Client](../clients/src/client.ts)与 [Api](../clients/src/api.ts)只处理设备身份摘要、状态、命令和事件。桌面主进程仍负责 SSH、Windows 更新和隔离浏览器。手机加载同一个 Vite 输出目录，使用[手机适配器](../clients/src/mobile.ts)与[原生插件](../clients/ios/App/App/BotMeld.swift)。浏览器没有生产凭据接口。
+- [Platform](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/src/platform.ts)统一路由白名单和参数编码。[Client](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/src/client.ts)与 [Api](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/src/api.ts)只处理设备身份摘要、状态、命令和事件。桌面主进程仍负责 SSH、Windows 更新和隔离浏览器。手机加载同一个 Vite 输出目录，使用[手机适配器](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/src/mobile.ts)与[原生插件](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/ios/App/App/BotMeld.swift)。浏览器没有生产凭据接口。
 - iOS 只走 HTTPS 与 WSS。先核对邀请的协议和实例，恢复时再核对设备 ID。原生 URLSession 拒绝重定向，令牌留在仅本机解锁后可读的 Keychain 项中。草稿和普通消息离线队列按设备写入受文件保护、排除备份的应用目录。系统文件选择器交回的待发附件只在进程内保留。不要在操作系统结束进程后假设待发文件仍在。
 - 冷启动先取工作台快照，再从其游标接收增量。应用进后台时保存草稿并停止语音，已就绪的消息连接尽量保留，iOS 暂停主动心跳。返回前台时同时检测连接和查询已配对设备的事件增量。按序号合并实时事件和分页补收结果，迟到的旧连接或上轮检查结果无效。短时返回继续上次页面，正常补收不切换到重连状态。连接不可用时恢复订阅，前台持续 1.8 秒仍未恢复才显示横幅。断线后普通私聊按原 ID 重投，审批和设备操作不参加重投。超过 15 分钟回到消息页。通知点击优先，按当前权限重新解析，失效请求回到收件箱。进程重启后的默认页仍为消息。
-- 手机语音沿用现有麦克风、PCM 分帧、热词与语音服务。音频经过配对 Server。语音接入令牌不会随安装包分发。WebKit 的权限、音频采样和蓝牙路由仍需实机验证。应用支持系统选择器、附件暂存及共享预览，iOS 专用的文件导出和桌面 SSH 暂未接入。
+- 手机语音沿用现有麦克风、PCM 分帧、热词与语音服务。[语音输入](speech-server.md)按本机选择直连豆包或经 Server 转发。语音接入令牌不会随安装包分发。WebKit 的权限、音频采样和蓝牙路由仍需实机验证。应用支持系统选择器、附件暂存及共享预览，iOS 专用的文件导出和桌面 SSH 暂未接入。
 - iOS 在运行中可显示本地通知。系统可能拒绝或静音。后台连接可能被系统中断，退出后没有 APNs。后续推送需先验证签名权益，再为设备注册独立推送地址，接入相同的通知偏好、领取去重及打开收件箱逻辑。Android 的本地试装流程见本文开头。
 
 ## 多设备协议
 
-### 设备权限与会话排序（0.3.12）
+### 设备权限与会话排序
 
 | 级别 | 配对与管理范围 |
 | --- | --- |
 | 普通设备 | 聊天、使用已接入的项目、设置本机通知 |
 | 管理设备 | 可接入已有项目、管理服务、签发普通或管理邀请、管理非最高权限设备。不能调整其他设备的权限 |
-| 最高权限 | 受信任的 Windows 电脑可调整其他设备的级别，或签发 Windows 专用最高权限邀请。本机不能降级或撤销自己 |
+| 最高权限 | 受信任的 Windows 电脑可调整其他设备的级别，或签发 Windows 专用最高权限邀请。移交给另一台已配对的非最高权限 Windows 电脑后，本机降为管理设备。不能单独降级或撤销自己 |
 
 Server 本地管理邀请与受信任 SSH 管理配对在 Windows 上默认取得最高权限。在设备端签发邀请时可显式选择「Windows 电脑 · 最高权限」。普通邀请仍为普通权限，移动端最高为管理设备。平台由客户端声明，实际授权取决于签发者和邀请类型。旧设备迁移保留原级别，已有管理电脑可由 Server 本地管理员通过同一 permission 命令提升。仅向可信设备展示管理配对码。
 
@@ -110,9 +110,9 @@ GET /v1/devices 返回 manage、owner 和 permissionRevision。POST /v1/devices 
 从该 IPA 取出前端资源及 Capacitor JavaScript 桥，在 Chromium 中用测试适配器替代 Swift，分别连接隔离的 0.3.6 和开发版 Server。两种尺寸均验证了配对、跨端收发、回车换行、点击发送、前台重连和重新打开后恢复草稿。此项使用回环 HTTP、WebSocket 和测试引擎。真实 iOS 网络、Keychain、权限、通知及签名安装仍待手机验收。
 
 - Server 跑 `npm run verify --prefix server`，其中[多设备测试](../server/test/mobile.test.ts)使用本地 HTTP、WebSocket、SQLite 和隔离引擎，覆盖三台设备、并发审批、撤权、延迟回执及重启迁移。
-- 共享客户端跑 `npm run verify --prefix clients`，再在有图形会话的主机跑 `npm run test:desktop --prefix clients`。[移动桥接测试](../clients/test/mobile.test.ts)校验二维码、语音、通知、流与冷启动事件。[客户端联调](../clients/test/link.test.ts)用实际 Server 和测试投递回调。[手机界面测试](../clients/test/navigation.e2e.ts)模拟屏幕、触摸、软键盘及后台恢复。Linux 上可在 clients 目录执行 `npx --no-install cap sync ios` 和 `npx --no-install cap sync android`。设备构建在 macOS 验证。
+- 共享客户端跑 `npm run verify --prefix clients`，再在有图形会话的主机跑 `npm run test:desktop --prefix clients`。[移动桥接测试](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/test/mobile.test.ts)校验二维码、语音、通知、流与冷启动事件。[客户端联调](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/test/link.test.ts)用实际 Server 和测试投递回调。[手机界面测试](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/test/navigation.e2e.ts)模拟屏幕、触摸、软键盘及后台恢复。Linux 上可在 clients 目录执行 `npx --no-install cap sync ios` 和 `npx --no-install cap sync android`。iOS 真机包在 macOS 构建。Android 的安装和升级按本文开头的托管模拟器流程验证。
 - 首次真机验收先用 SE 3，依次看安装和冷启动、配对、流式消息、长按引用、小屏键盘、语音、附件、锁屏与断网恢复。再用第二台手机对照 Windows 测试已读、受理同一审批、按 Bot 静音及单机撤权。发送「在这台设备上发一条系统通知，内容为验收完成」，在设备设置核对目标和文字后批准，确认系统实际显示一次。再做续签和覆盖安装，核对身份、设置及草稿。
-- 上线前先完成真机回归，备份并升级 Server，分别确认 Windows 发布、iOS 公开分发及稳定应用源。后续再做远程推送、日历与闹钟。每项原生能力单独验收。
+- 上线前先完成真机回归，备份并升级 Server，分别确认 Windows 自动升级、Android 应用内更新和 iOS 公开分发及应用源。后续再做远程推送、日历与闹钟。每项原生能力单独验收。
 
 ### 未来考虑 · 客户端与 Server 多对多连接
 

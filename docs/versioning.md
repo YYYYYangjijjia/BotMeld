@@ -15,6 +15,7 @@
 - 按变更范围选择平台，源码统一定级不强制构建所有平台。发布说明应写明实际发行组件及最低兼容条件，未发的平台保留其上次可下载版本。Protocol 由配对与通信兼容性单独决定，SQLite 按现有迁移逻辑独立演进。
 - [Windows](windows-release.md) 用 vX.Y.Z 正式标签、latest.yml 和 Latest。vX.Y.Z-beta.N 只发预发布和 beta.yml。保留 Stable/Beta 选择。常规联合发行时同一草稿附 Server 归档与校验文件。
 - [iOS](ios-distribution.md) 单独使用 ios-vX.Y.Z，预发布且不设 Latest，保留 Actions 递增的 Build Number。仅接受三段数字营销版本。Beta 阶段可用数字版本试装，勿提前发布正式标签、占用正式应用源版本。发布后验证 ios-catalog 的 source.json 保留历史、下载、说明、文件大小与 SHA-256。
+- [Android](android-install.md) 使用 `android-vX.Y.Z` 公开发行 APK 和同名 `.sha256`，不设 Latest。核对签名连续性和 versionCode 递增，验证应用内检查更新、安装、覆盖升级与数据保留。
 - 只有 Server 变动时，从已验证提交执行 `node scripts/package-server.mjs <空目录>`，使用 server-vX.Y.Z 标签并明确指定 `--latest=false`，无需 Windows 清单。预发布另加 `--prerelease`。不覆盖同版本的任何资产。
 - 公开前核对远端标签和 Releases、提交、私密信息扫描、测试、构建、草稿资产、签名清单和校验值。公开后做匿名下载和旧客户端更新测试。本轮 Windows 验证脚本使用已校验的 0.3.26 安装版。已公开的版本与资产不可覆盖、复用或移动标签，修正另升版本。
 
@@ -22,7 +23,7 @@
 
 ## 本地构建与验收留存
 
-本地 Windows、iOS、Server 及后续 Android 构建、打包、UI 自动化和发布验证统一使用 [build-run.mjs](../scripts/build-run.mjs)。托管 Actions 每个 job 独立检出，在 runner 临时空间工作，仅按清单上传交付件，上传失败尝试保留恢复副本。托管机器回收后无法保留整个现场，失败时查看 Actions 日志及可用的恢复包。
+本地 Windows、iOS、Server 和 Android 构建、打包、UI 自动化和发布验证统一使用 [build-run.mjs](https://github.com/YYYYYangjijjia/BotMeld/blob/main/scripts/build-run.mjs)。托管 Actions 每个 job 独立检出，在 runner 临时空间工作，仅按清单上传交付件，上传失败尝试保留恢复副本。托管机器回收后无法保留整个现场，失败时查看 Actions 日志及可用的恢复包。
 
 在 Linux 构建机仓库根目录运行。先按锁文件分别准备好 server 和 clients 依赖。每次命令创建独立目录，普通验证成功时立即清理，失败时保留目录及退出状态。进程占用检查默认用 Linux /proc。受限主机可显式用 BM_SUDO_LSOF=1 调用只读 sudo -n /usr/bin/lsof。无法确认空闲时保留。
 
@@ -44,7 +45,7 @@ run=$(node scripts/build-run.mjs build windows -- npm run dist:win --prefix clie
 
 新备份和上线验证均通过后，按 [Server 升级备份保留流程](../server/README.md#升级备份保留)登记本次成功升级。预演后保留当前回滚点、最近三次成功升级的可用回滚点、里程碑及各月最后一份可用备份。跳过在用、失败待查、人工保护和状态不明的目录。GitHub 发布与客户端更新不触发历史备份清理。
 
-Linux 安装包是含源码、锁文件、共享资源、测试和部署说明的 tar.gz，需 Linux、Node 24.15 或更高的 24.x、npm 与 Python 3。打包仅取已提交的文件。先在下载目录执行 `sha256sum -c BotMeld-Server-0.4.8.tar.gz.sha256`，解压到新目录，进入其中的 server 运行 `npm ci --ignore-scripts` 和 `npm run verify`。详见 [Server 指南](../server/README.md)。
+Linux 安装包是含源码、锁文件、共享资源、测试和部署说明的 tar.gz，需 Linux、Node 24.15 或更高的 24.x、npm 与 Python 3。打包仅取已提交的文件。先在下载目录按[所选版本校验归档](install-agent.md#3-install-a-fresh-instance)，解压到新目录，进入其中的 server 运行 `npm ci --ignore-scripts` 和 `npm run verify`。详见 [Server 指南](../server/README.md)。
 
 升级先备份并在副本中验证。核对任务、队列、审批及后台作业，进入维护并复查空闲后再停止旧服务。保存完整私有状态、配置、工作目录和旧代码。沿用原服务身份、目录与凭据启动，检查数据库、配对、权限、会话、任务和计划。故障时保全新数据并核对差异后恢复对应旧代码、依赖和备份。禁止用空库或重配设备替代迁移。
 

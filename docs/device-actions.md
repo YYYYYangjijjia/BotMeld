@@ -1,10 +1,10 @@
 # 跨设备操作与权限
 
-2026-12-17 · 产品约定与实现建议 · [架构速览](../README.md) · [设备配对](connection.md) · [服务与插件](project-integration.md#5-扩展与服务)
+2026-12-17 · 产品约定与实现建议 · [架构速览](https://github.com/YYYYYangjijjia/BotMeld) · [设备配对](connection.md) · [服务与插件](project-integration.md#5-扩展与服务)
 
-开发分支已接入[多设备通知](mobile-phase-1.md)、[手机试装](ios-distribution.md)和受管 Bot 的 `device_notify` 工具。Windows 和 iOS 提供本地系统通知适配，实际显示要在对应系统验收。[四台设备模拟](../server/test/device-actions.test.ts)继续覆盖闹钟、权限、一次领取、过期和迟到回执。
+Windows、Android 和 iOS 已接入[本机通知和设备偏好](mobile-phase-1.md)及受管 Bot 的 `device_notify` 工具。通知能否显示取决于设备在线状态和系统授权。[四台设备模拟](../server/test/device-actions.test.ts)覆盖闹钟、权限、一次领取、过期和迟到回执。
 
-**普通提醒由 Server 统一调度。需要操作具体设备时，默认优先使用发出这条要求的设备。** Windows、Android 和 iOS 都可以发起请求，也都可以执行自己已声明、已获准的操作。引擎和 Bot 继续在 Server 上运行。下文描述目标行为，当前 HTML 原型和早期 Windows 工程均未实现设备执行链路。
+**普通提醒由 Server 统一调度。需要操作具体设备时，默认优先使用发出这条要求的设备。** Windows、Android 和 iOS 都可以发起请求，也都可以执行自己已声明、已获准的操作。引擎和 Bot 继续在 Server 上运行。下文还包含日历、闹钟等设计目标。模拟通过不代表客户端已提供相应的系统操作，实际可用范围以设备声明为准。
 
 ## 从用户的要求判断执行位置
 

@@ -4,7 +4,7 @@
 
 BotMeld Server 目前仅正式支持 Linux，与[中文安装说明](https://github.com/YYYYYangjijjia/BotMeld/blob/main/README.zh-CN.md)和[英文安装说明](https://github.com/YYYYYangjijjia/BotMeld/blob/main/README.md)一致。WSL 2 是未来优先验证的 Linux 部署环境。Windows 和 macOS 原生 Server 仅为潜在方向，尚无支持承诺。
 
-一次请求可能同时涉及三个平台。Windows 或 iOS 客户端负责本机交互，Linux Server 负责授权和持久化，远程计算节点负责执行脚本。分别判断各端能力。客户端不能用本机路径规则解释服务器路径，Server 也不能根据自己的操作系统推断远端的文件、进程或 GPU 能力。某个引擎能在某平台启动，不能证明整套 Server 可以在该平台安全运行。
+一次请求可能同时涉及三个平台。Windows、Android 或 iOS 客户端负责本机交互，Linux Server 负责授权和持久化，远程计算节点负责执行脚本。分别判断各端能力。客户端不能用本机路径规则解释服务器路径，Server 也不能根据自己的操作系统推断远端的文件、进程或 GPU 能力。某个引擎能在某平台启动，不能证明整套 Server 可以在该平台安全运行。
 
 ## 新功能的职责划分
 

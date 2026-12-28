@@ -13,7 +13,7 @@
   <a href="clients/README.md"><img src="https://img.shields.io/badge/status-preview-B35D2A?style=flat-square" alt="Preview"></a>
   <a href="docs/install-agent.md"><img src="https://img.shields.io/badge/server-Linux-555BA9?style=flat-square" alt="Server on Linux"></a>
   <a href="https://github.com/YYYYYangjijjia/BotMeld/releases/latest"><img src="https://img.shields.io/badge/PC-Windows-2567AE?style=flat-square" alt="PC Windows"></a>
-  <a href="docs/ios-install.zh-CN.md"><img src="https://img.shields.io/badge/mobile-iOS-407C85?style=flat-square" alt="Mobile iOS"></a>
+  <a href="#开始使用"><img src="https://img.shields.io/badge/mobile-iOS%20%26%20Android-407C85?style=flat-square" alt="iOS and Android"></a>
 </p>
 
 <p align="center">
@@ -51,7 +51,7 @@
 
 <p align="center"><sub>客户端示例数据 · <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">打开 Alice 的对话</a></sub></p>
 
-[部署 Linux 服务端](docs/install-agent.md) · [下载 Windows 客户端](https://github.com/YYYYYangjijjia/BotMeld/releases/latest) · [iOS 安装](docs/ios-install.zh-CN.md) · [更新记录](https://github.com/YYYYYangjijjia/BotMeld/releases)
+[部署 Linux 服务端](docs/install-agent.md) · [下载 Windows 客户端](https://github.com/YYYYYangjijjia/BotMeld/releases/latest) · [Android 安装](docs/android-install.md#安卓安装与更新) · [iOS 安装](docs/ios-install.zh-CN.md) · [更新记录](https://github.com/YYYYYangjijjia/BotMeld/releases)
 
 ## 你继续聊，团队接着做
 
@@ -195,11 +195,11 @@ https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/main/docs/install-agent
 
 推荐 Setup 安装版，也可完整解压便携 ZIP。已有 SSH 就能连接，无需域名。也可使用 HTTPS，或选「本机」连接已转发到电脑的端口。预览版暂未做 Windows 代码签名，请[核对来源和 SHA-256](clients/README.md#第一次在-windows-上使用)。
 
-**[移动端 · 安装 iOS 开发版](docs/ios-install.zh-CN.md)**
+**移动端 · [Android APK](docs/android-install.md#安卓安装与更新) · [iOS 开发版](docs/ios-install.zh-CN.md)**
 
-通过应用源安装，在手机上签名并定期续签。手机需要可访问且受信任的 HTTPS 地址和 WSS 连接，可复用现有站点或私网入口。开发版不保证后台推送。
+Android 安装后可在应用内更新。iOS 通过应用源安装并定期续签。手机需能通过 HTTPS 和 WSS 访问自己的服务器，后台推送不保证送达。
 
-<sub>macOS 暂无安装包，Android 目前只有工程骨架。</sub>
+<sub>macOS 暂无安装包。</sub>
 
 ### 03　配对并试一次派工
 

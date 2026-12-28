@@ -1,10 +1,10 @@
 # 从零部署到三端接续
 
-[iPhone 配对与三端验收](mobile-phase-1.md)使用带路径的 HTTPS/WSS 入口，支持一次性配对二维码和手动输入。
+[部署 Agent 指南](install-agent.md) · [Windows](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/README.md#第一次在-windows-上使用) · [Android](android-install.md#安卓安装与更新) · [iOS](ios-install.zh-CN.md)
 
-2026-12-18 · 连接设计与实现 · [架构速览](../README.md) · [Matrix 源码审查](matrix-sdk-review.md)
+连接设计与实现 · [架构速览](https://github.com/YYYYYangjijjia/BotMeld/blob/main/README.md) · [Matrix 源码审查](matrix-sdk-review.md)
 
-当前[本机 Server](../server/README.md)的 TCP 接口仅监听回环地址，已用多条独立连接验证一次性配对、撤销、断线补齐和审批去重。[Windows 预览版](../clients/README.md)支持在配对页选择 HTTPS、SSH 或本机。可在 Electron 中启用桌面通知。配对、恢复与撤销使用[同一协议](server-work.md#设备接续与恢复)。已提供 [Nginx 自托管示例](../server/README.md#https-接入)并验证 HTTPS、带前缀的 WSS 和撤权断连。自动托管隧道、移动推送与真机接入仍是目标。
+当前[本机 Server](../server/README.md)的 TCP 接口仅监听回环地址，已用多条独立连接验证一次性配对、撤销、断线补齐和审批去重。[Windows 预览版](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/README.md)支持在配对页选择 HTTPS、SSH 或本机。可在 Electron 中启用桌面通知。配对、恢复与撤销使用[同一协议](server-work.md#设备接续与恢复)。已提供 [Nginx 自托管示例](../server/README.md#https-接入)并验证 HTTPS、带前缀的 WSS 和撤权断连。手机可直接配对。请单独验证消息补收和后台通知，不能依赖进程退出后的远程推送。
 
 **首版已选方案 B，服务端自托管，外部隧道可选。** 用户在一台常开的主机安装 BotMeld Server，选择设备可达的入口。已有 HTTPS 地址、局域网或私网可以直接使用。没有公网入口又需要远程访问时，可接入已有的外部隧道。Tailscale 只是私网的一种。
 
@@ -18,7 +18,7 @@ Windows 在「设置 → 服务器与设备 → 切换连接」选择 SSH，填�
 
 ### 预览版的 SSH 配置
 
-安装包不带个人地址。配对页默认 HTTPS，选择「本机」才显示回环地址。选择「SSH」或「通过 SSH 自动配对」时只读取[可选本机配置](../clients/README.md#个人-ssh-配置)中的主机提示。三种方式保留各自输入。共享 UI 按平台能力显示 SSH，移动端可以通过 HTTPS 独立连接。
+安装包不带个人地址。配对页默认 HTTPS，选择「本机」才显示回环地址。选择「SSH」或「通过 SSH 自动配对」时只读取[可选本机配置](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/README.md#个人-ssh-配置)中的主机提示。三种方式保留各自输入。共享 UI 按平台能力显示 SSH，移动端可以通过 HTTPS 独立连接。
 
 主参考 [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/d072227a586d2ce6140fc6d6c854ca4887f58883/electron/ssh-client.mjs) 将远程启动与端口转发分离。[T3 Code](https://github.com/pingdotgg/t3code/blob/3694fff9c1663f07c24b9a39008b327ee25e7eb9/apps/desktop/src/ssh/DesktopSshEnvironment.ts) 还提供主机发现、密码提示和远程部署，接入成本更高。[Agentix](https://github.com/wbopan/antigravity-swarm-app/blob/63970582260370faabed160addab04e1605b8139/app/Swarm/API.swift) 的地址配置更轻，但未找到 Windows 客户端托管 SSH 的实现。
 
@@ -32,9 +32,9 @@ Windows 在「设置 → 服务器与设备 → 切换连接」选择 SSH，填�
 2. 若用户指定了地址，先核对地址。再经 HTTPS 核对协议与邀请中的实例 ID，禁止重定向。校验通过才调用已有的 `/v1/pair`。地址、证书、实例或权限异常均停止，不静默切换到其他传输方式。
 3. 本次 SSH 主机与一次性邀请不写入设备记录。保存 HTTPS 地址及设备凭据，之后只走 HTTPS 和 WSS。清除本机连接或撤销设备后不会自动重新申请管理权限。原有手动配对和常驻 SSH 隧道保持可选。
 
-## 两种安装入口
+## Server 安装与远程管理
 
-目前支持服务器终端启动。后续计划支持 Windows 客户端通过 SSH 远程安装、更新和管理 BotMeld Server。Windows 用户选择「添加服务器 → 通过 SSH 安装」，核对目标主机和已安装版本，选择项目目录，安装后查看运行状态并配对。再次打开同一主机时可检查更新、查看状态和管理服务。升级前显示正在执行的任务，避免悄悄中断工作。
+可从 Linux [Server 归档或源码](install-agent.md#3-install-a-fresh-instance)安装，由部署者或已授权的 Agent 启动。Windows 内置 SSH 可连接已有 Server。通过客户端远程安装、更新和管理 Server 仍在规划中。
 
 | 参考项目 | 源码里的做法 | 取舍 |
 |---|---|---|
@@ -44,17 +44,19 @@ Windows 在「设置 → 服务器与设备 → 切换连接」选择 SSH，填�
 
 SSH 可以用于桌面连接，远程管理能力后续单独开放。手机按下文的网络入口独立连接，Windows 退出后服务继续运行。
 
-## 新用户会经历什么
+## 第一次连接
 
-1. **服务端安装。** 建议首版提供 Linux 安装包和交互向导。选择项目目录，检测已安装、已登录的引擎，至少一个可用即可试跑。没有引擎时仍可配对，界面提示尚不能执行。向导记录数据目录、服务状态与重启方式，提供后台运行选项。初始仅监听本机，不自动开放公网。
-2. **选访问范围。** 向导问「只在家里用，还是出门也要用？」按下表提供路径。检查对外地址、证书和事件连接。远程设备不能用服务器的 localhost。若当前仅本机可达，明确提示配置入口，避免生成一张手机用不了的二维码。
-3. **绑定首台设备。** Windows 远程安装完成后可直接进入配对，手动安装时在服务器终端选择「添加设备」。手机扫一次性二维码，Windows 打开应用链接或粘贴邀请。无摄像头时可以手填服务器地址和临时码。客户端先验证连接、协议版本和预期服务器身份，显示实例名和地址，确认后兑换独立设备凭据。短码限时、限次、一次有效，建议在终端核对新设备。二维码不携带长期凭据或引擎密钥。
-4. **添加另外两台。** Windows 的「设置 → 已连接设备 → 添加设备」向服务器申请新邀请，分别给 iPhone 和 Android 扫码。每次只绑定一台。也可直接从服务器终端签发，无需先有 Windows。绑定后同步已有项目和会话，手机直接连服务器。
-5. **日常使用。** 打开应用自动重连。Windows 派工后关机，手机查看 B 的进度，改一次全队要求。到另一台手机能看到同一条决定和各成员回执。手机丢失时，可用其他获授权设备或服务器终端单独撤销它，服务端断开活动连接并停止向它发推送。只剩服务器时也能重新配对。
+1. **核对服务器。** 若已有实例，复用原服务和私有状态目录。新装时在服务账户下准备至少一个已登录引擎。Server 本身仅监听回环地址。
+2. **选访问范围。** 只用 Windows 可走 SSH。手机需要可信的 HTTPS 基地址。用真实网络核对实例和 WSS 事件连接，听写另查[语音代理](speech-server.md#语音连接排查)。
+3. **绑定首台设备。** 从 Server 私有交互终端取整段 `BM1.` 邀请，在任一客户端输入。终端签发的管理邀请在 Windows 上授予最高权限，在手机上授予管理权限。
+4. **添加设备。** 在管理设备「设置 → 服务器与设备 → 配对另一台设备」选择权限。每份邀请三分钟内仅可用一次。手机扫码前核对 HTTPS 地址。若电脑只显示配对码，可在手机手动填写同一实例的 HTTPS 地址和配对码。
+5. **日常使用。** 只要 Server 和网络入口仍在运行，关闭 Windows 客户端后手机仍可独立接收消息。若设备丢失，请从另一台有权限的设备撤销访问，并轮换可能泄露的服务密钥。
 
 ## 从已配对到可以执行操作
 
-Windows、Android 和 iOS 都能在已认证的连接上注册能力并接收请求。Windows 退出时其他端和 Server 继续工作，只有需要这台电脑本地执行的步骤会等待。日常设备操作沿用 HTTPS 和 WSS，SSH 仅用于服务器管理。
+目前可用的系统操作包括本机通知。下文的日程、闹钟与推送属于设计示例，详见[跨设备操作](device-actions.md)。
+
+Windows、Android 和 iOS 都能在已认证的连接上注册能力并接收请求。Windows 退出时其他端和 Server 继续工作，只有需要这台电脑本地执行的步骤会等待。手机沿用 HTTPS 和 WSS，Windows 也可通过 SSH 隧道连接。
 
 1. **连接时**，Server 用配对身份识别设备，客户端报告可用操作、版本、授权及前后台要求。重连重新核对清单，不能只凭设备名称恢复授权。
 2. **请求时**，Server 从会话确认来源，按[设备选择规则](device-actions.md#设备选择)确定目标。普通提醒进入统一收件箱。设备操作只派给选定的一台，推送至多提示设备领取请求。
@@ -66,7 +68,7 @@ Windows、Android 和 iOS 都能在已认证的连接上注册能力并接收请
 | 用户的环境 | 如何连接 | 离开家后 | 成本与边界 |
 |---|---|---|---|
 | 有公网 VPS 和域名 | 自有域名的 HTTPS 反向代理把请求交给本机 Server，并支持 WSS | 可用 | 推荐用于已有域名的 VPS。需要配置域名、证书和代理，公网入口需独立授权 |
-| 家中电脑或 NAS，只在家里用 | 显式开启局域网访问，选定可达地址并建立可信加密连接 | 仅局域网通常不可用 | 局域网不等于可信设备。私有证书的信任和地址变化需真机验证 |
+| 家中电脑或 NAS，只在家里用 | 在 Linux 主机前配置局域网可达的 HTTPS 入口，保留 Server 的回环监听 | 仅局域网通常不可用 | 局域网不等于可信设备。私有证书的信任和地址变化需真机验证 |
 | 已有私网 | 输入设备可达的私网地址，可使用 Tailscale、其他 VPN 或已有内网 | 接通私网后可用 | 需先建立对应网络。所有设备仍独立配对 |
 | 家中主机没有公网入口，想在外使用 | 主机主动连接用户配置的外部隧道，例如 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/)，客户端仍连接稳定的 HTTPS 域名 | 隧道在线时可用 | 依赖隧道供应商、域名和访问策略，需核对 TLS 在哪里终止。普通隧道不应承诺端到端加密 |
 | 没有域名，不想配网络或依赖 VPN | 可考虑提供托管中继。主机和设备各自向中继发起出站连接，后续通过账号发现或邀请绑定 | 取决于中继 | 需要运营服务、身份管理、带宽与隐私设计。列为候选，首版没有这一基础设施 |

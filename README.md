@@ -13,7 +13,7 @@
   <a href="clients/README.md"><img src="https://img.shields.io/badge/status-preview-B35D2A?style=flat-square" alt="Preview"></a>
   <a href="docs/install-agent.md"><img src="https://img.shields.io/badge/server-Linux-555BA9?style=flat-square" alt="Server on Linux"></a>
   <a href="https://github.com/YYYYYangjijjia/BotMeld/releases/latest"><img src="https://img.shields.io/badge/PC-Windows-2567AE?style=flat-square" alt="PC Windows"></a>
-  <a href="docs/ios-install.md"><img src="https://img.shields.io/badge/mobile-iOS-407C85?style=flat-square" alt="Mobile iOS"></a>
+  <a href="#get-started"><img src="https://img.shields.io/badge/mobile-iOS%20%26%20Android-407C85?style=flat-square" alt="iOS and Android"></a>
 </p>
 
 <p align="center">
@@ -51,7 +51,7 @@ Host BotMeld on Linux. You control engine installation, account sign-in and tool
 
 <p align="center"><sub>Sample data · <a href="https://yyyyyangjijjia.github.io/BotMeld/#chat=a">Try Alice’s chat in the Chinese demo</a></sub></p>
 
-[Set up the Linux server](docs/install-agent.md) · [Download for Windows](https://github.com/YYYYYangjijjia/BotMeld/releases/latest) · [Install on iOS](docs/ios-install.md) · [Release notes](https://github.com/YYYYYangjijjia/BotMeld/releases)
+[Set up the Linux server](docs/install-agent.md) · [Download for Windows](https://github.com/YYYYYangjijjia/BotMeld/releases/latest) · [Android](docs/android-install.md) · [iOS](docs/ios-install.md) · [Release notes](https://github.com/YYYYYangjijjia/BotMeld/releases)
 
 ## One conversation, three teammates
 
@@ -195,11 +195,11 @@ https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/main/docs/install-agent
 
 Choose the Setup installer for updates or extract the portable ZIP. Use SSH without a domain, connect over HTTPS, or select Local for a port already forwarded to this PC. Windows preview packages are unsigned. [Check the source and SHA-256 digest](clients/README.md#第一次在-windows-上使用).
 
-**[Mobile · Install the iOS developer build](docs/ios-install.md)**
+**Mobile · [Android APK](docs/android-install.md) · [iOS developer build](docs/ios-install.md)**
 
-Subscribe to the app source, sign on your phone and renew periodically. The phone needs a trusted HTTPS address with WSS support. An existing site or private network can work. Background push delivery is not guaranteed.
+Android checks for updates in the app. On iOS, add the app source and renew your signature periodically. Both need trusted HTTPS and WSS. Background push delivery is not guaranteed.
 
-<sub>There is no macOS build yet. Android has a project scaffold only.</sub>
+<sub>There is no macOS build yet.</sub>
 
 ### 03　Pair and try a task
 
@@ -213,7 +213,7 @@ Keep chatting while it works. When the question appears, reply with a test ID. C
 
 ## Documentation and license
 
-Both clients offer English and Simplified Chinese. Most technical guides are in Chinese.
+All three clients offer English and Simplified Chinese. Most technical guides are in Chinese.
 
 **Using BotMeld** · [Clients and updates](clients/README.md) · [Folder permissions](docs/file-previews.md) · [Skills and MCP](docs/capability-discovery.md) · [Demo walkthrough](prototype/README.md)<br>
 **Maintaining BotMeld** · [Server and backups](server/README.md) · [Versioning](docs/versioning.md) · [Security and privacy](SECURITY.md) · [Design references](docs/design-background.md) · [Contributing](CONTRIBUTING.md) · [CLA](CLA.md)

@@ -1,6 +1,6 @@
 # Install the BotMeld developer build on iPhone
 
-[Home](../README.md) · [简体中文](ios-install.zh-CN.md) · [Build and distribution notes](ios-distribution.md)
+[Home](https://github.com/YYYYYangjijjia/BotMeld/blob/main/README.md) · [简体中文](ios-install.zh-CN.md) · [Build and distribution notes](ios-distribution.md)
 
 BotMeld publishes an unsigned IPA that you sign on your device. This guide uses [siboot](https://github.com/FrizzleM/siboot), a third-party installer. **Already have siboot and Loopback?** [Add the app source](#add-the-app-source). Already installed? [Update or renew](#updates-and-renewal).
 
