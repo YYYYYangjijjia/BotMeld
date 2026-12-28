@@ -132,9 +132,11 @@ v0.4.4、v0.4.5、v0.4.6 未向客户端发布，原标签不再复用。0.4.5 �
 
 [0.6.24](release-0.6.24.md) 联合更新 Windows、iOS 和 Linux Server。支持多条引用、iOS 消息选段复制与引用，调整手机消息菜单与键盘交互。沿用协议 1 和现有数据库。
 
-[0.6.41](release-0.6.41.md) 联合发行 Windows、Android、iOS 和 Linux Server。三端支持[豆包直连与转发](speech-server.md)。使用本机密钥直连和转发兼容 0.6.39 Server。同步密钥直连需要 0.6.41 Server 和管理权限，沿用协议 1。
+[0.6.42](release-0.6.42.md) 联合发行 Windows、Android、iOS 和 Linux Server。Android 改进消息侧栏拖动、反向接管和刷新跟随。三端支持[豆包直连与转发](speech-server.md)。使用本机密钥直连和转发兼容 0.6.39 Server。同步密钥直连需要 0.6.42 Server 和管理权限，沿用协议 1。
 
 0.6.40 的桌面测试在语音设置保存完成前尝试发送首条消息。保留原标签，未公开发行。0.6.41 等待弹窗关闭，并校验转写偏好和已发送的消息。
+
+0.6.41 在验收期间收到 Android 侧栏滑动反馈，保留标签，未分发，相关改进合入 0.6.42。
 
 [0.6.39](release-0.6.39.md) 通过三个独立标签发行客户端，协议 1。Android 使用非调试的 Release 构建，沿用已交付的安装签名。设置 BM_PREVIOUS_APK 指向已核验的上一版 APK，运行 `node scripts/build-run.mjs build android -- bash clients/scripts/android-build.sh --release`，核对签名、版本递增和 Android 检查任务的 payload.sha256。CI 沿用同一构建类型及一次性测试密钥。妥善保管原签名文件，禁止重新生成或上传。仅发布客户端时，从 Windows 草稿排除自动生成的 Server 归档及其摘要。
 
