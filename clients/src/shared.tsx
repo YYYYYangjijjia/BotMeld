@@ -12,6 +12,7 @@ import {
   ChevronLeft,
   ChevronUp,
   Sparkles,
+  Contrast,
   Sun,
   Moon,
   CodeXml,
@@ -326,8 +327,24 @@ export function Footer({
     </footer>
   );
 }
+export function DisplayMode() {
+  const { darkChoice, setDark } = useUI();
+  return (
+    <div className="palette-mode" role="group" aria-label={tr('切换明暗')}>
+      {([[false, '浅色', Sun], [true, '深色', Moon], [null, '跟随系统', Contrast]] as const).map(
+        ([choice, label, Glyph]) => (
+          <button key={label} type="button" aria-label={tr(label)} data-hint={tr(label)}
+            aria-pressed={darkChoice === choice} onClick={() => setDark(choice)}>
+            <Glyph size={15} aria-hidden />
+          </button>
+        ),
+      )}
+    </div>
+  );
+}
+
 export function Swatches({ layout = 'desktop' }: { layout?: 'desktop' | 'mobile' | 'settings' }) {
-  const { theme, setTheme, dark, setDark } = useUI();
+  const { theme, setTheme } = useUI();
   const floating = layout === 'desktop';
   const [expanded, expand] = useState(false);
   const [hovered, hover] = useState<number>();
@@ -397,16 +414,7 @@ export function Swatches({ layout = 'desktop' }: { layout?: 'desktop' | 'mobile'
           {floating ? <><strong>{tr(label)}</strong><span>{tr(kind)}</span></> :
             <><strong>{layout === 'mobile' ? tr('外观') : tr('配色')}</strong>
               <span aria-live="polite">{name} · {tr(kind)}</span></>}
-          {layout === 'mobile' && (
-            <div className="palette-mode" role="group" aria-label={tr('切换明暗')}>
-              <button type="button" aria-label={tr('浅色')} aria-pressed={!dark} onClick={() => setDark(false)}>
-                <Sun size={15} />
-              </button>
-              <button type="button" aria-label={tr('深色')} aria-pressed={dark} onClick={() => setDark(true)}>
-                <Moon size={15} />
-              </button>
-            </div>
-          )}
+          {layout === 'mobile' && <DisplayMode />}
         </div>
         <div className="palette-controls">
           <button type="button" className="palette-arrow" aria-label={tr('上一套配色')}

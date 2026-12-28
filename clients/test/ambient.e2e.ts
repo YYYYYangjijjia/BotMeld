@@ -466,7 +466,11 @@ test('ten device palettes fit the narrow sidebar and phone, persist and reset in
       if (!phone) assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
       else assert.match(await picker.locator('.palette-caption').innerText(), new RegExp(label));
       for (let i=0; i<2; i++) {
-        if (phone) await picker.locator('.palette-mode [aria-pressed=false]').click();
+        if (phone) {
+          const dark = await p.locator('body.dark').count();
+          await picker.getByRole('button',{name:dark?'浅色':'深色',exact:true}).click();
+          assert.equal(await p.locator('body.dark').count(),dark ? 0 : 1);
+        }
         else await button('切换明暗').click();
         if (!phone) assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
         if (phone) await p.locator('.mobile-tabs [aria-current]').evaluate(el =>
@@ -896,6 +900,16 @@ test(
               }
             }
             await button('设置').click();
+            const modes = p.locator('.palette-mode:visible');
+            await modes.getByRole('button',{name:'深色'}).click();
+            await p.emulateMedia({colorScheme:'light'});
+            assert.equal(await p.locator('body.dark').count(),1);
+            await modes.getByRole('button',{name:'跟随系统'}).click();
+            await p.locator('body.light').waitFor();
+            assert.equal(await modes.locator('[aria-pressed=true]').getAttribute('aria-label'),'跟随系统');
+            await p.emulateMedia({colorScheme:'dark'});
+            await p.locator('body.dark').waitFor();
+            await p.emulateMedia({colorScheme:null});
             await p.locator('.ambient-choices [data-mode=motion][aria-pressed=true]').waitFor();
             await p.locator('.ambient-choices [data-mode=plain]').click();
             await p.locator('.workspace[data-ambient=plain]').waitFor();

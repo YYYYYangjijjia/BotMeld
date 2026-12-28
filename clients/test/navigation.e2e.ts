@@ -321,7 +321,12 @@ test('phone message actions, WebKit viewport and background navigation', { timeo
   await shot('phone-small');
   await home.getByRole('button', { name: '我的', exact: true }).click();
   await home.getByRole('button', { name: '状态概览' }).waitFor();
-  await home.locator('.palette-mode [aria-pressed=false]').click();
+  const modes = home.locator('.palette-mode');
+  await modes.getByRole('button',{name:'跟随系统'}).click();
+  assert.equal(await modes.locator('[aria-pressed=true]').getAttribute('aria-label'),'跟随系统');
+  const wasDark = await p.locator('body.dark').count();
+  await modes.getByRole('button',{name:wasDark?'浅色':'深色'}).click();
+  assert.equal(await p.locator('body.dark').count(),wasDark ? 0 : 1);
   await shot('phone-me');
   await home.getByRole('button', { name: '消息', exact: true }).click();
   await contact.click();

@@ -1441,6 +1441,15 @@ test('iOS keyboard appearance follows the system until a light or dark choice is
   await page.reload();
   await until(() => backgrounds.length > 0);
   assert.deepEqual(backgrounds.at(-1),{color:'#fbeef4',appearance:'light'});
+  await page.locator('.mobile-tabs button').last().tap();
+  await mode.getByRole('button',{name:'跟随系统'}).tap();
+  await until(() => backgrounds.at(-1)?.appearance === 'system');
+  assert.equal(await mode.locator('[aria-pressed=true]').getAttribute('aria-label'),'跟随系统');
+  assert.equal(await page.evaluate(() => localStorage.getItem('dark')),null);
+  assert.equal(backgrounds.at(-1)?.color,'#151315');
+  await page.emulateMedia({colorScheme:'light'});
+  await until(() => backgrounds.at(-1)?.color === '#fbeef4');
+  assert.equal(backgrounds.at(-1)?.appearance,'system');
   assert.deepEqual(errors,[]);
 });
 

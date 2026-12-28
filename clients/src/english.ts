@@ -2227,6 +2227,7 @@ export const english = {
   显示模式: 'Appearance',
   深色: 'Dark',
   浅色: 'Light',
+  跟随系统: 'Follow system',
   键盘操作: 'Keyboard shortcuts',
   全局搜索: 'Search everywhere',
   新建对话: 'New chat',

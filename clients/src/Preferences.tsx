@@ -23,7 +23,6 @@ import {
   RefreshCw,
   Settings2,
   Smartphone,
-  Sun,
   Trash2,
 } from 'lucide-react';
 import { chatProviders, operationId, providerName, type Engine, type Member } from './api.ts';
@@ -34,7 +33,7 @@ import { AmbientOptions } from './Ambient.tsx';
 import { VoiceLink } from './VoiceSettings.tsx';
 import { inviteText } from './platform.ts';
 import { useAction, useRead, useUI } from './context.ts';
-import { NavArrow, Avatar, Empty, Field, Footer, Icon, Loading, ProjectIcon, Row, Swatches, Time } from './shared.tsx';
+import { NavArrow, Avatar, Empty, Field, Footer, Icon, Loading, ProjectIcon, Row, DisplayMode, Swatches, Time } from './shared.tsx';
 
 function ArchivePolicy() {
   const { home, api, online } = useUI();
@@ -82,7 +81,7 @@ function ArchivePolicy() {
 }
 
 export function Settings() {
-  const { data, open, dark, setDark, home, api, ambient, titlePet } = useUI();
+  const { data, open, home, api, ambient, titlePet } = useUI();
   return (
     <div className="form">
       <section><Language /></section>
@@ -142,10 +141,7 @@ export function Settings() {
         )}
         <div className="setting">
           {tr("显示模式")}
-          <button className="secondary" onClick={() => setDark(!dark)}>
-            {dark ? <Moon size={14} /> : <Sun size={14} />}
-            {dark ? tr('深色') : tr('浅色')}
-          </button>
+          <DisplayMode />
         </div>
       </section>
       {!isMobile(api.platform.kind)&&<section>

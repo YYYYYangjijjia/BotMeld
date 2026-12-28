@@ -62,18 +62,18 @@ function App({ client }: { client: Client }) {
   });
   const [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
   const dark = darkChoice ?? systemDark;
-  const setDark = (value: boolean) => {
-    localStorage.setItem('dark', String(value));
+  const setDark = (value: boolean | null) => {
+    if (value === null) localStorage.removeItem('dark');
+    else localStorage.setItem('dark', String(value));
     chooseDark(value);
   };
   useEffect(() => {
-    if (darkChoice !== null) return;
     const system = matchMedia('(prefers-color-scheme: dark)');
     const sync = () => setSystemDark(system.matches);
     sync();
     system.addEventListener('change', sync);
     return () => system.removeEventListener('change', sync);
-  }, [darkChoice]);
+  }, []);
   useLayoutEffect(() => {
     document.body.className = `pal-${theme} ${dark ? 'dark' : 'light'}`;
     document.body.toggleAttribute('data-duotone', themes.some(([key, , kind]) => key === theme && kind === '撞色'));
@@ -98,11 +98,11 @@ function App({ client }: { client: Client }) {
   return (
     <Workspace
       key={data.account?.deviceId}
-      {...{ data, client, home: data.home, theme, setTheme, dark, setDark }}
+      {...{ data, client, home: data.home, theme, setTheme, dark, darkChoice, setDark }}
     />
   );
 }
-type Props = Pick<ReturnType<typeof useUI>, 'client' | 'home' | 'theme' | 'dark' | 'setTheme' | 'setDark'> & {
+type Props = Pick<ReturnType<typeof useUI>, 'client' | 'home' | 'theme' | 'dark' | 'darkChoice' | 'setTheme' | 'setDark'> & {
   data: Data;
 };
 function Workspace(props: Props) {

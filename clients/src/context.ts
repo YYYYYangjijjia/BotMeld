@@ -171,7 +171,8 @@ type Workspace = {
   theme: Theme;
   dark: boolean;
   setTheme: (theme: Theme) => void;
-  setDark: (dark: boolean) => void;
+  darkChoice: boolean | null;
+  setDark: (dark: boolean | null) => void;
 };
 export const Context = createContext<Workspace | null>(null);
 export function useUI() {
