@@ -468,6 +468,18 @@ test('short dictations have no minute quota and errors identify the limiting sid
   assert.equal(upstreams.length,31);
 });
 
+test('the HTTPS proxy allowlist forwards the native speech sync marker and device public key', () => {
+  const config = readFileSync(new URL('../deploy/nginx-location.conf', import.meta.url), 'utf8');
+  const api = config.match(/location\s+\^~\s+\/botmeld\/v1\/\s*\{([^}]*)\}/)?.[1];
+  assert.ok(api);
+  const directives = api.replace(/#.*$/gm, '').split(';').map(line => line.trim().replace(/\s+/g, ' '));
+  assert.ok(directives.includes('proxy_pass_request_headers off'));
+  for (const name of ['X-BotMeld-Speech-Key', 'X-BotMeld-Speech-Public']) {
+    const source = '$http_' + name.toLowerCase().replaceAll('-', '_');
+    assert.ok(directives.includes('proxy_set_header ' + name + ' ' + source), name);
+  }
+});
+
 test('native speech sync is separate from status, management-only, revocable and never returns billing keys', async t => {
   const { manager, viewer, command, configure, key, admin, app } = await fixture(t);
   const { publicKey } = generateKeyPairSync('rsa', {modulusLength:2048});

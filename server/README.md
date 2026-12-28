@@ -135,6 +135,8 @@ python3 -IB scripts/upgrade_retention.py --current "$snapshot" --apply "$preview
 3. 用 `nginx -t` 检查，通过后平滑重载。检查原站点和 `/botmeld/v1/identity` 正常，未登录访问 `/botmeld/v1/workspace` 应返回 401。用测试设备配对，确认实时更新、断线重连和撤权，再撤销测试设备。如需下线，移除新增的两个引用并校验后重载。
 4. 在客户端输入类似 `https://server.example.com/botmeld` 的实际地址，不要附加 `/v1`。每台设备单独配对。识别与配对接口可从入口访问，其他请求需有效的设备凭据。本机启动令牌不可通过该代理使用。此入口只提供 API，不提供网页工作台。
 
+从旧配置升级时，请对照模板补转发 `X-BotMeld-Speech-Key` 与 `X-BotMeld-Speech-Public`，保留请求头白名单。缺少前者时，`GET /v1/speech-key` 会返回 404，即使 Server 已支持同步。仅检查身份接口无法验证同步，请用已配对的管理设备检查[语音输入](../docs/speech-server.md)中的密钥同步。
+
 ### 通过 SSH 自动配对
 
 **可选，默认关闭。** 仅适合受信任的单用户主机。先完成 HTTPS 接入，再在启动 Server 时指定客户端可访问的完整 HTTPS 基地址。使用当前服务的原工作目录和状态目录，避免同时启动第二个进程。
