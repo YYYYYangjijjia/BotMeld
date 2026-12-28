@@ -263,3 +263,101 @@ test('paired owner manages ordinary documents, managers can opt into safe dotfil
   assert.ok(!(await items()).some(i=>i.name==='new'));
   assert.ok(app.directories);
 });
+
+type HostPage = {items: {name:string; folder:boolean; revision:string; link?:boolean}[]; parent:string; next?:number};
+const host = (action:string,path:string,options={}) => ({server:'host',action,path,...options});
+const route = '/project-files';
+
+test('only a paired owner can manage Linux paths without registering them, including with an empty catalog', async t => {
+  const roots = serverFolders('',[]);
+  const s = await connected(t,Date.now,[],undefined,{},roots);
+  t.after(()=>s.server.close());
+  const {c,id} = await s.pair('windows',true);
+  const where = mkdtempSync(join(tmpdir(),'bm-host-'));
+  t.after(()=>rmSync(where,{recursive:true,force:true}));
+  const manager = (await s.pair('ios',true)).c;
+  const plain = (await s.pair('android',false)).c;
+  const view = await request<{serverHome:string;serverFolders:boolean}>(c,'/workspace');
+  assert.equal(view.serverHome,homedir());
+  assert.equal(view.serverFolders,true);
+  const list = (hidden=false)=>request<HostPage>(c,route,host('list',where,{hidden}));
+  const {parent} = await list();
+  const path = join(where,'.local-note');
+  const create = host('create',path,{parent,content:'one'});
+  for (const other of [s.admin, manager, plain]) {
+    assert.equal((await request<{serverHome?:string}>(other,'/workspace')).serverHome,undefined);
+    for (const data of [host('list',where),create,host('read',path)])
+      await assert.rejects(request(other,route,data),/owner_required/);
+  }
+  await request(c,route,create);
+  assert.equal((await list()).items.length,0);
+  const entry = (await list(true)).items[0]!;
+  const {content}=await request<{content:string}>(c,route,host('read',path,{revision:entry.revision,offset:0}));
+  assert.equal(Buffer.from(content,'base64').toString(),'one');
+  await request(c,route,host('edit',path,{parent,revision:entry.revision,content:'second'}));
+  await assert.rejects(request(c,route,host('edit',path,{parent,revision:entry.revision,content:'stale'})),/changed/);
+  await assert.rejects(request(c,route,host('rename',path,{parent,revision:(await list(true)).items[0]!.revision,name:'../bad'})),/invalid/);
+  await request(c,route,host('rename',path,{parent,revision:(await list(true)).items[0]!.revision,name:'note.md'}));
+  const renamed = join(where,'note.md');
+  assert.equal(readFileSync(renamed,'utf8'),'second');
+  const revision = (await list()).items[0]!.revision;
+  await assert.rejects(request(c,route,host('remove',renamed,{parent,revision})),/denied/);
+  await request(c,route,host('remove',renamed,{parent,revision,confirmed:true}));
+  await request(c,route,host('mkdir',join(where,'child'),{parent}));
+  assert.ok((await list()).items[0]?.folder);
+  assert.equal(roots.enabled,false);
+  await request(s.admin,'/devices',{kind:'permission',deviceId:id,revision:s.app.devices.device(id).permissionRevision,level:'manager'});
+  await assert.rejects(request(c,route,create),/owner_required/);
+  await assert.rejects(request(c,route,host('list',where)),/owner_required/);
+});
+
+test('host file edits honor Linux write permissions, stale parents and alias isolation', async t => {
+  const {owner,home,base,state,io,dir} = await fixture(t);
+  const before=dir.read().version;
+  const list=(path:string)=>request<HostPage>(owner,route,host('list',path,{hidden:true}));
+  const {parent}=await list(home);
+  const file=join(home,'readonly.txt');
+  writeFileSync(file,'original',{mode:0o400});
+  const revision=(await list(home)).items.find(i=>i.name==='readonly.txt')!.revision;
+  await assert.rejects(request(owner,route,host('edit',file,{parent,revision,content:'lost'})),/denied/);
+  assert.equal(readFileSync(file,'utf8'),'original');
+  for(const invalid of ['Library',home+'/..',home+'//sub','/proc','/sys','/dev'])
+    await assert.rejects(list(invalid),/denied|invalid/);
+  assert.ok((await list(state)).items.some(i=>i.name==='file.md'));
+  const other=join(base,'unregistered');
+  mkdirSync(other);
+  const old=await list(other);
+  renameSync(other,other+'-old');
+  mkdirSync(other);
+  await assert.rejects(request(owner,route,host('create',join(other,'new'),{parent:old.parent,content:'lost'})),/changed/);
+  assert.equal(dir.read().version,before);
+  await assert.rejects(request(owner,files(other)),/invalid/);
+  assert.match(await io(other),/denied/);
+});
+
+test('owner listing paginates, follows ordinary links for previews and rejects changed or special targets', async t => {
+  const {owner,base} = await fixture(t);
+  const path=join(base,'archive');
+  mkdirSync(path);
+  const note=join(path,'.note.txt');
+  writeFileSync(note,'private fixture');
+  symlinkSync(note,join(path,'reference'));
+  symlinkSync('/proc',join(path,'virtual'));
+  const list=(start=0)=>request<HostPage>(owner,route,host('list',path,{start}));
+  const page=await list();
+  assert.deepEqual(page.items.map(i=>i.name),['reference']);
+  const {revision,link}=page.items[0]!;
+  assert.ok(link);
+  await assert.rejects(request(owner,route,host('list',join(path,'virtual'))),/denied/);
+  await assert.rejects(request(owner,route,host('edit',join(path,'reference'),{revision,parent:page.parent,content:'no'})),/changed/);
+  const result=await request<{content:string}>(owner,route,host('read',join(path,'reference'),{revision,offset:0}));
+  assert.equal(Buffer.from(result.content,'base64').toString(),'private fixture');
+  writeFileSync(note,'changed fixture');
+  await assert.rejects(request(owner,route,host('read',note,{revision,offset:0})),/changed/);
+  for(let i=0;i<201;i++) writeFileSync(join(path,'note'+i),'');
+  const first=await list();
+  assert.equal(first.items.length,200);
+  const second=await list(first.next);
+  assert.equal(second.next,undefined);
+  assert.equal(new Set([...first.items,...second.items].map(i=>i.name)).size,202);
+});

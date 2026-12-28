@@ -1,10 +1,10 @@
 import { tr } from './locale.ts';
-import { ArrowLeft, SlidersHorizontal, Download, FileText, Folder, FolderLock, Paperclip, RefreshCw } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, SlidersHorizontal, Download, FileText, Folder, FolderLock, Paperclip, RefreshCw } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { value, type Member } from './api.ts';
 import { useAction, useRead, useUI, type PanelRoute } from './context.ts';
 import { explain } from './errors.ts';
-import { maxFile, readProjectFile, sizeLabel, type FileLocation, type ProjectEntry } from './files.ts';
+import { childPath, maxFile, readProjectFile, sizeLabel, type FileLocation, type ProjectEntry } from './files.ts';
 import { Empty, Icon, Loading, Row, Time } from './shared.tsx';
 import { FileManager } from './FileManager.tsx';
 import { FilePreview } from './FilePreview.tsx';
@@ -71,7 +71,7 @@ function Document({ source }: { source: Source }) {
             {tr('保存副本')}
           </button>
         )}
-        {!('server' in source.location && source.location.server === 'hidden') && current?.sessionId === data.selected && current && !audience.team && !!size && (
+        {!('server' in source.location && source.location.server !== '1') && current?.sessionId === data.selected && current && !audience.team && !!size && (
           <button
             type="button"
             className="link"
@@ -91,6 +91,26 @@ function Document({ source }: { source: Source }) {
       <FilePreview name={name} bytes={bytes} />
     </>
   );
+}
+
+function HostPath({path, home, go}: {path:string; home:string; go:(path:string)=>void}) {
+  const [value,set] = useState(path);
+  return <form className="file-options" onSubmit={e => {
+    e.preventDefault();
+    if (value.startsWith('/')) go(value.replace(/\/+$/, '') || '/');
+  }}>
+    <div className="wrap">
+      <button type="button" className="link" onClick={()=>go(home)}>{tr('服务器主目录')}</button>
+      <button type="button" className="link" onClick={()=>go('/')}>{tr('文件系统 /')}</button>
+      {path && <button type="button" className="link" onClick={()=>go('')}>{tr('已开放目录')}</button>}
+    </div>
+    <div className="host-path">
+      <input aria-label={tr('服务器绝对路径')} placeholder={tr('粘贴服务器绝对路径')} value={value}
+        spellCheck={false} autoComplete="off" onChange={e=>set(e.target.value)}/>
+      <button className="secondary" disabled={!value.startsWith('/')}>{tr('前往目录')}</button>
+    </div>
+    <small>{tr('按服务器运行账户的权限访问。不会授权给助手。')}</small>
+  </form>;
 }
 
 export function ProjectFiles({ projectId, children, directory, browse }: {
@@ -123,8 +143,18 @@ export function ProjectFiles({ projectId, children, directory, browse }: {
   const [editing, edit] = useState(false);
   const management = server && home.serverFileMode === 'manage' && editing;
   const extra = !!home.serverFileMode && hidden;
-  const location = useMemo<FileLocation | undefined>(() => server ? { server: extra ? 'hidden' : '1' } : work,
-    [server, work, extra]);
+  const hostHome = server && home.serverFileMode === 'manage' && home.serverHome;
+  const host = !!hostHome && path.startsWith('/');
+  const goHost = (next:string) => {
+    if (next === path) result.retry();
+    else browse({folder, remote:true, path:next});
+  };
+  const [page,setPage] = useState<{key:string; offsets:number[]}>();
+  const pageKey = JSON.stringify([path,extra]);
+  const offsets = host && page?.key === pageKey ? page.offsets : [];
+  const start = offsets.at(-1) ?? 0;
+  const location = useMemo<FileLocation | undefined>(() => server ? { server: host ? 'host' : extra ? 'hidden' : '1' } : work,
+    [server, work, extra, host]);
   useEffect(() => { configure(false); reveal(false); edit(false); },[server, data.scopeVersion, home.serverFileMode]);
   // Navigation retains only the path and revision. Reads still go through
   // readProjectFile and its normal access and revision checks on every visit.
@@ -132,18 +162,22 @@ export function ProjectFiles({ projectId, children, directory, browse }: {
     if (resolved && speaker) return { location: scope ? { projectId: scope, folder: resolved.folder } :
       { memberId: speaker.id }, path: resolved.path, item: resolved.item, speaker };
     const item = directory?.item;
-    if (location && item) return { location, path: path ? path + '/' + item.name : item.name,
+    if (location && item) return { location, path: childPath(path,item.name),
       item, speaker: 'memberId' in location ? member : undefined };
   }, [resolved, speaker?.id, scope, directory, location, path, member?.id]);
   const follow = !!linkedFile && !source;
   const result = useRead(
-    'files:' + JSON.stringify(location) + ':' + path,
-    () => api.call('projectFiles', { ...location, path }),
+    'files:' + JSON.stringify([location,path,extra,start]),
+    async () => host ? api.call('hostFiles',{server:'host',action:'list',path,hidden:extra,start})
+      : api.call('projectFiles', { ...location, path }),
     false,
     !!location && !source && !follow,
   );
   const v = result.value;
   const heading = source?.path || path;
+  const up = path.split('/').slice(0, -1).join('/') || (host && path !== '/' ? '/' : '');
+  const parent = v && 'parent' in v && typeof v.parent === 'string' ? v.parent : undefined;
+  const nextPage = v && 'next' in v && typeof v.next === 'number' ? v.next : undefined;
   if (follow) return <section className="group">
     <button className="link" onClick={() => browse({ folder: '', path: '', remote: false })}><ArrowLeft size={15} />{tr('返回文件列表')}</button>
     <h3>{linkedFile?.path.split('/').at(-1)}</h3>
@@ -180,14 +214,14 @@ export function ProjectFiles({ projectId, children, directory, browse }: {
               <Icon
                 label={source ? tr('返回文件列表') : tr('上一级目录')}
                 icon={ArrowLeft}
-                onClick={() => browse({ folder, remote, path: source ? path : path.split('/').slice(0, -1).join('/') })}
+                onClick={() => browse({ folder, remote, path: source ? path : up })}
               />
             )}
             <h3 className="clip fill" title={heading}>
-              {heading ||
+              {host && heading !== '/' ? <bdi>{heading.split('/').at(-1)}</bdi> : heading ||
                 (server ? (management ? tr('管理服务器文件') : tr('服务器文件 · 只读')) : projectId ? tr('项目文件') : tr('服务器工作目录'))}
             </h3>
-            {server && home.directoryAccess && path && !source && current?.role==='bot' && !current.quick && !current.direct && (
+            {server && !host && home.directoryAccess && path && !source && current?.role==='bot' && !current.quick && !current.direct && (
               <Icon label={tr('为 {0} 设置此目录权限',current.name)} icon={FolderLock}
                 onClick={()=>open({kind:'directories',memberId:current.id,path})} />
             )}
@@ -195,8 +229,10 @@ export function ProjectFiles({ projectId, children, directory, browse }: {
               <Icon label={tr('文件浏览选项')} icon={SlidersHorizontal} aria-expanded={options} onClick={() => configure(!options)} />}
             {!source && <Icon label={tr('刷新文件列表')} icon={RefreshCw} onClick={result.retry} />}
           </div>
+          {hostHome && !source && (!path || options || !!result.error) &&
+            <HostPath key={path} path={host ? path : ''} home={hostHome} go={goHost}/>}
           {server && home.serverFileMode && !source && options && <div className="file-options">
-            <label className="setting"><span className="fill">{tr('显示普通隐藏项')}</span>
+            <label className="setting"><span className="fill">{host ? tr('显示隐藏项') : tr('显示普通隐藏项')}</span>
               <input type="checkbox" checked={extra} onChange={e => {
                 reveal(e.target.checked);
                 if (!e.target.checked && path.split('/').some(n => n.startsWith('.'))) browse({ folder, remote, path:'' });
@@ -215,12 +251,14 @@ export function ProjectFiles({ projectId, children, directory, browse }: {
           ) : (
             'items' in v && (
               <>
-                {management && path && <FileManager key={path+':'+extra} path={path} items={v.items} hidden={extra}
-                  refresh={result.retry}/>}
+                {management && path && (!host || parent) && <FileManager key={JSON.stringify([path,extra,parent,start])}
+                  path={path} parent={parent} items={v.items.filter(item=>!('link' in item && item.link))}
+                  hidden={extra} refresh={result.retry}/>}
+                {hostHome && !path && !!v.items.length && <small>{tr('已开放目录')}</small>}
                 {v.items.map((i) => (
                   <Row
                     key={i.name}
-                    icon={i.folder ? Folder : FileText}
+                    icon={'link' in i && i.link ? ArrowUpRight : i.folder ? Folder : FileText}
                     titleText={i.name}
                     detail={
                       !i.folder ? (
@@ -230,14 +268,20 @@ export function ProjectFiles({ projectId, children, directory, browse }: {
                       ) : undefined
                     }
                     onClick={() => {
-                      const next = path ? path + '/' + i.name : i.name;
+                      const next = childPath(path,i.name);
                       if (i.folder || !i.revision) browse({ folder, remote, path: next });
                       else browse({ folder, remote, path, item: i });
                     }}
                   />
                 ))}
-                {!v.items.length && <Empty>{tr('此目录暂无可查看的文件。')}</Empty>}
-                {v.limited && <small>{tr('仅展示部分条目。可在服务器上查看完整目录。')}</small>}
+                {!v.items.length && !v.limited && !(hostHome && !path) && <Empty>{tr('此目录暂无可查看的文件。')}</Empty>}
+                {host && (!!offsets.length || nextPage !== undefined) && <div className="wrap">
+                  <button className="link" disabled={!offsets.length}
+                    onClick={()=>setPage({key:pageKey,offsets:offsets.slice(0,-1)})}>{tr('上一页')}</button>
+                  <button className="link" disabled={nextPage === undefined}
+                    onClick={()=>nextPage !== undefined && setPage({key:pageKey,offsets:[...offsets,nextPage]})}>{tr('下一页')}</button>
+                </div>}
+                {!host && v.limited && <small>{tr('仅展示部分条目。可在服务器上查看完整目录。')}</small>}
               </>
             )
           )}

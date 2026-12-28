@@ -27,6 +27,17 @@ type Result =
   | (ReadChunk & { content: string; bytes: number });
 export const fileRevision = (s: Stats) => digest([identity(s), s.size, s.mtimeMs, s.ctimeMs, s.nlink]);
 
+export async function readFileChunk(child: FileHandle, info: Stats, chunk: ReadChunk) {
+  if (info.size > maxDownload) throw new Fault('project_file_too_large', 409);
+  if (fileRevision(info) !== chunk.revision || chunk.offset >= Math.max(1, info.size))
+    throw new Fault('project_file_changed', 409);
+  const bytes = Buffer.alloc(Math.min(info.size - chunk.offset, maxBytes));
+  const { bytesRead } = await child.read(bytes, 0, bytes.length, chunk.offset);
+  if (bytesRead !== bytes.length || fileRevision(await child.stat()) !== chunk.revision)
+    throw new Fault('project_file_changed', 409);
+  return { ...chunk, bytes: info.size, content: bytes.toString('base64') };
+}
+
 // A device can opt into ordinary dotfiles without changing project, Bot or
 // Worker grants. Strip only a single leading dot, never traversal segments.
 export function deviceNameAllowed(name: string, hidden: boolean) {
@@ -222,16 +233,7 @@ export async function projectFiles(
       }
       // Open and authorize each chunk independently. A rename or in-place edit
       // must invalidate the reader, including one racing this individual read.
-      if (chunk) {
-        if (info.size > maxDownload) throw new Fault('project_file_too_large', 409);
-        if (fileRevision(info) !== chunk.revision || chunk.offset >= Math.max(1, info.size))
-          throw new Fault('project_file_changed', 409);
-        const bytes = Buffer.alloc(Math.min(info.size - chunk.offset, maxBytes));
-        const { bytesRead } = await child.read(bytes, 0, bytes.length, chunk.offset);
-        if (bytesRead !== bytes.length || fileRevision(await child.stat()) !== chunk.revision)
-          throw new Fault('project_file_changed', 409);
-        return { ...chunk, bytes: info.size, content: bytes.toString('base64') };
-      }
+      if (chunk) return await readFileChunk(child, info, chunk);
       if (info.size > maxBytes) throw new Fault('preview_unsupported', 409);
       const bytes = Buffer.alloc(info.size);
       const read = await child.read(bytes, 0, bytes.length, 0);

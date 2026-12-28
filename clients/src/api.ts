@@ -81,6 +81,7 @@ export type Home = Snapshot & {
   fileLinks?: boolean;
   generatedImages?: boolean;
   serverFolders?: boolean;
+  serverHome?: string;
   directoryAccess?: boolean;
   serverFileMode?: 'read' | 'manage';
   protectedServices?: { version: number; revision: number; pending: number };
@@ -161,6 +162,7 @@ export type Results = {
   presets: ReturnType<Runtime['presets']['read']>;
   savePresets: ReturnType<Runtime['presets']['read']>;
   directories: ReturnType<NonNullable<Runtime['directories']>['read']>;
+  hostFiles: Exclude<Awaited<ReturnType<typeof import('../../server/src/host-files.ts').hostFiles>>, {ok:boolean}>;
   manageFile: { ok: boolean };
   saveDirectory: ReturnType<NonNullable<Runtime['directories']>['save']>;
   harness: HarnessView;

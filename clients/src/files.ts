@@ -243,7 +243,19 @@ export type ProjectEntry = Extract<Results['projectFiles'], { items: unknown }>[
 export type FileLocation =
   | { projectId: string; folder?: string }
   | { memberId: string; generated?: string }
-  | { server: '1' | 'hidden' };
+  | { server: '1' | 'hidden' | 'host' };
+
+export function childPath(path: string, name: string) {
+  return path && path !== '/' ? path + '/' + name : path + name;
+}
+
+export function filePart(api: Api, location: FileLocation, path: string, revision: string | undefined, offset: number) {
+  const payload = { ...location, path, revision, offset };
+  return 'server' in location && location.server === 'host'
+    ? api.call('hostFiles', { ...payload, action: 'read' })
+    : api.call('projectFiles', payload);
+}
+
 export async function readProjectFile(
   api: Api,
   location: FileLocation,
@@ -259,7 +271,7 @@ export async function readProjectFile(
     if (cachedOnly) throw Error('preview_not_cached');
     return downloadProjectFile(api, location, path, item, valid, progress);
   };
-  if (!item.revision || ('server' in location && location.server === 'hidden')) return download();
+  if (!item.revision || ('server' in location && location.server !== '1')) return download();
   return cachedPreview(
     api,
     ['file', location, path, item.revision],
@@ -297,12 +309,7 @@ async function downloadProjectFile(
   let offset = 0;
   do {
     if (!valid()) throw new Error('connection_lost');
-    const chunk = await api.call('projectFiles', {
-      ...location,
-      path,
-      revision: item.revision,
-      offset,
-    });
+    const chunk = await filePart(api, location, path, item.revision, offset);
     if (!valid()) throw new Error('connection_lost');
     if (
       !('content' in chunk) ||

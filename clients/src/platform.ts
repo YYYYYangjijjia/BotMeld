@@ -33,6 +33,7 @@ export const routes = {
   operations: 'device-actions',
   postMessage: 'messages',
   projectFiles: 'project-files',
+  hostFiles: 'project-files',
   manageFile: 'project-files',
   fileLink: 'file-link',
   repositories: 'repositories',

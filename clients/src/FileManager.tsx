@@ -3,25 +3,26 @@ import { FilePlus2, FolderPlus, Pencil, Trash2 } from 'lucide-react';
 import { useAction, useUI } from './context.ts';
 import { Field } from './shared.tsx';
 import { tr, translated } from './locale.ts';
-import type { ProjectEntry } from './files.ts';
+import { childPath, filePart, type ProjectEntry } from './files.ts';
 
 const labels = translated({create:'新建文本文件',mkdir:'新建文件夹',rename:'重命名',edit:'编辑文件'});
 
-export function FileManager({path, items, hidden, refresh}: {
-  path: string; items: ProjectEntry[]; hidden: boolean; refresh: () => void;
+export function FileManager({path, items, hidden, parent, refresh}: {
+  path: string; items: ProjectEntry[]; hidden: boolean; parent?: string; refresh: () => void;
 }) {
   const { api, open, online } = useUI();
   const { busy, run } = useAction();
   const [selection, select] = useState<ProjectEntry>();
   const [draft, set] = useState<{action:keyof typeof labels; name:string; text:string}>();
   const disabled = busy || !online;
-  const entry = selection && path + '/' + selection.name;
+  const entry = selection && childPath(path,selection.name);
+  const host = parent ? {server:'host',parent} : {};
   const clear = () => { set(undefined); select(undefined); };
   const changed = selection && !items.some(item => item.name === selection.name && item.revision === selection.revision);
   const remove = selection?.folder ? tr('删除空文件夹') : tr('删除文件');
   const edit = () => void run(async () => {
     if (!selection || !entry) return;
-    const page = await api.call('projectFiles',{server:hidden?'hidden':'1',path:entry,offset:0,revision:selection.revision});
+    const page = await filePart(api,{server:parent?'host':hidden?'hidden':'1'},entry,selection.revision,0);
     if (!('content' in page)) throw Error('preview_unsupported');
     const bytes = Uint8Array.from(atob(page.content),v=>v.charCodeAt(0));
     if (bytes.length !== selection.bytes || bytes.includes(0)) throw Error('preview_unsupported');
@@ -32,12 +33,12 @@ export function FileManager({path, items, hidden, refresh}: {
     const {action, name, text} = draft;
     const isText = action === 'create' || action === 'edit';
     const tooLarge = isText && new TextEncoder().encode(text).length > 128*1024;
-    const invalid = disabled || changed || tooLarge || !name.trim() || /[/\\]/u.test(name) ||
+    const invalid = disabled || changed || tooLarge || !name.trim() || name==='.' || name==='..' || name.includes('/') || (!parent && name.includes('\\')) ||
       (!hidden && name.startsWith('.')) || (action === 'rename' && name === selection?.name);
     return <form className="file-options" onSubmit={e => {
       e.preventDefault();
       if (!invalid) void run(async () => {
-        await api.call('manageFile',{action, path:entry ?? path+'/'+name, revision:selection?.revision,
+        await api.call('manageFile',{...host, action, path:entry ?? childPath(path,name), revision:selection?.revision,
           ...(action==='rename' && {name}), ...(isText && {content:text})});
         clear(); refresh();
       },tr('服务器文件已更新'));
@@ -77,7 +78,7 @@ export function FileManager({path, items, hidden, refresh}: {
       <button className="link danger" disabled={disabled || changed || !selection.revision} onClick={()=>open({
         kind:'confirm',title:tr('确认删除「{0}」？',selection.name),description:entry+' · '+tr('此操作无法撤销。'),
         danger:true,action:remove,onConfirm:async()=>{
-          await api.call('manageFile',{action:'remove',path:entry,revision:selection.revision,confirmed:true});
+          await api.call('manageFile',{...host,action:'remove',path:entry,revision:selection.revision,confirmed:true});
           clear(); refresh();
         },
       })}><Trash2 size={14}/>{remove}</button>

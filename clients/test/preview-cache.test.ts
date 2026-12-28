@@ -486,3 +486,22 @@ test('mobile preview bridge transports binary bytes without sending a cache path
   await platform.previewCache!({ kind: 'write', key, bytes: content });
   assert.deepEqual(await platform.previewCache!({ kind: 'read', key }), { ok: true, data: content });
 });
+
+test('owner host previews use the paired POST route and never persist or fall back to a cached copy', async t => {
+  const {api} = await fixture(t);
+  const entry = {name:'note.txt',bytes:4,revision:'v1',folder:false,updatedAt:0};
+  let reads=0;
+  api.platform.call = async (route,params) => {
+    assert.equal(route,'hostFiles');
+    assert.equal(params?.server,'host');
+    assert.equal(params?.action,'read');
+    reads++;
+    return {ok:true, data:{offset:0,revision:entry.revision,bytes:4,content:Buffer.from(content).toString('base64')}};
+  };
+  const read = (cachedOnly=false)=>readProjectFile(api,{server:'host'},'/note.txt',entry,yes,noop,{cachedOnly});
+  assert.deepEqual(await read(),content);
+  await assert.rejects(read(true),/preview_not_cached/);
+  assert.deepEqual(await read(),content);
+  assert.equal(reads,2);
+  assert.deepEqual((await previewDirectory(api)).items,[]);
+});
