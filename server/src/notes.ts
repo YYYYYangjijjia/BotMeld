@@ -19,12 +19,14 @@ type Proposal = {
   id: string;
   messageId: string;
   sourceVersion: number;
-  projectId: string;
+  // Missing self on pre-upgrade proposals always means project.
+  self?: true;
+  projectId?: string;
   botId: string;
   epoch: number;
   text: string;
   target?: { memoryId: string; version: number };
-  status: 'pending' | 'dismissed' | 'saved';
+  status: 'pending' | 'dismissed' | 'saved' | 'undone';
 };
 
 function deviceCommand(value: unknown) {
@@ -68,6 +70,16 @@ export class Notes {
         CREATE TABLE IF NOT EXISTS memory_proposals(
           id TEXT PRIMARY KEY, session TEXT NOT NULL, data TEXT NOT NULL
         ) STRICT;
+        CREATE TABLE IF NOT EXISTS member_memory_undo(
+          scope TEXT NOT NULL, id TEXT NOT NULL, proposal TEXT NOT NULL, previous TEXT NOT NULL,
+          PRIMARY KEY(scope,id)
+        ) STRICT;
+        CREATE TRIGGER IF NOT EXISTS member_memory_changed AFTER UPDATE ON notes BEGIN
+          DELETE FROM member_memory_undo WHERE scope=OLD.scope AND id=OLD.id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS member_memory_removed AFTER DELETE ON notes BEGIN
+          DELETE FROM member_memory_undo WHERE scope=OLD.scope AND id=OLD.id;
+        END;
         CREATE TABLE IF NOT EXISTS core_receipts(
           target TEXT PRIMARY KEY, revision TEXT NOT NULL
         ) STRICT;`);
@@ -84,7 +96,7 @@ export class Notes {
   }
   private available(m: Member, p: Proposal) {
     if (m.role !== 'bot' || m.quick || m.departure || m.archived || m.id !== p.botId ||
-        m.scope.kind !== 'project' || m.scope.id !== p.projectId) return false;
+        (m.scope.kind === 'project' ? m.scope.id !== p.projectId : !p.self || p.projectId !== undefined)) return false;
     try {
       return membership(this.ledger, m) === p.epoch;
     } catch (error) {
@@ -92,60 +104,98 @@ export class Notes {
       throw error;
     }
   }
-  // Resolve the old text live. Never retain a copy of a private, edited or removed note.
-  private previous(projectId: string, target: NonNullable<Proposal['target']>) {
-    const row = this.ledger.db.prepare(`SELECT text FROM notes WHERE scope=? AND id=? AND version=?
-      AND visibility='scope' AND core=0 AND origin IS NULL`).get('project:' + projectId, target.memoryId, target.version);
-    return row && !restricted.test(String(row.text)) ? String(row.text) : undefined;
+  private scope(p: Proposal) {
+    return p.self ? 'bot:' + p.botId : 'project:' + p.projectId;
+  }
+  // Recheck live visibility, version and any Dreaming source before every mutation.
+  private previous(scope: string, target: NonNullable<Proposal['target']>) {
+    const row = this.ledger.db.prepare(`SELECT text,origin FROM notes WHERE scope=? AND id=? AND version=?
+      AND visibility='scope' AND core=0`).get(scope, target.memoryId, target.version);
+    if (!row || restricted.test(String(row.text))) return;
+    if (row.origin && (!scope.startsWith('bot:') || !this.dreams.source(String(row.origin))?.valid)) return;
+    return String(row.text);
+  }
+  private saved(p: Proposal) {
+    return p.target
+      ? { memoryId: p.target.memoryId, version: p.target.version + 1 }
+      : { memoryId: localId('note', p.id), version: 1 };
   }
   page(session: string, messages: { id: string; version: number; withdrawn?: boolean; source: string }[]) {
     const m = this.ledger.actor(session);
-    if (m?.scope.kind !== 'project' || m.role !== 'bot') return [];
+    if (!m || m.role !== 'bot' || m.quick) return [];
     return messages.flatMap(msg => {
       if (msg.source !== 'user' || msg.withdrawn) return [];
       const p = this.proposal(session, writeIds(session, msg.id, msg.version).command);
       if (!p || !this.available(m, p)) return [];
-      const previous = p.status === 'pending' && p.target ? this.previous(p.projectId, p.target) : undefined;
+      const scope = this.scope(p);
+      const previous = p.status === 'pending' && p.target ? this.previous(scope, p.target) : undefined;
       const outdated = p.status === 'pending' && !!p.target && !previous;
-      return [{ ...p, previous, outdated, text: outdated ? '' : p.text }];
+      const current = p.self && p.status === 'saved' ? this.previous(scope, this.saved(p)) !== undefined : undefined;
+      // An older client would otherwise show a personal draft as a project write.
+      return [{ ...p, projectId: p.self ? undefined : p.projectId, previous, outdated, ...(current !== undefined && {current}),
+        text: outdated ? '' : p.text }];
     });
+  }
+  // A single undo snapshot exists only until the next write, including device
+  // edits and privacy changes. Never put the old text into events or receipts.
+  private apply(p: Proposal, at: number) {
+    const { db } = this.ledger;
+    const scope = this.scope(p);
+    const { memoryId } = this.saved(p);
+    if (!p.target) {
+      db.prepare("INSERT INTO notes(scope,id,text,updatedAt,version,visibility,core) VALUES(?,?,?,?,1,'scope',0)")
+        .run(scope, memoryId, p.text, at);
+      return;
+    }
+    const previous = this.previous(scope, p.target);
+    if (previous === undefined) stale();
+    db.prepare('UPDATE notes SET text=?,updatedAt=?,version=version+1 WHERE scope=? AND id=? AND version=?')
+      .run(p.text, at, scope, memoryId, p.target.version);
+    if (p.self) db.prepare('INSERT INTO member_memory_undo VALUES(?,?,?,?)').run(scope, memoryId, p.id, previous);
+  }
+  private undo(p: Proposal, at: number) {
+    const { db } = this.ledger;
+    const scope = this.scope(p);
+    const { memoryId, version } = this.saved(p);
+    if (!p.self || this.previous(scope, { memoryId, version }) === undefined) return false;
+    if (!p.target) {
+      return !!db.prepare('DELETE FROM notes WHERE scope=? AND id=? AND version=1').run(scope, memoryId).changes;
+    }
+    const backup = db.prepare('SELECT previous FROM member_memory_undo WHERE scope=? AND id=? AND proposal=?')
+      .get(scope, memoryId, p.id);
+    if (!backup) return false;
+    return !!db.prepare('UPDATE notes SET text=?,updatedAt=?,version=version+1 WHERE scope=? AND id=? AND version=?')
+      .run(String(backup.previous), at, scope, memoryId, version).changes;
   }
   private resolve(input: Dict) {
     fields(input, ['id', 'action', 'sessionId', 'proposalId', 'decision']);
     const sessionId = safeId(input.sessionId);
     const id = deviceCommand(input.id);
     const { store, db } = this.ledger;
-    if (input.decision !== 'approve' && input.decision !== 'dismiss') throw new Fault('invalid_request', 400);
+    if (input.decision !== 'approve' && input.decision !== 'dismiss' && input.decision !== 'undo') throw new Fault('invalid_request', 400);
     return store.transaction(() => {
       const p = this.proposal(sessionId, safeId(input.proposalId));
       const m = this.ledger.actor(sessionId);
       if (!p || !m || !this.available(m, p) ||
           !this.work.messages.sourceCurrent(sessionId, { messageId: p.messageId, version: p.sourceVersion })) stale();
       const approving = input.decision === 'approve';
-      const status = approving ? 'saved' : 'dismissed';
+      const undo = input.decision === 'undo';
+      const status = undo ? 'undone' : approving ? 'saved' : 'dismissed';
       if (store.reserve(id, sessionId, digest(['memoryProposal', input]))) return { ok: true };
       if (p.status === status) {
         store.finish(id, { value: { sessionId, id } });
         return { ok: true };
       }
-      if (p.status !== 'pending') stale();
-      const scope = 'project:' + p.projectId;
-      const memoryId = p.target?.memoryId ?? writeIds(sessionId, p.messageId, p.sourceVersion).memoryId;
+      if (undo ? !p.self || p.status !== 'saved' : p.status !== 'pending') stale();
+      const scope = this.scope(p);
+      const { memoryId } = this.saved(p);
       const { at } = store.append(sessionId, {
         type: 'session.memory', scope, proposalId: p.id, status, botId: p.botId,
         source: { sessionId, messageId: p.messageId, version: p.sourceVersion },
-        ...(approving && { memoryId }),
+        ...((approving || undo) && { memoryId }),
       }, 'user');
-      if (approving) {
-        if (p.target) {
-          if (!this.previous(p.projectId, p.target)) stale();
-          db.prepare('UPDATE notes SET text=?,updatedAt=?,version=version+1 WHERE scope=? AND id=? AND version=?')
-            .run(p.text, at, scope, memoryId, p.target.version);
-        } else {
-          db.prepare("INSERT INTO notes(scope,id,text,updatedAt,version,visibility,core) VALUES(?,?,?,?,1,'scope',0)")
-            .run(scope, memoryId, p.text, at);
-        }
-      }
+      if (approving) this.apply(p, at);
+      if (undo && !this.undo(p, at)) stale();
       // Confirm only the immutable draft. A second device cannot rewrite or revive it.
       db.prepare('UPDATE memory_proposals SET data=? WHERE id=?').run(JSON.stringify({ ...p, status, text: '' }), p.id);
       store.finish(id, { value: { sessionId, id } });
@@ -160,13 +210,16 @@ export class Notes {
     const { db, store } = this.ledger;
     return localTool(
       'memory_write',
-      'On human request, save one ordinary project fact. Use review=true for a draft, or memoryId and version from memory_read to propose an edit. No secrets or permissions. Only saved means written. On pending, ask the human to confirm the chat card, never to copy and resend.',
+      'Save a requested fact or preference. scope=self for this Bot, project only for shared project decisions. For edits pass memoryId and version from memory_read. Use review=true for suggestions or uncertainty. Only saved means written. On pending use the confirmation card. No secrets or grants.',
       {
+        scope: { type: 'string', enum: ['self', 'project'] },
         text: { type: 'string', maxLength: 1200 }, review: { type: 'boolean' },
         memoryId: { type: 'string' }, version: { type: 'integer', minimum: 1 },
       },
       ['text'],
       async (args, signal) => {
+        if (args.scope !== undefined && args.scope !== 'project' && args.scope !== 'self')
+          throw new Fault('invalid_scope', 400);
         const context = () => {
           const bot = this.ledger.actor(state.id);
           const turn = state.active;
@@ -178,7 +231,6 @@ export class Notes {
             turn.silent ||
             turn.taskId ||
             bot?.role !== 'bot' ||
-            bot.scope.kind !== 'project' ||
             bot.quick ||
             bot.archived ||
             bot.departure ||
@@ -188,10 +240,14 @@ export class Notes {
           const source = direct();
           if (source.indirect || source.ref.sessionId !== state.id || source.turnId !== turn.turnId)
             throw new Fault('explicit_intent_required', 403);
-          return { botId: bot.id, projectId: bot.scope.id, epoch: membership(this.ledger, bot), source };
+          const projectId = bot.scope.kind === 'project' ? bot.scope.id : undefined;
+          // Pre-upgrade project tools omitted scope. Never infer a project for a global Bot.
+          const self = args.scope === 'self' || (!projectId && args.scope === undefined);
+          if (!self && !projectId) throw new Fault('invalid_scope', 400);
+          return { botId: bot.id, projectId, self, epoch: membership(this.ledger, bot), source };
         };
         const original = context();
-        const { source, projectId, botId } = original;
+        const { source, projectId, botId, self } = original;
         const text = inputText(args.text, 1200).trim();
         if (restricted.test(text) || restricted.test(source.text) || /[\u202a-\u202e\u2066-\u2069]/u.test(text))
           throw new Fault('memory_unavailable', 403);
@@ -204,8 +260,11 @@ export class Notes {
         const literal = /^(?:写入项目记忆|保存到项目记忆|save to project memory)[:：]([\s\S]+)$/iu.exec(
           source.text.trim(),
         );
-        let approved = false;
-        if (!target && !args.review) {
+        // The Bot interprets a direct human instruction for its own, reversible
+        // notes. Suggestions need confirmation. Shared writes retain their policy.
+        if (self && literal) throw new Fault('invalid_scope', 400);
+        let approved = self && !args.review;
+        if (!self && !target && !args.review) {
           if (literal) {
             if (literal[1]!.trim() !== text) throw new Fault('explicit_intent_required', 403);
             approved = true;
@@ -222,55 +281,56 @@ export class Notes {
         return store.transaction(() => {
           if (digest(context()) !== digest(original)) throw new Fault('stale_turn', 409);
           const { messageId, version } = source.ref;
-          const { command, memoryId } = writeIds(state.id, messageId, version);
-          const { scope, sid } = this.target({ projectId });
+          const { command } = writeIds(state.id, messageId, version);
+          const { scope, sid } = this.target(self ? { botId } : { projectId });
           const receipt = store.reserve(command, state.id, digest([scope, botId, text, ...(target ? [target] : [])]));
+          const draft: Proposal = {
+            id: command, messageId, sourceVersion: version, projectId, botId, epoch: original.epoch,
+            ...(self && { self: true }), text, target, status: approved ? 'saved' : 'pending',
+          };
+          const saved = this.saved(draft);
           if (receipt) {
             const p = this.proposal(state.id, command);
             if (p) {
-              if (p.epoch !== original.epoch || p.projectId !== projectId || p.botId !== botId) stale();
-              if (p.status !== 'saved') return { status: p.status, proposalId: p.id };
-              if (p.target) {
-                if (!this.previous(projectId, { ...p.target, version: p.target.version + 1 })) stale();
-                return { status: 'saved', memoryId: p.target.memoryId, visibility: 'project', core: false };
-              }
+              if (p.epoch !== original.epoch || this.scope(p) !== scope || p.botId !== botId) stale();
+              if (p.status !== 'saved') return { status: p.status, proposalId: command };
             }
-            if (!db.prepare('SELECT 1 FROM notes WHERE scope=? AND id=? AND version=1').get(scope, memoryId))
-              throw new Fault('stale_memory', 409);
-          } else if (!approved) {
-            if (target && !this.previous(projectId, target)) stale();
-            const p: Proposal = {
-              id: command, messageId, sourceVersion: version, projectId, botId, epoch: original.epoch,
-              text, target, status: 'pending',
-            };
-            db.prepare('INSERT INTO memory_proposals VALUES(?,?,?)').run(command, state.id, JSON.stringify(p));
-            store.append(state.id, { type: 'session.memory', scope, proposalId: command, status: p.status });
-            store.finish(command, { value: { sessionId: state.id, id: command } });
-            return { status: p.status, proposalId: command };
+            if (this.previous(scope, saved) === undefined) stale();
           } else {
-            const { at } = store.append(sid, {
-              type: 'session.memory',
-              scope,
-              memoryId,
-              botId,
-              source: source.ref,
-            });
-            db.prepare(
-              "INSERT INTO notes(scope,id,text,updatedAt,version,visibility,core) VALUES(?,?,?,?,1,'scope',0)",
-            ).run(scope, memoryId, text, at);
+            if (target && this.previous(scope, target) === undefined) stale();
+            if (!approved || self)
+              db.prepare('INSERT INTO memory_proposals VALUES(?,?,?)').run(command, state.id,
+                JSON.stringify({ ...draft, text: approved ? '' : text }));
+            if (approved) {
+              const { at } = store.append(sid, {
+                type: 'session.memory', scope, memoryId: saved.memoryId, botId, source: source.ref,
+                ...(self && { proposalId: command, status: 'saved' }),
+              });
+              this.apply(draft, at);
+            } else {
+              store.append(state.id, { type: 'session.memory', scope, proposalId: command, status: 'pending' });
+            }
             store.finish(command, { value: { sessionId: state.id, id: command } });
+            if (!approved) return { status: 'pending', proposalId: command };
           }
-          return { status: 'saved', memoryId, visibility: 'project', core: false };
+          return { status: 'saved', ...saved, visibility: self ? 'self' : 'project', core: false };
         });
       },
     );
   }
 
-  project({ sessionId, event }: Entry) {
+  project({ sessionId, event, at }: Entry) {
     if (event.type !== 'input.withdrawn' && event.type !== 'input.edited') return;
     const member = this.ledger.actor(sessionId);
     const { memoryId, command } = writeIds(sessionId, String(event.messageId), Number(event.version) - 1);
+    const p = this.proposal(sessionId, command);
     this.ledger.db.prepare('DELETE FROM memory_proposals WHERE id=? AND session=?').run(command, sessionId);
+    if (p?.self) {
+      if (p.status === 'saved' && this.undo(p, at))
+        this.ledger.store.append(sessionId, { type: 'session.memory', scope: this.scope(p),
+          memoryId: this.saved(p).memoryId, removed: !p.target });
+      return;
+    }
     if (member?.scope.kind !== 'project' || member.role !== 'bot') return;
     const scope = 'project:' + member.scope.id;
     // Only the original, unedited note is owned by this message. A subsequent

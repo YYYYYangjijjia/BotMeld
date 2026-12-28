@@ -217,6 +217,97 @@ test('project memory writes bind one instruction to one note and recheck the sou
   assert.equal(app.notes.list(project).items.length, 0);
 });
 
+test('permanent Bots write only their own memory, propose, undo and respect later edits', async t => {
+  const { app, cmd, server, pair, admin, state, replies } = await connected(t);
+  t.after(() => server.close());
+  const mobile = (await pair('ios')).c;
+  const global = cmd('alice', 'bot', { name:'Alice' });
+  const lead = cmd('home','project',{...project,name:'Study'});
+  const peer = cmd(lead.sessionId,'bot',{...project,name:'Bob'});
+  for (const {sessionId,memberId} of [global, lead, peer]) {
+    const feed = () => timeline(app,sessionId,0,80).memoryProposals!;
+    const who = { botId:memberId };
+    const notes = () => app.notes.list(who).items;
+    const send = async (op: string, args: object) => {
+      const id = op + memberId;
+      const count = replies(sessionId).length;
+      const text = 'Test tool:' + JSON.stringify({tool:'memory_write',args:{scope:'self', ...args}});
+      await request(admin,'/messages',{sessionId,id,text});
+      await until(() => !state(sessionId)?.active && replies(sessionId).length > count);
+      const card = feed().find(p => p.messageId === id)!;
+      assert.ok(card?.self);
+      assert.equal(card.projectId,undefined);
+      return card;
+    };
+    const save = await send('remember',{text:'以周三为准'});
+    assert.equal(save.status,'saved');
+    assert.equal(save.text,'');
+    assert.equal(save.current,true);
+    const first = notes()[0]!;
+    assert.equal(first.text,'以周三为准');
+    assert.equal(first.visibility,'scope');
+    assert.equal(first.core,false);
+    assert.equal(app.notes.list(project).items.length,0);
+    const edit = await send('edit',{memoryId:first.id,version:1,text:'改为周四'});
+    assert.equal(notes()[0]!.version,2);
+    assert.equal(feed().find(p=>p.id===save.id)?.current,false);
+    const undo = { action:'memoryProposal',sessionId,proposalId:edit.id,id:'undo'+memberId,decision:'undo' };
+    await request(mobile,'/memory',undo);
+    await request(admin,'/memory',undo);
+    assert.equal(notes()[0]!.text,first.text);
+    assert.equal(notes()[0]!.version,3);
+    assert.equal(feed().find(p=>p.id===edit.id)?.status,'undone');
+    const pending = await send('draft',{memoryId:first.id,version:3,review:true,text:'周五'});
+    assert.equal(pending.status,'pending');
+    assert.equal(pending.previous,first.text);
+    assert.equal(notes()[0]!.text,first.text);
+    const approve = {...undo,id:'approve'+memberId,decision:'approve',proposalId:pending.id};
+    await request(mobile,'/memory',approve);
+    await request(admin,'/memory',{...approve,id:'second'+memberId});
+    assert.equal(notes()[0]!.text,'周五');
+    assert.equal(notes()[0]!.version,4);
+    app.notes.save({...who,memoryId:first.id,version:4,visibility:'human',text:'人工修订'});
+    await assert.rejects(request(mobile,'/memory',{...approve,id:'late'+memberId,decision:'undo'}),/stale_memory/);
+    assert.equal(notes()[0]!.text,'人工修订');
+    assert.deepEqual(await tools(app,sessionId).index(),[]);
+    const extra = await send('extra',{text:'仅本助手'});
+    await request(admin,'/memory',{...undo,id:'delete'+memberId,proposalId:extra.id});
+    assert.equal(notes().length,1);
+    const source = await send('source',{text:'撤回这条'});
+    await request(mobile,'/messages',{ id:'withdraw'+memberId,sessionId,kind:'withdraw',messageId:source.messageId,version:1 });
+    assert.equal(notes().length,1);
+    assert.equal(notes()[0]!.text,'人工修订');
+  }
+  assert.equal(app.store.db.prepare('SELECT COUNT(*) n FROM member_memory_undo').get()?.n,0);
+});
+
+test('self writer rejects foreign, protected, stale and indirect targets, including project identities', async t => {
+  const { app, cmd } = team(t);
+  cmd('alice','bot',{name:'Alice'});
+  const p = cmd('home','project',{...project,name:'Study'});
+  const hidden = app.notes.save({...alice,text:'人类',visibility:'human'});
+  const core = app.notes.save({...alice,text:'核心',visibility:'scope',core:true});
+  const shared = app.notes.save({...project,text:'共识',visibility:'scope'});
+  const owned = app.notes.save({...alice,text:'我的偏好',visibility:'scope'});
+  const writer = (sessionId:string,indirect=false) => app.notes.writer(tools(app,sessionId).state,()=>({
+    ref:{sessionId,messageId:'direct',version:1},device:'phone',turnId:'turn1',indirect,text:'请帮我记住这个时间',
+  }));
+  const signal = new AbortController().signal;
+  const args = { scope:'self',text:'每周五复核' };
+  const own = writer('alice');
+  for (const note of [hidden,core,shared])
+    await assert.rejects(own.run({...args,memoryId:note.memoryId,version:1},signal),/stale_memory/);
+  await assert.rejects(writer(p.sessionId).run({...args,memoryId:owned.memoryId,version:1},signal),/stale_memory/);
+  await assert.rejects(own.run({...args,scope:'project'},signal),/invalid_scope/);
+  await assert.rejects(own.run({...args,botId:'alice'},signal),/unknown_field/);
+  await assert.rejects(own.run({...args,text:'密码：example'},signal),/memory_unavailable/);
+  await assert.rejects(writer('alice',true).run(args,signal),/explicit_intent_required/);
+  const res = await own.run(args,signal);
+  assert.equal(await own.run(args,signal),res);
+  assert.equal(app.notes.list(alice).items.length,4);
+  assert.equal(app.notes.list(project).items.length,1);
+});
+
 test('a memory proposal is one immutable draft, confirmed in chat or dismissed across devices', async t => {
   const { app, cmd, server, pair, admin, state, replies } = await connected(t);
   t.after(() => server.close());

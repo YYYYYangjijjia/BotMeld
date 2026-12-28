@@ -159,6 +159,35 @@ test('iOS Bot appearance decodes every shape and accessory combination for Bots 
   }
 });
 
+test('iOS member memory uses the personal scope and supports confirmation and undo', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const phone = await phoneFixture(t,s);
+  const alice = s.cmd('alice','bot',{name:'Alice'});
+  const lead = s.cmd('home','project',{projectId:'lab',name:'Lab',coordinatorName:'Piper'});
+  for (const m of [alice,lead]) {
+    const global = m === alice;
+    const {sessionId,memberId} = m;
+    await request(s.admin,'/messages',{sessionId,id:'remember'+memberId,
+      text:'Test tool:'+ JSON.stringify({tool:'memory_write',args:{scope:'self',text:'排版只用两列',review:true}})});
+    await until(() => s.replies(sessionId).length > 0 && !s.state(sessionId)?.active);
+    const {page,errors} = await phone(global?375:393,global?667:852,'inkrose',!global);
+    await page.locator('.mobile-record').filter({hasText:global?'Alice':'Piper'}).tap();
+    const card = page.locator('main .change-proposal');
+    await card.getByText(global?'Alice · 此助手和私有 Worker 可检索':'Piper · 仅此成员可检索').waitFor();
+    await card.getByRole('button',{name:'确认保存'}).tap();
+    const receipt = page.locator('main .agreement').filter({hasText:'已写入成员记忆'});
+    await receipt.getByRole('button',{name:'查看成员记忆'}).waitFor();
+    await until(() => s.app.notes.list({botId:memberId}).items.length === 1);
+    assert.equal(s.app.notes.list({projectId:'lab'}).items.length,0);
+    await receipt.getByRole('button',{name:'撤销更改'}).tap();
+    await page.locator('main .agreement').filter({hasText:'成员记忆 · 已撤销更改'}).waitFor();
+    assert.equal(s.app.notes.list({botId:memberId}).items.length,0);
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
+});
+
 test('iOS chat proposals show the exact project draft and resolve with one tap', async t => {
   const s = await connected(t);
   t.after(() => s.server.close());

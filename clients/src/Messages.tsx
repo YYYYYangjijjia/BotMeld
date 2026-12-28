@@ -1085,23 +1085,37 @@ function TextProposal({ title, scope, previous, text, outdated, confirm, resolve
 }
 
 function MemoryProposal({ message }: { message: Message }) {
-  const { data, home, api, showProject } = useUI();
+  const { data, home, api, client, showProject, showBot, online } = useUI();
+  const { busy, run } = useAction();
   const p = data.timeline?.memoryProposals?.find(v => v.messageId === message.id && v.sourceVersion === message.version);
   if (!p || p.status === 'dismissed') return null;
-  const project = home.projects.find(v => v.id === p.projectId);
-  if (!project) return null;
+  const bot = home.members.find(m => m.id === p.botId && m.sessionId === message.sessionId);
+  const project = p.self ? undefined : home.projects.find(v => v.id === p.projectId);
+  if (!bot || (!p.self && !project)) return null;
+  const decide = (decision: 'approve' | 'dismiss' | 'undo') => api.post('saveMemory', {
+    sessionId: message.sessionId, action: 'memoryProposal', proposalId: p.id, decision,
+  });
+  if (p.status === 'undone') return <div className="agreement">{tr('成员记忆')} · {tr('已撤销更改')}</div>;
   if (p.status === 'saved') return <div className="agreement">
-    <Check size={14} aria-hidden />{tr('已写入项目记忆')} · {project.name}
-    <button className="link" onClick={() => showProject(project, 'memory')}>{tr('查看项目记忆')}</button>
+    {project ? <>
+      <Check size={14} aria-hidden />{tr('已写入项目记忆')} · {project.name}
+      <button className="link" onClick={() => showProject(project, 'memory')}>{tr('查看项目记忆')}</button>
+    </> : <>
+      <span><Check size={14} aria-hidden /> {p.target ? tr('已修改成员记忆') : tr('已写入成员记忆')} · v{(p.target?.version ?? 0) + 1}</span>
+      <button className="link" onClick={() => showBot(bot, 'memory')}>{tr('查看成员记忆')}</button>
+      {p.current && <button className="link" disabled={!online || busy}
+        onClick={() => void run(() => decide('undo').finally(() => client.invalidateTimeline()))}>{tr('撤销更改')}</button>}
+    </>}
   </div>;
+  const audience = project ? project.name + ' · ' + tr('项目成员可检索')
+    : bot.scope.kind === 'private' ? tr('此助手和私有 Worker 可检索') : tr('仅此成员可检索');
   return <TextProposal key={p.id}
-    title={p.target ? tr('修改项目记忆') : tr('新增项目记忆')}
-    scope={memberName(home, p.botId) + ' · ' + project.name + ' · ' + tr('项目成员可检索')}
+    title={project ? (p.target ? tr('修改项目记忆') : tr('新增项目记忆'))
+      : (p.target ? tr('修改成员记忆') : tr('新增成员记忆'))}
+    scope={memberName(home, p.botId) + ' · ' + audience}
     previous={p.previous} text={p.text} outdated={p.outdated}
-    confirm={p.target ? tr('确认修改') : tr('确认写入')}
-    resolve={accept => api.post('saveMemory', {
-      sessionId: message.sessionId, action: 'memoryProposal', proposalId: p.id, decision: accept ? 'approve' : 'dismiss',
-    })} />;
+    confirm={p.target ? tr('确认修改') : project ? tr('确认写入') : tr('确认保存')}
+    resolve={accept => decide(accept ? 'approve' : 'dismiss')} />;
 }
 
 function Agreement({ message }: { message: Message }) {

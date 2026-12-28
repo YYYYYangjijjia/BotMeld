@@ -34,7 +34,7 @@ const purposes: Record<string, string> = {
   board_tags: '标签 主题 tags',
   board_incident: '异常 事件 认领 恢复 移交 incident',
   memory_read: '长期记忆 recall memory',
-  memory_write: '写入项目记忆 提议修改项目记忆 保存项目决定 save propose edit project memory',
+  memory_write: '记住偏好 保存修改自身长期记忆 写入成员记忆 提议修改项目记忆 保存项目决定 remember preference save propose edit member project memory',
   remote_files: '远程目录 SSH 实验盘 权重 清理 授权 文件占用 磁盘 remote files cleanup permissions',
   remote_register: 'SSH 远程工作目录 自助登记 绑定 改绑 修改 解绑 解除绑定 项目 节点 register change unbind project workspace directory',
   directory_files: '服务器文件目录 server files',

@@ -24,6 +24,7 @@ export type SessionOptions = {
   sharedWorkspaceWrite?: boolean;
   /** Opt in on managed resumption. Only persistent names, never relay tools. */
   resumeTools?: string[];
+  legacyMemory?: boolean;
   model?: string;
   ephemeral?: boolean;
   instructions?: string;
@@ -394,6 +395,7 @@ export class CodexSession {
         const oldProfiles = outdated('bot_appearance');
         const missing = names
           .filter((name) => !session.registered.includes(name) ||
+            (options.legacyMemory && name === wireName('memory_write')) ||
             (oldProfiles && ['bot_propose', 'work_configure_bot', 'profile_update', 'memory_write'].map(wireName).includes(name)) ||
             (oldMaterials && ['attachment_read', 'work_delegate'].map(wireName).includes(name)) ||
             (oldDelegation && ['work_delegate', 'work_assign', 'work_routine', 'history_read'].map(wireName).includes(name)))

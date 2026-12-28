@@ -198,3 +198,14 @@ test('pre-studio Codex sessions can discover current proposal, configuration and
   const current = await open(t, { nativeId: 'current', resumeTools: ['botmeld_ask', ...names], tools });
   assert.equal(await current.ask('list'), '');
 });
+
+test('legacy Codex project sessions receive the scoped memory writer without rotating the thread', async t => {
+  const tools: LocalTool[] = ['memory_write','memory_index'].map(name=>({
+    name, description:name, inputSchema:{type:'object',properties:{}}, async run(){return ''},
+  }));
+  const resumeTools = ['botmeld_ask','botmeld_memory_write','botmeld_memory_index'];
+  const old = await open(t,{nativeId:'older',resumeTools,tools,legacyMemory:true});
+  assert.equal(await old.ask('list'),'botmeld_memory_write');
+  const current = await open(t,{nativeId:'current',resumeTools,tools});
+  assert.equal(await current.ask('list'),'');
+});

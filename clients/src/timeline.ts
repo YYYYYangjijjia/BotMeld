@@ -136,9 +136,10 @@ export function projectEvents(
     cursor = seq;
     if (entry.sessionId !== member.sessionId) continue;
     if (memory && e.type === 'session.memory' && e.proposalId &&
-        (e.status === 'dismissed' || e.status === 'saved')) {
+        (e.status === 'dismissed' || e.status === 'saved' || e.status === 'undone')) {
       const status = e.status;
-      memory = memory.map(p => p.id === e.proposalId ? { ...p, status, text: '', previous: undefined } : p);
+      memory = memory.map(p => p.id === e.proposalId ? { ...p, status, text: '', previous: undefined,
+        current: p.self && status === 'saved' } : p);
     }
     if (proposals && e.type === 'session.botProposalResolved' && e.status === 'dismissed') {
       proposals = proposals.map(p => p.id !== e.proposalId ? p : {

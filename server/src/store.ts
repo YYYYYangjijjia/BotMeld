@@ -47,7 +47,7 @@ export type State = {
   paused: boolean;
   archived: boolean;
   chatBindings?: Partial<Record<ChatProvider, ChatBinding>>;
-  binding?: { ephemeral?: true; nativeId: string; accountKey: string; model: string; toolNames?: string[]; profileHash?: string };
+  binding?: { ephemeral?: true; nativeId: string; accountKey: string; model: string; toolNames?: string[]; scopedMemory?: true; profileHash?: string };
   active?: Active;
   followups?: Active['questions'];
   background?: 'busy' | 'unknown';
