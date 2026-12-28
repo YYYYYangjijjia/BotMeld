@@ -45,6 +45,8 @@ import { VoiceSettings } from './VoiceSettings.tsx';
 import { ProfileEditor, ProjectEditor, StartChat } from './Profiles.tsx';
 import { RemoveProject, Repositories } from './Repositories.tsx';
 import { PetStudio } from './PetStudio.tsx';
+import { WorkerList } from './PhoneBotRail.tsx';
+import { ScheduleList, ReminderDetail } from './ScheduleList.tsx';
 import { RoutineEditor, Routines } from './Routines.tsx';
 import { IssueRow, Question } from './Questions.tsx';
 import { Delegate, ReportView, TaskView } from './Work.tsx';
@@ -85,6 +87,9 @@ const titles: Record<Sheet['kind'], string> = translated({
   repositories: '接入已有项目',
   connectProject: '确认接入项目',
   remind: '定时提醒',
+  workerList: 'Worker',
+  scheduleList: '定时任务',
+  reminderDetail: '一次性提醒',
   routines: '定时任务',
   routineEdit: '新建周期任务',
   history: '独立对话与归档',
@@ -115,6 +120,8 @@ const titles: Record<Sheet['kind'], string> = translated({
   attachment: '附件详情',
 });
 function title(page: Sheet) {
+  if (page.kind === 'workerList' && page.delegated) return tr('委派协作');
+  if (page.kind === 'routines' && page.routineId) return tr('周期任务');
   if (page.kind === 'voice' && page.service) return tr('豆包流式语音识别');
   if (page.kind === 'native' && page.relay) return tr('转达给原生会话');
   if (page.kind === 'routineEdit' && page.routine) return tr('编辑周期任务');
@@ -561,7 +568,7 @@ function Confirm({ page }: { page: Extract<Sheet, { kind: 'confirm' }> }) {
             const trigger = event.currentTarget;
             void run(async () => {
               await page.onConfirm(() => trigger.isConnected && !trigger.closest('[hidden]'));
-              back();
+              if (trigger.isConnected && !trigger.closest('[hidden]')) back();
             });
           }}
         >
@@ -624,8 +631,14 @@ function View({ page }: { page: Sheet }) {
       return <Access member={page.member} />;
     case 'remind':
       return <Reminders member={page.member} />;
+    case 'workerList':
+      return <WorkerList member={page.member} delegated={page.delegated}/>;
+    case 'scheduleList':
+      return <ScheduleList member={page.member}/>;
+    case 'reminderDetail':
+      return <ReminderDetail member={page.member} id={page.id} history={page.history}/>;
     case 'routines':
-      return <Routines member={page.member} />;
+      return <Routines member={page.member} routineId={page.routineId} />;
     case 'routineEdit':
       return <RoutineEditor member={page.member} routine={page.routine} />;
     case 'nativeContext':
@@ -694,7 +707,7 @@ function View({ page }: { page: Sheet }) {
 function sheetTier(stack: Sheet[]) {
   const long = ['report', 'native', 'search', 'settings', 'devices', 'history', 'cacheManager', 'localCache',
     'cache', 'profile', 'petStudio', 'project', 'newProject', 'repositories', 'directories', 'protectedServices',
-    'connections', 'library', 'harness', 'compaction', 'dreamPolicy', 'workerNotes', 'routines', 'routineEdit'];
+    'connections', 'library', 'harness', 'compaction', 'dreamPolicy', 'workerNotes', 'workerList', 'scheduleList', 'routines', 'routineEdit'];
   if (stack.some(s => long.includes(s.kind))) return 'lg';
   return stack.every(s => ['contact', 'quickRename', 'confirm', 'removeProject'].includes(s.kind)) ? 'sm' : 'md';
 }

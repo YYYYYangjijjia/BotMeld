@@ -97,3 +97,13 @@ test('dense collaboration layouts keep everyone in view even when nodes coincide
     for (const b of points) if (b !== a) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 68);
   }
 });
+
+test('delegated Workers rank attention before execution, then paused, newest first within each group', () => {
+  const lead = {id:'lead'} as Member;
+  const task = (id:string,status:string,updatedAt:number,attention=0) =>
+    ({taskId:id,ownerId:'other',related:true,status,updatedAt,attention,executor:{id}} as Task);
+  const current = [task('paused','paused',10),task('active','running',8),task('ask','waiting',5,1),
+    task('check','needs_check',2),task('new','running',9),task('old','running',1)];
+  const desk = {botId:lead.id,current} as import('../src/api.ts').Desk;
+  assert.deepEqual(delegatedWorkers(lead,[],desk).map(t=>t.taskId),['ask','check','new','active','old','paused']);
+});

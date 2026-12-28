@@ -359,11 +359,30 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   const controlHeight = await composer.evaluate(el=>el.clientHeight);
   await input.tap();
   await page.locator('html[data-chat-input]').waitFor();
-  for (const height of [740,620,520,620,740,852]) {
+  const visual = await page.evaluateHandle(()=>{
+    const view=visualViewport!;
+    let stale=innerHeight;
+    Object.defineProperty(view,'height',{configurable:true,get:()=>stale});
+    return {lag:(height:number)=>{stale=height;view.dispatchEvent(new Event('resize'));},
+      restore:()=>{Reflect.deleteProperty(view,'height');view.dispatchEvent(new Event('resize'));}};
+  });
+  let lastHeight = 852;
+  for (const height of [740,620,520,620,740,852,740,520,740,852]) {
+    await visual.evaluate((v,h)=>v.lag(h),lastHeight);
     await page.setViewportSize({width:393,height});
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const box = await composer.boundingBox();
     assert.ok(box && box.y+box.height<=height+1 && Math.abs(box.height-controlHeight)<2);
+    assert.ok(box.y+box.height>height-35,'stale visual viewport moved the composer twice');
+    lastHeight=height;
+  }
+  await visual.evaluate(v=>v.restore());
+  await visual.dispose();
+  for (let i=0;i<3;i++) {
+    await input.blur();
+    await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-chat-input'));
+    await input.focus();
+    await page.locator('html[data-chat-input]').waitFor();
   }
   await input.fill('保留草稿');
   const activity = (active:boolean) => page.evaluate(active =>
@@ -423,13 +442,17 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await page.waitForFunction(() => !document.querySelector('[data-bot-rail]'));
   await swipe(307,132);
   await page.locator('[data-bot-rail=open]').waitFor();
-  assert.deepEqual(await page.locator('.rail-scroll section header').allInnerTexts(),
+  assert.deepEqual(await page.locator('.rail-scroll section header > span').allInnerTexts(),
     ['Worker · 0','委派协作 · 0','定时任务 · 0']);
+  assert.deepEqual(await page.locator('.rail-all').allTextContents(),['查看全部','查看全部','查看全部']);
+  assert.equal(await page.locator('.rail-toggle-group').count(),0);
+  assert.ok(await page.locator('.rail-scroll').evaluate(el=>el instanceof HTMLElement && getComputedStyle(el).scrollbarWidth==='none'
+    && el.clientWidth===el.offsetWidth && el.scrollWidth===el.clientWidth));
   await back();
   await page.waitForFunction(() => !document.querySelector('[data-bot-rail]'));
   await page.locator('.phone-head .who').tap();
   await page.locator('[data-bot-rail=open]').waitFor();
-  assert.deepEqual(await page.locator('.rail-scroll section header').allInnerTexts(),
+  assert.deepEqual(await page.locator('.rail-scroll section header > span').allInnerTexts(),
     ['Worker · 0','委派协作 · 0','定时任务 · 0']);
   await back();
   await page.waitForFunction(() => !document.querySelector('[data-bot-rail]'));
@@ -451,6 +474,37 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await page.waitForFunction(()=>!document.querySelector("[data-chat-motion]"));
   await anchor.evaluate(el=>el.scrollIntoView({block:'center'}));
   await page.waitForFunction(()=>document.querySelector('main .chat.reading'));
+  // Place both tool surfaces between older and newer messages. Native
+  // touch scrolls each surface first, then the log at its two boundaries.
+  const block = await anchor.evaluateHandle(el=>{
+    const box = document.createElement('div');
+    box.className='activity';
+    box.innerHTML='<div class="tool"><div class="source"><pre></pre></div><pre class="scroll"></pre></div>';
+    for (const pre of box.querySelectorAll('pre')) pre.textContent='test output\n'.repeat(50);
+    el.before(box);
+    return box;
+  });
+  for (const index of [0,1]) {
+    const pre = page.locator('.activity .tool pre').nth(index);
+    await pre.evaluate(el=>el.scrollIntoView({block:'center'}));
+    const rect = (await pre.boundingBox())!;
+    const y = Math.round(rect.y + rect.height/2);
+    const top = () => page.locator('main .bubbles').evaluate(el=>el.scrollTop);
+    for (const direction of [1,-1]) {
+      await pre.evaluate((el,d)=>{el.scrollTop=d===1 ? el.scrollHeight-el.clientHeight-40 : 40;},direction);
+      const before = await top();
+      for(let i=0;i<=10;i++) {
+        await touch.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',
+          touchPoints:[{x:150,y:y-direction*12*i}]});
+      }
+      await page.waitForFunction(({before,direction})=>
+        (document.querySelector('main .bubbles')!.scrollTop-before)*direction>10,{before,direction});
+      await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      assert.ok(await pre.evaluate((el,d)=>d===1 ? el.scrollTop+el.clientHeight>=el.scrollHeight-1 : el.scrollTop<=1,direction));
+    }
+  }
+  await block.evaluate(el=>el.remove());
+  await anchor.evaluate(el=>el.scrollIntoView({block:'center'}));
   const start = (await anchor.boundingBox())!.y;
   await activity(false);
   await s.app.command({kind:'withdraw',id:'withdraw_history',sessionId:'alice',messageId:'history_1',version:1});

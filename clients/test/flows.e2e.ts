@@ -2800,6 +2800,9 @@ test('review jumps to the failed request without resending or confirming a queue
   assert.match(await tool.innerText(), /本轮失败/);
   await tool.click();
   await p.locator('.tool').getByText(/未收到完成回执/).waitFor();
+  await p.locator('.tool-collapse').click();
+  await p.locator('.tool').waitFor({state:'hidden'});
+  assert.equal(await tool.getAttribute('aria-expanded'),'false');
   await size(375, 667);
   await button('前去核对').click();
   await notice.getByText(/只看到压缩上下文/).waitFor();
@@ -5516,6 +5519,11 @@ test('desktop schedule entry is scoped to Bot work and never shown on project ta
   await entry.click();
   await sheet.getByText('明天汇总').waitFor();
   assert.equal(await sheet.getByText('其他成员提醒').count(),0);
+  await button('查看全部').click();
+  await sheet.locator('.schedule-row').nth(1).waitFor();
+  assert.equal(await sheet.locator('.schedule-row').count(),2);
+  await sheet.getByRole('searchbox').fill('复核');
+  assert.equal(await sheet.locator('.schedule-row').count(),1);
   await button('关闭窗口').click();
   await entry.filter({hasText:'复核实验'}).waitFor();
   await contact('Bob').click();

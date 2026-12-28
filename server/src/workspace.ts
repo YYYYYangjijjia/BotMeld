@@ -102,6 +102,7 @@ export function workspace(app: Runtime, device = 'server') {
     memoryTools: true,
     dreamPolicy: true,
     reminderTitles: true,
+    reminderHistory: true,
     reminders: app.work.board.scheduled(),
   };
 }

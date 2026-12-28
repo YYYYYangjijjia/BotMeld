@@ -69,7 +69,10 @@ export type Sheet =
   | { kind: 'monitorAdd' }
   | { kind: 'access'; member?: Member }
   | { kind: 'remind'; member?: Member }
-  | { kind: 'routines'; member: Member }
+  | { kind: 'workerList'; member: Member; delegated: boolean }
+  | { kind: 'scheduleList'; member: Member }
+  | { kind: 'reminderDetail'; member: Member; id: string; history?: boolean }
+  | { kind: 'routines'; member: Member; routineId?: string }
   | { kind: 'routineEdit'; member: Member; routine?: import('./api.ts').Desk['routines'][number] }
   | { kind: 'quick'; sessionId: string }
   | { kind: 'contact'; sessionId: string }
@@ -327,6 +330,16 @@ export function requestOrigin(home: Home, issue: Issue) {
     : path.length === 2 && executor?.role === 'worker' ? tr('直属 Worker') : tr('委派协作');
   return {label, path, chain:path.map(id => memberName(home,id)).join(' → ')};
 }
+export function workerPriority(worker?: Member, task?: Task) {
+  const status = task?.status ?? worker?.taskStatus;
+  if (worker?.needsHuman || task?.attention || status === 'needs_check') return 0;
+  if (status === 'paused') return 2;
+  return worker?.busy || worker?.waitingForJob || status === 'running' ||
+    (task && !['accepted','cancelled'].includes(status ?? '')) ? 1 : 2;
+}
+export function delegatedStatus(task: Task, worker?: Member) {
+  return workerPriority(worker,task) === 0 ? tr('待检查') : taskStatusLabel(task);
+}
 // Only the selected Bot's desk has a meaningful "related" flag. A project
 // overview includes other members' assignments and is not a delegation chain.
 export function delegatedWorkers(bot: Member, members: Member[], desk?: Desk) {
@@ -334,7 +347,8 @@ export function delegatedWorkers(bot: Member, members: Member[], desk?: Desk) {
   const roster = new Map(members.map(m => [m.id, m]));
   const seen = new Set<string>();
   return desk.current.filter(t => t.related && !t.stale && t.executor && t.ownerId !== bot.id)
-    .sort((a,b) => b.updatedAt - a.updatedAt)
+    .sort((a,b) => workerPriority(roster.get(a.executor!.id),a) - workerPriority(roster.get(b.executor!.id),b)
+      || b.updatedAt - a.updatedAt)
     .filter(t => {
       const id = t.executor!.id, worker = roster.get(id);
       if (worker?.archived || (worker?.managerId ?? worker?.creatorId) === bot.id || seen.has(id)) return false;
@@ -345,12 +359,17 @@ export function delegatedWorkers(bot: Member, members: Member[], desk?: Desk) {
 export function botSchedules(bot: Member, home: Home, desk?: Desk) {
   const timers = [
     ...home.reminders.filter(r => r.sessionId === bot.sessionId)
-      .map(r => ({ id:r.id, at:r.at, title:r.title || r.text, repeat:false, paused:false })),
+      .map(r => ({ id:r.id, at:r.at, title:r.title || r.text, text:r.text, revision:undefined, repeat:false, paused:false })),
     ...(bot.scope.kind === 'project' ? [] : desk?.routines ?? []).filter(r => r.status === 'active' || r.status === 'paused')
-      .map(r => ({ id:r.id, at:r.nextAt, title:r.title || r.text, repeat:true, paused:r.status === 'paused' })),
+      .map(r => ({ id:r.id, at:r.nextAt, title:r.title || r.text, text:r.text, revision:r.revision, repeat:true, paused:r.status === 'paused' })),
   ];
   const due = (r: typeof timers[number]) => r.paused || !r.at ? Infinity : r.at;
   return timers.sort((a,b) => due(a) - due(b));
+}
+
+export type Schedule = ReturnType<typeof botSchedules>[number] & { ended?: 'completed' | 'expired' };
+export function scheduleDetail(member: Member, item: Schedule): Sheet {
+  return item.repeat ? {kind:'routines', member, routineId:item.id} : {kind:'reminderDetail', member, id:item.id, history:!!item.ended};
 }
 
 export function teamBots(home: Home, project: Project) {

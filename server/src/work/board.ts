@@ -407,7 +407,13 @@ export class Board {
           receipt.reminderId = this.manageReminder(c, m, caller);
           break;
         case 'cancelReminder':
-          check('reminderId');
+          check('reminderId', 'scheduledOnly');
+          if (c.scheduledOnly !== undefined) {
+            const timer = this.notices.timer(safeId(c.reminderId));
+            if (c.scheduledOnly !== true || !timer || timer.memberId !== m.id || timer.routineId ||
+                timer.status !== 'scheduled' || timer.at <= this.clock() || !this.timerValid(timer))
+              throw new Fault('reminder_not_found', 404);
+          }
           this.notices.cancel(safeId(c.reminderId), m);
           break;
         default:
@@ -1087,6 +1093,27 @@ export class Board {
     return id;
   }
 
+  // Only fetch history for a short preview or the full list. A fired timer
+  // records the scheduled trigger, not completion of a Bot's subsequent work.
+  reminderHistory(botId: string, before = 0, preview = false) {
+    const bot = this.l.bot(botId);
+    const rows = this.l.db.prepare(`SELECT rowid AS cursor,status,data FROM timers
+      WHERE member=? AND rowid<? AND status IN ('fired','expired')
+        AND json_extract(data,'$.routineId') IS NULL
+      ORDER BY ${preview ? 'due DESC,' : ''} rowid DESC LIMIT 101`)
+      .all(bot.id, before || Number.MAX_SAFE_INTEGER);
+    const more = !preview && rows.length > 100;
+    if (more) rows.pop();
+    const items = rows.flatMap(row => {
+      const timer = value<Timer>(row);
+      // Expiry alone is not revocation. Recheck sources, grants and task
+      // versions even for timers that expired because their source was lost.
+      if (timer.sessionId !== bot.sessionId || !this.timerValid(timer, true)) return [];
+      return [{ id: timer.id, at: timer.at, mode: timer.mode, title: timer.title,
+        text: timer.text, expired: row.status === 'expired' }];
+    });
+    return { items: preview ? items.slice(0, 3) : items, before: more ? Number(rows.at(-1)!.cursor) : 0 };
+  }
   scheduled(sessions?: ReadonlySet<string>) {
     return this.l.db
       .prepare("SELECT data FROM timers WHERE status='scheduled' ORDER BY due")

@@ -245,6 +245,31 @@ test('silent subscriptions do not require a model, cancelled grants hide live li
   assert.ok(timeline(app, 'global', 0, 50).messages.some(m => m.scheduled && m.text.includes('follow up')));
   assert.equal(inbox('global').length, 1);
   assert.equal(l.db.prepare("SELECT COUNT(*) AS n FROM timers WHERE status='fired'").get()?.n, 1);
+  assert.deepEqual(board.reminderHistory('global').items.map(r => [r.text, r.expired]),
+    [['expired', true], ['follow up', false]]);
+});
+
+test('reminder history pages stay scoped and a late bulk cancel cannot retract an alert', async t => {
+  let clock = 1000;
+  const { alice, bob, a, send, board, app } = setup(t, {clock: () => clock});
+  const remind = (text: string) => send(alice, 'remind', { at: 1500, mode:'alert', text }).reminderId!;
+  const id = remind('first');
+  const dropped = remind('dropped');
+  send(alice, 'cancelReminder', {reminderId:dropped, scheduledOnly:true});
+  send(bob, 'remind', {at:1500, mode:'alert', text:'another Bot'});
+  for (let i=0; i<100; i++) remind('other '+i);
+  assert.deepEqual(board.reminderHistory(a).items, []);
+  clock = 1600;
+  await app.sweep();
+  await app.sweep();
+  assert.throws(() => send(alice, 'cancelReminder', {reminderId:id, scheduledOnly:true}), /reminder_not_found/);
+  assert.equal(board.reminderHistory(a,0,true).items.length,3);
+  const page = board.reminderHistory(a);
+  assert.equal(page.items.length,100);
+  assert.ok(page.before > 0);
+  const last = board.reminderHistory(a,page.before);
+  assert.deepEqual(last.items.map(r => r.id),[id]);
+  assert.equal(last.before,0);
 });
 
 test('one-time titles stay separate from reminder text and respect cancellation', async t => {

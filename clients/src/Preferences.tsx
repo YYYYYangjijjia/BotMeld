@@ -827,7 +827,7 @@ export function Access({ member }: { member?: Member }) {
 const localTime = (at: number) =>
   new Date(at - new Date(at).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 export function Reminders({ member }: { member?: Member }) {
-  const { home, api, bot: active, back, open } = useUI(),
+  const { home, api, bot: active, back, open, phone } = useUI(),
     { busy, run } = useAction();
   const bot = member ?? active;
   const [when, schedule] = useState(() => localTime(Date.now() + 60 * 60 * 1000)),
@@ -856,6 +856,8 @@ export function Reminders({ member }: { member?: Member }) {
       <div className="row">
         <Avatar member={bot} />
         {bot?.name} <span className="fill" />
+        {!phone && bot?.scope.kind === 'project' && <button type="button" className="link"
+          onClick={()=>open({kind:'scheduleList',member:bot})}>{tr('查看全部')}</button>}
         <CalendarClock size={17} />
       </div>
       {!member && bot?.scope.kind === 'private' && (

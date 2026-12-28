@@ -1,9 +1,10 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AlarmClock, ChevronDown, ChevronRight, Repeat2 } from 'lucide-react';
 import type { Desk, Member } from './api.ts';
-import { botSchedules, delegatedWorkers, issueText, memberName, requestOrigin, taskStatusLabel, teamBots, useRead, useUI, type PanelRoute } from './context.ts';
+import { workerPriority, delegatedStatus, delegatedWorkers, issueText, memberName, requestOrigin, scheduleDetail, teamBots, useRead, useUI, type PanelRoute } from './context.ts';
 import { tr } from './locale.ts';
-import { Avatar, Time } from './shared.tsx';
+import { Avatar, Empty, Loading, Row, Time } from './shared.tsx';
+import { useSchedules } from './ScheduleList.tsx';
 import './phoneBotRail.css';
 
 type Props = {
@@ -23,14 +24,9 @@ function groupWorkers(bot: Member, members: Member[], desk?: Desk) {
   return members
     .flatMap((m) => {
       if (m.role !== 'worker' || m.archived || (m.managerId ?? m.creatorId) !== bot.id) return [];
-      const order =
-        m.needsHuman || m.taskStatus === 'needs_check'
-          ? 0
-          : m.busy || m.waitingForJob || m.taskStatus === 'running'
-            ? 1
-            : 2;
-      if (order === 2 && (m.temporary || m.routineId) && !m.pinned) return [];
       const task = m.taskId ? tasks.get(m.taskId) : undefined;
+      const order = workerPriority(m,task);
+      if (order === 2 && (m.temporary || m.routineId) && !m.pinned) return [];
       const at = Math.max(lastActive.get(m.id) ?? 0, m.recent?.at ?? 0);
       const status =
         order === 0
@@ -58,54 +54,109 @@ function ago(at: number) {
         : tr('{0} 天前', Math.floor(minutes / 1440));
 }
 
+export function WorkerList({member, delegated}: {member: Member; delegated: boolean}) {
+  const {home, api, go, open} = useUI();
+  const {value: desk, error, retry} = useRead('workers:' + member.id,
+    () => api.call('desk', {botId:member.id}), true);
+  if (!desk) return <Loading error={error} retry={retry}/>;
+  if (delegated) {
+    const rows = delegatedWorkers(member, home.members, desk);
+    return rows.length ? <section>{rows.map(task =>
+      <Row key={task.taskId} titleText={task.executor!.name + ' · ' + delegatedStatus(task,home.members.find(m=>m.id===task.executor!.id))}
+        detail={tr('负责人 · {0}',memberName(home,task.ownerId)) + ' · ' + task.title}
+        onClick={() => open({kind:'task', botId:member.id, taskId:task.taskId})}/>
+    )}</section> : <Empty>{tr('暂无委派协作')}</Empty>;
+  }
+  const workers = groupWorkers(member,home.members,desk);
+  return workers.length ? <section>{workers.map(({m, status, task}) =>
+    <Row key={m.id} lead={<Avatar member={m}/>} titleText={m.name + ' · ' + status}
+      detail={task?.title || m.title || m.recent?.text} onClick={() => go(m.sessionId)}/>
+  )}</section> : <Empty>{tr('暂无运行中或常驻 Worker')}</Empty>;
+}
+
+const previewCount = 3;
+const expandedCount = 10;
+// Budget only the three previews, never collapse pending decisions. Reserve
+// the expand affordance only for lists with more rows than their preview.
+function previewLayout(height: number, counts: number[]) {
+  const limits = counts.map(() => previewCount);
+  function budget() {
+    const rows = counts.reduce((n,count,i) => n+Math.max(1,Math.min(count,limits[i])),0);
+    // Compact headings, row gaps and bottom controls match phoneBotRail.css.
+    const fixed = counts.length*28 + counts.filter((count,i)=>count>limits[i]).length*25;
+    return Math.floor((height-fixed)/rows)-3;
+  }
+  let size = budget();
+  for (let n=previewCount; size<43 && n>1; n--) {
+    for (let i=limits.length-1;i>=0 && size<43;i--) {
+      if (counts[i]<n) continue;
+      limits[i]--;
+      size=budget();
+    }
+  }
+  return {limits, size: Math.max(43,size)};
+}
 function Group<T>({
   title,
   rows,
-  limit,
+  viewAll,
+  limit = previewCount,
   render,
   empty,
 }: {
   title: string;
   rows: T[];
-  limit: number;
+  viewAll?: () => void;
+  limit?: number;
   render: (row: T) => ReactNode;
   empty: ReactNode;
 }) {
   const [expanded, set] = useState(false);
   const section = useRef<HTMLElement>(null);
   const more = rows.length > limit;
-  const label = expanded ? tr('收起') : tr('展开全部');
+  const label = expanded ? tr('收起') : !viewAll ? tr('展开全部')
+    : rows.length > expandedCount ? tr('展开至 {0} 条', expandedCount)
+    : tr('展开其余 {0} 条', rows.length - limit);
   function toggle() {
     const group = section.current!,
       scroller = group.parentElement!;
     const top = group.offsetTop;
-    if (expanded && scroller.scrollTop > top)
-      scroller.scrollTo({
-        top,
-        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-      });
+    // Keep the sticky heading under the finger. Shrinking the section
+    // mid-scroll otherwise cancels WebKit's smooth scroll at the new end.
+    if (expanded && scroller.scrollTop > top) scroller.scrollTop = top;
     set(!expanded);
   }
   return (
-    <section ref={section}>
+    <section ref={section} data-preview={viewAll && !(expanded && more) || undefined}>
       <header>
-        {title} · {rows.length}
-        {more && (
+        {viewAll && more ? (
+          <button className="rail-toggle-group" disabled={!expanded} aria-expanded={expanded} aria-label={title+' · '+label} onClick={toggle}>
+            <span>{title} · {rows.length}</span>
+            <svg width="24" height="9" viewBox="0 0 24 9" fill="none" aria-hidden>
+              <path d="M2 2 L12 7 L22 2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          </button>
+        ) : <span>{title} · {rows.length}</span>}
+        {viewAll ? (
+          <button className="rail-all" aria-haspopup="dialog" aria-label={tr('查看全部') + ' · ' + title} onClick={viewAll}>
+            {tr('查看全部')}<ChevronRight size={13}/>
+          </button>
+        ) : more && (
           <button aria-expanded={expanded} onClick={toggle}>
             {label}
             <ChevronDown size={12} />
           </button>
         )}
       </header>
-      {rows.length ? rows.slice(0, expanded ? undefined : limit).map(render) : empty}
+      {rows.length ? rows.slice(0, expanded ? (viewAll ? expandedCount : undefined) : limit).map(render) : empty}
       {more && (
         <button
-          className="rail-more"
+          className={viewAll ? 'rail-more' : 'rail-more compact'}
           aria-expanded={expanded}
           aria-label={title + ' · ' + label}
           onClick={toggle}
         >
-          <ChevronDown size={16} />
+          {viewAll && !expanded && label}<ChevronDown size={16} />
         </button>
       )}
     </section>
@@ -142,8 +193,19 @@ function Contents({ bot, state, view }: Omit<Props, 'close'>) {
   const workers = groupWorkers(bot, home.members, desk);
   const delegated = delegatedWorkers(bot, home.members, desk);
   const active = workers.filter((w) => w.order < 2).length;
-  const timers = botSchedules(bot, home, desk);
-  const schedule = () => open(project ? { kind: 'remind' } : { kind: 'routines', member: bot });
+  const {rows:timers} = useSchedules(bot, desk, true, state==='open');
+  const scroll = useRef<HTMLDivElement>(null);
+  const [height,measure] = useState(0);
+  useLayoutEffect(()=>{
+    const node = scroll.current!;
+    const update = () => measure(node.clientHeight - 5);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return ()=>observer.disconnect();
+  },[]);
+  const {limits,size} = previewLayout(height || Infinity,[workers.length,delegated.length,timers.length]);
+  const schedule = () => open({kind:'scheduleList', member:bot});
   const scope = project
     ? ({ kind: 'project', id: project.id } as const)
     : ({ kind: 'bot', id: bot.id } as const);
@@ -163,11 +225,11 @@ function Contents({ bot, state, view }: Omit<Props, 'close'>) {
           </span>
         </div>
       </div>
-      <div className="rail-scroll">
+      <div ref={scroll} className="rail-scroll" data-dense={size<78 || undefined}
+        style={size<78 ? {'--preview-height':Math.min(size,56)+'px'} as React.CSSProperties : undefined}>
         {!!questions.length && <Group
           title={tr('待处理')}
           rows={questions}
-          limit={3}
           empty={null}
           render={issue => {
             const source = requestOrigin(home,issue);
@@ -187,7 +249,8 @@ function Contents({ bot, state, view }: Omit<Props, 'close'>) {
         <Group
           title="Worker"
           rows={workers}
-          limit={3}
+          limit={limits[0]}
+          viewAll={() => open({kind:'workerList', member:bot, delegated:false})}
           empty={<div className="rail-empty">{tr('暂无运行中或常驻 Worker')}</div>}
           render={({ m, order, at, status, task }) => {
             const job = task?.backgroundJob;
@@ -219,24 +282,29 @@ function Contents({ bot, state, view }: Omit<Props, 'close'>) {
         <Group
           title={tr('委派协作')}
           rows={delegated}
-          limit={3}
+          limit={limits[1]}
+          viewAll={() => open({kind:'workerList', member:bot, delegated:true})}
           empty={<div className="rail-empty">{tr('暂无委派协作')}</div>}
           render={task => (
             <button key={task.taskId} className="rail-card"
+              data-order={workerPriority(home.members.find(m=>m.id===task.executor!.id),task)}
               onClick={() => open({kind:'task', botId:bot.id, taskId:task.taskId})}>
               <span>
                 <strong className="clip">{task.executor!.name}</strong>
-                <span className="rail-state">{taskStatusLabel(task)}</span>
+                <span className="rail-state">{delegatedStatus(task,home.members.find(m=>m.id===task.executor!.id))}</span>
               </span>
-              <span className="clip">{tr('负责人 · {0}', memberName(home, task.ownerId))}</span>
-              <span className="clip">{task.title}</span>
+              <span className="rail-assignment">
+                <span className="clip">{tr('负责人 · {0}', memberName(home, task.ownerId))}</span>
+                <span className="clip">{task.title}</span>
+              </span>
             </button>
           )}
         />
         <Group
           title={tr('定时任务')}
           rows={timers}
-          limit={2}
+          limit={limits[2]}
+          viewAll={schedule}
           empty={
             <button className="rail-empty" onClick={schedule}>
               {tr('暂无定时任务 · 点击查看')}
@@ -246,15 +314,15 @@ function Contents({ bot, state, view }: Omit<Props, 'close'>) {
             <button
               key={r.id}
               className="rail-card rail-timer"
-              data-muted={r.paused || !r.at || undefined}
-              onClick={schedule}
+              data-muted={r.paused || r.ended || !r.at || undefined}
+              onClick={() => open(scheduleDetail(bot, r))}
             >
               <span>
                 {r.repeat ? <Repeat2 size={14} /> : <AlarmClock size={14} />}
                 <strong>
                   {r.paused ? tr('已暂停') : r.at ? <Time at={r.at} /> : tr('暂无下次执行时间')}
                 </strong>
-                <small>{r.repeat ? tr('例行') : tr('提醒')}</small>
+                <small>{r.ended === 'expired' ? tr('已过期') : r.ended ? tr('已完成') : r.repeat ? tr('例行') : tr('提醒')}</small>
               </span>
               <span className="clip">{r.title}</span>
             </button>

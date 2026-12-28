@@ -23,6 +23,66 @@ function ownsSwipe(target: Element, stage: Element, dx: number) {
   return false;
 }
 
+// WebViews latch a touch to the first scroller until lift-off. For tall
+// tool blocks, consume the available distance and pass only the remainder
+// to this conversation. Short blocks and horizontal gestures stay native.
+function chainToolScroll(root: HTMLElement, signal: AbortSignal) {
+  let drag: {pre: HTMLElement; log: HTMLElement; x: number; y: number; at: number; speed: number; vertical: boolean} | undefined;
+  let frame = 0;
+  function stop() {
+    drag = undefined;
+    cancelAnimationFrame(frame);
+  }
+  function shift({pre,log}: NonNullable<typeof drag>, dy: number) {
+    const top = pre.scrollTop;
+    const next = Math.max(0,Math.min(pre.scrollHeight-pre.clientHeight,top+dy));
+    if (next !== top) pre.scrollTop = next;
+    const rest = dy - (next-top);
+    if (Math.abs(rest) > .01) log.scrollTop += rest;
+  }
+  root.addEventListener('touchstart', e => {
+    stop();
+    if (e.touches.length !== 1 || !(e.target instanceof Element)) return;
+    const pre = e.target.closest<HTMLElement>('.tool pre, .rich pre, .rich .table-scroll');
+    const log = pre?.closest<HTMLElement>('.bubbles');
+    if (!pre || !log || pre.scrollHeight <= pre.clientHeight || blocked()) return;
+    const {clientX:x,clientY:y} = e.touches[0];
+    drag = {pre,log,x,y,at:e.timeStamp,speed:0,vertical:false};
+  }, {passive:true,signal});
+  root.addEventListener('touchmove', e => {
+    const d = drag;
+    if (!d) return;
+    if (!e.cancelable || e.touches.length !== 1 || blocked()) return stop();
+    const dy = d.y - e.touches[0].clientY;
+    if (!d.vertical && Math.abs(dy) <= Math.abs(d.x-e.touches[0].clientX)) return stop();
+    d.vertical = true;
+    e.preventDefault();
+    const dt = Math.max(1,e.timeStamp-d.at);
+    d.speed += (dy/dt-d.speed)*(1-Math.exp(-dt/40));
+    d.at = e.timeStamp;
+    d.y = e.touches[0].clientY;
+    shift(d,dy);
+  }, {passive:false,signal});
+  root.addEventListener('touchend', e => {
+    const d = drag;
+    drag = undefined;
+    if (!d?.vertical || reduced() || e.timeStamp-d.at>80) return;
+    let v = Math.max(-3,Math.min(3,d.speed)), last = performance.now();
+    function glide(now: number) {
+      const dt = Math.max(0,Math.min(40,now-last));
+      last = now;
+      if (!d?.pre.isConnected || blocked() || Math.abs(v)<.04) return;
+      shift(d,v*dt);
+      v *= Math.exp(-dt/180);
+      frame = requestAnimationFrame(glide);
+    }
+    frame = requestAnimationFrame(glide);
+  }, {passive:true,signal});
+  root.addEventListener('touchcancel',stop,{signal});
+  window.addEventListener('blur',stop,{signal});
+  signal.addEventListener('abort',stop,{once:true});
+}
+
 // The list stays mounted behind the conversation. Only the two surfaces and
 // the shade move, without rendering the message history on each touchmove.
 export function usePhoneChat(
@@ -169,6 +229,7 @@ export function usePhoneChat(
     const move = (e: TouchEvent) => {
       const s = stroke;
       if (!s) return;
+      if (e.defaultPrevented && s.offset === undefined) return resumeRail();
       if (e.touches.length !== 1 || !e.cancelable || ((!android || s.offset === undefined) && blocked())) return s.caught && s.offset === undefined ? resumeRail() : reset();
       const dx = e.touches[0].clientX - s.x, dy = e.touches[0].clientY - s.y;
       if (s.offset === undefined) {
@@ -246,6 +307,7 @@ export function usePhoneChat(
     };
     const controller = new AbortController();
     const {signal} = controller;
+    chainToolScroll(root,signal);
     root.addEventListener('touchstart', start, {signal, passive:true});
     root.addEventListener('touchmove', move, {signal, passive:false});
     root.addEventListener('touchend', end, {signal, passive:false});

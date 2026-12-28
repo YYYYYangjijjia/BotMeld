@@ -31,3 +31,39 @@
   background: var(--tint);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
+
+.schedule-list {
+  gap: 12px;
+}
+.schedule-list > .row {
+  flex-wrap: wrap;
+}
+.schedule-filters {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 8px;
+}
+.schedule-filters > * {
+  min-width: 0;
+}
+.schedule-actions {
+  display: grid;
+  gap: 8px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+  padding: 8px;
+  border-radius: 12px;
+}
+.schedule-actions .secondary {
+  flex: auto;
+  padding: 7px;
+  font-size: 13px;
+}
+.schedule-row[data-ended] .item-copy {
+  color: var(--dim);
+}
+.schedule-row[aria-pressed=true] {
+  background: var(--tint);
+}

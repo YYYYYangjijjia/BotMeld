@@ -31,7 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { providerName, type Member, type Task } from './api.ts';
-import { botSchedules, delegatedWorkers, caption, memberName, openTask, projectTabs, status, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
+import { botSchedules, delegatedWorkers, delegatedStatus, caption, memberName, openTask, projectTabs, status, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
 import { TextChevron, Avatar, Badge, Empty, Icon, ProjectIcon, Row, Time } from './shared.tsx';
 import { IssueRow } from './Questions.tsx';
 import { useProjectBots } from './directoryOrder.ts';
@@ -244,7 +244,7 @@ function Overview({ read }: { read: (t: Task) => void }) {
           {delegated.map(t => (
             <button key={t.taskId} onClick={() => open({kind:'task', botId:bot.id, taskId:t.taskId})}>
               <span>
-                <b className="clip">{t.executor!.name} · {taskStatusLabel(t)}</b>
+                <b className="clip">{t.executor!.name} · {delegatedStatus(t, home.members.find(m => m.id === t.executor!.id))}</b>
                 <small>{tr('负责人 · {0}', memberName(home, t.ownerId))}</small>
               </span>
               <span>{t.title}</span>

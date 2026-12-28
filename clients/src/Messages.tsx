@@ -81,6 +81,7 @@ function Tools({ items }: { items: Tool[] }) {
     ? items.filter(t => t.type === 'tool.completed' && t.tool === 'imageGeneration' && t.status === 'completed')
     : [];
   const [expanded, set] = useState(false);
+  const heading = useRef<HTMLButtonElement>(null);
   const latest = items.at(-1)!;
   const displayTool = Object.hasOwn(tools, latest.tool) ? latest.tool : latest.tool.replace(/^botmeld_/, '');
   const pending = items.some((t) => t.type === 'tool.started');
@@ -90,7 +91,7 @@ function Tools({ items }: { items: Tool[] }) {
   return (
     <>
     <div className="activity" data-tool-turn={latest.turnId}>
-      <button className="tool-bar" aria-expanded={expanded} onClick={() => set(!expanded)}>
+      <button ref={heading} className="tool-bar" aria-expanded={expanded} onClick={() => set(!expanded)}>
         <SquareTerminal size={15} />
         <span className="clip">
           {status ? tr(status) : tr("{0} 项操作", items.length)}
@@ -103,8 +104,8 @@ function Tools({ items }: { items: Tool[] }) {
         <Time at={latest.at} />
         <ChevronRight size={14} />
       </button>
-      <Reveal open={expanded}>{() =>
-        items.map((t) => (
+      <Reveal open={expanded}>{() => <>
+        {items.map((t) => (
           <div className="tool" key={t.itemId}>
             <div className="row caption">
               <strong>{t.tool === 'imageGeneration' || t.tool === 'contextCompaction' ? tools[t.tool] : t.tool}</strong>
@@ -135,7 +136,13 @@ function Tools({ items }: { items: Tool[] }) {
             {t.output && <pre className="scroll">{t.output}</pre>}
             {t.truncated && <small>{tr("仅展示部分输出")}</small>}
           </div>
-        ))}</Reveal>
+        ))}
+        <button className="tool-collapse" type="button" aria-label={tr('收起操作记录')} onClick={() => {
+          heading.current?.focus({preventScroll:true});
+          heading.current?.scrollIntoView({block:'nearest'});
+          set(false);
+        }}><ChevronDown size={18} aria-hidden/></button>
+      </>}</Reveal>
     </div>
     {!!images.length && (
       <div className="generated-images">

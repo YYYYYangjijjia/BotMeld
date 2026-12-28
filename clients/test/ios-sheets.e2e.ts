@@ -1023,7 +1023,13 @@ test('iOS shows a localized Worker archive in the Bot activity log', async t => 
   for (const [width, height, lang, label] of [[375,667,'zh-CN','归档 Worker'],[393,852,'en','Archive Worker']] as const) {
     const {page,errors} = await phone(width,height,'inkrose',lang === 'en',lang);
     await page.locator('.mobile-record').filter({hasText:'Atlas'}).tap();
-    await page.locator('.tool-bar').filter({hasText:label}).waitFor();
+    const bar = page.locator('.tool-bar').filter({hasText:label});
+    await bar.waitFor();
+    await bar.tap();
+    const close = page.locator('.tool-collapse');
+    await close.tap();
+    assert.equal(await bar.getAttribute('aria-expanded'),'false');
+    await close.waitFor({state:'hidden'});
     assert.deepEqual(errors,[]);
     await page.close();
   }
@@ -2548,7 +2554,7 @@ test('iOS Bot rail uses one push for avatar and swipe, with isolated scrolling a
       const sections = rail.locator('section');
       assert.equal(await sections.count(),3);
       const [workers,timers] = [sections.first(),sections.last()];
-      assert.equal(await sections.nth(1).locator('header').innerText(), '委派协作 · 0');
+      assert.equal(await sections.nth(1).locator('header > span').innerText(), '委派协作 · 0');
       await sections.nth(1).getByText('暂无委派协作').waitFor();
       if (detailed) {
         assert.ok(await input.evaluate(el=>document.activeElement!==el));
@@ -2559,7 +2565,7 @@ test('iOS Bot rail uses one push for avatar and swipe, with isolated scrolling a
       }
       assert.equal(await workers.locator('.rail-card').count(),name==='Alice'?3:name==='Anna'?1:0);
       if (name==='Anna') await timers.getByText('汇总每日日志').waitFor();
-      assert.equal(await timers.locator('.rail-card').count(),name==='Alice'?2:name==='Anna'?1:0);
+      assert.equal(await timers.locator('.rail-card').count(),name==='Alice'?3:name==='Anna'?1:0);
       assert.equal(await rail.locator('.rail-more').count(),name==='Alice'?2:0);
       const scroll = rail.locator('.rail-scroll');
       assert.ok(await scroll.evaluate(el=>el instanceof HTMLElement && getComputedStyle(el).scrollbarWidth==='none' && el.clientWidth===el.offsetWidth));
@@ -2570,17 +2576,42 @@ test('iOS Bot rail uses one push for avatar and swipe, with isolated scrolling a
       await shot(palette+'-rail-'+name);
       if (name==='Alice') {
         assert.deepEqual(await workers.locator('.rail-card strong').allTextContents(),['FrameCheck','DataSync','Runner']);
-        await workers.locator('header button').tap();
-        assert.equal(await workers.locator('.rail-card').count(),14);
+        const toggle = workers.locator('.rail-toggle-group');
+        await toggle.locator('svg').waitFor({state:'hidden'});
+        const before = (await workers.locator('.rail-all').boundingBox())!;
+        await workers.locator('.rail-more').tap();
+        await toggle.locator('svg').waitFor();
+        const arrow = (await toggle.locator('svg').boundingBox())!;
+        assert.ok(Math.abs(arrow.x+arrow.width/2-box.x-box.width/2)<2);
+        const caption = (await toggle.locator('span').boundingBox())!;
+        assert.ok(caption.x+caption.width < arrow.x);
+        const link = (await workers.locator('.rail-all').boundingBox())!;
+        assert.ok(link.x > arrow.x+arrow.width && link.x+link.width <= box.x+box.width);
+        assert.equal(await rail.locator('.rail-all').count(),3);
+        assert.equal(link.x,before.x);
+        assert.equal(await workers.locator('.rail-card').count(),10);
         await scroll.evaluate(el=>{el.scrollTop=360;});
         assert.ok(Math.abs((await scroll.boundingBox())!.y-(await workers.locator('header').boundingBox())!.y)<1);
         await shot(palette+'-rail-scroll');
-        await workers.locator('header button').tap();
+        await toggle.tap();
         await page.waitForFunction(()=>document.querySelector('.rail-scroll')!.scrollTop<1);
         await timers.locator('.rail-more').tap();
-        assert.equal(await timers.locator('.rail-card').count(),11);
-        await timers.locator('header button').tap();
-        assert.equal(await timers.locator('.rail-card').count(),2);
+        assert.equal(await timers.locator('.rail-card').count(),10);
+        assert.equal(await timers.locator('.rail-more').innerText(),'');
+        await timers.locator('.rail-more').tap();
+        assert.equal(await timers.locator('.rail-card').count(),3);
+        if (detailed) {
+          const dialog = page.locator('dialog[open]');
+          for (const [group,selector,count] of [[workers,'.item',14],[timers,'.schedule-row',11]] as const) {
+            await group.locator('.rail-all').tap();
+            await dialog.locator(selector).nth(count-1).waitFor();
+            assert.equal(await dialog.locator(selector).count(),count);
+            await dialog.getByRole('button',{name:'关闭窗口'}).tap();
+            await dialog.waitFor({state:'hidden'});
+            if (!(await page.locator('[data-bot-rail=open]').count())) await who.tap();
+            await opened();
+          }
+        }
         assert.ok(await swipe(scroll,140,18,width-180));
       } else if (name==='Anna') {
         // The full-screen dimmer is a button, but must never shrink like a pressed control.
@@ -2679,4 +2710,140 @@ test('ios captures the first frames before status and never sends a cancelled pr
   const browser = await webkit.launch();
   t.after(() => browser.close());
   await checkCapture(browser,'ios');
+});
+
+test('iOS schedule list separates cards, fills preview with history and batches only selected live plans', {timeout:65000}, async t => {
+  const s = await connected(t);
+  t.after(()=>s.server.close());
+  const m = s.w.register('calendar','Calendar');
+  const sessionId = m.sessionId;
+  const board = s.w.board;
+  const fire = Date.now()+300;
+  const remind = (id:string,text:string,at:number) => board.command({kind:'remind',id,sessionId,text,mode:'alert',at});
+  remind('pastA','已送达提醒',fire);
+  remind('pastB','另一条已送达提醒',fire+1);
+  await until(()=>Date.now()>fire+2);
+  await s.app.sweep();
+  const upcoming = remind('tuition','记得缴学费',Date.now()+3600000);
+  const make = (id:string,text:string) => board.command({kind:'routine',action:'create',id,sessionId,
+    mode:'alert',time:'20:00',timeZone:'Asia/Shanghai',weekdays:[3],text});
+  make('weekly','每周检查本会话产物');
+  await s.chat(sessionId,'日程');
+  await until(()=>s.replies(sessionId).at(-1)?.status==='complete');
+  const phone = await phoneFixture(t,s);
+  const {page,shot,errors} = await phone(375,720,'berry',false);
+  await page.locator('.mobile-record').filter({hasText:'Calendar'}).tap();
+  const who = page.locator('.phone-head .who');
+  const rail = page.locator('.bot-rail');
+  const dialog = page.locator('dialog[open]');
+  const show = async () => {
+    if (!(await page.locator('[data-bot-rail=open]').count())) await who.tap();
+    await page.locator('[data-bot-rail=open]').waitFor();
+  };
+  const button = (name:string)=>dialog.getByRole('button',{name,exact:true});
+  const dismiss = async () => {await button('关闭窗口').tap();await dialog.waitFor({state:'hidden'});};
+  await show();
+  await rail.getByText('已完成',{exact:true}).waitFor();
+  assert.equal(await rail.locator('.rail-timer').count(),3);
+  assert.equal(await rail.locator('.rail-toggle-group').count(),0);
+  await rail.getByText('记得缴学费').tap();
+  await dialog.getByText('记得缴学费',{exact:true}).first().waitFor();
+  assert.equal(await dialog.locator('.routine-card').filter({hasText:'每周检查'}).count(),0);
+  await dismiss();
+  await show();
+  await rail.getByText('每周检查本会话产物').tap();
+  await dialog.getByText('每周检查本会话产物',{exact:true}).first().waitFor();
+  await button('编辑').waitFor();
+  await dismiss();
+  await show();
+  await rail.getByRole('button',{name:'查看全部 · 定时任务'}).tap();
+  const rows = dialog.locator('.schedule-row');
+  await rows.nth(3).waitFor();
+  assert.equal(await rows.count(),4);
+  await page.waitForFunction(()=>!document.querySelector('dialog[open]')!.getAnimations({subtree:true})
+    .some(a=>a.playState==='running' && a.effect?.getTiming().iterations!==Infinity));
+  await shot('schedule-all');
+  const filter = dialog.locator('select[aria-label="任务状态"]');
+  await filter.selectOption('live');
+  assert.equal(await rows.count(),2);
+  await filter.selectOption('completed');
+  assert.equal(await rows.count(),2);
+  await filter.selectOption('all');
+  const query = dialog.getByRole('searchbox');
+  await query.fill('缴学费');
+  assert.equal(await rows.count(),1);
+  await query.fill('');
+  await button('批量操作').tap();
+  await button('全选匹配项').tap();
+  await button('取消 2 项').waitFor();
+  await button('暂停 1 项').tap();
+  await rows.filter({hasText:'已暂停'}).waitFor();
+  assert.equal(board.scheduled().find(r=>r.id===upcoming.reminderId)?.text,'记得缴学费');
+  await filter.selectOption('paused');
+  await button('全选匹配项').tap();
+  await button('恢复 1 项').tap();
+  await until(()=>s.w.desk(m.id).routines[0]?.status==='active');
+  await page.waitForFunction(()=>!document.querySelector('.schedule-row'));
+  await filter.selectOption('all');
+  await button('全选匹配项').tap();
+  await button('取消 2 项').tap();
+  await button('返回').tap();
+  assert.equal(s.w.desk(m.id).routines.length,1);
+  await button('取消 2 项').tap();
+  await button('取消 2 项').tap();
+  await until(()=>!s.w.desk(m.id).routines.length && !board.scheduled().some(r=>r.id===upcoming.reminderId));
+  await page.waitForFunction(()=>document.querySelectorAll('.schedule-row').length===2);
+  assert.equal(await rows.locator('small').filter({hasText:'已完成'}).count(),2);
+  assert.deepEqual(errors,[]);
+  await page.close();
+});
+
+test('iOS fits all three rail groups without scrolling over the footer', {timeout:60000}, async t => {
+  const s = await connected(t);
+  t.after(()=>s.server.close());
+  const bot = s.w.register('dense','Atlas');
+  for (let i=0;i<5;i++) {
+    s.cmd(bot.sessionId,'worker',{name:'Worker '+i,title:'核对实验的各项指标'});
+    s.w.board.command({kind:'remind',id:'dense'+i,sessionId:bot.sessionId,at:Date.now()+3600000*(i+1),text:'核对显存与任务队列 '+i,mode:'alert'});
+  }
+  const desk = s.w.desk.bind(s.w);
+  const other = s.w.register('other','Sophia');
+  s.task(other.sessionId,'研究');
+  const example = desk(other.id).current[0]!;
+  s.w.desk = (...args) => {
+    const view = desk(...args);
+    if (view.botId===bot.id) view.current=Array.from({length:5},(_,i)=>({
+      ...example,taskId:'delegate'+i,ownerId:other.id,related:true,status:'running',updatedAt:i,
+      executor:{id:'remote'+i,name:'Long worker name '+i},title:'跨项目任务进度 '+i,
+    } as typeof view.current[number]));
+    return view;
+  };
+  await s.chat(bot.sessionId,'状态');
+  await until(()=>s.replies(bot.sessionId).at(-1)?.status==='complete');
+  const phone = await phoneFixture(t,s);
+  for (const [width,height] of [[375,667],[393,852]]) {
+    const {page,shot,errors}=await phone(width,height,'inkrose',true);
+    await page.locator('.mobile-record').filter({hasText:'Atlas'}).tap();
+    await page.locator('.phone-head .who').tap();
+    await page.locator('[data-bot-rail=open]').waitFor();
+    const rail=page.locator('.rail-scroll');
+    await rail.getByText('委派协作 · 5').waitFor();
+    await page.waitForFunction(()=>!document.querySelector('.bot-rail')!.getAnimations().length);
+    const sizes=await rail.evaluate(el=>({
+      count:Array.from(el.querySelectorAll('section'),s=>s.querySelectorAll('.rail-card').length),
+      available:el.clientHeight,total:el.scrollHeight, width:el.clientWidth,content:el.scrollWidth,
+      overlap:Array.from(el.querySelectorAll('header')).some(h=>{
+        const [caption,arrow,all]=['span','svg','.rail-all'].map(q=>h.querySelector(q)!.getBoundingClientRect());
+        return caption.right>=arrow.left || arrow.right>=all.left;
+      }),
+    }));
+    await shot('full-rail');
+    assert.ok(sizes.total<=sizes.available && sizes.content===sizes.width && !sizes.overlap,JSON.stringify(sizes));
+    assert.ok(sizes.count.every(n=>n>=2 && n<=3));
+    if (height===852) assert.deepEqual(sizes.count,[3,3,3]);
+    await rail.locator('section').nth(1).locator('.rail-more').tap();
+    assert.equal(await rail.locator('section').nth(1).locator('.rail-card').count(),5);
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
 });

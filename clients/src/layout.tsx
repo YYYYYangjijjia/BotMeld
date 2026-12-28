@@ -126,7 +126,12 @@ function androidInput(root: HTMLElement) {
     const parts = header && !matchMedia('(prefers-reduced-motion: reduce)').matches
       ? Array.from(header.querySelectorAll<HTMLElement>('.who .avatar,.phone-name,.project-route,.phone-attention')) : [];
     const before = parts.map(el => el.getBoundingClientRect());
-    const fonts = parts.map(el => parseFloat(getComputedStyle(el).fontSize));
+    const fonts = parts.map((el,i) => {
+      const style = getComputedStyle(el);
+      // A rapid focus reversal starts at the rendered scale, not the
+      // final font size of the previous animation.
+      return parseFloat(style.fontSize) * (el.offsetHeight ? before[i].height / el.offsetHeight : 1);
+    });
     cancel();
     root.toggleAttribute('data-chat-input', active);
     const after = parts.map(el => el.getBoundingClientRect());
@@ -197,8 +202,20 @@ export function useVisualViewport() {
       previousField = null;
     };
     let frame = 0;
+    let layoutHeight = innerHeight;
+    let settled = 0;
     const measureView = () => {
       frame = 0;
+      if (stopInput && layoutHeight !== innerHeight) {
+        // Android adjustResize already moved the layout viewport. Its visual
+        // viewport may still describe the previous frame during dismissal.
+        layoutHeight = innerHeight;
+        clearTimeout(settled);
+        settled = window.setTimeout(() => { settled = 0; update(); }, 100);
+        clear();
+        return;
+      }
+      if (stopInput && settled) return;
       if (native && Math.abs(native.width - innerWidth) > 1) native = undefined;
       // After a screenshot or an interrupted dismissal WebKit can retain the
       // keyboard's old viewport (sometimes even its old layout height). A
@@ -238,6 +255,8 @@ export function useVisualViewport() {
       update();
     };
     const reset = () => {
+      clearTimeout(settled);
+      settled = 0;
       cancelAnimationFrame(frame);
       frame = 0;
       clear();

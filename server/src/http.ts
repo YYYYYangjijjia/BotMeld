@@ -31,6 +31,7 @@ const queries = new Map<string, string[]>([
   ['/v1/work/task', ['botId', 'taskId', 'after']],
   ['/v1/work/report', ['botId', 'taskId', 'version']],
   ['/v1/work/changes', ['botId', 'after']],
+  ['/v1/work/reminders', ['botId', 'before', 'preview']],
   ['/v1/board', ['memberId', 'projectId', 'after']],
   ['/v1/board/inbox', ['memberId', 'after']],
   ['/v1/inbox', ['after','messages']],
@@ -228,6 +229,8 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
               workerId: searchParams.get('workerId') ?? undefined,
             } : undefined),
         );
+      if (pathname === '/v1/work/reminders')
+        return json(response, 200, app.work.board.reminderHistory(bot(), number(searchParams.get('before'), 0), searchParams.get('preview') === '1'));
       if (pathname === '/v1/work/task') return json(response, 200, app.work.detail(bot(), task(), after()));
       if (pathname === '/v1/work/changes') return json(response, 200, app.work.changes(bot(), after()));
       if (pathname === '/v1/work/report')

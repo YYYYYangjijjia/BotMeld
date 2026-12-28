@@ -89,6 +89,7 @@ export type Home = Snapshot & {
   memoryTools?: boolean;
   dreamPolicy?: boolean;
   reminderTitles?: boolean;
+  reminderHistory?: boolean;
   nativeSessions?: boolean;
   conversationPins?: boolean;
   conversationUnread?: boolean;
@@ -181,6 +182,7 @@ export type Results = {
     notifications?:import('./deviceSync.ts').NotificationSettings|null; publicOrigin?:string };
   inbox: ReturnType<Runtime['inbox']['page']>;
   desk: Desk;
+  reminderHistory: ReturnType<Work['board']['reminderHistory']>;
   task: Detail;
   report: Report;
   board: Board;

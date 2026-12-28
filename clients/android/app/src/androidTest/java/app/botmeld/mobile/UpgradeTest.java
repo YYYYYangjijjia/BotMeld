@@ -96,16 +96,26 @@ public class UpgradeTest {
                     "document.querySelector('.pair-camera button').click()", null));
             awaitPage(app, "window.track?.readyState === 'ended' && !document.querySelector('.pair-camera')",
                     "Camera still active after cancel");
-            app.onActivity(a -> {
-                var web = a.getBridge().getWebView();
-                web.requestFocus();
-                web.evaluateJavascript("window.restHeight=innerHeight;" +
-                        "document.querySelector('main.welcome input[type=password]').focus()", ignored ->
-                    a.getWindow().getInsetsController().show(android.view.WindowInsets.Type.ime()));
-            });
-            awaitPage(app, "innerHeight < window.restHeight - 90", "Keyboard did not resize WebView");
-            app.onActivity(a -> a.getWindow().getInsetsController().hide(android.view.WindowInsets.Type.ime()));
-            awaitPage(app, "Math.abs(innerHeight - window.restHeight) < 2", "Height did not recover after IME");
+            awaitPage(app, "(window.restHeight=innerHeight,window.heights=[]," +
+                "addEventListener('resize',()=>heights.push(innerHeight)),true)", "Cannot sample keyboard frames");
+            for (int cycle=0; cycle<2; cycle++) {
+                app.onActivity(a -> {
+                    var web = a.getBridge().getWebView();
+                    web.requestFocus();
+                    web.evaluateJavascript("heights=[innerHeight];document.querySelector('main.welcome input[type=password]').focus()", ignored ->
+                        a.getWindow().getInsetsController().show(android.view.WindowInsets.Type.ime()));
+                });
+                awaitPage(app, "innerHeight < window.restHeight - 90", "Keyboard did not resize WebView");
+                Thread.sleep(500);
+                awaitPage(app, "heights.every((h,i)=>!i || h<=heights[i-1]+2) && Math.abs(visualViewport.height-innerHeight)<2",
+                    "Opening IME reversed direction or reduced viewport twice");
+                app.onActivity(a -> a.getBridge().getWebView().evaluateJavascript("heights=[innerHeight]", ignored ->
+                    a.getWindow().getInsetsController().hide(android.view.WindowInsets.Type.ime())));
+                awaitPage(app, "Math.abs(innerHeight - window.restHeight) < 2", "Height did not recover after IME");
+                Thread.sleep(300);
+                awaitPage(app, "heights.every((h,i)=>!i || h>=heights[i-1]-2) && Math.abs(innerHeight-restHeight)<2",
+                    "Closing IME reversed direction");
+            }
         }
     }
 

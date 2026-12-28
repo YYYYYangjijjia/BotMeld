@@ -213,17 +213,23 @@ function Card({
   );
 }
 
-export function Routines({ member }: { member: Member }) {
-  const { open, home, online } = useUI();
+export function Routines({ member, routineId }: { member: Member; routineId?: string }) {
+  const { open, home, online, phone } = useUI();
   const { value: desk, error, retry } = useRoutineDesk(member);
   const reminders = home.reminders.filter((r) => r.sessionId === member.sessionId);
   if (!desk) return <Loading error={error} retry={retry} />;
   const plans = desk.routines;
+  if (routineId) {
+    const plan = plans?.find(item => item.id === routineId);
+    return plan ? <Card member={member} plan={plan} desk={desk} refresh={retry}/>
+      : <p>{tr('该定时任务已结束或不可用。')}</p>;
+  }
   return (
     <div className="form">
       <div className="row">
         <Avatar member={member} />
         <strong className="fill">{member.name}</strong>
+        {!phone && <button type="button" className="link" onClick={()=>open({kind:'scheduleList',member})}>{tr('查看全部')}</button>}
         <button
           type="button"
           className="primary"

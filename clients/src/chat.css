@@ -476,6 +476,14 @@
   width: 100%;
   text-align: left;
 }
+.tool-collapse {
+  width: 100%;
+  min-height: 36px;
+  color: var(--dim);
+}
+.tool-collapse svg {
+  transform: rotate(180deg);
+}
 .tool-bar span {
   flex: 1;
 }
@@ -718,7 +726,10 @@ html:is([data-platform=ios], [data-platform=android]) {
   padding: 0;
   font: inherit;
 }
-/* Horizontal scrollers must let vertical wheel events reach the message list. */
+/* Chain vertical motion to the enclosing chat or sheet at both edges.
+   Keep horizontal gestures local and the outer surface isolated. */
+.tool pre,
+.sheet pre,
 .rich .table-scroll,
 .rich pre {
   overscroll-behavior-y: auto;

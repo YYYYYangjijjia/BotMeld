@@ -160,10 +160,47 @@ body.dark .bot-rail {
       }
     }
   }
+  & section header {
+    flex-wrap: wrap;
+    & .rail-toggle-group {
+      flex: 1;
+      justify-content: flex-start;
+      min-width: 0;
+      &:disabled { opacity: 1; cursor: default; }
+      &:disabled svg { visibility: hidden; }
+      & > span { max-width: calc(50cqw - 16px); overflow-wrap: anywhere; }
+      &:active:not(:disabled) { transform: none; }
+      background: none;
+      padding: 7px 0;
+      font-size: inherit;
+      & svg {
+        position: absolute;
+        left: calc(50% - 12px);
+        opacity: .55;
+        pointer-events: none;
+      }
+    }
+    &:has(.rail-toggle-group) {
+      container-type: inline-size;
+      padding: 0;
+      min-height: 34px;
+      & .rail-all { max-width: calc(50% - 14px); }
+    }
+    & .rail-all {
+      background: none;
+      padding: 6px 0 6px 7px;
+      margin-left: auto;
+      color: var(--dim);
+    }
+  }
   & .rail-more {
-    display: grid;
-    place-items: center;
-    height: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 32px;
+    &:not(.compact) svg { opacity: .6; }
+    &.compact { min-height: 18px; }
     color: var(--muted);
   }
   & [aria-expanded='true'] svg {
@@ -195,7 +232,7 @@ body.dark .bot-rail {
     padding: 6.5px 10px;
     font-size: 11.5px;
     color: var(--dim);
-    & > span:not(.clip, .rail-chain) {
+    & > span:not(.clip, .rail-chain, .rail-assignment) {
       display: flex;
       align-items: center;
       gap: 5px;
@@ -217,6 +254,36 @@ body.dark .bot-rail {
     &[data-muted] {
       opacity: 0.65;
     }
+  }
+  & .rail-assignment {
+    display: grid;
+    gap: 4px;
+    grid-template-columns: minmax(0,1fr);
+  }
+  & .rail-scroll[data-dense] section[data-preview] {
+    gap: 3px;
+    & header {
+      min-height: 28px;
+      padding: 0;
+      & button { padding-block: 4px; }
+    }
+    & .rail-more { min-height: 22px; }
+    & .rail-card {
+      min-height: var(--preview-height);
+      align-content: center;
+      gap: 0;
+      padding: 1px 8px;
+      border-radius: 9px;
+      & .rail-state {
+        max-width: 55%;
+        overflow-wrap: anywhere;
+      }
+    }
+    & .rail-assignment {
+      grid-template-columns: minmax(0,max-content) minmax(35%,1fr);
+      & > span:first-child { max-width: 10em; }
+    }
+    & .rail-card > span:has(.rail-meter) { display: none; }
   }
   & .rail-meter {
     flex: 1;
