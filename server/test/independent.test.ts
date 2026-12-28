@@ -156,6 +156,9 @@ test('paired devices share manually curated notes, project and Bot stores stay d
   const list = () => request<{ items: { text: string }[] }>(admin, '/memory?projectId=p');
   assert.equal((await list()).items[0]?.text, '项目范围');
   assert.deepEqual(await request(c, '/memory?botId=alice'), { items: [] });
+  const detailed = await request<{ memberIndex?: boolean; items: unknown[] }>(c, '/memory?botId=alice&details=1');
+  assert.equal(detailed.memberIndex, true);
+  assert.deepEqual(detailed.items, []);
   await assert.rejects(request(c, '/memory?botId=room'), /bot_required/);
   await request(c, '/memory', { ...project, memoryId, version: 1, text: '修订' });
   await assert.rejects(

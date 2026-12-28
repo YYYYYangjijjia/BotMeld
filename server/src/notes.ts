@@ -464,7 +464,7 @@ export class Notes {
       .filter((n) => epoch === undefined || n.source?.valid !== false);
     return {
       items,
-      memberIndex: scope.startsWith('bot:'),
+      ...(input.details === '1' && scope.startsWith('bot:') && { memberIndex: true }),
       epoch,
       coreBudget: epoch === undefined && input.details === '1' ? coreBudget : undefined,
       dream: epoch === undefined && input.details === '1' ? this.dreams.list(target) : undefined,
