@@ -157,10 +157,22 @@
   text-align: center;
   margin: 6px 0 21px;
 }
-.earlier {
-  display: flex;
-  justify-self: center;
+.earlier,
+.history-start {
+  display: block;
   margin: 0 auto 15px;
+  text-align: center;
+  white-space: nowrap;
+}
+.earlier {
+  width: fit-content;
+  max-width: 100%;
+}
+.history-start {
+  font-size: 12px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .schedule-warning { color: var(--bm-mandate); }
 .timer-alert, .timer-fold {

@@ -826,7 +826,9 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
                   {data.moreBusy ? tr('正在加载…') : tr('查看更早的消息')}
                 </button>
               )}
-              {timeline.limited && <small>{tr("操作记录仅显示最近一部分")}</small>}
+              {!timeline.more && timeline.limited && timeline.messages.length > 0 && data.historyPending !== 'cache' && (
+                <small className="history-start">{tr('已到最早消息 · 仅显示近期操作')}</small>
+              )}
               {!items.length && !pending.length && !active && <Greeting />}
               {items.flatMap((b, i) => [
                 <div key={b.earlier ? 'earlier:' + b.seq : b.alert ? anchorOf(b.alert) : b.message ? 'message:' + b.message.id : 'step:' + b.seq}

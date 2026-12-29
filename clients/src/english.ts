@@ -1843,7 +1843,7 @@ export const english = {
   消息记录: 'Chat history',
   '正在加载…': 'Loading…',
   查看更早的消息: 'Show earlier messages',
-  操作记录仅显示最近一部分: 'Only recent activity is shown',
+  '已到最早消息 · 仅显示近期操作': 'First message · Recent activity only',
   正在停止: 'Stopping',
   等待处理: 'Pending',
   正在启动: 'Starting',

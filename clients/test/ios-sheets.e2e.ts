@@ -436,12 +436,22 @@ test('iOS reconnect keeps the reading position on every frame, including expande
       !s.state(sessionId)?.active);
   }
   for (let i=0; i<34; i++) await add(i);
+  // Simulate more tool events than the activity window, independently of chat pagination.
+  s.app.store.transaction(() => {
+    for (let i=0; i<270; i++) s.app.store.append(sessionId,
+      {type:'tool.delta',turnId:'history',itemId:'output',text:'a'},'codex');
+  });
   const phone = await phoneFixture(t,s);
   for (const [width,height] of [[375,667],[393,852]]) {
     const { page, errors } = await phone(width,height,'inkrose',width === 393);
     await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
     const chat = page.locator('main .bubbles');
     await chat.locator('.earlier:enabled').waitFor();
+    assert.equal(await chat.locator('.history-start').count(),0);
+    assert.ok(await chat.locator('.earlier').evaluate(el => {
+      const box = el.getBoundingClientRect(), col = el.parentElement!.getBoundingClientRect();
+      return Math.abs(box.left + box.right - col.left - col.right) < 2 && el.scrollWidth <= el.clientWidth;
+    }));
     await page.waitForTimeout(450);
     async function reconnect(top: number, delay: number, incoming = false) {
       await chat.evaluate((el,top) => el.scrollTop = top < 0 ? el.scrollHeight : top, top);
@@ -490,6 +500,11 @@ test('iOS reconnect keeps the reading position on every frame, including expande
     if (width === 375) {
       await chat.locator('.earlier').evaluate(el => (el as HTMLButtonElement).click());
       await chat.locator('[data-message="probe0"]').waitFor();
+      assert.equal(await chat.locator('.earlier').count(),0);
+      const start = chat.locator('.history-start');
+      assert.equal(await start.innerText(),'已到最早消息 · 仅显示近期操作');
+      assert.ok(await start.evaluate(el => getComputedStyle(el).textAlign === 'center' &&
+        getComputedStyle(el).whiteSpace === 'nowrap' && el.scrollWidth <= el.clientWidth));
       await reconnect(200,140);
       assert.equal(await chat.locator('[data-message]').count(),68);
     } else {
