@@ -27,6 +27,15 @@ const states: Record<NonNullable<Message['delivery']>, string> = translated({
   superseded: '已更正',
   refused: '未送达',
 });
+// The last line can reach the screen before the turn ends. Do not flash
+// the generic spinner in that interval or hide real work and decisions.
+export function finalAnswerShown(active: NonNullable<Session['active']>, page: Timeline) {
+  return active.phase === 'running' && !active.questions.length &&
+    page.messages.some(m => m.turnId === active.turnId && m.direction === 'out' &&
+      m.phase === 'final_answer' && m.status === 'complete') &&
+    !page.tools.some(tool => tool.turnId === active.turnId && tool.type === 'tool.started');
+}
+
 export function receipt(m: Message, session?: Session) {
   if (m.withdrawn) return tr('已撤回');
   if (m.status === 'partial') return tr('已中止');

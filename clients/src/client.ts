@@ -171,6 +171,9 @@ export class Client {
   private inspections = new Map<Member['provider'], Promise<Engine>>();
   private inspectedAt = new Map<Member['provider'], number>();
   private cursor = 0;
+  // A workspace read started before the completion may still be in flight.
+  // Retain the receipt only until the workspace cursor catches up.
+  private completedTurns = new Map<string, number>();
   private watchKey = '';
   private replaying?: { through: number };
   private retryDelay = 900;
@@ -218,6 +221,22 @@ export class Client {
   private patch(change: Partial<Data>) {
     if (change.scopeVersion !== undefined || 'account' in change) this.sentPictures.clear();
     if (change.scopeVersion !== undefined) change.projectActivity = undefined;
+    if (change.home && this.completedTurns.size) {
+      const home = change.home;
+      for (const [key, seq] of this.completedTurns)
+        if (seq <= home.cursor) this.completedTurns.delete(key);
+      const idle = new Set<string>();
+      const sessions = home.sessions.map(s => {
+        if (!s.active || s.active.phase === 'stopping' ||
+            !this.completedTurns.has(s.id + ':' + s.active.turnId)) return s;
+        if (!s.queue.length) idle.add(s.id);
+        return { ...s, active: undefined };
+      });
+      // A Worker's assigned task can outlive the individual engine turn.
+      const members = home.members.map(m => idle.has(m.sessionId) && m.busy && !m.taskId
+        ? { ...m, busy: false } : m);
+      change.home = { ...home, sessions, members };
+    }
     if (change.home && this.unreadChanges.size) {
       const members = change.home.members.map(m => {
         const local = this.unreadChanges.get(m.sessionId);
@@ -239,6 +258,7 @@ export class Client {
     this.replaying = undefined;
     if (this.data.replayPending) this.patch({replayPending:false});
     if (!keepStream) {
+      this.completedTurns.clear();
       this.watchKey = '';
       this.bridge.unwatch();
     }
@@ -676,6 +696,7 @@ export class Client {
     const changed = new Set<string>();
     const redactions: Entry[] = [];
     let dirty = false;
+    let completed = false;
     for (const entry of frame.entries as Entry[]) {
       if (entry.seq <= this.cursor) continue;
       if (entry.seq !== this.cursor + 1) {
@@ -688,6 +709,10 @@ export class Client {
       }
       this.cursor = entry.seq;
       const e = entry.event;
+      if (e.type === 'turn.completed' && e.status === 'completed' && entry.seq > (this.data.home?.cursor ?? 0)) {
+        this.completedTurns.set(entry.sessionId + ':' + e.turnId, entry.seq);
+        completed = true;
+      }
       if (e.type === 'input.answered' && typeof e.requestId === 'string' && typeof e.revision === 'string')
         this.dismissApproval(e.requestId, e.revision);
       if (e.type === 'session.request' || e.type === 'session.directories' || e.type === 'session.harness' ||
@@ -758,6 +783,7 @@ export class Client {
         changed.add(entry.sessionId);
       }
     }
+    if (completed && this.data.home) this.patch({home: this.data.home});
     const { home, selected, timeline } = this.data;
     const member = home?.members.find((m) => m.sessionId === selected);
     for (const [id, entries] of background) {

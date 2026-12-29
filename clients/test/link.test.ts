@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { connected, request } from '../../server/test/connected.ts';
 import { timeline, workspace } from '../../server/src/workspace.ts';
-import { feedbackAnchors, projectEvents } from '../src/timeline.ts';
+import { feedbackAnchors, finalAnswerShown, projectEvents } from '../src/timeline.ts';
 import { until } from '../../server/test/util.ts';
 import { Client } from '../src/client.ts';
 import { inviteText, parseInvite, type Frame, type Platform, type Route } from '../src/platform.ts';
@@ -842,6 +842,70 @@ test('phone inspection coalesces per engine and ignores a late result from befor
   assert.equal(client.snapshot().engines?.antigravity?.quota?.primary?.remainingPercent,2);
   assert.equal(client.snapshot().engines?.claude?.quota?.primary?.remainingPercent,3);
   assert.equal(requests,3);
+});
+
+test('turn completion settles only its own session before a delayed workspace refresh', async t => {
+  const { bridge, emit, grant, chat, replies, state, app } = await setup(t);
+  for (const id of ['alice','bob']) {
+    await chat(id, 'hello');
+    await until(()=>!!replies(id).length && !state(id)?.active);
+  }
+  // Keep the initial page and workspace on the same cursor. Pairing below
+  // also appends events, which are outside the simulated event stream.
+  const base = workspace(app);
+  const page = timeline(app, 'alice', 0, 50);
+  let seq = base.cursor;
+  let key = '';
+  bridge.watch = async k => { key = k; return {ok:true,data:null}; };
+  const call = bridge.call;
+  let turnId = 'first';
+  let cursor = seq;
+  bridge.call = async (route, params) => {
+    if (route === 'timeline' && params?.sessionId === 'alice') return {ok:true,data:page};
+    if (route !== 'workspace') return call(route,params);
+    return {ok:true, data:{ ...base, cursor,
+      members:base.members.map(m => ({...m,busy:true})),
+      sessions:base.sessions.map(s => ({...s,active:{turnId,phase:'running',questions:[]}})),
+    }};
+  };
+  const client = new Client(bridge);
+  t.after(client.start());
+  await until(()=>client.snapshot().status==='pair');
+  await client.connect(grant);
+  emit({kind:'ready',key});
+  await until(()=>!!client.snapshot().timeline && client.snapshot().refresh > 0);
+  const active = (id='alice') => client.snapshot().home!.sessions.find(s=>s.id===id)?.active?.turnId;
+  const busy = () => client.snapshot().home!.members.find(m=>m.sessionId==='alice')!.busy;
+  const send = (event:object) => emit({kind:'batch',key,entries:[
+    {seq:++seq,sessionId:'alice',source:'codex',at:Date.now(),event},
+  ]});
+  const finish = (turnId:string) => send({type:'turn.completed',turnId,status:'completed'});
+  send({type:'message.completed',turnId,itemId:'reply',messageId:'reply',phase:'final_answer',text:'Done'});
+  assert.equal(active(),'first');
+  const running = client.snapshot().home!.sessions.find(s=>s.id==='alice')!.active!;
+  const answered = () => finalAnswerShown(running,client.snapshot().timeline!);
+  assert.equal(answered(),true);
+  assert.equal(finalAnswerShown({...running,phase:'stopping'},client.snapshot().timeline!),false);
+  send({type:'tool.started',turnId,itemId:'probe',tool:'commandExecution'});
+  assert.equal(answered(),false);
+  send({type:'tool.completed',turnId,itemId:'probe',tool:'commandExecution',status:'completed'});
+  assert.equal(answered(),true);
+  finish('other');
+  assert.equal(active(),'first');
+  finish('first');
+  assert.equal(active(),undefined);
+  assert.equal(busy(),false);
+  assert.equal(active('bob'),'first');
+  await client.refresh();
+  assert.equal(active(),undefined);
+  assert.equal(busy(),false);
+  turnId = 'second';
+  cursor = seq;
+  await client.refresh();
+  assert.equal(active(),'second');
+  finish('first');
+  assert.equal(active(),'second');
+  assert.equal(busy(),true);
 });
 
 test('iOS keeps a healthy socket, catching up missed events without any reconnect state or duplicate', async t => {

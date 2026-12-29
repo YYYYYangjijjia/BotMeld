@@ -3,7 +3,7 @@ import { Reveal, usePreview } from './Reveal.tsx';
 import { tr, translated, locale } from './locale.ts';
 import { defaultPet } from '../../server/src/work/companions.ts';
 import { Component, createRef, Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { alertTarget, feedbackAnchors, receipt, routineIssue, unreadTimers } from './timeline.ts';
+import { alertTarget, feedbackAnchors, finalAnswerShown, receipt, routineIssue, unreadTimers } from './timeline.ts';
 import { Chips } from './Attachments.tsx';
 import { MonitorProposals } from './Monitors.tsx';
 import { relayFrom } from './native-state.ts';
@@ -805,6 +805,7 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
   const active = session?.active;
   const compacting = active && timeline?.tools.some((tool) =>
     tool.turnId === active.turnId && tool.tool === 'contextCompaction' && tool.type === 'tool.started');
+  const answered = active && timeline && finalAnswerShown(active, timeline);
   return (
     <div className="thread">
       <div
@@ -876,7 +877,7 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
           {!active && session?.threads?.compacting && (
             <div className="thinking" role="status">{tr('正在压缩上下文')}<span className="dots" /></div>
           )}
-          {active && !session?.recovery && !session?.review && (compacting || !timeline?.messages.some((m) => m.status === 'streaming')) && (
+          {active && !answered && !session?.recovery && !session?.review && (compacting || !timeline?.messages.some((m) => m.status === 'streaming')) && (
             <div className="thinking" role="status">
               <Avatar member={current} size={25} mood={active.questions.length ? 'asking' : 'working'} />
               {active.phase === 'stopping'
