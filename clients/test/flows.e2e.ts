@@ -3507,6 +3507,14 @@ test(
     assert.deepEqual(await sheet.locator('.mon-billing strong').allTextContents(), ['CNY ¥0.00','CNY ¥1.00/小时']);
     assert.equal(await sheet.locator('option[value="86400"]').textContent(), '24 小时');
     assert.equal(await sheet.getByText(/HTTP 200/).count(), 0);
+    await sheet.getByText('本设备语音输入').waitFor();
+    await sheet.getByRole('button',{name:/同步 Server 密钥.*听写未开启/}).click();
+    const method = sheet.getByLabel('语音转写方式');
+    assert.equal(await method.inputValue(), 'synced');
+    await method.selectOption('relay');
+    await button('保存').click();
+    await sheet.getByRole('button',{name:/使用 Server 密钥（转发）.*Server 未配置密钥.*听写未开启/}).waitFor();
+    await sheet.getByText('服务器配置').waitFor();
     await button('配置语音与火山引擎凭据').click();
     await sheet.getByText('火山引擎 · 语音包与余额').waitFor();
   },

@@ -3,7 +3,7 @@ export type VoiceRoute = 'synced' | 'local' | 'relay';
 export type SpeechKeyCommand = { deviceId: string } & (
   | { op: 'has' | 'clear' | 'forget' }
   | { op: 'save'; apiKey: string }
-  | { op: 'sync'; revision: string }
+  | { op: 'sync' | 'hasSynced'; revision: string }
 );
 export function voiceRoute(requested: VoiceRoute | undefined,
     status: { manage: boolean; syncAvailable?: boolean }, native: boolean): VoiceRoute {

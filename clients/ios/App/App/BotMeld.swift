@@ -925,6 +925,12 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
             guard pair.deviceId == text("deviceId") else { throw Failure("not_paired") }
             switch text("op") {
             case "has": return pair.localSpeechKey != nil
+            case "hasSynced":
+                guard let stored = try Pair.load(), stored.deviceId == pair.deviceId,
+                      stored.speechPrivateKey != nil, let cached = stored.syncedSpeech,
+                      validID(cached.revision), cached.revision == text("revision") else { return false }
+                _ = try SyncedSpeech.parts(cached.box)
+                return true
             case "save", "clear":
                 guard !pairing else { throw Failure("pairing_busy") }
                 let value = text("op") == "save" ? text("apiKey") : nil

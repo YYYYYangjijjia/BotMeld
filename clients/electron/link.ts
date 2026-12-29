@@ -153,6 +153,9 @@ export class Link {
     switch (command.op) {
       case 'has':
         return speechKeyValid(c.speechApiKey);
+      case 'hasSynced':
+        return !!(c.manage && id(command.revision) && c.speechIdentity &&
+          c.serverSpeech?.revision === command.revision && validSpeechBox(c.serverSpeech.box));
       case 'save':
       case 'clear': {
         if (this.busy) throw Error('pairing_busy');

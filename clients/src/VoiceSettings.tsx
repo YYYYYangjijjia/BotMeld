@@ -46,6 +46,45 @@ export function VoiceLink({ projectId, service }: Options) {
   );
 }
 
+const routeLabel = (route: VoiceRoute) => route === 'local' ? tr('使用本机密钥（直连）')
+  : route === 'synced' ? tr('配置 / 同步 Server 密钥（直连）') : tr('使用 Server 密钥（转发）');
+
+export function DeviceVoiceLink() {
+  const { data, open, api } = useUI();
+  const deviceId = data.account!.deviceId;
+  const pref = voiceSettings(deviceId);
+  const keyring = api.platform.speechKey;
+  const local = !!keyring && pref.route === 'local';
+  const { value: status, error } = useRead('speech:', () => api.call('speech', { kind: 'status' }), false, !local);
+  const route = local ? 'local' : status && voiceRoute(pref.route, status, !!keyring);
+  const synced = route === 'synced' && status?.enabled;
+  const key = useRead('speech-key:' + deviceId + ':' + route + ':' + status?.revision, async () =>
+    value(await keyring!(local ? { op: 'has', deviceId } : { op: 'hasSynced', deviceId, revision: status!.revision })),
+    false, local || !!synced);
+
+  function keyStatus() {
+    if (local || synced) {
+      if (key.error) return tr('暂不可用');
+      if (key.value === undefined) return tr('正在检查');
+      if (local) return key.value ? tr('本机密钥已设置') : tr('未配置密钥');
+      return key.value ? tr('密钥已同步') : tr('密钥待同步');
+    }
+    if (error) return tr('暂不可用');
+    if (!status) return tr('正在检查');
+    if (!status.configured) return tr('Server 未配置密钥');
+    return status.enabled ? tr('Server 密钥已配置') : tr('Server 听写已停用');
+  }
+  const detail = keyStatus();
+  return (
+    <section>
+      <h3>{tr('本设备语音输入')}</h3>
+      <Row icon={Mic} titleText={route ? routeLabel(route) : tr('语音转写方式')}
+        detail={pref.consent ? detail : [detail, tr('听写未开启')].join(' · ')}
+        onClick={() => open({ kind: 'voice' })} />
+    </section>
+  );
+}
+
 function KeyboardOptions({ status }: { status: SpeechStatus }) {
   const { data, open, back, api } = useUI();
   const phone=isMobile(api.platform.kind);
@@ -108,9 +147,9 @@ function KeyboardOptions({ status }: { status: SpeechStatus }) {
                 set({ ...pref, route: e.target.value as VoiceRoute });
               }}>
               {status.manage && status.syncAvailable &&
-                <option value="synced">{tr('配置 / 同步 Server 密钥（直连）')}</option>}
-              <option value="local">{tr('使用本机密钥（直连）')}</option>
-              <option value="relay">{tr('使用 Server 密钥（转发）')}</option>
+                <option value="synced">{routeLabel('synced')}</option>}
+              <option value="local">{routeLabel('local')}</option>
+              <option value="relay">{routeLabel('relay')}</option>
             </select>
           </Field>
           {route === 'synced' && <small>{tr('自动同步豆包语音密钥，加密保存在本机。')}</small>}

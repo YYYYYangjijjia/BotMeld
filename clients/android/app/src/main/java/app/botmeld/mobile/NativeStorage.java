@@ -165,6 +165,16 @@ final class NativeStorage implements Transport.PairStore {
         JSONObject stored = speechDevice(pair);
         switch (args.optString("op")) {
             case "has": return stored.has("localSpeechKey");
+            case "hasSynced": {
+                // A status read must never evict a newer credential on a revision mismatch.
+                JSONObject cached = stored.optJSONObject("syncedSpeech");
+                String revision = args.optString("revision");
+                if (cached == null || !Transport.validId(revision) || !revision.equals(cached.optString("revision")))
+                    return false;
+                wrapping(stored);
+                new SpeechBox(cached.getString("box"));
+                return true;
+            }
             case "save":
                 if (!(args.opt("apiKey") instanceof String key) || !key.matches("[!-~]{8,512}"))
                     throw new IOException("speech_invalid_settings");

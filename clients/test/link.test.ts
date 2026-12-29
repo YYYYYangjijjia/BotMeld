@@ -1374,7 +1374,12 @@ test('native speech sync never returns secrets, caches one revision and rejects 
     return Response.json(sealSpeech(key,deviceId,{apiKey:serverKey,revision:String(calls)}));
   });
   const sync = (revision:string) => link.speechKey({op:'sync',deviceId,revision});
+  const saved = (revision:string) => link.speechKey({op:'hasSynced',deviceId,revision});
+  assert.equal(await saved('1'),false);
+  await assert.rejects(link.speechKey({op:'hasSynced',deviceId:'other',revision:'1'}), /not_paired/);
   assert.equal(await sync('1'),true);
+  assert.equal(await saved('2'),false);
+  assert.equal(await saved('1'),true);
   assert.equal(await sync('1'),true);
   assert.equal(calls,1);
   assert.ok(!JSON.stringify(vault.value).includes(serverKey));
@@ -1407,6 +1412,7 @@ test('native speech sync never returns secrets, caches one revision and rejects 
   await assert.rejects(pending,/speech_cancelled/);
   late.mock.restore();
   assert.equal(vault.value?.serverSpeech,undefined);
+  assert.equal(await saved('1'),false);
   assert.equal(await link.speechKey({op:'has',deviceId}),true);
   assert.equal(await link.speechKey({op:'clear',deviceId}),false);
   assert.equal(await link.speechKey({op:'has',deviceId}),false);

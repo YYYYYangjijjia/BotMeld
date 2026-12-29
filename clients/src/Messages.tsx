@@ -827,7 +827,7 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
                 </button>
               )}
               {!timeline.more && timeline.limited && timeline.messages.length > 0 && data.historyPending !== 'cache' && (
-                <small className="history-start">{tr('已到最早消息 · 仅显示近期操作')}</small>
+                <small className="history-start">{tr('已到最早消息 · 操作记录仅显示近期')}</small>
               )}
               {!items.length && !pending.length && !active && <Greeting />}
               {items.flatMap((b, i) => [

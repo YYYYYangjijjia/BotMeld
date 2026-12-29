@@ -502,7 +502,7 @@ test('iOS reconnect keeps the reading position on every frame, including expande
       await chat.locator('[data-message="probe0"]').waitFor();
       assert.equal(await chat.locator('.earlier').count(),0);
       const start = chat.locator('.history-start');
-      assert.equal(await start.innerText(),'已到最早消息 · 仅显示近期操作');
+      assert.equal(await start.innerText(),'已到最早消息 · 操作记录仅显示近期');
       assert.ok(await start.evaluate(el => getComputedStyle(el).textAlign === 'center' &&
         getComputedStyle(el).whiteSpace === 'nowrap' && el.scrollWidth <= el.clientWidth));
       await reconnect(200,140);
@@ -2053,11 +2053,16 @@ test('iOS monitor overview pairs cards below 760px and separates pins from detai
         assert.equal(await balance.count(), 1);
         assert.equal(await balance.textContent(), en ? 'Volcengine account balance CNY ¥23.40' : '共享火山账户余额 CNY ¥23.40');
         assert.ok(await billing.evaluate(el => el.scrollWidth <= el.clientWidth));
+        const device = sheet.locator('section').filter({hasText: en ? 'Voice input on this device' : '本设备语音输入'});
+        await device.getByText(en ? 'Sync Server key (direct)' : '配置 / 同步 Server 密钥（直连）').waitFor();
+        assert.ok(await device.locator('.item-copy > *').evaluateAll(nodes =>
+          nodes.every(el => el.scrollWidth <= el.clientWidth + 1)));
         await shot('monitor-billing-' + (en ? 'en' : 'zh'));
         await sheet.locator('.segments button').last().tap();
         await sheet.locator('.mon-billing').getByText('1.7 s').waitFor();
         assert.equal(await balance.count(), en ? 0 : 1);
         assert.equal(await pack.count(), 0);
+        assert.equal(await device.count(), 0);
         await shot('monitor-search-' + (en ? 'en' : 'zh'));
         await sheet.locator('.segments button').first().tap();
         await pack.waitFor();

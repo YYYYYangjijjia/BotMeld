@@ -28,7 +28,7 @@ import { TextChevron, Empty, Field, Icon, Loading, ProjectIcon, Row, Time } from
 import { connectionPinKey, useMonitors, useProposals, type Monitor, type Proposal } from './monitorState.tsx';
 import type { Message, Project } from './api.ts';
 import './monitors.css';
-import { VoiceLink } from './VoiceSettings.tsx';
+import { DeviceVoiceLink, VoiceLink } from './VoiceSettings.tsx';
 import { ConnectionLink, ConnectionPin, SearchUsage } from './Connections.tsx';
 import { usePinOrder } from './usePinOrder.ts';
 
@@ -840,10 +840,14 @@ export function MonitorDetail({ id }: { id: string }) {
         <SyncButton />
       </div>
       <Measurements key={m.id} m={m} />
-      {manage && home.speech && m.provider === 'doubao' && (
-        <Row icon={Cloud} titleText={tr('配置语音与火山引擎凭据')}
-          onClick={() => open({kind:'voice',service:true})} />
-      )}
+      {home.speech && m.provider === 'doubao' && <>
+        <DeviceVoiceLink />
+        {manage && <section>
+          <h3>{tr('服务器配置')}</h3>
+          <Row icon={Cloud} titleText={tr('配置语音与火山引擎凭据')}
+            onClick={() => open({kind:'voice',service:true})} />
+        </section>}
+      </>}
       {manage && home.webSearchCn && home.connections && m.provider === 'doubao-search' && (
         <Row icon={Search} titleText={tr('配置搜索与授权')}
           onClick={() => open({kind:'connections',search:true})} />
