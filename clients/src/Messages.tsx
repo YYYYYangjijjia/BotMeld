@@ -658,10 +658,12 @@ export function Messages({banner, filter, onHome, bookmarks}: {
   const area = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const pinnedTop = useRef(0);
+  // Only a genuinely bottom-aligned phone viewport follows new content.
+  const followGap = ui.phone ? 2 : 80;
   function pin(el: HTMLElement, explicit = false) {
     // WebKit may deliver the scroll event after a reconnect commit or resize.
     // Honour an upward move already visible in the live scroll position.
-    if (!explicit && el.scrollTop < pinnedTop.current - 1 && el.scrollHeight - el.clientHeight - el.scrollTop >= 80) {
+    if (!explicit && el.scrollTop < pinnedTop.current - 1 && el.scrollHeight - el.clientHeight - el.scrollTop >= followGap) {
       scroll(true);
       return;
     }
@@ -682,7 +684,8 @@ export function Messages({banner, filter, onHome, bookmarks}: {
     return () => {
       el.closest('.chat')?.classList.remove('reading');
       if (rest.current || !el.clientHeight || !el.querySelector('[data-message]')) return;
-      if (atEnd.current || el.scrollHeight - el.clientHeight - el.scrollTop <= 1) bookmarks.delete(selected);
+      const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
+      if (gap < followGap || (atEnd.current && el.scrollTop >= pinnedTop.current - 1)) bookmarks.delete(selected);
       else {
         const top = el.getBoundingClientRect().top;
         const first = Array.from(el.querySelectorAll<HTMLElement>('[data-message]')).find(
@@ -695,7 +698,7 @@ export function Messages({banner, filter, onHome, bookmarks}: {
         });
       }
     };
-  }, [selected, bookmarks, onHome]);
+  }, [selected, bookmarks, onHome, followGap]);
   const unread = useMemo(() => selected ? unreadTimers(data.inbox, selected) : [], [data.inbox, selected]);
   const unreadIds = useMemo(() => new Set(unread.map(i => i.reminderId)), [unread]);
   const pending = data.outbox.filter(
@@ -706,14 +709,44 @@ export function Messages({banner, filter, onHome, bookmarks}: {
   const warmFrom = timeline?.messages.at(-10)?.seq ?? 0;
   const showUnread = !!(canPage && ui.home.timelineReminders && unread.length);
   const inset = useRef<number>(undefined);
-  useLayoutEffect(() => {
-    const el = area.current;
-    if (!el) return;
-    const top = el.offsetTop + parseFloat(getComputedStyle(el).paddingTop);
-    if (inset.current !== undefined && !atEnd.current && el.scrollTop > 0)
-      el.scrollTop += top - inset.current;
+  const reading = useRef<{row: Element; y: number; scroll: number} | undefined>(undefined);
+  function adjustInset(el: HTMLElement, shift = 0) {
+    const top = el.offsetTop + parseFloat(getComputedStyle(el).paddingTop) +
+      (ui.phone ? el.parentElement!.offsetTop : 0);
+    if (inset.current !== undefined && !atEnd.current && el.scrollTop > 0) {
+      const delta = shift + top - inset.current;
+      if (Math.abs(delta) >= .5) el.scrollTop += delta;
+    }
     inset.current = top;
-  }, [showUnread]);
+  }
+  useLayoutEffect(() => {
+    if (onHome) inset.current = undefined;
+    else if (area.current) adjustInset(area.current);
+  }, [showUnread, onHome, ui.phone]);
+
+  // Track a content coordinate relative to the live viewport. A scroll
+  // between the resize and its notification therefore survives. Find the
+  // first visible block without scanning the entire chat on each touch.
+  function rememberRow(el: HTMLElement) {
+    reading.current = undefined;
+    if (!ui.phone || atEnd.current || rest.current) return;
+    const rows = el.firstElementChild!.children;
+    const top = contentTop(el);
+    let lo = 0, hi = rows.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (rows[mid].getBoundingClientRect().bottom <= top) lo = mid + 1;
+      else hi = mid;
+    }
+    const row = rows[lo];
+    if (row) reading.current = {row, y: row.getBoundingClientRect().top - top + el.scrollTop, scroll: el.scrollTop};
+  }
+  function clampedByResize(el: HTMLElement) {
+    const anchor = reading.current;
+    if (!anchor || anchor.scroll <= el.scrollTop || el.scrollHeight - el.clientHeight - el.scrollTop >= 2) return 0;
+    // A shortening list can clamp scrollTop before ResizeObserver runs.
+    return Math.max(0, anchor.scroll - (el.scrollHeight - el.clientHeight));
+  }
   const feedback = useMemo(() => feedbackAnchors(timeline?.messages ?? []), [timeline?.messages]);
   const items = useMemo(() => {
     if (!timeline) return [];
@@ -747,13 +780,15 @@ export function Messages({banner, filter, onHome, bookmarks}: {
   function scroll(restoring = false) {
     const el = area.current;
     if (!el) return;
+    if (!restoring && clampedByResize(el)) return;
     // A scroll event from pinning can arrive after the content has grown.
     // A larger bottom gap alone does not mean the reader scrolled up.
     if (!restoring && atEnd.current && el.scrollTop >= pinnedTop.current &&
-        el.scrollHeight - el.scrollTop - el.clientHeight >= 80) pin(el);
-    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        el.scrollHeight - el.scrollTop - el.clientHeight >= followGap) pin(el);
+    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < followGap;
     if (atEnd.current) pinnedTop.current = el.scrollTop;
     el.closest('.chat')?.classList.toggle('reading', !atEnd.current);
+    rememberRow(el);
     arrow(!atEnd.current);
   }
   function older() {
@@ -810,16 +845,37 @@ export function Messages({banner, filter, onHome, bookmarks}: {
     } else if (atEnd.current) pin(el);
   }, [timeline, pending.length, jumpTo, data.moreBusy, canPage, onHome, bookmarks, selected]);
   useLayoutEffect(() => {
+    // MessageColumn already compensated for inserted/removed history.
+    if (!onHome && area.current) rememberRow(area.current);
+  }, [items, data.historyPending, onHome]);
+  useLayoutEffect(() => {
     const areaNode = area.current;
     if (onHome || !areaNode) return;
     const observer = new ResizeObserver(() => {
+      const anchor = reading.current;
+      const clamp = clampedByResize(areaNode);
+      let shift = 0;
+      if (anchor && areaNode.contains(anchor.row)) {
+        const y = anchor.row.getBoundingClientRect().top - contentTop(areaNode) + areaNode.scrollTop;
+        shift = y - anchor.y;
+      }
+      adjustInset(areaNode, clamp + shift);
       if (atEnd.current) pin(areaNode);
+      else if (clamp) scroll(true);
+      else rememberRow(areaNode);
     });
     observer.observe(areaNode);
     // Markdown, previews and status rows can resize inside a fixed viewport.
-    observer.observe(areaNode.firstElementChild!);
+    observer.observe(areaNode.firstElementChild!, {box: 'border-box'});
     return () => observer.disconnect();
-  }, [onHome]);
+  }, [onHome, ui.phone]);
+  function takeControl() {
+    if (rest.current || jumpTo) {
+      rest.current = undefined;
+      if (jumpTo) clearJump();
+      scroll(true);
+    }
+  }
   const active = filter && !timeline?.messages.some(m=>m.turnId===session?.active?.turnId) ? undefined : session?.active;
   const compacting = active && timeline?.tools.some((tool) =>
     tool.turnId === active.turnId && tool.tool === 'contextCompaction' && tool.type === 'tool.started');
@@ -832,6 +888,9 @@ export function Messages({banner, filter, onHome, bookmarks}: {
         role="log"
         aria-label={tr("消息记录")}
         aria-live="off"
+        onTouchMove={takeControl}
+        onWheel={takeControl}
+        onKeyDown={e=>{ if (['ArrowUp','ArrowDown','PageUp','PageDown','Home','End'].includes(e.key)) takeControl(); }}
         onScroll={onHome ? undefined : () => { if (!rest.current) scroll(); }}
       >
         <MessageColumn atEnd={atEnd} items={items} history={data.historyPending}>
@@ -924,6 +983,7 @@ export function Messages({banner, filter, onHome, bookmarks}: {
           label={tr("回到最新消息")}
           icon={ArrowDown}
           onClick={() => {
+            takeControl();
             atEnd.current = true;
             // An explicit jump always overrides the pre-scroll reading guard.
             pin(area.current!, true);

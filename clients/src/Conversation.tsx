@@ -925,7 +925,8 @@ export function Conversation({banner, onHome, ...controls}: PaneControls & { onH
   const entered = useRef<string | undefined>(undefined);
   useLayoutEffect(()=>{
     if (!phone || onHome) {
-      entered.current=undefined;
+      // Narrowing an open desktop window is not a new chat visit.
+      entered.current=onHome ? undefined : m.sessionId;
       chat.current!.removeAttribute('data-compact-head');
       return;
     }

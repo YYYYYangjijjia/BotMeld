@@ -532,9 +532,50 @@ test('iOS reconnect keeps the reading position on every frame, including expande
     }
     await reconnect(1200,140);
     await reconnect(-1,2450);
+    // The reader scrolls while reconnecting. The previous pinned state
+    // must never win over that choice, even before the next scroll event.
+    const reader=await chat.evaluateHandle(el=>{
+      const count=Reflect.get(window,'testReady');
+      Object.assign(window,{testDelay:350});
+      window.dispatchEvent(new CustomEvent('test-activity',{detail:false}));
+      window.dispatchEvent(new Event('test-disconnect'));
+      window.dispatchEvent(new CustomEvent('test-activity',{detail:true}));
+      el.scrollTop-=32;
+      const y=el.scrollTop;
+      return {count,delta:()=>Math.abs(el.scrollTop-y)};
+    });
+    await page.waitForFunction(state=>Reflect.get(window,'testReady')>state.count,reader);
+    await chat.locator('.reply:enabled').first().waitFor();
+    assert.ok(await reader.evaluate(state=>state.delta()<2),'reconnect overrode manual scroll');
+    await reader.dispose();
     if (width === 375) {
+      // Hold the real older-page reply while the reader moves. The live row
+      // at commit time takes precedence over the position at request time.
+      await page.evaluate(()=>{
+        const respond=Reflect.get(window,'respond');
+        Reflect.set(window,'respond',async (args:{path?:string})=>{
+          const result=await respond(args);
+          if (args.path?.startsWith('timeline?') && args.path.includes('before=')) {
+            await new Promise(resolve=>Reflect.set(window,'deliverHistory',resolve));
+            Reflect.set(window,'respond',respond);
+          }
+          return result;
+        });
+      });
       await chat.locator('.earlier').evaluate(el => (el as HTMLButtonElement).click());
+      await page.waitForFunction(()=>typeof Reflect.get(window,'deliverHistory')==='function');
+      const read=await chat.evaluateHandle(async el=>{
+        el.scrollTop-=360;
+        await new Promise(requestAnimationFrame);
+        const row=[...el.querySelectorAll('[data-message]')].find(r=>
+          r.getBoundingClientRect().top>el.getBoundingClientRect().top+80)!;
+        const y=row.getBoundingClientRect().top;
+        Reflect.get(window,'deliverHistory')();
+        return ()=>row.isConnected && Math.abs(row.getBoundingClientRect().top-y)<2;
+      });
       await chat.locator('[data-message="probe0"]').waitFor();
+      assert.ok(await read.evaluate(check=>check()),'late history moved the reader');
+      await read.dispose();
       assert.equal(await chat.locator('.earlier').count(),0);
       const start = chat.locator('.history-start');
       assert.equal(await start.innerText(),'已到最早消息 · 操作记录仅显示近期');

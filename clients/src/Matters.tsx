@@ -151,7 +151,7 @@ export function WorkMatters({member,source}:{member:Member;source?:MatterRef}) {
       <section className="group">
         <div className="section-title">
           <h3>{tr('跟进事项')}{preview && member.matterTracking!==false && ' · '+preview.total}</h3>
-          <button className="link" onClick={()=>show('matters')}>{tr('查看全部')}</button>
+          <button className="link" aria-label={tr('查看全部')+' · '+tr('跟进事项')} onClick={()=>show('matters')}>{tr('查看全部')}</button>
         </div>
         {(member.scope.kind==='project' || member.matterTracking===false) && <small>
           {[member.scope.kind==='project' && member.name, member.matterTracking===false && tr('未开启跟进')].filter(Boolean).join(' · ')}

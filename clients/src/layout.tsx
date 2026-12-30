@@ -165,13 +165,19 @@ export function topicHeader(chat:HTMLElement, compact:boolean, entering:boolean)
   if(!header) return;
   const root=document.documentElement;
   if(entering && !compact && !matchMedia('(prefers-reduced-motion: reduce)').matches){
+    // Measuring the compact avatar must not briefly grow the message
+    // viewport and clamp a restored bottom position by 24 or 42 pixels.
+    chat.style.setProperty('--pet-inset',getComputedStyle(chat).getPropertyValue('--pet-inset'));
     chat.setAttribute('data-compact-head','');
     chat.setAttribute('data-head-start','');
     header.getBoundingClientRect();
     chat.removeAttribute('data-head-start');
   }
   if(chat.hasAttribute('data-compact-head')===compact) return;
-  const commit=()=>chat.toggleAttribute('data-compact-head',compact);
+  const commit=()=>{
+    chat.toggleAttribute('data-compact-head',compact);
+    if(entering) chat.style.removeProperty('--pet-inset');
+  };
   if(root.dataset.platform==='android' && !root.hasAttribute('data-chat-input')) moveHeader(header,compact,commit);
   else commit();
 }
