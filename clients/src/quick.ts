@@ -32,15 +32,19 @@ export function byRecent(a: Rank, b: Rank) {
 // anywhere on the team. A teammate's pin only sorts the nested list.
 export function mobileConversations(members: Member[], projects: Project[], showQuick: boolean) {
   const leads = new Map(projects.map(p => [p.id, p.coordinatorId]));
+  const globals = new Map<string, Member>();
   const heads = new Map<string, Member>();
   for (const m of members) {
+    if (assistant(m) && m.scope.kind === 'private') globals.set(m.id, m);
     if (assistant(m) && m.scope.kind === 'project' && leads.get(m.scope.id) === m.id)
       heads.set(m.scope.id, m);
   }
   const groups = new Map<Member, Rank & { member: Member; others: Member[] }>();
   for (const m of members) {
-    if (m.quick ? !showQuick || m.hidden || m.archived : !assistant(m)) continue;
-    const member = (!m.quick && m.scope.kind === 'project' && heads.get(m.scope.id)) || m;
+    const owner = m.role === 'worker' && !m.archived && m.pinned && m.scope.kind === 'private'
+      ? globals.get(m.managerId ?? m.creatorId ?? '') : undefined;
+    if (!owner && (m.quick ? !showQuick || m.hidden || m.archived : !assistant(m))) continue;
+    const member = owner || (!m.quick && m.scope.kind === 'project' && heads.get(m.scope.id)) || m;
     let group = groups.get(member);
     if (!group) {
       group = { member, pinned: member.pinned, others: [] };
@@ -51,8 +55,10 @@ export function mobileConversations(members: Member[], projects: Project[], show
   }
   // A desktop mark can also point to a Bot without a recent exchange.
   const rows = [...groups.values()].filter(row =>
+    (row.member.scope.kind === 'private' && row.others.length) ||
     row.recent || row.member.unreadMark || row.others.some(m => m.unreadMark)).sort(byRecent);
-  for (const row of rows) row.others.sort(byRecent);
+  // Dedicated windows keep their relative positions as messages arrive.
+  for (const row of rows) if (row.member.scope.kind === 'project') row.others.sort(byRecent);
   return rows;
 }
 

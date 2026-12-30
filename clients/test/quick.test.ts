@@ -58,6 +58,22 @@ test('a project pin ranks only within its level and does not mask recent team ac
   assert.deepEqual(mobileConversations([member('lead', 0, { scope, recent: undefined, pinned: true })], projects, true), []);
 });
 
+test('only private pinned Workers fold under their manager and keep their positions', () => {
+  const owner = member('helper',0,{recent:undefined});
+  const child = (name:string, time:number, patch:Partial<Member>={}) => member(name,time,
+    {role:'worker',creatorId:owner.id,scope:owner.scope,pinned:true,...patch});
+  const a = child('A',1);
+  const b = child('B',3);
+  const members = [a,child('archived',7,{archived:true}),owner,b,child('temp',6,{pinned:false}),
+    child('other',9,{managerId:'unknown'}),member('elsewhere',2)];
+  const list = () => mobileConversations(members,[],false).map(r => [r.member.id,...r.others.map(x=>x.id)]);
+  assert.deepEqual(list(),[['helper','A','B'],['elsewhere']]);
+  b.pinned = false;
+  assert.deepEqual(list(),[['elsewhere'],['helper','A']]);
+  a.pinned = false;
+  assert.deepEqual(list(),[['elsewhere']]);
+});
+
 test('a batch is one versioned command with explicit deletion confirmation and no source text', async () => {
   const sent: Params[] = [];
   const api = new Api({

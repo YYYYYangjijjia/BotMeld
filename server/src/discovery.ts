@@ -18,6 +18,7 @@ const purposes: Record<string, string> = {
   native_history_read: '查阅已归档原生会话 历史执行记录 read archived execution history',
   work_delegate: '团队协作 委派成员 多引擎独立复核 delegate review worker',
   work_list: '任务进度 成员目录 定时计划 team status schedules',
+  work_configure_worker: '新建 管理 常驻 Worker 置顶 取消置顶 编辑 改名 修改名字 名称 头像 外观 职责 指令 pin unpin rename edit resident worker',
   work_archive_worker: '归档 Worker 执行者 管理者 暂停 空闲 archive idle paused worker manager',
   work_bot_profile: '项目协调者 读取成员当前完整私有指令 职责 派工偏好 形象 lead read bot profile instructions',
   work_configure_bot: 'Global Bot 修改自身配置 头像 项目协调者 切换成员引擎 修改模型 思考强度 修改形象 修改工作指令 角色职责 委派偏好 project lead change bot engine model reasoning effort avatar duties',

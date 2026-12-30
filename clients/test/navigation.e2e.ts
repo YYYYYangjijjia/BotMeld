@@ -409,6 +409,41 @@ test('phone message actions, WebKit viewport and background navigation', { timeo
   await shot('phone-large');
 });
 
+test('phone Global Bot has durable direct links to only its own pinned Workers', {timeout:35000}, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.cmd('helper','bot',{name:'Helper'});
+  const a = s.cmd('helper','worker',{name:'Desk A'});
+  s.cmd('helper','worker',{name:'Desk B'});
+  const c = s.cmd('helper','worker',{name:'Desk C'});
+  const {page:p,size,close} = await desktop();
+  t.after(close);
+  await pair(p,s.server.port,await s.invite(s.admin,true));
+  await size(375,667);
+  await p.reload();
+  const home = p.locator('.mobile-home[data-page="messages"]');
+  const fold = home.locator('.project-fold');
+  const nested = home.locator('.mobile-contact.nested');
+  await fold.waitFor();
+  assert.match(await fold.innerText(), /常驻 Worker · 3/);
+  assert.equal(await nested.count(),0);
+  await fold.click();
+  await nested.nth(2).waitFor();
+  await p.reload();
+  await nested.nth(2).waitFor();
+  await nested.filter({hasText:'Desk A'}).locator('button.mobile-record').click();
+  await p.locator('header').filter({hasText:'Desk A'}).first().waitFor();
+  await p.getByRole('button',{name:'返回',exact:true}).first().click();
+  await nested.nth(2).waitFor();
+  assert.notEqual(a.sessionId,c.sessionId);
+  s.cmd(c.sessionId,'profile',{pinned:false});
+  await p.reload();
+  await home.locator('.mobile-inbox').waitFor();
+  await nested.nth(1).waitFor();
+  assert.equal(await nested.count(),2);
+  assert.doesNotMatch(await home.innerText(),/Desk C/);
+});
+
 test('phone project fold separates personal counts and aligns all contact edges', { timeout: 50000 }, async t => {
   const s = await connected(t);
   t.after(() => s.server.close());

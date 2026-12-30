@@ -38,6 +38,7 @@ export type Member = {
   tool?: Prop;
   displayTool?: Prop;
   pinned?: boolean;
+  resident?: true;
   unreadMark?: string;
   routineId?: string;
   needsHuman?: boolean;
@@ -67,6 +68,7 @@ export type Home = Snapshot & {
   chatEngines?: boolean;
   managedEngines?: boolean;
   workerSelection?: boolean;
+  workerResidency?: boolean;
   managedAttachments?: boolean;
   attachmentLimits?: { fileLimit: number; countLimit: number };
   attachmentThumbnails?: boolean;

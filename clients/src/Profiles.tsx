@@ -662,7 +662,7 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
             <label className="check">
               <input type="checkbox" checked={pinned} onChange={(e) => pin(e.target.checked)} />
               <Pin size={14} />
-              {tr("置顶在侧栏")}
+              {tr("常驻 Worker（置顶在侧栏）")}
             </label>
           )}
         </>

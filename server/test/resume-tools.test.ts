@@ -103,6 +103,23 @@ test('managed Codex threads can discover and receive the new Worker archive tool
   assert.deepEqual(resumed.session.dynamicToolNames, saved);
 });
 
+test('existing Worker managers can discover editing without replacing their thread', async t => {
+  const {chat, w, l} = team(t);
+  const bot = w.register('manager');
+  await chat('manager','hold');
+  await until(() => l.state('manager')?.active?.phase === 'running');
+  const state = l.state('manager')!;
+  const tools = workTools(w, bot, state);
+  new Discovery(w, () => []).register(state, tools);
+  const search = tools.find(x => x.name === 'capability_search')!;
+  const result = JSON.parse(await search.run({query:'置顶 Worker 改名'}, new AbortController().signal));
+  assert.equal(result.matches[0].id, 'work_configure_worker');
+  const saved = ['botmeld_ask', ...tools.filter(x => x.name !== 'work_configure_worker').map(x => 'botmeld_' + x.name)];
+  const resumed = await open(t, {tools,nativeId:'managed',resumeTools:saved});
+  assert.equal(await resumed.ask('list'), 'botmeld_work_configure_worker');
+  assert.deepEqual(resumed.session.dynamicToolNames, saved);
+});
+
 test('reopening the same missing-tool catalog keeps its public prefix scoped to the native thread', async (t) => {
   const alias = async (nativeId: string, resumeTools: string[]) => {
     const s = await open(t, { nativeId, resumeTools });

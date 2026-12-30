@@ -281,6 +281,59 @@ export class WorkService {
     return {...result, engine};
   }
 
+  private configureWorker(actor: Member, turn: string, c: Dict, key: string) {
+    this.directInstruction(actor, turn);
+    if (actor.archived || actor.departure) throw new Fault('not_allowed', 403);
+    const l = this.ledger;
+    const create = c.create === true;
+    if ((c.create !== undefined && typeof c.create !== 'boolean') ||
+        (create && (c.workerId !== undefined || c.profileVersion !== undefined || c.pinned === false)))
+      throw new Fault('invalid_worker', 400);
+    const target = create ? undefined : this.archives.configurable(actor, turn, safeId(c.workerId));
+    if (target && c.profileVersion !== (target.profileVersion ?? 1)) throw new Fault('stale_profile', 409);
+    const manager = target ? l.bot((target.managerId ?? target.creatorId)!) : actor;
+    if (manager.departure || manager.archived) throw new Fault('not_allowed', 403);
+    if (target && c.instructions !== undefined && this.archives.blocker(target)) throw new Fault('worker_busy', 409);
+    const name = c.name === undefined && target ? target.name : label(c.name);
+    const keys = (['name', 'title', 'instructions', 'pet', 'tool', 'pinned'] as const).filter(k => c[k] !== undefined);
+    if (!keys.length) throw new Fault('invalid_worker', 400);
+    for (const k of keys) {
+      const value = c[k];
+      if (typeof value === 'string' && restricted.test(value)) throw new Fault('invalid_text', 400);
+    }
+    if ((!target || name !== target.name || (!target.pinned && c.pinned === true)) &&
+        l.roster(manager).some(w => w.role === 'worker' && !w.archived && w.id !== target?.id &&
+          (w.managerId ?? w.creatorId) === manager.id && w.name === name && (w.pinned || !w.temporary)))
+      throw new Fault('worker_name_in_use', 409);
+    const w = target ?? this.newWorker(manager, key, name, true);
+    const before = {...w};
+    const pet = c.pet === undefined || c.pet === null ? c.pet : botPet(c.pet, l.appearance(w));
+    customize(w, {...c, pet});
+    this.workerOptions(w, before, c, 'lead');
+    l.putMember(w);
+    const changed = keys.filter(k => create || w[k] !== before[k]);
+    if (changed.length) l.store.append(w.sessionId, {type:'session.profileConfigured', actor:actor.id,
+      fields:changed, profileVersion:w.profileVersion ?? 1});
+    return {workerId:w.id, name:w.name, pinned:w.pinned, profileVersion:w.profileVersion ?? 1};
+  }
+
+  private workerOptions(w: Member, before: Member, c: Dict, by: 'lead' | 'user') {
+    if (c.tool !== undefined) w.tool = oneOf(c.tool, tools);
+    if (c.pinned !== undefined) {
+      if (typeof c.pinned !== 'boolean' || (w.archived && c.pinned)) throw new Fault('invalid_pin', 409);
+      if (w.pinned || c.pinned) w.resident = true;
+      w.pinned = c.pinned;
+      if (w.pinned) {
+        w.retire = false;
+        w.temporary = undefined;
+      }
+    }
+    const changed = profileFields.filter(k => w[k] !== before[k]);
+    if (changed.length) reviseProfile(w, changed, by, this.clock());
+    else if (w.name !== before.name || w.pinned !== before.pinned || w.tool !== before.tool ||
+             JSON.stringify(w.pet) !== JSON.stringify(before.pet)) w.profileVersion = (before.profileVersion ?? 1) + 1;
+  }
+
   private newWorker(owner: Member, key: string, name: string, pinned = false): Member {
     const m: Member = {
       id: localId('worker', key),
@@ -293,6 +346,7 @@ export class WorkService {
       tool: 'auto',
       archived: false,
       pinned,
+      resident: pinned || undefined,
       temporary: pinned ? undefined : true,
     };
     this.ledger.putMember(m, true);
@@ -555,7 +609,7 @@ export class WorkService {
     if (
       caller &&
       (sid !== c.sessionId ||
-        !['delegate', 'assign', 'control', 'progress', 'submit', 'review_worker', 'stopJob', 'watchJob', 'configureBot'].includes(String(c.kind)))
+        !['delegate', 'assign', 'control', 'progress', 'submit', 'review_worker', 'stopJob', 'watchJob', 'configureWorker', 'configureBot'].includes(String(c.kind)))
     )
       throw new Fault('not_allowed', 403);
     const l = this.ledger;
@@ -565,6 +619,8 @@ export class WorkService {
     const response = l.store.transaction(() => {
       const saved = l.store.reserve(id, sid, hash) as WorkReceipt | undefined;
       if (saved) {
+        if (caller && c.kind === 'configureWorker' && saved.workerId)
+          this.archives.configurable(l.bot(caller.member.id), caller.turnId, saved.workerId);
         if (saved.taskId) l.require(this.actor(sid), saved.taskId);
         return saved;
       }
@@ -635,6 +691,12 @@ export class WorkService {
         const basis = caller?.basedOn ?? refs(c.basedOn) ?? [];
         this.checkSources(sid, basis);
         switch (c.kind) {
+          case 'configureWorker': {
+            check('create', 'workerId', 'profileVersion', 'name', 'title', 'instructions', 'pet', 'tool', 'pinned');
+            if (!caller) throw new Fault('not_allowed', 403);
+            Object.assign(receipt, this.configureWorker(m, caller.turnId, c, id));
+            break;
+          }
           case 'configureBot': {
             check('memberId', 'provider', 'model', 'effort', 'name', 'pet', 'profileVersion', 'title', 'instructions', 'delegation');
             Object.assign(receipt, this.configureBot(m, caller, c));
@@ -798,20 +860,11 @@ export class WorkService {
               throw new Fault('stale_profile',409);
             const before = {...m};
             customize(m, c);
-            reviseProfile(m, profileFields.filter(k => m[k] !== before[k]), 'user', this.clock());
-            if (m.quick && c.name !== undefined) m.autoTitle = false;
-            if (c.tool !== undefined || c.pinned !== undefined) {
-              if (m.role !== 'worker') throw new Fault('not_worker', 409);
-              if (c.tool !== undefined) m.tool = oneOf(c.tool, tools);
-              if (c.pinned !== undefined) {
-                if (typeof c.pinned !== 'boolean' || (m.archived && c.pinned))
-                  throw new Fault('invalid_pin', 409);
-                m.pinned = c.pinned;
-                if (m.pinned) {
-                  m.retire = false;
-                  m.temporary = undefined;
-                }
-              }
+            if (m.role === 'worker') this.workerOptions(m, before, c, 'user');
+            else {
+              if (c.tool !== undefined || c.pinned !== undefined) throw new Fault('not_worker', 409);
+              reviseProfile(m, profileFields.filter(k => m[k] !== before[k]), 'user', this.clock());
+              if (m.quick && c.name !== undefined) m.autoTitle = false;
             }
             l.putMember(m);
             receipt.memberId = m.id;
@@ -2003,7 +2056,11 @@ export class WorkService {
       const m = l.actor(sessionId);
       if (m?.role === 'worker') {
         m.archived = e.type === 'session.archived';
-        if (m.archived) m.pinned = false;
+        if (m.archived && m.pinned) {
+          m.resident = true;
+          m.pinned = false;
+          m.profileVersion = (m.profileVersion ?? 1) + 1;
+        }
         m.retire = false;
         l.putMember(m);
       }

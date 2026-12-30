@@ -450,8 +450,9 @@ function MobileContact({ member: m, group, nested, afterPins }: {
   const teamUnread = folded.reduce((sum, v) => sum + conversationUnread(data.inbox, v), 0);
   const teamPending = folded.reduce((sum, v) => sum + (home.counts.sessions[v.sessionId] ?? 0), 0);
   const count = group?.others.length ?? 0;
-  const teamLabel = count === 1 ? tr('1 位项目成员') : tr('{0} 位项目成员', count);
-  const collapseLabel = count === 1 ? tr('收起其余 1 位成员') : tr('收起其余 {0} 位成员', count);
+  const residents = m.scope.kind === 'private' && !!group;
+  const teamLabel = residents ? tr('常驻 Worker · {0}', count) : count === 1 ? tr('1 位项目成员') : tr('{0} 位项目成员', count);
+  const collapseLabel = residents ? tr('收起常驻 Worker') : count === 1 ? tr('收起其余 1 位成员') : tr('收起其余 {0} 位成员', count);
   const draft = data.drafts[sid];
   const recent = recentPreview(m, data.inbox);
   const prefix = hasDraft(data, sid) ? '' : recent.prefix;
@@ -494,7 +495,8 @@ function MobileContact({ member: m, group, nested, afterPins }: {
     cancel();
     ignoreClick.current = true;
     if (document.hidden) return;
-    open({ kind: m.quick ? 'quick' : 'contact', sessionId: sid });
+    if (m.role === 'worker') open({ kind:'profile', member:m });
+    else open({ kind: m.quick ? 'quick' : 'contact', sessionId: sid });
     reveal(false);
   };
   return (
@@ -629,9 +631,10 @@ function MobileContact({ member: m, group, nested, afterPins }: {
           </span>
         </span>
       </button>
-      {project && group && (
+      {group && (
         <button type="button" className="project-fold" aria-expanded={group.expanded}
-          aria-label={group.expanded ? tr('收起 {0} 的对话', project.name) : tr('展开 {0} 的对话', project.name)}
+          aria-label={group.expanded ? tr('收起 {0} 的对话', project ? project.name : m.name)
+            : tr('展开 {0} 的对话', project ? project.name : m.name)}
           aria-description={[
             teamLabel,
             teamPending > 0 && teamPending + tr(' 项待处理'),
@@ -749,6 +752,11 @@ export function MobileHome({ page, selectPage, overview, active }: {
     if (list) list.scrollTop = positions.current.get(view) ?? 0;
   }, [view]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const foldKey = JSON.stringify(['workerFold', data.account?.instanceId, data.account?.deviceId]);
+  const [openWorkers, setOpenWorkers] = useState(() => {
+    const saved = localStorage.getItem(foldKey);
+    return new Set<string>(saved ? saved.split(',') : []);
+  });
   const rows = mobileConversations(members, home.projects, data.showQuick);
   const unread = unseen(data.inbox);
   const messageUnread = unread + extraMarks(data.inbox, members);
@@ -892,14 +900,19 @@ export function MobileHome({ page, selectPage, overview, active }: {
               />
               <MessageRows order={rows.map(r => r.member.sessionId).join(",")}>
                 {rows.map(({ member, others }, index) => {
-                  const id = member.scope.id;
+                  const resident = member.scope.kind === 'private';
+                  const id = resident ? member.id : member.scope.id;
+                  const shown = resident ? openWorkers : expanded;
                   const group = others.length ? {
-                    others, expanded: expanded.has(id),
-                    toggle: () => setExpanded(prev => {
-                      const next = new Set(prev);
+                    others, expanded: shown.has(id),
+                    toggle: () => {
+                      const next = new Set(shown);
                       if (!next.delete(id)) next.add(id);
-                      return next;
-                    }),
+                      if (resident) {
+                        localStorage.setItem(foldKey, [...next].join(','));
+                        setOpenWorkers(next);
+                      } else setExpanded(next);
+                    },
                   } : undefined;
                   return (
                     <Fragment key={member.sessionId}>

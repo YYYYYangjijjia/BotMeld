@@ -44,6 +44,7 @@ export type Member = {
   lastPet?: Pet;
   tool: Prop;
   pinned: boolean;
+  resident?: true; // Preserve the private notebook boundary across unpin and restore.
   // Personal conversation flag. Exposed in the paired workspace only.
   unreadMark?: string;
   archived: boolean;

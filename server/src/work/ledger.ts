@@ -245,6 +245,8 @@ export class Ledger {
       tool: m.tool,
       displayTool: m.tool === 'auto' ? (job?.prop ?? 'none') : m.tool,
       pinned: m.pinned,
+      resident: m.resident,
+      profileVersion: m.profileVersion ?? 1,
       archived,
       needsHuman,
       pending,

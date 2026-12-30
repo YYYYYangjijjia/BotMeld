@@ -46,7 +46,8 @@ export function workspace(app: Runtime, device = 'server') {
         profileVersion: m.profileVersion ?? 1,
         quick: m.quick,
         ...(m.quick ? app.quick.info(m.sessionId, device) : {}),
-        recent: m.role === 'bot' ? latest(m) : undefined,
+        recent: m.role === 'bot' || (m.scope.kind === 'private' && m.pinned && !m.archived)
+          ? latest(m) : undefined,
       };
     });
   // Direct sessions from before the introduction of managed Bots remain usable.
@@ -75,6 +76,7 @@ export function workspace(app: Runtime, device = 'server') {
     chatEngines: app.chatEngines,
     managedEngines: app.chatEngines,
     workerSelection: app.chatEngines,
+    workerResidency: true,
     managedAttachments: app.chatEngines,
     attachmentLimits: app.uploads.limits,
     attachmentThumbnails: true,

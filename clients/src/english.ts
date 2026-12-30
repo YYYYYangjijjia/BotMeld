@@ -1778,6 +1778,9 @@ export const english = {
   委派任务: 'Delegate task',
   分配执行者: 'Assign task',
   调整任务: 'Update task',
+  '常驻 Worker · {0}': 'Pinned Workers · {0}',
+  '收起常驻 Worker': 'Collapse pinned Workers',
+  '配置 Worker': 'Configure Worker',
   '归档 Worker': 'Archive Worker',
   查看共享板: 'View Shared board',
   更新订阅: 'Update subscription',
@@ -2405,7 +2408,7 @@ export const english = {
   '工作指令会在下次启动此会话的引擎进程时加载。':
     'Instructions load the next time the engine process starts for this session.',
   随身工具: 'Tools',
-  置顶在侧栏: 'Pin to sidebar',
+  '常驻 Worker（置顶在侧栏）': 'Keep Worker pinned in sidebar',
   '新建 Worker': 'New Worker',
   暂停: 'Pause',
   停止本轮: 'Stop this turn',

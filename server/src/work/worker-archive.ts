@@ -64,9 +64,18 @@ export class WorkerArchives {
     const archiveBlocker = worker.archived ? 'already_archived' : this.blocker(worker) ??
       (manages ? undefined : sameScope(actor.scope, worker.scope) ? 'manager_required' : 'read_only');
     return {
+      canConfigure: manages && !worker.archived,
       managerId: manager.id, managerName: manager.name, paused, canArchive: !archiveBlocker, archiveBlocker,
       ...(archiveBlocker === 'manager_required' && { archiveRequiresUserRequest: true }),
     };
+  }
+
+  configurable(actor: Member, turnId: string, id: string) {
+    const worker = this.work.ledger.lookup(id);
+    if (worker?.role !== 'worker' || (worker.routineId && !worker.pinned)) throw new Fault('worker_not_found', 404);
+    this.access(actor, worker.scope, turnId);
+    if (!this.status(actor, worker).canConfigure) throw new Fault('manager_required', 403);
+    return worker;
   }
 
   page(actor: Member, turnId: string, offset: number, members?: Profile[], projectId?: string) {
@@ -81,6 +90,7 @@ export class WorkerArchives {
       .sort((a, b) => Number(a.archived) - Number(b.archived));
     const workers = rows.slice(offset, offset + 24).map(w => ({
       id: w.id, name: w.name, busy: w.busy, archived: w.archived, pinned: w.pinned,
+      profileVersion: w.profileVersion, title: w.title,
       provider: w.provider, model: w.model, effort: w.effort, ...this.status(actor, w),
     }));
     return { workers, nextWorkerOffset: offset + workers.length < rows.length ? offset + workers.length : undefined };
