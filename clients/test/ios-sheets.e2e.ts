@@ -3176,7 +3176,7 @@ test('phone pet survives a held edge, reversal, rapid page changes and gravity',
       for(let j=0;j<1+i%7;j++){
         await frame();
         const x=center();
-        if(!Number.isFinite(x)||x<7||x>innerWidth-7||el.hidden)escaped++;
+        if(!Number.isFinite(x)||x<7||x>innerWidth-7||el.hasAttribute('hidden'))escaped++;
       }
     }
     tilt(0,0);
