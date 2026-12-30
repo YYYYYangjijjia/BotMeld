@@ -3037,7 +3037,24 @@ test('iOS Worker workspace shares the Bot rail gesture and keeps archived notes 
   await page.close();
 });
 
-test('phone pet follows home tabs, respects settings and stays behind sheets and out of chats', async t=>{
+// Static friction depends on acceleration. Driving a fixed distance per
+// *real* paint turns a missed CI frame into a sudden flick. Step just the
+// controlled drag at 16 ms; keep the rapid gestures on the live clock.
+async function gripFrames<T>(page:Page,frames:number,exercise:()=>Promise<T>){
+  const start=Date.now();
+  await page.clock.install({time:start});
+  await page.clock.pauseAt(start+1500);
+  try {
+    const result=exercise();
+    await page.locator('.workspace[data-drag="page"]').waitFor({state:'attached'});
+    await page.clock.runFor(frames*16);
+    return result;
+  } finally {
+    await page.clock.resume();
+  }
+}
+
+test('phone pet follows home tabs, respects settings and stays behind sheets and out of chats', {timeout:45000}, async t=>{
   const s=await connected(t);
   t.after(()=>s.server.close());
   const phone=await phoneFixture(t,s);
@@ -3053,7 +3070,7 @@ test('phone pet follows home tabs, respects settings and stays behind sheets and
   await shot('pet-home');
   // Sample both the rendered position and the deck. A second CSS transition
   // on a button must not leave the sprite behind its collision effects.
-  const offsets=await pet.evaluate(async el=>{
+  const offsets=await gripFrames(page,78,()=>pet.evaluate(async el=>{
     const home=el.closest<HTMLElement>('.mobile-home')!;
     const deck=home.querySelector<HTMLElement>('.mobile-deck')!;
     const shell=home.closest<HTMLElement>('.workspace')!;
@@ -3068,7 +3085,7 @@ test('phone pet follows home tabs, respects settings and stays behind sheets and
     home.style.removeProperty('--swipe');
     delete shell.dataset.drag;
     return result;
-  });
+  }));
   assert.ok(Math.max(...offsets)-Math.min(...offsets)<1,JSON.stringify(offsets));
   await pet.tap();
   const heart=pet.locator('.pocket-heart');
@@ -3144,23 +3161,21 @@ test('phone pet survives a held edge, reversal, rapid page changes and gravity',
   const {page,errors}=await phone(375,667,'inkrose',false);
   const pet=page.locator('.pocket-touch');
   await pet.waitFor();
-  const exercise=await pet.evaluate(async el=>{
+  const contact=await gripFrames(page,115,()=>pet.evaluate(async el=>{
     const home=el.closest<HTMLElement>('.mobile-home')!;
     const shell=home.closest<HTMLElement>('.workspace')!;
-    const tabs=home.querySelectorAll<HTMLButtonElement>('.mobile-tabs button');
     const frame=()=>new Promise(requestAnimationFrame);
     const center=()=>el.getBoundingClientRect().left+21;
     const slot=()=>home.querySelector('.mobile-page:not([inert]) > header > .fill')!.getBoundingClientRect();
-    const tilt=(beta:number,gamma:number)=>window.dispatchEvent(Object.assign(new Event('deviceorientation'),{beta,gamma}));
     const drag=async (px:number)=>{
       home.style.setProperty('--swipe',String(px/home.clientWidth));
       await frame(); await frame(); await frame();
       return center();
     };
+    shell.dataset.drag='page';
     await frame(); await frame();
     const edge=11;
     const limit=slot().right-21;
-    shell.dataset.drag='page';
     const pinned=await drag(-(limit-edge-4));
     const held=await drag(-(limit-edge));
     const pinched=await drag(-(limit-edge+6));
@@ -3174,6 +3189,15 @@ test('phone pet survives a held edge, reversal, rapid page changes and gravity',
     const released=await drag(0);
     home.style.removeProperty('--swipe');
     delete shell.dataset.drag;
+    return {pinned,held,pinched,released,limit};
+  }));
+  const exercise=await pet.evaluate(async el=>{
+    const home=el.closest<HTMLElement>('.mobile-home')!;
+    const tabs=home.querySelectorAll<HTMLButtonElement>('.mobile-tabs button');
+    const frame=()=>new Promise(requestAnimationFrame);
+    const center=()=>el.getBoundingClientRect().left+21;
+    const slot=()=>home.querySelector('.mobile-page:not([inert]) > header > .fill')!.getBoundingClientRect();
+    const tilt=(beta:number,gamma:number)=>window.dispatchEvent(Object.assign(new Event('deviceorientation'),{beta,gamma}));
     let escaped=0;
     for(let i=0;i<72;i++){
       tilt((i*17)%180-90,i%2?75:-68);
@@ -3189,11 +3213,11 @@ test('phone pet survives a held edge, reversal, rapid page changes and gravity',
     tilt(0,0);
     await new Promise(resolve=>setTimeout(resolve,1200));
     const final=center(),bounds=slot();
-    return {pinned,held,pinched,released,limit,escaped,final,left:bounds.left,right:bounds.right};
+    return {escaped,final,left:bounds.left,right:bounds.right};
   });
-  assert.ok(Math.abs(exercise.pinned-11)<1 && Math.abs(exercise.held-11)<1, JSON.stringify(exercise));
-  assert.ok(exercise.pinched<exercise.held && exercise.pinched>7,JSON.stringify(exercise));
-  assert.ok(Math.abs(exercise.released-exercise.limit)<1,JSON.stringify(exercise));
+  assert.ok(Math.abs(contact.pinned-11)<1 && Math.abs(contact.held-11)<1, JSON.stringify(contact));
+  assert.ok(contact.pinched<contact.held && contact.pinched>7,JSON.stringify(contact));
+  assert.ok(Math.abs(contact.released-contact.limit)<1,JSON.stringify(contact));
   assert.equal(exercise.escaped,0);
   assert.ok(exercise.final>=exercise.left && exercise.final<=exercise.right,JSON.stringify(exercise));
   assert.equal(await pet.evaluate(el=>getComputedStyle(el).pointerEvents),'auto');
