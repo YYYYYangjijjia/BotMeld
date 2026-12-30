@@ -645,14 +645,13 @@ class MessageColumn extends Component<{
   }
 }
 
-export function Messages({banner, filter, onHome, bookmarks}: {
-  onHome: boolean;
+export function Messages({banner, filter, bookmarks}: {
   bookmarks: Map<string, Bookmark>;
   banner?: React.ReactNode;
   filter?: MatterFilter;
 }) {
   const ui = useUI();
-  const { data, session, current, client, jumpTo, clearJump } = ui;
+  const { data, session, current, client, jumpTo, clearJump, onHome } = ui;
   const timeline = filter ? filter.timeline : data.timeline,
     selected = filter ? data.selected + ':' + filter.id : data.selected;
   const area = useRef<HTMLDivElement>(null);
@@ -864,10 +863,15 @@ export function Messages({banner, filter, onHome, bookmarks}: {
       else if (clamp) scroll(true);
       else rememberRow(areaNode);
     });
+    const aligned = () => rememberRow(areaNode);
+    areaNode.addEventListener('preview-aligned', aligned);
     observer.observe(areaNode);
     // Markdown, previews and status rows can resize inside a fixed viewport.
     observer.observe(areaNode.firstElementChild!, {box: 'border-box'});
-    return () => observer.disconnect();
+    return () => {
+      areaNode.removeEventListener('preview-aligned', aligned);
+      observer.disconnect();
+    };
   }, [onHome, ui.phone]);
   function takeControl() {
     if (rest.current || jumpTo) {

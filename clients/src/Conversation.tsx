@@ -912,8 +912,8 @@ function Composer({ m, task, answer, topic }: { m: Member; topic?:string; task?:
     </div>
   );
 }
-export function Conversation({banner, onHome, ...controls}: PaneControls & { onHome:boolean; banner?: React.ReactNode }) {
-  const { current, data, session, pending, tasks, answer, show, api, online, open, home, ambient, phone } = useUI();
+export function Conversation({banner, ...controls}: PaneControls & { banner?: React.ReactNode }) {
+  const { current, data, session, pending, tasks, answer, show, api, online, open, home, ambient, phone, onHome } = useUI();
   const { busy, run } = useAction();
   const filter = useMatterThread();
   const m = current!;
@@ -974,7 +974,7 @@ export function Conversation({banner, onHome, ...controls}: PaneControls & { onH
         </div>
       ) : <SessionNotice m={m} />}
       {filter && <MatterBar filter={filter}/>}
-      <Messages key={m.sessionId + ':' + (filter?.id ?? '')} banner={banner} filter={filter} onHome={onHome} bookmarks={bookmarks}/>
+      <Messages key={m.sessionId + ':' + (filter?.id ?? '')} banner={banner} filter={filter} bookmarks={bookmarks}/>
       <div className="composer-area">
         <div className="column">
           {decision && (

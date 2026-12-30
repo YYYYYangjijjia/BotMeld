@@ -174,7 +174,7 @@ function Thumb({ speaker, target, show, album }: {
   speaker: Member; target: ImageTarget; album: Album;
   show: (menu: boolean, tile: HTMLButtonElement) => void;
 }) {
-  const { api, online, client, home, data, say } = useUI();
+  const { api, online, client, home, data, say, onHome } = useUI();
   const { previews, links } = album;
   const reply = useContext(ReplyAlbum);
   const auto = 'path' in target && !!(reply || target.generated);
@@ -195,8 +195,11 @@ function Thumb({ speaker, target, show, album }: {
     if (!before || !tile) return;
     const height = tile.offsetHeight;
     if (height !== before.height && before.log.scrollTop > 0 &&
-        tile.getBoundingClientRect().top + before.height <= before.log.getBoundingClientRect().top)
+        tile.getBoundingClientRect().top + before.height <= before.log.getBoundingClientRect().top) {
       before.log.scrollTop += height - before.height;
+      // The list's resize observation must not compensate a second time.
+      before.log.dispatchEvent(new Event('preview-aligned'));
+    }
     before.height = height;
     if (tile.querySelector('img')?.complete) anchor.current = undefined;
   }
@@ -231,6 +234,8 @@ function Thumb({ speaker, target, show, album }: {
     const local = 'file' in target ? client.sentPicture(target.file.id) : undefined;
     const tile = el.current!;
     const log = tile.closest('.bubbles');
+    // The cached phone transcript has no visible viewport until restored.
+    if (onHome && log) return;
     const eager = local || requested || tile.closest('[data-preload-images]');
     // The transcript clips the page viewport. Expand the actual scroll root
     // even on WebKit versions without nested scrollMargin support.
@@ -293,7 +298,7 @@ function Thumb({ speaker, target, show, album }: {
       cancel?.();
       observer.disconnect();
     };
-  }, [online, api, speaker.id, imageKey(target), album, requested, data.account, data.scopeVersion, attempt]);
+  }, [online, api, speaker.id, imageKey(target), album, requested, data.account, data.scopeVersion, attempt, onHome]);
   const upload = 'file' in target;
   const placeholder = (upload || auto) && (failed || !preview)
     ? !online ? 'offline' : failed ? 'retry' : waiting ? 'download' : 'loading'

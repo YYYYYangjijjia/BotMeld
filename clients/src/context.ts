@@ -141,6 +141,7 @@ export const themes = [
 export type Theme = typeof themes[number][0];
 type Workspace = {
   phone: boolean;
+  onHome: boolean;
   directory?: ReturnType<typeof import('./directoryOrder.ts').useDirectoryOrder>;
   ambient?: ReturnType<typeof import('./Ambient.tsx').useAmbient>;
   titlePet?: { pocket?: {size:number;tilt:boolean;change(size:number,tilt:boolean):void}; enabled: boolean; set(enabled: boolean): void };
