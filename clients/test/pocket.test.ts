@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {arcHeight,departure,gravity,carry,stepPocket} from '../src/pocketPhysics.ts';
+import {arcHeight,departure,landing,gravity,carry,stepPocket} from '../src/pocketPhysics.ts';
 
 test('phone pet crosses tabs with retained momentum, never a centre target',()=>{
   const p={x:112,y:0,vx:-100,vy:0,roll:0};
@@ -114,4 +114,23 @@ test('a faster swipe keeps a larger impulse through the pressure hold',()=>{
   assert.ok(impulse(3)>=540);
   assert.ok(impulse(25)>impulse(3)+80);
   assert.ok(impulse(150)<=840);
+});
+
+test('landing keeps horizontal velocity through page motion until the opposite header stop',()=>{
+  const lane={min:110,max:220,height:8};
+  const flat={x:0,y:0};
+  for(const sign of [-1,1]){
+    const p={x:sign>0?111:219,y:0,vx:sign*580,vy:0,roll:0};
+    const target=landing(p.x,[lane],375,11,true);
+    assert.equal(target,lane);
+    const source=departure(target!);
+    const hits:number[]=[];
+    const tick=(dx:number)=>carry(p,source,dx,375,11,1/60,flat,(_,side)=>hits.push(side));
+    const start=p.x;
+    tick(10);
+    assert.ok((p.x-start-10)*sign>8 && p.vx*sign>550);
+    for(let i=0;i<18;i++) tick(0);
+    assert.deepEqual(hits,[sign]);
+    assert.ok(p.vx*sign<0 && p.x>120 && p.x<230);
+  }
 });

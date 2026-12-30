@@ -19,6 +19,22 @@ export function departure(lane:Lane) {
   return {...lane,offset:0,speed:0,pressure:0,held:0,side:0};
 }
 
+// Use the rendered slots, not the selected tab. During one continuous
+// drag the user can land and take off again without ever lifting a finger.
+export function landing(x:number, slots:Lane[], width:number, radius:number, airborne:boolean) {
+  let closest:Lane|undefined, distance=Infinity;
+  for (const slot of slots) {
+    const min=Math.max(radius,slot.min),max=Math.min(width-radius,slot.max);
+    if (min>max) continue;
+    const gap=Math.max(min-x,x-max,0);
+    if(gap===0)return slot;
+    if(gap<distance){closest=slot;distance=gap;}
+  }
+  // A reversal can leave the ball in a gap between two headers. Guide it
+  // back in after the arc, without snapping its position to the next slot.
+  return airborne ? undefined : closest;
+}
+
 export function carry(p:Ball, source:ReturnType<typeof departure>, delta:number, width:number,
   radius:number, dt:number, g:{x:number;y:number}, hit:Hit) {
   // Remember the approach, including a flick followed by stationary

@@ -3195,3 +3195,49 @@ test('phone pet survives a held edge, reversal, rapid page changes and gravity',
   assert.deepEqual(errors,[]);
   await page.close();
 });
+
+test('phone pet reattaches to each landing page without waiting for pointerup', {timeout:45000}, async t=>{
+  const s=await connected(t);
+  t.after(()=>s.server.close());
+  const phone=await phoneFixture(t,s);
+  const {page,errors}=await phone(375,667,'inkrose',false);
+  const pet=page.locator('.pocket-touch');
+  await pet.waitFor();
+  const trace=await pet.evaluate(async el=>{
+    const home=el.closest<HTMLElement>('.mobile-home')!;
+    const shell=home.closest<HTMLElement>('.workspace')!;
+    const frame=()=>new Promise(requestAnimationFrame);
+    const move=async(dx:number)=>{
+      home.style.setProperty('--swipe',String(dx/home.clientWidth));
+      await frame(); await frame(); await frame();
+      return el.getBoundingClientRect().left+21;
+    };
+    const settle=()=>new Promise(resolve=>setTimeout(resolve,2300));
+    await frame(); await frame();
+    shell.dataset.drag='projects';
+    const result=[];
+    for(let i=0;i<2;i++){
+      await move(-362);
+      await settle();
+      const first=await move(-362);
+      const next=await move(-310);
+      result.push([first,next]);
+      for(let j=0;j<3;j++) {await move(-180);await move(-325);}
+      await move(-12);
+      await settle();
+      const back=await move(-12);
+      const again=await move(-62);
+      result.push([back,again]);
+    }
+    await move(0);
+    home.style.removeProperty('--swipe');
+    delete shell.dataset.drag;
+    return result;
+  });
+  for (const [i,row] of trace.entries()){
+    const delta=row[1]!-row[0]!;
+    assert.ok(Math.abs(delta-(i%2===0?52:-50))<8,JSON.stringify(trace));
+  }
+  assert.deepEqual(errors,[]);
+  await page.close();
+});

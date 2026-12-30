@@ -3,7 +3,7 @@ import {tr} from './locale.ts';
 import {PetBody,PetHeart} from './TitlePet.tsx';
 import {clamp} from './titlePhysics.ts';
 import {impact,clearImpacts,petFlash} from './petImpact.ts';
-import {arcHeight,carry,departure,gravity,stepPocket,type Ball} from './pocketPhysics.ts';
+import {arcHeight,carry,departure,landing,gravity,stepPocket,type Ball} from './pocketPhysics.ts';
 import {onPhoneBackground} from './usePhoneSwipe.ts';
 import './pocketPet.css';
 
@@ -97,14 +97,19 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     }else if(reduce.matches || (!moving&&!travelling&&!detached&&!p.vx&&!drag)){
       p.x=clamp(p.x,lane.min,lane.max);
     }
-    // A finger can still be holding the deck after release. Reinstate the
-    // incoming stops once the ball is inside its visible header.
     receiving=undefined;
-    if(detached&&travelling){
-      const target=slots[clamp(Math.round(-offset/width),0,slots.length-1)]!.getBoundingClientRect();
-      const min=Math.max(radius,target.left-origin.left+inset);
-      const max=Math.min(width-radius,target.right-origin.left-inset);
-      if(p.x>=min&&p.x<=max)receiving={min,max,height:lane.height};
+    if(detached&&travelling&&!contact){
+      const target=landing(p.x,slots.map(s=>{
+        const r=s.getBoundingClientRect();
+        return {min:r.left-origin.left+inset,max:r.right-origin.left-inset,height:lane.height};
+      }),width,radius,time-bounceAt<330);
+      if(target){
+        receiving={...target,min:Math.max(radius,target.min),max:Math.min(width-radius,target.max)};
+        if(p.x>=receiving.min&&p.x<=receiving.max){
+          source=departure(target);
+          detached=false;
+        }
+      }
     }
     moving=travelling||!!source;
     if (!moving) detached=false;
@@ -120,7 +125,7 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     if(contact){bounceAt=now;direction=Math.sign(p.vx);}
     if(!drag&&!reduce.matches&&!contact){
       if(!moving) stepPocket(p,lane,g,dt,strike);
-      else if(detached) stepPocket(p,receiving??{...lane,min:radius,max:width-radius},g,dt,strike);
+      else if(detached||receiving) stepPocket(p,receiving??{...lane,min:radius,max:width-radius},g,dt,strike);
       dx*=Math.exp(-18*dt);dy*=Math.exp(-18*dt);
     }
     const flight=moving || p.x<lane.min-1 || p.x>lane.max+1;
