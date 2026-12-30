@@ -2228,7 +2228,9 @@ test('iOS project panels return by level and sheets stay selectable only where i
   await s.chat('notes', '会议笔记');
   const phone = await phoneFixture(t,s);
   for (const [width, height] of [[375,667], [393,852], [320,568], [430,932]]) {
-    const at = Date.now()+150;
+    // All five reminders must still be in the future at insertion, even on
+    // a busy runner. Wait for the real due time before sweeping as usual.
+    const at = Date.now()+1500;
     const timers = ['核对表格', '整理报告', '核实时间', '检查合成帧边缘清晰度，记录异常帧编号。', '查看实验结果'].map((text,i) =>
       s.app.work.board.command({kind:'remind',id:'phoneTimer'+width+'t'+i,sessionId:project.sessionId,mode:'alert',text,at,
         ...(i===3 && {title:'合成帧边缘清晰度复核'})}));
@@ -3054,20 +3056,13 @@ async function gripFrames<T>(page:Page,frames:number,exercise:()=>Promise<T>){
   }
 }
 
-test('phone pet follows home tabs, respects settings and stays behind sheets and out of chats', {timeout:45000}, async t=>{
+test('phone pet tracks a slow swipe within one pixel', {timeout:45000}, async t=>{
   const s=await connected(t);
   t.after(()=>s.server.close());
   const phone=await phoneFixture(t,s);
-  const a=s.cmd('alice','bot',{name:'Alice'});
-  await s.chat(a.sessionId,'Hello');
-  await until(()=>s.replies(a.sessionId).at(-1)?.status==='complete');
-  const {page,shot,errors}=await phone(375,667,'inkrose',false);
+  const {page,errors}=await phone(375,667,'inkrose',false);
   const pet=page.locator('.pocket-touch');
-  const tabs=page.locator('.mobile-tabs button');
   await pet.waitFor();
-  const size=()=>pet.locator('.pet-body').evaluate(el=>Math.round(parseFloat(el.style.width)*82/108));
-  assert.equal(await size(),22);
-  await shot('pet-home');
   // Sample both the rendered position and the deck. A second CSS transition
   // on a button must not leave the sprite behind its collision effects.
   const offsets=await gripFrames(page,78,()=>pet.evaluate(async el=>{
@@ -3087,6 +3082,24 @@ test('phone pet follows home tabs, respects settings and stays behind sheets and
     return result;
   }));
   assert.ok(Math.max(...offsets)-Math.min(...offsets)<1,JSON.stringify(offsets));
+  assert.deepEqual(errors,[]);
+  await page.close();
+});
+
+test('phone pet follows home tabs, respects settings and stays behind sheets and out of chats', {timeout:45000}, async t=>{
+  const s=await connected(t);
+  t.after(()=>s.server.close());
+  const phone=await phoneFixture(t,s);
+  const a=s.cmd('alice','bot',{name:'Alice'});
+  await s.chat(a.sessionId,'Hello');
+  await until(()=>s.replies(a.sessionId).at(-1)?.status==='complete');
+  const {page,shot,errors}=await phone(375,667,'inkrose',false);
+  const pet=page.locator('.pocket-touch');
+  const tabs=page.locator('.mobile-tabs button');
+  await pet.waitFor();
+  const size=()=>pet.locator('.pet-body').evaluate(el=>Math.round(parseFloat(el.style.width)*82/108));
+  assert.equal(await size(),22);
+  await shot('pet-home');
   await pet.tap();
   const heart=pet.locator('.pocket-heart');
   await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.pocket-heart')!).opacity)>.7);
