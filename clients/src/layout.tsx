@@ -288,7 +288,15 @@ export function useVisualViewport() {
         chat = document.querySelector('[data-phone-view=chat] > .stage:not([inert]) #message')?.closest('.chat') ?? null;
         if (chat) clear();
       }
-      android = (event as CustomEvent).detail;
+      const detail: {height:number; done:boolean} = (event as CustomEvent).detail;
+      // With a fast keyboard a newly opened sheet may still be sliding up
+      // at the final IME inset. End only its entrance at that handoff.
+      if (detail.done && detail.height < innerHeight) {
+        const sheet = document.activeElement?.closest('dialog.sheet[open]');
+        for (const animation of sheet?.getAnimations() ?? [])
+          if (animation instanceof CSSAnimation && animation.animationName === 'sheetSlideUp') animation.finish();
+      }
+      android = detail;
       clearTimeout(expiry);
       // A rotation or suspended native animation can skip its last resize.
       expiry = window.setTimeout(() => {
