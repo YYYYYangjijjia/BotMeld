@@ -35,11 +35,11 @@ function tools(app: Runtime, session: string) {
 }
 
 test('memory_index exposes only opted-in snippets via live Codex RPC and respects private owner scope', async (t) => {
-  const { cmd, app, script, chat, replies } = team(t);
+  const { cmd, app, script, chat, replies, task, worker: executor } = team(t);
   cmd('alice', 'bot', { name: 'Alice' });
   cmd('bob', 'bot', { name: 'Bob' });
   cmd('room', 'chat', { name: '独立' });
-  const worker = cmd('alice', 'worker', { name: 'worker' });
+  const worker = executor(task('alice', 'temporary'));
   app.notes.save({ ...alice, text: 'private' });
   const text = '项目列表' + 'x'.repeat(300);
   const shared = app.notes.save({ ...alice, text, visibility: 'scope' });
@@ -211,7 +211,12 @@ test('project memory writes bind one instruction to one note and recheck the sou
   await assert.rejects(stale.run({ text: 'updated' }, signal), /stale_turn/);
   const worker = cmd(sessionId, 'worker', { name: 'Worker' });
   await assert.rejects(
-    app.notes.writer(tools(app, worker.sessionId).state, direct).run({ text }, signal),
+    app.notes.writer(tools(app, worker.sessionId).state, direct).run({ text, scope: 'project' }, signal),
+    /invalid_scope/,
+  );
+  const temporary = cmd(sessionId, 'delegate', { title:'Work', brief:'Read' });
+  await assert.rejects(
+    app.notes.writer(tools(app, app.work.ledger.member(temporary.workerId!).sessionId).state, direct).run({ text }, signal),
     /stale_turn/,
   );
   assert.equal(app.notes.list(project).items.length, 0);
@@ -224,7 +229,8 @@ test('permanent Bots write only their own memory, propose, undo and respect late
   const global = cmd('alice', 'bot', { name:'Alice' });
   const lead = cmd('home','project',{...project,name:'Study'});
   const peer = cmd(lead.sessionId,'bot',{...project,name:'Bob'});
-  for (const {sessionId,memberId} of [global, lead, peer]) {
+  const worker = cmd(global.sessionId, 'worker', { name: 'Resident' });
+  for (const {sessionId,memberId} of [global, lead, peer, worker]) {
     const feed = () => timeline(app,sessionId,0,80).memoryProposals!;
     const who = { botId:memberId };
     const notes = () => app.notes.list(who).items;
@@ -775,6 +781,66 @@ test('installation reset runs once and preserves subsequent edits and existing n
   assert.equal(app.notes.list(alice).items[0]!.text,'retained');
 });
 
+test('resident personal memory survives reuse without sharing with siblings, owner or task organizer', async t => {
+  const { app, l, cmd, worker, task } = team(t);
+  cmd('alice', 'bot', { name: 'Alice' });
+  const first = cmd('alice', 'worker', { name: 'A' });
+  const second = cmd('alice', 'worker', { name: 'B' });
+  const subject = { botId: first.workerId };
+  const view = () => app.notes.list({ ...subject, details: '1' });
+  const remember = (botId: string, text: string) =>
+    app.notes.save({ botId, text, visibility: 'scope', core: true });
+  remember('alice', 'owner');
+  remember(first.workerId!, 'A');
+  remember(second.workerId!, 'B');
+  app.notes.save({ ...subject, text: 'hidden' });
+  assert.equal(view().memberIndex, true);
+  assert.equal(view().dream, undefined);
+  assert.throws(() => app.notes.save({ ...subject, id: 'try', action: 'dream' }), /invalid_scope/);
+  const caller = tools(app, first.sessionId);
+  const previews = async (session: string) => (await tools(app, session).index()).map(r => r.preview);
+  assert.deepEqual(await previews(first.sessionId), ['A']);
+  assert.deepEqual(await previews(second.sessionId), ['B']);
+  assert.deepEqual(await previews('alice'), ['owner']);
+  const [hit] = await caller.index();
+  assert.equal(await caller.read(hit!.handle), 'A');
+  await assert.rejects(tools(app, second.sessionId).read(hit!.handle), /memory_unavailable/);
+  const m = l.member(first.workerId!);
+  l.store.transaction(() => l.putMember({ ...m, pinned: false, resident: true }));
+  assert.deepEqual(await previews(first.sessionId), ['A']);
+  const taskId = task('alice', 'Research', 'Read', { workerId: first.workerId });
+  assert.equal(worker(taskId).id, first.workerId);
+  caller.state.active!.taskId = taskId;
+  app.notes.save({ ...subject, taskId, text: 'temporary', visibility: 'scope' });
+  assert.deepEqual((await caller.index()).map(r => r.preview).sort(), ['A', 'temporary']);
+  caller.state.active!.taskId = 'other';
+  await assert.rejects(caller.read(hit!.handle), /memory_unavailable/);
+  assert.deepEqual(view().items.map(n => n.text).sort(), ['A', 'hidden']);
+});
+
+test('a foreign project assignment cannot retrieve or write a resident Worker’s personal notes', async t => {
+  const { app, l, cmd } = team(t);
+  const lead = cmd('home', 'project', { ...project, name: 'Project' });
+  const peer = cmd(lead.sessionId, 'bot', { ...project, name: 'Peer' });
+  const w = cmd(lead.sessionId, 'worker', { name: 'Desk' });
+  const m = l.member(w.memberId!);
+  app.notes.save({ ...project, text: 'shared', visibility: 'scope' });
+  app.notes.save({ botId: m.id, text: 'local', visibility: 'scope' });
+  const caller = tools(app, m.sessionId);
+  const [hit] = await caller.index({query:'local'});
+  assert.equal(await caller.read(hit!.handle), 'local');
+  // Model an existing assignment even if a newer client prevents selecting this target.
+  l.db.prepare('INSERT INTO tasks(id,scope,number,executor,open,seq,data) VALUES(?,?,?,?,1,1,?)')
+    .run('foreign', 'project:p', 1, m.id, JSON.stringify({
+      id:'foreign', ownerId:peer.memberId, executorId:m.id, scope:m.scope, status:'running',
+    }));
+  caller.state.active!.taskId = 'foreign';
+  await assert.rejects(caller.read(hit!.handle), /memory_unavailable/);
+  assert.deepEqual((await caller.index()).map(r => r.preview), ['shared']);
+  const writer = app.notes.writer(caller.state, () => { throw new Error('unexpected source lookup'); });
+  await assert.rejects(writer.run({scope:'self', text:'update'}, new AbortController().signal), /stale_turn/);
+});
+
 test('Worker automatic notes use confirmed human interventions for only one active assignment', async (t) => {
   let now = 1_000_000_000;
   const { app, l, cmd } = team(t,{ clock:()=>now,dreamDefaults:{crossEngine:true} });
@@ -830,9 +896,9 @@ test('Worker automatic notes use confirmed human interventions for only one acti
 });
 
 test('owner reads count once per turn across handles, without touching recency, privacy or undo', async t => {
-  const { cmd, app, l } = team(t);
+  const { cmd, app, l, task, worker: executor } = team(t);
   cmd('alice', 'bot', { name: 'Alice' });
-  const worker = cmd('alice', 'worker', { name: 'Assistant' });
+  const worker = executor(task('alice', 'temporary'));
   const view = () => app.notes.list(alice).items.find(n => n.customTitle)!;
   const { memoryId } = app.notes.save({ ...alice, title:'Review', text:'body', tags:'one，two,one', visibility:'scope' });
   app.notes.save({ ...alice, text:'Review private' });

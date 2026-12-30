@@ -1,6 +1,6 @@
 import { targetOf } from './threads.ts';
 import { History, restricted } from './history.ts';
-import { membership } from './recall.ts';
+import { membership, residentAccess } from './recall.ts';
 import { Fault } from './common.ts';
 import { relative, resolve } from 'node:path';
 import { binding, Handoffs, type Change, type Target } from './handoff.ts';
@@ -76,7 +76,7 @@ export class Continuity {
         : '';
     if (notice) return changesToFolders;
     const core =
-      direct && m.role === 'bot' && !m.quick && !m.archived && !flight.taskId
+      direct && (m.role === 'bot' || residentAccess(l, m)) && !m.quick && !m.archived && !flight.taskId
         ? this.notes.core(m, key, flight)
         : '';
     // As for explicit memory reads, the answer may quote a later-revoked note.

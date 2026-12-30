@@ -6,7 +6,7 @@ import type { Entry, State } from './store.ts';
 import type { Independent } from './independent.ts';
 import { localTool } from './work/tools.ts';
 import { coreBudget, coreText, Dreams } from './dreams.ts';
-import { membership, memoryTools, noteTitle, visibility, workerMemory, type Note } from './recall.ts';
+import { membership, memoryTools, noteTitle, residentAccess, residentWorker, visibility, workerMemory, type Note } from './recall.ts';
 import { restricted } from './history.ts';
 
 // At most one member and one project scope. The serialized bound also
@@ -126,7 +126,7 @@ export class Notes {
     return row && JSON.parse(String(row.data));
   }
   private available(m: Member, p: Proposal) {
-    if (m.role !== 'bot' || m.quick || m.departure || m.archived || m.id !== p.botId ||
+    if ((m.role === 'worker' && (!p.self || !residentWorker(m))) || m.quick || m.departure || m.archived || m.id !== p.botId ||
         (m.scope.kind === 'project' ? m.scope.id !== p.projectId : !p.self || p.projectId !== undefined)) return false;
     try {
       return membership(this.ledger, m) === p.epoch;
@@ -153,7 +153,7 @@ export class Notes {
   }
   page(session: string, messages: { id: string; version: number; withdrawn?: boolean; source: string }[]) {
     const m = this.ledger.actor(session);
-    if (!m || m.role !== 'bot' || m.quick) return [];
+    if (!m || m.quick || (m.role === 'worker' && !residentWorker(m))) return [];
     return messages.flatMap(msg => {
       if (msg.source !== 'user' || msg.withdrawn) return [];
       const p = this.proposal(session, writeIds(session, msg.id, msg.version).command);
@@ -244,7 +244,7 @@ export class Notes {
     const { db, store } = this.ledger;
     return localTool(
       'memory_write',
-      'Save a requested fact or preference. scope=self for this Bot, project only for shared project decisions. For edits pass memoryId and version from memory_read. Use review=true for suggestions or uncertainty. Only saved means written. On pending use the confirmation card. No secrets or grants.',
+      'Save a requested fact or preference. scope=self for this Bot or resident Worker in direct chat. Only project Bots may write shared decisions. For edits pass memoryId and version from memory_read. Use review=true for suggestions or uncertainty. Only saved means written. On pending use the confirmation card. No secrets or grants.',
       {
         scope: { type: 'string', enum: ['self', 'project'] },
         title: { type: 'string', maxLength: 48, description: 'Optional short title for self memory only.' },
@@ -265,19 +265,20 @@ export class Notes {
             turn?.phase !== 'running' ||
             turn.silent ||
             turn.taskId ||
-            bot?.role !== 'bot' ||
+            !bot || (bot.role === 'worker' && !residentAccess(this.ledger, bot)) ||
             bot.quick ||
             bot.archived ||
             bot.departure ||
             this.work.board.routines.scope(bot, turn.turnId)
           )
             throw new Fault('stale_turn', 409);
+          if (bot.role === 'worker' && args.scope === 'project') throw new Fault('invalid_scope', 400);
           const source = direct();
           if (source.indirect || source.ref.sessionId !== state.id || source.turnId !== turn.turnId)
             throw new Fault('explicit_intent_required', 403);
           const projectId = bot.scope.kind === 'project' ? bot.scope.id : undefined;
           // Pre-upgrade project tools omitted scope. Never infer a project for a global Bot.
-          const self = args.scope === 'self' || (!projectId && args.scope === undefined);
+          const self = bot.role === 'worker' || args.scope === 'self' || (!projectId && args.scope === undefined);
           if (!self && !projectId) throw new Fault('invalid_scope', 400);
           return { botId: bot.id, projectId, self, epoch: membership(this.ledger, bot), source };
         };
@@ -383,7 +384,7 @@ export class Notes {
   core(m: Member, target: string, flight: NonNullable<State['flight']>) {
     const { db } = this.ledger;
     const member = 'bot:' + m.id;
-    const project = m.scope.kind === 'project' ? 'project:' + m.scope.id : '';
+    const project = m.role === 'bot' && m.scope.kind === 'project' ? 'project:' + m.scope.id : '';
     const rows = db
       .prepare(
         `SELECT id,scope,version,text,origin FROM notes
@@ -421,7 +422,12 @@ export class Notes {
       const p = this.ledger.project(safeId(input.projectId));
       return { scope: 'project:' + p.id, sid: this.ledger.bot(p.coordinatorId).sessionId };
     }
-    const b = this.ledger.bot(safeId(input.botId));
+    const b = this.ledger.member(safeId(input.botId));
+    if (b.quick || (b.role === 'worker' && !residentWorker(b))) throw new Fault('bot_required', 409);
+    if (b.role === 'worker') {
+      membership(this.ledger, b);
+      return { scope: 'bot:' + b.id, sid: b.sessionId, resident: true };
+    }
     if (this.ledger.removedScope(b.scope)) throw new Fault('memory_unavailable', 403);
     return { scope: 'bot:' + b.id, sid: b.sessionId };
   }
@@ -467,7 +473,7 @@ export class Notes {
       memberIndex: input.details === '1' && scope.startsWith('bot:') ? true : undefined,
       epoch,
       coreBudget: epoch === undefined && input.details === '1' ? coreBudget : undefined,
-      dream: epoch === undefined && input.details === '1' ? this.dreams.list(target) : undefined,
+      dream: epoch === undefined && input.details === '1' && !('resident' in target) ? this.dreams.list(target) : undefined,
     };
   }
   save(input: unknown): { ok: boolean; memoryId?: string } {
@@ -500,6 +506,7 @@ export class Notes {
     const global = input.action === 'batchSchedule' ||
       (input.action === 'organizer' && input.botId === undefined && input.projectId === undefined);
     const target = global ? { scope: 'dream:policy', sid: 'server' } : this.target(input);
+    if ('resident' in target && input.action !== undefined) throw new Fault('invalid_scope', 400);
     const { scope, sid } = target;
     const cmd = input.id === undefined && input.action === undefined ? undefined : deviceCommand(input.id);
     const creating = input.memoryId === undefined;

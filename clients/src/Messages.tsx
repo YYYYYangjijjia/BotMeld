@@ -1096,7 +1096,7 @@ function TextProposal({ title, scope, previous, text, outdated, confirm, resolve
 }
 
 function MemoryProposal({ message }: { message: Message }) {
-  const { data, home, api, client, showProject, showBot, online } = useUI();
+  const { data, home, api, client, showProject, showBot, online, open } = useUI();
   const { busy, run } = useAction();
   const p = data.timeline?.memoryProposals?.find(v => v.messageId === message.id && v.sourceVersion === message.version);
   if (!p || p.status === 'dismissed') return null;
@@ -1113,13 +1113,15 @@ function MemoryProposal({ message }: { message: Message }) {
       <button className="link" onClick={() => showProject(project, 'memory')}>{tr('查看项目记忆')}</button>
     </> : <>
       <span><Check size={14} aria-hidden /> {p.target ? tr('已修改成员记忆') : tr('已写入成员记忆')} · v{(p.target?.version ?? 0) + 1}</span>
-      <button className="link" onClick={() => showBot(bot, 'memory')}>{tr('查看成员记忆')}</button>
+      <button className="link" onClick={() => bot.role === 'worker'
+        ? open({ kind: 'residentNotes', botId: bot.id }) : showBot(bot, 'memory')}>{tr('查看成员记忆')}</button>
       {p.current && <button className="link" disabled={!online || busy}
         onClick={() => void run(() => decide('undo').finally(() => client.invalidateTimeline()))}>{tr('撤销更改')}</button>}
     </>}
   </div>;
   const audience = project ? project.name + ' · ' + tr('项目成员可检索')
-    : bot.scope.kind === 'private' ? tr('此助手和私有 Worker 可检索') : tr('仅此成员可检索');
+    : bot.role === 'worker' || bot.scope.kind !== 'private' ? tr('仅此成员可检索')
+    : home.workerResidency ? tr('此助手和临时 Worker 可检索') : tr('此助手和私有 Worker 可检索');
   return <TextProposal key={p.id}
     title={project ? (p.target ? tr('修改项目记忆') : tr('新增项目记忆'))
       : (p.target ? tr('修改成员记忆') : tr('新增成员记忆'))}

@@ -208,7 +208,7 @@ test('iOS member memory uses the personal scope and supports confirmation and un
     const {page,errors} = await phone(global?375:393,global?667:852,'inkrose',!global);
     await page.locator('.mobile-record').filter({hasText:global?'Alice':'Piper'}).tap();
     const card = page.locator('main .change-proposal');
-    await card.getByText(global?'Alice · 此助手和私有 Worker 可检索':'Piper · 仅此成员可检索').waitFor();
+    await card.getByText(global?'Alice · 此助手和临时 Worker 可检索':'Piper · 仅此成员可检索').waitFor();
     await card.getByRole('button',{name:'确认保存'}).tap();
     const receipt = page.locator('main .agreement').filter({hasText:'已写入成员记忆'});
     await receipt.getByRole('button',{name:'查看成员记忆'}).waitFor();
@@ -220,6 +220,35 @@ test('iOS member memory uses the personal scope and supports confirmation and un
     assert.deepEqual(errors,[]);
     await page.close();
   }
+});
+
+test('iOS resident Worker receipt opens its own searchable notes independently of the manager', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const phone = await phoneFixture(t, s);
+  const alice = s.cmd('alice', 'bot', { name: 'Alice' });
+  await s.chat(alice.sessionId, '状态');
+  await until(() => s.replies(alice.sessionId).at(-1)?.status === 'complete');
+  const first = s.cmd(alice.sessionId, 'worker', { name: 'Desk A' });
+  const second = s.cmd(alice.sessionId, 'worker', { name: 'Desk B' });
+  s.app.notes.save({ botId: alice.memberId, text: 'Manager only', visibility: 'scope' });
+  s.app.notes.save({ botId: second.memberId, text: 'Sibling only', visibility: 'scope' });
+  await request(s.admin, '/messages', { sessionId: first.sessionId, id: 'remember',
+    text: 'Test tool:' + JSON.stringify({tool:'memory_write',args:{scope:'self',text:'每周五复核'}}) });
+  await until(() => s.replies(first.sessionId).length > 0 && !s.state(first.sessionId)?.active);
+  const { page, errors } = await phone(375,667,'inkrose',true);
+  await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+  await page.locator('.phone-head .who').tap();
+  await page.locator('.rail-card').filter({hasText:'Desk A'}).tap();
+  await page.getByRole('button', {name:'查看成员记忆'}).tap();
+  const notes = page.locator('.notes:visible');
+  await notes.locator('.member-note summary').tap();
+  await notes.getByText('仅此成员可检索', {exact:true}).waitFor();
+  assert.equal(await notes.locator('.member-note').count(), 1);
+  assert.match(await notes.innerText(), /每周五复核/);
+  assert.doesNotMatch(await notes.innerText(), /Manager only|Sibling only/);
+  assert.deepEqual(errors, []);
+  await page.close();
 });
 
 test('iOS chat proposals show the exact project draft and resolve with one tap', async t => {

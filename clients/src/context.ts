@@ -91,6 +91,7 @@ export type Sheet =
   | { kind: 'protectedServices'; controls: React.RefObject<import('./ProtectedServices.tsx').ProtectionControls | null> }
   | { kind: 'compaction'; memberId?: string; projectId?: string }
   | { kind: 'dreamPolicy'; projectId?: string }
+  | { kind: 'residentNotes'; botId: string }
   | { kind: 'workerNotes'; botId: string; taskId: string }
   | { kind: 'harness'; memberId?: string; projectId?: string }
   | { kind: 'petStudio'; pet: Member['pet']; prop?: Prop; apply: (pet: Member['pet']) => void }

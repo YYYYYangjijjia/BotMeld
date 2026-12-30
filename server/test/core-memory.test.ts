@@ -75,6 +75,23 @@ test('scheduled and Worker turns do not auto-load. A revoked project cannot be r
   assert.equal(prep(joined, 'blocked'), '');
 });
 
+test('idle resident Workers receive only their own core in a direct conversation', async (t) => {
+  const { app, cmd, chat, state, replies } = team(t);
+  cmd('alice', 'bot', { name: 'Alice' });
+  const a = cmd('alice', 'worker', { name: 'A' });
+  const b = cmd('alice', 'worker', { name: 'B' });
+  app.notes.save({ ...alice, ...visible, text: 'owner-only' });
+  app.notes.save({ botId: a.memberId, ...visible, text: 'desk-a' });
+  app.notes.save({ botId: b.memberId, ...visible, text: 'desk-b' });
+  for (const {sessionId} of [a, b]) {
+    await chat(sessionId, 'hello');
+    await until(() => !!replies(sessionId).length && !state(sessionId)?.active);
+    const response = replies(sessionId).at(-1)!.text;
+    assert.match(response, sessionId === a.sessionId ? /desk-a/ : /desk-b/);
+    assert.doesNotMatch(response, sessionId === a.sessionId ? /desk-b|owner-only/ : /desk-a|owner-only/);
+  }
+});
+
 test('core revision waits for an input receipt, survives restart, and reloads after rotation', async (t) => {
   const { app, l, cmd, root, store } = team(t);
   cmd('alice', 'bot', { name: 'Alice' });

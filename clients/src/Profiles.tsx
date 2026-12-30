@@ -7,6 +7,7 @@ import { NativeControls, NativeHistory } from './NativeContext.tsx';
 import { useState, type ReactNode } from 'react';
 import {
   Archive,
+  BookOpen,
   ArrowRight,
   CirclePlus,
   FolderPlus,
@@ -669,6 +670,12 @@ export function ProfileEditor({ page }: { page: ProfilePage }) {
       )}
       {m && (
         <div className="wrap">
+          {worker && (m.pinned || m.resident) && home.workerResidency && (
+            <button type="button" className="secondary" onClick={() => open({ kind: 'residentNotes', botId: m.id })}>
+              <BookOpen size={15} />
+              {tr('成员记忆')}
+            </button>
+          )}
           {!worker && !m.quick && (
             <button type="button" className="secondary" onClick={() => open({ kind: 'newWorker', bot: m })}>
               <UserPlus size={15} />

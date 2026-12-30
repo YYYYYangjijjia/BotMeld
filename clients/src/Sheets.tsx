@@ -80,6 +80,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   compaction: '上下文压缩策略',
   dreamPolicy: '批量管理记忆整理',
   workerNotes: '任务记忆',
+  residentNotes: '成员记忆',
   harness: '工作能力与 Skills',
   native: '外部会话',
   create: '新建独立对话',
@@ -654,6 +655,8 @@ function View({ page }: { page: Sheet }) {
       return <HarnessPanel memberId={page.memberId} projectId={page.projectId} compaction/>;
     case 'dreamPolicy':
       return <DreamPolicy projectId={page.projectId} />;
+    case 'residentNotes':
+      return <Memory key={page.botId} worker={{ botId: page.botId }} />;
     case 'workerNotes':
       return <Memory worker={{ botId: page.botId, taskId: page.taskId }} />;
     case 'harness':
@@ -707,7 +710,7 @@ function View({ page }: { page: Sheet }) {
 function sheetTier(stack: Sheet[]) {
   const long = ['report', 'native', 'search', 'settings', 'devices', 'history', 'cacheManager', 'localCache',
     'cache', 'profile', 'petStudio', 'project', 'newProject', 'repositories', 'directories', 'protectedServices',
-    'connections', 'library', 'harness', 'compaction', 'dreamPolicy', 'workerNotes', 'workerList', 'scheduleList', 'routines', 'routineEdit'];
+    'connections', 'library', 'harness', 'compaction', 'dreamPolicy', 'workerNotes', 'residentNotes', 'workerList', 'scheduleList', 'routines', 'routineEdit'];
   if (stack.some(s => long.includes(s.kind))) return 'lg';
   return stack.every(s => ['contact', 'quickRename', 'confirm', 'removeProject'].includes(s.kind)) ? 'sm' : 'md';
 }

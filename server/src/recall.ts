@@ -41,7 +41,7 @@ export function membership(l: Ledger, member: Member) {
   if (member.scope.kind === 'private') return 0;
   if (l.removed(member.scope.id)) throw new Fault('memory_unavailable', 403);
   const owner =
-    member.role === 'worker' ? l.lookup(l.current(member.id)?.ownerId ?? member.creatorId ?? '') : member;
+    member.role === 'worker' ? l.lookup(l.current(member.id)?.ownerId ?? member.managerId ?? member.creatorId ?? '') : member;
   if (!owner || owner.quick || owner.scope.kind !== 'project' || owner.scope.id !== member.scope.id)
     throw new Fault('memory_unavailable', 403);
   if (!owner.globalId) return 0;
@@ -50,7 +50,24 @@ export function membership(l: Ledger, member: Member) {
   return g.epoch;
 }
 
-// Reusable Workers only carry notes within one live task and ownership epoch.
+// Unpinning changes the sidebar, never the member's personal memory namespace.
+export function residentWorker(member: Member) {
+  return member.role === 'worker' && !!(member.pinned || member.resident);
+}
+
+// A different project's manager or a stale/routine assignment must never
+// provide a path to the Worker’s personal notes.
+export function residentAccess(l: Ledger, member: Member, taskId?: string) {
+  if (!residentWorker(member) || member.archived || member.departure || member.quick) return false;
+  const manager = l.lookup(member.managerId ?? member.creatorId ?? '');
+  if (!manager || manager.role !== 'bot' || manager.archived || manager.quick || manager.departure ||
+      !sameScope(member.scope, manager.scope)) return false;
+  const task = l.current(member.id);
+  return task ? task.id === taskId && task.ownerId === manager.id && task.executorId === member.id &&
+    !task.stale && !task.stop && !task.routine && sameScope(task.scope, member.scope) : !taskId;
+}
+
+// Automatic Worker notes only span one live task and ownership epoch.
 // Checking this on each read also invalidates old handles after reassignment.
 export function workerMemory(l: Ledger, member: Member) {
   if (member.role !== 'worker' || member.archived || member.departure || member.quick) return;
@@ -94,6 +111,13 @@ function scopes(work: WorkService, state: State, projectId?: string): Access[] {
   const local = (scope: string): Access => ({ scope, grantOnly: false, epoch });
   const worker = member.role === 'worker' && !projectId && state.active.taskId ? workerMemory(l, member) : undefined;
   const own = worker && worker.taskId === state.active.taskId ? [local(worker.scope)] : [];
+  if (residentWorker(member) && !projectId) {
+    if (!selected && residentAccess(l, member, state.active.taskId)) own.push(local('bot:' + member.id));
+    if (kind === 'private') {
+      if (!own.length) throw new Fault('memory_unavailable', 403);
+      return own;
+    }
+  }
   if (kind === 'private') {
     const owner = l.lookup(id);
     if (!owner || owner.quick || owner.role !== 'bot' || owner.archived)
@@ -190,10 +214,10 @@ export function memoryTools(work: WorkService, state: State, valid: (origin: str
           )
           .get(h.scope, h.id, h.version, h.grantOnly ? 'grant' : 'scope');
         if (!r || (r.origin && !valid(String(r.origin)))) throw new Fault('stale_memory', 409);
-        // Only the owner Bot fetching the full text counts. A separate
+        // Only the owning member fetching the full text counts. A separate
         // receipt leaves note versions, undo snapshots and core injection intact.
         const member = l.actor(state.id)!;
-        if (member.role === 'bot' && h.scope === 'bot:' + member.id) {
+        if (h.scope === 'bot:' + member.id) {
           l.db.prepare(`INSERT INTO note_reads(scope,id,readCount,lastReadAt,lastTurn) VALUES(?,?,1,?,?)
             ON CONFLICT(scope,id) DO UPDATE SET readCount=readCount+1,
               lastReadAt=excluded.lastReadAt,lastTurn=excluded.lastTurn

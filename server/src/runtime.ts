@@ -55,6 +55,7 @@ import { Independent, lookupRules, transferRules } from './independent.ts';
 import { Monitors } from './monitors/service.ts';
 import type { Binding as GpuBinding } from './monitors/gpu.ts';
 import { probes, type Target } from './monitors/probes.ts';
+import { residentWorker } from './recall.ts';
 import { Notes, memoryPolicy } from './notes.ts';
 import { consolidate } from './codex/consolidate.ts';
 import { PresetLibrary } from './presets.ts';
@@ -2476,8 +2477,8 @@ export class Runtime {
       };
       if(member.role==='bot') managedTools.push(this.deviceActions.tool(state.id,direct),
         this.work.proposals.tool(state,direct), this.work.proposals.managementTool(state));
-      if (member.role === 'bot')
-        managedTools.push(this.notes.writer(state, direct,
+      if (member.role === 'bot' || residentWorker(member))
+        managedTools.push(this.notes.writer(state, () => this.independent.direct(state, 'memory'),
           independent ? (data, signal) => checkChange(data, signal, memoryPolicy) : undefined));
       if (this.native && member.role === 'bot' && member.scope.kind === 'project')
         managedTools.push(this.work.proposals.bindingTool(state, direct));

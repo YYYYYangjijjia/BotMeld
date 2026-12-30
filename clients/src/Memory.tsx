@@ -25,14 +25,14 @@ const status = translated({
   failed: '整理未完成，请检查 Codex 登录和用量',
 });
 
-function useLabels(worker = false) {
-  const { project, bot } = useUI();
+function useLabels(worker: boolean | 'resident' = false) {
+  const { project, bot, home } = useUI();
   return {
     human: tr('仅自己可见'),
-    scope: worker ? tr('仅本次任务可检索') : project
+    scope: worker === 'resident' ? tr('仅此成员可检索') : worker ? tr('仅本次任务可检索') : project
       ? tr('项目成员可检索')
       : bot?.scope.kind === 'private'
-        ? tr('此助手和私有 Worker 可检索')
+        ? home.workerResidency ? tr('此助手和临时 Worker 可检索') : tr('此助手和私有 Worker 可检索')
         : tr('仅此成员可检索'),
     grant: tr('项目成员和获授权的全局助手可检索'),
   };
@@ -43,7 +43,7 @@ function Visibility({
   change,
   disabled,
 }: {
-  worker?: boolean;
+  worker?: boolean | 'resident';
   value: Note['visibility'];
   change: (v: Note['visibility']) => void;
   disabled: boolean;
@@ -316,7 +316,7 @@ function SharedNotes() {
   );
 }
 
-export function Memory({ worker }: { worker?: { botId: string; taskId: string } } = {}) {
+export function Memory({ worker }: { worker?: { botId: string; taskId?: string } } = {}) {
   const { project: current, bot, home, api, online, open, data } = useUI();
   const project = worker ? undefined : current;
   const subject = worker ?? (project ? { projectId: project.id } : { botId: bot!.id });
@@ -336,12 +336,13 @@ export function Memory({ worker }: { worker?: { botId: string; taskId: string } 
   const changed =
     note && !notes?.some((r) => r.id === note.id && r.version === note.version && r.source?.valid !== false);
   const locked = busy || !online;
-  const labels = useLabels(!!worker);
+  const audience = worker && !worker.taskId ? 'resident' : !!worker;
+  const labels = useLabels(audience);
   const save = async (p: Params) => {
     await api.post('saveMemory', { ...subject, ...p });
     query.retry();
   };
-  const indexed = !!query.value?.memberIndex && !project && !worker;
+  const indexed = !!query.value?.memberIndex && !project && !worker?.taskId;
   const extra = <>
       {enabled && !worker && !project && bot?.scope.kind === 'private' && <SharedNotes />}
       {dream && (
@@ -413,7 +414,7 @@ export function Memory({ worker }: { worker?: { botId: string; taskId: string } 
       <div className="section-title">
         <h3>
           <BookOpen size={16} />
-          {worker ? tr('任务记忆') : project ? tr('项目记忆') : tr('成员记忆')}
+          {worker?.taskId ? tr('任务记忆') : project ? tr('项目记忆') : tr('成员记忆')}
         </h3>
         <button
           className="link"
@@ -474,7 +475,7 @@ export function Memory({ worker }: { worker?: { botId: string; taskId: string } 
           {enabled && (
             <Field label={tr('检索范围')}>
               <Visibility
-                worker={!!worker} value={draft.visibility}
+                worker={audience} value={draft.visibility}
                 disabled={busy}
                 change={(visibility) => edit({ ...draft, visibility, core: visibility !== 'human' && draft.core })}
               />
@@ -512,7 +513,7 @@ export function Memory({ worker }: { worker?: { botId: string; taskId: string } 
         </form>
       )}
       {indexed && notes && notes.length ? (
-        <MemberMemories key={bot!.id} notes={notes} render={render} extra={extra} disabled={!!draft}/>
+        <MemberMemories key={worker?.botId ?? bot!.id} notes={notes} render={render} extra={extra} disabled={!!draft}/>
       ) : <>
         {extra}
         {!notes ? <Loading {...query} /> : !notes.length && !draft && !dream?.pending.length

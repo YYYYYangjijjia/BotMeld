@@ -1686,6 +1686,7 @@ export const english = {
   '整理未完成，请检查 Codex 登录和用量': 'Review failed. Check Codex sign-in and usage.',
   仅自己可见: 'Only me',
   项目成员可检索: 'Project members',
+  '此助手和临时 Worker 可检索': 'This Assistant and its temporary Workers',
   '此助手和私有 Worker 可检索': 'This Assistant and its private Workers',
   仅此成员可检索: 'This member only',
   项目成员和获授权的全局助手可检索: 'Project members and authorized Global Bots',

@@ -1,4 +1,5 @@
 import { digest, Fault, inputText, safeId, type Dict } from './common.ts';
+import { residentAccess } from './recall.ts';
 import type { Runtime } from './runtime.ts';
 import type { Entry, State } from './store.ts';
 import type { LocalTool } from './codex/requests.ts';
@@ -111,8 +112,8 @@ export class Independent {
     const grant = this.app.work.ledger.grant(m.globalId, m.scope.id);
     return grant.mode === 'join' && grant.memberId === m.id;
   }
-  direct(state: State) {
-    const input = this.currentInput(state);
+  direct(state: State, purpose?: 'memory') {
+    const input = this.currentInput(state, purpose);
     return { ...input, text: inputText(input.text, 2400) };
   }
   // Reversible delegation only needs provenance. Do not apply the separate
@@ -122,11 +123,12 @@ export class Independent {
     if (indirect) throw new Fault('human_instruction_required', 403);
     return { messageId: ref.messageId, version: ref.version };
   }
-  private currentInput(state: State) {
+  private currentInput(state: State, purpose?: 'memory') {
     const turn = state.active;
     const { messages, store, devices, work } = this.app;
     const actor = work.ledger.actor(state.id);
-    if (!turn || turn.phase !== 'running' || turn.silent || !actor || !(actor.quick || this.active(actor)))
+    if (!turn || turn.phase !== 'running' || turn.silent || !actor ||
+        !(actor.quick || this.active(actor) || (purpose === 'memory' && residentAccess(work.ledger, actor))))
       throw new Fault('stale_turn', 409);
     // Never fall back to an older instruction after a steer, edit or withdrawal.
     const row = store.db
