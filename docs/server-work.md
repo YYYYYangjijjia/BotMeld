@@ -74,6 +74,8 @@
 
 全局助手先用 `work_list` 确定自己名下的 Worker ID。下列查询在用和归档窗口都适用，不启动对应引擎，也不改变置顶、暂停和归档状态。不能凭曾经委派过任务或持有项目授权查阅其他助手、项目成员的私聊。
 
+- `workspace_files({workerId, query})` 查[资料索引](file-previews.md#工作区与资料索引)。省略 `workerId` 可汇总本全局助手及直属 Worker 的资料。按返回的 `nextOffset` 和 `through` 翻页，后续用 `after` 查新增项。用 `attachment_read({workerId,id})` 在直接人类请求中读取相应附件。分派中的 Worker 只能读取任务明确分配的附件。
+- `workspace_files({action:'link',path,kind:'result',note})` 关联重要成果，可传 `workerId` 指定直属 Worker。参考资料用 `reference`，目录自动识别。更新或移除关联要传原 `seq`，避免覆盖其他设备的操作。工具中的 `unlink` 仅供管理助手在用户直接请求时使用。归档索引只读。
 - `history_read({workerId, query})` 查直聊，结果标明 Worker 名称、ID 和归档状态。可用 `around` 按消息 ID 看上下文，或按 `beforeSeq`、`afterSeq` 翻页。传 `workerId` 和 `changesAfter` 查更正和撤回。每次查询复核关系，只返回符合[历史检索](server-conversations.md#受管-bot-查找自己的旧讨论)条件的消息。旧对话仅作参考，不能代替本轮用户指令。
 - `work_list({workerId, history:true})` 查该 Worker 执行的已验收、已取消任务，省略 `history` 查未结束任务。每页最多 20 条，有 `more` 时递增 `offset`。`work_read({taskId})` 查任务详情及报告版本，再用 `work_read({taskId, reportVersion})` 读取校验通过的报告。
 - 用户明确要求复用时，查看 `canRestore` 和最新 `profileVersion`，调用 `work_configure_worker({key, workerId, profileVersion, restore:true})`。需要固定入口时加 `pinned:true`。恢复保留同一成员与会话，不代为解除暂停，不自动重跑任何任务。重名时先核对身份，避免重复创建。恢复与配置在同一事务完成。
