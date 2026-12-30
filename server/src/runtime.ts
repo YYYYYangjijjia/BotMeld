@@ -2702,6 +2702,7 @@ export class Runtime {
         cwd,
         nativeWindow,
         ephemeral,
+        member && residentWorker(member),
         provider, (provider || member?.role === 'worker') && member?.model, provider && member?.effort,
         sharedSocket,
         approval,
