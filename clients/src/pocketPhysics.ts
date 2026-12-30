@@ -17,7 +17,7 @@ export function gravity(beta:number, gamma:number, rotation:number) {
 // Transfer momentum at contact. There is no target at the centre of a tab.
 export function carry(p:Ball, delta:number, width:number, radius:number, dt:number, hit:Hit) {
   p.x += delta;
-  const sign = p.x<radius ? -1 : p.x>width-radius ? 1 : 0;
+  const sign = delta<0 && p.x<=radius ? -1 : delta>0 && p.x>=width-radius ? 1 : 0;
   if (!sign) return false;
   p.x=sign<0 ? radius : width-radius;
   const speed = clamp(Math.abs(delta)/Math.max(dt,1/120)*.33+Math.abs(p.vx)*.53,260,840);

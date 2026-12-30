@@ -3051,6 +3051,25 @@ test('phone pet follows home tabs, respects settings and stays behind sheets and
   const size=()=>pet.locator('.pet-body').evaluate(el=>Math.round(parseFloat(el.style.width)*82/108));
   assert.equal(await size(),22);
   await shot('pet-home');
+  // Sample both the rendered position and the deck. A second CSS transition
+  // on a button must not leave the sprite behind its collision effects.
+  const offsets=await pet.evaluate(async el=>{
+    const home=el.closest<HTMLElement>('.mobile-home')!;
+    const deck=home.querySelector<HTMLElement>('.mobile-deck')!;
+    const shell=home.closest<HTMLElement>('.workspace')!;
+    const frame=()=>new Promise(requestAnimationFrame);
+    shell.dataset.drag='page';
+    const result:number[]=[];
+    for(const delta of [0,-.12,-.22,-.08,0]){
+      home.style.setProperty('--swipe',String(delta));
+      await frame(); await frame();
+      result.push(el.getBoundingClientRect().left-deck.getBoundingClientRect().left);
+    }
+    home.style.removeProperty('--swipe');
+    delete shell.dataset.drag;
+    return result;
+  });
+  assert.ok(Math.max(...offsets)-Math.min(...offsets)<1,JSON.stringify(offsets));
   await pet.tap();
   const heart=pet.locator('.pocket-heart');
   await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.pocket-heart')!).opacity)>.7);

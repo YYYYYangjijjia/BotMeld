@@ -69,7 +69,9 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     const strip=deck.getBoundingClientRect();
     const index=slots.indexOf(slot);
     const offset=strip.left-origin.left;
-    const delta=offset-previous;
+    // A swipe can complete between paints. Only transport by actual deck
+    // displacement, never by the selected tab or its new slot position.
+    const delta=width===strip.width ? offset-previous : 0;
     const travelling=Math.abs(offset+index*strip.width)>.35;
     const center=box.left-strip.left-index*strip.width;
     width=strip.width;
@@ -79,28 +81,32 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     fits=box.width>=size+6 && width>0;
     button.hidden=!fits;
     if (!fits) {previous=offset;return;}
+    let contact=false;
     if(!Number.isFinite(p.x))p.x=(lane.min+lane.max)/2;
-    else if (!reduce.matches && !drag && (moving||travelling) && !detached && delta)
-      detached=carry(p,delta,width,radius,dt,strike);
+    else if (!reduce.matches && !drag && !detached && delta) {
+      contact=carry(p,delta,width,radius,dt,strike);
+      detached=contact;
+    }
     else if (!moving&&!travelling&&!detached && !p.vx) p.x=clamp(p.x,lane.min,lane.max);
     if (reduce.matches) p.x=clamp(p.x,lane.min,lane.max);
     if (!travelling) detached=false;
     moving=travelling;
     previous=offset;
+    return contact;
   }
   function frame(now:number) {
     raf=0;
     const dt=time?clamp((now-time)/1000,0,.05):0;
     time=now;
-    if(now<=measureUntil || moving || !width) bounds(dt);
+    const contact=(now<=measureUntil || moving || !width) && bounds(dt);
     if(!fits)return;
-    if(!drag&&!reduce.matches){
+    if(!drag&&!reduce.matches&&!contact){
       if(!moving) stepPocket(p,lane,g,dt,strike);
       else if(detached) stepPocket(p,{...lane,min:radius,max:width-radius},g,dt,strike);
       dx*=Math.exp(-18*dt);dy*=Math.exp(-18*dt);
     }
     const flight=moving || p.x<lane.min-1 || p.x>lane.max+1;
-    const lift=flight&&!reduce.matches ? Math.min(14,Math.max(0,cy-radius-2))*Math.min(1,Math.max(0,lane.min-p.x,p.x-lane.max)/36) : 0;
+    const lift=flight&&(!moving||detached)&&!reduce.matches ? Math.min(14,Math.max(0,cy-radius-2))*Math.min(1,Math.max(0,lane.min-p.x,p.x-lane.max)/36) : 0;
     const stretch=Math.min(.45,Math.hypot(dx,dy)*.023);
     const angle=Math.atan2(dy,dx);
     const sx=horizontal?1-pressed:1+pressed*.6;

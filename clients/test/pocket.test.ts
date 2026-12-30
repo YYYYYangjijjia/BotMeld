@@ -32,3 +32,21 @@ test('tilt rotates with the display and ignores tiny resting fluctuations',()=>{
   assert.equal(gravity(-90,0,270).x,-1);
   assert.equal(gravity(0,90,360).x,1);
 });
+
+test('partial swipes and reversals stay attached until actual edge contact',()=>{
+  for(const sign of [-1,1]){
+    const p={x:180,y:1,vx:-90,vy:2,roll:3};
+    const hits:number[]=[];
+    const hit=(_:string,d:number)=>hits.push(d);
+    for(const delta of [56,-23,-33]){
+      assert.equal(carry(p,sign*delta,360,11,.016,hit),false);
+      assert.equal(p.vx,-90);
+    }
+    assert.equal(p.x,180);
+    assert.deepEqual(hits,[]);
+    assert.equal(carry(p,sign*168,360,11,.016,hit),false);
+    assert.equal(carry(p,sign,360,11,.016,hit),true);
+    assert.deepEqual(hits,[sign]);
+    assert.equal(Math.sign(p.vx),-sign);
+  }
+});
