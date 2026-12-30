@@ -1,3 +1,4 @@
+import { MatterIcon } from './MatterIcon.ts';
 import { readOnly, type MatterFilter } from './Matters.tsx';
 import { isMobile } from './platform.ts';
 import { Reveal, usePreview } from './Reveal.tsx';
@@ -10,7 +11,6 @@ import { MonitorProposals } from './Monitors.tsx';
 import { relayFrom } from './native-state.ts';
 import { reviewEvidence, runningLabel } from './recovery.ts';
 import {
-  Tags,
   ArrowDown,
   BellRing,
   AlarmClock,
@@ -308,7 +308,7 @@ function Bubble({ m }: { m: Message }) {
       {supported && who && (ui.matterId ?
         <button className="chip provenance" onClick={()=>jump(m.sessionId,m.id)}>{tr('定位到原消息')}</button> :
         m.matters?.map(t=><button className="chip provenance matter-chip" key={t.id} onClick={()=>ui.filterMatter(who,t.id)}>
-          <Tags size={13}/><span className="clip">{t.title}</span>
+          <MatterIcon size={13}/><span className="clip">{t.title}</span>
         </button>))}
       <div className="message-meta">
         {(mine || !worker) && <Time at={m.at} />}
@@ -339,7 +339,7 @@ function Bubble({ m }: { m: Message }) {
         )}
         {!m.withdrawn && (
           <div className="inline-actions">
-            {file && <Icon label={tr('关联到事项')} size={14} icon={Tags} onClick={file}/>}
+            {file && <Icon label={tr('关联到事项')} size={14} icon={MatterIcon} onClick={file}/>}
             <CopyButton text={m.text} label={tr("复制消息")} />
             {canEdit && (
               <>

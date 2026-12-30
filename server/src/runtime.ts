@@ -2879,7 +2879,8 @@ export class Runtime {
           if ((checkpoint || requestedPoint) && !this.checkpointReady(s, member!, work.id, requestedPoint))
             throw new Fault('input_superseded', 409);
           if (member && work.managed) this.work.board.routines.verifyDispatch(work.id, member);
-          const text = work.managed ? this.work.prompt(work.id) : this.matters.context(state,work) + this.messages.render(state, work);
+          let text = work.managed ? this.work.prompt(work.id) : this.messages.render(state, work);
+          if (!work.managed && text !== undefined) text = this.matters.context(state,work) + text;
           let context = '';
           if (text === undefined) throw new Fault('stale_report', 409);
           this.store.transaction(() => {
@@ -3029,7 +3030,8 @@ export class Runtime {
       }
     }
     const work = state.queue.shift()!;
-    const text = work.managed ? this.work.prompt(work.id) : this.matters.context(state,work) + this.messages.render(state, work);
+    let text = work.managed ? this.work.prompt(work.id) : this.messages.render(state, work);
+    if (!work.managed && text !== undefined) text = this.matters.context(state,work) + text;
     if (text === undefined) {
       this.messages.transition(state, work, 'superseded');
       return;

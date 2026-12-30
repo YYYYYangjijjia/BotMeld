@@ -106,7 +106,20 @@ body.dark .bot-rail {
       font-size: 14px;
     }
   }
-  & .rail-workspace + .rail-workspace { margin-left: -2px; }
+  /* Keep both hit areas disjoint, even when the member name truncates. */
+  & .rail-title:has(.rail-workspace + .rail-workspace) {
+    padding-inline: 10px 6px;
+    gap: 5px;
+    & > .clip { flex: 1; min-width: 0; }
+    & .rail-workspace {
+      width: 40px;
+      height: 40px;
+      margin: -5px 0;
+      border-radius: 12px;
+      color: var(--rail-ink);
+      background: color-mix(in srgb, currentColor 7%, transparent);
+    }
+  }
   & .rail-workspace {
     display: grid;
     place-items: center;

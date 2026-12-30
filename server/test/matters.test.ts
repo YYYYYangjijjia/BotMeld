@@ -111,3 +111,37 @@ test('grouping history is incremental, uses versioned anchors, keeps the same ma
   assert.match(app.matters.context(state,state.queue[0]!),/First/);
   assert.doesNotMatch(app.matters.context(state,state.queue[0]!),/case 0/);
 });
+
+test('routine classification uses only compact active matter hints and explicit scoped recall',async t=>{
+  const {app,cmd,script}=team(t);
+  cmd('home','bot',{name:'Helper'});
+  const call=(args:Record<string,unknown>)=>script('home','matter_track',args);
+  const run=(args:object)=>app.matters.request({sessionId:'home',...args});
+  const first=JSON.parse(await call({action:'create',title:'Alpha',description:'Annual planning'}));
+  const id=first.id;
+  assert.equal(first.description,undefined);
+  const list=async (args:object={})=>JSON.parse(await call({action:'list',...args}));
+  assert.deepEqual((await list({query:'ANNUAL'})).items,[{id,title:'Alpha',description:'Annual planning',version:1}]);
+  assert.equal(await call({action:'update',version:1,id,description:'x'.repeat(121)}),'invalid_text');
+  const revised=JSON.parse(await call({action:'update',version:1,id,description:'Office move'}));
+  assert.equal(revised.version,2);
+  assert.equal((await list({query:'annual'})).items.length,0);
+  assert.equal(run({action:'list',query:'move'}).items[0]?.id,id);
+  assert.equal(await call({action:'update',version:1,id,description:'obsolete'}),'stale_matter');
+  let version=2;
+  for (const status of ['archived','cancelled']) {
+    run({action:'update',id,version:version++,status});
+    assert.equal((await list()).items.length,0);
+    assert.equal((await list({query:'move'})).items.length,0);
+    assert.equal(await call({action:'list',status}),'invalid_query');
+    assert.equal((await list({status,query:'move'})).items[0].id,id);
+    assert.equal(run({action:'read',id}).matter?.status,status);
+    assert.equal(await call({action:'create',title:'Alpha'}),'matter_closed');
+  }
+  for(let i=0;i<7;i++) run({action:'create',title:'Item '+i});
+  const page=await list();
+  assert.equal(page.items.length,5);
+  assert.equal(page.nextOffset,5);
+  assert.equal((await list({offset:page.nextOffset})).items.length,2);
+  assert.equal(run({action:'list'}).items.length,7);
+});

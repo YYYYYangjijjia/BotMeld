@@ -2895,6 +2895,10 @@ test('iOS fits all three rail groups without scrolling over the footer', {timeou
         return caption.right>=arrow.left || arrow.right>=all.left;
       }),
     }));
+    const buttons=await page.locator('.bot-rail .rail-title .rail-workspace').evaluateAll(els=>
+      els.map(el=>el.getBoundingClientRect().toJSON()));
+    assert.equal(buttons.length,2);
+    assert.ok(buttons[0].width>=40 && buttons[0].right<buttons[1].left && buttons[1].right<=width);
     await shot('full-rail');
     assert.ok(sizes.total<=sizes.available && sizes.content===sizes.width && !sizes.overlap,JSON.stringify(sizes));
     assert.ok(sizes.count.every(n=>n>=2 && n<=3));

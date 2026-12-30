@@ -1,5 +1,6 @@
+import { MatterIcon } from './MatterIcon.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { AlarmClock, Tags, BookOpen, ChevronDown, ChevronRight, FolderOpen, Repeat2, RotateCcw, Settings2 } from 'lucide-react';
+import { AlarmClock, BookOpen, ChevronDown, ChevronRight, FolderOpen, Repeat2, RotateCcw, Settings2 } from 'lucide-react';
 import type { Desk, Member } from './api.ts';
 import { hasMatters, hasWorkerNotes, hasWorkspace, openTask, status, taskStatusLabel, useAction, workerPriority, delegatedStatus, delegatedWorkers, issueText, memberName, requestOrigin, scheduleDetail, teamBots, useRead, useUI, type PanelRoute } from './context.ts';
 import { tr } from './locale.ts';
@@ -219,7 +220,7 @@ function WorkerContents({ bot: worker, state }: Pick<Props, 'bot' | 'state'>) {
           <span className="rail-state" data-order={workerPriority(worker)}>{status(worker, session)}</span>
         </div>
         {hasMatters(home,worker) && <button className="rail-workspace" aria-label={tr('事项')}
-          onClick={() => show('matters')}><Tags size={18}/></button>}
+          onClick={() => show('matters')}><MatterIcon size={18}/></button>}
         <button className="rail-workspace" aria-label={tr('成员设置')}
           onClick={() => open({kind:'profile', member:worker})}><Settings2 size={17}/></button>
       </div>
@@ -313,7 +314,7 @@ function Contents({ bot, state, view }: Omit<Props, 'close'>) {
           </span>
         </div>
         {hasMatters(home,bot) && <button className="rail-workspace" aria-label={tr('事项')}
-          onClick={() => view({ ...scope, tab: 'matters', full: true })}><Tags size={18}/></button>}
+          onClick={() => view({ ...scope, tab: 'matters', full: true })}><MatterIcon size={18}/></button>}
         {hasWorkspace(home, bot) && (
           <button className="rail-workspace" aria-label={tr('工作区')}
             onClick={() => view({ ...scope, tab: 'workspace', full: true })}>

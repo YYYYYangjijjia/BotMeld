@@ -1,5 +1,6 @@
+import { MatterIcon } from './MatterIcon.ts';
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Check, Ellipsis, Plus, Tags, X } from 'lucide-react';
+import { ArrowLeft, Check, Ellipsis, Plus, X } from 'lucide-react';
 import type { Member, Results } from './api.ts';
 import { useUI, useAction, useRead, type MatterRef } from './context.ts';
 import { tr } from './locale.ts';
@@ -89,7 +90,7 @@ export function Matters({member,source}:{member:Member;source?:MatterRef}) {
       {list.items.map(item=>{
         const linked = source?.linked?.includes(item.id);
         return <div className="matter-row" key={item.id}>
-          <Row titleText={item.title} accent={source ? linked : item.id===matterId}
+          <Row icon={MatterIcon} titleText={item.title} accent={source ? linked : item.id===matterId}
             detail={<>{tr('{0} 条消息',item.count)} · <Time at={item.updatedAt} short/>{item.reason && ' · '+item.reason}</>}
             disabled={!!source && (!online || busy || !!readOnly(member) || (!linked && item.status!=='active'))}
             tail={source ? (linked ? <Check size={16}/> : <Plus size={16}/>) : null}
@@ -163,7 +164,7 @@ export function MatterBar({filter}:{filter:MatterFilter}) {
   if (!current) return null;
   const member=current;
   return <div className="matter-bar">
-    <Tags size={15}/>
+    <MatterIcon size={15}/>
     <strong className="clip" title={matter?.title}>{matter?.title ?? tr('事项')}</strong>
     {matter && <small>{tr(labels[matter.status])}</small>}
     {matter && matter.status!=='active' && !readOnly(member) && <button className="link" disabled={!online || busy}
