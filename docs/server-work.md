@@ -13,7 +13,7 @@
 | `bot_appearance`、`bot_propose`、`bot_proposals` | 常驻助手可查询[形象目录](companion-studio.md#bot-选配)，提出、查阅、换版或撤回[自己的建员提案](team-awareness.md)。创建仍需用户确认 |
 | `work_bot_profile` | 按当前用户直接要求读取自身配置，项目 Lead 也可读取本项目其他常驻 Bot 的配置。使用成员 ID |
 | `work_configure_bot` | 传 `memberId` 和操作键 `key`。Global Bot 可修改自己的名称、角色、指令、派工偏好、形象、引擎、模型和思考强度。引擎配置从下一轮生效。项目 Lead 可修改自己的形象，原有同项目空闲成员配置范围保持不变 |
-| `work_configure_worker` | 根据直接用户请求新建常驻 Worker，或按 Worker ID 修改名称、置顶、职责、工作指令、形象和道具。返回 `workerId`、`name`、`pinned`、`profileVersion` |
+| `work_configure_worker` | 根据直接用户请求新建常驻 Worker、恢复本全局助手直属的归档 Worker，或按 Worker ID 修改名称、置顶、职责、工作指令、形象和道具。返回 `workerId`、`name`、`pinned`、`profileVersion` |
 | `work_archive_worker` | 用 `work_list.workers` 中的 `id` 作为 `workerId`，传入操作键 `key`。仅在用户直接要求归档时设置 `userRequested: true`。一次归档一名空闲 Worker，检查回执的 `archived`。 |
 | `work_delegate`、`work_assign` | 新 Worker 可指定 `workerProvider`、`workerModel`、`workerEffort`，复用已有成员时保留其配置。委托另一位 Bot 时指定 `ownerId`，由接手方决定如何执行。用户指定的引擎不可用要报告缺口 |
 | 任务材料及工具 | 委派时以 `attachmentIds` 选择有权使用的来源附件。直接分派 Worker 可指定 `skillIds` 和 `toolIds`，分别最多 12 和 16 个。跨 Bot 委托不转授这些工具。版本变化、撤权或任务结束后重新校验 |
@@ -55,7 +55,7 @@
 
 ### Worker 归档
 
-先用 `work_list` 查看 Worker 的名称、ID、暂停、置顶、归档和忙碌状态。未归档成员排在前面，每页最多 24 名，用 `nextWorkerOffset` 作为下一页的 `offset`。全局 Bot 可传 `projectId` 查看获授权项目的 Worker。未置顶的周期计划专用执行者仍由计划管理。
+先用 `work_list` 查看 Worker 的名称、ID、暂停、置顶、归档和忙碌状态。未归档成员排在前面，每页最多 24 名，用 `nextWorkerOffset` 作为下一页的 `offset`。全局 Bot 可传 `projectId` 查看获授权项目的 Worker。未曾置顶的周期计划专用执行者仍由计划管理。
 
 | 情况 | 归档规则 |
 | --- | --- |
@@ -69,6 +69,14 @@
 按[开发规范](platform-architecture.md#信任-bot-的判断约束操作的边界)，Bot 判断用户要归档谁。委托以本轮最新、由仍有效的配对设备直接发送且已投递的消息版本为准。带附件或引用的消息、任务输入及转交内容不能用来取得代办权限。每个委托版本只对应一个 Worker，改操作键不会重复归档或改为另一名 Worker。提交前复查授权和目标，等待进程释放后再查一次。
 
 `session.archived` 用 `archiveSource` 区分自动回收（`automatic`）、客户端（`client`）、Bot 自主操作（`bot`）与用户委托（`delegated`）。Bot 操作记录成员和轮次，委托另记消息 ID 及版本，不复制用户正文。已归档目标返回 `alreadyArchived`，无需重复执行。
+
+### 查阅和复用直属 Worker
+
+全局助手先用 `work_list` 确定自己名下的 Worker ID。下列查询在用和归档窗口都适用，不启动对应引擎，也不改变置顶、暂停和归档状态。不能凭曾经委派过任务或持有项目授权查阅其他助手、项目成员的私聊。
+
+- `history_read({workerId, query})` 查直聊，结果标明 Worker 名称、ID 和归档状态。可用 `around` 按消息 ID 看上下文，或按 `beforeSeq`、`afterSeq` 翻页。传 `workerId` 和 `changesAfter` 查更正和撤回。每次查询复核关系，只返回符合[历史检索](server-conversations.md#受管-bot-查找自己的旧讨论)条件的消息。旧对话仅作参考，不能代替本轮用户指令。
+- `work_list({workerId, history:true})` 查该 Worker 执行的已验收、已取消任务，省略 `history` 查未结束任务。每页最多 20 条，有 `more` 时递增 `offset`。`work_read({taskId})` 查任务详情及报告版本，再用 `work_read({taskId, reportVersion})` 读取校验通过的报告。
+- 用户明确要求复用时，查看 `canRestore` 和最新 `profileVersion`，调用 `work_configure_worker({key, workerId, profileVersion, restore:true})`。需要固定入口时加 `pinned:true`。恢复保留同一成员与会话，不代为解除暂停，不自动重跑任何任务。重名时先核对身份，避免重复创建。恢复与配置在同一事务完成。
 
 主要参考 Agentix 的待归档与唤醒流程，借鉴 T3 Code 的阻止原因反馈。OpenMausBot 的任务归档只标记任务记录。三者均未覆盖这里的管理关系和单次用户委托，BotMeld 复用已有项目授权、会话归档和命令回执。
 

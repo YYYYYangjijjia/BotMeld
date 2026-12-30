@@ -282,39 +282,53 @@ export class WorkService {
   }
 
   private configureWorker(actor: Member, turn: string, c: Dict, key: string) {
-    this.directInstruction(actor, turn);
+    const instruction = this.directInstruction(actor, turn);
     if (actor.archived || actor.departure) throw new Fault('not_allowed', 403);
     const l = this.ledger;
     const create = c.create === true;
+    const restore = c.restore === true;
     if ((c.create !== undefined && typeof c.create !== 'boolean') ||
-        (create && (c.workerId !== undefined || c.profileVersion !== undefined || c.pinned === false)))
+        (c.restore !== undefined && typeof c.restore !== 'boolean') ||
+        (create && (restore || c.workerId !== undefined || c.profileVersion !== undefined || c.pinned === false)))
       throw new Fault('invalid_worker', 400);
-    const target = create ? undefined : this.archives.configurable(actor, turn, safeId(c.workerId));
+    const target = create ? undefined : restore ? this.archives.privateWorker(actor, safeId(c.workerId))
+      : this.archives.configurable(actor, turn, safeId(c.workerId));
+    const wake = restore && target ? l.state(target.sessionId) : undefined;
+    if (restore && (!target?.archived || !wake?.archived)) throw new Fault('stale_profile', 409);
+    if (restore && this.draining) throw new Fault('maintenance', 409);
     if (target && c.profileVersion !== (target.profileVersion ?? 1)) throw new Fault('stale_profile', 409);
     const manager = target ? l.bot((target.managerId ?? target.creatorId)!) : actor;
     if (manager.departure || manager.archived) throw new Fault('not_allowed', 403);
-    if (target && c.instructions !== undefined && this.archives.blocker(target)) throw new Fault('worker_busy', 409);
+    if (target && (restore || c.instructions !== undefined) && this.archives.blocker(target)) throw new Fault('worker_busy', 409);
     const name = c.name === undefined && target ? target.name : label(c.name);
     const keys = (['name', 'title', 'instructions', 'pet', 'tool', 'pinned'] as const).filter(k => c[k] !== undefined);
-    if (!keys.length) throw new Fault('invalid_worker', 400);
+    if (!keys.length && !restore) throw new Fault('invalid_worker', 400);
     for (const k of keys) {
       const value = c[k];
       if (typeof value === 'string' && restricted.test(value)) throw new Fault('invalid_text', 400);
     }
-    if ((!target || name !== target.name || (!target.pinned && c.pinned === true)) &&
+    if ((!target || name !== target.name || (restore && !target.temporary) || (!target.pinned && c.pinned === true)) &&
         l.roster(manager).some(w => w.role === 'worker' && !w.archived && w.id !== target?.id &&
           (w.managerId ?? w.creatorId) === manager.id && w.name === name && (w.pinned || !w.temporary)))
       throw new Fault('worker_name_in_use', 409);
     const w = target ?? this.newWorker(manager, key, name, true);
     const before = {...w};
+    if (wake) w.archived = false;
     const pet = c.pet === undefined || c.pet === null ? c.pet : botPet(c.pet, l.appearance(w));
     customize(w, {...c, pet});
     this.workerOptions(w, before, c, 'lead');
+    if (wake) {
+      if (w.profileVersion === before.profileVersion) w.profileVersion = (before.profileVersion ?? 1) + 1;
+      // Same event projection as client wake. Do not start an engine, alter
+      // pause, or publish an in-memory wake if the profile transaction fails.
+      l.store.record({ ...wake, archived:false }, { type:'session.awake', actorId:actor.id, turnId:turn, instruction });
+    }
     l.putMember(w);
     const changed = keys.filter(k => create || w[k] !== before[k]);
     if (changed.length) l.store.append(w.sessionId, {type:'session.profileConfigured', actor:actor.id,
       fields:changed, profileVersion:w.profileVersion ?? 1});
-    return {workerId:w.id, name:w.name, pinned:w.pinned, profileVersion:w.profileVersion ?? 1};
+    return { wake, result: {workerId:w.id, name:w.name, pinned:w.pinned, profileVersion:w.profileVersion ?? 1,
+      ...(wake && {archived:false, paused:wake.paused})} };
   }
 
   private workerOptions(w: Member, before: Member, c: Dict, by: 'lead' | 'user') {
@@ -615,6 +629,7 @@ export class WorkService {
     const l = this.ledger;
     const hash = digest(['work', c, caller?.member.id, caller?.turnId, caller?.basedOn]);
     const receipt: WorkReceipt = { id, sessionId: sid };
+    let restored: State | undefined;
     const check = (...keys: string[]) => fields(c, ['kind', 'id', 'sessionId', ...keys]);
     const response = l.store.transaction(() => {
       const saved = l.store.reserve(id, sid, hash) as WorkReceipt | undefined;
@@ -692,9 +707,11 @@ export class WorkService {
         this.checkSources(sid, basis);
         switch (c.kind) {
           case 'configureWorker': {
-            check('create', 'workerId', 'profileVersion', 'name', 'title', 'instructions', 'pet', 'tool', 'pinned');
+            check('create', 'restore', 'workerId', 'profileVersion', 'name', 'title', 'instructions', 'pet', 'tool', 'pinned');
             if (!caller) throw new Fault('not_allowed', 403);
-            Object.assign(receipt, this.configureWorker(m, caller.turnId, c, id));
+            const configured = this.configureWorker(m, caller.turnId, c, id);
+            restored = configured.wake;
+            Object.assign(receipt, configured.result);
             break;
           }
           case 'configureBot': {
@@ -1104,6 +1121,7 @@ export class WorkService {
       l.store.finish(id, { value: receipt });
       return receipt;
     });
+    if (restored) restored.archived = false;
     this.schedule();
     return response;
   }

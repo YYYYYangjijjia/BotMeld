@@ -2,7 +2,7 @@ import { Fault } from '../common.ts';
 import type { Ref } from '../commands.ts';
 import type { Receipt, State } from '../store.ts';
 import type { Ledger } from './ledger.ts';
-import { localId, sameScope, type Member, type Scope } from './model.ts';
+import { localId, sameScope, scopeKey, type Member, type Scope, type Task } from './model.ts';
 import type { WorkService } from './service.ts';
 
 // Internal only. Client commands never supply the actor, provenance or checks.
@@ -20,6 +20,17 @@ export type ArchiveHost = {
 };
 type Profile = ReturnType<Ledger['profile']>;
 type Worker = Pick<Member, 'id' | 'sessionId' | 'managerId' | 'creatorId' | 'scope' | 'archived'>;
+
+function privateOwner(actor: Member, worker: Worker) {
+  return actor.scope.kind === 'private' && actor.scope.id === actor.id && sameScope(actor.scope, worker.scope) &&
+    (worker.managerId ?? worker.creatorId) === actor.id;
+}
+
+// Routine-only assistants stay in their plan. A deliberately pinned private
+// Worker must still be discoverable when archiving clears the pin.
+function listed(actor: Member, worker: Worker & Pick<Member, 'routineId' | 'pinned' | 'resident'>) {
+  return !worker.routineId || worker.pinned || (worker.resident && privateOwner(actor, worker));
+}
 
 export class WorkerArchives {
   private readonly work: WorkService;
@@ -54,6 +65,31 @@ export class WorkerArchives {
     throw new Fault('worker_not_found', 404);
   }
 
+  // Project grants (even join) and former assignments never confer access
+  // to a Worker's private chat. Keep archived IDs addressable without waking.
+  privateWorker(actor: Member, id: string) {
+    const worker = this.work.ledger.lookup(id);
+    if (actor.role !== 'bot' || actor.quick || actor.departure || actor.archived ||
+        worker?.role !== 'worker' || worker.quick || worker.departure ||
+        !listed(actor, worker) || !privateOwner(actor, worker))
+      throw new Fault('worker_not_found', 404);
+    return worker;
+  }
+
+  // Filter before pagination so the cost and page count do not depend on
+  // the manager's other projects. Report contents still go through work_read.
+  tasks(actor: Member, workerId: string, history: boolean, offset: number) {
+    const worker = this.privateWorker(actor, workerId);
+    const rows = this.work.ledger.db.prepare(
+      'SELECT data FROM tasks WHERE scope=? AND executor=? AND open=? ORDER BY seq DESC LIMIT 21 OFFSET ?',
+    ).all(scopeKey(actor.scope), worker.id, Number(!history), offset);
+    return {
+      workerId, name: worker.name, archived: worker.archived,
+      tasks: rows.slice(0, 20).map(row => this.work.summary(actor, JSON.parse(String(row.data)) as Task)),
+      more: rows.length > 20,
+    };
+  }
+
   private status(actor: Member, worker: Worker) {
     const l = this.work.ledger;
     const manager = l.lookup(worker.managerId ?? worker.creatorId ?? '');
@@ -72,7 +108,7 @@ export class WorkerArchives {
 
   configurable(actor: Member, turnId: string, id: string) {
     const worker = this.work.ledger.lookup(id);
-    if (worker?.role !== 'worker' || (worker.routineId && !worker.pinned)) throw new Fault('worker_not_found', 404);
+    if (worker?.role !== 'worker' || !listed(actor, worker)) throw new Fault('worker_not_found', 404);
     this.access(actor, worker.scope, turnId);
     if (!this.status(actor, worker).canConfigure) throw new Fault('manager_required', 403);
     return worker;
@@ -86,11 +122,12 @@ export class WorkerArchives {
       l.usage(actor, projectId, 'tasks', turnId);
       members = l.roster(lead);
     }
-    const rows = (members ?? []).filter(w => w.role === 'worker' && (!w.routineId || w.pinned))
+    const rows = (members ?? []).filter(w => w.role === 'worker' && listed(actor, w))
       .sort((a, b) => Number(a.archived) - Number(b.archived) || Number(b.pinned) - Number(a.pinned));
     const workers = rows.slice(offset, offset + 24).map(w => ({
       id: w.id, name: w.name, busy: w.busy, archived: w.archived, pinned: w.pinned,
       profileVersion: w.profileVersion, title: w.title,
+      ...(w.archived && privateOwner(actor, w) && { canRestore: !this.blocker(w) }),
       provider: w.provider, model: w.model, effort: w.effort, ...this.status(actor, w),
     }));
     return { workers, nextWorkerOffset: offset + workers.length < rows.length ? offset + workers.length : undefined };
