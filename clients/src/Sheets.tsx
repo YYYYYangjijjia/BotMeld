@@ -72,7 +72,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   monitorAdd: '添加监控',
   monitorDetail: '监控详情',
   inbox: '收件箱',
-  search: '搜索',
+  search: '全局搜索',
   engine: '引擎与模型',
   nativeContext: '当前原生会话',
   directories: '服务器目录权限',
@@ -121,6 +121,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   attachment: '附件详情',
 });
 function title(page: Sheet) {
+  if (page.kind === 'search' && page.sessionId) return tr('搜索本会话');
   if (page.kind === 'workerList' && page.delegated) return tr('委派协作');
   if (page.kind === 'routines' && page.routineId) return tr('周期任务');
   if (page.kind === 'voice' && page.service) return tr('豆包流式语音识别');
@@ -138,43 +139,53 @@ function title(page: Sheet) {
   return titles[page.kind];
 }
 
-function Search() {
-  const { api, members, go, home, jump, notifyError, showProject, close, data } = useUI();
+function Search({ sessionId }: {sessionId?: string}) {
+  const { api, members, go, home, jump, notifyError, showProject, close } = useUI();
   const [text, edit] = useState(''),
     [result, set] = useState<Results['search']>();
   const query = text.trim();
+  const blocked = !!sessionId && !home.conversationSearch;
+  const [before, setBefore] = useState<number>();
+  const [retry, setRetry] = useState(0);
+  const [loading, setLoading] = useState(false);
   function highlight(value: string) {
     const at = value.toLowerCase().indexOf(query.toLowerCase());
     if (at < 0) return value;
     const end = at + query.length;
     return <>{value.slice(0, at)}<mark>{value.slice(at, end)}</mark>{value.slice(end)}</>;
   }
-  const people = members.filter(
+  const people = sessionId ? [] : members.filter(
     (m) =>
       (!m.quick || m.recent) && [m.name, m.title].some((t) => t?.toLowerCase().includes(query.toLowerCase())),
   );
   useEffect(() => {
-    set(undefined);
-    if (!query) return;
+    if (!before) set(undefined);
+    if (!query || blocked) return;
     let ignore = false;
+    setLoading(true);
     const timer = setTimeout(() => {
-      void api.call('search', { text: query }).then(
+      void api.call('search', { text: query, sessionId, before }).then(
         (r) => {
-          if (!ignore) set(r);
+          if (ignore) return;
+          setLoading(false);
+          const items = sessionId ? r.items.filter(item => item.sessionId === sessionId) : r.items;
+          set(old => ({ ...r, items: before && old ? [...old.items, ...items] : items }));
         },
         (e) => {
           if (!ignore) {
             notifyError(e);
-            set({ items: [], cursor: 0 });
+            setLoading(false);
+            if (!before) set({ items: [], cursor: 0 });
           }
         },
       );
-    }, 220);
+    }, before ? 0 : 220);
     return () => {
       ignore = true;
       clearTimeout(timer);
     };
-  }, [query, api, data.scopeVersion]);
+  }, [query, api, sessionId, blocked, before, retry]);
+  if (blocked) return <Empty>{tr('请更新 Server 以搜索本会话。')}</Empty>;
   return (
     <div className="form">
       <div className="search-bar">
@@ -184,11 +195,11 @@ function Search() {
           aria-label={tr("关键词")}
           autoFocus={!isMobile(api.platform.kind)}
           maxLength={200}
-          placeholder={tr("搜索成员、项目和消息")}
+          placeholder={sessionId ? tr("搜索本会话的聊天记录") : tr("搜索成员、项目和消息")}
           value={text}
           onChange={(e) => {
             edit(e.target.value);
-            set(undefined);
+            if (e.target.value.trim() !== query) { setBefore(undefined); set(undefined); }
           }}
         />
       </div>
@@ -207,7 +218,7 @@ function Search() {
               onClick={() => go(m.sessionId)}
             />
           ))}
-          {home.projects
+          {!sessionId && home.projects
             .filter((p) => p.name.toLowerCase().includes(query.toLowerCase()))
             .map((p) => {
               const c = members.find((m) => m.id === p.coordinatorId);
@@ -244,10 +255,12 @@ function Search() {
                 />
               ))
           )}
+          {sessionId && result?.nextBefore && <button className="link" disabled={loading}
+            onClick={() => before === result.nextBefore ? setRetry(n => n + 1) : setBefore(result.nextBefore)}>{tr('查看更早的匹配消息')}</button>}
           {result && !result.items.length && !people.length && <Empty>{tr("没有匹配的对话消息")}</Empty>}
         </div>
       ) : (
-        <Empty>{tr("输入名称或一句话，直接回到原对话。")}</Empty>
+        sessionId ? null : <Empty>{tr("输入名称或一句话，直接回到原对话。")}</Empty>
       )}
     </div>
   );
@@ -580,7 +593,7 @@ function Confirm({ page }: { page: Extract<Sheet, { kind: 'confirm' }> }) {
   );
 }
 function View({ page }: { page: Sheet }) {
-  const { client, home, current } = useUI();
+  const { client, home, current, data } = useUI();
   const boardRules = useUI().data.board?.rules;
   switch (page.kind) {
     case 'native':
@@ -611,7 +624,7 @@ function View({ page }: { page: Sheet }) {
     case 'updates':
       return <UpdatesPanel client={client} />;
     case 'search':
-      return <Search />;
+      return <Search key={JSON.stringify([page.sessionId, data.scopeVersion])} sessionId={page.sessionId} />;
     case 'localCache':
       return <LocalPreviews key={page.sid} sid={page.sid} />;
     case 'cacheManager':

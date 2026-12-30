@@ -2,7 +2,7 @@ import { serverVersion } from './version.ts';
 import { petCatalog } from './work/companions.ts';
 import { quoteExcerptLimit } from './commands.ts';
 import { visibleMessage as visible } from './messages.ts';
-import { inputText } from './common.ts';
+import { Fault, inputText, safeId } from './common.ts';
 import type { Runtime } from './runtime.ts';
 import type { EngineEvent } from './codex/events.ts';
 import { fields, type Member, type Project } from './work/model.ts';
@@ -79,6 +79,7 @@ export function workspace(app: Runtime, device = 'server') {
     workerResidency: true,
     workerWorkspace: true,
     matters: true,
+    conversationSearch: true,
     workerMemorySharing: true,
     managedAttachments: app.chatEngines,
     attachmentLimits: app.uploads.limits,
@@ -113,7 +114,11 @@ export function workspace(app: Runtime, device = 'server') {
 }
 
 export function search(app: Runtime, input: unknown) {
-  fields(input, ['text']);
+  fields(input, ['text', 'sessionId', 'before']);
+  const session = input.sessionId === undefined ? undefined : safeId(input.sessionId);
+  const before = input.before;
+  if (before !== undefined && (!session || typeof before !== 'number' || !Number.isSafeInteger(before) || before <= 0))
+    throw new Fault('invalid_cursor', 400);
   const text = inputText(input.text, 200).trim();
   // A hit identifies one visible version. Never surface a body from a
   // withdrawn, revised or hidden Worker dispatch in a snippet.
@@ -122,11 +127,13 @@ export function search(app: Runtime, input: unknown) {
       `SELECT session sessionId,id messageId,first_seq seq,
     json_extract(detail,'$.at') at, substr(body,max(1,instr(lower(body),lower(?))-24),128) text
     FROM messages m WHERE m.session NOT IN (SELECT session FROM removed_project_members)
+    ${session ? 'AND m.session=?' : ''} ${before ? 'AND m.first_seq<?' : ''}
     AND ${visible} AND instr(lower(body),lower(?))>0
-    ORDER BY first_seq DESC LIMIT 60`,
+    ORDER BY first_seq DESC LIMIT 61`,
     )
-    .all(text, text);
-  return { items, cursor: app.store.latest() };
+    .all(text, ...(session ? [session] : []), ...(before ? [before] : []), text);
+  return { items: items.slice(0, 60), cursor: app.store.latest(),
+    ...(session && items.length > 60 && {nextBefore: Number(items[59]!.seq)}) };
 }
 
 type Tool = Extract<EngineEvent, { type: 'tool.started' | 'tool.completed' }>;

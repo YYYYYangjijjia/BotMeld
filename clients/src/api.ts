@@ -61,6 +61,7 @@ export type Member = {
 };
 export type Home = Snapshot & {
   matters?: boolean;
+  conversationSearch?: boolean;
   speech?: boolean;
   nativeHarness?: boolean;
   inboxActions?: boolean;
@@ -216,6 +217,7 @@ export type Results = {
   attachments: ReturnType<Runtime['uploads']['list']>;
   upload: ReturnType<Runtime['uploads']['command']> | ReturnType<Runtime['uploads']['thumbnail']> | Awaited<ReturnType<Runtime['uploads']['putThumbnail']>>;
   search: {
+    nextBefore?: number;
     items: { sessionId: string; messageId: string; seq: number; at: number; text: string }[];
     cursor: number;
   };

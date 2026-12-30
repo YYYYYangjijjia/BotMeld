@@ -125,7 +125,7 @@ export function PhoneHeader({ m, route, controls }: {
         <header aria-hidden />
         <div className="sheet-body scroll" onClick={e => { if ((e.target as Element).closest('button')) dismiss(); }}>
           {controls}
-          <button onClick={() => open({ kind: 'search' })}><Search />{tr('搜索')}</button>
+          <button onClick={() => open({ kind: 'search', sessionId: m.sessionId })}><Search />{tr('搜索')}</button>
           <button onClick={settings}><Settings2 />{m.quick ? tr('管理独立对话') : tr('成员设置')}</button>
           {(client.history.persistent || client.api.platform.previewCache) &&
             <button onClick={() => open({ kind: 'localCache', sid: m.sessionId })}><HardDrive />{tr('本机缓存')}</button>}

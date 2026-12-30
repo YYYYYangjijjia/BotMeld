@@ -189,6 +189,9 @@ test('history loads newest visible versions first, and search never reveals supe
   const find = (text: string) => request<{ items: { messageId: string }[] }>(admin, '/search', { text });
   assert.equal((await find('secret-draft')).items.length, 0);
   assert.equal((await find('current')).items[0]?.messageId, 'original');
+  const scoped = (text:string) => request<{items:{messageId:string}[]}>(admin,'/search',{text,sessionId:'alice'});
+  assert.equal((await scoped('secret-draft')).items.length,0);
+  assert.equal((await scoped('current')).items[0]?.messageId,'original');
   await app.command({
     id: 'remove',
     kind: 'withdraw',
@@ -198,6 +201,7 @@ test('history loads newest visible versions first, and search never reveals supe
   });
   assert.equal((await find('current')).items.length, 0);
   assert.ok(!JSON.stringify(await read()).includes('Current draft'));
+  assert.equal((await scoped('current')).items.length,0);
   await assert.rejects(read(9999), /invalid_cursor/);
 });
 
@@ -243,4 +247,30 @@ test('a paired pet edit crosses project and Worker inheritance without changing 
     item: 'star',
   });
   assert.deepEqual((await directory()).sessions, before.sessions);
+});
+
+test('conversation search scopes before limiting and pages by visible message sequence',async t=>{
+  const {app,server,admin,cmd,chat}=await connected(t);
+  t.after(()=>server.close());
+  for (const id of ['anna','bruno']) {
+    cmd(id,'bot',{name:id});
+    await chat(id,'start');
+    await until(()=>!app.snapshot().sessions.find(m=>m.id===id)?.active);
+    await app.command({id:'pause-'+id,sessionId:id,kind:'pause'});
+    for(let n=0;n<61;n++) await chat(id,'needle '+n,id+n);
+  }
+  const read=(params:object)=>request<{items:{sessionId:string;messageId:string}[];nextBefore?:number}>(
+    admin,'/search',{text:'needle',...params});
+  const global=await read({});
+  assert.equal(global.items.length,60);
+  assert.ok(global.items.every(m=>m.sessionId==='bruno'));
+  const first=await read({sessionId:'anna'});
+  assert.equal(first.items.length,60);
+  assert.ok(first.items.every(m=>m.sessionId==='anna'));
+  assert.ok(first.nextBefore);
+  const last=await read({sessionId:'anna',before:first.nextBefore});
+  assert.deepEqual(last.items.map(m=>m.messageId),['anna0']);
+  assert.equal(last.nextBefore,undefined);
+  await assert.rejects(read({sessionId:''}),/invalid_id/);
+  await assert.rejects(read({sessionId:'anna',before:-1}),/invalid_cursor/);
 });

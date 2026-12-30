@@ -62,13 +62,13 @@ export function teamViewFor(route: PanelRoute) {
 export type HomePage = 'messages' | 'projects' | 'me';
 export type Audience = { team: boolean; mentions: string[] };
 export type Sheet =
+  | { kind: 'search'; sessionId?: string }
   | {
       kind:
         | 'settings'
         | 'updates'
         | 'devices'
         | 'inbox'
-        | 'search'
         | 'create'
         | 'newProject'
         | 'history';

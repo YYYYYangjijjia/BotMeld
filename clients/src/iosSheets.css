@@ -9,6 +9,23 @@ html[data-platform=android] {
   & dialog.sheet { --sheet-viewport: var(--content-height); }
 }
 
+/* Move the search header continuously with the available height as
+   the keyboard travels. Switching sheet tiers at 90px moves the header
+   twice and forces WebKit to re-sample a full-screen backdrop. */
+html[data-platform=ios] {
+  & dialog.sheet.sheet-search[data-tier=lg] {
+    --search-top: max(14.5898dvh - (100dvh - var(--viewport-height, 100dvh)) * .3, env(safe-area-inset-top) + 44px);
+    --search-edge: max(var(--search-top), calc(var(--viewport-offset, 0px) + env(safe-area-inset-top) + 12px));
+    top: var(--search-edge);
+    height: calc(100dvh - var(--search-edge) - var(--viewport-bottom, 0px));
+    max-height: none;
+    margin: 0;
+    -webkit-tap-highlight-color: transparent;
+    & input { -webkit-tap-highlight-color: transparent; }
+    &::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+}
+
 /* A sheet chooses a screen fraction once, independent of its data. Safe
    area padding counts toward the height. Keep room for the iOS keyboard. */
 html:is([data-platform=ios], [data-platform=android]) {

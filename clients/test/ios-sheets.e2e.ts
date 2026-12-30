@@ -1151,7 +1151,11 @@ test('iOS Global and Project message sheets anchor common actions in the same ce
         assert.equal(layout.buttons.some(relay),name === 'Alice');
         assert.ok(layout.buttons.every(b=>b.height>=44));
         assert.equal(layout.buttons[0].y,layout.buttons[1].y);
-        cells.push(layout.buttons.filter(b=>!relay(b)));
+        const topic = (b:{label:string|null}) => /关联到事项|Link to topic/.test(b.label ?? '');
+        assert.equal(layout.buttons.some(topic),name === 'Anna');
+        const optional = layout.buttons.filter(b=>relay(b)||topic(b));
+        assert.equal(optional.length,1);
+        cells.push(layout.buttons.map(b=>relay(b)||topic(b)?{...b,label:'contextual'}:b));
         await menu.locator(':scope > button').last().tap();
         await menu.waitFor({state:'hidden'});
       }
@@ -1494,6 +1498,53 @@ test('iOS keyboard appearance follows the system until a light or dark choice is
   await page.emulateMedia({colorScheme:'light'});
   await until(() => backgrounds.at(-1)?.color === '#fbeef4');
   assert.equal(backgrounds.at(-1)?.appearance,'system');
+  assert.deepEqual(errors,[]);
+});
+
+test('iOS conversation search separates chat history from global results and keeps the keyboard transition continuous', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  for (const sid of ['anna', 'bruno']) {
+    s.w.register(sid, 'Cedar ' + sid);
+    await s.chat(sid, 'Cedar only ' + sid);
+    await until(() => s.replies(sid).at(-1)?.status === 'complete');
+  }
+  const phone = await phoneFixture(t,s);
+  const {page, errors} = await phone(375,667,'berry',false);
+  const button = (name:string) => page.getByRole('button',{name,exact:true});
+  const sheet = page.locator('dialog.sheet-search[open]');
+  const field = sheet.getByRole('searchbox');
+  await button('搜索').tap();
+  await sheet.getByText('全局搜索',{exact:true}).waitFor();
+  await field.fill('Cedar');
+  await sheet.locator('.search-results .item').filter({hasText:'Cedar only bruno'}).first().waitFor();
+  await button('关闭窗口').tap();
+  await sheet.waitFor({state:'hidden'});
+  await page.locator('.mobile-record').filter({hasText:'Cedar anna'}).tap();
+  await button('更多会话操作').tap();
+  await page.locator('.phone-options').getByText('搜索',{exact:true}).tap();
+  await sheet.getByText('搜索本会话',{exact:true}).waitFor();
+  await sheet.evaluate(async el=>{await Promise.all(el.getAnimations().map(a=>a.finished));});
+  const top = () => sheet.evaluate(el=>el.getBoundingClientRect().top);
+  const y = await top();
+  await field.tap();
+  assert.equal(await top(),y);
+  let last = y;
+  for (const h of [630,580,572,530,490,420,360,420,490,530,572,580,630,667]) {
+    await keyboard(page,h);
+    const current = await top();
+    assert.ok(Math.abs(current-last)<24,JSON.stringify({h,current,last}));
+    last=current;
+  }
+  assert.equal(last,y);
+  await keyboard(page);
+  await field.fill('Cedar');
+  const hits = sheet.locator('.search-results .item');
+  await hits.filter({hasText:'Cedar only anna'}).first().waitFor();
+  assert.ok((await hits.allTextContents()).every(t=>t.includes('Cedar only anna')&&!t.includes('bruno')));
+  await hits.first().tap();
+  await sheet.waitFor({state:'hidden'});
+  await page.locator('.phone-head').getByText('Cedar anna',{exact:true}).waitFor();
   assert.deepEqual(errors,[]);
 });
 
