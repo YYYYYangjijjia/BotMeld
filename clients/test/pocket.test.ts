@@ -49,14 +49,16 @@ test('screen contact alone never transfers the pet, both header stops can squeez
     const hits:number[]=[];
     const move=(delta:number)=>carry(p,source,sign*delta,360,11,1/60,{x:0,y:0},(_,d)=>hits.push(d));
     const slow=(delta:number)=>{
-      for(let i=0;i<Math.abs(delta);i++)assert.equal(move(Math.sign(delta)),false);
+      for(let i=0;i<2*Math.abs(delta);i++)assert.equal(move(Math.sign(delta)*.5),false);
       assert.equal(move(0),false);
     };
     for(const delta of [56,-23,-33]) slow(delta);
     assert.ok(Math.abs(p.x-180)<.001);
     slow(168);
     assert.ok(Math.abs(p.x-180-sign*168)<.001);
-    assert.equal(move(1),false);
+    // Bring the pet to rest against the screen with a gentle push.
+    assert.equal(move(.5),false);
+    assert.equal(move(.5),false);
     for(const dx of [20,40,40,...Array(20).fill(0)]){
       assert.equal(move(dx),false);
       assert.equal(p.x,180+sign*169);
@@ -158,5 +160,24 @@ test('static grip, slip, braking and airborne motion use screen velocity',()=>{
     const velocity=p.vx;
     tick(-550,true);
     assert.equal(p.vx,velocity);
+  }
+});
+
+test('a moving pet rebounds off the exposed screen edge on its return from the opposite stop',()=>{
+  for(const sign of [-1,1])for(const hz of [30,60,90,120]){
+    const p={x:180,y:8,vx:sign*740,vy:0,roll:0};
+    // Dragged part-way. One header stop is outside the glass, the other is visible.
+    const source=departure({min:sign>0?-40:140,max:sign>0?220:400,height:8});
+    const hits:number[]=[];
+    for(let i=0;i<hz*2 && hits.length<2;i++){
+      assert.equal(carry(p,source,0,360,11,1/hz,{x:0,y:1},
+        (axis,side)=>{if(axis==='x')hits.push(side);},i/hz<.33),false);
+      assert.ok(p.x>=11 && p.x<=349 && !source.pressure);
+    }
+    assert.deepEqual(hits,[sign,-sign]);
+    assert.ok(p.vx*sign>80);
+    const edge=p.x;
+    for(let i=0;i<hz/5;i++)carry(p,source,0,360,11,1/hz,{x:0,y:1},()=>{});
+    assert.ok((p.x-edge)*sign>12);
   }
 });

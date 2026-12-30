@@ -110,22 +110,27 @@ export function stepPocket(p:Ball,lane:Lane,g:{x:number;y:number},seconds:number
     }
     p.x+=p.vx*dt; p.y+=p.vy*dt;
     const remaining=speed*dt*(count-i-1);
-    const left=lane.min-remaining, right=lane.max-remaining;
-    if(floor && ((p.x<=floor.radius && left<=floor.radius) ||
-                 (p.x>=floor.wall && right>=floor.wall))){
-      // A screen edge resists a push without throwing the pet into the
-      // other page. Only squeezing it against the trailing stop can do that.
-      p.x=clamp(p.x,floor.radius,floor.wall);
+    // Whichever stop is inside the glass wins. Reflect relative to the
+    // surface actually struck: the glass is stationary, the header is not.
+    const left=lane.min-remaining,right=lane.max-remaining;
+    const min=floor ? Math.max(left,floor.radius) : left;
+    const max=floor ? Math.min(right,floor.wall) : right;
+    const vl=floor && left<=floor.radius ? 0 : speed;
+    const vr=floor && right>=floor.wall ? 0 : speed;
+    if(min>max && floor){
+      // Reversing out of a pinch; there is still no room to rebound.
+      p.x=right<floor.radius ? floor.radius : floor.wall;
       p.vx=0;
-      floor.source.rolling=false;
-    } else if ((p.x<=left && p.vx<speed) || (p.x>=right && p.vx>speed)) {
-      const relative=p.vx-speed;
-      p.x=relative<0 ? left : right;
-      hit('x',Math.sign(relative),Math.abs(relative));
-      p.vx=clamp(speed-(Math.abs(relative)>38 ? relative*.53 : 0),-1200,1200);
-      if(floor) floor.source.rolling=Math.abs(relative)>38;
+    }else if((p.x<=min+1e-7 && p.vx<vl) || (p.x>=max-1e-7 && p.vx>vr)){
+      const atLeft=p.x<=min+1e-7 && p.vx<vl;
+      const wallSpeed=atLeft ? vl : vr;
+      const relative=p.vx-wallSpeed;
+      const rebound=Math.abs(relative)>38;
+      p.x=atLeft ? min : max;
+      if(rebound)hit('x',atLeft ? -1 : 1,Math.abs(relative));
+      p.vx=clamp(wallSpeed-(rebound ? relative*.53 : 0),-1200,1200);
+      if(floor) floor.source.rolling=rebound;
     }
-    if(floor)p.x=clamp(p.x,floor.radius,floor.wall);
     if (Math.abs(p.y)>=lane.height && p.vy*p.y>0) {
       p.y=clamp(p.y,-lane.height,lane.height);
       hit('y',Math.sign(p.vy),Math.abs(p.vy));
