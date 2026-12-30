@@ -82,6 +82,7 @@ function ArchivePolicy() {
 
 export function Settings() {
   const { data, open, home, api, ambient, titlePet } = useUI();
+  const pocket = titlePet?.pocket;
   return (
     <div className="form">
       <section><Language /></section>
@@ -128,6 +129,21 @@ export function Settings() {
               <input id="title-pet" type="checkbox" role="switch" checked={titlePet.enabled}
                 onChange={event => titlePet.set(event.target.checked)} />
             </div>
+            {pocket && titlePet.enabled && <>
+              <div className="setting">
+                {tr('小球尺寸')}
+                <div className="ambient-choices pocket-sizes" role="group" aria-label={tr('小球尺寸')}>
+                  {([22,26,30] as const).map(size=><button key={size} type="button" aria-pressed={pocket.size===size}
+                    onClick={()=>pocket.change(size,pocket.tilt)}>{size===22?tr('小号'):size===26?tr('中号'):tr('大号')}</button>)}
+                </div>
+              </div>
+              <div className="setting">
+                <label htmlFor="pocket-tilt">{tr('重力感应')}</label>
+                <input id="pocket-tilt" type="checkbox" role="switch" checked={pocket.tilt}
+                  onChange={e=>pocket.change(pocket.size,e.target.checked)}/>
+              </div>
+              <small>{tr('小宠只在主页活动。若系统需要授权，轻点小宠开启重力感应。')}</small>
+            </>}
           </>
         )}
         <Swatches layout="settings" />

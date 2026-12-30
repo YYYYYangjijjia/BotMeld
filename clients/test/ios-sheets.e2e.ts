@@ -2960,3 +2960,38 @@ test('iOS Worker workspace shares the Bot rail gesture and keeps archived notes 
   assert.deepEqual(errors,[]);
   await page.close();
 });
+
+test('phone pet follows home tabs, respects settings and stays behind sheets and out of chats', async t=>{
+  const s=await connected(t);
+  t.after(()=>s.server.close());
+  const phone=await phoneFixture(t,s);
+  const a=s.cmd('alice','bot',{name:'Alice'});
+  await s.chat(a.sessionId,'Hello');
+  await until(()=>s.replies(a.sessionId).at(-1)?.status==='complete');
+  const {page,shot,errors}=await phone(375,667,'inkrose',false);
+  const pet=page.locator('.pocket-touch');
+  const tabs=page.locator('.mobile-tabs button');
+  await pet.waitFor();
+  const size=()=>pet.locator('svg').evaluate(el=>Math.round(parseFloat(el.style.width)*82/108));
+  assert.equal(await size(),22);
+  await shot('pet-home');
+  await pet.tap();
+  await tabs.nth(1).tap();
+  await page.waitForFunction(()=>document.querySelector('.mobile-home')?.getAttribute('data-page')==='projects');
+  await tabs.last().tap();
+  await page.locator('.mobile-options').getByRole('button',{name:'设置',exact:true}).tap();
+  assert.ok(await pet.isDisabled());
+  const sheet=page.locator('dialog[open]').last();
+  await sheet.getByRole('button',{name:'大号',exact:true}).tap();
+  await sheet.getByRole('switch',{name:'重力感应'}).uncheck();
+  await sheet.getByRole('button',{name:'关闭窗口'}).tap();
+  assert.equal(await size(),30);
+  await page.reload();
+  await pet.waitFor();
+  assert.equal(await size(),30);
+  await tabs.first().tap();
+  await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+  await pet.waitFor({state:'detached'});
+  assert.deepEqual(errors,[]);
+  await page.close();
+});

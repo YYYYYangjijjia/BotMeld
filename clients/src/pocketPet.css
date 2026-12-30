@@ -1,0 +1,25 @@
+.pocket-pet {
+  --pet-color:var(--bm-logo-mid,var(--accent));
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+  overflow:clip;
+}
+.pal-mist.light .pocket-pet { --pet-color:#3b82f6; }
+.pal-graphite .pocket-pet { --pet-color:#a5a5b0; }
+.pocket-pet .pocket-touch {
+  position:absolute;inset:0 auto auto 0;
+  width:42px;height:42px;display:grid;place-items:center;
+  padding:0;touch-action:none;user-select:none;pointer-events:auto;
+  border:0;background:transparent;box-shadow:none;
+  transform:translateX(-100%);
+  & .pet-body { animation:none;transform-origin:center;pointer-events:none; }
+  & .eyes-open,& .eyes-squeeze,&[data-awake] .eyes-sleep { display:none; }
+  &[data-squeeze] .eyes-squeeze,&[data-awake]:not([data-squeeze]) .eyes-open {display:block;}
+  &:disabled { pointer-events:none;opacity:1; }
+  &[hidden] {display:none}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .pocket-touch[data-awake] .eyes-open { transform-origin:50px 50px;animation:title-blink 2.6s ease-in-out infinite; }
+}
+.ambient-choices.pocket-sizes { grid-template-columns:repeat(3,1fr);gap:4px; }

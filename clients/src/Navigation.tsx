@@ -8,6 +8,7 @@ import { ArchiveUndo, useQuickActions } from './QuickChats.tsx';
 import { assistant, hasDraft, mobileConversations, recentConversations } from './quick.ts';
 import { type Overview, onPhoneBackground, pageOrder, rowGesture, useHomeRefresh } from './usePhoneSwipe.ts';
 import './quick.css';
+import {PocketPet} from './PocketPet.tsx';
 import {
   Archive,
   Eye,
@@ -728,7 +729,8 @@ class MessageRows extends Component<{order: string; children: ReactNode}> {
   render() { return <div className="message-rows" ref={this.rows}>{this.props.children}</div>; }
 }
 
-export function MobileHome({ page, selectPage, overview, active }: {
+export function MobileHome({ page, selectPage, overview, active, petPaused }: {
+  petPaused:boolean;
   page: HomePage; selectPage: (p: HomePage) => void;
   overview: RefObject<Overview>; active: boolean;
 }) {
@@ -738,6 +740,7 @@ export function MobileHome({ page, selectPage, overview, active }: {
   const [directory, setDirectory] = useState(false);
   const positions = useRef(new Map<string, number>());
   const deck = useRef<HTMLDivElement>(null);
+  const {titlePet} = useUI();
   const view = page === 'messages' && directory ? 'directory' : page;
   useHomeRefresh(deck, view, client);
   const navigate = (id: HomePage) => {
@@ -788,6 +791,8 @@ export function MobileHome({ page, selectPage, overview, active }: {
           );
         })}
       </div>
+      {active && !directory && titlePet?.enabled && titlePet.pocket &&
+        <PocketPet deck={deck} size={titlePet.pocket.size} tilt={titlePet.pocket.tilt} paused={petPaused}/>}
       <div role="navigation" aria-label={tr('主页面')} className="mobile-tabs">
         <span aria-hidden="true" className="mobile-tab-slider" />
         {pageOrder.map((id) => {

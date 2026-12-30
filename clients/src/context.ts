@@ -135,7 +135,7 @@ type Workspace = {
   phone: boolean;
   directory?: ReturnType<typeof import('./directoryOrder.ts').useDirectoryOrder>;
   ambient?: ReturnType<typeof import('./Ambient.tsx').useAmbient>;
-  titlePet?: { enabled: boolean; set(enabled: boolean): void };
+  titlePet?: { pocket?: {size:number;tilt:boolean;change(size:number,tilt:boolean):void}; enabled: boolean; set(enabled: boolean): void };
   client: Client;
   api: Api;
   data: Data;

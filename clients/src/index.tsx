@@ -167,6 +167,11 @@ function Workspace(props: Props) {
   const desktop = !!api.platform.windowPin && !phone;
   const directory = useDirectoryOrder(api.platform.windowPin && data.account
     ? 'directory:' + data.account.instanceId + ':' + data.account.deviceId : undefined, say);
+  const [petSize, setPetSize] = useState(() => {
+    const v = Number(localStorage.getItem('botmeld.pocketSize'));
+    return v === 26 || v === 30 ? v : 22;
+  });
+  const [petTilt, setPetTilt] = useState(() => localStorage.getItem('botmeld.pocketTilt') !== 'false');
   const [petEnabled, setPetEnabled] = useState(() => localStorage.getItem('botmeld.titlePet') !== 'false');
   // A delayed capture or response must not reopen a dismissed sheet or
   // replace a different page. Keep the same live modal and focus trap.
@@ -249,7 +254,17 @@ function Workspace(props: Props) {
     phone,
     directory: desktop ? directory : undefined,
     ambient,
-    titlePet: api.platform.windowPin ? {
+    titlePet: api.platform.windowPin || phone ? {
+      pocket: phone ? {
+        size:petSize, tilt:petTilt,
+        change(size:number,tilt:boolean){
+          setPetSize(size);setPetTilt(tilt);
+          try {
+            localStorage.setItem('botmeld.pocketSize', String(size));
+            localStorage.setItem('botmeld.pocketTilt', String(tilt));
+          } catch { say(tr('无法保存顶栏偏好，本次更改仅在当前窗口生效。')); }
+        },
+      } : undefined,
       enabled: petEnabled,
       set(value: boolean) {
         setPetEnabled(value);
@@ -450,7 +465,7 @@ function Workspace(props: Props) {
           {desktop && banner}
           {phone && (
             <div className="home-layer" inert={!onHome || !!panes.drawer}>
-              <MobileHome page={lastPage} selectPage={selectPage} overview={overview} active={onHome} />
+              <MobileHome page={lastPage} selectPage={selectPage} overview={overview} active={onHome} petPaused={!!stack.length || !!panes.drawer || panes.expanded} />
               <span className="chat-shade" aria-hidden="true" />
             </div>
           )}
