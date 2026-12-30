@@ -11,7 +11,7 @@ import { FilePreview } from './FilePreview.tsx';
 
 type Source = { location: FileLocation; path: string; item: ProjectEntry; speaker?: Member };
 
-function Document({ source }: { source: Source }) {
+export function Document({ source }: { source: Source }) {
   const { api, client, data, current, audience, say, home } = useUI();
   const { busy, run } = useAction();
   const { name, bytes: size } = source.item;

@@ -37,6 +37,8 @@ export const routes = {
   hostFiles: 'project-files',
   manageFile: 'project-files',
   fileLink: 'file-link',
+  workspaceFiles: 'workspace-files',
+  workspaceLink: 'workspace-files',
   repositories: 'repositories',
   memory: 'memory',
   monitors: 'monitors',

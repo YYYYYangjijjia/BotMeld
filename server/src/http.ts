@@ -326,6 +326,12 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       const data = await body(request);
       // A revoke may race a slow upload. Do not trust the check before await.
       recheck();
+      if (pathname === '/v1/workspace-files') {
+        if (!record(data)) throw new Fault('invalid_query',400);
+        if (data.action === undefined) return json(response,200,app.workspaceFiles.list(data));
+        const result = await app.workspaceFiles.change(data,recheck);
+        return json(response,200,result);
+      }
       if (pathname === '/v1/project-files' && app.directories) {
         if (record(data) && data.server === 'host') {
           const result = await hostFiles(data, recheck);

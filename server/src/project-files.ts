@@ -165,7 +165,7 @@ export function projectFiles(
 ): Promise<Result>;
 export function projectFiles(
   root: string, projectId: string, path: string, externalId: string | undefined, chunk: undefined,
-  group: 'projects' | 'bots', pins: ReadonlyMap<string, string> | undefined, detail: 'file' | 'thumbnail',
+  group: 'projects' | 'bots', pins: ReadonlyMap<string, string> | undefined, detail: 'file' | 'thumbnail' | 'entry',
 ): Promise<FileDetail>;
 export async function projectFiles(
   root: string,
@@ -175,7 +175,7 @@ export async function projectFiles(
   chunk?: ReadChunk,
   group: 'projects' | 'bots' = 'projects',
   pins?: ReadonlyMap<string, string>,
-  detail?: 'file' | 'thumbnail',
+  detail?: 'file' | 'thumbnail' | 'entry',
   hidden = false,
 ): Promise<Result | FileDetail> {
   const parts = path ? path.split('/') : [];
@@ -219,6 +219,7 @@ export async function projectFiles(
       if (!readable(info, i))
         throw new Fault('project_file_unavailable', 404);
       if (info.isDirectory()) {
+        if (last && detail === 'entry') return {item:{name, folder:true, bytes:0, updatedAt:Math.floor(info.mtimeMs), revision:fileRevision(info)}};
         if (last && detail) throw new Fault('project_file_unavailable', 404);
         if (last && chunk) throw new Fault('project_file_changed', 409);
         dir = child;

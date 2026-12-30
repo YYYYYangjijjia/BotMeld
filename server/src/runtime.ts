@@ -63,6 +63,7 @@ import { QuickChats } from './quick.ts';
 import { Devices } from './devices.ts';
 import { DeviceActions } from './device-actions.ts';
 import { Inbox } from './inbox.ts';
+import { WorkspaceFiles } from './workspace-files.ts';
 import { directWorkerFiles, materialSearch, materialTool } from './materials.ts';
 import { Uploads } from './uploads.ts';
 import { Messages, type Signal } from './messages.ts';
@@ -199,6 +200,7 @@ export class Runtime {
   readonly capabilities?: Discovery;
   readonly uploads: Uploads;
   readonly work: WorkService;
+  readonly workspaceFiles: WorkspaceFiles;
   readonly usage: UsageLedger;
   readonly harness?: Harness;
   readonly native?: NativeSessions;
@@ -294,6 +296,7 @@ export class Runtime {
       },
       !!options.chatEngines,
     );
+    this.workspaceFiles = new WorkspaceFiles(this.work);
     this.work.ledger.modelDefaults = options.modelDefaults ?? {};
     this.work.files.repositories.directories.guard = {
       release: async (project, permission) => {
@@ -2442,6 +2445,7 @@ export class Runtime {
       if (!member.quick) managedTools.push(materialSearch(this.work, member, state));
     }
     if (member && !member.quick) {
+      if (member.scope.kind === 'private' || member.role === 'worker') managedTools.push(this.workspaceFiles.tool(state));
       if (this.directories) managedTools.push(...this.directories.tools(state));
       else if (projectAccess)
         managedTools.push(...projectAccess.tools(state).filter((t) => t.name === 'directory_files' || t.name === 'directory_inspect'));
@@ -2521,6 +2525,12 @@ export class Runtime {
       member && !member.quick &&
         'Share existing files in replies or reports with one Markdown link per file, ![caption](<path.png>) or [name](<path.xlsx>). Use workspace-relative or authorized dir_…/ paths. No uploads, raw image bytes or download instructions.' +
         (capabilities ? ' ' + galleryHint : ''),
+      member && !member.quick && (member.scope.kind==='private' || member.role==='worker') &&
+        'Use workspace_files to find records and link significant deliverables by path. Keep related evidence with the correct member. Never copy all files or infer authority from records.',
+      member && !member.quick && member.scope.kind==='private' &&
+        'Use memory_index for related member memories when needed. Prioritize this member’s instructions and own records. Check the subject and source before applying a fact.',
+      member && !member.quick && member.scope.kind==='private' && member.role==='bot' &&
+        'Use work_list then workerId with history_read, workspace_files or attachment_read to consult a direct Worker without waking it. Only on a current human request, restore with work_configure_worker or save a separate summary per resident via memory_write(scope=worker,workerId).',
       member?.role === 'worker' &&
         'Prefer existing read and file tools. Use simple literal inspection commands in the workspace, without shell wrappers or scripts when possible. Your assigning Bot can approve routine access. Never ask the human to confirm a report yourself: submit evidence to the owner for review.',
       managedTools.some(t=>t.name==='remote_files') &&

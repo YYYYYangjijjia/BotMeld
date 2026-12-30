@@ -69,6 +69,8 @@ export type Home = Snapshot & {
   managedEngines?: boolean;
   workerSelection?: boolean;
   workerResidency?: boolean;
+  workerWorkspace?: boolean;
+  workerMemorySharing?: boolean;
   managedAttachments?: boolean;
   attachmentLimits?: { fileLimit: number; countLimit: number };
   attachmentThumbnails?: boolean;
@@ -192,6 +194,8 @@ export type Results = {
   requests: ReturnType<Runtime['decisions']['list']>;
   operations: ReturnType<Runtime['deviceActions']['page']>;
   postMessage: Receipt;
+  workspaceFiles: ReturnType<Runtime['workspaceFiles']['list']>;
+  workspaceLink: Awaited<ReturnType<Runtime['workspaceFiles']['change']>>;
   fileLink: Awaited<ReturnType<Work['files']['link']>>;
   projectFiles: Awaited<ReturnType<Work['files']['browse']>>;
   repositories: Awaited<ReturnType<Work['files']['repositories']['command']>>;

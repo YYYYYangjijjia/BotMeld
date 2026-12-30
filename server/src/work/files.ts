@@ -50,7 +50,7 @@ export class WorkFiles {
   }
   // Resolve links in the originating workspace, never in the currently open
   // sidebar, the Server process cwd or the device's filesystem.
-  async link(scope: Scope, href: string, preview: boolean) {
+  async link(scope: Scope, href: string, preview: boolean, entry = false) {
     const invalid = () => new Fault('invalid_project_path', 400);
     if (!href || href.length > 2048 || /[\\\0]/.test(href) ||
         href.replace(/^\//, '').split('/').some(n => !n || n === '.' || n === '..')) throw invalid();
@@ -64,7 +64,7 @@ export class WorkFiles {
     const path = base ? href.slice(base.length + 1) : folder ? href.slice(folder.length + 1) : href;
     const group = scope.kind === 'project' ? 'projects' : 'bots';
     const result = await projectFiles(link?.path ?? this.root, scope.id, path, link?.identity, undefined,
-      group, undefined, preview ? 'thumbnail' : 'file');
+      group, undefined, entry ? 'entry' : preview ? 'thumbnail' : 'file');
     if (current()?.identity !== link?.identity) throw new Fault('project_file_changed', 409);
     return { ...result, path, folder };
   }

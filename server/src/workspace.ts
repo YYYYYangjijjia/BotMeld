@@ -77,6 +77,8 @@ export function workspace(app: Runtime, device = 'server') {
     managedEngines: app.chatEngines,
     workerSelection: app.chatEngines,
     workerResidency: true,
+    workerWorkspace: true,
+    workerMemorySharing: true,
     managedAttachments: app.chatEngines,
     attachmentLimits: app.uploads.limits,
     attachmentThumbnails: true,

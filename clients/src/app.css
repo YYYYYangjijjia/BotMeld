@@ -821,3 +821,16 @@ button.primary.wide {
     background-color: var(--ink);
   }
 }
+
+.worker-workspace {
+  overflow-wrap: anywhere;
+}
+.worker-workspace .wrap select {
+  flex: 1 1 7rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.worker-workspace > small {
+  display: block;
+  color: var(--muted);
+}

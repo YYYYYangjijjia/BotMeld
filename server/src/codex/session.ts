@@ -393,9 +393,11 @@ export class CodexSession {
         const oldDelegation = outdated('work_capabilities');
         const oldMaterials = outdated('attachment_search');
         const oldProfiles = outdated('bot_appearance');
+        const oldWorkspace = outdated('workspace_files');
         const missing = names
           .filter((name) => !session.registered.includes(name) ||
             (options.legacyMemory && name === wireName('memory_write')) ||
+            (oldWorkspace && ['attachment_read','work_list','work_configure_worker','history_read','memory_index','memory_write'].map(wireName).includes(name)) ||
             (oldProfiles && ['bot_propose', 'work_configure_bot', 'profile_update', 'memory_write'].map(wireName).includes(name)) ||
             (oldMaterials && ['attachment_read', 'work_delegate'].map(wireName).includes(name)) ||
             (oldDelegation && ['work_delegate', 'work_assign', 'work_routine', 'history_read'].map(wireName).includes(name)))

@@ -13,12 +13,12 @@ import { guideId, guideIntent } from './library.ts';
 
 // Only names of tools actually registered for this engine are eligible.
 const purposes: Record<string, string> = {
-  history_read: '查找以前讨论 search previous conversation',
+  history_read: '归档 Worker 过往对话 查找以前讨论 search previous conversation',
   native_history_list: '历史原生会话 归档索引 查找旧线程 archived native sessions',
   native_history_read: '查阅已归档原生会话 历史执行记录 read archived execution history',
   work_delegate: '团队协作 委派成员 多引擎独立复核 delegate review worker',
   work_list: '任务进度 成员目录 定时计划 team status schedules',
-  work_configure_worker: '新建 管理 常驻 Worker 置顶 取消置顶 编辑 改名 修改名字 名称 头像 外观 职责 指令 pin unpin rename edit resident worker',
+  work_configure_worker: '恢复 唤醒 restore 新建 管理 常驻 Worker 置顶 取消置顶 编辑 改名 修改名字 名称 头像 外观 职责 指令 pin unpin rename edit resident worker',
   work_archive_worker: '归档 Worker 执行者 管理者 暂停 空闲 archive idle paused worker manager',
   work_bot_profile: '项目协调者 读取成员当前完整私有指令 职责 派工偏好 形象 lead read bot profile instructions',
   work_configure_bot: 'Global Bot 修改自身配置 头像 项目协调者 切换成员引擎 修改模型 思考强度 修改形象 修改工作指令 角色职责 委派偏好 project lead change bot engine model reasoning effort avatar duties',
@@ -34,8 +34,10 @@ const purposes: Record<string, string> = {
   board_subscribe: '订阅 有效期 主责 协同 候补 subscription',
   board_tags: '标签 主题 tags',
   board_incident: '异常 事件 认领 恢复 移交 incident',
+  memory_index: '成员记忆 按成员查阅 检索 上级 同级 归档 Worker member memory search',
+  workspace_files: '工作区 工作资料 文件索引 归档 查阅 附件 引用 成果 workspace files archive attachments',
   memory_read: '长期记忆 recall memory',
-  memory_write: '记住偏好 保存修改自身长期记忆 写入成员记忆 提议修改项目记忆 保存项目决定 remember preference save propose edit member project memory',
+  memory_write: '整理分发给直属 Worker 记住偏好 保存修改自身长期记忆 写入成员记忆 提议修改项目记忆 保存项目决定 remember preference save propose edit member project memory',
   remote_files: '远程目录 SSH 实验盘 权重 清理 授权 文件占用 磁盘 remote files cleanup permissions',
   remote_register: 'SSH 远程工作目录 自助登记 绑定 改绑 修改 解绑 解除绑定 项目 节点 register change unbind project workspace directory',
   directory_files: '服务器文件目录 server files',
