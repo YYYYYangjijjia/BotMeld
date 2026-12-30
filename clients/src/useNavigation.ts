@@ -3,7 +3,7 @@ import { tr } from './locale.ts';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { Home, Issue, Member, Project } from './api.ts';
 import { botFor, type Client } from './client.ts';
-import { hasWorkspace, type Audience, type HomePage, type Panel, type PanelRoute } from './context.ts';
+import { hasMatters, type MatterRef, hasWorkspace, type Audience, type HomePage, type Panel, type PanelRoute } from './context.ts';
 import type { useLayout } from './layout.tsx';
 
 type Frame = {
@@ -20,7 +20,7 @@ function panelFor(member: Member, home: Home, tab?: Panel): PanelRoute {
   // A private Worker owns its file and memory pages. Resolving the manager
   // here would silently open the manager’s notes and message attachments.
   if (member.role === 'worker' && member.scope.kind === 'private' && hasWorkspace(home, member) &&
-      (!tab || ['workspace', 'files', 'memory', 'web'].includes(tab)))
+      (!tab || ['workspace', 'files', 'memory', 'matters', 'web'].includes(tab)))
     return { kind: 'session', id: member.id, tab: tab ?? 'workspace', full: true };
   const bot = botFor(member, home);
   if (!bot) return { kind: 'session', id: member.id, tab: tab ?? 'overview', full: true };
@@ -46,6 +46,9 @@ export function useNavigation(
   const [requested, request] = useState<{ sid: string; tab: Panel }>();
   const [answer, replyTo] = useState<Issue>();
   const [audience, setAudience] = useState<Audience>(empty);
+  const [filter, setFilter] = useState<{sid:string; id:string}>();
+  const matterId = current && hasMatters(home, current) && filter?.sid === current.sessionId
+    ? filter.id : undefined;
   const [jumpTo, target] = useState<string>();
   const history = useRef<Frame[]>([]);
   const fileSerial = useRef(0);
@@ -120,6 +123,7 @@ export function useNavigation(
       say(tr('成员已变更，请刷新后再试'));
       return;
     }
+    setFilter(undefined);
     if (sid !== current?.sessionId || page || panes.drawer === 'right') remember();
     close();
     panes.read();
@@ -144,6 +148,7 @@ export function useNavigation(
     else if (!narrow) focus();
   }
   function navigateBack() {
+    if (matterId && !panes.drawer && !page) { setFilter(undefined); return; }
     if (!phone) {
       panes.read();
       return;
@@ -184,12 +189,14 @@ export function useNavigation(
   }, [phone]);
   function reply(i?: Issue) {
     close();
+    if (i) setFilter(undefined);
     if (i && (!current || !i.path.includes(current.sessionId) || page)) go(i.sessionId);
     panes.read();
     replyTo(i);
     focus();
   }
   function jump(sid: string, mid: string) {
+    setFilter(undefined);
     if (!member(sid)) return say(tr('来源已不可用'));
     // Reviewing an existing turn must not move focus to the composer or change panels.
     if (sid !== current?.sessionId || !mid.startsWith('review:')) go(sid);
@@ -199,7 +206,7 @@ export function useNavigation(
   return {
     page,
     lastPage,
-    returnsHome: !prior || (!!prior.page && !prior.panel),
+    returnsHome: !matterId && (!prior || (!!prior.page && !prior.panel)),
     selectPage,
     view,
     route: panel,
@@ -212,6 +219,20 @@ export function useNavigation(
     bindings: {
       panel: panel?.tab ?? 'overview',
       show,
+      matterId,
+      fileMatter: (m: Member, source: MatterRef) => {
+        view({...panelFor(m,home,'matters'),matterRef:source});
+      },
+      filterMatter: (m: Member, id?: string) => {
+        if (m.sessionId !== current?.sessionId) go(m.sessionId,'matters');
+        else if (panes.drawer === 'right') {
+          if (phone && history.current.at(-1)?.sid === m.sessionId) history.current.pop();
+          panes.read();
+        }
+        target(undefined);
+        replyTo(undefined);
+        setFilter(id ? {sid:m.sessionId,id} : undefined);
+      },
       showFile: (speaker: Member, path: string) => {
         close();
         view({ ...panelFor(speaker, home, 'files'), linkedFile: { memberId: speaker.id, path, serial: ++fileSerial.current } });

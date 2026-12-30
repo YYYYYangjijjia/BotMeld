@@ -1,6 +1,6 @@
 import { isMobile } from './platform.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
-import { Copy, CornerUpLeft, Forward, ImageDown, Pencil, Send, TextSelect, Undo2, X } from 'lucide-react';
+import { Tags, Copy, CornerUpLeft, Forward, ImageDown, Pencil, Send, TextSelect, Undo2, X } from 'lucide-react';
 import { value, type Message } from './api.ts';
 import { useUI } from './context.ts';
 import { explain } from './errors.ts';
@@ -171,9 +171,9 @@ export function ShareableText({ text, children }: { text: string; children?: Rea
   </>;
 }
 
-export function MessageActions({ source, close, select, text, mine, quote, relay, edit }: {
+export function MessageActions({ source, close, select, text, mine, quote, relay, edit, matter }: {
   source: HTMLElement; close: () => void; select?: () => void; text: string; mine?: boolean;
-  quote?: () => void; relay?: () => void; edit?: Message;
+  matter?: () => void; quote?: () => void; relay?: () => void; edit?: Message;
 }) {
   const { api, phone, say, open } = useUI();
   const mobile = phone || isMobile(api.platform.kind);
@@ -189,6 +189,7 @@ export function MessageActions({ source, close, select, text, mine, quote, relay
         {page === 'export' ? <ExportImage source={source} plainText={mine ? text : undefined} back={dismiss} />
           : page === 'forward' ? <ForwardDraft text={text} mine={!!mine} cancel={dismiss} /> : <>
             {quote && <Row icon={CornerUpLeft} titleText={tr('引用')} tail={null} onClick={() => { dismiss(); quote(); }} />}
+            {matter && <Row icon={Tags} titleText={tr('关联到事项')} tail={null} onClick={() => { dismiss(); matter(); }} />}
             {text && <Row icon={Copy} titleText={short ? tr('复制') : tr('复制消息')} tail={null} onClick={() => {
               dismiss();
               void copyText(text).then(() => say(tr('已复制')), () => say(tr('无法访问剪贴板，可选中文字后复制')));

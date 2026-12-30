@@ -19,7 +19,12 @@ import type {
 import { explain } from './errors.ts';
 import { recoveryNotice } from './recovery.ts';
 
-export type Panel = 'overview' | 'work' | 'members' | 'board' | 'files' | 'memory' | 'workspace' | 'web';
+export type Panel = 'overview' | 'work' | 'members' | 'board' | 'files' | 'memory' | 'workspace' | 'matters' | 'web';
+export function hasMatters(home: Home, m: Member) {
+  return !!home.matters && m.scope.kind === 'private' && !m.departure && !m.quick && !m.direct &&
+    (m.role === 'bot' || !!m.pinned || !!m.resident);
+}
+export type MatterRef = {messageId: string; version: number; linked?: string[]};
 export function hasWorkspace(home: Home, m: Member) {
   return !!home.workerWorkspace && !m.departure && !m.quick && !m.direct && (m.role === 'worker' || m.scope.kind === 'private');
 }
@@ -34,6 +39,7 @@ export type PanelRoute = {
   kind: 'project' | 'bot' | 'session';
   id: string;
   tab: Panel;
+  matterRef?: MatterRef;
   linkedFile?: { memberId: string; path: string; serial: number };
   report?: { taskId: string; version: number };
   directory?: { folder: string; path: string; remote: boolean; item?: import('./files.ts').ProjectEntry };
@@ -157,6 +163,9 @@ type Workspace = {
   showOffline: boolean;
   panel: Panel;
   show: (panel: Panel) => void;
+  matterId?: string;
+  filterMatter: (member: Member, id?: string) => void;
+  fileMatter: (member: Member, source: MatterRef) => void;
   linkedFile?: PanelRoute['linkedFile'];
   showFile: (member: Member, path: string) => void;
   showProject: (project: Project, tab?: Panel) => void;

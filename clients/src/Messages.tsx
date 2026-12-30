@@ -1,3 +1,4 @@
+import { readOnly, type MatterFilter } from './Matters.tsx';
 import { isMobile } from './platform.ts';
 import { Reveal, usePreview } from './Reveal.tsx';
 import { tr, translated, locale } from './locale.ts';
@@ -9,6 +10,7 @@ import { MonitorProposals } from './Monitors.tsx';
 import { relayFrom } from './native-state.ts';
 import { reviewEvidence, runningLabel } from './recovery.ts';
 import {
+  Tags,
   ArrowDown,
   BellRing,
   AlarmClock,
@@ -29,7 +31,7 @@ import {
 } from 'lucide-react';
 import type { Attention, Message, MessageRef, Tool, Timeline } from './api.ts';
 import { providerName } from './api.ts';
-import { useAction, useUI, memberName, openTask, ref, taskStatusLabel } from './context.ts';
+import { hasMatters, useAction, useUI, memberName, openTask, ref, taskStatusLabel } from './context.ts';
 import { DialogMark, NavArrow, TextChevron, Avatar, CopyButton, Empty, Icon, Loading, Time, day } from './shared.tsx';
 import { MessageActions, useMessageMenu } from './MessageActions.tsx';
 import { Rich } from './Rich.tsx';
@@ -200,6 +202,10 @@ function Bubble({ m }: { m: Message }) {
   const mine = m.direction === 'in' && m.source === 'user';
   const task = m.taskId ? tasks.find((t) => t.taskId === m.taskId) : undefined;
   const worker = who?.role === 'worker';
+  const supported = who && hasMatters(ui.home,who) && !m.withdrawn;
+  const file = who && supported && !readOnly(who) && !m.taskId && !m.requestId && !source &&
+    (mine || (m.direction==='out' && m.status==='complete' && (!m.phase || m.phase==='final_answer') && !!m.references.length))
+    ? ()=>ui.fileMatter(who,{...ref(m),linked:m.matters?.map(t=>t.id)}) : undefined;
   const latest = m.delivery === 'received' || m.delivery === 'sending';
   const canEdit = !data.historyPending && mine && !m.requestId && !m.taskId && !m.withdrawn;
   const quotable = !m.withdrawn && !who?.taskId && m.status !== 'streaming' && !!m.text;
@@ -299,6 +305,11 @@ function Bubble({ m }: { m: Message }) {
           <NavArrow className="entry-mark" aria-hidden size={13} />
         </button>
       )}
+      {supported && who && (ui.matterId ?
+        <button className="chip provenance" onClick={()=>jump(m.sessionId,m.id)}>{tr('定位到原消息')}</button> :
+        m.matters?.map(t=><button className="chip provenance matter-chip" key={t.id} onClick={()=>ui.filterMatter(who,t.id)}>
+          <Tags size={13}/><span className="clip">{t.title}</span>
+        </button>))}
       <div className="message-meta">
         {(mine || !worker) && <Time at={m.at} />}
         {m.version > 1 && !m.withdrawn && <span data-hint={new Date(m.updatedAt).toLocaleString(locale())}>{tr("已编辑")}</span>}
@@ -328,6 +339,7 @@ function Bubble({ m }: { m: Message }) {
         )}
         {!m.withdrawn && (
           <div className="inline-actions">
+            {file && <Icon label={tr('关联到事项')} size={14} icon={Tags} onClick={file}/>}
             <CopyButton text={m.text} label={tr("复制消息")} />
             {canEdit && (
               <>
@@ -350,7 +362,7 @@ function Bubble({ m }: { m: Message }) {
       </div>
       {menu.selection}
       {menu.source && <MessageActions source={menu.source} close={menu.close} select={menu.select} text={m.text} mine={mine}
-        quote={canQuote ? quote : undefined} relay={forwardNative} edit={canEdit ? m : undefined} />}
+        quote={canQuote ? quote : undefined} matter={file} relay={forwardNative} edit={canEdit ? m : undefined} />}
     </article>
   );
 }
@@ -636,11 +648,11 @@ class MessageColumn extends Component<{
   }
 }
 
-export function Messages({banner}: {banner?: React.ReactNode}) {
+export function Messages({banner,filter}: {banner?: React.ReactNode;filter?:MatterFilter}) {
   const ui = useUI();
   const { data, session, current, client, jumpTo, clearJump } = ui;
-  const timeline = data.timeline,
-    selected = data.selected;
+  const timeline = filter ? filter.timeline : data.timeline,
+    selected = filter ? data.selected + ':' + filter.id : data.selected;
   const area = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const pinnedTop = useRef(0);
@@ -684,7 +696,7 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
   const unread = useMemo(() => selected ? unreadTimers(data.inbox, selected) : [], [data.inbox, selected]);
   const unreadIds = useMemo(() => new Set(unread.map(i => i.reminderId)), [unread]);
   const pending = data.outbox.filter(
-    (i) => i.sessionId === selected && !timeline?.messages.some((m) => m.id === i.id),
+    (i) => i.sessionId === data.selected && (!filter || filter.id===i.matterId) && !timeline?.messages.some((m) => m.id === i.id),
   );
   const canPage = data.status === 'ready' && !data.historyPending;
   // Tool rows can be numerous. Count chat messages, not timeline events.
@@ -743,6 +755,7 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
   }
   function older() {
     if (!canPage || data.moreBusy || !area.current) return;
+    if (filter) return filter.older();
     void client.older().catch((e) => {
       clearJump();
       client.warn(e);
@@ -804,7 +817,7 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
     observer.observe(areaNode.firstElementChild!);
     return () => observer.disconnect();
   }, []);
-  const active = session?.active;
+  const active = filter && !timeline?.messages.some(m=>m.turnId===session?.active?.turnId) ? undefined : session?.active;
   const compacting = active && timeline?.tools.some((tool) =>
     tool.turnId === active.turnId && tool.tool === 'contextCompaction' && tool.type === 'tool.started');
   const answered = active && timeline && finalAnswerShown(active, timeline);
@@ -820,19 +833,19 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
       >
         <MessageColumn atEnd={atEnd} items={items} history={data.historyPending}>
           {!timeline ? (
-            data.status === 'offline' ? <Empty>{tr('离线，暂无此会话的本机记录')}</Empty> : <Loading />
+            filter ? <Loading {...filter.read}/> : data.status === 'offline' ? <Empty>{tr('离线，暂无此会话的本机记录')}</Empty> : <Loading />
           ) : (
             <>
               {!ui.phone && data.historyPending === 'cache' && data.status === 'ready' && <small role="status">{tr('正在同步会话…')}</small>}
               {timeline.more && (
-                <button className="link earlier" disabled={!canPage || data.moreBusy} onClick={older}>
+                <button className="link earlier" disabled={!canPage || data.moreBusy || filter?.busy} onClick={older}>
                   {data.moreBusy ? tr('正在加载…') : tr('查看更早的消息')}
                 </button>
               )}
               {!timeline.more && timeline.limited && timeline.messages.length > 0 && data.historyPending !== 'cache' && (
                 <small className="history-start">{tr('已到最早消息 · 操作记录仅显示近期')}</small>
               )}
-              {!items.length && !pending.length && !active && <Greeting />}
+              {!items.length && !pending.length && !active && (filter ? <Empty>{tr('暂无关联消息')}</Empty> : <Greeting />)}
               {items.flatMap((b, i) => [
                 <div key={b.earlier ? 'earlier:' + b.seq : b.alert ? anchorOf(b.alert) : b.message ? 'message:' + b.message.id : 'step:' + b.seq}
                   data-preload-images={b.seq >= warmFrom || undefined}>
@@ -876,7 +889,7 @@ export function Messages({banner}: {banner?: React.ReactNode}) {
           {pending.map((m) => (
             <LocalMessage key={m.id} m={m} />
           ))}
-          {!active && session?.threads?.compacting && (
+          {!filter && !active && session?.threads?.compacting && (
             <div className="thinking" role="status">{tr('正在压缩上下文')}<span className="dots" /></div>
           )}
           {active && !answered && !session?.recovery && !session?.review && (compacting || !timeline?.messages.some((m) => m.status === 'streaming')) && (

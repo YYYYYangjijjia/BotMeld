@@ -1,0 +1,25 @@
+.matter-row { display: flex; align-items: center; gap: 4px; }
+.matter-row > :first-child { flex: 1; min-width: 0; }
+.matter-row > .icon { flex: none; }
+.matter-list .form { margin-bottom: 8px; }
+.matter-list .segments { display: flex; }
+.matter-list .segments button { flex: 1; }
+.matter-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 4px var(--gutter) 0;
+  padding-inline: 12px 2px;
+  border-radius: 14px;
+  background: var(--bm-work-bar);
+  border: 1px solid var(--line);
+  color: var(--accent);
+  font-size: 13px;
+}
+.matter-bar strong { flex: 1; min-width: 0; }
+.matter-bar > :not(strong) { flex: none; }
+.workspace[data-ambient] .chat > .phone-head.pet-head + .matter-bar {
+  margin-top: var(--pet-inset);
+  transition: margin-top var(--head-vertical);
+}
+.message .matter-chip { max-width: 100%; }

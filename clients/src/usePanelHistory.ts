@@ -8,6 +8,8 @@ const limit = 40;
 
 function samePage(a: PanelRoute | undefined, b: PanelRoute) {
   if (a?.kind !== b.kind || a.id !== b.id || a.tab !== b.tab) return false;
+  if (b.tab === 'matters') return a.matterRef?.messageId === b.matterRef?.messageId &&
+    a.matterRef?.version === b.matterRef?.version;
   if (b.tab === 'members') return teamViewFor(a) === teamViewFor(b);
   if (b.tab === 'board') return (a.boardView ?? 'posts') === (b.boardView ?? 'posts');
   if (b.tab !== 'files') return true;

@@ -1,6 +1,7 @@
 import { ComputeLinks } from './Compute.tsx';
 import { tr, translated, locale } from './locale.ts';
 import {ProjectFiles} from './ProjectFiles.tsx';
+import { Matters } from './Matters.tsx';
 import { WorkerWorkspace } from './WorkerWorkspace.tsx';
 import { Memory } from './Memory.tsx';
 import { BrowserPane } from './BrowserPane.tsx';
@@ -32,7 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { providerName, type Member, type Task } from './api.ts';
-import { botSchedules, delegatedWorkers, delegatedStatus, caption, hasWorkerNotes, hasWorkspace, memberName, openTask, projectTabs, status, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
+import { botSchedules, delegatedWorkers, delegatedStatus, caption, hasMatters, hasWorkerNotes, hasWorkspace, memberName, openTask, projectTabs, status, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
 import { TextChevron, Avatar, Badge, Empty, Icon, ProjectIcon, Row, Time } from './shared.tsx';
 import { IssueRow } from './Questions.tsx';
 import { useProjectBots } from './directoryOrder.ts';
@@ -44,6 +45,7 @@ const tabs: Record<Panel, string> = translated({
   overview: '总览',
   work: '工作',
   workspace: '工作区',
+  matters: '事项',
   board: '共享板',
   members: '成员',
   files: '文件',
@@ -717,6 +719,8 @@ export function Inspector({
   else if (!bot) options = ['overview', 'files'];
   else if (project) options = workspace ? [...projectTabs, 'workspace'] : projectTabs;
   else options = workspace ? ['work', 'workspace', 'members', 'files', 'memory'] : ['work', 'members', 'files', 'memory'];
+  const matters = current && hasMatters(home,current);
+  if (matters) options = [options[0], 'matters', ...options.slice(1)];
   const available = !!api.platform.browser;
   const web = available && panel === 'web';
   const tab = web || options.includes(panel) ? panel : options[0];
@@ -785,7 +789,7 @@ export function Inspector({
             {phone && !half && <Icon label={tr("返回")} icon={ArrowLeft} onClick={hide} />}
             {project ? <ProjectIcon p={project} /> : bot && <Avatar member={bot} size={28} />}
             <strong className="clip">
-              {tab === 'workspace' ? current?.name : project ? project.name : bot ? bot.name + tr(' 的工作') : current?.name}
+              {tab === 'workspace' || tab === 'matters' ? current?.name : project ? project.name : bot ? bot.name + tr(' 的工作') : current?.name}
             </strong>
             <span className="fill" />
             {!phone && <>
@@ -825,6 +829,11 @@ export function Inspector({
       {web && <BrowserPane controls={controls} close={history.resume ?? (() => show(previous.current))} />}
       {(!web && fallback) || (
         <>
+          {panelVisible && matters && tab === 'matters' && (
+            <Page offsets={offsets} visible detail={':' + current.id}>
+              <Matters key={JSON.stringify([current.id,route.matterRef])} member={current} source={route.matterRef}/>
+            </Page>
+          )}
           {panelVisible && workspace && tab === 'workspace' && (
             <Page offsets={offsets} visible detail={':' + current.id}>
               <WorkerWorkspace key={current.id} member={current} />

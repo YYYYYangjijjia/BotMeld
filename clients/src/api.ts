@@ -60,6 +60,7 @@ export type Member = {
   recent?: { text: string; at: number; seq: number; direction: 'in' | 'out'; reminder?: boolean };
 };
 export type Home = Snapshot & {
+  matters?: boolean;
   speech?: boolean;
   nativeHarness?: boolean;
   inboxActions?: boolean;
@@ -160,6 +161,7 @@ export type ProtectionView = {
   }[];
 };
 export type Results = {
+  matters: import('../../server/src/matters.ts').MatterResult;
   protectedServices: ProtectionView;
   saveProtectedServices: ProtectionView;
   native: import('../../server/src/native/contracts.ts').NativePage;

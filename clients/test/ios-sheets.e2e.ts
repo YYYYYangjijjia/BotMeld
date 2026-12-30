@@ -2995,3 +2995,39 @@ test('phone pet follows home tabs, respects settings and stays behind sheets and
   assert.deepEqual(errors,[]);
   await page.close();
 });
+
+test('iOS topic selection from the Bot rail filters the live thread and restores the draft', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const phone = await phoneFixture(t,s);
+  const alice = s.cmd('alice','bot',{name:'Alice'});
+  await s.chat(alice.sessionId,'First report');
+  await until(() => s.replies(alice.sessionId).at(-1)?.status === 'complete');
+  s.app.matters.request({sessionId:alice.sessionId,action:'create',title:'Second report'});
+  const {page,errors} = await phone(375,667,'inkrose',true);
+  await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+  const input = page.locator('main #message');
+  await input.fill('Keep this draft');
+  await page.locator('.phone-head .who').tap();
+  const rail = page.locator('.bot-rail');
+  const topics = rail.getByRole('button',{name:'事项',exact:true});
+  await topics.waitFor();
+  const box = await topics.boundingBox(), folder = await rail.getByRole('button',{name:'工作区',exact:true}).boundingBox();
+  assert.ok(box && folder && box.x+box.width <= folder.x+1);
+  await topics.tap();
+  const panel = page.locator('#work-panel');
+  await panel.locator('.matter-row .item').filter({hasText:'Second report'}).tap();
+  await panel.waitFor({state:'hidden'});
+  await rail.waitFor({state:'hidden'});
+  const bar = page.locator('main .matter-bar');
+  await bar.getByText('Second report').waitFor();
+  await page.locator('main').getByText('暂无关联消息').waitFor();
+  assert.equal(await input.inputValue(),'Keep this draft');
+  assert.equal(await page.locator('main .bubble').count(),0);
+  assert.ok(await bar.evaluate(el=>el.scrollWidth<=el.clientWidth+1 &&
+    el.getBoundingClientRect().top>=document.querySelector('.phone-head .who')!.getBoundingClientRect().bottom-1));
+  await bar.getByRole('button',{name:'返回完整对话'}).tap();
+  await page.locator('main .bubble').filter({hasText:'First report'}).waitFor();
+  assert.equal(await input.inputValue(),'Keep this draft');
+  assert.deepEqual(errors,[]);
+});

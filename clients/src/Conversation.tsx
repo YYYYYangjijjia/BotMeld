@@ -47,6 +47,7 @@ import {
   useUI,
 } from './context.ts';
 import { DialogMark, NavArrow, TextChevron, Avatar, Badge, EngineIcon, Icon, ProjectIcon, Time } from './shared.tsx';
+import { MatterBar, useMatterThread, readOnly } from './Matters.tsx';
 import { Messages } from './Messages.tsx';
 import { SessionRecovery } from './SessionRecovery.tsx';
 import { sharedInfo } from './recovery.ts';
@@ -577,11 +578,11 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     }
     if (!team && !answer && !m.taskId) {
       if (files?.length) {
-        void run(() => client.sendFiles(sid, finalText, quotes));
+        void run(() => client.sendFiles(sid, finalText, quotes, ui.matterId));
         if (!phone) ui.focus();
         return;
       }
-      client.enqueue(sid, finalText, quotes);
+      client.enqueue(sid, finalText, quotes, undefined, ui.matterId);
       if (!phone) ui.focus();
       return;
     }
@@ -898,6 +899,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
 export function Conversation({banner, ...controls}: PaneControls & { banner?: React.ReactNode }) {
   const { current, data, session, pending, tasks, answer, show, api, online, open, home, ambient } = useUI();
   const { busy, run } = useAction();
+  const filter = useMatterThread();
   const m = current!;
   const task = m.taskId ? tasks.find((t) => m.taskId === t.taskId) : undefined;
   const questions = pending.filter((i) => i.path.includes(m.sessionId));
@@ -923,7 +925,8 @@ export function Conversation({banner, ...controls}: PaneControls & { banner?: Re
           </button>
         </div>
       ) : <SessionNotice m={m} />}
-      <Messages key={m.sessionId} banner={banner} />
+      {filter && <MatterBar filter={filter}/>}
+      <Messages key={m.sessionId + ':' + (filter?.id ?? '')} banner={banner} filter={filter}/>
       <div className="composer-area">
         <div className="column">
           {decision && (
@@ -954,7 +957,7 @@ export function Conversation({banner, ...controls}: PaneControls & { banner?: Re
                 </button>
               )}
             </div>
-          ) : <Composer key={m.sessionId} {...{ m, task, answer }} />}
+          ) : filter && (filter.matter?.status!=='active' || readOnly(m)) ? null : <Composer key={m.sessionId + ':' + (filter?.id ?? '')} {...{ m, task, answer }} />}
         </div>
       </div>
     </div>

@@ -46,6 +46,7 @@ function restoreDrafts(drafts: Record<string, Draft & { quote?: MessageRef }> = 
   return drafts;
 }
 export type Outgoing = {
+  matterId?: string;
   id: string;
   sessionId: string;
   at: number;
@@ -1415,7 +1416,7 @@ export class Client {
       staged: { ...this.data.staged, [sid]: this.data.staged[sid]?.filter((p) => p.id !== id) ?? [] },
     });
   }
-  async sendFiles(sid: string, text: string, quotes?: MessageRef[]) {
+  async sendFiles(sid: string, text: string, quotes?: MessageRef[], matterId?:string) {
     const files = this.data.staged[sid];
     if (!files?.length || Object.hasOwn(this.data.transfers, sid)) return;
     const total = files.reduce((sum, p) => sum + p.file.size, 0);
@@ -1439,7 +1440,7 @@ export class Client {
       if (!valid()) throw Error('connection_lost');
       if (this.data.drafts[sid] !== draft) throw Error('stale_message');
       this.sentPictures = pictures;
-      this.enqueue(sid, text, quotes, parts);
+      this.enqueue(sid, text, quotes, parts, matterId);
       if (this.data.home?.attachmentThumbnails) {
         const scope = this.data.scopeVersion;
         void sharePictures(this.api, pictures, () => this.data.status === 'ready' &&
@@ -1492,7 +1493,7 @@ export class Client {
   }
   // Only ordinary chat is replayable. Approvals, answers, task commands
   // and announcements never enter the offline queue.
-  enqueue(sessionId: string, text: string, references?: MessageRef[], attachments?: Part[]) {
+  enqueue(sessionId: string, text: string, references?: MessageRef[], attachments?: Part[], matterId?:string) {
     const drafts = { ...this.data.drafts };
     delete drafts[sessionId];
     const staged = { ...this.data.staged };
@@ -1502,6 +1503,7 @@ export class Client {
       text,
       id: operationId(),
       at: Date.now(),
+      ...(matterId && {matterId}),
       references,
       attachments,
     };
@@ -1532,6 +1534,7 @@ export class Client {
             text,
             sessionId,
             references,
+            ...(item.matterId && {matterId:item.matterId}),
             attachments: item.attachments?.map((f) => f.id),
           });
           if (g !== this.generation) continue;

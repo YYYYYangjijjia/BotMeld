@@ -7,6 +7,7 @@ import { onPhoneBackground, verticalPan } from './usePhoneSwipe.ts';
 // Mobile Back climbs the current file hierarchy, regardless of how the
 // preview was opened. It never walks the desktop tab history.
 export function panelParent(route: PanelRoute): PanelRoute | undefined {
+  if (route.tab === 'matters' && route.matterRef) return { ...route, matterRef:undefined };
   if (route.tab !== 'files') return;
   if (route.report || route.linkedFile) return { ...route, report: undefined, linkedFile: undefined };
   const dir = route.directory;
