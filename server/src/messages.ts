@@ -178,13 +178,7 @@ export class Messages {
         more = true;
         break;
       }
-      const references = message.references.map((ref): MessageRef & { valid: boolean } => {
-        const target = this.get(session, ref.messageId)?.message;
-        return target && this.valid(target, ref) ? { ...ref, valid: true }
-          : { messageId: ref.messageId, version: ref.version, valid: false };
-      });
-      if (message.attachments) message.attachments = message.attachments.map((f) => this.uploads.present(f));
-      messages.push({ ...message, text, references });
+      messages.push(this.present(session,message,text));
     }
     const next = messages.at(-1)?.seq ?? after;
     return {
@@ -193,6 +187,16 @@ export class Messages {
       more,
       cursor: this.store.latest(),
     };
+  }
+
+  present(session:string, message:Message, text:string) {
+    const references = message.references.map((ref): MessageRef & { valid: boolean } => {
+      const target = this.get(session, ref.messageId)?.message;
+      return target && this.valid(target, ref) ? { ...ref, valid: true }
+        : { messageId: ref.messageId, version: ref.version, valid: false };
+    });
+    if (message.attachments) message.attachments = message.attachments.map((f) => this.uploads.present(f));
+    return { ...message, text, references };
   }
 
   private valid(m: Message, ref: Ref) {

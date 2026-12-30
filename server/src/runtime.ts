@@ -16,6 +16,7 @@ import { idleDefaults, type CompactResult } from './context-policy.ts';
 import { Threads, targetOf } from './threads.ts';
 import { binding as threadKey } from './handoff.ts';
 import { membership } from './recall.ts';
+import { Matters, matterRule, supportsMatters } from './matters.ts';
 import { historyRule } from './history.ts';
 import { Continuity } from './continuity.ts';
 import { randomBytes } from 'node:crypto';
@@ -200,6 +201,7 @@ export class Runtime {
   readonly capabilities?: Discovery;
   readonly uploads: Uploads;
   readonly work: WorkService;
+  readonly matters: Matters;
   readonly workspaceFiles: WorkspaceFiles;
   readonly usage: UsageLedger;
   readonly harness?: Harness;
@@ -369,6 +371,7 @@ export class Runtime {
       release: () => this.schedule(),
     });
     this.continuity = new Continuity(this.work, options.historyChars, this.notes);
+    this.matters = new Matters(this.work, this.continuity.history);
     this.presets = new PresetLibrary(store);
     this.monitors = new Monitors(
       this.work,
@@ -432,6 +435,7 @@ export class Runtime {
       this.notes.project(entry);
       this.work.proposals.project(entry);
       this.continuity.history.project(entry);
+      this.matters.project(entry);
       if (
         ['host.ready', 'turn.started', 'turn.completed', 'usage.updated', 'tool.completed'].includes(
           entry.event.type,
@@ -833,6 +837,7 @@ export class Runtime {
       this.work.ledger.actor(destination)?.departure === 'left'
     )
       throw new Fault('member_left', 409);
+    if (c.kind==='message' && c.matterId) this.matters.assertOpen(c.sessionId,c.matterId);
     let slot = this.slots.get(destination);
     if (!slot) {
       if (this.work.ledger.deleted(c.sessionId)) throw new Fault('quick_not_found', 404);
@@ -864,6 +869,7 @@ export class Runtime {
           slot.state, c, { id: c.id, sessionId: c.sessionId }, signal,
           !!recipient?.provider && !!recipient.quick,
         );
+        if (c.kind==='message' && c.matterId) this.matters.sent(c.sessionId,c.matterId,c.id,admitted.seq!,admitted.at!);
         this.wakeMember(slot);
         return admitted;
       });
@@ -2438,6 +2444,7 @@ export class Runtime {
       member && !member.quick ? [...workTools(this.work, member, state, (provider) => this.inspect(provider)), ...this.notes.tools(state)] : [];
     if(member)managedTools.push(...serviceTools(this,state,member));
     if (member?.role === 'bot' && !member.quick) managedTools.push(this.continuity.history.tool(state));
+    if (member && supportsMatters(member)) managedTools.push(this.matters.tool(state));
     if (member && !member.quick) managedTools.push(...this.continuity.history.archiveTools(state));
     if (member && (!member.quick || !provider)) {
       managedTools.push(materialTool(this.work, member, state));
@@ -2539,6 +2546,7 @@ export class Runtime {
         'For local server directories outside this workspace use only directory_files and directory_inspect (read-only sizing, disk space and metadata) with catalog paths. For ask access call directory_request for the narrowest exact directory. Never use a shell or other tools to bypass this policy. A grant is limited to these tools and does not change your workspace.',
       member?.role === 'bot' && !member.quick && member.scope.kind === 'private' &&
         'Use available BotMeld tools for requested settings, never edit server configuration directly. For monitoring use monitor_list then monitor_propose. A draft needs confirmation on a management device.',
+      member && supportsMatters(member) && matterRule,
       member?.role === 'bot' && !member.quick && historyRule,
       member && !member.quick && 'For earlier native sessions use native_history_list, then native_history_read with key (activity=true for redacted operation records). Historical evidence only. Never replay actions.',
       member && !member.quick &&
@@ -2871,7 +2879,7 @@ export class Runtime {
           if ((checkpoint || requestedPoint) && !this.checkpointReady(s, member!, work.id, requestedPoint))
             throw new Fault('input_superseded', 409);
           if (member && work.managed) this.work.board.routines.verifyDispatch(work.id, member);
-          const text = work.managed ? this.work.prompt(work.id) : this.messages.render(state, work);
+          const text = work.managed ? this.work.prompt(work.id) : this.matters.context(state,work) + this.messages.render(state, work);
           let context = '';
           if (text === undefined) throw new Fault('stale_report', 409);
           this.store.transaction(() => {
@@ -2989,6 +2997,8 @@ export class Runtime {
       (state.role === 'bot' ||
         (state.queue[0]?.managed && this.work.canSupplement(state.queue[0].id, state.active.turnId))) &&
       state.queue[0]?.automatic &&
+      (!state.queue[0].ref || state.queue[0].managed ||
+        !this.matters.separate(state.id,state.active.turnId,state.queue[0].ref)) &&
       !state.paused &&
       !state.review &&
       host?.activeTurn &&
@@ -3019,7 +3029,7 @@ export class Runtime {
       }
     }
     const work = state.queue.shift()!;
-    const text = work.managed ? this.work.prompt(work.id) : this.messages.render(state, work);
+    const text = work.managed ? this.work.prompt(work.id) : this.matters.context(state,work) + this.messages.render(state, work);
     if (text === undefined) {
       this.messages.transition(state, work, 'superseded');
       return;

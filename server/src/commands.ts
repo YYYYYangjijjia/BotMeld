@@ -10,6 +10,7 @@ export type Input = { kind: 'send' | 'queue'; text: string; role?: Role; taskId?
 export type ChatInput =
   | {
       kind: 'message';
+      matterId?: string;
       text: string;
       references?: MessageRef[];
       attachments?: string[];
@@ -80,6 +81,7 @@ export function parseCommand(value: unknown): Command {
       parsed = { ...key, kind, text: text(), role: value.role, taskId: taskId() };
       break;
     case 'message':
+      if (value.matterId!==undefined && (value.taskId!==undefined || value.taskVersion!==undefined)) throw new Fault('invalid_query',400);
       if (value.attachments !== undefined && (value.taskId !== undefined || value.taskVersion !== undefined))
         throw new Fault('invalid_attachment_target', 400);
       parsed = {
@@ -88,6 +90,7 @@ export function parseCommand(value: unknown): Command {
         text: text(),
         references: readRefs(value.references, true),
         attachments: attachmentIds(value.attachments),
+        ...(value.matterId!==undefined && {matterId:safeId(value.matterId)}),
         taskId: taskId(),
         taskVersion: value.taskVersion === undefined ? undefined : version(value.taskVersion),
       };

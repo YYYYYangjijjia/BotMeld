@@ -26,7 +26,7 @@ type Line = Omit<Row, 'turn' | 'updated'> & { offset?: number; nextOffset?: numb
 
 // Only public exchanges with a delivered, still-current input. A revision also
 // invalidates replies quoting the old version. Never follow a quick-chat link.
-const eligible = (worker: boolean) => `m.session=? AND ${visibleMessage}
+export const eligible = (worker: boolean) => `m.session=? AND ${visibleMessage}
  AND json_extract(m.detail,'$.taskId') ${worker ? '= ?' : 'IS NULL'} AND json_extract(m.detail,'$.requestId') IS NULL
  AND NOT EXISTS (SELECT 1 FROM quick_links q WHERE q.session=m.session AND q.message=m.id)
  AND ((json_extract(m.detail,'$.source')='user' AND json_extract(m.detail,'$.phase')='input'
@@ -102,7 +102,7 @@ export class History {
 
   // Record actual reads, not inferred semantic dependencies. Excluding a
   // possibly derived reply from future retrieval does not delete it from UI.
-  remember(session: string, turn: string, items: Line[]) {
+  remember(session: string, turn: string, items: Pick<Line, 'messageId' | 'version'>[]) {
     const l = this.work.ledger;
     l.store.transaction(() => {
       const save = l.db.prepare('INSERT OR IGNORE INTO history_sources VALUES(?,?,?,?)');
@@ -244,7 +244,7 @@ export class History {
     return { lines, omitted: omitted || !!reply };
   }
 
-  private read(m: Member, turn: string, args: Dict, archive?: Archive) {
+  read(m: Member, turn: string, args: Dict, archive?: Archive) {
     const query = args.query === undefined ? '' : inputText(args.query, 160).trim();
     const words = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))];
     if (words.length > 8) throw new Fault('invalid_query', 400);

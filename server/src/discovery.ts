@@ -13,6 +13,7 @@ import { guideId, guideIntent } from './library.ts';
 
 // Only names of tools actually registered for this engine are eligible.
 const purposes: Record<string, string> = {
+  matter_track: '跟进事项 长期关注 标记历史 归类对话 归档 取消 恢复 tracking topic history',
   history_read: '归档 Worker 过往对话 查找以前讨论 search previous conversation',
   native_history_list: '历史原生会话 归档索引 查找旧线程 archived native sessions',
   native_history_read: '查阅已归档原生会话 历史执行记录 read archived execution history',
