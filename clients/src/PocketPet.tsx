@@ -37,6 +37,7 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
   let raf=0, time=0, until=0, idle=0, lastHit=-Infinity, pressed=0, horizontal=true;
   let stopped=document.hidden, disposed=false, detached=false, previous=0;
   let width=0,cy=0, moving=false, measureUntil=0, fits=false;
+  let bounceAt=-Infinity, direction=0;
   let lane={min:0,max:0,height:8},g={x:0,y:1};
   let drag:{id:number;x:number;y:number;time:number;distance:number}|undefined;
   let dx=0,dy=0;
@@ -100,26 +101,32 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     time=now;
     const contact=(now<=measureUntil || moving || !width) && bounds(dt);
     if(!fits)return;
+    if(contact){bounceAt=now;direction=Math.sign(p.vx);}
     if(!drag&&!reduce.matches&&!contact){
       if(!moving) stepPocket(p,lane,g,dt,strike);
       else if(detached) stepPocket(p,{...lane,min:radius,max:width-radius},g,dt,strike);
       dx*=Math.exp(-18*dt);dy*=Math.exp(-18*dt);
     }
     const flight=moving || p.x<lane.min-1 || p.x>lane.max+1;
-    const lift=flight&&(!moving||detached)&&!reduce.matches ? Math.min(14,Math.max(0,cy-radius-2))*Math.min(1,Math.max(0,lane.min-p.x,p.x-lane.max)/36) : 0;
+    // The arc is visual only. The rolling body keeps its horizontal speed
+    // and can hit the opposite wall before the arc has finished.
+    const phase=reduce.matches ? 1 : clamp((now-bounceAt)/330,0,1);
+    const lift=Math.min(23,Math.max(0,cy+p.y-radius-2))*Math.sin(Math.PI*phase);
+    const tilt=p.roll*phase+direction*25*Math.sin(2*Math.PI*phase);
     const stretch=Math.min(.45,Math.hypot(dx,dy)*.023);
     const angle=Math.atan2(dy,dx);
     const sx=horizontal?1-pressed:1+pressed*.6;
     button.style.pointerEvents=flight&&!drag?'none':'';
     button.style.transform='translate3d('+(p.x+dx-21)+'px,'+(cy+p.y+dy-21-lift)+'px,0)';
-    skin.style.transform='rotate('+angle+'rad) scale('+(1+stretch)+','+(1-.42*stretch)+') rotate('+(-angle)+'rad) scale('+sx+','+(1/Math.sqrt(sx))+') rotate('+p.roll+'deg)';
+    skin.style.transform='rotate('+angle+'rad) scale('+(1+stretch)+','+(1-.42*stretch)+') rotate('+(-angle)+'rad) scale('+sx+','+(1/Math.sqrt(sx))+') rotate('+tilt+'deg)';
     pupils.style.transform='translate('+clamp(p.vx/55+dx*.2,-6,6)+'px,'+clamp(p.vy/40+dy*.2,-4,4)+'px)';
     button.toggleAttribute('data-squeeze',pressed>.06 || stretch>.25);
     pressed=Math.max(0,pressed-1.65*dt);
-    if (moving || now<measureUntil || (!drag&&!reduce.matches&&(p.vx||p.vy||pressed||Math.abs(p.roll)>.04||stretch>.001||flight))) wake();
+    if (moving || now<measureUntil || (!drag&&!reduce.matches&&(p.vx||p.vy||pressed||Math.abs(p.roll)>.04||stretch>.001||flight||phase<1))) wake();
   }
   function down(e:PointerEvent){
     if(!fits||!e.isPrimary||e.button!==0||moving)return;
+    bounceAt=-Infinity;
     alert();
     button.setPointerCapture(e.pointerId);
     drag={id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,distance:0};
