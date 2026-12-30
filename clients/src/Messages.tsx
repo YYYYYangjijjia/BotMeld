@@ -203,7 +203,7 @@ function Bubble({ m }: { m: Message }) {
   const task = m.taskId ? tasks.find((t) => t.taskId === m.taskId) : undefined;
   const worker = who?.role === 'worker';
   const supported = who && hasMatters(ui.home,who) && !m.withdrawn;
-  const file = who && supported && !readOnly(who) && !m.taskId && !m.requestId && !source &&
+  const file = who && supported && !readOnly(who) && (!m.taskId || m.matterResult || m.matters?.length) && !m.requestId && !source &&
     (mine || (m.direction==='out' && m.status==='complete' && (!m.phase || m.phase==='final_answer') && !!m.references.length))
     ? ()=>ui.fileMatter(who,{...ref(m),linked:m.matters?.map(t=>t.id)}) : undefined;
   const latest = m.delivery === 'received' || m.delivery === 'sending';

@@ -163,6 +163,7 @@ function moments(app: Runtime, sid: string, start: number, end: number) {
 export function timeline(app: Runtime, sessionId: string, before: number, limit: number) {
   const page = app.messages.page(sessionId, before, limit, true);
   const matters = app.matters.tags(sessionId,page.messages);
+  const results = app.matters.returnedIds(sessionId,page.messages.filter(m=>m.taskId && m.source==='bot').map(m=>m.id));
   const end = before || page.cursor + 1;
   // Use the immutable firing sequence for paging, independent of subsequent
   // reads and inbox cleanup. Never replay a stale body from an event.
@@ -255,7 +256,7 @@ export function timeline(app: Runtime, sessionId: string, before: number, limit:
       const notice = !m.withdrawn && m.source === 'bot' && m.turnId?.startsWith('notice_')
         ? app.work.board.notices.item(m.turnId) : undefined;
       const scheduled = notice?.sessionId === sessionId && notice.source === 'reminder';
-      return { ...m, ...(!m.withdrawn && matters.has(m.id) && {matters:matters.get(m.id)}), ...(questions && { questions }), ...(scheduled && { scheduled: true }) };
+      return { ...m, ...(results.has(m.id) && {matterResult:true}), ...(!m.withdrawn && matters.has(m.id) && {matters:matters.get(m.id)}), ...(questions && { questions }), ...(scheduled && { scheduled: true }) };
     }),
     ...(Object.keys(reviews).length && {reviews}),
     skillChanges:app.work.library?.feedback(sessionId,page.messages.map(m=>m.id)),

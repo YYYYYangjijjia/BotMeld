@@ -149,3 +149,23 @@ test('routine classification uses only compact active matter hints and explicit 
   assert.equal((await list({offset:page.nextOffset})).items.length,2);
   assert.equal(run({action:'list'}).items.length,7);
 });
+
+test('the Bot’s final reply after delegation follows the original matter without Worker logs',async t=>{
+  const {app,cmd,replies,task}=team(t);
+  const sessionId='home';
+  cmd(sessionId,'bot',{name:'Helper'});
+  const id=app.matters.request({action:'create',sessionId,title:'Worksheet'}).matter!.id;
+  await app.command({kind:'message',sessionId,id:'prepare',text:'Prepare a sheet',matterId:id});
+  await until(()=>replies(sessionId).at(-1)?.status==='complete');
+  task(sessionId,'Worksheet','deliver',{basedOn:[{messageId:'prepare',version:1}]});
+  const report=()=>replies(sessionId).find(m=>m.text.includes('Report only') && m.status==='complete');
+  await until(()=>report());
+  const read=()=>app.matters.request({action:'read',sessionId,id}).messages;
+  const result=report()!;
+  assert.ok(timeline(app,sessionId,0,40).messages.find(m=>m.id===result.id)?.matterResult);
+  assert.ok(read().some(m=>m.id===result.id),JSON.stringify({task:!!result.taskId,phase:result.phase,
+    refs:result.references,role:result.source,shown:read().length}));
+  assert.ok(read().every(m=>m.sessionId===sessionId && (m.source==='user' || m.source==='bot')));
+  await app.command({kind:'withdraw',sessionId,id:'undo',messageId:'prepare',version:1});
+  assert.ok(!read().some(m=>m.id===result.id));
+});

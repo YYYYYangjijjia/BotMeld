@@ -36,10 +36,21 @@ function offset(value:unknown) {
   return value;
 }
 
+// A manager can answer the human asynchronously after a Worker delivers.
+// Only the final response in the originating private conversation qualifies.
+const resultTurn = `FROM dispatches d JOIN tasks t ON t.id=d.task
+  WHERE json_extract(d.data,'$.kind')='result' AND d.status='delivered'
+    AND json_extract(t.data,'$.origin.sessionId')=d.session
+    AND json_extract(t.data,'$.scope.kind')='private' AND json_extract(t.data,'$.stale') IS NOT 1`;
+const returned = `json_extract(m.detail,'$.source')='bot' AND json_extract(m.detail,'$.direction')='out'
+  AND json_extract(m.detail,'$.status')='complete'
+  AND EXISTS (SELECT 1 ${resultTurn} AND d.session=m.session AND d.turn=m.turn
+    AND d.task=json_extract(m.detail,'$.taskId'))`;
+
 // Devices can see the current original, including partial replies. Never show
 // mixed-in task traffic, quick chat links or replies to withdrawn inputs.
 const visible = `${visibleMessage}
-  AND json_extract(m.detail,'$.taskId') IS NULL AND json_extract(m.detail,'$.requestId') IS NULL
+  AND (json_extract(m.detail,'$.taskId') IS NULL OR (${returned})) AND json_extract(m.detail,'$.requestId') IS NULL
   AND NOT EXISTS (SELECT 1 FROM quick_links q WHERE q.session=m.session AND q.message=m.id)
   AND ((json_extract(m.detail,'$.source')='user' AND json_extract(m.detail,'$.phase')='input')
     OR (json_extract(m.detail,'$.direction')='out' AND coalesce(json_extract(m.detail,'$.phase'),'final_answer')='final_answer'
@@ -114,8 +125,10 @@ export class Matters {
     if (e.type==='input.edited' && typeof e.messageId==='string' && typeof e.version==='number') {
       this.db.prepare('UPDATE matter_links SET version=? WHERE session=? AND message=?').run(e.version,session,e.messageId);
     }
-    if ((e.type!=='message.completed' && e.type!=='message.delta') || !e.messageId || e.taskId ||
+    if ((e.type!=='message.completed' && e.type!=='message.delta') || !e.messageId ||
         !e.references?.length || (e.phase && e.phase!=='final_answer')) return;
+    if (e.taskId && (e.type!=='message.completed' || !e.turnId || !this.db.prepare(
+      'SELECT 1 '+resultTurn+' AND d.session=? AND d.turn=? AND d.task=?').get(session,e.turnId,e.taskId))) return;
     const topics=this.db.prepare(`SELECT DISTINCT l.matter FROM json_each(?) r JOIN matter_links l
       ON l.session=? AND l.message=json_extract(r.value,'$.messageId') AND l.version=json_extract(r.value,'$.version')
       AND l.removed=0`).all(JSON.stringify(e.references),session);
@@ -125,6 +138,13 @@ export class Matters {
       const tag=this.db.prepare('INSERT OR IGNORE INTO matter_links VALUES (?,?,?,1,0)').run(session,id,e.messageId);
       if (tag.changes) this.touch(session,id,seq,at);
     }
+  }
+
+  returnedIds(session:string,ids:string[]) {
+    if (!ids.length) return new Set<string>();
+    const rows=this.db.prepare(`SELECT m.id FROM messages m WHERE m.session=?
+      AND m.id IN (SELECT value FROM json_each(?)) AND ${returned} AND ${visible}`).all(session,JSON.stringify(ids));
+    return new Set(rows.map(r=>String(r.id)));
   }
 
   // Device-only preview on the current timeline. Never load matter bodies,
