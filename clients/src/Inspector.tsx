@@ -1,6 +1,7 @@
 import { ComputeLinks } from './Compute.tsx';
 import { tr, translated, locale } from './locale.ts';
 import {ProjectFiles} from './ProjectFiles.tsx';
+import { WorkerWorkspace } from './WorkerWorkspace.tsx';
 import { Memory } from './Memory.tsx';
 import { BrowserPane } from './BrowserPane.tsx';
 import { Relationships } from './Relationships.tsx';
@@ -31,7 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import { providerName, type Member, type Task } from './api.ts';
-import { botSchedules, delegatedWorkers, delegatedStatus, caption, memberName, openTask, projectTabs, status, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
+import { botSchedules, delegatedWorkers, delegatedStatus, caption, hasWorkerNotes, hasWorkspace, memberName, openTask, projectTabs, status, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
 import { TextChevron, Avatar, Badge, Empty, Icon, ProjectIcon, Row, Time } from './shared.tsx';
 import { IssueRow } from './Questions.tsx';
 import { useProjectBots } from './directoryOrder.ts';
@@ -42,6 +43,7 @@ import { AttachmentShelf } from './Attachments.tsx';
 const tabs: Record<Panel, string> = translated({
   overview: '总览',
   work: '工作',
+  workspace: '工作区',
   board: '共享板',
   members: '成员',
   files: '文件',
@@ -678,6 +680,7 @@ function Attachments() {
 }
 export function Inspector({
   offsets,
+  panelVisible,
   history,
   route,
   visit,
@@ -691,6 +694,7 @@ export function Inspector({
   fallback,
 }: {
   offsets: Map<string, number>;
+  panelVisible: boolean;
   history: ReturnType<typeof usePanelHistory>;
   route: PanelRoute;
   visit: (page: Pick<PanelRoute, 'tab' | 'report' | 'directory' | 'teamView' | 'boardView'>) => void;
@@ -703,13 +707,16 @@ export function Inspector({
   setFull: (value: boolean) => void;
   fallback: ReactNode;
 }) {
-  const { panel, show, project, bot, current, open, api, data, linkedFile, tasks } = useUI();
+  const { panel, show, project, bot, current, open, api, data, linkedFile, tasks, home } = useUI();
   const file = route.report;
-  const options: readonly Panel[] = !bot
-    ? ['overview', 'files']
-    : project
-      ? projectTabs
-      : ['work', 'members', 'files', 'memory'];
+  const workspace = current && hasWorkspace(home, current);
+  const personal = workspace && current.role === 'worker' && !project;
+  let options: readonly Panel[];
+  if (personal)
+    options = hasWorkerNotes(home, current) ? ['workspace', 'files', 'memory'] : ['workspace', 'files'];
+  else if (!bot) options = ['overview', 'files'];
+  else if (project) options = workspace ? [...projectTabs, 'workspace'] : projectTabs;
+  else options = workspace ? ['work', 'workspace', 'members', 'files', 'memory'] : ['work', 'members', 'files', 'memory'];
   const available = !!api.platform.browser;
   const web = available && panel === 'web';
   const tab = web || options.includes(panel) ? panel : options[0];
@@ -778,7 +785,7 @@ export function Inspector({
             {phone && !half && <Icon label={tr("返回")} icon={ArrowLeft} onClick={hide} />}
             {project ? <ProjectIcon p={project} /> : bot && <Avatar member={bot} size={28} />}
             <strong className="clip">
-              {project ? project.name : bot ? bot.name + tr(' 的工作') : current?.name}
+              {tab === 'workspace' ? current?.name : project ? project.name : bot ? bot.name + tr(' 的工作') : current?.name}
             </strong>
             <span className="fill" />
             {!phone && <>
@@ -818,6 +825,16 @@ export function Inspector({
       {web && <BrowserPane controls={controls} close={history.resume ?? (() => show(previous.current))} />}
       {(!web && fallback) || (
         <>
+          {panelVisible && workspace && tab === 'workspace' && (
+            <Page offsets={offsets} visible detail={':' + current.id}>
+              <WorkerWorkspace key={current.id} member={current} />
+            </Page>
+          )}
+          {panelVisible && personal && tab === 'memory' && (
+            <Page offsets={offsets} visible>
+              <Memory worker={{ botId: current.id }} />
+            </Page>
+          )}
           <Page offsets={offsets} visible={tab === 'overview'}>
             <Overview read={read} />
           </Page>

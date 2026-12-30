@@ -19,7 +19,16 @@ import type {
 import { explain } from './errors.ts';
 import { recoveryNotice } from './recovery.ts';
 
-export type Panel = 'overview' | 'work' | 'members' | 'board' | 'files' | 'memory' | 'web';
+export type Panel = 'overview' | 'work' | 'members' | 'board' | 'files' | 'memory' | 'workspace' | 'web';
+export function hasWorkspace(home: Home, m: Member) {
+  return !!home.workerWorkspace && !m.departure && !m.quick && !m.direct && (m.role === 'worker' || m.scope.kind === 'private');
+}
+export function hasConversationRail(home: Home, m: Member) {
+  return m.role === 'bot' ? !m.quick && !m.direct : hasWorkspace(home, m);
+}
+export function hasWorkerNotes(home: Home, m: Member) {
+  return !!home.workerResidency && m.role === 'worker' && !!(m.pinned || m.resident);
+}
 export const projectTabs: readonly Panel[] = ['overview', 'board', 'members', 'work', 'files', 'memory'];
 export type PanelRoute = {
   kind: 'project' | 'bot' | 'session';

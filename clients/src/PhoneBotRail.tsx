@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { AlarmClock, ChevronDown, ChevronRight, Repeat2 } from 'lucide-react';
+import { AlarmClock, BookOpen, ChevronDown, ChevronRight, FolderOpen, Repeat2, RotateCcw, Settings2 } from 'lucide-react';
 import type { Desk, Member } from './api.ts';
-import { workerPriority, delegatedStatus, delegatedWorkers, issueText, memberName, requestOrigin, scheduleDetail, teamBots, useRead, useUI, type PanelRoute } from './context.ts';
+import { hasWorkerNotes, hasWorkspace, openTask, status, taskStatusLabel, useAction, workerPriority, delegatedStatus, delegatedWorkers, issueText, memberName, requestOrigin, scheduleDetail, teamBots, useRead, useUI, type PanelRoute } from './context.ts';
 import { tr } from './locale.ts';
 import { Avatar, Empty, Loading, Row, Time } from './shared.tsx';
 import { useSchedules } from './ScheduleList.tsx';
@@ -179,9 +179,95 @@ function Orbits() {
   );
 }
 
+function Pending({ member }: { member: Member }) {
+  const { home, pending, open } = useUI();
+  const rows = pending.filter(i => i.path.includes(member.sessionId));
+  if (!rows.length) return null;
+  return <Group title={tr('待处理')} rows={rows} empty={null} render={issue => {
+    const source = requestOrigin(home, issue);
+    return (
+      <button key={issue.requestId} className="rail-card" data-order="0"
+        aria-haspopup="dialog" onClick={() => open({kind:'issue', issue})}>
+        <span>
+          <strong>{source.label}</strong>
+          <span className="rail-state">{issue.request.kind === 'approval' ? tr('待审批') : tr('待回复')}</span>
+        </span>
+        <span className="rail-chain" dir="ltr">{source.chain}</span>
+        <span className="clip">{issueText(issue)}</span>
+      </button>
+    );
+  }}/>;
+}
+
+// Keep the same gesture surface and compositor layers. A Worker never asks
+// for a Bot desk of its own, or inherits the manager’s delegation controls.
+function WorkerContents({ bot: worker, state }: Pick<Props, 'bot' | 'state'>) {
+  const ui = useUI();
+  const { home, api, open, session, go, show, tasks, online } = ui;
+  const { busy, run } = useAction();
+  const manager = home.members.find(m => m.id === (worker.managerId ?? worker.creatorId));
+  const related = tasks.filter(t => (t.executor?.id ?? t.workerId) === worker.id)
+    .sort((a, b) => Number(b.taskId === worker.taskId) - Number(a.taskId === worker.taskId) || b.updatedAt - a.updatedAt);
+  const files = useRead('rail-files:' + worker.id, () => api.call('workspaceFiles', {memberId: worker.id}),
+    'workspace', state === 'open');
+  return (
+    <>
+      <div className="rail-title">
+        <Avatar member={worker} size={26}/>
+        <div className="clip">
+          <strong className="clip">{worker.name}</strong>
+          <span className="rail-state" data-order={workerPriority(worker)}>{status(worker, session)}</span>
+        </div>
+        <button className="rail-workspace" aria-label={tr('成员设置')}
+          onClick={() => open({kind:'profile', member:worker})}><Settings2 size={17}/></button>
+      </div>
+      <div className="rail-scroll">
+        <Pending member={worker}/>
+        <section>
+          <header><span>{tr('工作区')}</span></header>
+          <button className="rail-card rail-link" onClick={() => show('workspace')}>
+            <span><FolderOpen size={16}/><strong>{tr('工作资料')}</strong><ChevronRight size={14}/></span>
+            {files.value?.items.slice(0,3).map((f, i) =>
+              <span key={i}><span className="clip">{f.name}</span><small>{ago(f.at)}</small></span>)}
+          </button>
+          {hasWorkerNotes(home, worker) && (
+            <button className="rail-card rail-link" aria-haspopup="dialog"
+              onClick={() => open({kind:'residentNotes', botId:worker.id})}>
+              <span><BookOpen size={16}/><strong>{tr('成员记忆')}</strong><ChevronRight size={14}/></span>
+            </button>
+          )}
+        </section>
+        <Group title={tr('相关任务')} rows={related}
+          empty={<div className="rail-empty">{tr('暂无相关任务')}</div>}
+          render={task => (
+            <button key={task.taskId} className="rail-card" aria-haspopup="dialog"
+              onClick={() => openTask(ui, task)}>
+              <span><strong className="clip">T-{task.number} · {task.title}</strong></span>
+              <span><span className="clip">{taskStatusLabel(task)}</span><small>{ago(task.updatedAt)}</small></span>
+            </button>
+          )}/>
+      </div>
+      <div className="rail-foot">
+        {manager && (
+          <button className="rail-stars" onClick={() => go(manager.sessionId)}>
+            <Avatar member={manager} size={28}/>
+            <span className="clip"><small>{tr('负责人')}</small><strong>{manager.name}</strong></span>
+            <ChevronRight size={14}/>
+          </button>
+        )}
+        {worker.archived && (
+          <button disabled={busy || !online} onClick={() =>
+            void run(() => api.post('command', { sessionId: worker.sessionId, kind: 'wake' }), tr('已唤醒'))}>
+            <RotateCcw size={15}/>{tr('唤醒 Worker')}
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
 function Contents({ bot, state, view }: Omit<Props, 'close'>) {
-  const { home, data, api, project, go, open, pending } = useUI();
-  const questions = pending.filter(i => i.path.includes(bot.sessionId));
+  const { home, data, api, project, go, open } = useUI();
   const cached = data.desk?.botId === bot.id ? data.desk : undefined;
   const fresh = useRead(
     'rail:' + bot.id,
@@ -224,28 +310,16 @@ function Contents({ bot, state, view }: Omit<Props, 'close'>) {
                 : tr('暂无 Worker')}
           </span>
         </div>
+        {hasWorkspace(home, bot) && (
+          <button className="rail-workspace" aria-label={tr('工作区')}
+            onClick={() => view({ ...scope, tab: 'workspace', full: true })}>
+            <FolderOpen size={18}/>
+          </button>
+        )}
       </div>
       <div ref={scroll} className="rail-scroll" data-dense={size<78 || undefined}
         style={size<78 ? {'--preview-height':Math.min(size,56)+'px'} as React.CSSProperties : undefined}>
-        {!!questions.length && <Group
-          title={tr('待处理')}
-          rows={questions}
-          empty={null}
-          render={issue => {
-            const source = requestOrigin(home,issue);
-            return (
-              <button key={issue.requestId} className="rail-card" data-order="0"
-                aria-haspopup="dialog" onClick={() => open({kind:'issue',issue})}>
-                <span>
-                  <strong>{source.label}</strong>
-                  <span className="rail-state">{issue.request.kind === 'approval' ? tr('待审批') : tr('待回复')}</span>
-                </span>
-                <span className="rail-chain" dir="ltr">{source.chain}</span>
-                <span className="clip">{issueText(issue)}</span>
-              </button>
-            );
-          }}
-        />}
+        <Pending member={bot} />
         <Group
           title="Worker"
           rows={workers}
@@ -380,7 +454,8 @@ export function PhoneBotRail(props: Props) {
         inert={hidden}
         aria-hidden={hidden}
       >
-        {(props.state || ready) && <Contents {...props} />}
+        {(props.state || ready) && (props.bot.role === 'worker'
+          ? <WorkerContents {...props} /> : <Contents {...props} />)}
       </div>
     </>
   );

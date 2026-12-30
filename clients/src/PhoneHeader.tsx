@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, Ellipsis, HardDrive, Search, Settings2 } from 'lucide-react';
 import { providerName, type Member } from './api.ts';
-import { caption, requestOrigin, status, useUI } from './context.ts';
+import { caption, hasConversationRail, requestOrigin, status, useUI } from './context.ts';
 import { Avatar, EngineIcon, Icon } from './shared.tsx';
 import { tr } from './locale.ts';
 import { chatTitle } from './quick.ts';
@@ -37,7 +37,8 @@ export function PhoneHeader({ m, route, controls }: {
   m: Member; route: ReactNode; controls: ReactNode;
 }) {
   const { home, open, openRail, session, pending, data, client, online, showOffline, navigateBack } = useUI();
-  const bot = m.role === 'bot' && !m.quick && !m.direct;
+  const rail = hasConversationRail(home, m);
+  const bot = m.role === 'bot' && rail;
   const menu = useRef<HTMLDialogElement>(null);
   const [visible, show] = useState(false);
   const dismiss = useLocalSheet(menu, visible);
@@ -84,7 +85,7 @@ export function PhoneHeader({ m, route, controls }: {
     <header className={'chat-head conversation-head phone-head' + (bot ? ' pet-head' : '')}>
       <div className="head-tools">
         <Icon label={tr('返回')} icon={ChevronLeft} size={25} onClick={navigateBack} />
-        {bot && issue && <button className="phone-attention"
+        {rail && issue && <button className="phone-attention"
           aria-description={requestOrigin(home, issue).chain}
           onClick={() => questions.length > 1 ? openRail() : open({kind:'issue', issue})}>
           {approvals.length && approvals.length !== questions.length ? tr('待处理 {0}',questions.length)
@@ -94,15 +95,15 @@ export function PhoneHeader({ m, route, controls }: {
       <div className="identity">
         <h1 className="chat-name">
           <button className="who" aria-description={caption(m) + ' · ' + status(m, session)}
-            aria-label={bot ? tr('查看 ') + m.name + tr(' 的工作') : tr('管理 ') + chatTitle(m)}
+            aria-label={rail ? tr('查看 ') + m.name + tr(' 的工作') : tr('管理 ') + chatTitle(m)}
             onPointerDown={e => {
               cancel(); held.current = false;
-              if (bot && e.button === 0) timer.current = setTimeout(hold, 480);
+              if (rail && e.button === 0) timer.current = setTimeout(hold, 480);
             }}
-            onContextMenu={e => { if (bot) { e.preventDefault(); hold(); } }}
+            onContextMenu={e => { if (rail) { e.preventDefault(); hold(); } }}
             onPointerUp={cancel} onPointerLeave={cancel} onPointerCancel={cancel}
             onClick={e => {
-              if (!held.current || !e.detail) bot ? openRail() : settings();
+              if (!held.current || !e.detail) rail ? openRail() : settings();
               held.current = false;
             }}>
             {!m.quick && <Avatar member={m} size={bot ? 44 : 27} mood={mood}

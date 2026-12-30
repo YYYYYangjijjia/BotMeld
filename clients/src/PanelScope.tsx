@@ -113,6 +113,7 @@ export function PanelScope({ route: requested, setRoute, visible, open, children
       <Inspector
         key={key}
         {...controls}
+        panelVisible={visible}
         history={history}
         route={route}
         visit={page => setRoute({ ...base, ...page, directoryScope: page.directory ? access : undefined })}

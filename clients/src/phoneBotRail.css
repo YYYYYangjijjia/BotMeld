@@ -106,6 +106,15 @@ body.dark .bot-rail {
       font-size: 14px;
     }
   }
+  & .rail-workspace {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 38px;
+    height: 38px;
+    margin: -5px -6px -5px auto;
+    color: var(--rail-ink);
+  }
   & .rail-state {
     flex: none;
     font-size: 10.5px;
@@ -297,6 +306,14 @@ body.dark .bot-rail {
       height: 100%;
       background: var(--rail-ink);
     }
+  }
+  & .rail-link {
+    min-height: 44px;
+    align-content: center;
+    gap: 6px;
+    padding-block: 10px;
+    & > span:first-child { color: var(--rail-ink); }
+    & svg:last-child { margin-left: auto; color: var(--dim); }
   }
   & .rail-timer {
     padding: 6px 10px;

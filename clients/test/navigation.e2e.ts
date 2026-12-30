@@ -1382,3 +1382,57 @@ test('phone exports one full message, keeps Markdown and prepares a private Bot 
     assert.match(await composer.inputValue(), /^已有草稿\n\n转发自 Anna\n> /);
     assert.equal(s.replies(bob.sessionId!).length,1);
   });
+
+test('desktop Worker workspace stays scoped to its owner across switches and archive', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const helper = s.cmd('helper','bot',{name:'Helper'});
+  const first = s.cmd('helper','worker',{name:'Desk A'});
+  const second = s.cmd('helper','worker',{name:'Desk B'});
+  s.app.notes.save({botId:first.memberId,text:'First ledger',visibility:'scope'});
+  s.app.notes.save({botId:second.memberId,text:'Second ledger',visibility:'scope'});
+  const project = s.cmd('home','project',{projectId:'study',name:'Study',coordinatorName:'Alice'});
+  s.cmd(project.sessionId,'worker',{name:'Reader'});
+  const {page:p,size,close} = await desktop();
+  t.after(close);
+  await size(1380,860);
+  await pair(p,s.server.port,await s.invite(s.admin,true));
+  const select = (name:string) => p.locator('nav .identity').filter({hasText:name}).click();
+  const panel = p.locator('#work-panel');
+  const tab = (name:string) => panel.locator('.tabs').getByRole('button',{name,exact:true});
+  const title = (name:string) => panel.locator('.panel-caption strong').filter({hasText:name});
+  await select('Helper');
+  await tab('工作区').click();
+  await title('Helper').waitFor();
+  await panel.locator('.worker-workspace').waitFor();
+  for (const [name, note, other] of [['Desk A','First ledger','Second ledger'],['Desk B','Second ledger','First ledger']]) {
+    await select(name);
+    await title(name).waitFor();
+    await panel.locator('.worker-workspace').waitFor();
+    assert.equal(await tab('工作区').getAttribute('aria-pressed'),'true');
+    assert.equal(await tab('Worker').count(),0);
+    await tab('记忆').click();
+    const notes = panel.locator('.notes');
+    await notes.locator('.member-note summary').getByText(note,{exact:true}).waitFor();
+    assert.ok(!(await notes.innerText()).includes(other));
+  }
+  await s.app.command({id:'archive',sessionId:second.sessionId,kind:'archive'});
+  await p.locator('main .notice').filter({hasText:'已归档'}).waitFor();
+  await tab('工作区').click();
+  await panel.locator('.worker-workspace').waitFor();
+  assert.ok(s.state(second.sessionId)?.archived);
+  await select('Helper');
+  await tab('工作').waitFor();
+  assert.ok(!s.state(helper.sessionId)?.archived);
+  await select('Alice');
+  await tab('总览').waitFor();
+  assert.equal(await tab('工作区').count(),0);
+  await select('Reader');
+  await tab('工作区').click();
+  await title('Reader').waitFor();
+  await panel.locator('.worker-workspace').waitFor();
+  await select('Alice');
+  await panel.locator('.tabs [aria-pressed=true]').filter({hasText:'总览'}).waitFor();
+  assert.equal(await tab('工作区').count(),0);
+  assert.equal(await panel.locator('.worker-workspace').count(),0);
+});

@@ -7,7 +7,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { PanelLeft, RefreshCw, X } from 'lucide-react';
 import { botFor, Client, type Data } from './client.ts';
-import { Context, themes, type Sheet, type Theme, useUI } from './context.ts';
+import { Context, hasConversationRail, themes, type Sheet, type Theme, useUI } from './context.ts';
 import { explain } from './errors.ts';
 import { IOSUpdateNotice } from './IOSUpdate.tsx';
 import { Connect } from './Connect.tsx';
@@ -234,7 +234,7 @@ function Workspace(props: Props) {
   const panelOpen = phone && panes.drawer === 'right';
   const panelBack = usePhonePanel(panes.workspace, route, panelOpen, setRoute, bindings.navigateBack);
   const phoneView = phone ? (onHome ? 'home' : 'chat') : undefined;
-  const railBot = phone && !onHome && current?.role === 'bot' && !current.quick && !current.direct ? current : undefined;
+  const railBot = phone && !onHome && current && hasConversationRail(home, current) ? current : undefined;
   const { rail, openRail, closeRail, chatBack } = usePhoneChat(panes.workspace, phoneView, !stack.length && !panes.drawer,
     data.selected, returnsHome, bindings.navigateBack, !!railBot);
   const { handlers: swipe, overview } = usePhoneSwipe(

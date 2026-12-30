@@ -3,7 +3,7 @@ import { tr } from './locale.ts';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { Home, Issue, Member, Project } from './api.ts';
 import { botFor, type Client } from './client.ts';
-import type { Audience, HomePage, Panel, PanelRoute } from './context.ts';
+import { hasWorkspace, type Audience, type HomePage, type Panel, type PanelRoute } from './context.ts';
 import type { useLayout } from './layout.tsx';
 
 type Frame = {
@@ -17,6 +17,11 @@ type Frame = {
 const empty: Audience = { team: false, mentions: [] };
 
 function panelFor(member: Member, home: Home, tab?: Panel): PanelRoute {
+  // A private Worker owns its file and memory pages. Resolving the manager
+  // here would silently open the manager’s notes and message attachments.
+  if (member.role === 'worker' && member.scope.kind === 'private' && hasWorkspace(home, member) &&
+      (!tab || ['workspace', 'files', 'memory', 'web'].includes(tab)))
+    return { kind: 'session', id: member.id, tab: tab ?? 'workspace', full: true };
   const bot = botFor(member, home);
   if (!bot) return { kind: 'session', id: member.id, tab: tab ?? 'overview', full: true };
   if (member.scope.kind === 'project' && tab !== 'work')
@@ -125,7 +130,8 @@ export function useNavigation(
       setAudience(empty);
     }
     // Desktop project tabs follow other members of that same project.
-    const keep = panel?.kind === 'project' && next?.scope.kind === 'project' && panel.id === next.scope.id;
+    const keep = panel?.kind === 'project' && next?.scope.kind === 'project' && panel.id === next.scope.id &&
+      (panel.tab !== 'workspace' || hasWorkspace(home, next));
     // A creation receipt can arrive before the workspace's member projection.
     request(created && tab && !next ? { sid, tab } : undefined);
     const nextTab = tab ?? (!phone && panel?.tab === 'web' ? 'web' : undefined);
