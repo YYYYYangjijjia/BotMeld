@@ -16,7 +16,7 @@ export function gravity(beta:number, gamma:number, rotation:number) {
 // The outgoing header stays attached to its own page, even when the
 // selected tab changes at the start of the CSS transition.
 export function departure(lane:Lane) {
-  return {...lane,offset:0,speed:0,pressure:0,held:0,side:0};
+  return {...lane,offset:0,speed:0,pressure:0,held:0,side:0,rolling:undefined as boolean|undefined,velocity:0};
 }
 
 // Use the rendered slots, not the selected tab. During one continuous
@@ -36,7 +36,7 @@ export function landing(x:number, slots:Lane[], width:number, radius:number, air
 }
 
 export function carry(p:Ball, source:ReturnType<typeof departure>, delta:number, width:number,
-  radius:number, dt:number, g:{x:number;y:number}, hit:Hit) {
+  radius:number, dt:number, g:{x:number;y:number}, hit:Hit, airborne=false) {
   // Remember the approach, including a flick followed by stationary
   // compression frames. A reversal should not inherit the previous flick.
   if(source.speed*delta<0) source.speed=0;
@@ -51,25 +51,23 @@ export function carry(p:Ball, source:ReturnType<typeof departure>, delta:number,
   source.side=side;
   if (!side) {
     source.held=source.pressure=0;
-    const min=Math.max(radius,left),max=Math.min(wall,right);
-    p.x=clamp(p.x+delta,min,max);
-    if ((p.x===radius && p.vx<0) || (p.x===wall && p.vx>0)) p.vx=0;
-    // While the strip slides under a stationary ball the screen wall
-    // constrains its motion, but does not act like a spring.
-    stepPocket(p,{min,max,height:source.height},g,dt,(axis,sign,speed)=>{
-      if(axis==='x' && (sign<0 ? min===radius : max===wall)) return;
-      hit(axis,sign,speed);
-    });
-    if((min===radius && p.x===min && g.x<0)||(max===wall && p.x===max && g.x>0))p.vx=0;
+    // Keep velocity in screen coordinates. Only the floor and its end stops
+    // move with the finger. A rolling or airborne pet retains its momentum.
+    source.rolling??=Math.abs(p.vx)>20;
+    source.velocity=dt>0 ? delta/dt : 0;
+    stepPocket(p,{min:left,max:right,height:source.height},g,dt,hit,
+      {source,radius,wall},airborne);
     return false;
   }
   p.x=side>0 ? wall : radius;
+  source.velocity=p.vx=0;
+  source.rolling=false;
   const excess=side>0 ? left-wall : radius-right;
   source.pressure=.22*clamp(excess/radius,0,1);
   // Render the pinch even if a fast flick crossed both stops in one frame.
   if(excess<radius){source.held=0;return false;}
   if(source.held<.032){source.held+=dt;return false;}
-  p.vx=-side*clamp(540+Math.max(0,source.speed*side)*.14+Math.abs(p.vx)*.3,540,840);
+  p.vx=-side*clamp(540+Math.max(0,source.speed*side)*.14,540,840);
   p.vy=0;
   hit('x',side,Math.abs(p.vx));
   return true;
@@ -79,29 +77,60 @@ export function arcHeight(phase:number,room:number) {
   return Math.min(23,Math.max(0,room))*4*phase*(1-phase);
 }
 
-export function stepPocket(p:Ball,lane:Lane,g:{x:number;y:number},seconds:number,hit:Hit) {
+export function stepPocket(p:Ball,lane:Lane,g:{x:number;y:number},seconds:number,hit:Hit,
+  floor?:{source:ReturnType<typeof departure>;radius:number;wall:number}, airborne=false) {
   const count = Math.max(1,Math.ceil(seconds*144)), dt=seconds/count;
+  const speed=floor?.source.velocity??0;
+  const grip=Math.abs(speed-p.vx)<=5400*seconds;
   for (let i=0;i<count;i++) {
     const old=p.x;
-    p.vx=clamp((p.vx+g.x*1430*dt)*Math.exp(-.95*dt),-950,950);
+    const air=airborne || p.vy*g.y < -38;
+    const slip=speed-p.vx;
+    if(floor) {
+      if(air || g.x) floor.source.rolling=true;
+      else if(Math.abs(slip)<20) floor.source.rolling=false;
+    }
+    if(air) p.vx+=g.x*1430*dt;
+    else if(floor&&!floor.source.rolling) {
+      // Static traction has a finite acceleration budget. Beyond it the
+      // surface slips until kinetic friction catches up or a stop intervenes.
+      p.vx=grip ? speed : p.vx+clamp(slip,-2900*dt,2900*dt);
+    } else {
+      p.vx=speed+(p.vx-speed+g.x*1430*dt)*Math.exp(-.95*dt);
+    }
+    p.vx=clamp(p.vx,-1200,1200);
     p.vy=(p.vy+g.y*870*dt)*Math.exp(-3*dt);
-    if (!g.x && Math.abs(p.vx)<1) p.vx=0;
+    if (!speed && !g.x && Math.abs(p.vx)<1) p.vx=0;
     if (!g.y && Math.abs(p.vy)<1) p.vy=0;
     // A new header can have a narrower slot. Enter it from outside with an
     // impulse, then let the usual rolling friction and opposite wall take over.
-    if (p.x<lane.min) p.vx=Math.max(p.vx,150+3*(lane.min-p.x));
-    if (p.x>lane.max) p.vx=Math.min(p.vx,-150-3*(p.x-lane.max));
-    p.x+=p.vx*dt; p.y+=p.vy*dt;
-    if ((p.x<=lane.min && p.vx<0) || (p.x>=lane.max && p.vx>0)) {
-      p.x=clamp(p.x,lane.min,lane.max);
-      hit('x',Math.sign(p.vx),Math.abs(p.vx));
-      p.vx=Math.abs(p.vx)>38 ? -p.vx*.53 : 0;
+    if(!floor){
+      if (p.x<lane.min) p.vx=Math.max(p.vx,150+3*(lane.min-p.x));
+      if (p.x>lane.max) p.vx=Math.min(p.vx,-150-3*(p.x-lane.max));
     }
+    p.x+=p.vx*dt; p.y+=p.vy*dt;
+    const remaining=speed*dt*(count-i-1);
+    const left=lane.min-remaining, right=lane.max-remaining;
+    if(floor && ((p.x<=floor.radius && left<=floor.radius) ||
+                 (p.x>=floor.wall && right>=floor.wall))){
+      // A screen edge resists a push without throwing the pet into the
+      // other page. Only squeezing it against the trailing stop can do that.
+      p.x=clamp(p.x,floor.radius,floor.wall);
+      p.vx=0;
+      floor.source.rolling=false;
+    } else if ((p.x<=left && p.vx<speed) || (p.x>=right && p.vx>speed)) {
+      const relative=p.vx-speed;
+      p.x=relative<0 ? left : right;
+      hit('x',Math.sign(relative),Math.abs(relative));
+      p.vx=clamp(speed-(Math.abs(relative)>38 ? relative*.53 : 0),-1200,1200);
+      if(floor) floor.source.rolling=Math.abs(relative)>38;
+    }
+    if(floor)p.x=clamp(p.x,floor.radius,floor.wall);
     if (Math.abs(p.y)>=lane.height && p.vy*p.y>0) {
       p.y=clamp(p.y,-lane.height,lane.height);
       hit('y',Math.sign(p.vy),Math.abs(p.vy));
       p.vy=Math.abs(p.vy)>38 ? -p.vy*.42 : 0;
     }
-    p.roll=clamp(p.roll+(p.x-old)*.95,-42,42)*Math.exp(-4.5*dt);
+    p.roll=clamp(p.roll+(p.x-old-(air?0:speed*dt))*.95,-42,42)*Math.exp(-4.5*dt);
   }
 }

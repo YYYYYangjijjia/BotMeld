@@ -48,10 +48,14 @@ test('screen contact alone never transfers the pet, both header stops can squeez
     const source=departure({min:80,max:280,height:8});
     const hits:number[]=[];
     const move=(delta:number)=>carry(p,source,sign*delta,360,11,1/60,{x:0,y:0},(_,d)=>hits.push(d));
-    for(const delta of [56,-23,-33]) assert.equal(move(delta),false);
-    assert.equal(p.x,180);
-    assert.equal(move(168),false);
-    assert.equal(p.x,180+sign*168);
+    const slow=(delta:number)=>{
+      for(let i=0;i<Math.abs(delta);i++)assert.equal(move(Math.sign(delta)),false);
+      assert.equal(move(0),false);
+    };
+    for(const delta of [56,-23,-33]) slow(delta);
+    assert.ok(Math.abs(p.x-180)<.001);
+    slow(168);
+    assert.ok(Math.abs(p.x-180-sign*168)<.001);
     assert.equal(move(1),false);
     for(const dx of [20,40,40,...Array(20).fill(0)]){
       assert.equal(move(dx),false);
@@ -60,9 +64,9 @@ test('screen contact alone never transfers the pet, both header stops can squeez
     }
     assert.equal(move(5),false);
     assert.ok(source.pressure>0 && source.pressure<.22);
-    assert.equal(move(-60),false);
+    slow(-60);
     assert.equal(source.pressure,0);
-    assert.equal(move(61),false);
+    slow(61);
     assert.equal(move(5),false);
     assert.equal(move(0),false);
     assert.deepEqual(hits,[]);
@@ -125,12 +129,34 @@ test('landing keeps horizontal velocity through page motion until the opposite h
     assert.equal(target,lane);
     const source=departure(target!);
     const hits:number[]=[];
-    const tick=(dx:number)=>carry(p,source,dx,375,11,1/60,flat,(_,side)=>hits.push(side));
+    const tick=(dx:number)=>carry(p,source,dx,375,11,1/60,flat,(_,side)=>hits.push(side),true);
     const start=p.x;
-    tick(10);
-    assert.ok((p.x-start-10)*sign>8 && p.vx*sign>550);
+    tick(6*sign);
+    assert.ok(Math.abs((p.x-start)*sign-580/60)<.001);
+    assert.equal(p.vx,sign*580);
     for(let i=0;i<18;i++) tick(0);
     assert.deepEqual(hits,[sign]);
     assert.ok(p.vx*sign<0 && p.x>120 && p.x<230);
+  }
+});
+
+test('static grip, slip, braking and airborne motion use screen velocity',()=>{
+  for(const hz of [30,60,90,120])for(const sign of [-1,1]){
+    const p={x:195,y:8,vx:0,vy:0,roll:0};
+    const floor=departure({min:55,max:335,height:8});
+    const tick=(v:number,air=false)=>carry(p,floor,sign*v/hz,390,11,1/hz,{x:0,y:1},()=>{},air);
+    for(let i=0;i<6;i++)tick(i*30);
+    assert.ok(Math.abs(p.x-195-floor.offset)<.001);
+    tick(900);
+    assert.ok((195+floor.offset-p.x)*sign>1);
+    assert.ok(p.vx*sign>150 && p.vx*sign<300);
+    const before=p.x;
+    tick(0);
+    assert.ok((p.x-before)*sign>0);
+    tick(-450);
+    assert.ok(p.vx*sign>0 && p.vx*sign<150);
+    const velocity=p.vx;
+    tick(-550,true);
+    assert.equal(p.vx,velocity);
   }
 });

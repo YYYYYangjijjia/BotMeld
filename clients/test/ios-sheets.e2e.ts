@@ -3060,9 +3060,9 @@ test('phone pet follows home tabs, respects settings and stays behind sheets and
     const frame=()=>new Promise(requestAnimationFrame);
     shell.dataset.drag='page';
     const result:number[]=[];
-    for(const delta of [0,-.12,-.22,-.08,0]){
-      home.style.setProperty('--swipe',String(delta));
-      await frame(); await frame();
+    for(let i=0;i<=64;i++){
+      home.style.setProperty('--swipe',String(-.11*(1-Math.cos(i*Math.PI/32))));
+      await frame();
       result.push(el.getBoundingClientRect().left-deck.getBoundingClientRect().left);
     }
     home.style.removeProperty('--swipe');
@@ -3164,6 +3164,13 @@ test('phone pet survives a held edge, reversal, rapid page changes and gravity',
     const pinned=await drag(-(limit-edge-4));
     const held=await drag(-(limit-edge));
     const pinched=await drag(-(limit-edge+6));
+    // Ease off the pressure, then reverse within the static traction limit.
+    await drag(-(limit-edge));
+    for(let i=1;i<=80;i++){
+      const px=-(limit-edge)*.5*(1+Math.cos(i*Math.PI/80));
+      home.style.setProperty('--swipe',String(px/home.clientWidth));
+      await frame();
+    }
     const released=await drag(0);
     home.style.removeProperty('--swipe');
     delete shell.dataset.drag;
@@ -3212,7 +3219,26 @@ test('phone pet reattaches to each landing page without waiting for pointerup', 
       await frame(); await frame(); await frame();
       return el.getBoundingClientRect().left+21;
     };
-    const settle=()=>new Promise(resolve=>setTimeout(resolve,2300));
+    const settle=async()=>{
+      let last=NaN,still=0;
+      const deadline=performance.now()+5500;
+      while(performance.now()<deadline){
+        await frame();
+        const x=el.getBoundingClientRect().left;
+        still=last===x ? still+1 : 0;
+        if(still>=10)return;
+        last=x;
+      }
+      throw Error('pet never settled in the new slot');
+    };
+    const glide=async(from:number,to:number)=>{
+      for(let i=1;i<=36;i++){
+        const dx=from+(to-from)*.5*(1-Math.cos(i*Math.PI/36));
+        home.style.setProperty('--swipe',String(dx/home.clientWidth));
+        await frame();
+      }
+      return move(to);
+    };
     await frame(); await frame();
     shell.dataset.drag='projects';
     const result=[];
@@ -3220,13 +3246,13 @@ test('phone pet reattaches to each landing page without waiting for pointerup', 
       await move(-362);
       await settle();
       const first=await move(-362);
-      const next=await move(-310);
+      const next=await glide(-362,-310);
       result.push([first,next]);
       for(let j=0;j<3;j++) {await move(-180);await move(-325);}
       await move(-12);
       await settle();
       const back=await move(-12);
-      const again=await move(-62);
+      const again=await glide(-12,-62);
       result.push([back,again]);
     }
     await move(0);

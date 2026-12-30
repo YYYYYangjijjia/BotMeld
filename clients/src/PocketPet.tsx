@@ -37,6 +37,7 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
   let raf=0, time=0, until=0, idle=0, lastHit=-Infinity, pressed=0, horizontal=true;
   let stopped=document.hidden, disposed=false, detached=false, previous=0;
   let width=0,cy=0, moving=false, measureUntil=0, fits=false;
+  let advanced=false;
   let source:ReturnType<typeof departure>|undefined;
   let receiving:typeof lane|undefined;
   let bounceAt=-Infinity, direction=0;
@@ -91,9 +92,10 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     let contact=false;
     if(!Number.isFinite(p.x))p.x=(lane.min+lane.max)/2;
     if(source){
-      contact=carry(p,source,delta,width,radius,dt,g,strike);
+      advanced=true;
+      contact=carry(p,source,delta,width,radius,dt,g,strike,time-bounceAt<330);
       if(contact){source=undefined;detached=true;}
-      else if(!travelling && (source.pressure<.22 || Math.abs(source.offset)<.5))source=undefined;
+      else if(!travelling && !delta && (source.pressure<.22 || Math.abs(source.offset)<.5))source=undefined;
     }else if(reduce.matches || (!moving&&!travelling&&!detached&&!p.vx&&!drag)){
       p.x=clamp(p.x,lane.min,lane.max);
     }
@@ -120,12 +122,13 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     raf=0;
     const dt=time?clamp((now-time)/1000,0,.05):0;
     time=now;
+    advanced=false;
     const contact=(now<=measureUntil || moving || !width) && bounds(dt);
     if(!fits)return;
     if(contact){bounceAt=now;direction=Math.sign(p.vx);}
     if(!drag&&!reduce.matches&&!contact){
-      if(!moving) stepPocket(p,lane,g,dt,strike);
-      else if(detached||receiving) stepPocket(p,receiving??{...lane,min:radius,max:width-radius},g,dt,strike);
+      if(!moving&&!advanced) stepPocket(p,lane,g,dt,strike,undefined,time-bounceAt<330);
+      else if(detached||receiving) stepPocket(p,receiving??{...lane,min:radius,max:width-radius},g,dt,strike,undefined,time-bounceAt<330);
       dx*=Math.exp(-18*dt);dy*=Math.exp(-18*dt);
     }
     const flight=moving || p.x<lane.min-1 || p.x>lane.max+1;
