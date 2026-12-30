@@ -90,7 +90,12 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     button.hidden=!fits;
     if (!fits) {previous=offset;source=undefined;detached=false;return;}
     let contact=false;
-    if(!Number.isFinite(p.x))p.x=(lane.min+lane.max)/2;
+    if(!Number.isFinite(p.x)){
+      // Start in contact. Spawning above the floor creates an unsolicited
+      // bounce and briefly removes static traction on the first swipe.
+      p.x=(lane.min+lane.max)/2;
+      p.y=reduce.matches ? 0 : Math.sign(g.y)*lane.height;
+    }
     if(source){
       advanced=true;
       contact=carry(p,source,delta,width,radius,dt,g,strike,time-bounceAt<330);

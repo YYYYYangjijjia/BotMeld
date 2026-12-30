@@ -3174,7 +3174,7 @@ test('phone pet survives a held edge, reversal, rapid page changes and gravity',
   const {page,errors}=await phone(375,667,'inkrose',false);
   const pet=page.locator('.pocket-touch');
   await pet.waitFor();
-  const contact=await gripFrames(page,115,()=>pet.evaluate(async el=>{
+  const contact=await gripFrames(page,330,()=>pet.evaluate(async el=>{
     const home=el.closest<HTMLElement>('.mobile-home')!;
     const shell=home.closest<HTMLElement>('.workspace')!;
     const frame=()=>new Promise(requestAnimationFrame);
@@ -3189,6 +3189,18 @@ test('phone pet survives a held edge, reversal, rapid page changes and gravity',
     await frame(); await frame();
     const edge=11;
     const limit=slot().right-21;
+    // Approach gently. A one-frame jump into a four-pixel gap should
+    // rebound and need not be on the glass at the third frame.
+    const distance=center()-edge;
+    for(let i=1;i<=96;i++){
+      const px=-distance*.5*(1-Math.cos(i*Math.PI/96));
+      home.style.setProperty('--swipe',String(px/home.clientWidth));
+      await frame();
+    }
+    for(let px=distance;px<limit-edge-4;px+=.5){
+      home.style.setProperty('--swipe',String(-px/home.clientWidth));
+      await frame();
+    }
     const pinned=await drag(-(limit-edge-4));
     const held=await drag(-(limit-edge));
     const pinched=await drag(-(limit-edge+6));
