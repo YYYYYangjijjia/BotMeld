@@ -13,6 +13,7 @@
 | `bot_appearance`、`bot_propose`、`bot_proposals` | 常驻助手可查询[形象目录](companion-studio.md#bot-选配)，提出、查阅、换版或撤回[自己的建员提案](team-awareness.md)。创建仍需用户确认 |
 | `work_bot_profile` | 按当前用户直接要求读取自身配置，项目 Lead 也可读取本项目其他常驻 Bot 的配置。使用成员 ID |
 | `work_configure_bot` | 传 `memberId` 和操作键 `key`。Global Bot 可修改自己的名称、角色、指令、派工偏好、形象、引擎、模型和思考强度。引擎配置从下一轮生效。项目 Lead 可修改自己的形象，原有同项目空闲成员配置范围保持不变 |
+| `work_configure_worker` | 根据直接用户请求新建常驻 Worker，或按 Worker ID 修改名称、置顶、职责、工作指令、形象和道具。返回 `workerId`、`name`、`pinned`、`profileVersion` |
 | `work_archive_worker` | 用 `work_list.workers` 中的 `id` 作为 `workerId`，传入操作键 `key`。仅在用户直接要求归档时设置 `userRequested: true`。一次归档一名空闲 Worker，检查回执的 `archived`。 |
 | `work_delegate`、`work_assign` | 新 Worker 可指定 `workerProvider`、`workerModel`、`workerEffort`，复用已有成员时保留其配置。委托另一位 Bot 时指定 `ownerId`，由接手方决定如何执行。用户指定的引擎不可用要报告缺口 |
 | 任务材料及工具 | 委派时以 `attachmentIds` 选择有权使用的来源附件。直接分派 Worker 可指定 `skillIds` 和 `toolIds`，分别最多 12 和 16 个。跨 Bot 委托不转授这些工具。版本变化、撤权或任务结束后重新校验 |
@@ -33,6 +34,24 @@
 先调用 `work_bot_profile` 读取目标当前配置。成员创建后指令可能已改动，建员提案只反映当时的决定。按需把 `title`、`instructions`、`delegation` 的完整新值与 `profileVersion` 交给 `work_configure_bot`。省略字段保持原值，显式传 `null` 清空。版本变化时重读后再决定保留、合并或覆盖，使用最新版本和新的操作键，无需额外确认。
 
 `lastEdits` 按字段记录最近一次变动的版本、毫秒时间和来源。`user` 表示用户手动修改，`lead` 表示协调者修改，`self` 表示本人通过对话更新，`undo` 表示回退。没有记录时来源未知。共享事件只记录修改者、字段名及版本。Lead 读取范围不包含私聊、记忆、凭据或全局身份的指令，工作指令不会改变工具授权。与引擎一同提交时任一项校验失败都会回滚。
+
+### 常驻 Worker
+
+同一助手管理几条长期独立的业务线时，可以给每条业务线置顶一个 Worker。置顶就是常驻，无需另建项目。需要多位负责人互相委派或共同使用项目记忆时，再考虑项目。常驻保留会话和身份，不要求引擎进程连续运行。
+
+1. 先查 `work_list.workers`，按 `managerId`、`id` 识别对象。未归档置顶项优先，超过一页按 `nextWorkerOffset` 继续查。名字用于辨认，不作为路由键。
+2. 用户直接要求创建专用窗口时，调用 `work_configure_worker`，提供 `key`、`create=true` 和 `name`。默认由当前 Bot 管理，不启动任务。已有合适的 Worker 时，传 `key`、`workerId`、最新 `profileVersion` 和 `pinned=true` 即可。改名只传这三个必填字段和 `name`，同一个窗口保持原有记录。`instructions` 是整段替换，忙碌时不能改写。
+3. 沿用管理者、同项目负责人及已有长期可写授权。`canConfigure` 表示管理关系，执行时另核对直接用户输入及目标状态。版本冲突时先重读。不会把成员私有指令列入目录。
+4. 用户可以直接进入窗口聊天。主助手要交办新任务时，用 `work_delegate` 的 `workerId` 指定同一空闲 Worker。同一任务的后续仍按任务版本继续。归属不清先询问，忙碌时不要擅自创建替身。
+5. 手机消息页只在全局助手下提供常驻窗口折叠行。项目成员不再嵌套子行，所有助手均可从会话右栏进入 Worker。Windows 沿用助手下的目录。取消置顶不删除历史，重新置顶仍使用同一身份。
+
+[成员记忆](memory.md)与[私聊附件](file-previews.md)按 Worker 区分。助手与其 Worker 仍共用原有工作目录和已授予的工具权限。置顶不会自动搬迁旧对话中的资料，也不提供独立操作系统沙箱。
+
+#### 常驻 Worker 直聊审批
+
+没有派工任务时，原生操作可能也需要审批。Server 在请求产生时核对已送达的用户输入、会话、置顶状态、同一范围内的管理者和当前授权。已有策略允许的操作直接处理。符合代审条件的操作交给该管理 Bot，管理 Bot 能看到必要的操作信息，例如命令、路径和 Worker 名称，不附带整段私聊和附件。
+
+代审使用原有 `work_control`，仅限此次请求的批准、拒绝或转交用户。不会新建任务或授予后续操作权限。必须本人确认、无法判断、负责人不可用、超时或授权失效时，用户仍可在 Worker 窗口处理。存在委派任务时，继续按本次派工与审批链处理。临时 Worker、周期任务和普通问题不会因置顶设置获得额外授权。
 
 ### Worker 归档
 

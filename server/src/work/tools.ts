@@ -43,6 +43,7 @@ const delegationHints = {
   invalid_source: 'Read work_list again. Use its inputs only. For followUp omit basedOn and parentTaskId. Never reuse an edited or withdrawn instruction.',
   invalid_parent: 'Check work_list. For an accepted followUp omit parentTaskId. For an incoming request use work_assign. Use parentTaskId only to subdivide a live task you own.',
   invalid_predecessor: 'Use a previousTaskId only for the same owner. For a distinct assignment use mode new without previousTaskId.',
+  worker_busy: 'The selected Worker is busy. Keep the same ID. Do not switch or create a duplicate without a user request.',
   duplicate_assignment: 'Check work_list and work_read. Reuse or supplement the existing task. Do not launch a second copy.',
 };
 
@@ -57,6 +58,10 @@ export function localTool(
     name,
     description,
     ...(name === 'work_delegate' && { failureHints: delegationHints }),
+    ...(name === 'work_configure_worker' && {failureHints:{
+      stale_profile:'Refresh work_list. Review the current name and profileVersion before applying only the requested fields.',
+      worker_name_in_use:'Check the matching Worker in work_list and reuse its ID. Do not invent a new name or launch a duplicate.',
+    }}),
     ...(name === 'work_configure_bot' && {failureHints:{
       stale_profile:'Read work_bot_profile again. Review lastEdits, then preserve, merge or replace recent changes as appropriate using the latest profileVersion.',
     }}),

@@ -87,7 +87,7 @@ export class WorkerArchives {
       members = l.roster(lead);
     }
     const rows = (members ?? []).filter(w => w.role === 'worker' && (!w.routineId || w.pinned))
-      .sort((a, b) => Number(a.archived) - Number(b.archived));
+      .sort((a, b) => Number(a.archived) - Number(b.archived) || Number(b.pinned) - Number(a.pinned));
     const workers = rows.slice(offset, offset + 24).map(w => ({
       id: w.id, name: w.name, busy: w.busy, archived: w.archived, pinned: w.pinned,
       profileVersion: w.profileVersion, title: w.title,
