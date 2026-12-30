@@ -416,6 +416,12 @@ for await (const line of input) {
       }
       continue;
     }
+    if (id === 'direct-approval' && value?.decision === 'decline') {
+      send({ id: 'direct-retry', method: 'item/commandExecution/requestApproval',
+        params: { threadId, turnId, itemId: 'direct-retry', cwd: process.cwd(), command: 'node --test',
+          availableDecisions: ['accept','decline'] } });
+      continue;
+    }
     if (assignment?.title === 'owner refuses' && value?.decision === 'decline') {
       if (id === 'needs-decision') send({id:'retry-denied',method:'item/commandExecution/requestApproval',
         params:{threadId, turnId, itemId:'retry', command:assignment.brief.slice(9),
@@ -760,6 +766,19 @@ for await (const line of input) {
         if (title === 'hold review') break;
         call('reviewed','work_control',{key:'review',taskId,version,...(title === 'ask human'
           ? {action:'ask_user'} : {action:'answer_worker',text:question.options[1] ?? 'check locally'})});
+        break;
+      }
+      if (text.startsWith('direct approval:')) {
+        send({ id: text === 'direct approval:retry' ? 'direct-approval' : 'single-call', method: 'item/commandExecution/requestApproval',
+          params: { threadId, turnId, itemId: 'direct-call', cwd:process.cwd(), command: text === 'direct approval:retry' ? 'node --test' : text.slice(16),
+            availableDecisions: ['accept','decline'] } });
+        break;
+      }
+      if (text.startsWith('Review this one Worker command in a direct human chat.')) {
+        const { worker } = JSON.parse(text.slice(text.indexOf('{')));
+        if (worker === 'hold review') break;
+        call('reviewed', 'work_control', { key: 'review', action: worker === 'approve' ? 'approve_command' :
+          worker === 'refuse' ? 'deny_command' : worker === 'widen' ? 'approve_task_commands' : 'ask_user' });
         break;
       }
       if (text.startsWith('Review this one Worker command') || text.startsWith('Check this interrupted Worker')) {

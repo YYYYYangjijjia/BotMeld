@@ -67,7 +67,7 @@ import { directWorkerFiles, materialSearch, materialTool } from './materials.ts'
 import { Uploads } from './uploads.ts';
 import { Messages, type Signal } from './messages.ts';
 import { WorkService } from './work/service.ts';
-import { Decisions } from './work/decisions.ts';
+import { Decisions, directReviewId } from './work/decisions.ts';
 import { localId, type Member, type Task } from './work/model.ts';
 import { workTools, botRules, workerRules } from './work/tools.ts';
 
@@ -2637,7 +2637,7 @@ export class Runtime {
     const provider = member?.provider;
     // Dedicated owner reviews are operational turns. Keep tool receipts and
     // human escalations, but never stream the reviewer's narration as a reply.
-    const silent = work.managed && this.work.ledger.delivery(work.id)?.reason === 'command_review';
+    const silent = work.managed && (!!directReviewId(work.id) || this.work.ledger.delivery(work.id)?.reason === 'command_review');
     state.active = { turnId: work.id, phase: 'starting', questions: [], taskId: work.taskId, provider,
       ...(silent && {silent: true}) };
     s.waiting = undefined;
@@ -3084,13 +3084,13 @@ export class Runtime {
   // no private brief or report body until the final authorization check.
   private enqueue(member: Member, signal: Signal) {
     const { sessionId, role } = member;
-    if (this.native?.away(sessionId)) return;
+    if (this.native?.away(sessionId)) return false;
     let slot = this.slots.get(sessionId);
     if (!slot) {
       slot = this.add({ id: sessionId, role, paused: false, archived: false, queue: [] });
       this.store.record(slot.state, { type: 'session.created', role });
     }
-    if (slot.state.queue.length >= 16) return;
+    if (slot.state.queue.length >= 16) return false;
     this.wakeMember(slot);
     const { id, text, taskId, references } = signal;
     this.messages.accept(
@@ -3099,11 +3099,12 @@ export class Runtime {
       { id, sessionId },
       signal,
     );
+    return true;
   }
   private pump() {
     this.independent.reconcile();
     const l = this.work.ledger;
-    this.decisions.referCommands();
+    this.decisions.referCommands((owner, signal) => this.enqueue(owner, signal));
     for (const c of this.decisions.automatic()) {
       if (this.pending.has(c.id)) continue;
       void this.submit(c).catch((e) => {

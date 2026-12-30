@@ -2,6 +2,7 @@ import { maxManagedCommand } from './approval.ts';
 import { digest, Fault, inputText, safeId } from '../common.ts';
 import type { Command } from '../commands.ts';
 import { messageAnswer } from '../codex/requests.ts';
+import type { Messages, Signal } from '../messages.ts';
 import type { Ledger } from './ledger.ts';
 import { binding, humanOnly, RequestRecords, type RequestRecord } from './requests.ts';
 import { fields, localId, sameScope, type Member, type Task } from './model.ts';
@@ -10,20 +11,44 @@ import type { DirectoryAccess } from '../directory-access.ts';
 
 type Answer = Extract<Command, { kind: 'answer' }>;
 
-// Only the live delegation path may handle a request. A Worker may belong to
-// someone else, have worked on many earlier tasks, or have no owner at all.
+// Reserved managed input ID. Direct reviews need no task or invented task version.
+const directPrefix = 'dispatch_review_';
+export function directReviewId(turn: string) {
+  return turn.startsWith(directPrefix) ? turn.slice(directPrefix.length) : undefined;
+}
 export class Decisions {
   readonly l: Ledger;
+  readonly messages: Messages;
   readonly clock: () => number;
   readonly records: RequestRecords;
   harness?: Harness;
   directories?: () => DirectoryAccess | undefined;
   ownerAway?: (session: string) => boolean;
   preapproved?: (q: RequestRecord,consume?:boolean) => 'accept' | 'decline' | undefined;
-  constructor(l: Ledger, clock: () => number) {
+  constructor(l: Ledger, clock: () => number, messages: Messages) {
     this.l = l;
     this.clock = clock;
-    this.records = new RequestRecords(l.store, (q) => this.route(q).sessionId);
+    this.messages = messages;
+    this.records = new RequestRecords(l.store, (q) => this.route(q).sessionId, q => this.directOwner(q)?.binding);
+  }
+  // Freeze eligibility when the request opens. Pinning later or changing
+  // manager, project access, or user input cannot transfer an old request.
+  private directOwner(q: RequestRecord) {
+    if (q.taskId || q.run !== undefined || q.via !== 'native' || q.request.kind !== 'approval') return;
+    const w = this.l.actor(q.executorSession);
+    const state = this.l.state(q.executorSession);
+    if (!w?.pinned || w.role !== 'worker' || w.archived || w.departure || this.l.current(w.id) ||
+        state?.active?.turnId !== q.turnId || state.active.taskId || state.active.silent ||
+        this.l.delivery(q.turnId) || q.turnId.startsWith('notice_')) return;
+    const id = w.managerId ?? w.creatorId;
+    const owner = id && this.l.lookup(id);
+    if (!owner || owner.role !== 'bot' || owner.quick || owner.archived || owner.departure ||
+        !sameScope(owner.scope, w.scope) || this.l.removedSession(owner.sessionId)) return;
+    const grant = owner.globalId && owner.scope.kind === 'project' ? this.l.grant(owner.globalId, owner.scope.id) : undefined;
+    if (grant && (grant.mode !== 'join' || grant.memberId !== owner.id)) return;
+    const inputs = this.messages.deliveredInputs(w.sessionId, q.turnId);
+    if (!inputs.length) return;
+    return { owner, binding: digest([w.id, w.scope, owner.id, owner.sessionId, grant?.epoch, inputs]) };
   }
   private route(q: RequestRecord) {
     const l = this.l;
@@ -108,8 +133,8 @@ export class Decisions {
     };
   }
 
-  // Bind to the current assignment, never to a Worker's creator or a former
-  // owner. Re-evaluate this at submission as well as when projecting the card.
+  // A live assignment always uses its assigning Bot. The direct chat path
+  // cannot inherit task permissions or grant persistent authority.
   private approval(q: RequestRecord, path: string[]) {
     if (q.request.kind === 'approval' && (q.request.restriction || humanOnly(q.request) ||
         !q.request.choices.includes('accept'))) return;
@@ -117,6 +142,13 @@ export class Decisions {
     const state = this.l.state(q.executorSession);
     if (!worker || worker.departure || worker.archived || state?.active?.turnId !== q.turnId ||
         state.active.phase !== 'running' || state.paused || state.review) return;
+    if (q.directBinding && q.request.kind === 'approval') {
+      const direct = this.directOwner(q);
+      if (!direct || direct.binding !== q.directBinding || this.absent(direct.owner.sessionId)) return;
+      const result = this.harness?.evaluate(worker, direct.owner, q.request);
+      if (result) return { ...result, personal: true, sessionId: direct.owner.sessionId };
+      return;
+    }
     const owner = worker.role === 'worker' ? path[1] && this.l.actor(path[1]) : worker;
     if (!owner || owner.role !== 'bot' || owner.archived || owner.departure ||
         !sameScope(owner.scope, worker.scope)) return;
@@ -192,7 +224,8 @@ export class Decisions {
   }
   private unavailable(f: NonNullable<RequestRecord['referral']>) {
     if (f.choice || f.response) return;
-    if (!f.compacting && f.until !== undefined && f.until <= this.clock()) return 'owner_timeout';
+    const deadline = f.until ?? f.queuedUntil;
+    if (!f.compacting && deadline !== undefined && deadline <= this.clock()) return 'owner_timeout';
     if (this.absent(f.session)) return 'owner_unavailable';
   }
   private absent(session: string) {
@@ -240,11 +273,11 @@ export class Decisions {
   // and the explanation may vary. Never reuse an affirmative decision.
   private operation(q: RequestRecord, path: string[], policy?: string) {
     const r = q.request;
-    if (!q.taskId || r.kind !== 'approval' || !r.choices.includes('decline') ||
+    if ((!q.taskId && !q.directBinding) || r.kind !== 'approval' || !r.choices.includes('decline') ||
         !(r.command?.trim() || r.directory || r.files?.length || r.job) ||
         this.l.actor(q.executorSession)?.role !== 'worker') return;
-    const t = this.l.task(q.taskId);
-    const epochs = t.scope.kind === 'project' ? path.map(sid => {
+    const t = q.taskId ? this.l.task(q.taskId) : undefined;
+    const epochs = t?.scope.kind === 'project' ? path.map(sid => {
       const m = this.l.actor(sid);
       return m?.scope.kind === 'private' ? this.l.grant(m.id, t.scope.id).epoch : undefined;
     }) : [];
@@ -255,7 +288,7 @@ export class Decisions {
       ? [remote.nodeId,remote.host,remote.user,remote.project,remote.root,remote.path,remote.identity,
          remote.folderIdentity,remote.nodeVersion,remote.roleVersion,remote.mode,remote.scope,remote.minutes]
       : r.directory;
-    return digest([q.taskId, q.run, q.taskVersion, q.binding, q.via, path, epochs, policy, t.commandPolicy,
+    return digest([q.taskId ?? q.directBinding, q.run, q.taskVersion, q.binding, q.via, path, epochs, policy, t?.commandPolicy,
       r.operation, r.cwd, r.command, r.files, target, r.grantRoot, r.restriction, r.job, r.nested, ...(r.reviewScope ? [r.reviewScope] : [])]);
   }
   start(c: Answer) {
@@ -275,13 +308,13 @@ export class Decisions {
       return this.records.start(c,key,rule?.reason);
     });
   }
-  referCommands() {
+  referCommands(enqueue: (owner: Member, signal: Signal) => boolean) {
     const reviewing = new Set<string>();
     // Referring updates seq. Process existing referrals first even when a
     // simultaneous duplicate now sorts ahead of its original.
     const open = this.records.unresolved().sort((a,b)=>Number(!!b.referral)-Number(!!a.referral));
     for (const q of open) {
-      if (q.phase !== 'open' || !q.taskId || q.reason === 'manual_required' ||
+      if (q.phase !== 'open' || (!q.taskId && !q.directBinding) || q.reason === 'manual_required' ||
           (q.request.kind !== 'approval' && q.via !== 'botmeld_consult')) continue;
       const route = this.route(q);
       if (q.referral) {
@@ -295,6 +328,13 @@ export class Decisions {
       }
       if (!route.available || route.paused) continue;
       if (q.request.kind === 'question' ? this.rule(q,route.path) : this.authorized(q)) continue;
+      if (q.directBinding) {
+        const direct = this.directOwner(q);
+        if (!direct || direct.binding !== q.directBinding || this.absent(direct.owner.sessionId)) {
+          this.records.manual(q.requestId, direct?.binding === q.directBinding ? 'owner_unavailable' : 'authorization_invalid');
+          continue;
+        }
+      }
       const grant = this.approval(q, route.path);
       if (!grant?.consult || !grant.commandGrant) continue;
       const key = this.operation(q, route.path, grant.commandGrant);
@@ -304,6 +344,18 @@ export class Decisions {
       }
       if (this.absent(grant.sessionId)) {
         this.records.manual(q.requestId, 'owner_unavailable');
+        continue;
+      }
+      if (!q.taskId) {
+        const owner = this.l.actor(grant.sessionId)!;
+        const signal: Signal = { id: directPrefix + q.requestId, sessionId: owner.sessionId,
+          senderId: route.memberId!, text: 'Worker access review',
+          managed: { kind: 'exception', source: 'worker', version: 1 } };
+        this.l.store.transaction(() => {
+          this.records.refer(q, { session: owner.sessionId, revision: route.revision, grant: grant.commandGrant!,
+            queuedUntil: this.clock() + (this.harness?.accountReview() ? 120_000 : 45_000) });
+          if (!enqueue(owner, signal)) this.records.manual(q.requestId, 'owner_unavailable');
+        });
         continue;
       }
       const t = this.l.task(q.taskId);
@@ -326,7 +378,7 @@ export class Decisions {
   // A project grant can arrive after escalation or while the owner is
   // reviewing. Re-run today's actual policy, never match command text.
   private trustedPending(q: RequestRecord, path: string[]) {
-    if (q.referral?.choice === 'decline' || q.routingReason === 'authorization_invalid' ||
+    if (q.directBinding || q.referral?.choice === 'decline' || q.routingReason === 'authorization_invalid' ||
         !this.canGrant(q)) return;
     const grant = this.approval(q, path);
     if (grant && 'projectTrusted' in grant && grant.projectTrusted) return grant;
@@ -344,7 +396,7 @@ export class Decisions {
       const grant = trusted ?? this.approval(q, path);
       const key = this.operation(q, path, grant?.commandGrant ?? q.referral?.grant);
       if (key && this.records.declined(q, key))
-        return {sessionId:path[1] ?? q.executorSession, decision:'decline' as const, reason:'previous_refusal' as const};
+        return {sessionId:grant?.sessionId ?? path[1] ?? q.executorSession, decision:'decline' as const, reason:'previous_refusal' as const};
       if (grant?.automatic) return { sessionId: grant.sessionId, decision: 'accept' as const, reason:'automatic_policy' as const };
       return;
     }
@@ -390,7 +442,7 @@ export class Decisions {
   }
   private view(q: RequestRecord) {
     const route = this.route(q);
-    const { binding: _binding, referral: _referral, declinedOperation: _decline, ...card } = q;
+    const { binding: _binding, directBinding: _direct, referral: _referral, declinedOperation: _decline, ...card } = q;
     const automatic = route.available && !route.paused ? this.rule(q, route.path) : undefined;
     const grant = route.available && !automatic ? this.approval(q, route.path) : undefined;
     const commandGrant = grant?.personal ? undefined : grant?.commandGrant;
@@ -513,7 +565,10 @@ export class Decisions {
     const q = this.records.get(c.requestId);
     if (!q) throw new Fault('request_expired', 409);
     const r = this.route(q);
-    if (!r.available || !r.path.includes(c.sessionId)) throw new Fault('request_expired', 409);
+    // The manager may only submit the exact server-generated rule below.
+    // Human fallback and all ordinary replies stay in the Worker window.
+    const directRule = c.id.startsWith('rule_') && q.directBinding && this.directOwner(q)?.owner.sessionId === c.sessionId;
+    if (!r.available || (!r.path.includes(c.sessionId) && !directRule)) throw new Fault('request_expired', 409);
     // A session-only pause blocks starting future inputs, not user
     // responses to an existing call. Pausing the task invalidates its run.
     if (r.paused && c.id.startsWith('rule_')) throw new Fault('rule_expired', 409);

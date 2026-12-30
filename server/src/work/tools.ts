@@ -649,7 +649,7 @@ export function workTools(
     ),
     localTool(
       'work_control',
-      'Apply a human instruction or review one task. In a recovery notice, verify progress and use resume for your own interrupted task only. On repeated_revision or review_limit inspect the report and accept if sufficient. Otherwise explain the gap. Never create a replacement to bypass a stop. In a Worker access review use approve_command, deny_command or ask_user for just this operation. Use approve_task_commands only when canGrantTaskCommands is true and repeated routine commands are appropriate. For a Worker method question use answer_worker with text or ask_user in its review turn. The question remains bound across additions. Task version is optional only for that question. Never use add to answer a review.',
+      'Apply a human instruction or review one task. In a recovery notice, verify progress and use resume for your own interrupted task only. On repeated_revision or review_limit inspect the report and accept if sufficient. Otherwise explain the gap. Never create a replacement to bypass a stop. In a Worker access review use approve_command, deny_command or ask_user for just this operation. Use approve_task_commands only when canGrantTaskCommands is true and repeated routine commands are appropriate. For a Worker method question use answer_worker with text or ask_user in its review turn. The question remains bound across additions. Task version is optional for that question. Direct chat reviews omit both taskId and version. Never use add to answer a review.',
       {
         key,
         taskId,
@@ -662,6 +662,8 @@ export function workTools(
       ['key', 'action'],
       (a) => {
         requireInteractive(current());
+        if (!a.taskId && state.active?.silent && ['approve_command','deny_command','ask_user'].includes(String(a.action)))
+          return run('review_worker', a);
         if (!a.taskId)
           return {
             clarificationRequired: true,

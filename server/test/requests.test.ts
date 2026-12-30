@@ -1081,3 +1081,104 @@ test('expanded network access is reviewed per call by the owner or a management 
   await until(()=>l.task(next).status==='submitted');
   assert.equal(app.decisions.records.get(card.requestId)?.actor,'user');
 });
+
+test('private resident Worker reviews use one live request without creating a task or an inherited grant', async t => {
+  const { app, cmd, chat, l, replies, state } = team(t, { harness: { network: true } });
+  const { memberId } = cmd('owner', 'bot', { name: 'Owner' });
+  const { sessionId: sid } = cmd('owner', 'worker', { name: 'approve' });
+  const h = app.harness!;
+  h.save({ memberId, version: h.read({ memberId }).accountAccess!.version, accountAccess: true }, 'server');
+  const policy = h.read({ memberId }).accountAccess;
+  const history = () => app.decisions.list(sid, undefined, 'history').items;
+  for (const command of ['pwd', 'node --test', 'node --test']) {
+    const prior = history().length;
+    await chat(sid, 'direct approval:' + command);
+    await until(() => history().length > prior && history().at(-1)?.actor === 'member' && !state(sid)?.active);
+    const q = history().at(-1)!;
+    assert.deepEqual(q.path, [sid]);
+    assert.equal(q.taskId, undefined);
+    assert.equal(q.viaSession, 'owner');
+    assert.equal(q.routingReason, command === 'pwd' ? 'automatic_policy' : 'owner_decided');
+    assert.deepEqual(q.answer, { decision: 'accept' });
+    assert.equal(replies(sid).at(-1)?.text, 'accept');
+    assert.throws(() => app.decisions.decide(q.requestId, 'owner', 'accept'), /stale_request/);
+  }
+  assert.equal(l.db.prepare('SELECT count(*) n FROM tasks').get()!.n, 0);
+  assert.equal(replies('owner').length, 0);
+  assert.deepEqual(h.read({ memberId }).accountAccess, policy);
+  assert.ok(!h.effective(l.actor(sid)!).account);
+});
+
+test('direct Worker review falls back to the original chat on timeout, unavailable owner, revocation or pin loss', async t => {
+  let now = Date.now();
+  const { app, a, cmd, chat, pending, related, state } = project(t, { harness: {}, clock: () => now });
+  const sid = cmd(a, 'worker', { name: 'hold review' }).sessionId;
+  const h = app.harness!;
+  const attempt = async (reason: string, interrupt?: () => void) => {
+    await chat(sid, 'direct approval:node --test');
+    if (interrupt) {
+      await until(() => related(sid).some(q => q.phase === 'open' && q.routingReason === 'owner_started'));
+      interrupt();
+      await app.sweep();
+    }
+    await until(() => pending(sid).some(q => q.routingReason === reason));
+    const q = pending(sid)[0]!;
+    assert.equal(q.commandGrant, undefined);
+    assert.equal(q.actor, undefined);
+    assert.equal(pending(a).length, 0);
+    assert.throws(() => app.decisions.decide(q.requestId, a, 'accept'), /stale_request/);
+    await app.command({ id: 'close' + q.requestId, sessionId: sid, kind: 'answer',
+      requestId: q.requestId, revision: q.revision, answer: { decision: 'decline' } });
+    const turnId = state(a)?.active?.turnId;
+    if (turnId) await app.command({ kind: 'stop', id: 'stop' + q.requestId, sessionId: a, turnId });
+    await until(() => !state(sid)?.active && !state(a)?.active);
+  };
+  app.decisions.ownerAway = id => id === a;
+  await attempt('owner_unavailable');
+  app.decisions.ownerAway = () => false;
+  await attempt('owner_timeout', () => { now += 46_000; });
+  await attempt('authorization_invalid', () => cmd(sid, 'profile', { pinned:false }));
+  cmd(sid, 'profile', { pinned:true });
+  await attempt('authorization_invalid', () =>
+    h.setCommandTrust('sleep', h.read({ projectId: 'sleep' }).commandTrust!.version, false, 'server'));
+});
+
+test('resident Worker reviews cannot widen access or bypass protected, unpinned or ungranted requests', async t => {
+  const { app, cmd, a, pending, chat } = project(t, { harness: {} });
+  const raw = app.decisions.records.observe.bind(app.decisions.records);
+  app.decisions.records.observe = (state, q, at) => {
+    if (q.request.kind === 'approval' && q.request.command === 'pwd') q.request.humanOnly = true;
+    raw(state, q, at);
+  };
+  const check = async (name: string, command: string, reason: string) => {
+    const sid = cmd(a, 'worker', { name }).sessionId;
+    if (name === 'temporary') cmd(sid, 'profile', { pinned: false });
+    await chat(sid, 'direct approval:' + command);
+    await until(() => pending(sid).some(q => q.routingReason === reason));
+    const q = pending(sid)[0]!;
+    assert.equal(q.commandGrant, undefined);
+    assert.equal(app.decisions.commandFor(q.requestId, a), undefined);
+    assert.equal(app.harness!.read({ projectId: 'sleep' }).commandTrust?.enabled, false);
+  };
+  await check('approve', 'pwd', 'mandatory_protection');
+  await check('temporary', 'node --test', 'engine_approval');
+  await check('outside', 'node ../other.js', 'engine_approval');
+  await check('ask', 'node --test', 'owner_escalated');
+  await check('widen', 'node --test', 'owner_unavailable');
+});
+
+test('resident Worker refusals cover only the same operation and turn, a borrowed Worker uses the assigning Bot', async t => {
+  const { a, b, cmd, chat, state, replies, task, l, history } = project(t, { harness: {} });
+  const { sessionId: sid, workerId } = cmd(a, 'worker', { name: 'refuse' });
+  await chat(sid, 'direct approval:retry');
+  await until(() => replies(sid).length && !state(sid)?.active);
+  assert.deepEqual(history(sid).map(q => [q.viaSession, q.routingReason]),
+    [[a, 'owner_decided'], [a, 'previous_refusal']]);
+  const loan = task(b, 'owner approves', 'approval:node --test', { workerId });
+  await until(() => l.task(loan).status === 'submitted');
+  const review = history(sid).find(q => q.taskId === loan)!;
+  assert.equal(review.viaSession, b);
+  assert.equal(review.routingReason, 'owner_decided');
+  assert.deepEqual(review.answer, { decision: 'accept' });
+  assert.equal(l.task(loan).commandPolicy, undefined);
+});

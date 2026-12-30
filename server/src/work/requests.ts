@@ -28,6 +28,7 @@ function source(q: Question): RoutingReason {
 export type RequestRecord = Question & {
   executorSession: string;
   binding: string;
+  directBinding?: string;
   phase: Phase;
   seq: number;
   updatedAt: number;
@@ -43,6 +44,7 @@ export type RequestRecord = Question & {
     session: string;
     revision: string;
     grant: string;
+    queuedUntil?: number;
     until?: number;
     compacting?: { at: number; itemId: string };
     choice?: 'accept' | 'decline';
@@ -63,8 +65,11 @@ export function binding(state: State) {
 // retain their local identity, operation and evidence, never a replayable RPC.
 export class RequestRecords {
   readonly store: Store;
+  private readonly directBinding: (q: RequestRecord) => string | undefined;
   private readonly destination: (q: RequestRecord) => string;
-  constructor(store: Store, destination: (q: RequestRecord) => string) {
+  constructor(store: Store, destination: (q: RequestRecord) => string,
+      directBinding: (q: RequestRecord) => string | undefined) {
+    this.directBinding = directBinding;
     this.store = store;
     this.destination = destination;
     store.db.exec(`CREATE TABLE IF NOT EXISTS request_records(
@@ -199,6 +204,7 @@ export class RequestRecords {
       updatedAt: at,
       timeline: [],
     };
+    q.directBinding = this.directBinding(q);
     this.save(q, 'open', undefined, source(q));
   }
   start(c: Extract<Command, { kind: 'answer' }>, declinedOperation?: string, route?: RoutingReason) {
