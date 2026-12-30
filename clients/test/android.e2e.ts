@@ -458,10 +458,14 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   const bar = page.locator('main .matter-bar');
   await bar.waitFor();
   await page.waitForFunction(()=>!document.querySelector('[data-bot-rail]'));
+  await page.waitForFunction(()=>Math.abs(document.querySelector('.phone-head .who .avatar')!.getBoundingClientRect().width-30)<1);
+  assert.equal(await page.locator('main #message').getAttribute('placeholder'),'在「Rail spacing」中续聊…');
+  await page.locator('.topic-target').getByText('跟进 · Rail spacing').waitFor();
   const gap=await bar.evaluate(el=>el.getBoundingClientRect().top-document.querySelector('.phone-head')!.getBoundingClientRect().bottom);
   assert.ok(gap>=0 && gap<=8, String(gap));
   await bar.getByRole('button',{name:'返回完整对话'}).tap();
   await bar.waitFor({state:'detached'});
+  await page.waitForFunction(()=>Math.abs(document.querySelector('.phone-head .who .avatar')!.getBoundingClientRect().width-44)<1);
   await page.locator('main .message.mine').first().waitFor();
   const input = page.locator('main #message');
   const composer = page.locator('.phone-composer');

@@ -146,7 +146,10 @@ test('a temporary visit grants linked reads only while the current access is liv
   app.matters.request({sessionId,action:'tracking',enabled:true});
   const topic=app.matters.request({sessionId,action:'create',title:'Visible'}).matter!;
   await chat('visitor','hold');
-  await until(()=>l.state('visitor')?.active?.phase==='running');
+  await until(()=>{
+    const active=l.state('visitor')?.active;
+    return active?.phase==='running' && w.messages.deliveredInputs('visitor',active.turnId).length===1;
+  });
   const state=l.state('visitor')!;
   const request=()=>app.matters.tool(state).run({action:'read',memberId,id:topic.id},new AbortController().signal);
   await assert.rejects(request(),/invalid_target/);

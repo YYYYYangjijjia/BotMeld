@@ -77,6 +77,7 @@ export function useNavigation(
     if (list.length > 40) list.shift();
   }
   function selectPage(value: HomePage) {
+    setFilter(undefined);
     close();
     history.current = [];
     panes.read();

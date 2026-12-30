@@ -19,3 +19,18 @@
 .matter-bar strong { flex: 1; min-width: 0; }
 .matter-bar > :not(strong) { flex: none; }
 .message .matter-chip { max-width: 100%; }
+
+.phone-target.topic-target {
+  justify-content: space-between;
+  & > span {
+    min-width: 0;
+    padding: 4px 9px;
+    border-radius: 16px;
+    color: var(--accent);
+    background: var(--tint);
+    gap: 5px;
+    font-size: 13px;
+    & svg { flex: none; }
+  }
+  & button { flex: none; font-size: 13px; min-height: 32px; padding-inline: 6px; }
+}

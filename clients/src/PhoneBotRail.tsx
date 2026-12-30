@@ -11,7 +11,7 @@ import './phoneBotRail.css';
 type Props = {
   bot: Member;
   state?: 'moving' | 'open';
-  close: () => void;
+  close: (closed?:()=>void) => void;
   view: (route: PanelRoute) => void;
 };
 
@@ -204,7 +204,7 @@ function Pending({ member }: { member: Member }) {
   }}/>;
 }
 
-function MatterPreview({member,close}:{member:Member;close:()=>void}) {
+function MatterPreview({member,close}:{member:Member;close:Props['close']}) {
   const {home,data,filterMatter,matterId,open}=useUI();
   const all=()=>open({kind:'matterList',member});
   if (!hasMatters(home,member)) return null;
@@ -216,7 +216,7 @@ function MatterPreview({member,close}:{member:Member;close:()=>void}) {
   return <Group topics title={tr('跟进事项')} rows={preview.items} total={preview.total}
     viewAll={all} empty={null} render={item=>
       <button key={item.id} className="rail-topic" aria-pressed={matterId===item.id}
-        onClick={()=>{close();filterMatter(member,item.id);}}>
+        onClick={()=>close(()=>filterMatter(member,item.id))}>
         <MatterIcon size={15} strokeWidth={1.9} aria-hidden/><strong className="clip">{item.title}</strong><ChevronRight size={14}/>
       </button>}/>;
 }
@@ -472,7 +472,7 @@ export function PhoneBotRail(props: Props) {
         inert={hidden}
         aria-hidden={hidden}
         aria-label={tr('收起菜单')}
-        onClick={props.close}
+        onClick={()=>props.close()}
       />
       <div
         className="bot-rail"

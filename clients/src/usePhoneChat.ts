@@ -90,7 +90,7 @@ export function usePhoneChat(
   session: string | undefined, returnsHome: boolean, navigateBack: () => void, enableRail: boolean,
 ) {
   const [rail, setRail] = useState<'moving' | 'open'>();
-  const toggle = useRef<(open: boolean) => void>(undefined);
+  const toggle = useRef<(open: boolean, closed?:()=>void) => void>(undefined);
   const previous = useRef(view);
   const latest = useRef(navigateBack);
   const pop = useRef<() => void>(undefined);
@@ -154,12 +154,12 @@ export function usePhoneChat(
     const dismissKeyboard = () => {
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     };
-    const settleRail = (from: number, open: boolean, velocity = 0) => {
+    const settleRail = (from: number, open: boolean, velocity = 0, closed?:()=>void) => {
       if (!drawer || !dim) return;
       expanded = open;
       const width = drawer.offsetWidth;
       const to = Number(open);
-      if (reduced() || from === to) return reset();
+      if (reduced() || from === to) { reset(); closed?.(); return; }
       if (android) {
         // Keep the composited layers, drawer and chat inert state unchanged
         // from the last drag frame through release. A rerender here used
@@ -192,12 +192,15 @@ export function usePhoneChat(
         stop();
         clearStyles();
         if (!android) setRail(open ? 'open' : undefined);
+        // Changing topics changes the back route and tears down this gesture.
+        // Commit only after the drawer returns the stage, never on cancellation.
+        closed?.();
       };
     };
-    if (drawer) toggle.current = open => {
+    if (drawer) toggle.current = (open,closed) => {
       if (leaving || (open && blocked())) return;
       if (open) dismissKeyboard();
-      settleRail(Math.max(0, -position() / drawer.offsetWidth), open);
+      settleRail(Math.max(0, -position() / drawer.offsetWidth), open, 0, closed);
     };
     const slide = (from: number, to: number, duration: number) => {
       stop();
@@ -343,6 +346,6 @@ export function usePhoneChat(
       reset();
     };
   }, [workspace, view, active, session, returnsHome, enableRail]);
-  return { rail, openRail: () => toggle.current?.(true), closeRail: () => toggle.current?.(false),
+  return { rail, openRail: () => toggle.current?.(true), closeRail: (closed?:()=>void) => toggle.current?.(false,closed),
     chatBack: () => pop.current ? pop.current() : latest.current() };
 }

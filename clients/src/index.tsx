@@ -486,7 +486,7 @@ function Workspace(props: Props) {
           {panes.separator('left')}
           <main className="stage" inert={onHome || !!panes.drawer || panes.expanded || rail === 'open'}>
             <div className="stage-content">
-              {current ? <Conversation {...{ toggleLeft, toggleRight }} panelOpen={panes.right}
+              {current ? <Conversation {...{ toggleLeft, toggleRight, onHome }} panelOpen={panes.right}
                 banner={chatBanner && banner} /> : <Fresh start={toggleLeft} />}
             </div>
           </main>

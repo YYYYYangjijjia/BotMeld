@@ -3252,6 +3252,7 @@ test('iOS topic selection from the Bot rail filters the live thread and restores
   const {page,errors} = await phone(375,667,'inkrose',true);
   await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
   const input = page.locator('main #message');
+  assert.equal(await input.getAttribute('placeholder'),'发消息…');
   await input.fill('Keep this draft');
   await page.locator('.phone-head .who').tap();
   const rail = page.locator('.bot-rail');
@@ -3270,10 +3271,12 @@ test('iOS topic selection from the Bot rail filters the live thread and restores
   await rail.waitFor({state:'hidden'});
   const bar = page.locator('main .matter-bar');
   await bar.getByText('Second report').waitFor();
+  assert.equal(await input.getAttribute('placeholder'),'在「Second report」中续聊…');
   await page.locator('main').getByText('暂无关联消息').waitFor();
   assert.equal(await input.inputValue(),'Keep this draft');
   assert.equal(await page.locator('main .bubble').count(),0);
   async function checkBar() {
+    await page.waitForFunction(()=>Math.abs(document.querySelector('.phone-head .who .avatar')!.getBoundingClientRect().width-30)<1);
     const metrics=await bar.evaluate(async el=>{
       const head=document.querySelector('.phone-head')!;
       await new Promise(requestAnimationFrame);
@@ -3290,15 +3293,40 @@ test('iOS topic selection from the Bot rail filters the live thread and restores
   await input.blur();
   await checkBar();
   await bar.getByRole('button',{name:'返回完整对话'}).tap();
+  await page.waitForFunction(()=>Math.abs(document.querySelector('.phone-head .who .avatar')!.getBoundingClientRect().width-44)<1);
+  assert.equal(await input.getAttribute('placeholder'),'发消息…');
   await page.locator('main .message.mine .bubble').filter({hasText:'First report'}).waitFor();
   await page.locator('main .message.theirs .bubble').filter({hasText:'First report'}).waitFor();
   await page.locator('.phone-head .who').tap();
-  await rail.locator('.rail-topic').getByText('Second report').tap();
+  const mid=await rail.locator('.rail-topic').filter({hasText:'Second report'}).evaluate(async el=>{
+    const stage=document.querySelector('main.stage')!;
+    await Promise.allSettled(stage.getAnimations().map(a=>a.finished));
+    const left=stage.getBoundingClientRect().left;
+    (el as HTMLButtonElement).click();
+    const slide=stage.getAnimations()[0];
+    slide.pause();
+    slide.currentTime=55;
+    await new Promise(requestAnimationFrame);
+    const x=stage.getBoundingClientRect().left;
+    const filtered=!!stage.querySelector('.matter-bar');
+    slide.play();
+    return {left,x,filtered};
+  });
+  assert.ok(mid.left<mid.x && mid.x<0 && !mid.filtered,JSON.stringify(mid));
   await bar.getByText('Second report').waitFor();
   await rail.waitFor({state:'hidden'});
   await panel.waitFor({state:'hidden'});
-  await bar.getByRole('button',{name:'返回完整对话'}).tap();
+  const target=page.locator('.topic-target');
+  await target.getByText('跟进 · Second report').waitFor();
+  await target.getByRole('button',{name:'回主会话'}).tap();
+  await target.waitFor({state:'detached'});
   assert.equal(await input.inputValue(),'Keep this draft');
+  await page.locator('.phone-head').getByRole('button',{name:'返回',exact:true}).tap();
+  await page.locator('[data-phone-view=home]').waitFor();
+  await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+  await input.waitFor();
+  assert.equal(await input.getAttribute('placeholder'),'发消息…');
+  assert.equal(await bar.count(),0);
   assert.deepEqual(errors,[]);
 });
 
@@ -3479,6 +3507,7 @@ test('iOS project topics start off, open inside Work and keep replies out of the
   await block.getByLabel('事项名称').fill('Private follow-up');
   await block.getByRole('button',{name:'保存'}).tap();
   await page.locator('main .matter-bar').getByText('Private follow-up').waitFor();
+  assert.equal(await page.locator('main #message').getAttribute('placeholder'),'在「Private follow-up」中续聊…');
   assert.equal(await page.locator('main .scope').count(),0);
   await page.locator('main #message').fill('Follow-up question');
   await page.locator('main .send').tap();

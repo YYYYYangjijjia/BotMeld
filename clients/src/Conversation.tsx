@@ -4,6 +4,8 @@ import { ContextButton } from './NativeContext.tsx';
 import { tr, locale } from './locale.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { remaining } from './quota.ts';
+import { MatterIcon } from './MatterIcon.ts';
+import { topicHeader } from './layout.tsx';
 import { PhoneHeader } from './PhoneHeader.tsx';
 import { backdrop, sheetPortal, useLocalSheet } from './sheet.ts';
 import { AmbientPicker } from './Ambient.tsx';
@@ -428,7 +430,7 @@ function SessionNotice({ m }: { m: Member }) {
     </div>
   );
 }
-function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue }) {
+function Composer({ m, task, answer, topic }: { m: Member; topic?:string; task?: Task; answer?: Issue }) {
   const ui = useUI();
   const { client, data, api, open, project, session, online, reply, say, bot, show } = ui;
   const sid = m.sessionId;
@@ -645,9 +647,11 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
         ? tr('发到「') + project.name + tr('」共享板…')
         : task
           ? tr('补充任务要求…')
-          : phone
-            ? tr('发消息…')
-            : tr('发消息给 ') + m.name + '…';
+          : topic
+            ? tr('在「{0}」中续聊…', topic)
+            : phone
+              ? tr('发消息…')
+              : tr('发消息给 ') + m.name + '…';
   const label = canStop
     ? task
       ? tr('暂停任务')
@@ -755,6 +759,18 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     >
       {!!files?.length && <Picks {...{ sid, files, progress }} />}
       {!!files?.length && !supports && <small role="status">{tr('附件已保留。请等待私聊恢复或移除附件。')}</small>}
+      {phone && topic && !answer && !task && (
+        <div className="row phone-target topic-target">
+          <span className="row" title={topic}><MatterIcon size={14}/><span className="clip">{tr('跟进 · {0}',topic)}</span></span>
+          <button className="link" type="button" disabled={voice.active || busy || progress!==undefined}
+            onClick={()=>{
+              // Continue the same private draft, even if the board was open
+              // before filtering the conversation.
+              if (all) toTeam(false);
+              ui.filterMatter(m);
+            }}>{tr('回主会话')}</button>
+        </div>
+      )}
       {phone && (scope || offline || viewTask) && (
         <div className="row phone-target">
           {scope}
@@ -896,23 +912,33 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     </div>
   );
 }
-export function Conversation({banner, ...controls}: PaneControls & { banner?: React.ReactNode }) {
+export function Conversation({banner, onHome, ...controls}: PaneControls & { onHome:boolean; banner?: React.ReactNode }) {
   const { current, data, session, pending, tasks, answer, show, api, online, open, home, ambient, phone } = useUI();
   const { busy, run } = useAction();
   const filter = useMatterThread();
   const m = current!;
   const chat = useRef<HTMLDivElement>(null);
+  const entered = useRef<string | undefined>(undefined);
+  useLayoutEffect(()=>{
+    if (!phone || onHome) {
+      entered.current=undefined;
+      chat.current!.removeAttribute('data-compact-head');
+      return;
+    }
+    topicHeader(chat.current!,!!filter,entered.current!==m.sessionId);
+    entered.current=m.sessionId;
+  },[phone,onHome,m.sessionId,!!filter]);
   const previous = useRef({sid:m.sessionId,id:filter?.id});
   useLayoutEffect(()=>{
     const old=previous.current;
     previous.current={sid:m.sessionId,id:filter?.id};
     if (!phone || old.sid!==m.sessionId || old.id===filter?.id || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    // Filter the current conversation in place. Animate only the replacement
-    // content, leaving the header, scroll anchor and composer geometry intact.
+    // Keep content motion independent of the header and composer.
     const root=chat.current!;
     const timing={duration:180,easing:'cubic-bezier(.2,.7,.25,1)'};
     const strip=root.querySelector(':scope > .matter-bar')?.animate(
-      [{opacity:0,clipPath:'inset(0 0 75% round 14px)'},{opacity:1,clipPath:'inset(0 round 14px)'}],timing);
+      [{opacity:0,clipPath:'inset(0 0 75% round 14px)'},{opacity:1,clipPath:'inset(0 round 14px)'}],
+      {...timing,delay:old.id ? 0 : 115,fill:'backwards'});
     const thread=root.querySelector(':scope > .thread')?.animate(
       [{opacity:.3,translate:filter?'0 -6px':'0 6px'},{opacity:1,translate:'0 0'}],timing);
     return ()=>{strip?.cancel();thread?.cancel();};
@@ -976,7 +1002,7 @@ export function Conversation({banner, ...controls}: PaneControls & { banner?: Re
             </div>
           ) : filter && (readOnly(m) || (filter.matter && filter.matter.status!=='active')) ? null :
             <div inert={!!filter && !filter.matter} style={{display:'contents'}}>
-              <Composer key={m.sessionId + ':' + (filter?.id ?? '')} {...{ m, task, answer }} />
+              <Composer topic={filter?.matter?.title} key={m.sessionId + ':' + (filter?.id ?? '')} {...{ m, task, answer }} />
             </div>}
         </div>
       </div>

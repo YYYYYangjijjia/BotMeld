@@ -113,55 +113,77 @@ function dismissOnTap() {
 // Android resizes the WebView for the IME. Commit the compact header once
 // and move its visible parts with transforms instead of reflowing the log
 // and resizing the input buttons on every frame of that same animation.
+const headerMotions = new WeakMap<Element, Animation[]>();
+function moveHeader(header:Element | null | undefined, compact:boolean, commit:()=>void) {
+  const animations:Animation[]=[];
+  const parts = header && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? Array.from(header.querySelectorAll<HTMLElement>('.who .avatar,.phone-name,.project-route,.phone-attention')) : [];
+  // The topic strip has its own reveal. Translating it here as well
+  // would open a second gap below the compact header.
+  const before = parts.map(el => el.getBoundingClientRect());
+  const fonts = parts.map((el,i) => {
+    const style = getComputedStyle(el);
+    // A rapid focus reversal starts at the rendered scale, not the
+    // final font size of the previous animation.
+    return parseFloat(style.fontSize) * (el.offsetHeight ? before[i].height / el.offsetHeight : 1);
+  });
+  if(header) {
+    headerMotions.get(header)?.forEach(animation=>animation.cancel());
+    headerMotions.set(header,animations);
+  }
+  commit();
+  const after = parts.map(el => el.getBoundingClientRect());
+  // The same two curves as the iOS header, including the reverse ordering
+  // on dismissal. Capture the rendered bounds before cancelling a reversal.
+  const lead = {duration:150, easing:'cubic-bezier(.28,.3,.2,1)'};
+  const follow = {duration:260, easing:'cubic-bezier(.58,0,.28,1)'};
+  const styles = parts.map(el => {
+    const style = getComputedStyle(el);
+    return {transform:style.transform === 'none' ? '' : style.transform, font:parseFloat(style.fontSize)};
+  });
+  parts.forEach((el,i) => {
+    const a = before[i], b = after[i];
+    if (!a.height || !b.height) return;
+    const {transform, font} = styles[i];
+    const scale = el.classList.contains('avatar') ? a.height / b.height : fonts[i] / font;
+    const x = a.left - b.left;
+    const y = a.top - b.top;
+    animations.push(
+      el.animate([
+        {transform:'translateX('+x+'px) '+transform+' scale('+scale+')'},
+        {transform:transform || 'none'},
+      ], compact ? lead : follow),
+      el.animate([{translate:'0 '+y+'px'}, {translate:'0 0'}], compact ? follow : lead),
+    );
+  });
+}
+
+// The topic and keyboard are independent reasons to keep the same compact
+// header. Opening or closing a keyboard inside a topic must not replay it.
+export function topicHeader(chat:HTMLElement, compact:boolean, entering:boolean) {
+  const header=chat.querySelector(':scope > .phone-head.pet-head');
+  if(!header) return;
+  const root=document.documentElement;
+  if(entering && !compact && !matchMedia('(prefers-reduced-motion: reduce)').matches){
+    chat.setAttribute('data-compact-head','');
+    chat.setAttribute('data-head-start','');
+    header.getBoundingClientRect();
+    chat.removeAttribute('data-head-start');
+  }
+  if(chat.hasAttribute('data-compact-head')===compact) return;
+  const commit=()=>chat.toggleAttribute('data-compact-head',compact);
+  if(root.dataset.platform==='android' && !root.hasAttribute('data-chat-input')) moveHeader(header,compact,commit);
+  else commit();
+}
+
 function androidInput(root: HTMLElement) {
-  let animations: Animation[] = [];
   let frame = 0;
-  const cancel = () => {
-    animations.forEach(a => a.cancel());
-    animations = [];
-  };
   const apply = (field: HTMLElement, active: boolean) => {
     if (root.hasAttribute('data-chat-input') === active) return;
-    const header = field.closest('.chat')?.querySelector('.phone-head.pet-head');
-    const parts = header && !matchMedia('(prefers-reduced-motion: reduce)').matches
-      ? Array.from(header.querySelectorAll<HTMLElement>('.who .avatar,.phone-name,.project-route,.phone-attention')) : [];
-    // With a topic open the header occupies flow space. Move the strip
-    // with its labels during Android's keyboard transition.
-    const strip = header?.nextElementSibling;
-    if (parts.length && strip instanceof HTMLElement && strip.matches('.matter-bar')) parts.push(strip);
-    const before = parts.map(el => el.getBoundingClientRect());
-    const fonts = parts.map((el,i) => {
-      const style = getComputedStyle(el);
-      // A rapid focus reversal starts at the rendered scale, not the
-      // final font size of the previous animation.
-      return parseFloat(style.fontSize) * (el.offsetHeight ? before[i].height / el.offsetHeight : 1);
-    });
-    cancel();
-    root.toggleAttribute('data-chat-input', active);
-    const after = parts.map(el => el.getBoundingClientRect());
-    // The same two curves as the iOS header, including the reverse ordering
-    // on dismissal. Capture the rendered bounds before cancelling a reversal.
-    const lead = {duration:150, easing:'cubic-bezier(.28,.3,.2,1)'};
-    const follow = {duration:260, easing:'cubic-bezier(.58,0,.28,1)'};
-    const styles = parts.map(el => {
-      const style = getComputedStyle(el);
-      return {transform:style.transform === 'none' ? '' : style.transform, font:parseFloat(style.fontSize)};
-    });
-    parts.forEach((el,i) => {
-      const a = before[i], b = after[i];
-      if (!a.height || !b.height) return;
-      const {transform, font} = styles[i];
-      const scale = el.classList.contains('avatar') ? a.height / b.height : fonts[i] / font;
-      const x = a.left - b.left;
-      const y = a.top - b.top;
-      animations.push(
-        el.animate([
-          {transform:'translateX('+x+'px) '+transform+' scale('+scale+')'},
-          {transform:transform || 'none'},
-        ], active ? lead : follow),
-        el.animate([{translate:'0 '+y+'px'}, {translate:'0 0'}], active ? follow : lead),
-      );
-    });
+    const chat=field.closest('.chat');
+    const commit=()=>root.toggleAttribute('data-chat-input',active);
+    if(chat?.hasAttribute('data-compact-head')) commit();
+    else moveHeader(chat?.querySelector('.phone-head.pet-head'),active,commit);
   };
   const focus = (e: FocusEvent) => {
     const field = e.target;
@@ -175,7 +197,6 @@ function androidInput(root: HTMLElement) {
   return () => {
     document.removeEventListener('focusin', focus, true);
     document.removeEventListener('focusout', focus, true);
-    cancel();
     cancelAnimationFrame(frame);
     delete root.dataset.chatInput;
   };
