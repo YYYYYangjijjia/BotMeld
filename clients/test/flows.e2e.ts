@@ -5441,8 +5441,11 @@ test('caption pet stretches past the rail without moving the hit target or firin
   await p.mouse.move(pin.x + 32,base.y + 10);
   const wall = (await pet.boundingBox())!;
   const drawn = (await body.boundingBox())!;
-  assert.ok(wall.x + wall.width < pin.x && drawn.x + drawn.width / 2 > wall.x + wall.width / 2);
+  assert.ok(wall.x + wall.width < pin.x && drawn.x + drawn.width / 2 > wall.x + wall.width / 2 + 18);
+  // A held stretch retains energy even once pointer velocity has decayed.
+  await p.waitForTimeout(140);
   await p.mouse.up();
+  await p.waitForFunction(x=>document.querySelector('.title-pet')!.getBoundingClientRect().x < x-30,wall.x);
   await p.emulateMedia({ reducedMotion: 'reduce' });
   await p.waitForFunction(() => !document.querySelector('.pet-impact, .title-pet[data-pulled]'));
 });

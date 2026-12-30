@@ -125,6 +125,10 @@ function androidInput(root: HTMLElement) {
     const header = field.closest('.chat')?.querySelector('.phone-head.pet-head');
     const parts = header && !matchMedia('(prefers-reduced-motion: reduce)').matches
       ? Array.from(header.querySelectorAll<HTMLElement>('.who .avatar,.phone-name,.project-route,.phone-attention')) : [];
+    // With a topic open the header occupies flow space. Move the strip
+    // with its labels during Android's keyboard transition.
+    const strip = header?.nextElementSibling;
+    if (parts.length && strip instanceof HTMLElement && strip.matches('.matter-bar')) parts.push(strip);
     const before = parts.map(el => el.getBoundingClientRect());
     const fonts = parts.map((el,i) => {
       const style = getComputedStyle(el);

@@ -24,6 +24,7 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await until(() => s.replies(study.sessionId).at(-1)?.status === 'complete');
   await s.chat('alice','Hello from a phone');
   await until(() => s.replies('alice').at(-1)?.status === 'complete');
+  const topic=s.app.matters.request({sessionId:'alice',action:'create',title:'Rail spacing'}).matter!;
   const browser = await chromium.launch({executablePath:process.env.BM_CHROMIUM});
   t.after(() => browser.close());
   const page = await browser.newPage({viewport:{width:393,height:852},isMobile:true,hasTouch:true});
@@ -249,6 +250,27 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await contact.waitFor();
   assert.equal(await page.locator('[data-view=messages] > .scroll').evaluate(el=>getComputedStyle(el).scrollbarWidth),'none');
   const touch = await page.context().newCDPSession(page);
+  // Exercise a real touch stream, including movement far outside the 42px button.
+  const pet = page.locator('.pocket-touch');
+  const grip = (await pet.boundingBox())!;
+  const cx = grip.x + grip.width/2, cy = grip.y + grip.height/2;
+  await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:cx,y:cy}]});
+  for(let i=1;i<=24;i++) await touch.send('Input.dispatchTouchEvent',{
+    type:'touchMove',touchPoints:[{x:cx+(15-cx)*i/24,y:cy+8*i}],
+  });
+  const pulled = await pet.locator('.pet-body').evaluate(async el=>{
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const r=el.getBoundingClientRect();
+    return {x:r.left+r.width/2,y:r.top+r.height/2};
+  });
+  assert.ok(pulled.y>cy+45 && pulled.x<cx-40,JSON.stringify({pulled,cx,cy}));
+  assert.equal(await pet.locator('.pet-tether').isVisible(),true);
+  await touch.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
+  await page.locator('.pocket-touch:not([data-held]):not([data-pulled])').waitFor();
+  assert.equal(await page.locator('.mobile-home[data-overview]').count(),0);
+  assert.equal(await pet.locator('.pocket-heart').evaluate(el=>el.getAnimations().length),0);
+  await contact.waitFor();
   async function swipe(from:number, to:number) {
     for (let i = 0; i <= 6; i++) {
       await touch.send('Input.dispatchTouchEvent',{type:i ? 'touchMove' : 'touchStart',
@@ -418,6 +440,17 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await back();
   await page.locator('[data-phone-view=home]').waitFor();
   await contact.tap();
+  await page.waitForFunction(()=>!document.querySelector('[data-chat-motion]'));
+  await page.locator('.phone-head .who').tap();
+  await page.locator('.rail-topic').getByText('Rail spacing').tap();
+  const bar = page.locator('main .matter-bar');
+  await bar.waitFor();
+  await page.waitForFunction(()=>!document.querySelector('[data-bot-rail]'));
+  const gap=await bar.evaluate(el=>el.getBoundingClientRect().top-document.querySelector('.phone-head')!.getBoundingClientRect().bottom);
+  assert.ok(gap>=0 && gap<=8, String(gap));
+  await bar.getByRole('button',{name:'返回完整对话'}).tap();
+  await bar.waitFor({state:'detached'});
+  await page.locator('main .message.mine').first().waitFor();
   const input = page.locator('main #message');
   const composer = page.locator('.phone-composer');
   const controlHeight = await composer.evaluate(el=>el.clientHeight);
@@ -500,6 +533,7 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await page.waitForTimeout(100);
   assert.equal(await page.locator('.phone-target [data-hint="离线暂存"], .network').count(),0);
   assert.equal(await composer.evaluate(el=>el.clientHeight),draftHeight);
+  s.app.matters.request({sessionId:'alice',action:'update',id:topic.id,version:1,status:'archived'});
   await s.app.command({kind:'pause',id:'pause_a',sessionId:'alice'});
   await s.chat('alice','withdraw this','remove_me');
   await s.chat('alice','offline message','keep_me');
@@ -613,6 +647,7 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   assert.equal(await input.inputValue(),'保留草稿');
   assert.equal(calls.filter(c=>c==='pair').length,1);
   await activity(false);
+  s.app.matters.request({sessionId:'alice',action:'update',id:topic.id,version:2,status:'active'});
   for (let i=0;i<12;i++) await s.chat('alice','历史消息 '+i+'。'.repeat(120),'history_'+i);
   await activity(true);
   const anchor = page.locator('main [data-message="history_6"]');
@@ -666,6 +701,14 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
     return log.scrollHeight - log.clientHeight - log.scrollTop <= 2;
   });
   assert.equal(await input.inputValue(),'保留草稿');
+  await page.locator('.phone-head .who').tap();
+  await page.locator('.rail-topic').getByText('Rail spacing').tap();
+  await bar.waitFor();
+  await page.waitForFunction(()=>!document.querySelector('[data-bot-rail]'));
+  const noticeGap=await bar.evaluate(el=>el.getBoundingClientRect().top-document.querySelector('main .chat > .notice')!.getBoundingClientRect().bottom);
+  assert.ok(noticeGap>=0 && noticeGap<=8,String(noticeGap));
+  await bar.getByRole('button',{name:'返回完整对话'}).tap();
+  await bar.waitFor({state:'detached'});
   await back();
   await page.locator('[data-phone-view=home]').waitFor();
   await page.locator('.mobile-tabs .update-dot').waitFor();

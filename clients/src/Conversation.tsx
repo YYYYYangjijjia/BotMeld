@@ -897,10 +897,26 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
   );
 }
 export function Conversation({banner, ...controls}: PaneControls & { banner?: React.ReactNode }) {
-  const { current, data, session, pending, tasks, answer, show, api, online, open, home, ambient } = useUI();
+  const { current, data, session, pending, tasks, answer, show, api, online, open, home, ambient, phone } = useUI();
   const { busy, run } = useAction();
   const filter = useMatterThread();
   const m = current!;
+  const chat = useRef<HTMLDivElement>(null);
+  const previous = useRef({sid:m.sessionId,id:filter?.id});
+  useLayoutEffect(()=>{
+    const old=previous.current;
+    previous.current={sid:m.sessionId,id:filter?.id};
+    if (!phone || old.sid!==m.sessionId || old.id===filter?.id || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    // Filter the current conversation in place. Animate only the replacement
+    // content, leaving the header, scroll anchor and composer geometry intact.
+    const root=chat.current!;
+    const timing={duration:180,easing:'cubic-bezier(.2,.7,.25,1)'};
+    const strip=root.querySelector(':scope > .matter-bar')?.animate(
+      [{opacity:0,clipPath:'inset(0 0 75% round 14px)'},{opacity:1,clipPath:'inset(0 round 14px)'}],timing);
+    const thread=root.querySelector(':scope > .thread')?.animate(
+      [{opacity:.3,translate:filter?'0 -6px':'0 6px'},{opacity:1,translate:'0 0'}],timing);
+    return ()=>{strip?.cancel();thread?.cancel();};
+  },[phone,m.sessionId,filter?.id]);
   const task = m.taskId ? tasks.find((t) => m.taskId === t.taskId) : undefined;
   const questions = pending.filter((i) => i.path.includes(m.sessionId));
   const decision = data.board?.items.find(
@@ -908,6 +924,7 @@ export function Conversation({banner, ...controls}: PaneControls & { banner?: Re
   );
   return (
     <div
+      ref={chat}
       className={'chat ' + m.role}
       style={ambient && isCompanion(m)
         ? { '--companion-tint': m.pet.color } as CSSProperties
@@ -957,7 +974,10 @@ export function Conversation({banner, ...controls}: PaneControls & { banner?: Re
                 </button>
               )}
             </div>
-          ) : filter && (filter.matter?.status!=='active' || readOnly(m)) ? null : <Composer key={m.sessionId + ':' + (filter?.id ?? '')} {...{ m, task, answer }} />}
+          ) : filter && (readOnly(m) || (filter.matter && filter.matter.status!=='active')) ? null :
+            <div inert={!!filter && !filter.matter} style={{display:'contents'}}>
+              <Composer key={m.sessionId + ':' + (filter?.id ?? '')} {...{ m, task, answer }} />
+            </div>}
         </div>
       </div>
     </div>

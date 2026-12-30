@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { Matters } from '../src/matters.ts';
 import { team } from './team.ts';
 import { dialog } from './dialog.ts';
 import { timeline } from '../src/workspace.ts';
@@ -66,7 +67,9 @@ test('Bot tracks its own direct messages with precise versioned links; user excl
   const detail=JSON.parse(await call({action:'read',id}));
   assert.ok(detail.items.some((x:{messageId:string})=>x.messageId===input.id));
   const second=JSON.parse(await call({action:'create',title:'Beta',refs}));
-  assert.equal(second.count,1);
+  assert.equal(second.pairedReplies,1);
+  assert.equal(second.count,2);
+  assert.deepEqual(matter({action:'read',id:second.id}).messages.map(m=>m.id),initial.messages.map(m=>m.id));
   assert.equal(matter({action:'list'}).items.length,2);
   assert.equal(matter({action:'read',id:second.id}).messages[0]!.matters?.length,2);
   assert.throws(()=>matter({action:'link',id,refs:[{...refs[0],version:23}]}),/stale_reference/);
@@ -168,4 +171,51 @@ test('the Bot’s final reply after delegation follows the original matter witho
   assert.ok(read().every(m=>m.sessionId===sessionId && (m.source==='user' || m.source==='bot')));
   await app.command({kind:'withdraw',sessionId,id:'undo',messageId:'prepare',version:1});
   assert.ok(!read().some(m=>m.id===result.id));
+});
+
+test('historical pairs migrate once and preserve device choices, removals and closed topics', t=>{
+  const {app,store}=team(t);
+  const sessionId='past';
+  const {exchange}=dialog(app,sessionId);
+  exchange('a','question','answer');
+  exchange('b','second','another');
+  const refs=['a','b'].map(messageId=>({messageId,version:1}));
+  const tag=(title:string,turn?:string)=>app.matters.request({action:'create',sessionId,title,refs},turn).matter!.id;
+  const id=tag('Bot','organize'),manual=tag('Device'),closed=tag('Closed','organize');
+  const read=(id:string)=>app.matters.request({sessionId,action:'read',id}).messages;
+  const answer=read(id).find(m=>m.text==='another')!;
+  app.matters.request({sessionId,id,action:'unlink',refs:[{messageId:answer.id,version:1}]});
+  app.matters.request({sessionId,id:closed,action:'update',version:1,status:'archived'});
+  // Recreate the 0.8.0 index without dropping any explicit exclusions.
+  store.db.exec("DELETE FROM matter_links WHERE removed=0 AND message NOT IN ('a','b'); DELETE FROM meta WHERE key='matter_reply_pairs'");
+  assert.equal(read(id).length,2);
+  for(let i=0;i<2;i++){
+    new Matters(app.work,app.continuity.history);
+    assert.deepEqual(read(id).map(m=>m.text),['second','answer','question']);
+    assert.equal(read(manual).length,2);
+    assert.equal(read(closed).length,2);
+  }
+});
+
+test('a Bot can review and explicitly tag a mixed answer but cannot override a user exclusion', async t=>{
+  const {app,store,script}=team(t);
+  const sessionId='mixed';
+  const {exchange}=dialog(app,sessionId);
+  exchange('a','first','comparison');
+  exchange('b','other','different');
+  const refs=[{messageId:'a',version:1}];
+  const reply=timeline(app,sessionId,0,40).messages.find(m=>m.text==='comparison')!;
+  store.db.prepare("UPDATE messages SET detail=json_set(detail,'$.references',json(?)) WHERE session=? AND id=?")
+    .run(JSON.stringify([...refs,{messageId:'b',version:1}]),sessionId,reply.id);
+  const call=(args:Record<string,unknown>)=>script(sessionId,'matter_track',args);
+  const item=JSON.parse(await call({action:'create',title:'Chosen',refs}));
+  assert.equal(item.count,1);
+  assert.deepEqual(item.reviewReplies,[{messageId:reply.id,version:1}]);
+  const near=JSON.parse(await call({action:'search',around:reply.id}));
+  assert.ok(near.items.some((m:{messageId:string})=>m.messageId===reply.id));
+  const link={action:'link',id:item.id,refs:item.reviewReplies};
+  assert.equal(JSON.parse(await call(link)).count,2);
+  app.matters.request({...link,sessionId,action:'unlink'});
+  assert.equal(await call(link),'stale_reference');
+  assert.equal(JSON.parse(await call({...link,refs})).count,1);
 });

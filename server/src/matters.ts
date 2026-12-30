@@ -14,7 +14,7 @@ export type Matter = {
 };
 type Tag = Pick<Matter,'id'|'title'>;
 export type MatterMessage = ReturnType<Messages['present']> & {matters?:Tag[]};
-export type MatterResult = {items:Matter[]; matter?:Matter; messages:MatterMessage[]; nextOffset?:number};
+export type MatterResult = {items:Matter[]; matter?:Matter; messages:MatterMessage[]; nextOffset?:number; pairs?:{paired:number;review:Ref[]}};
 
 export function supportsMatters(member:Member) {
   return !member.quick && !member.departure && member.scope.kind==='private' &&
@@ -22,7 +22,7 @@ export function supportsMatters(member:Member) {
 }
 
 export const matterRule =
-  'Quietly use matter_track for explicit or sustained follow-ups in direct chat only; skip casual or ambiguous mentions.';
+  'Quietly tag explicit or sustained direct-chat follow-ups with matter_track. Current-topic replies inherit the tag. Skip casual or ambiguous mentions.';
 
 function label(value:unknown, limit:number) {
   const text=inputText(value,limit).trim();
@@ -82,6 +82,53 @@ export class Matters {
       CREATE INDEX IF NOT EXISTS matter_items ON matter_links(session,matter,removed);
       CREATE TABLE IF NOT EXISTS matter_scans(session TEXT NOT NULL,matter TEXT NOT NULL,
         processed INTEGER NOT NULL,offered INTEGER NOT NULL,PRIMARY KEY(session,matter)) STRICT;`);
+    // 0.8.0 joined replies on arrival only. Replay only Bot-selected input
+    // anchors in active topics, never device-only selections or exclusions.
+    work.ledger.store.transaction(()=>{
+      if (!this.db.prepare("INSERT OR IGNORE INTO meta VALUES('matter_reply_pairs','1')").run().changes) return;
+      const actors=this.db.prepare("SELECT DISTINCT session FROM matters WHERE status='active'").all();
+      for (const {session} of actors) {
+        const events=this.db.prepare(`SELECT payload FROM events WHERE session_id=? AND source='server'
+          AND payload LIKE '{"type":"session.matter",%' ORDER BY seq`).all(session!);
+        for (const row of events) {
+          const {action,id,refs}=JSON.parse(String(row.payload));
+          if ((action==='create'||action==='link') && refs?.length &&
+              this.db.prepare("SELECT 1 FROM matters WHERE session=? AND id=? AND status='active'").get(session!,id))
+            this.pairReplies(String(session),id,refs);
+        }
+      }
+    });
+  }
+
+  // Use the indexed turn to find candidates, then require exact versioned
+  // references. A simultaneous question in another topic needs Bot review.
+  private pairReplies(session:string,id:string,refs:Ref[]) {
+    const candidates=this.db.prepare(`SELECT DISTINCT m.id,m.version,m.body,
+      json_extract(m.detail,'$.references') AS inputs
+      FROM messages m WHERE m.session=? AND m.turn IN (
+        SELECT u.turn FROM json_each(?) a JOIN messages u
+          ON u.session=? AND u.id=json_extract(a.value,'$.messageId') AND u.version=json_extract(a.value,'$.version')
+          JOIN matter_links l ON l.session=u.session AND l.message=u.id AND l.version=u.version
+          WHERE l.matter=? AND l.removed=0 AND json_extract(u.detail,'$.source')='user')
+      AND json_extract(m.detail,'$.direction')='out' AND ${eligible(false)} AND ${visible}
+      AND NOT EXISTS (SELECT 1 FROM matter_links b WHERE b.session=m.session AND b.matter=? AND b.message=m.id)`)
+      .all(session,JSON.stringify(refs),session,id,session,id);
+    const linkedInput=this.db.prepare('SELECT 1 FROM matter_links WHERE session=? AND matter=? AND message=? AND version=? AND removed=0');
+    const insert=this.db.prepare('INSERT OR IGNORE INTO matter_links VALUES (?,?,?,?,0)');
+    let paired=0;
+    const review:Ref[]=[];
+    for (const row of candidates) {
+      if (restricted.test(String(row.body))) continue;
+      const inputs:Ref[]=JSON.parse(String(row.inputs));
+      if (!inputs.some(r=>refs.some(a=>a.messageId===r.messageId && a.version===r.version))) continue;
+      const reply={messageId:String(row.id),version:Number(row.version)};
+      if (!inputs.every(r=>linkedInput.get(session,id,r.messageId,r.version))) {
+        review.push(reply);
+        continue;
+      }
+      if (insert.run(session,id,reply.messageId,reply.version).changes) paired++;
+    }
+    return {paired,review};
   }
 
   private member(session:string, write=false) {
@@ -129,9 +176,9 @@ export class Matters {
         !e.references?.length || (e.phase && e.phase!=='final_answer')) return;
     if (e.taskId && (e.type!=='message.completed' || !e.turnId || !this.db.prepare(
       'SELECT 1 '+resultTurn+' AND d.session=? AND d.turn=? AND d.task=?').get(session,e.turnId,e.taskId))) return;
-    const topics=this.db.prepare(`SELECT DISTINCT l.matter FROM json_each(?) r JOIN matter_links l
+    const topics=this.db.prepare(`SELECT l.matter FROM json_each(?) r JOIN matter_links l
       ON l.session=? AND l.message=json_extract(r.value,'$.messageId') AND l.version=json_extract(r.value,'$.version')
-      AND l.removed=0`).all(JSON.stringify(e.references),session);
+      AND l.removed=0 GROUP BY l.matter HAVING count(*)=?`).all(JSON.stringify(e.references),session,e.references.length);
     for (const row of topics) {
       const id=String(row.matter);
       // No replacement: a manual unlink must survive subsequent streaming deltas.
@@ -292,8 +339,9 @@ export class Matters {
         this.db.prepare('INSERT OR REPLACE INTO matter_links VALUES(?,?,?,?,?)')
           .run(session,id,messageId,version,action==='unlink' ? (turn?2:1) : 0);
       }
+      const pairs=turn && refs.length && (create || action==='link') ? this.pairReplies(session,id,refs) : undefined;
       this.touch(session,id,seq,at);
-      return {items:[],messages:[],matter:this.summary(session,id)};
+      return {items:[],messages:[],matter:this.summary(session,id),...(pairs && {pairs})};
     });
   }
 
@@ -316,7 +364,7 @@ export class Matters {
   tool(state:State) {
     const str={type:'string'}, num={type:'integer',minimum:0};
     return localTool('matter_track',
-      'Same-chat labels only, never authority. Match active matters via list(query in title/description, offset); reuse if clear. Only for explicit recall, list with status archived/cancelled AND keyword. Restore only on explicit request. read(id,offset) for relevant originals. create(short title, brief scope description) for repeated needs, concrete follow-up or user request. link(id) or create tags current input and reply unless refs supplied. Respect corrections. update(id,version,title/description/status, optional closure reason). unlink(id,refs). search history by query/around/afterSeq/beforeSeq. Only for explicit full review scan(id), link refs then acknowledge processedThrough=offered until empty. No secrets.',
+      'Same-chat labels only, never authority. Match active matters via list(query in title/description, offset); reuse if clear. Only for explicit recall, list with status archived/cancelled AND keyword. Restore only on explicit request. read(id,offset) for relevant originals. create(short title, brief scope description) for repeated needs, concrete follow-up or user request. link(id) or create tags current input and reply unless refs supplied. For history group questions AND replies, including relevant follow-ups. pairedReplies counts auto-linked exact answers. For reviewReplies (mixed inputs), search around each answer and link explicitly only if relevant. Respect corrections. update(id,version,title/description/status, optional closure reason). unlink(id,refs). search history by query/around/afterSeq/beforeSeq. Only for explicit full review scan(id), link refs then acknowledge processedThrough=offered until empty. No secrets.',
       {action:{...str,enum:['list','read','create','update','link','unlink','search','scan']},title:{...str,maxLength:60},description:{...str,maxLength:120},id:str,
         status:{...str,enum:states},reason:{...str,maxLength:240},version:num,query:str,offset:num,
         processedThrough:num,around:str,afterSeq:num,beforeSeq:num,
@@ -349,7 +397,11 @@ export class Matters {
           args={...args,refs:inputs};
         }
         const result=this.request({...args,sessionId:state.id},turn);
-        if (args.action!=='read') return result.matter;
+        if (args.action!=='read') {
+          if (!result.pairs) return result.matter;
+          const {paired,review}=result.pairs;
+          return {...result.matter,pairedReplies:paired,...(review.length && {reviewReplies:review})};
+        }
         const items=result.messages.filter(m=>!restricted.test(m.text)).map(m=>({messageId:m.id,version:m.version,
           role:m.source==='user'?'user':'assistant',text:m.text.slice(0,480),at:m.at}));
         this.history.remember(state.id,turn,items);

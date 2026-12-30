@@ -18,8 +18,4 @@
 }
 .matter-bar strong { flex: 1; min-width: 0; }
 .matter-bar > :not(strong) { flex: none; }
-.workspace[data-ambient] .chat > .phone-head.pet-head + .matter-bar {
-  margin-top: var(--pet-inset);
-  transition: margin-top var(--head-vertical);
-}
 .message .matter-chip { max-width: 100%; }

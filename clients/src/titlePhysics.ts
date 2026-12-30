@@ -51,17 +51,46 @@ export function hop(p: Motion, b: Track, random = Math.random) {
   return direction;
 }
 
-export function fling(p: Motion, speed: number) {
-  p.vx = clamp(speed * 0.92, -920, 920);
-  p.vy = Math.min(125, 55 + Math.abs(p.vx) * 0.08);
+// Sample the pointer, not the clamped anchor. A hold loses flick speed,
+// but does not dissipate the energy stored in the stretched tether.
+export function grab(e: PointerEvent, x: number, y: number) {
+  const startX = e.clientX, startY = e.clientY;
+  const samples = [{ t: e.timeStamp, x: startX, y: startY }];
+  return {
+    id: e.pointerId, x, y, moved: false,
+    sample(event: PointerEvent) {
+      const {clientX, clientY, timeStamp: t} = event;
+      const a = clientX - startX, b = clientY - startY;
+      if (Math.hypot(a, b) >= 5) this.moved = true;
+      samples.push({ t, x: clientX, y: clientY });
+      while (samples.length > 1 && t - samples[0].t > 75) samples.shift();
+      const first = samples[0], dt = Math.max(.016, (t - first.t) / 1000);
+      return { x: x + a, y: y + b, vx: (clientX - first.x) / dt, vy: (clientY - first.y) / dt };
+    },
+  };
 }
 
-// Keep the 20px hit target inside the bar. Excess pointer travel stretches the
-// drawing, with less room above the eyes and next to the window controls.
+export function elastic(distance: number, limit: number) {
+  return limit <= 0 ? 0 : limit * Math.tanh(.8 * distance / limit);
+}
+
+// Outside the rail both pulling faster and stretching farther add energy.
+// Inside, a flick retains its direction and has no spring component.
+export function releaseSpeed(offset: number, speed: number, gain: number, cap: number) {
+  const flick = clamp(speed * .92, -cap, cap);
+  if (!offset) return flick;
+  return -Math.sign(offset) * Math.min(cap, Math.abs(offset) * gain + Math.abs(flick) * .46);
+}
+
+export function fling(p: Motion, speed: number, dx = 0, dy = 0, vertical = 0) {
+  p.vx = releaseSpeed(dx, speed, 21, 920);
+  p.vy = dy ? -releaseSpeed(dy, vertical, 3.4, 140) : Math.min(125, 55 + Math.abs(p.vx) * 0.08);
+}
+
+// The hit target stays inside the bar. Only the drawing can cross a stop.
 export function pull(x: number, y: number, b: Track) {
   const center = clamp(x, b.min, b.max);
-  const elastic = (d: number, max: number) => Math.sign(d) * max * -Math.expm1(-Math.abs(d) / (max * 1.6));
-  return { center, dx: elastic(x - center, 5), dy: elastic(y, y < 0 ? 10 : 38) };
+  return { center, dx: elastic(x - center, 42), dy: elastic(y, y < 0 ? 10 : 38) };
 }
 
 export function rebound(seconds: number) {

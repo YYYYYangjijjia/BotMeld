@@ -1,7 +1,7 @@
 import { useId, useEffect, useRef, type RefObject } from 'react';
 import { impact, clearImpacts, petFlash } from './petImpact.ts';
 import { tr } from './locale.ts';
-import { advance, clamp, fling, hop, motion, overlaps, park, pull, rebound, sidestep, type Track } from './titlePhysics.ts';
+import { advance, clamp, fling, grab, hop, motion, overlaps, park, pull, rebound, sidestep, type Track } from './titlePhysics.ts';
 
 export function PetHeart() {
   return <svg width="10" height="10" viewBox="0 0 16 16" fill="#f472b6">
@@ -15,6 +15,18 @@ type Props = {
 };
 
 const body = 'M9 57C8 33 25 18 50 18C75 18 92 33 91 57C90 82 72 91 50 91C28 91 10 82 9 57Z';
+
+export function PetTether() {
+  return <svg className="pet-tether" width="20" height="20" aria-hidden="true">
+    <path fill="var(--pet-color)" />
+  </svg>;
+}
+
+export function stretchTether(tether: SVGPathElement, length: number, angle: number) {
+  tether.setAttribute('transform', 'translate(10 10) rotate(' + angle * 180 / Math.PI + ')');
+  tether.setAttribute('d', 'M0 -4 Q' + length / 2 + ' -.4 ' + length + ' -4 V4 Q' + length / 2 +
+    ' .4 0 4 A4 4 0 0 1 0 -4');
+}
 
 export function PetBody() {
   const uid = useId();
@@ -98,9 +110,7 @@ export function TitlePet({ bar, island }: Props) {
         data-hint=""
       >
         <span className="pet-trail" />
-        <svg className="pet-tether" width="20" height="20" aria-hidden="true">
-          <path fill="var(--pet-color)" />
-        </svg>
+        <PetTether />
         <PetBody />
         <span className="pet-zzz" aria-hidden="true">
           zZz
@@ -144,9 +154,7 @@ function attach(
     nap = 0,
     last = 0;
   let mouse: { x: number; y: number } | undefined;
-  let drag:
-    | { id: number; start: number; startY: number; x: number; moved: boolean; samples: { t: number; x: number }[] }
-    | undefined;
+  let drag: ReturnType<typeof grab> | undefined;
   let dx = 0, dy = 0, lastHit = -Infinity;
   let snap: { dx: number; dy: number; start: number } | undefined;
   let flash: Animation | undefined, kick: Animation | undefined;
@@ -175,9 +183,7 @@ function attach(
       const angle = Math.atan2(dy, dx);
       body.style.transform = 'translate(' + dx + 'px,' + dy + 'px) rotate(' + angle + 'rad) scale(' +
         (1 + stretch) + ',' + (1 - stretch * .44) + ') rotate(' + -angle + 'rad) ' + pose;
-      tether.setAttribute('transform', 'translate(10 10) rotate(' + angle * 180 / Math.PI + ')');
-      tether.setAttribute('d', 'M0 -4 Q' + length / 2 + ' -.4 ' + length + ' -4 V4 Q' + length / 2 +
-        ' .4 0 4 A4 4 0 0 1 0 -4');
+      stretchTether(tether, length, angle);
     } else body.style.transform = pose;
     pet.toggleAttribute('data-avoiding', !!avoid);
     pet.toggleAttribute('data-crossing', !avoid && (!!p.boost || (!drag && overlaps(p.x, bounds))));
@@ -333,43 +339,38 @@ function attach(
     mouse = { x: e.clientX, y: e.clientY };
     snap = undefined;
     dx = dy = 0;
-    drag = { id: e.pointerId, start: e.clientX, startY: e.clientY, x: p.x, moved: false, samples: [{ t: e.timeStamp, x: p.x }] };
+    drag = grab(e, p.x, 0);
     Object.assign(p, motion(p.x), { y: 2.5, sx: 1.08, sy: 1.08 });
     pet.setAttribute('data-held', '');
     paint();
   }
   function sample(e: PointerEvent) {
-    if (!drag) return 0;
-    const x = e.clientX - drag.start, y = e.clientY - drag.startY;
-    if (Math.hypot(x, y) >= 5) drag.moved = true;
-    const next = pull(drag.x + x, y, bounds);
+    const { x, y, vx, vy } = drag!.sample(e);
+    const next = pull(x, y, bounds);
     p.x = next.center;
     if (next.dx && !dx) strike('x', Math.sign(next.dx));
     if (Math.abs(next.dy) >= 6 && Math.abs(dy) < 6) strike('y', Math.sign(next.dy));
     dx = next.dx;
     dy = next.dy;
-    const samples = drag.samples;
-    samples.push({ t: e.timeStamp, x: p.x });
-    while (samples.length > 1 && e.timeStamp - samples[0].t > 75) samples.shift();
-    return (p.x - samples[0].x) / Math.max(0.016, (e.timeStamp - samples[0].t) / 1000);
+    return { vx, vy };
   }
   function move(e: PointerEvent) {
     mouse = { x: e.clientX, y: e.clientY };
     if (drag?.id === e.pointerId) {
-      p.tilt = clamp(sample(e) * 0.025, -20, 20);
+      p.tilt = clamp(sample(e).vx * 0.025, -20, 20);
       paint();
     } else if (!gaze && !frame) gaze = requestAnimationFrame(look);
   }
   function release(e: PointerEvent) {
     if (drag?.id !== e.pointerId) return;
-    const speed = e.type === 'pointerup' ? sample(e) : 0;
+    const speed = e.type === 'pointerup' ? sample(e) : undefined;
     const tap = !drag.moved && e.type === 'pointerup';
     if (tap) p.x = drag.x;
     drag = undefined;
     pet.removeAttribute('data-held');
     if (tap) return click();
     if (dx || dy) snap = { dx, dy, start: performance.now() };
-    fling(p, speed);
+    if (speed) fling(p, speed.vx, dx, dy, speed.vy);
     launch();
   }
   function activate(e: MouseEvent) {

@@ -140,7 +140,7 @@ export function useMatterThread() {
       if (m.withdrawn) items.delete(m.id);
       else if (m.status==='streaming' && !m.taskId && !m.requestId &&
           (!m.phase || m.phase==='final_answer') && (items.has(m.id) ||
-            m.references.some(r=>items.get(r.messageId)?.version===r.version))) items.set(m.id,m);
+            (m.references.length>0 && m.references.every(r=>items.get(r.messageId)?.version===r.version)))) items.set(m.id,m);
     }
     return {...full,messages:[...items.values()].sort((a,b)=>a.seq-b.seq),tools:[],milestones:[],
       reminders:[],reviews:undefined,limited:false,more:next!==undefined};

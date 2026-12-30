@@ -1,7 +1,7 @@
 import {useLayoutEffect,useRef,type RefObject} from 'react';
 import {tr} from './locale.ts';
-import {PetBody,PetHeart} from './TitlePet.tsx';
-import {clamp} from './titlePhysics.ts';
+import {PetBody,PetHeart,PetTether,stretchTether} from './TitlePet.tsx';
+import {clamp,elastic,grab,rebound,releaseSpeed} from './titlePhysics.ts';
 import {impact,clearImpacts,petFlash} from './petImpact.ts';
 import {arcHeight,carry,departure,landing,gravity,stepPocket,type Ball} from './pocketPhysics.ts';
 import {onPhoneBackground} from './usePhoneSwipe.ts';
@@ -17,6 +17,7 @@ export function PocketPet({deck,size,tilt,paused}:{deck:RefObject<HTMLDivElement
   return <div className="pocket-pet" ref={layer}>
     <button type="button" className="pocket-touch" disabled={paused}
       aria-label={tr('顶栏陪伴小宠')} aria-description={tr('点一下唤醒，拖动后松手甩出')}>
+      <PetTether/>
       <PetBody/>
       <span className="pocket-heart" aria-hidden="true"><PetHeart/></span>
     </button>
@@ -28,6 +29,7 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
   const slots=[...deck.querySelectorAll<HTMLElement>('.mobile-page > header > .fill')];
   const button=layer.querySelector('button')!;
   const skin=button.querySelector<SVGElement>('.pet-body')!;
+  const tether=button.querySelector<SVGPathElement>('.pet-tether path')!;
   const pupils=skin.querySelector<SVGGElement>('.pet-pupils')!;
   const heart=button.querySelector<HTMLElement>('.pocket-heart')!;
   let flash:Animation|undefined;
@@ -42,7 +44,8 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
   let receiving:typeof lane|undefined;
   let bounceAt=-Infinity, direction=0;
   let lane={min:0,max:0,height:8},g={x:0,y:1};
-  let drag:{id:number;x:number;y:number;time:number;distance:number}|undefined;
+  let drag:ReturnType<typeof grab>|undefined;
+  let snap:{dx:number;dy:number;start:number}|undefined;
   let dx=0,dy=0;
   function wake() {
     if (!stopped&&!disposed&&!raf) raf=requestAnimationFrame(frame);
@@ -134,7 +137,11 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     if(!drag&&!reduce.matches&&!contact){
       if(!moving&&!advanced) stepPocket(p,lane,g,dt,strike,undefined,time-bounceAt<330);
       else if(detached||receiving) stepPocket(p,receiving??{...lane,min:radius,max:width-radius},g,dt,strike,undefined,time-bounceAt<330);
-      dx*=Math.exp(-18*dt);dy*=Math.exp(-18*dt);
+      if(snap){
+        const k=rebound(Math.max(0,now-snap.start)/1000);
+        dx=snap.dx*k;dy=snap.dy*k;
+        if(now-snap.start>=400)snap=undefined;
+      }
     }
     const flight=moving || p.x<lane.min-1 || p.x>lane.max+1;
     // The arc is visual only. The rolling body keeps its horizontal speed
@@ -142,53 +149,60 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     const phase=reduce.matches ? 1 : clamp((now-bounceAt)/330,0,1);
     const lift=arcHeight(phase,cy+p.y-radius-2);
     const tilt=p.roll*phase+direction*25*Math.sin(2*Math.PI*phase);
-    const stretch=Math.min(.45,Math.hypot(dx,dy)*.023);
+    const length=Math.hypot(dx,dy),stretch=Math.min(.45,length*.018);
     const angle=Math.atan2(dy,dx);
+    button.toggleAttribute('data-pulled',length>.1);
+    if(length>.1)stretchTether(tether,length,angle);
     const pressure=source?.pressure??0;
     const sx=pressure ? 1-pressure : horizontal?1-pressed:1+pressed*.6;
     button.style.pointerEvents=flight&&!drag?'none':'';
-    button.style.transform='translate3d('+(p.x+dx-21+(source?.side??0)*pressure*radius)+'px,'+(cy+p.y+dy-21-lift)+'px,0)';
-    skin.style.transform='rotate('+angle+'rad) scale('+(1+stretch)+','+(1-.42*stretch)+') rotate('+(-angle)+'rad) scale('+sx+','+(1/Math.sqrt(sx))+') rotate('+tilt+'deg)';
+    button.style.transform='translate3d('+(p.x-21+(source?.side??0)*pressure*radius)+'px,'+(cy+p.y-21-lift)+'px,0)';
+    skin.style.transform='translate('+dx+'px,'+dy+'px) rotate('+angle+'rad) scale('+(1+stretch)+','+(1-.42*stretch)+') rotate('+(-angle)+'rad) scale('+sx+','+(1/Math.sqrt(sx))+') rotate('+tilt+'deg)';
     pupils.style.transform='translate('+clamp(p.vx/55+dx*.2,-6,6)+'px,'+clamp(p.vy/40+dy*.2,-4,4)+'px)';
     button.toggleAttribute('data-squeeze',pressure>.06 || pressed>.06 || stretch>.25);
     pressed=Math.max(0,pressed-1.65*dt);
-    if (moving || now<measureUntil || (!drag&&!reduce.matches&&(p.vx||p.vy||pressed||Math.abs(p.roll)>.04||stretch>.001||flight||phase<1))) wake();
+    if (moving || now<measureUntil || (!drag&&!reduce.matches&&(p.vx||p.vy||pressed||Math.abs(p.roll)>.04||snap||flight||phase<1))) wake();
   }
   function down(e:PointerEvent){
-    if(!fits||!e.isPrimary||e.button!==0||moving)return;
+    if(!fits||drag||!e.isPrimary||e.button!==0||moving)return;
     bounceAt=-Infinity;
     alert();
     button.setPointerCapture(e.pointerId);
-    drag={id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,distance:0};
-    p.vx=p.vy=dx=dy=0;
+    button.dataset.held='';
+    drag=grab(e,p.x,p.y);
+    snap=undefined;
+    p.vx=p.vy=dx=dy=pressed=0;
   }
   function move(e:PointerEvent){
     if(!drag||e.pointerId!==drag.id)return;
-    const a=e.clientX-drag.x,b=e.clientY-drag.y,dt=Math.max(.008,(e.timeStamp-drag.time)/1000);
-    drag.distance+=Math.hypot(a,b);
-    Object.assign(drag,{x:e.clientX,y:e.clientY,time:e.timeStamp});
-    if(reduce.matches)return;
-    const x=p.x+a,y=p.y+b;
+    const {x,y,vx,vy}=drag.sample(e);
+    if(!drag.moved||reduce.matches)return;
     p.x=clamp(x,lane.min,lane.max);
     p.y=clamp(y,-lane.height,lane.height);
-    dx=22*Math.tanh((dx*1.85+x-p.x)/44);
-    dy=24*Math.tanh((dy*1.85+y-p.y)/48);
-    p.vx=clamp(.35*p.vx+.65*a/dt,-900,900);
-    p.vy=clamp(.35*p.vy+.65*b/dt,-270,270);
-    if(x!==p.x)strike('x',Math.sign(a),Math.abs(p.vx));
-    if(y!==p.y)strike('y',Math.sign(b),Math.abs(p.vy));
+    // Keep the face on screen while the tether can reach over the page.
+    const margin=radius*1.45;
+    const nextX=elastic(x-p.x,Math.min(62,x<p.x?p.x-margin:width-p.x-margin));
+    const nextY=elastic(y-p.y,y<p.y?Math.min(60,cy+p.y-margin):82);
+    if(Math.abs(nextX)>=6&&Math.abs(dx)<6)strike('x',Math.sign(nextX),Math.abs(vx));
+    if(Math.abs(nextY)>=6&&Math.abs(dy)<6)strike('y',Math.sign(nextY),Math.abs(vy));
+    dx=nextX;dy=nextY;
     wake();
+    return {vx,vy};
   }
   function release(e:PointerEvent){
     if(e.pointerId!==drag?.id)return;
-    const tap=drag.distance<5;
-    if(e.type!=='pointerup'||e.timeStamp-drag.time>85||tap)p.vx=p.vy=0;
-    if(e.type==='pointerup'){
-      if(tap)hop();
-      else if(!reduce.matches){if(dx)p.vx=-dx*22;if(dy)p.vy=-dy*11;}
-    }
+    const up=e.type==='pointerup';
+    const speed=up?move(e):undefined;
+    const tap=up&&!drag.moved;
     drag=undefined;
-    alert();
+    delete button.dataset.held;
+    if(speed){
+      p.vx=releaseSpeed(dx,speed.vx,15,900);
+      p.vy=releaseSpeed(dy,speed.vy,3.4,270);
+    }
+    if(dx||dy)snap={dx,dy,start:performance.now()};
+    if(tap)hop();
+    else alert();
   }
   function hop(){
     flash?.cancel();
@@ -216,7 +230,9 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
   function cancel(){
     stopped=true;
     if(drag&&button.hasPointerCapture(drag.id))button.releasePointerCapture(drag.id);
-    drag=undefined;
+    drag=snap=undefined;
+    delete button.dataset.held;
+    delete button.dataset.pulled;
     cancelAnimationFrame(raf);
     clearTimeout(idle);
     delete button.dataset.awake;
@@ -230,7 +246,7 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     if(document.hidden)return;
     stopped=false;
     if(tilt&&!reduce.matches)window.addEventListener('deviceorientation',sensor);
-    if(reduce.matches){p.vx=p.vy=p.y=p.roll=0;clearImpacts(layer);}
+    if(reduce.matches){snap=undefined;dx=dy=p.vx=p.vy=p.y=p.roll=0;clearImpacts(layer);}
     measure();
   }
   const resize=new ResizeObserver(measure);
@@ -248,6 +264,7 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
   document.addEventListener('resume',start,options);
   window.addEventListener('pageshow',start,options);
   reduce.addEventListener('change',start,options);
+  button.addEventListener('contextmenu',e=>e.preventDefault(),options);
   button.addEventListener('pointerdown',down,options);
   button.addEventListener('pointermove',move,options);
   for(const name of ['pointerup','pointercancel','lostpointercapture'] as const)button.addEventListener(name,release,options);

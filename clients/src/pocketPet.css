@@ -15,7 +15,10 @@
   /* The physics loop owns every frame, including screen-edge contact. */
   transition:none;
   transform:translateX(-100%);
-  & .pet-body { animation:none;transform-origin:center;pointer-events:none; }
+  overflow:visible;-webkit-touch-callout:none;
+  & .pet-tether {display:none;position:absolute;inset:11px;overflow:visible;pointer-events:none;}
+  &[data-pulled] .pet-tether {display:block;}
+  & .pet-body {position:relative; animation:none;transform-origin:center;pointer-events:none; }
   & .eyes-open,& .eyes-squeeze,&[data-awake] .eyes-sleep { display:none; }
   &[data-squeeze] .eyes-squeeze,&[data-awake]:not([data-squeeze]) .eyes-open {display:block;}
   &:disabled { pointer-events:none;opacity:1; }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advance, fling, hop, motion, overlaps, park, pull, rebound, sidestep, type Track } from '../src/titlePhysics.ts';
+import { advance, fling, grab, hop, motion, overlaps, park, pull, rebound, sidestep, type Track } from '../src/titlePhysics.ts';
 
 const track = { min: 24, max: 980, left: 315, right: 475 };
 test('layout shifts preserve clear resting places, push ahead or evacuate a closing lane', () => {
@@ -141,7 +141,7 @@ test('a pull preserves the hit target, resists all four edges and springs to res
     const mid = pull(wall + dir * 6,6 * dir,track);
     const far = pull(wall + dir * 120,120 * dir,track);
     assert.equal(far.center,wall);
-    assert.ok(mid.dx * dir > 0 && far.dx * dir > mid.dx * dir && Math.abs(far.dx) <= 5);
+    assert.ok(mid.dx * dir > 0 && far.dx * dir > mid.dx * dir && Math.abs(far.dx) > 35 && Math.abs(far.dx) <= 42);
     assert.ok(mid.dy * dir > 0 && far.dy * dir > mid.dy * dir && far.dy >= -10 && far.dy <= 38);
   }
   assert.equal(rebound(0),1);
@@ -156,4 +156,31 @@ test('upper and lower contacts fire once for a strong launch, never a soft landi
   const hits: [string,number][] = [];
   for (let i = 0; i < 32; i++) advance(p,track,1/120,()=>{},(axis,sign) => hits.push([axis,sign]));
   assert.deepEqual(hits,[['y',-1],['y',1]]);
+});
+
+test('held pulls spring inward in proportion to stretch, and flicks add energy', () => {
+  for (const dir of [-1, 1]) {
+    const wall = dir === 1 ? track.max : track.min;
+    const launch = (distance: number, speed: number) => {
+      const p = motion(wall);
+      const { dx, dy } = pull(wall + dir * distance, distance, track);
+      fling(p, dir * speed, dx, dy, speed);
+      return p;
+    };
+    const soft = launch(8, 0), held = launch(32, 0), fast = launch(32, 600);
+    assert.ok(soft.vx * dir < 0 && held.vx * dir < soft.vx * dir && fast.vx * dir < held.vx * dir);
+    assert.ok(soft.vy < held.vy && held.vy < fast.vy);
+    for (const p of [soft, held, fast]) advance(p, track, .12, () => {});
+    assert.ok(Math.abs(soft.x-wall)<Math.abs(held.x-wall) && Math.abs(held.x-wall)<Math.abs(fast.x-wall));
+  }
+});
+
+test('grab keeps displacement across many small events, reversals and a stationary release', () => {
+  const event=(x:number,t:number)=>({clientX:x,clientY:2*x,pointerId:4,timeStamp:t}) as PointerEvent;
+  const drag=grab(event(10,0),300,7);
+  for(let i=1;i<=100;i++)drag.sample(event(10+i,i*8));
+  assert.deepEqual(drag.sample(event(110,1100)),{x:400,y:207,vx:0,vy:0});
+  assert.ok(drag.sample(event(10,1120)).vx<0);
+  assert.deepEqual(drag.sample(event(10,1300)),{x:300,y:7,vx:0,vy:0});
+  assert.ok(drag.moved);
 });

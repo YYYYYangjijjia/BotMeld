@@ -3086,6 +3086,37 @@ test('phone pet tracks a slow swipe within one pixel', {timeout:45000}, async t=
   await page.close();
 });
 
+test('phone pet stretches from the original grab, reverses and springs away after a hold', {timeout:45000}, async t=>{
+  const s=await connected(t);
+  t.after(()=>s.server.close());
+  const phone=await phoneFixture(t,s);
+  const {page,errors}=await phone(375,667,'inkrose',false);
+  const pet=page.locator('.pocket-touch');
+  const body=pet.locator('.pet-body');
+  await pet.waitFor();
+  const start=(await pet.boundingBox())!;
+  const x=start.x+21,y=start.y+21;
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  await page.mouse.move(10,y+165,{steps:40});
+  await page.waitForFunction(y=>document.querySelector('.pocket-touch .pet-body')!.getBoundingClientRect().top>y+25,y);
+  const left=(await pet.boundingBox())!;
+  assert.ok((await body.boundingBox())!.x < left.x-20);
+  await page.mouse.move(x,y,{steps:8});
+  await page.locator('.pocket-touch[data-held]:not([data-pulled])').waitFor();
+  assert.ok(Math.abs((await pet.boundingBox())!.x-start.x)<1);
+  await page.mouse.move(370,y,{steps:12});
+  await page.waitForTimeout(150);
+  const right=(await pet.boundingBox())!;
+  assert.ok((await body.boundingBox())!.x>right.x+20);
+  await page.mouse.up();
+  await page.waitForFunction(x=>document.querySelector('.pocket-touch')!.getBoundingClientRect().x<x-10,right.x);
+  await page.locator('.pocket-touch:not([data-pulled]):not([data-held])').waitFor();
+  assert.equal(await pet.locator('.pocket-heart').evaluate(el=>el.getAnimations().length),0);
+  assert.deepEqual(errors,[]);
+  await page.close();
+});
+
 test('phone pet follows home tabs, respects settings and stays behind sheets and out of chats', {timeout:45000}, async t=>{
   const s=await connected(t);
   t.after(()=>s.server.close());
@@ -3152,8 +3183,22 @@ test('iOS topic selection from the Bot rail filters the live thread and restores
   await page.locator('main').getByText('暂无关联消息').waitFor();
   assert.equal(await input.inputValue(),'Keep this draft');
   assert.equal(await page.locator('main .bubble').count(),0);
-  assert.ok(await bar.evaluate(el=>el.scrollWidth<=el.clientWidth+1 &&
-    el.getBoundingClientRect().top>=document.querySelector('.phone-head .who')!.getBoundingClientRect().bottom-1));
+  async function checkBar() {
+    const metrics=await bar.evaluate(async el=>{
+      const head=document.querySelector('.phone-head')!;
+      await new Promise(requestAnimationFrame);
+      await Promise.allSettled(head.getAnimations({subtree:true}).filter(a=>a instanceof CSSTransition).map(a=>a.finished));
+      const top=el.getBoundingClientRect().top;
+      return {gap:top-head.getBoundingClientRect().bottom,clear:top>=head.querySelector('.who')!.getBoundingClientRect().bottom-1,
+        fits:el.scrollWidth<=el.clientWidth+1};
+    });
+    assert.ok(metrics.clear && metrics.fits && metrics.gap>=0 && metrics.gap<=8,JSON.stringify(metrics));
+  }
+  await checkBar();
+  await input.focus();
+  await checkBar();
+  await input.blur();
+  await checkBar();
   await bar.getByRole('button',{name:'返回完整对话'}).tap();
   await page.locator('main .message.mine .bubble').filter({hasText:'First report'}).waitFor();
   await page.locator('main .message.theirs .bubble').filter({hasText:'First report'}).waitFor();
