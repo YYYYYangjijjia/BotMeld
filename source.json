@@ -1,17 +1,27 @@
 {
   "name": "BotMeld",
   "identifier": "app.botmeld.mobile.source",
-  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.8.0/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.8.1/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   "website": "https://github.com/YYYYYangjijjia/BotMeld",
   "apps": [
     {
       "name": "BotMeld",
       "bundleIdentifier": "app.botmeld.mobile",
       "developerName": "YYYYYangjijjia",
-      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.8.0/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.8.1/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "subtitle": "个人助手、团队与项目",
       "localizedDescription": "连接你自己的 BotMeld Server，查看消息、跟进任务和处理请求。",
       "versions": [
+        {
+          "version": "0.8.1",
+          "buildVersion": "131",
+          "minOSVersion": "15.0",
+          "date": "2026-12-30T14:54:01Z",
+          "localizedDescription": "- 改善 iOS 顶栏小宠的拖拽。左右与向下共用拉伸上限，松手反弹随拉伸距离和甩动速度变化。\n- 手机返回时小宠跟随主页显现。iOS 在主页自动接收本机重力数据，尊重重力感应和减少动态效果设置。\n- 跟进事项并入工作面板。全局助手默认开启，项目 Bot 默认关闭，各会话独立设置。\n- 项目 Lead 和有项目访问权的全局助手可按用户要求查阅项目 Bot 的事项和关联原文。临时访问仅限当轮，撤权后停止查询。\n- 手机右栏的「跟进事项」可通过「查看全部」打开独立卡片，支持搜索、筛选及管理。\n- 修复手机从主页重进会话时消息上跳的问题。离开时已到底则跟随最新消息，上翻阅读时保留当前位置。重连或加载历史期间的手动滚动优先。\n- 手机选中事项后先收栏再收紧顶栏，输入区保留事项名和「回主会话」。切换时保留私聊草稿和阅读位置。\n- Server 为助手标记的历史提问补齐引用明确的正式答复，并将跨事项答复交给助手判断。尊重手动解除的关联。",
+          "downloadURL": "https://github.com/YYYYYangjijjia/BotMeld/releases/download/ios-v0.8.1/BotMeld-0.8.1-131-iphoneos-unsigned.ipa",
+          "size": 1774316,
+          "sha256": "bae9798ee258631ea80f3966b453e96d5268338b9cc299bbb21e75a88622d3cc"
+        },
         {
           "version": "0.8.0",
           "buildVersion": "126",
