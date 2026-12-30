@@ -109,7 +109,7 @@
 1. 用 `GET /v1/requests?sessionId=...` 取入口待办。`scope=related` 取经手者和执行者的未结请求。`scope=history` 按最近一次变更序号增量取历史，支持 `after`。可按 `projectId`、`taskId`、`requestId` 过滤。通知跳转用 `sessionId`、`scope=history` 和 `requestId` 精确查当前状态。历史页过滤后即使为空，若 `more=true` 仍按返回的 `after` 继续。读取不唤醒模型。`path` 从执行会话到当前有权入口，`executorSession` 始终指向真实执行者。请求关联任务时还会给出 `taskId`、`taskVersion`、`run` 和范围。
 2. 用 `GET /v1/requests/counts` 取 `sessions`、`projects`、`total`。上述例子的两个 Worker 分别提问和审批，得到 Alice 2、项目 2、总计 2。缺项按 0 处理。无需自动展开 Worker。`GET /v1/inbox` 返回同一 `requestId`，`requestRevision` 用于答题，收件箱自己的 `revision` 只用于已读和通知回执。
 3. 入口卡片提交 `POST /v1/commands`。`sessionId` 填实际作答入口，服务端自行找到目标原生调用。`requestId`、`revision` 都从当前卡片取得。多题使用各自的题目 ID，只有 `allowOther` 为真才可提交选项之外的答案。批准、拒绝或取消必须显式选择本次申请支持的操作。
-   客户端收到成功回执或匹配的 `input.answered` 后，立即从待办和收件箱移除该 `requestId` 与 `revision` 对应的审批，并关闭对应弹窗。请求过期或版本失效也只移除旧版，后台继续同步。权限不足、超时等失败保留待办直至服务端确认。待办更新无需等待收件箱全部分页。
+   客户端收到成功回执或匹配的 `input.answered` 后，立即从待办和收件箱移除该 `requestId` 与 `revision` 对应的审批或提问，同步会话、项目和总角标。审批弹窗跟随该版本关闭，表单和输入框回答在发送时显示进度。旧工作区快照不得恢复已消除的角标，其他问题和独立核查仍保留。请求过期或版本失效也只移除旧版，后台继续同步。权限不足、超时等失败保留待办直至服务端确认。待办更新无需等待收件箱全部分页。
 4. 正常输入框处于“回复问题”状态时，使用 `POST /v1/messages` 和 `kind: "reply"`。只处理单题。省略请求 ID 时仅允许当前入口恰有一道可回答的问题，其他情况返回 `clarification_required`。离线草稿必须保留明确的请求 ID 和版本，重连时先核对。普通聊天不走答题接口。输入“好的”“批准”或转述某个决定都不会授权。
 5. 监听 `session.request`、`task.access` 及设备撤销事件。收到变更或重连时按事件游标补齐，并重查入口计数和卡片。权限变化时丢弃旧链接及缓存。审批原始 RPC、引擎原生线程编号和设备凭据都不交给客户端。所有配对端当前属于同一位用户，完整回放仅面向该用户。Bot 工具另按角色、委派和授权过滤。
 

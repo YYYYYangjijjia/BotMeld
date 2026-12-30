@@ -380,6 +380,34 @@ test('iOS shows the delegation chain and opens its pending decision from the rai
   assert.deepEqual(errors,[]);
 });
 
+test('iOS delegated question receipt clears the Bot badge and card while inbox sync stalls', async t => {
+  const s=await connected(t);
+  t.after(()=>s.server.close());
+  const {sessionId:a}=s.cmd('home','project',{projectId:'chain',name:'Review',coordinatorName:'Alice'});
+  const bob=s.cmd(a,'bot',{projectId:'chain',name:'Bob'});
+  await s.chat(a,'hello');
+  await until(()=>s.replies(a).at(-1)?.status==='complete');
+  const task=s.task(a,'review','personal',{ownerId:bob.memberId});
+  await until(()=>s.app.decisions.list(a).items.some(i=>i.taskId===task));
+  const phone=await phoneFixture(t,s);
+  const {page,errors}=await phone(375,667,'inkrose',false);
+  await page.locator('.mobile-record').filter({hasText:'Alice'}).first().tap();
+  const badge=page.locator('.phone-attention');
+  await badge.tap();
+  const sheet=page.locator('dialog[open]');
+  await sheet.locator('.question .choice').filter({hasText:'include'}).tap();
+  await stallAttentionSync(page);
+  await sheet.getByRole('button',{name:'提交回答'}).tap();
+  await sheet.waitFor({state:'hidden'});
+  await badge.waitFor({state:'hidden'});
+  assert.equal(await page.locator('main .request-item').count(),0);
+  assert.ok(!s.app.decisions.list(a).items.some(i=>i.taskId===task));
+  await page.locator('.phone-head').getByRole('button',{name:'返回',exact:true}).tap();
+  await page.locator('[data-phone-view=home]').waitFor();
+  assert.equal(await page.locator('.mobile-inbox.pending').count(),0);
+  assert.deepEqual(errors,[]);
+});
+
 test('iOS approval receipt dismisses the sheet and badge without waiting for inbox sync', async t => {
   const s = await connected(t);
   t.after(() => s.server.close());
