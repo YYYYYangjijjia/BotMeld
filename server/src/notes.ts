@@ -6,13 +6,15 @@ import type { Entry, State } from './store.ts';
 import type { Independent } from './independent.ts';
 import { localTool } from './work/tools.ts';
 import { coreBudget, coreText, Dreams } from './dreams.ts';
-import { membership, memoryTools, noteTitle, residentAccess, residentWorker, visibility, workerMemory, type Note } from './recall.ts';
+import { membership, memoryTools, noteTitle, privateNotebook, residentAccess, residentWorker, visibility, workerMemory, type Note } from './recall.ts';
 import { restricted } from './history.ts';
 
-// At most one member and one project scope. The serialized bound also
-// covers text with escaped control characters.
-const writeIds = (session: string, message: string, version: number) => {
-  const command = localId('tool', 'project-memory', session, message, version);
+// One reversible distribution per destination and human instruction version.
+// Keep the original command IDs for self and project writes, including retries.
+const writeIds = (session: string, message: string, version: number, workerId?: string) => {
+  const command = workerId
+    ? localId('tool', 'worker-memory', session, message, version, workerId)
+    : localId('tool', 'project-memory', session, message, version);
   return { command, memoryId: localId('note', command) };
 };
 type Proposal = {
@@ -24,6 +26,7 @@ type Proposal = {
   title?: string;
   projectId?: string;
   botId: string;
+  managerId?: string;
   epoch: number;
   text: string;
   target?: { memoryId: string; version: number };
@@ -99,6 +102,9 @@ export class Notes {
         CREATE TABLE IF NOT EXISTS memory_proposals(
           id TEXT PRIMARY KEY, session TEXT NOT NULL, data TEXT NOT NULL
         ) STRICT;
+        CREATE INDEX IF NOT EXISTS memory_proposal_source ON memory_proposals(
+          session,json_extract(data,'$.messageId'),json_extract(data,'$.sourceVersion')
+        );
         CREATE TABLE IF NOT EXISTS member_memory_undo(
           scope TEXT NOT NULL, id TEXT NOT NULL, proposal TEXT NOT NULL, previous TEXT NOT NULL,
           PRIMARY KEY(scope,id)
@@ -125,7 +131,17 @@ export class Notes {
     const row = this.ledger.db.prepare('SELECT data FROM memory_proposals WHERE id=? AND session=?').get(id, session);
     return row && JSON.parse(String(row.data));
   }
+  private proposals(session: string, message: string, version: number): Proposal[] {
+    return this.ledger.db.prepare(`SELECT data FROM memory_proposals WHERE session=?
+      AND json_extract(data,'$.messageId')=? AND json_extract(data,'$.sourceVersion')=? ORDER BY rowid`)
+      .all(session, message, version).map(row => JSON.parse(String(row.data)));
+  }
   private available(m: Member, p: Proposal) {
+    if (p.managerId) {
+      const worker = this.ledger.lookup(p.botId);
+      return p.managerId === m.id && !!worker && privateNotebook(m, worker) &&
+        (p.status !== 'pending' || !worker.archived);
+    }
     if ((m.role === 'worker' && (!p.self || !residentWorker(m))) || m.quick || m.departure || m.archived || m.id !== p.botId ||
         (m.scope.kind === 'project' ? m.scope.id !== p.projectId : !p.self || p.projectId !== undefined)) return false;
     try {
@@ -156,15 +172,15 @@ export class Notes {
     if (!m || m.quick || (m.role === 'worker' && !residentWorker(m))) return [];
     return messages.flatMap(msg => {
       if (msg.source !== 'user' || msg.withdrawn) return [];
-      const p = this.proposal(session, writeIds(session, msg.id, msg.version).command);
-      if (!p || !this.available(m, p)) return [];
-      const scope = this.scope(p);
-      const previous = p.status === 'pending' && p.target ? this.previous(scope, p.target) : undefined;
-      const outdated = p.status === 'pending' && !!p.target && !previous;
-      const current = p.self && p.status === 'saved' ? this.previous(scope, this.saved(p)) !== undefined : undefined;
-      // An older client would otherwise show a personal draft as a project write.
-      return [{ ...p, projectId: p.self ? undefined : p.projectId, previous, outdated, ...(current !== undefined && {current}),
-        ...(outdated && {title: undefined}), text: outdated ? '' : p.text }];
+      return this.proposals(session, msg.id, msg.version).filter(p => this.available(m, p)).map(p => {
+        const scope = this.scope(p);
+        const previous = p.status === 'pending' && p.target ? this.previous(scope, p.target) : undefined;
+        const outdated = p.status === 'pending' && !!p.target && !previous;
+        const current = p.self && p.status === 'saved' ? this.previous(scope, this.saved(p)) !== undefined : undefined;
+        // An older client would otherwise show a personal draft as a project write.
+        return { ...p, projectId: p.self ? undefined : p.projectId, previous, outdated, ...(current !== undefined && {current}),
+          ...(outdated && {title: undefined}), text: outdated ? '' : p.text };
+      });
     });
   }
   // A single undo snapshot exists only until the next write, including device
@@ -230,6 +246,8 @@ export class Notes {
       }, 'user');
       if (approving) this.apply(p, at);
       if (undo && !this.undo(p, at)) stale();
+      if (p.managerId && (approving || undo))
+        store.append(this.ledger.member(p.botId).sessionId, { type: 'session.memory', scope, memoryId, status });
       // Confirm only the immutable draft. A second device cannot rewrite or revive it.
       db.prepare('UPDATE memory_proposals SET data=? WHERE id=?').run(JSON.stringify({ ...p, status, text: '', title: undefined }), p.id);
       store.finish(id, { value: { sessionId, id } });
@@ -244,17 +262,19 @@ export class Notes {
     const { db, store } = this.ledger;
     return localTool(
       'memory_write',
-      'Save a requested fact or preference. scope=self for this Bot or resident Worker in direct chat. Only project Bots may write shared decisions. For edits pass memoryId and version from memory_read. Use review=true for suggestions or uncertainty. Only saved means written. On pending use the confirmation card. No secrets or grants.',
+      'Save a human-requested fact or preference. scope=self for this member. Only project Bots may use project. A private assistant can use scope=worker and exact workerId for one note per requested active resident per direct human message. Check memory_index first, never mix subjects. For edits pass memoryId and version from memory_read. Use review=true for suggestions or doubt. Only saved means written. Pending requires confirmation. No secrets or grants.',
       {
-        scope: { type: 'string', enum: ['self', 'project'] },
+        scope: { type: 'string', enum: ['self', 'project', 'worker'] },
+        workerId: { type: 'string', description: 'Only with scope=worker, exact ID from work_list.workers.' },
         title: { type: 'string', maxLength: 48, description: 'Optional short title for self memory only.' },
         text: { type: 'string', maxLength: 1200 }, review: { type: 'boolean' },
         memoryId: { type: 'string' }, version: { type: 'integer', minimum: 1 },
       },
       ['text'],
       async (args, signal) => {
-        if (args.scope !== undefined && args.scope !== 'project' && args.scope !== 'self')
-          throw new Fault('invalid_scope', 400);
+        if ((args.scope !== undefined && args.scope !== 'project' && args.scope !== 'self' && args.scope !== 'worker') ||
+            (args.scope === 'worker') !== (args.workerId !== undefined)) throw new Fault('invalid_scope', 400);
+        const workerId = args.scope === 'worker' ? safeId(args.workerId) : undefined;
         const context = () => {
           const bot = this.ledger.actor(state.id);
           const turn = state.active;
@@ -277,13 +297,18 @@ export class Notes {
           if (source.indirect || source.ref.sessionId !== state.id || source.turnId !== turn.turnId)
             throw new Fault('explicit_intent_required', 403);
           const projectId = bot.scope.kind === 'project' ? bot.scope.id : undefined;
+          if (workerId) {
+            const target = this.ledger.lookup(workerId);
+            if (!target || target.archived || !privateNotebook(bot, target)) throw new Fault('memory_unavailable', 403);
+            return { botId: workerId, managerId: bot.id, projectId, self: true, epoch: 0, source };
+          }
           // Pre-upgrade project tools omitted scope. Never infer a project for a global Bot.
           const self = bot.role === 'worker' || args.scope === 'self' || (!projectId && args.scope === undefined);
           if (!self && !projectId) throw new Fault('invalid_scope', 400);
           return { botId: bot.id, projectId, self, epoch: membership(this.ledger, bot), source };
         };
         const original = context();
-        const { source, projectId, botId, self } = original;
+        const { source, projectId, botId, self, managerId } = original;
         const text = inputText(args.text, 1200).trim();
         if (!self && args.title !== undefined) throw new Fault('invalid_scope', 400);
         const title = args.title === undefined ? undefined : shortTitle(args.title);
@@ -319,11 +344,11 @@ export class Notes {
         return store.transaction(() => {
           if (digest(context()) !== digest(original)) throw new Fault('stale_turn', 409);
           const { messageId, version } = source.ref;
-          const { command } = writeIds(state.id, messageId, version);
+          const { command } = writeIds(state.id, messageId, version, workerId);
           const { scope, sid } = this.target(self ? { botId } : { projectId });
           const receipt = store.reserve(command, state.id, digest([scope, botId, text, ...(title ? [title] : []), ...(target ? [target] : [])]));
           const draft: Proposal = {
-            id: command, messageId, sourceVersion: version, projectId, botId, epoch: original.epoch,
+            id: command, messageId, sourceVersion: version, projectId, botId, managerId, epoch: original.epoch,
             ...(self && { self: true }), title, text, target, status: approved ? 'saved' : 'pending',
           };
           const saved = this.saved(draft);
@@ -345,13 +370,17 @@ export class Notes {
                 ...(self && { proposalId: command, status: 'saved' }),
               });
               this.apply(draft, at);
+              if (managerId) store.append(state.id, {
+                type:'session.memory', scope, memoryId:saved.memoryId, botId, proposalId:command, status:'saved',
+              });
             } else {
               store.append(state.id, { type: 'session.memory', scope, proposalId: command, status: 'pending' });
             }
             store.finish(command, { value: { sessionId: state.id, id: command } });
             if (!approved) return { status: 'pending', proposalId: command };
           }
-          return { status: 'saved', ...saved, visibility: self ? 'self' : 'project', core: false };
+          return { status: 'saved', ...saved, visibility: workerId ? 'worker' : self ? 'self' : 'project',
+            ...(workerId && { workerId }), core: false };
         });
       },
     );
@@ -360,14 +389,14 @@ export class Notes {
   project({ sessionId, event, at }: Entry) {
     if (event.type !== 'input.withdrawn' && event.type !== 'input.edited') return;
     const member = this.ledger.actor(sessionId);
-    const { memoryId, command } = writeIds(sessionId, String(event.messageId), Number(event.version) - 1);
-    const p = this.proposal(sessionId, command);
-    this.ledger.db.prepare('DELETE FROM memory_proposals WHERE id=? AND session=?').run(command, sessionId);
-    if (p?.self) {
-      if (p.status === 'saved' && this.undo(p, at))
-        this.ledger.store.append(sessionId, { type: 'session.memory', scope: this.scope(p),
-          memoryId: this.saved(p).memoryId, removed: !p.target });
-      return;
+    const source = String(event.messageId), version = Number(event.version) - 1;
+    const { memoryId } = writeIds(sessionId, source, version);
+    for (const p of this.proposals(sessionId, source, version)) {
+      this.ledger.db.prepare('DELETE FROM memory_proposals WHERE id=? AND session=?').run(p.id, sessionId);
+      if (p.self && p.status === 'saved' && this.undo(p, at))
+        this.ledger.store.append(p.managerId ? this.ledger.member(p.botId).sessionId : sessionId, {
+          type: 'session.memory', scope: this.scope(p), memoryId: this.saved(p).memoryId, removed: !p.target,
+        });
     }
     if (member?.scope.kind !== 'project' || member.role !== 'bot') return;
     const scope = 'project:' + member.scope.id;

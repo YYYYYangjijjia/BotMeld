@@ -28,7 +28,7 @@ function tools(app: Runtime, session: string) {
   const signal = new AbortController().signal;
   return {
     index: async (args = {}) =>
-      (JSON.parse(await index!.run(args, signal)) as { items: { preview: string; handle: string }[] }).items,
+      (JSON.parse(await index!.run(args, signal)) as { items: { preview: string; handle: string; source?: {memberId:string;name:string;archived:boolean} }[] }).items,
     read: async (handle: string) => JSON.parse(await read!.run({ handle }, signal)).text,
     state,
   };
@@ -781,7 +781,7 @@ test('installation reset runs once and preserves subsequent edits and existing n
   assert.equal(app.notes.list(alice).items[0]!.text,'retained');
 });
 
-test('resident personal memory survives reuse without sharing with siblings, owner or task organizer', async t => {
+test('private members find shared notebooks with their own results first, keeping tasks and hidden notes local', async t => {
   const { app, l, cmd, worker, task } = team(t);
   cmd('alice', 'bot', { name: 'Alice' });
   const first = cmd('alice', 'worker', { name: 'A' });
@@ -799,23 +799,134 @@ test('resident personal memory survives reuse without sharing with siblings, own
   assert.throws(() => app.notes.save({ ...subject, id: 'try', action: 'dream' }), /invalid_scope/);
   const caller = tools(app, first.sessionId);
   const previews = async (session: string) => (await tools(app, session).index()).map(r => r.preview);
-  assert.deepEqual(await previews(first.sessionId), ['A']);
-  assert.deepEqual(await previews(second.sessionId), ['B']);
-  assert.deepEqual(await previews('alice'), ['owner']);
+  assert.deepEqual(await previews(first.sessionId), ['A', 'B', 'owner']);
+  assert.deepEqual(await previews(second.sessionId), ['B', 'A', 'owner']);
+  assert.deepEqual(await previews('alice'), ['owner', 'B', 'A']);
+  const [owner] = await caller.index({ memberId:'alice' });
+  assert.equal(await caller.read(owner!.handle), 'owner');
+  const manager = tools(app, 'alice');
+  const [fromSibling] = await caller.index({ memberId:second.workerId });
+  assert.equal(await caller.read(fromSibling!.handle), 'B');
+  assert.deepEqual((await manager.index({ memberId:first.workerId })).map(r=>r.preview), ['A']);
+  assert.equal(app.notes.list(alice).items[0]!.readCount, 0);
+  assert.equal(app.notes.list({ botId:second.workerId }).items[0]!.readCount, 0);
   const [hit] = await caller.index();
   assert.equal(await caller.read(hit!.handle), 'A');
   await assert.rejects(tools(app, second.sessionId).read(hit!.handle), /memory_unavailable/);
   const m = l.member(first.workerId!);
   l.store.transaction(() => l.putMember({ ...m, pinned: false, resident: true }));
-  assert.deepEqual(await previews(first.sessionId), ['A']);
+  assert.deepEqual(await previews(first.sessionId), ['A', 'B', 'owner']);
   const taskId = task('alice', 'Research', 'Read', { workerId: first.workerId });
   assert.equal(worker(taskId).id, first.workerId);
   caller.state.active!.taskId = taskId;
   app.notes.save({ ...subject, taskId, text: 'temporary', visibility: 'scope' });
-  assert.deepEqual((await caller.index()).map(r => r.preview).sort(), ['A', 'temporary']);
+  assert.deepEqual((await caller.index()).map(r => r.preview).sort(), ['A', 'B', 'owner', 'temporary']);
+  assert.deepEqual(await previews('alice'), ['owner', 'B', 'A']);
+  assert.deepEqual(await previews(second.sessionId), ['B', 'A', 'owner']);
   caller.state.active!.taskId = 'other';
   await assert.rejects(caller.read(hit!.handle), /memory_unavailable/);
+  await assert.rejects(caller.read(owner!.handle), /memory_unavailable/);
+  await assert.rejects(caller.read(fromSibling!.handle), /memory_unavailable/);
   assert.deepEqual(view().items.map(n => n.text).sort(), ['A', 'hidden']);
+});
+
+test('archived notebook references recheck current membership, note visibility and origin on full reads', async t => {
+  const {app, cmd, l, state} = team(t);
+  cmd('alice','bot',{name:'Alice'});
+  cmd('bob','bot',{name:'Bob'});
+  const first = cmd('alice', 'worker', { name: 'A' });
+  const second = cmd('alice', 'worker', { name: 'B' });
+  const m = l.member(first.workerId!);
+  const {memoryId} = app.notes.save({ botId:m.id, text:'Ledger A', visibility:'scope' });
+  await app.command({kind:'archive',id:'archive-A',sessionId:m.sessionId});
+  assert.equal(state(m.sessionId)?.archived, true);
+  const manager = tools(app, 'alice');
+  const sibling = tools(app, second.sessionId);
+  const [archived] = await manager.index({memberId:m.id});
+  assert.deepEqual(archived?.source, {memberId:m.id, name:'A', archived:true});
+  assert.equal(await manager.read(archived!.handle), 'Ledger A');
+  const [shared] = await sibling.index({query:'Ledger'});
+  assert.equal(await sibling.read(shared!.handle), 'Ledger A');
+  assert.equal(state(m.sessionId)?.archived, true);
+  assert.deepEqual(await tools(app,'bob').index(), []);
+  await assert.rejects(tools(app,'bob').index({memberId:m.id}),/memory_unavailable/);
+  await assert.rejects(manager.index({memberId:m.id,projectId:'x'}),/invalid_scope/);
+  const p = cmd('alice','project',{...project,name:'Project'});
+  await assert.rejects(tools(app,p.sessionId).index({memberId:m.id}),/invalid_scope/);
+  app.notes.save({botId:m.id,memoryId,version:1,visibility:'human',text:'Hidden'});
+  await assert.rejects(manager.read(archived!.handle), /stale_memory/);
+  assert.deepEqual(await sibling.index(), []);
+  l.store.transaction(()=>l.putMember({...l.member(m.id),managerId:'bob'}));
+  await assert.rejects(sibling.read(shared!.handle), /memory_unavailable/);
+  await assert.rejects(manager.index({memberId:m.id}), /memory_unavailable/);
+});
+
+test('one direct request can distribute notes with independent receipts, confirmation and undo', async t => {
+  const {app,cmd,server,admin,state,replies} = await connected(t);
+  t.after(()=>server.close());
+  const sessionId = cmd('alice','bot',{name:'Alice'}).sessionId;
+  const a = cmd(sessionId,'worker',{name:'A'}).workerId!;
+  const b = cmd(sessionId,'worker',{name:'B'}).workerId!;
+  const messageId = 'organize';
+  const text = '请将 A、B 的事项分别写到对应成员记忆，B 的先给我确认。';
+  await request(admin,'/messages',{sessionId,id:messageId,text});
+  await until(() => !state(sessionId)?.active && replies(sessionId).length > 0);
+  const manager = tools(app,sessionId);
+  const writer = app.notes.writer(manager.state,()=>({
+    ref:{sessionId,messageId,version:1},device:'phone',turnId:'turn1',indirect:false,text,
+  }));
+  const run = (workerId:string, review=false) => writer.run({scope:'worker',workerId,text:'entry '+workerId, review},new AbortController().signal);
+  const save = await run(a);
+  assert.equal(JSON.parse(save).workerId,a);
+  assert.equal(await run(a),save);
+  assert.equal(JSON.parse(await run(b,true)).status,'pending');
+  const feed = () => timeline(app,sessionId,0,80).memoryProposals!;
+  const notes = (botId:string) => app.notes.list({botId}).items;
+  assert.deepEqual(feed().map(p=>[p.managerId,p.botId,p.status]),[['alice',a,'saved'],['alice',b,'pending']]);
+  assert.equal(notes('alice').length,0);
+  assert.equal(notes(a).length,1);
+  assert.equal(notes(b).length,0);
+  const resolve = (i:number,decision:string) => request(admin,'/memory',{
+    action:'memoryProposal',sessionId,id:'action'+i+decision,proposalId:feed()[i]!.id,decision,
+  });
+  await resolve(1,'approve');
+  await resolve(1,'approve');
+  assert.equal(notes(b).length,1);
+  assert.equal(notes(b)[0]!.text,'entry '+b);
+  await resolve(0,'undo');
+  assert.equal(notes(a).length,0);
+  assert.equal(notes(b).length,1);
+  assert.equal(JSON.parse(await run(a)).status,'undone');
+  await request(admin,'/messages',{id:'retract',kind:'withdraw',sessionId,messageId,version:1});
+  assert.equal(notes(a).length + notes(b).length,0);
+  assert.deepEqual(feed(),[]);
+});
+
+test('only direct managers can distribute notes, never to a project, temporary, foreign or archived worker', async t => {
+  const {app,cmd,task,worker} = team(t);
+  cmd('alice','bot',{name:'Alice'});
+  cmd('bob','bot',{name:'Bob'});
+  const p = cmd('alice','project',{...project,name:'Study'});
+  const w = cmd('alice','worker',{name:'A'});
+  const b = cmd('bob','worker',{name:'B'});
+  const projectWorker = cmd(p.sessionId,'worker',{name:'project'});
+  const temporary = worker(task('alice','temporary'));
+  const write = (sessionId:string,workerId?:string,indirect=false,scope='worker') => {
+    const caller=tools(app,sessionId);
+    return app.notes.writer(caller.state,()=>({
+      ref:{sessionId,messageId:'request',version:1},device:'phone',turnId:'turn1',indirect,text:'请保存',
+    })).run({scope,workerId,text:'note'},new AbortController().signal);
+  };
+  await assert.rejects(write('alice',w.workerId,true),/explicit_intent_required/);
+  await assert.rejects(write('alice',w.workerId,false,'self'),/invalid_scope/);
+  await assert.rejects(write('alice'),/invalid_scope/);
+  for(const target of [temporary.id,projectWorker.workerId,b.workerId,'missing'])
+    await assert.rejects(write('alice',target),/memory_unavailable/);
+  await assert.rejects(write(w.sessionId,w.workerId),/memory_unavailable/);
+  await assert.rejects(write(p.sessionId,projectWorker.workerId),/memory_unavailable/);
+  await app.command({kind:'archive',id:'archive-A',sessionId:w.sessionId});
+  await assert.rejects(write('alice',w.workerId),/memory_unavailable/);
+  assert.deepEqual(app.notes.list({botId:w.workerId}).items, []);
 });
 
 test('a foreign project assignment cannot retrieve or write a resident Worker’s personal notes', async t => {

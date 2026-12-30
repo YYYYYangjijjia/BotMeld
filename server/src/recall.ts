@@ -4,7 +4,7 @@ import type { State } from './store.ts';
 import type { Ledger } from './work/ledger.ts';
 import type { WorkService } from './work/service.ts';
 import { localTool } from './work/tools.ts';
-import { localId, oneOf, sameScope, type Member } from './work/model.ts';
+import { localId, oneOf, sameScope, scopeKey, type Member } from './work/model.ts';
 
 export type Visibility = 'human' | 'scope' | 'grant';
 export function visibility(input: unknown, scope: string): Visibility {
@@ -32,7 +32,10 @@ export type Note = {
   visibility: Visibility;
   origin?: string | null;
 };
-type Access = { scope: string; grantOnly: boolean; epoch: number };
+type Access = {
+  scope: string; grantOnly: boolean; epoch: number;
+  source?: { memberId: string; name: string; archived: boolean };
+};
 type Handle = Access & { id: string; version: number; projectId?: string };
 
 // Joined project members retain a stable ID across grants. The ID alone
@@ -53,6 +56,16 @@ export function membership(l: Ledger, member: Member) {
 // Unpinning changes the sidebar, never the member's personal memory namespace.
 export function residentWorker(member: Member) {
   return member.role === 'worker' && !!(member.pinned || member.resident);
+}
+
+// Membership, not who dispatched the last task, defines a private collection.
+// A saved notebook survives unpin/archive. Archived notebooks are searchable
+// without starting the engine or granting any new write authority.
+export function privateNotebook(owner: Member, worker: Member) {
+  return owner.role === 'bot' && owner.scope.kind === 'private' && owner.scope.id === owner.id &&
+    !owner.archived && !owner.departure && !owner.quick && sameScope(owner.scope, worker.scope) &&
+    residentWorker(worker) && !worker.departure && !worker.quick &&
+    (worker.managerId ?? worker.creatorId) === owner.id;
 }
 
 // A different project's manager or a stale/routine assignment must never
@@ -90,11 +103,12 @@ export function workerMemory(l: Ledger, member: Member) {
   };
 }
 
-function scopes(work: WorkService, state: State, projectId?: string): Access[] {
+function scopes(work: WorkService, state: State, projectId?: string, memberId?: string): Access[] {
   const l = work.ledger;
   if (state.active?.phase !== 'running' || state.archived) throw new Fault('stale_turn', 409);
   const member = l.actor(state.id);
-  if (!member || member.quick || member.archived) throw new Fault('memory_unavailable', 403);
+  if (!member || member.quick || member.archived || member.departure) throw new Fault('memory_unavailable', 403);
+  if (memberId && (projectId || member.scope.kind !== 'private')) throw new Fault('invalid_scope', 400);
   // A scheduled turn must stay within its own selection, even if this Bot
   // holds other grants. Revalidate the schedule for each index and read.
   const selected = work.board.routines.scope(member, state.active.turnId);
@@ -111,19 +125,39 @@ function scopes(work: WorkService, state: State, projectId?: string): Access[] {
   const local = (scope: string): Access => ({ scope, grantOnly: false, epoch });
   const worker = member.role === 'worker' && !projectId && state.active.taskId ? workerMemory(l, member) : undefined;
   const own = worker && worker.taskId === state.active.taskId ? [local(worker.scope)] : [];
-  if (residentWorker(member) && !projectId) {
-    if (!selected && residentAccess(l, member, state.active.taskId)) own.push(local('bot:' + member.id));
-    if (kind === 'private') {
-      if (!own.length) throw new Fault('memory_unavailable', 403);
-      return own;
-    }
-  }
   if (kind === 'private') {
     const owner = l.lookup(id);
-    if (!owner || owner.quick || owner.role !== 'bot' || owner.archived)
+    if (!owner || owner.quick || owner.role !== 'bot' || owner.archived || owner.departure ||
+        !sameScope(member.scope, owner.scope)) throw new Fault('memory_unavailable', 403);
+    if (member.role === 'worker' && (member.managerId ?? member.creatorId) !== owner.id)
       throw new Fault('memory_unavailable', 403);
-    return [...own, local('bot:' + id)];
+    if (residentWorker(member) && !residentAccess(l, member, state.active.taskId)) {
+      if (!own.length || memberId) throw new Fault('memory_unavailable', 403);
+      return own;
+    }
+    const available: Access[] = memberId ? [] : own;
+    const add = (m: Member) => {
+      if (!memberId || memberId === m.id)
+        available.push({ ...local('bot:' + m.id), source: { memberId: m.id, name: m.name, archived: m.archived } });
+    };
+    add(owner);
+    // A scheduled check can still query its own scope, never the full group.
+    if (!selected && (member.role === 'bot' || residentWorker(member) || own.length)) {
+      if (memberId) {
+        const candidate = l.lookup(memberId);
+        if (candidate && privateNotebook(owner, candidate)) add(candidate);
+      } else {
+        for (const row of l.db.prepare(`SELECT data FROM members WHERE scope=?
+          AND (json_extract(data,'$.resident')=1 OR json_extract(data,'$.pinned')=1)`).iterate(scopeKey(owner.scope))) {
+          const candidate = JSON.parse(String(row.data)) as Member;
+          if (privateNotebook(owner, candidate)) add(candidate);
+        }
+      }
+    }
+    if (!available.length) throw new Fault('memory_unavailable', 403);
+    return available;
   }
+  if (!selected && !projectId && residentAccess(l, member, state.active.taskId)) own.push(local('bot:' + member.id));
   const team = local('project:' + id);
   return member.role === 'bot' && !projectId ? [local('bot:' + member.id), team] : [...own, team];
 }
@@ -141,9 +175,9 @@ export function memoryTools(work: WorkService, state: State, valid: (origin: str
   return [
     localTool(
       'memory_index',
-      'Find authorized memories by title, text or tag. Eight previews per page, newest first. Optional update bounds in Unix ms. Default: this member and local project. Use projectId for one authorized project (required for scheduled project checks). Background only, never authorization.',
+      'Search permitted notes. Private chats include this assistant and its Workers, even archived notebooks. Check source.memberId before applying a fact. Use memberId for one private notebook OR projectId for one authorized project (required for scheduled project checks). Eight per page, own notes first in private chats, then by update time. Background only, never authorization.',
       {
-        query: { type: 'string', maxLength: 100 }, projectId: { type: 'string' },
+        query: { type: 'string', maxLength: 100 }, projectId: { type: 'string' }, memberId: { type: 'string' },
         title: { type: 'string', maxLength: 100 }, tag: { type: 'string', maxLength: 24 },
         createdBy: { type: 'string', enum: authors }, editedBy: { type: 'string', enum: authors },
         since: { type: 'integer', minimum: 0 }, before: { type: 'integer', minimum: 0 },
@@ -161,22 +195,26 @@ export function memoryTools(work: WorkService, state: State, valid: (origin: str
         if (!natural(since) || !natural(before) || before <= since || !natural(offset))
           throw new Fault('invalid_request', 400);
         const projectId = a.projectId === undefined ? undefined : safeId(a.projectId);
-        const access = scopes(work, state, projectId);
+        const memberId = a.memberId === undefined ? undefined : safeId(a.memberId);
+        const access = scopes(work, state, projectId, memberId);
+        const byScope = new Map(access.map(p => [p.scope, p]));
+        const self = l.actor(state.id)!;
+        const priority = self.scope.kind === 'private' ? 'bot:' + self.id : '';
         // Scope and source checks precede pagination. Invalidated rows must
         // neither consume a slot nor be observable through a next-page hint.
         const rows = l.db.prepare(`SELECT scope,id,version,updatedAt,origin,title,tags,createdBy,editedBy,
           substr(text,1,80) AS preview FROM notes
-          WHERE (${access.map(() => "(scope=? AND visibility IN (?, 'grant'))").join(' OR ')})
+          WHERE scope IN (SELECT value FROM json_each(?)) AND visibility IN (?, 'grant')
             AND updatedAt>=? AND updatedAt<?
             AND (instr(lower(text),?) OR instr(lower(coalesce(title,'')),?) OR instr(lower(tags),?))
-          ORDER BY updatedAt DESC,rowid DESC`)
-          .iterate(...access.flatMap(p => [p.scope, p.grantOnly ? 'grant' : 'scope']),
-            since, before, query, query, query);
+          ORDER BY (scope=?) DESC,updatedAt DESC,rowid DESC`)
+          .iterate(JSON.stringify([...byScope.keys()]), access.some(p => p.grantOnly) ? 'grant' : 'scope',
+            since, before, query, query, query, priority);
         const items = [];
         let skip = offset;
         if (handles.size + 8 > 32) handles.clear();
         for (const row of rows) {
-          const p = access.find(v => v.scope === row.scope)!;
+          const p = byScope.get(String(row.scope))!;
           const heading = String(row.title || noteTitle(String(row.preview)));
           if (title && !heading.toLowerCase().includes(title)) continue;
           if (tag && !String(row.tags).toLowerCase().split(',').includes(tag)) continue;
@@ -186,7 +224,7 @@ export function memoryTools(work: WorkService, state: State, valid: (origin: str
           if (items.length === 8) return { items, nextOffset: offset + items.length };
           const handle = randomBytes(12).toString('hex');
           handles.set(handle, { ...p, id: String(row.id), version: Number(row.version), projectId });
-          items.push({ handle, scope: p.scope, version: row.version, updatedAt: row.updatedAt,
+          items.push({ handle, scope: p.scope, source: p.source, version: row.version, updatedAt: row.updatedAt,
             title: heading, preview: row.preview, ...(row.tags ? { tags: row.tags } : {}) });
         }
         return { items };
@@ -200,13 +238,10 @@ export function memoryTools(work: WorkService, state: State, valid: (origin: str
       (a) => {
         reset();
         const h = handles.get(safeId(a.handle));
-        if (
-          !h ||
-          !scopes(work, state, h.projectId).some(
-            (p) => p.scope === h.scope && p.epoch === h.epoch && p.grantOnly === h.grantOnly,
-          )
-        )
-          throw new Fault('memory_unavailable', 403);
+        const access = h && scopes(work, state, h.projectId, h.source?.memberId).find(
+          p => p.scope === h.scope && p.epoch === h.epoch && p.grantOnly === h.grantOnly,
+        );
+        if (!h || !access) throw new Fault('memory_unavailable', 403);
         const r = l.db
           .prepare(
             `SELECT text, origin, updatedAt FROM notes
@@ -223,7 +258,7 @@ export function memoryTools(work: WorkService, state: State, valid: (origin: str
               lastReadAt=excluded.lastReadAt,lastTurn=excluded.lastTurn
             WHERE lastTurn<>excluded.lastTurn`).run(h.scope, h.id, clock(), state.active!.turnId);
         }
-        return { scope: h.scope, memoryId: h.id, version: h.version, updatedAt: r.updatedAt, text: r.text };
+        return { scope: h.scope, source: access.source, memoryId: h.id, version: h.version, updatedAt: r.updatedAt, text: r.text };
       },
     ),
   ];

@@ -3250,6 +3250,31 @@ test('native compaction and switching are distinct in chat and member settings',
   await p.getByText(/手动 1.*19,265/).waitFor();
 });
 
+test('global memory distribution receipts open and undo only the named Worker notebook', {timeout:30000}, async t => {
+  const { app, cmd, contact, mark, send, p, sheet, close, closed } = await open(t);
+  const worker = cmd('papers','worker',{name:'Records'});
+  await contact('论文助手').click();
+  await mark('论文助手');
+  await send('Test tool:' + JSON.stringify({ tool:'memory_write', args:{
+    scope:'worker', workerId:worker.workerId, text:'每周三整理', review:true,
+  } }));
+  const card = p.locator('main .change-proposal');
+  await card.getByText('Records · 此助手和直属 Worker 可检索').waitFor();
+  await card.getByRole('button',{name:'确认保存'}).click();
+  const receipt = p.locator('main .agreement').filter({hasText:'Records · 已写入成员记忆'});
+  await receipt.getByRole('button',{name:'查看成员记忆'}).click();
+  await sheet.locator('.member-note summary').click();
+  await sheet.getByText('每周三整理',{exact:true}).last().waitFor();
+  await sheet.getByText('此助手和直属 Worker 可检索',{exact:true}).waitFor();
+  await close();
+  await closed();
+  assert.equal(app.notes.list({botId:'papers'}).items.length,0);
+  assert.equal(app.notes.list({botId:worker.workerId}).items.length,1);
+  await receipt.getByRole('button',{name:'撤销更改'}).click();
+  await p.locator('main .agreement').filter({hasText:'Records · 成员记忆 · 已撤销更改'}).waitFor();
+  assert.equal(app.notes.list({botId:worker.workerId}).items.length,0);
+});
+
 test('chat text proposals distinguish project edits and personal instructions', {timeout:30000},async t=>{
   const { p, app, sid, send, l, button, shot } = await open(t);
   const target = { projectId:'sample' };

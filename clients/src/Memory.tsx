@@ -7,6 +7,7 @@ import { Empty, Field, Icon, Loading, Time } from './shared.tsx';
 import { ModelPicker } from './Preferences.tsx';
 import type { Choice } from './presets.ts';
 import { MemberMemories, NoteInfo } from './MemberMemories.tsx';
+import { memberAudience } from './memoryAudience.ts';
 import './memory.css';
 
 type Note = Results['memory']['items'][number];
@@ -25,15 +26,12 @@ const status = translated({
   failed: '整理未完成，请检查 Codex 登录和用量',
 });
 
-function useLabels(worker: boolean | 'resident' = false) {
+function useLabels(worker: boolean | string = false) {
   const { project, bot, home } = useUI();
   return {
     human: tr('仅自己可见'),
-    scope: worker === 'resident' ? tr('仅此成员可检索') : worker ? tr('仅本次任务可检索') : project
-      ? tr('项目成员可检索')
-      : bot?.scope.kind === 'private'
-        ? home.workerResidency ? tr('此助手和临时 Worker 可检索') : tr('此助手和私有 Worker 可检索')
-        : tr('仅此成员可检索'),
+    scope: typeof worker === 'string' ? memberAudience(home, home.members.find(m => m.id === worker))
+      : worker ? tr('仅本次任务可检索') : project ? tr('项目成员可检索') : memberAudience(home, bot),
     grant: tr('项目成员和获授权的全局助手可检索'),
   };
 }
@@ -43,7 +41,7 @@ function Visibility({
   change,
   disabled,
 }: {
-  worker?: boolean | 'resident';
+  worker?: boolean | string;
   value: Note['visibility'];
   change: (v: Note['visibility']) => void;
   disabled: boolean;
@@ -336,7 +334,7 @@ export function Memory({ worker }: { worker?: { botId: string; taskId?: string }
   const changed =
     note && !notes?.some((r) => r.id === note.id && r.version === note.version && r.source?.valid !== false);
   const locked = busy || !online;
-  const audience = worker && !worker.taskId ? 'resident' : !!worker;
+  const audience = worker && !worker.taskId ? worker.botId : !!worker;
   const labels = useLabels(audience);
   const save = async (p: Params) => {
     await api.post('saveMemory', { ...subject, ...p });
