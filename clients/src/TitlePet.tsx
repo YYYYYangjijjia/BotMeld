@@ -1,7 +1,13 @@
 import { useId, useEffect, useRef, type RefObject } from 'react';
-import { impact, clearImpacts } from './petImpact.ts';
+import { impact, clearImpacts, petFlash } from './petImpact.ts';
 import { tr } from './locale.ts';
 import { advance, clamp, fling, hop, motion, overlaps, park, pull, rebound, sidestep, type Track } from './titlePhysics.ts';
+
+export function PetHeart() {
+  return <svg width="10" height="10" viewBox="0 0 16 16" fill="#f472b6">
+    <path d="M8 14.2s-5.7-3.6-7.1-6.9C-.1 4.9 1.3 2 4.1 2c1.7 0 3 .9 3.9 2.2C8.9 2.9 10.2 2 11.9 2c2.8 0 4.2 2.9 3.2 5.3C13.7 10.6 8 14.2 8 14.2Z" />
+  </svg>;
+}
 
 type Props = {
   bar: RefObject<HTMLDivElement | null>;
@@ -100,9 +106,7 @@ export function TitlePet({ bar, island }: Props) {
           zZz
         </span>
         <span className="pet-pop" aria-hidden="true">
-          <svg width="10" height="10" viewBox="0 0 16 16" fill="#f472b6">
-            <path d="M8 14.2s-5.7-3.6-7.1-6.9C-.1 4.9 1.3 2 4.1 2c1.7 0 3 .9 3.9 2.2C8.9 2.9 10.2 2 11.9 2c2.8 0 4.2 2.9 3.2 5.3C13.7 10.6 8 14.2 8 14.2Z" />
-          </svg>
+          <PetHeart/>
           <svg width="10" height="10" viewBox="0 0 16 16" fill="var(--accent)">
             <path d="M9.4 1.2 2.8 9h4.6l-1 5.8L13.2 7H8.6l.8-5.8Z" />
           </svg>
@@ -258,17 +262,7 @@ function attach(
     pop.dataset.kind = kind;
     pop.toggleAttribute('data-left', dir > 0);
     flash?.cancel();
-    flash = pop.animate(
-      reduced
-        ? [{ opacity: 1 }, { opacity: 1 }, { opacity: 0 }]
-        : [
-            { opacity: 0, transform: 'translateY(3px) scale(.55)' },
-            { opacity: 1, transform: 'translateY(-1px) scale(1.12)', offset: 0.2 },
-            { opacity: 1, transform: 'translateY(-3px)', offset: 0.72 },
-            { opacity: 0, transform: 'translateY(-4px) scale(.92)' },
-          ],
-      820,
-    );
+    flash = petFlash(pop,reduced);
   }
   function boost(dir: number) {
     strike('x', dir);

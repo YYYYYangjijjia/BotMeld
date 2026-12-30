@@ -1,8 +1,8 @@
 import {useLayoutEffect,useRef,type RefObject} from 'react';
 import {tr} from './locale.ts';
-import {PetBody} from './TitlePet.tsx';
+import {PetBody,PetHeart} from './TitlePet.tsx';
 import {clamp} from './titlePhysics.ts';
-import {impact,clearImpacts} from './petImpact.ts';
+import {impact,clearImpacts,petFlash} from './petImpact.ts';
 import {carry,gravity,stepPocket,type Ball} from './pocketPhysics.ts';
 import {onPhoneBackground} from './usePhoneSwipe.ts';
 import './pocketPet.css';
@@ -18,6 +18,7 @@ export function PocketPet({deck,size,tilt,paused}:{deck:RefObject<HTMLDivElement
     <button type="button" className="pocket-touch" disabled={paused}
       aria-label={tr('顶栏陪伴小宠')} aria-description={tr('点一下唤醒，拖动后松手甩出')}>
       <PetBody/>
+      <span className="pocket-heart" aria-hidden="true"><PetHeart/></span>
     </button>
   </div>;
 }
@@ -28,6 +29,8 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
   const button=layer.querySelector('button')!;
   const skin=button.querySelector<SVGElement>('.pet-body')!;
   const pupils=skin.querySelector<SVGGElement>('.pet-pupils')!;
+  const heart=button.querySelector<HTMLElement>('.pocket-heart')!;
+  let flash:Animation|undefined;
   const reduce=matchMedia('(prefers-reduced-motion: reduce)');
   const radius=size/2;
   skin.style.width=skin.style.height=size*108/82+'px';
@@ -117,10 +120,11 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     p.vx=p.vy=dx=dy=0;
   }
   function move(e:PointerEvent){
-    if(!drag||e.pointerId!==drag.id||reduce.matches)return;
+    if(!drag||e.pointerId!==drag.id)return;
     const a=e.clientX-drag.x,b=e.clientY-drag.y,dt=Math.max(.008,(e.timeStamp-drag.time)/1000);
     drag.distance+=Math.hypot(a,b);
     Object.assign(drag,{x:e.clientX,y:e.clientY,time:e.timeStamp});
+    if(reduce.matches)return;
     const x=p.x+a,y=p.y+b;
     p.x=clamp(x,lane.min,lane.max);
     p.y=clamp(y,-lane.height,lane.height);
@@ -136,14 +140,17 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     if(e.pointerId!==drag?.id)return;
     const tap=drag.distance<5;
     if(e.type!=='pointerup'||e.timeStamp-drag.time>85||tap)p.vx=p.vy=0;
-    if(!reduce.matches && e.type==='pointerup'){
+    if(e.type==='pointerup'){
       if(tap)hop();
-      else {if(dx)p.vx=-dx*22;if(dy)p.vy=-dy*11;}
+      else if(!reduce.matches){if(dx)p.vx=-dx*22;if(dy)p.vy=-dy*11;}
     }
     drag=undefined;
     alert();
   }
   function hop(){
+    flash?.cancel();
+    heart.toggleAttribute('data-left',p.x<=(lane.min+lane.max)/2);
+    flash=petFlash(heart,reduce.matches);
     if(!reduce.matches){p.vx=p.x>(lane.min+lane.max)/2?-300:300;p.vy=-198;}
     alert();
   }
@@ -170,6 +177,7 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     cancelAnimationFrame(raf);
     clearTimeout(idle);
     delete button.dataset.awake;
+    flash?.cancel();
     clearImpacts(layer);
     p.vx=p.vy=p.roll=dx=dy=raf=time=pressed=0;
     previous=0;moving=detached=false;

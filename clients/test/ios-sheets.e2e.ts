@@ -2997,10 +2997,15 @@ test('phone pet follows home tabs, respects settings and stays behind sheets and
   const pet=page.locator('.pocket-touch');
   const tabs=page.locator('.mobile-tabs button');
   await pet.waitFor();
-  const size=()=>pet.locator('svg').evaluate(el=>Math.round(parseFloat(el.style.width)*82/108));
+  const size=()=>pet.locator('.pet-body').evaluate(el=>Math.round(parseFloat(el.style.width)*82/108));
   assert.equal(await size(),22);
   await shot('pet-home');
   await pet.tap();
+  const heart=pet.locator('.pocket-heart');
+  await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.pocket-heart')!).opacity)>.7);
+  await shot('pet-heart');
+  await page.waitForFunction(()=>!document.querySelector('.pocket-heart')!.getAnimations().length);
+  assert.equal(await heart.evaluate(el=>getComputedStyle(el).opacity),'0');
   await tabs.nth(1).tap();
   await page.waitForFunction(()=>document.querySelector('.mobile-home')?.getAttribute('data-page')==='projects');
   await tabs.last().tap();

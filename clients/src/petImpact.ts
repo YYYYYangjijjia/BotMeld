@@ -38,3 +38,17 @@ export function clearImpacts(host: HTMLElement) {
     el.remove();
   }
 }
+
+export function petFlash(pop: HTMLElement, reduced: boolean) {
+  return pop.animate(
+    reduced
+      ? [{ opacity: 1 }, { opacity: 1 }, { opacity: 0 }]
+      : [
+          { opacity: 0, transform: 'translateY(3px) scale(.55)' },
+          { opacity: 1, transform: 'translateY(-1px) scale(1.12)', offset: 0.2 },
+          { opacity: 1, transform: 'translateY(-3px)', offset: 0.72 },
+          { opacity: 0, transform: 'translateY(-4px) scale(.92)' },
+        ],
+    820,
+  );
+}
