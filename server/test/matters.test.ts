@@ -139,6 +139,8 @@ test('routine classification uses only compact active matter hints and explicit 
     assert.equal(await call({action:'create',title:'Alpha'}),'matter_closed');
   }
   for(let i=0;i<7;i++) run({action:'create',title:'Item '+i});
+  assert.deepEqual(timeline(app,'home',0,10).matterPreview?.map(m=>m.title),['Item 6','Item 5','Item 4']);
+  assert.equal(timeline(app,'home',10,10).matterPreview,undefined);
   const page=await list();
   assert.equal(page.items.length,5);
   assert.equal(page.nextOffset,5);

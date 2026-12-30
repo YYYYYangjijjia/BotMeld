@@ -127,6 +127,13 @@ export class Matters {
     }
   }
 
+  // Device-only preview on the current timeline. Never load matter bodies,
+  // closed items or model context when opening the drawer.
+  preview(session:string):Tag[] {
+    return this.db.prepare(`SELECT id,title FROM matters WHERE session=? AND status='active'
+      ORDER BY seq DESC,id LIMIT 3`).all(session) as Tag[];
+  }
+
   tags(session:string, refs:{id:string;version:number}[]) {
     const tags=new Map<string,Tag[]>();
     if (!refs.length) return tags;

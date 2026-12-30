@@ -2879,34 +2879,40 @@ test('iOS fits all three rail groups without scrolling over the footer', {timeou
   await s.chat(bot.sessionId,'状态');
   await until(()=>s.replies(bot.sessionId).at(-1)?.status==='complete');
   const phone = await phoneFixture(t,s);
-  for (const [width,height] of [[375,667],[393,852]]) {
-    const {page,shot,errors}=await phone(width,height,'inkrose',true);
-    await page.locator('.mobile-record').filter({hasText:'Atlas'}).tap();
-    await page.locator('.phone-head .who').tap();
-    await page.locator('[data-bot-rail=open]').waitFor();
-    const rail=page.locator('.rail-scroll');
-    await rail.getByText('委派协作 · 5').waitFor();
-    await page.waitForFunction(()=>!document.querySelector('.bot-rail')!.getAnimations().length);
-    const sizes=await rail.evaluate(el=>({
-      count:Array.from(el.querySelectorAll('section'),s=>s.querySelectorAll('.rail-card').length),
-      available:el.clientHeight,total:el.scrollHeight, width:el.clientWidth,content:el.scrollWidth,
-      overlap:Array.from(el.querySelectorAll('header')).some(h=>{
-        const [caption,arrow,all]=['span','svg','.rail-all'].map(q=>h.querySelector(q)!.getBoundingClientRect());
-        return caption.right>=arrow.left || arrow.right>=all.left;
-      }),
-    }));
-    const buttons=await page.locator('.bot-rail .rail-title .rail-workspace').evaluateAll(els=>
-      els.map(el=>el.getBoundingClientRect().toJSON()));
-    assert.equal(buttons.length,2);
-    assert.ok(buttons[0].width>=40 && buttons[0].right<buttons[1].left && buttons[1].right<=width);
-    await shot('full-rail');
-    assert.ok(sizes.total<=sizes.available && sizes.content===sizes.width && !sizes.overlap,JSON.stringify(sizes));
-    assert.ok(sizes.count.every(n=>n>=2 && n<=3));
-    if (height===852) assert.deepEqual(sizes.count,[3,3,3]);
-    await rail.locator('section').nth(1).locator('.rail-more').tap();
-    assert.equal(await rail.locator('section').nth(1).locator('.rail-card').count(),5);
-    assert.deepEqual(errors,[]);
-    await page.close();
+  for (const withTopics of [false,true]) {
+    if (withTopics) for (const title of ['Q1 资料整理','年度复核','票据与回执']) {
+      s.app.matters.request({sessionId:bot.sessionId,action:'create',title});
+    }
+    for (const [width,height] of [[375,667],[393,852]]) {
+      const {page,shot,errors}=await phone(width,height,'inkrose',true);
+      await page.locator('.mobile-record').filter({hasText:'Atlas'}).tap();
+      await page.locator('.phone-head .who').tap();
+      await page.locator('[data-bot-rail=open]').waitFor();
+      const rail=page.locator('.rail-scroll');
+      await rail.getByText('委派协作 · 5').waitFor();
+      await page.waitForFunction(()=>!document.querySelector('.bot-rail')!.getAnimations().length);
+      const sizes=await rail.evaluate(el=>({
+        count:Array.from(el.querySelectorAll('section'),s=>s.querySelectorAll('.rail-card').length),
+        available:el.clientHeight,total:el.scrollHeight, width:el.clientWidth,content:el.scrollWidth,
+        overlap:Array.from(el.querySelectorAll('header')).some(h=>{
+          const [caption,arrow,all]=['span','svg','.rail-all'].map(q=>h.querySelector(q)!.getBoundingClientRect());
+          return caption.right>=arrow.left || arrow.right>=all.left;
+        }),
+      }));
+      if (withTopics) {
+        const topics=rail.locator('.rail-topic');
+        assert.equal(await topics.count(),height===852?3:1);
+        assert.ok((await topics.last().boundingBox())!.y<(await rail.locator('section').first().boundingBox())!.y);
+      }
+      await shot(withTopics?'topics-rail':'full-rail');
+      assert.ok(sizes.total<=sizes.available && sizes.content===sizes.width && !sizes.overlap,JSON.stringify(sizes));
+      assert.ok(sizes.count.every(n=>n>=2 && n<=3),JSON.stringify(sizes));
+      if (height===852 && !withTopics) assert.deepEqual(sizes.count,[3,3,3]);
+      await rail.locator('section').nth(1).locator('.rail-more').tap();
+      assert.equal(await rail.locator('section').nth(1).locator('.rail-card').count(),5);
+      assert.deepEqual(errors,[]);
+      await page.close();
+    }
   }
 });
 
@@ -2924,7 +2930,13 @@ test('iOS Worker workspace shares the Bot rail gesture and keeps archived notes 
   const head = page.locator('.phone-head .who');
   await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
   await head.tap();
-  await rail.getByRole('button',{name:'工作区',exact:true}).waitFor();
+  await rail.getByText('全部工作与文件').tap();
+  const full = page.locator('#work-panel');
+  await full.getByRole('button',{name:'工作区',exact:true}).tap();
+  await full.locator('.worker-workspace').waitFor();
+  await full.getByRole('button',{name:'返回',exact:true}).tap();
+  await full.waitFor({state:'hidden'});
+  if (!(await page.locator('[data-bot-rail=open]').count())) await head.tap();
   await rail.locator('.rail-card').filter({hasText:'Desk A'}).tap();
   await head.filter({hasText:'Desk A'}).waitFor();
   await rail.waitFor({state:'hidden'});
@@ -3014,10 +3026,8 @@ test('iOS topic selection from the Bot rail filters the live thread and restores
   await input.fill('Keep this draft');
   await page.locator('.phone-head .who').tap();
   const rail = page.locator('.bot-rail');
-  const topics = rail.getByRole('button',{name:'事项',exact:true});
-  await topics.waitFor();
-  const box = await topics.boundingBox(), folder = await rail.getByRole('button',{name:'工作区',exact:true}).boundingBox();
-  assert.ok(box && folder && box.x+box.width <= folder.x+1);
+  const topics = rail.getByRole('button',{name:'查看全部 · 事项',exact:true});
+  await rail.locator('.rail-topic').getByText('Second report').waitFor();
   await topics.tap();
   const panel = page.locator('#work-panel');
   await panel.locator('.matter-row .item').filter({hasText:'Second report'}).tap();
@@ -3031,7 +3041,14 @@ test('iOS topic selection from the Bot rail filters the live thread and restores
   assert.ok(await bar.evaluate(el=>el.scrollWidth<=el.clientWidth+1 &&
     el.getBoundingClientRect().top>=document.querySelector('.phone-head .who')!.getBoundingClientRect().bottom-1));
   await bar.getByRole('button',{name:'返回完整对话'}).tap();
-  await page.locator('main .bubble').filter({hasText:'First report'}).waitFor();
+  await page.locator('main .message.mine .bubble').filter({hasText:'First report'}).waitFor();
+  await page.locator('main .message.theirs .bubble').filter({hasText:'First report'}).waitFor();
+  await page.locator('.phone-head .who').tap();
+  await rail.locator('.rail-topic').getByText('Second report').tap();
+  await bar.getByText('Second report').waitFor();
+  await rail.waitFor({state:'hidden'});
+  await panel.waitFor({state:'hidden'});
+  await bar.getByRole('button',{name:'返回完整对话'}).tap();
   assert.equal(await input.inputValue(),'Keep this draft');
   assert.deepEqual(errors,[]);
 });

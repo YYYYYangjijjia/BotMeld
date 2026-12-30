@@ -2,7 +2,7 @@ import { MatterIcon } from './MatterIcon.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AlarmClock, BookOpen, ChevronDown, ChevronRight, FolderOpen, Repeat2, RotateCcw, Settings2 } from 'lucide-react';
 import type { Desk, Member } from './api.ts';
-import { hasMatters, hasWorkerNotes, hasWorkspace, openTask, status, taskStatusLabel, useAction, workerPriority, delegatedStatus, delegatedWorkers, issueText, memberName, requestOrigin, scheduleDetail, teamBots, useRead, useUI, type PanelRoute } from './context.ts';
+import { hasMatters, hasWorkerNotes, openTask, status, taskStatusLabel, useAction, workerPriority, delegatedStatus, delegatedWorkers, issueText, memberName, requestOrigin, scheduleDetail, teamBots, useRead, useUI, type PanelRoute } from './context.ts';
 import { tr } from './locale.ts';
 import { Avatar, Empty, Loading, Row, Time } from './shared.tsx';
 import { useSchedules } from './ScheduleList.tsx';
@@ -200,9 +200,27 @@ function Pending({ member }: { member: Member }) {
   }}/>;
 }
 
+function MatterPreview({member,limit,close,all}:{
+  member:Member;limit:number;close:()=>void;all:()=>void;
+}) {
+  const {home,data,filterMatter,matterId}=useUI();
+  if (!hasMatters(home,member)) return null;
+  const rows=data.timeline?.matterPreview ?? [];
+  return <div className="rail-topics">
+    <button className="rail-topic-heading" aria-label={tr('查看全部')+' · '+tr('事项')} onClick={all}>
+      <MatterIcon size={15}/>{tr('事项')}<span>{tr('查看全部')}</span><ChevronRight size={13}/>
+    </button>
+    {rows.slice(0,limit).map(item=>
+      <button key={item.id} className="rail-topic" aria-pressed={matterId===item.id}
+        onClick={()=>{close();filterMatter(member,item.id);}}>
+        <strong className="clip">{item.title}</strong><ChevronRight size={14}/>
+      </button>)}
+  </div>;
+}
+
 // Keep the same gesture surface and compositor layers. A Worker never asks
 // for a Bot desk of its own, or inherits the manager’s delegation controls.
-function WorkerContents({ bot: worker, state }: Pick<Props, 'bot' | 'state'>) {
+function WorkerContents({ bot: worker, state, close }: Props) {
   const ui = useUI();
   const { home, api, open, session, go, show, tasks, online } = ui;
   const { busy, run } = useAction();
@@ -219,13 +237,12 @@ function WorkerContents({ bot: worker, state }: Pick<Props, 'bot' | 'state'>) {
           <strong className="clip">{worker.name}</strong>
           <span className="rail-state" data-order={workerPriority(worker)}>{status(worker, session)}</span>
         </div>
-        {hasMatters(home,worker) && <button className="rail-workspace" aria-label={tr('事项')}
-          onClick={() => show('matters')}><MatterIcon size={18}/></button>}
         <button className="rail-workspace" aria-label={tr('成员设置')}
           onClick={() => open({kind:'profile', member:worker})}><Settings2 size={17}/></button>
       </div>
       <div className="rail-scroll">
         <Pending member={worker}/>
+        <MatterPreview member={worker} limit={3} close={close} all={()=>show('matters')}/>
         <section>
           <header><span>{tr('工作区')}</span></header>
           <button className="rail-card rail-link" onClick={() => show('workspace')}>
@@ -269,7 +286,7 @@ function WorkerContents({ bot: worker, state }: Pick<Props, 'bot' | 'state'>) {
   );
 }
 
-function Contents({ bot, state, view }: Omit<Props, 'close'>) {
+function Contents({ bot, state, view, close }: Props) {
   const { home, data, api, project, go, open } = useUI();
   const cached = data.desk?.botId === bot.id ? data.desk : undefined;
   const fresh = useRead(
@@ -293,7 +310,15 @@ function Contents({ bot, state, view }: Omit<Props, 'close'>) {
     observer.observe(node);
     return ()=>observer.disconnect();
   },[]);
-  const {limits,size} = previewLayout(height || Infinity,[workers.length,delegated.length,timers.length]);
+  // Reserve a short one-line preview before allocating the three task groups.
+  // Keep at least two rows in a full group where the viewport permits.
+  const counts=[workers.length,delegated.length,timers.length];
+  const topics=hasMatters(home,bot);
+  const room=(height || Infinity)-(topics ? 28 : 0);
+  const minimum=counts.reduce((sum,n)=>sum+28+46*Math.max(1,Math.min(n,2))+(n>2?25:0),0);
+  const previews=topics ? Math.min(data.timeline?.matterPreview?.length ?? 0,
+    Math.max(1,Math.floor((room-minimum)/39))) : 0;
+  const {limits,size} = previewLayout(room-previews*39,counts);
   const schedule = () => open({kind:'scheduleList', member:bot});
   const scope = project
     ? ({ kind: 'project', id: project.id } as const)
@@ -313,18 +338,12 @@ function Contents({ bot, state, view }: Omit<Props, 'close'>) {
                 : tr('暂无 Worker')}
           </span>
         </div>
-        {hasMatters(home,bot) && <button className="rail-workspace" aria-label={tr('事项')}
-          onClick={() => view({ ...scope, tab: 'matters', full: true })}><MatterIcon size={18}/></button>}
-        {hasWorkspace(home, bot) && (
-          <button className="rail-workspace" aria-label={tr('工作区')}
-            onClick={() => view({ ...scope, tab: 'workspace', full: true })}>
-            <FolderOpen size={18}/>
-          </button>
-        )}
       </div>
       <div ref={scroll} className="rail-scroll" data-dense={size<78 || undefined}
         style={size<78 ? {'--preview-height':Math.min(size,56)+'px'} as React.CSSProperties : undefined}>
         <Pending member={bot} />
+        <MatterPreview member={bot} limit={previews} close={close}
+          all={() => view({ ...scope, tab: 'matters', full: true })}/>
         <Group
           title="Worker"
           rows={workers}

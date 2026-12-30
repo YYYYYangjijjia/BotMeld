@@ -243,6 +243,7 @@ export function timeline(app: Runtime, sessionId: string, before: number, limit:
   }
   return {
     ...page,
+    ...(!before && {matterPreview:app.matters.preview(sessionId)}),
     ...(reminders.length && { reminders }),
     // Resolve the exact question at read time. No question body is copied
     // into chat history, model input, notifications or the unread stream.
