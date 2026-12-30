@@ -79,7 +79,7 @@ const previewCount = 3;
 const expandedCount = 10;
 // Budget only the three previews, never collapse pending decisions. Reserve
 // the expand affordance only for lists with more rows than their preview.
-function previewLayout(height: number, counts: number[]) {
+function previewLayout(height: number, counts: number[], minimum=43) {
   const limits = counts.map(() => previewCount);
   function budget() {
     const rows = counts.reduce((n,count,i) => n+Math.max(1,Math.min(count,limits[i])),0);
@@ -88,20 +88,22 @@ function previewLayout(height: number, counts: number[]) {
     return Math.floor((height-fixed)/rows)-3;
   }
   let size = budget();
-  for (let n=previewCount; size<43 && n>1; n--) {
-    for (let i=limits.length-1;i>=0 && size<43;i--) {
+  for (let n=previewCount; size<minimum && n>1; n--) {
+    for (let i=limits.length-1;i>=0 && size<minimum;i--) {
       if (counts[i]<n) continue;
       limits[i]--;
       size=budget();
     }
   }
-  return {limits, size: Math.max(43,size)};
+  return {limits, size: Math.max(minimum,size)};
 }
 function Group<T>({
   title,
   rows,
   viewAll,
   limit = previewCount,
+  total = rows.length,
+  topics,
   render,
   empty,
 }: {
@@ -109,6 +111,8 @@ function Group<T>({
   rows: T[];
   viewAll?: () => void;
   limit?: number;
+  total?: number;
+  topics?: boolean;
   render: (row: T) => ReactNode;
   empty: ReactNode;
 }) {
@@ -116,8 +120,8 @@ function Group<T>({
   const section = useRef<HTMLElement>(null);
   const more = rows.length > limit;
   const label = expanded ? tr('收起') : !viewAll ? tr('展开全部')
-    : rows.length > expandedCount ? tr('展开至 {0} 条', expandedCount)
-    : tr('展开其余 {0} 条', rows.length - limit);
+    : total > expandedCount ? tr('展开至 {0} 条', expandedCount)
+    : tr('展开其余 {0} 条', total - limit);
   function toggle() {
     const group = section.current!,
       scroller = group.parentElement!;
@@ -128,16 +132,16 @@ function Group<T>({
     set(!expanded);
   }
   return (
-    <section ref={section} data-preview={viewAll && !(expanded && more) || undefined}>
+    <section ref={section} className={topics ? 'rail-topics' : undefined} data-preview={viewAll && !(expanded && more) || undefined}>
       <header>
         {viewAll && more ? (
           <button className="rail-toggle-group" disabled={!expanded} aria-expanded={expanded} aria-label={title+' · '+label} onClick={toggle}>
-            <span>{title} · {rows.length}</span>
+            <span>{topics && <MatterIcon size={13}/>}{title} · {total}</span>
             <svg width="24" height="9" viewBox="0 0 24 9" fill="none" aria-hidden>
               <path d="M2 2 L12 7 L22 2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
           </button>
-        ) : <span>{title} · {rows.length}</span>}
+        ) : <span>{topics && <MatterIcon size={13}/>}{title} · {total}</span>}
         {viewAll ? (
           <button className="rail-all" aria-haspopup="dialog" aria-label={tr('查看全部') + ' · ' + title} onClick={viewAll}>
             {tr('查看全部')}<ChevronRight size={13}/>
@@ -200,22 +204,20 @@ function Pending({ member }: { member: Member }) {
   }}/>;
 }
 
-function MatterPreview({member,limit,close,all}:{
-  member:Member;limit:number;close:()=>void;all:()=>void;
-}) {
+function MatterPreview({member,close,all}:{member:Member;close:()=>void;all:()=>void}) {
   const {home,data,filterMatter,matterId}=useUI();
   if (!hasMatters(home,member)) return null;
-  const rows=data.timeline?.matterPreview ?? [];
-  return <div className="rail-topics">
-    <button className="rail-topic-heading" aria-label={tr('查看全部')+' · '+tr('事项')} onClick={all}>
-      <MatterIcon size={15}/>{tr('事项')}<span>{tr('查看全部')}</span><ChevronRight size={13}/>
-    </button>
-    {rows.slice(0,limit).map(item=>
+  const preview=data.timeline?.matterPreview;
+  if (!preview?.total) return <button className="rail-topic-heading"
+    aria-label={tr('查看全部')+' · '+tr('事项')} onClick={all}>
+    <MatterIcon size={15}/>{tr('事项')}<span>{tr('查看全部')}</span><ChevronRight size={13}/>
+  </button>;
+  return <Group topics title={tr('事项')} rows={preview.items} total={preview.total}
+    viewAll={all} empty={null} render={item=>
       <button key={item.id} className="rail-topic" aria-pressed={matterId===item.id}
         onClick={()=>{close();filterMatter(member,item.id);}}>
         <strong className="clip">{item.title}</strong><ChevronRight size={14}/>
-      </button>)}
-  </div>;
+      </button>}/>;
 }
 
 // Keep the same gesture surface and compositor layers. A Worker never asks
@@ -242,7 +244,7 @@ function WorkerContents({ bot: worker, state, close }: Props) {
       </div>
       <div className="rail-scroll">
         <Pending member={worker}/>
-        <MatterPreview member={worker} limit={3} close={close} all={()=>show('matters')}/>
+        <MatterPreview member={worker} close={close} all={()=>show('matters')}/>
         <section>
           <header><span>{tr('工作区')}</span></header>
           <button className="rail-card rail-link" onClick={() => show('workspace')}>
@@ -310,15 +312,16 @@ function Contents({ bot, state, view, close }: Props) {
     observer.observe(node);
     return ()=>observer.disconnect();
   },[]);
-  // Reserve a short one-line preview before allocating the three task groups.
-  // Keep at least two rows in a full group where the viewport permits.
+  // Keep three subjects visible. When all four groups compete for space,
+  // use single-line task previews; expanded cards always show full details.
   const counts=[workers.length,delegated.length,timers.length];
+  const available=height || Infinity;
   const topics=hasMatters(home,bot);
-  const room=(height || Infinity)-(topics ? 28 : 0);
-  const minimum=counts.reduce((sum,n)=>sum+28+46*Math.max(1,Math.min(n,2))+(n>2?25:0),0);
-  const previews=topics ? Math.min(data.timeline?.matterPreview?.length ?? 0,
-    Math.max(1,Math.floor((room-minimum)/39))) : 0;
-  const {limits,size} = previewLayout(room-previews*39,counts);
+  const n=topics ? data.timeline?.matterPreview?.total ?? 0 : 0;
+  const compact=n>0 && available < 28+39*Math.min(n,3)+(n>3?25:0)+
+    counts.reduce((sum,k)=>sum+28+46*Math.max(1,Math.min(k,2))+(k>2?25:0),0);
+  const reserved=topics ? 28+(compact?32:39)*Math.min(n,3)+(n>3?25:0) : 0;
+  const {limits,size} = previewLayout(available-reserved,counts,compact?29:43);
   const schedule = () => open({kind:'scheduleList', member:bot});
   const scope = project
     ? ({ kind: 'project', id: project.id } as const)
@@ -339,10 +342,10 @@ function Contents({ bot, state, view, close }: Props) {
           </span>
         </div>
       </div>
-      <div ref={scroll} className="rail-scroll" data-dense={size<78 || undefined}
+      <div ref={scroll} className="rail-scroll" data-compact={compact || undefined} data-dense={size<78 || undefined}
         style={size<78 ? {'--preview-height':Math.min(size,56)+'px'} as React.CSSProperties : undefined}>
         <Pending member={bot} />
-        <MatterPreview member={bot} limit={previews} close={close}
+        <MatterPreview member={bot} close={close}
           all={() => view({ ...scope, tab: 'matters', full: true })}/>
         <Group
           title="Worker"

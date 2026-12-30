@@ -2880,7 +2880,7 @@ test('iOS fits all three rail groups without scrolling over the footer', {timeou
   await until(()=>s.replies(bot.sessionId).at(-1)?.status==='complete');
   const phone = await phoneFixture(t,s);
   for (const withTopics of [false,true]) {
-    if (withTopics) for (const title of ['Q1 资料整理','年度复核','票据与回执']) {
+    if (withTopics) for (const title of [...Array.from({length:8},(_,i)=>'物料 '+i),'Q1 资料整理','年度复核','票据与回执']) {
       s.app.matters.request({sessionId:bot.sessionId,action:'create',title});
     }
     for (const [width,height] of [[375,667],[393,852]]) {
@@ -2892,24 +2892,33 @@ test('iOS fits all three rail groups without scrolling over the footer', {timeou
       await rail.getByText('委派协作 · 5').waitFor();
       await page.waitForFunction(()=>!document.querySelector('.bot-rail')!.getAnimations().length);
       const sizes=await rail.evaluate(el=>({
-        count:Array.from(el.querySelectorAll('section'),s=>s.querySelectorAll('.rail-card').length),
+        count:Array.from(el.querySelectorAll('section:not(.rail-topics)'),s=>s.querySelectorAll('.rail-card').length),
         available:el.clientHeight,total:el.scrollHeight, width:el.clientWidth,content:el.scrollWidth,
         overlap:Array.from(el.querySelectorAll('header')).some(h=>{
-          const [caption,arrow,all]=['span','svg','.rail-all'].map(q=>h.querySelector(q)!.getBoundingClientRect());
+          const [caption,arrow,all]=['span','.rail-toggle-group > svg','.rail-all'].map(q=>h.querySelector(q)!.getBoundingClientRect());
           return caption.right>=arrow.left || arrow.right>=all.left;
         }),
       }));
       if (withTopics) {
         const topics=rail.locator('.rail-topic');
-        assert.equal(await topics.count(),height===852?3:1);
-        assert.ok((await topics.last().boundingBox())!.y<(await rail.locator('section').first().boundingBox())!.y);
+        assert.equal(await topics.count(),3);
+        assert.ok((await topics.last().boundingBox())!.y<(await rail.locator('section:not(.rail-topics)').first().boundingBox())!.y);
       }
       await shot(withTopics?'topics-rail':'full-rail');
       assert.ok(sizes.total<=sizes.available && sizes.content===sizes.width && !sizes.overlap,JSON.stringify(sizes));
       assert.ok(sizes.count.every(n=>n>=2 && n<=3),JSON.stringify(sizes));
       if (height===852 && !withTopics) assert.deepEqual(sizes.count,[3,3,3]);
-      await rail.locator('section').nth(1).locator('.rail-more').tap();
-      assert.equal(await rail.locator('section').nth(1).locator('.rail-card').count(),5);
+      if (withTopics) {
+        const topics=rail.locator('.rail-topics');
+        await topics.getByText('事项 · 11').waitFor();
+        await topics.locator('.rail-more').tap();
+        assert.equal(await topics.locator('.rail-topic').count(),10);
+        await topics.locator('.rail-toggle-group').tap();
+        assert.equal(await topics.locator('.rail-topic').count(),3);
+      }
+      const delegation=rail.locator('section:not(.rail-topics)').nth(1);
+      await delegation.locator('.rail-more').tap();
+      assert.equal(await delegation.locator('.rail-card').count(),5);
       assert.deepEqual(errors,[]);
       await page.close();
     }
