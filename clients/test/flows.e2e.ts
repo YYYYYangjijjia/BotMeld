@@ -5411,6 +5411,42 @@ test('caption moves its sleeping pet clear of the island, relay and pin through 
     await verify();
   });
 
+test('caption pet stretches past the rail without moving the hit target or firing a tap', async t => {
+  const { p } = await open(t);
+  const pet = p.locator('.title-pet');
+  const base = (await pet.boundingBox())!;
+  const middle = base.x + base.width / 2;
+  await p.mouse.move(middle, base.y + 10);
+  await p.mouse.down();
+  await p.mouse.move(middle, 180);
+  await p.locator('.title-pet[data-held][data-pulled][data-squeeze]').waitFor();
+  const hit = (await pet.boundingBox())!;
+  const body = pet.locator('.pet-body');
+  assert.ok(hit.y + hit.height <= 34 && (await body.boundingBox())!.y > 34);
+  assert.equal(await pet.locator('.pet-tether').isVisible(),true);
+  assert.equal(await p.locator('.pet-impact.star').count(),5);
+  assert.equal(await p.locator('.pet-impact.ring').count(),1);
+  assert.equal(await p.locator('.pet-impact.edge').count(),1);
+  assert.ok(await p.locator('.pet-impact').evaluateAll(nodes => nodes.every(n => getComputedStyle(n).pointerEvents === 'none')));
+  await p.mouse.move(middle, 1);
+  assert.ok((await body.boundingBox())!.y < base.y);
+  await p.mouse.up();
+  await p.locator('.title-pet:not([data-held]):not([data-pulled])').waitFor();
+  await p.locator('.pet-impact').first().waitFor({state:'detached'});
+  assert.equal(await pet.locator('.pet-pop').getAttribute('data-kind'),null);
+  assert.equal((await pet.boundingBox())!.x,base.x);
+  await p.mouse.move(middle,base.y + 10);
+  await p.mouse.down();
+  const pin = (await p.locator('.window-pin').boundingBox())!;
+  await p.mouse.move(pin.x + 32,base.y + 10);
+  const wall = (await pet.boundingBox())!;
+  const drawn = (await body.boundingBox())!;
+  assert.ok(wall.x + wall.width < pin.x && drawn.x + drawn.width / 2 > wall.x + wall.width / 2);
+  await p.mouse.up();
+  await p.emulateMedia({ reducedMotion: 'reduce' });
+  await p.waitForFunction(() => !document.querySelector('.pet-impact, .title-pet[data-pulled]'));
+});
+
 test(
   'caption pet wakes, follows, springs across real work and releases its listeners at rest',
   { timeout: 35000 },

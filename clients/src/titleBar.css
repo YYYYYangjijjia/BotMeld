@@ -267,6 +267,7 @@
   z-index: 2;
   overflow: hidden;
 }
+.pet-lane:has([data-pulled]) { overflow: visible; }
 .title-bar:has([data-avoiding]) .bar-center { z-index: 3; }
 .title-bar .title-pet {
   position: absolute;
@@ -290,6 +291,9 @@
   &[hidden] { display: none; }
   &[data-crossing], &[data-avoiding] { pointer-events: none; }
   & .pet-body { display: block; transform-origin: center bottom; }
+  & .pet-tether { display:none; position:absolute; inset:0; overflow:visible; }
+  &[data-pulled] .pet-tether { display:block; }
+  &[data-pulled] .pet-body { transform-origin:center; }
   & .pet-trail {
     position: absolute;
     inset: 2px -8px;

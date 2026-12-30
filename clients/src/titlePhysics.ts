@@ -56,8 +56,21 @@ export function fling(p: Motion, speed: number) {
   p.vy = Math.min(125, 55 + Math.abs(p.vx) * 0.08);
 }
 
+// Keep the 20px hit target inside the bar. Excess pointer travel stretches the
+// drawing, with less room above the eyes and next to the window controls.
+export function pull(x: number, y: number, b: Track) {
+  const center = clamp(x, b.min, b.max);
+  const elastic = (d: number, max: number) => Math.sign(d) * max * -Math.expm1(-Math.abs(d) / (max * 1.6));
+  return { center, dx: elastic(x - center, 5), dy: elastic(y, y < 0 ? 10 : 38) };
+}
+
+export function rebound(seconds: number) {
+  return seconds >= .4 ? 0 : Math.exp(-14 * seconds) * Math.cos(21 * seconds);
+}
+
 // Subdivide long frames so the contact tests and click height are refresh-rate independent.
-export function advance(p: Motion, b: Track, elapsed: number, kick: (dir: number) => void) {
+export function advance(p: Motion, b: Track, elapsed: number, kick: (dir: number) => void,
+  strike?: (axis: 'x' | 'y', sign: number) => void) {
   const steps = Math.max(1, Math.ceil(elapsed * 120));
   const dt = elapsed / steps;
   for (let i = 0; i < steps; i++) {
@@ -70,12 +83,18 @@ export function advance(p: Motion, b: Track, elapsed: number, kick: (dir: number
       p.vy -= gravity * dt;
       if (p.y > 7.5) {
         p.y = 7.5;
+        if (!p.boost) {
+          p.sx = 1.15;
+          p.sy = 0.85;
+          strike?.('y', -1);
+        }
         p.vy = Math.min(0, p.vy);
       }
       if (p.y <= 0) {
         p.y = 0;
         p.vy = p.vy < -80 ? -p.vy * 0.32 : 0;
         if (p.vy && !p.boost) {
+          strike?.('y', 1);
           p.sx = 1.15;
           p.sy = 0.85;
         }
@@ -119,6 +138,7 @@ export function advance(p: Motion, b: Track, elapsed: number, kick: (dir: number
       p.x = clamp(p.x, b.min, b.max);
       if (Math.abs(p.vx) > 140) p.squeeze = Math.max(0.24, p.squeeze);
       if (Math.abs(p.vx) > 40) {
+        strike?.('x', Math.sign(p.vx));
         p.vx *= -0.52;
         p.vy = Math.max(p.vy, 95);
         p.sx = 0.76;

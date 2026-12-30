@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advance, fling, hop, motion, overlaps, park, sidestep, type Track } from '../src/titlePhysics.ts';
+import { advance, fling, hop, motion, overlaps, park, pull, rebound, sidestep, type Track } from '../src/titlePhysics.ts';
 
 const track = { min: 24, max: 980, left: 315, right: 475 };
 test('layout shifts preserve clear resting places, push ahead or evacuate a closing lane', () => {
@@ -85,7 +85,9 @@ test('the island kicks across in either direction, the walls bounce and the face
     assert.ok(dir < 0 ? p.x < track.left : p.x > track.right);
     const wall = motion(dir < 0 ? track.min + 1 : track.max - 1);
     fling(wall, dir * 1000);
-    advance(wall, track, 0.02, () => assert.fail('unexpected island boost'));
+    const hits: [string, number][] = [];
+    advance(wall, track, 0.02, () => assert.fail('unexpected island boost'), (axis, sign) => hits.push([axis, sign]));
+    assert.deepEqual(hits, [['x',dir]]);
     assert.ok(wall.vx * dir < 0 && wall.squeeze);
   }
 });
@@ -130,4 +132,28 @@ test('resizing and dropping onto an asymmetric island never strand the pet or lo
         run(p, b);
         assert.equal(park(p.x, b), p.x);
       }
+});
+
+test('a pull preserves the hit target, resists all four edges and springs to rest', () => {
+  assert.deepEqual(pull(500,0,track), {center:500,dx:0,dy:0});
+  for (const dir of [-1,1]) {
+    const wall = dir < 0 ? track.min : track.max;
+    const mid = pull(wall + dir * 6,6 * dir,track);
+    const far = pull(wall + dir * 120,120 * dir,track);
+    assert.equal(far.center,wall);
+    assert.ok(mid.dx * dir > 0 && far.dx * dir > mid.dx * dir && Math.abs(far.dx) <= 5);
+    assert.ok(mid.dy * dir > 0 && far.dy * dir > mid.dy * dir && far.dy >= -10 && far.dy <= 38);
+  }
+  assert.equal(rebound(0),1);
+  assert.ok(rebound(.1) < 0 && rebound(.25) > 0);
+  assert.equal(rebound(.4),0);
+});
+
+test('upper and lower contacts fire once for a strong launch, never a soft landing', () => {
+  // The held pet sits above the ground before release.
+  const p = { ...motion(700), y: 2.5 };
+  fling(p,1000);
+  const hits: [string,number][] = [];
+  for (let i = 0; i < 32; i++) advance(p,track,1/120,()=>{},(axis,sign) => hits.push([axis,sign]));
+  assert.deepEqual(hits,[['y',-1],['y',1]]);
 });
