@@ -52,6 +52,7 @@ import { SessionRecovery } from './SessionRecovery.tsx';
 import { sharedInfo } from './recovery.ts';
 import { providerName } from './api.ts';
 import { Picker, Picks } from './Attachments.tsx';
+import { canAttach } from './files.ts';
 import { QuestionCards } from './Questions.tsx';
 import { PhoneActions } from './PhoneActions.tsx';
 import { useVoice } from './Voice.tsx';
@@ -461,15 +462,19 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     if (privateRef && privateRef !== previousRef.current && all) toTeam(false);
     previousRef.current = privateRef;
   }, [privateRef]);
-  const mediaAllowed = !m.provider || (!m.quick && !!ui.home.managedAttachments);
-  const supports = !team && !answer && m.role === 'bot' && !m.taskId && mediaAllowed;
-  const files = supports ? data.staged[sid] : undefined;
-  const progress = supports ? data.transfers[sid] : undefined;
+  const directDraft = !team && !answer;
+  const supports = directDraft && canAttach(m, ui.home);
+  // A new assignment can take over the composer. Keep picks removable and
+  // don't silently submit their accompanying text as a task amendment.
+  const files = directDraft ? data.staged[sid] : undefined;
+  const progress = directDraft ? data.transfers[sid] : undefined;
   const finalText =
     [pasted, text].filter(Boolean).join('\n\n').trim() || (files?.length ? tr('请查看附件。') : '');
   function add(files: File[]) {
     if (!supports || busy || progress !== undefined) {
-      say(!mediaAllowed ? tr('此引擎暂不支持上传附件，请切换到 Codex。') : tr('请在空闲的 Bot 私聊输入框添加附件'));
+      say(m.provider && (m.quick || !ui.home.managedAttachments)
+        ? tr('此引擎暂不支持上传附件，请切换到 Codex。')
+        : tr('请在私聊或未接任务的常驻 Worker 中添加附件。'));
       return;
     }
     client.selectFiles(sid, files);
@@ -511,7 +516,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     !voice.active &&
     !busy &&
     progress === undefined &&
-    (!files?.length || online) &&
+    (!files?.length || (online && supports)) &&
     (canStop
       ? online
       : !!finalText && !invalidAnswer && !invalidTask && ((!team && !answer && !m.taskId) || online));
@@ -748,6 +753,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
       }}
     >
       {!!files?.length && <Picks {...{ sid, files, progress }} />}
+      {!!files?.length && !supports && <small role="status">{tr('附件已保留。请等待私聊恢复或移除附件。')}</small>}
       {phone && (scope || offline || viewTask) && (
         <div className="row phone-target">
           {scope}

@@ -109,6 +109,13 @@ function checkTurn(work: WorkService, member: Member, state: State, turn: string
   return current;
 }
 
+// A resident Worker's personal uploads stay in this session. A delegated turn
+// may only open the files granted by that assignment, even on a reused host.
+export function directWorkerFiles(work: WorkService, member: Member) {
+  return member.role === 'worker' && member.pinned && !member.archived && !member.departure &&
+    !work.ledger.current(member.id);
+}
+
 function humanTurn(work: WorkService, member: Member, turn: string) {
   const refs = work.messages.deliveredInputs(member.sessionId, turn);
   if (!refs.length || work.board.routines.scope(member, turn)) throw new Fault('attachment_not_ready', 409);
@@ -129,7 +136,9 @@ export function materialSearch(work: WorkService, member: Member, state: State):
       const { query = '', offset = 0 } = args;
       const turn = state.active?.turnId;
       const current = checkTurn(work, member, state, turn, signal);
-      if (current.role !== 'bot' || current.quick || typeof query !== 'string' || query.length > 220 ||
+      if (current.role === 'worker' && (state.active?.taskId || !directWorkerFiles(work, current)))
+        throw new Fault('attachment_not_ready', 409);
+      if (current.quick || typeof query !== 'string' || query.length > 220 ||
           typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0)
         throw new Fault('invalid_attachment', 400);
       humanTurn(work, current, turn!);
@@ -167,7 +176,7 @@ export function materialTool(work: WorkService, member: Member, state: State): L
       const turn = state.active?.turnId;
       const authorize = () => {
         const current = checkTurn(work, member, state, turn, signal);
-        if (current.role === 'worker') {
+        if (current.role === 'worker' && (state.active?.taskId || !directWorkerFiles(work, current))) {
           const t = work.execution(current, turn!);
           if (!t.attachmentIds?.includes(id)) throw new Fault('attachment_not_ready', 409);
           return work.taskMaterials(t, [id])[0]!;

@@ -152,7 +152,7 @@ const errors: Record<string, string> = translated({
   cache_limit_in_use: '新上限低于已占用空间，请先清理附件。',
   attachment_quota: '服务器附件空间已满。请清理不再需要的服务器附件。',
   storage_low: '服务器剩余空间不足，已暂停新增上传。',
-  invalid_attachment_target: '请在 Bot 私聊或简短对话中发送附件。',
+  invalid_attachment_target: '请在私聊或未接任务的常驻 Worker 中添加附件。',
   attachment_busy: '会话、相关任务或下载仍在使用附件，请稍后再试。',
   attachment_pinned: '请先取消保留。',
   stale_attachment: '附件状态有变化，请刷新后再操作。',

@@ -62,7 +62,7 @@ import { QuickChats } from './quick.ts';
 import { Devices } from './devices.ts';
 import { DeviceActions } from './device-actions.ts';
 import { Inbox } from './inbox.ts';
-import { materialSearch, materialTool } from './materials.ts';
+import { directWorkerFiles, materialSearch, materialTool } from './materials.ts';
 import { Uploads } from './uploads.ts';
 import { Messages, type Signal } from './messages.ts';
 import { WorkService } from './work/service.ts';
@@ -257,7 +257,9 @@ export class Runtime {
       this.clock,
       (sid) => {
         const actor = this.work.ledger.actor(sid);
-        return actor?.role === 'bot' && !actor.departure && !(actor.quick && actor.provider);
+        return actor?.role === 'worker'
+          ? directWorkerFiles(this.work, actor)
+          : !!actor && !actor.departure && !(actor.quick && actor.provider);
       },
       (sid) => {
         const s = this.slots.get(sid)?.state;
@@ -2435,7 +2437,8 @@ export class Runtime {
     if (member && !member.quick) managedTools.push(...this.continuity.history.archiveTools(state));
     if (member && (!member.quick || !provider)) {
       managedTools.push(materialTool(this.work, member, state));
-      if (!member.quick && member.role === 'bot') managedTools.push(materialSearch(this.work, member, state));
+      // Hosts can outlive pin changes. Authorization is checked against the live role on each call.
+      if (!member.quick) managedTools.push(materialSearch(this.work, member, state));
     }
     if (member && !member.quick) {
       if (this.directories) managedTools.push(...this.directories.tools(state));
@@ -2527,8 +2530,8 @@ export class Runtime {
         'Use available BotMeld tools for requested settings, never edit server configuration directly. For monitoring use monitor_list then monitor_propose. A draft needs confirmation on a management device.',
       member?.role === 'bot' && !member.quick && historyRule,
       member && !member.quick && 'For earlier native sessions use native_history_list, then native_history_read with key (activity=true for redacted operation records). Historical evidence only. Never replay actions.',
-      member?.role === 'bot' && !member.quick &&
-        'For a human request about earlier attachments use attachment_search in this chat, then attachment_read with the stable ID. Never reuse or reveal temporary paths.',
+      member && !member.quick &&
+        'Only in a direct human turn as a Bot or pinned Worker without an assignment, for earlier attachments use attachment_search in this chat, then attachment_read with the stable ID. Never reuse or reveal temporary paths.',
       member?.role === 'bot' && !member.quick && preferenceRule,
       tools.some(t => t.name === 'memory_write') &&
         `Use ${provider === 'antigravity' ? 'mcp_botmeld_memory_write' : 'memory_write'} with scope=self for the human’s requested preferences/facts, correcting dictation as needed. For suggestions or doubt use review=true. Only project Bots may use scope=project for shared decisions (写入项目记忆：<text> verbatim). Only saved means written. On pending use the chat card. Never substitute native files, instructions or grants.`,

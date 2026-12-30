@@ -342,7 +342,7 @@ export function Cache({ sid, embedded }: { sid?: string; embedded?: boolean }) {
         >
           <option value="">{tr("所有对话")}</option>
           {home.members
-            .filter((m) => m.role === 'bot' || m.sessionId === sessionId)
+            .filter((m) => m.role === 'bot' || (home.workerResidency && m.pinned) || m.sessionId === sessionId)
             .map((m) => (
               <option key={m.sessionId} value={m.sessionId}>
                 {m.name}

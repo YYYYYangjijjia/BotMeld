@@ -1,7 +1,7 @@
 import { sha256 as digest } from '@noble/hashes/sha2';
 import { bytesToHex } from '@noble/hashes/utils';
 import { cachedPreview, pictureIdentity, previewOrigin, previewTag } from './preview-cache.ts';
-import { operationId, type Api, type Results, type Message, type Member } from './api.ts';
+import { operationId, type Api, type Results, type Message, type Member, type Home } from './api.ts';
 
 export type Part = NonNullable<Message['attachments']>[number];
 export type Stored = Results['attachments']['items'][number];
@@ -18,6 +18,14 @@ export function encode(bytes: Uint8Array) {
   let binary = '';
   for (let n = 0; n < bytes.length; n += 8192) binary += String.fromCharCode(...bytes.subarray(n, n + 8192));
   return btoa(binary);
+}
+export function canAttach(
+  member: Pick<Member, 'role' | 'pinned' | 'archived' | 'taskId' | 'departure' | 'provider' | 'quick'>,
+  home: Pick<Home, 'managedAttachments' | 'workerResidency'>,
+) {
+  if (member.taskId || member.departure || (member.provider && (member.quick || !home.managedAttachments)))
+    return false;
+  return member.role === 'bot' || (!!home.workerResidency && !!member.pinned && !member.archived);
 }
 export function attachmentLimits(limits?: { fileLimit: number; countLimit: number }) {
   const cap = (value: number | undefined, fallback: number, max: number) =>

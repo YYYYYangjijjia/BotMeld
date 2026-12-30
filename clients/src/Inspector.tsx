@@ -654,7 +654,9 @@ function Grip({ full, change, hide }: { full: boolean; change: (full: boolean) =
 function Attachments() {
   const { home, project, current, bot } = useUI();
   const [member, pick] = useState('');
-  if (!project) return current?.role === 'bot' ? <AttachmentShelf sid={current.sessionId} /> : null;
+  if (current?.role === 'worker' && home.workerResidency && current.pinned)
+    return <AttachmentShelf key={current.sessionId} sid={current.sessionId} />;
+  if (!project) return current?.role === 'bot' ? <AttachmentShelf key={current.sessionId} sid={current.sessionId} /> : null;
   const team = teamBots(home, project);
   const actor = team.find((m) => m.id === member) ?? bot ?? team[0];
   if (!actor) return null;

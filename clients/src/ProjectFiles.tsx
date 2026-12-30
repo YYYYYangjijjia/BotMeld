@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { value, type Member } from './api.ts';
 import { useAction, useRead, useUI, type PanelRoute } from './context.ts';
 import { explain } from './errors.ts';
-import { childPath, maxFile, readProjectFile, sizeLabel, type FileLocation, type ProjectEntry } from './files.ts';
+import { canAttach, childPath, maxFile, readProjectFile, sizeLabel, type FileLocation, type ProjectEntry } from './files.ts';
 import { Empty, Icon, Loading, Row, Time } from './shared.tsx';
 import { FileManager } from './FileManager.tsx';
 import { FilePreview } from './FilePreview.tsx';
@@ -12,7 +12,7 @@ import { FilePreview } from './FilePreview.tsx';
 type Source = { location: FileLocation; path: string; item: ProjectEntry; speaker?: Member };
 
 function Document({ source }: { source: Source }) {
-  const { api, client, data, current, audience, say } = useUI();
+  const { api, client, data, current, audience, say, home } = useUI();
   const { busy, run } = useAction();
   const { name, bytes: size } = source.item;
   const [load, start] = useState(size <= 8 * 1024 * 1024);
@@ -71,7 +71,7 @@ function Document({ source }: { source: Source }) {
             {tr('保存副本')}
           </button>
         )}
-        {!('server' in source.location && source.location.server !== '1') && current?.sessionId === data.selected && current && !audience.team && !!size && (
+        {!('server' in source.location && source.location.server !== '1') && current?.sessionId === data.selected && current && canAttach(current, home) && !audience.team && !!size && (
           <button
             type="button"
             className="link"

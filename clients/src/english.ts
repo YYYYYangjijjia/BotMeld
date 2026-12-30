@@ -1484,7 +1484,7 @@ export const english = {
   '唤醒 Worker': 'Wake Worker',
   恢复: 'Resume',
   '请查看附件。': 'Please review the attachments.',
-  '请在空闲的 Bot 私聊输入框添加附件': 'Add attachments in a private chat when the Bot is idle',
+  '附件已保留。请等待私聊恢复或移除附件。': 'Attachments kept. Wait for direct chat to resume or remove the attachments.',
   '此处最多发送 ': 'You can send up to ',
   ' 个字符': ' characters here',
   回答已提交: 'Answer submitted',
@@ -3004,7 +3004,7 @@ export const english = {
   '服务器附件空间已满。请清理不再需要的服务器附件。':
     'Server attachment storage is full. Remove unused attachments on the server.',
   '服务器剩余空间不足，已暂停新增上传。': 'Uploads paused because the server is low on disk space.',
-  '请在 Bot 私聊或简短对话中发送附件。': 'Send attachments in a Bot chat or a Solo chat.',
+  '请在私聊或未接任务的常驻 Worker 中添加附件。': 'Attach files in a private chat or with a pinned Worker without an assignment.',
   '会话、相关任务或下载仍在使用附件，请稍后再试。':
     'A conversation, task or download is still using this attachment. Try again shortly.',
   '请先取消保留。': 'Turn off Keep first.',

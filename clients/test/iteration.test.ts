@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import type { Api } from '../src/api.ts';
-import { attachmentLimits, upload } from '../src/files.ts';
+import { attachmentLimits, canAttach, upload } from '../src/files.ts';
 import { iosUpdate, updateDue } from '../src/iosUpdates.ts';
 
 test('iOS uses the original bundle, numeric versions and fixed destinations, never a Windows release', () => {
@@ -26,6 +26,20 @@ test('iOS uses the original bundle, numeric versions and fixed destinations, nev
   assert.equal(updateDue(start,start+3600000,false),false);
   assert.equal(updateDue(start,start+3600000,true),true);
   assert.equal(updateDue(start,start+21600000,false),true);
+});
+
+test('direct attachments follow the current Worker assignment and advertised capabilities', () => {
+  const worker = { role: 'worker', pinned: true } as const;
+  const home = { workerResidency: true };
+  assert.ok(canAttach(worker, home));
+  assert.ok(!canAttach(worker, {}));
+  assert.ok(!canAttach({ ...worker, taskId: 'assigned' }, home));
+  assert.ok(!canAttach({ ...worker, pinned: false }, home));
+  assert.ok(!canAttach({ ...worker, archived: true }, home));
+  assert.ok(!canAttach({ ...worker, provider: 'claude' }, home));
+  assert.ok(canAttach({ ...worker, provider: 'claude' }, { ...home, managedAttachments: true }));
+  assert.ok(canAttach({ role: 'bot', quick: true }, {}));
+  assert.ok(!canAttach({ role: 'bot', quick: true, provider: 'claude' }, { managedAttachments: true }));
 });
 
 test('file limits follow server, upload resumes at acknowledged offset without a whole-file buffer', async () => {

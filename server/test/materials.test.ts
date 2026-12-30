@@ -224,6 +224,67 @@ test('large images, Office and arbitrary files stay out of prompts and only sele
   assert.equal(existsSync(fresh), false);
 });
 
+test('pinned Workers can revisit direct attachments only within their own human conversation', async t => {
+  const { app, l, cmd, chat, replies, state, store, script, task } = team(t);
+  cmd('owner', 'bot', { name: 'Owner' });
+  const a = cmd('owner', 'worker', { name: 'A' }).sessionId;
+  const b = cmd('owner', 'worker', { name: 'B' }).sessionId;
+  const first = upload(app, a, 'notes.txt', Buffer.from('first window'));
+  const second = upload(app, b, 'notes.txt', Buffer.from('second window'));
+  const send = (sessionId: string, id: string, file: string) => store.fromDevice('server', () =>
+    app.command({ id, sessionId, kind: 'message', text: 'review', attachments: [file] }));
+  await assert.rejects(send(b, 'wrong', first), /attachment_not_ready/);
+  await send(a, 'one', first);
+  await send(b, 'two', second);
+  await until(() => [a, b].every(sid => replies(sid).length && !state(sid)?.active));
+  assert.equal(app.messages.page(a).messages[0]?.attachments?.[0]?.id, first);
+  const found = JSON.parse(await script(a, 'attachment_search', { query: 'notes.txt' }));
+  assert.deepEqual(found.items.map((row: { id: string }) => row.id), [first]);
+  const other = l.actor(b)!;
+  task('owner', 'review', 'hold', { workerId: other.id });
+  await until(() => l.state(b)?.active?.phase === 'running');
+  const signal = new AbortController().signal;
+  await assert.rejects(materialSearch(app.work, other, l.state(b)!).run({}, signal), /attachment_not_ready/);
+  await assert.rejects(materialTool(app.work, other, l.state(b)!).run({ id: second }, signal), /attachment_not_ready/);
+  await chat(a, 'hold');
+  await until(() => l.state(a)?.active?.phase === 'running' &&
+    app.messages.deliveredInputs(a, l.state(a)!.active!.turnId).length);
+  const member = l.actor(a)!;
+  const read = materialTool(app.work, member, l.state(a)!);
+  const search = materialSearch(app.work, member, l.state(a)!);
+  assert.equal(JSON.parse(await read.run({ id: first }, signal)).text, 'first window');
+  await assert.rejects(read.run({ id: second }, signal), /attachment_not_ready/);
+  const { path } = JSON.parse(await read.run({ id: first, mode: 'native' }, signal));
+  const turn = l.state(a)!.active!.turnId;
+  assert.ok(app.uploads.copies.permits(a, turn, path));
+  assert.ok(!app.uploads.copies.permits(b, turn, path));
+  cmd(a, 'profile', { pinned: false });
+  assert.ok(!app.uploads.copies.permits(a, turn, path));
+  await assert.rejects(search.run({}, signal), /attachment_not_ready/);
+  await assert.rejects(read.run({ id: first }, signal), /not_task_execution/);
+});
+
+test('pin and assignment changes invalidate staged Worker files without amending the task', async t => {
+  const { app, cmd, store, task, l } = team(t);
+  cmd('owner', 'bot', { name: 'Owner' });
+  const { sessionId, workerId } = cmd('owner', 'worker', { name: 'Resident' });
+  const uploadFile = () => upload(app, sessionId, 'notes.txt', Buffer.from('private draft'));
+  const staged = uploadFile();
+  const send = (id: string, extra = {}) => store.fromDevice('server', () =>
+    app.command({ kind: 'message', sessionId, id, text: 'inspect', attachments: [staged], ...extra }));
+  cmd(sessionId, 'profile', { pinned: false });
+  assert.throws(uploadFile, /invalid_attachment_target/);
+  await assert.rejects(send('afterUnpin'), /invalid_attachment_target/);
+  cmd(sessionId, 'profile', { pinned: true });
+  const taskId = task('owner', 'review', 'hold', { workerId });
+  const { version } = l.task(taskId);
+  assert.throws(uploadFile, /invalid_attachment_target/);
+  await assert.rejects(send('assigned'), /invalid_attachment_target/);
+  await assert.rejects(send('amend', { taskId, taskVersion: version }), /invalid_attachment_target/);
+  assert.equal(l.task(taskId).version, version);
+  assert.equal(l.task(taskId).attachmentIds, undefined);
+});
+
 test('active Workers get separate paths for an explicitly delegated subset and lose access after withdrawal', async t => {
   const { app, l, store, task, worker, replies, state } = team(t);
   app.work.register('owner');
