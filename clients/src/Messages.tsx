@@ -604,10 +604,7 @@ function foldTimers(blocks: Block[]) {
   return result;
 }
 
-type Bookmark = { messageId?: string; offset: number; top: number };
-// Account lifetime only. Anchor by message so reflow and incoming activity
-// do not move somebody who is reading history away from their place.
-const positions = new WeakMap<object, Map<string, Bookmark>>();
+export type Bookmark = { messageId?: string; offset: number; top: number };
 // Snapshot the live viewport at commit time for paging, replay and refreshed rows.
 // The reader can scroll while the request is in flight. Exclude the unread
 // pill's inset (handled separately), but include the first day's margin.
@@ -648,7 +645,12 @@ class MessageColumn extends Component<{
   }
 }
 
-export function Messages({banner,filter}: {banner?: React.ReactNode;filter?:MatterFilter}) {
+export function Messages({banner, filter, onHome, bookmarks}: {
+  onHome: boolean;
+  bookmarks: Map<string, Bookmark>;
+  banner?: React.ReactNode;
+  filter?: MatterFilter;
+}) {
   const ui = useUI();
   const { data, session, current, client, jumpTo, clearJump } = ui;
   const timeline = filter ? filter.timeline : data.timeline,
@@ -667,32 +669,33 @@ export function Messages({banner,filter}: {banner?: React.ReactNode;filter?:Matt
     pinnedTop.current = el.scrollTop;
   }
   const [down, arrow] = useState(false);
-  const account = data.account;
-  const rest = useRef<Bookmark | undefined>(
-    account && selected ? positions.get(account)?.get(selected) : undefined,
-  );
+  const rest = useRef<Bookmark | undefined>(undefined);
   useLayoutEffect(() => {
     const el = area.current;
-    if (!el || !selected || !account) return;
-    const saved = positions.get(account) ?? new Map<string, Bookmark>();
-    positions.set(account, saved);
+    if (onHome || !el || !selected) return;
+    // The phone keeps this view mounted behind Home. Layout changes there
+    // can clamp scrollTop without any user input. Resume from the last
+    // visible bookmark, or start pinned with no stale scroll threshold.
+    rest.current = bookmarks.get(selected);
+    atEnd.current = !rest.current;
+    pinnedTop.current = 0;
     return () => {
       el.closest('.chat')?.classList.remove('reading');
-      if (!el.clientHeight || !el.querySelector('[data-message]')) return;
-      if (atEnd.current) saved.delete(selected);
+      if (rest.current || !el.clientHeight || !el.querySelector('[data-message]')) return;
+      if (atEnd.current || el.scrollHeight - el.clientHeight - el.scrollTop <= 1) bookmarks.delete(selected);
       else {
         const top = el.getBoundingClientRect().top;
         const first = Array.from(el.querySelectorAll<HTMLElement>('[data-message]')).find(
           (x) => x.getBoundingClientRect().bottom > top,
         );
-        saved.set(selected, {
+        bookmarks.set(selected, {
           messageId: first?.dataset.message,
           offset: first ? first.getBoundingClientRect().top - top : 0,
           top: el.scrollTop,
         });
       }
     };
-  }, [selected, account]);
+  }, [selected, bookmarks, onHome]);
   const unread = useMemo(() => selected ? unreadTimers(data.inbox, selected) : [], [data.inbox, selected]);
   const unreadIds = useMemo(() => new Set(unread.map(i => i.reminderId)), [unread]);
   const pending = data.outbox.filter(
@@ -763,7 +766,7 @@ export function Messages({banner,filter}: {banner?: React.ReactNode;filter?:Matt
   }
   useLayoutEffect(() => {
     const el = area.current;
-    if (!el || !timeline) return;
+    if (onHome || !el || !timeline) return;
     if (jumpTo) rest.current = undefined;
     if (rest.current && el.clientHeight) {
       const pos = rest.current;
@@ -805,10 +808,10 @@ export function Messages({banner,filter}: {banner?: React.ReactNode;filter?:Matt
         }
       }
     } else if (atEnd.current) pin(el);
-  }, [timeline, pending.length, jumpTo, data.moreBusy, canPage]);
+  }, [timeline, pending.length, jumpTo, data.moreBusy, canPage, onHome, bookmarks, selected]);
   useLayoutEffect(() => {
     const areaNode = area.current;
-    if (!areaNode) return;
+    if (onHome || !areaNode) return;
     const observer = new ResizeObserver(() => {
       if (atEnd.current) pin(areaNode);
     });
@@ -816,7 +819,7 @@ export function Messages({banner,filter}: {banner?: React.ReactNode;filter?:Matt
     // Markdown, previews and status rows can resize inside a fixed viewport.
     observer.observe(areaNode.firstElementChild!);
     return () => observer.disconnect();
-  }, []);
+  }, [onHome]);
   const active = filter && !timeline?.messages.some(m=>m.turnId===session?.active?.turnId) ? undefined : session?.active;
   const compacting = active && timeline?.tools.some((tool) =>
     tool.turnId === active.turnId && tool.tool === 'contextCompaction' && tool.type === 'tool.started');
@@ -829,7 +832,7 @@ export function Messages({banner,filter}: {banner?: React.ReactNode;filter?:Matt
         role="log"
         aria-label={tr("消息记录")}
         aria-live="off"
-        onScroll={() => scroll()}
+        onScroll={onHome ? undefined : () => { if (!rest.current) scroll(); }}
       >
         <MessageColumn atEnd={atEnd} items={items} history={data.historyPending}>
           {!timeline ? (

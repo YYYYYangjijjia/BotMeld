@@ -1,3 +1,4 @@
+import { checkReturn } from './mobile-return.ts';
 import { checkCapture } from './mobile-capture.ts';
 // Run after build:ui with Playwright WebKit installed. Exercise the iOS adapter
 // against a loopback fixture without loading a Keychain or contacting a device.
@@ -3177,6 +3178,21 @@ test('phone pet follows home tabs, respects settings and stays behind sheets and
   assert.equal(await pet.locator('.pet-body').isVisible(),false);
   assert.deepEqual(errors,[]);
   await page.close();
+});
+
+test('iOS reopens the same chat at the bottom or the saved reading position', async t=>{
+  const s=await connected(t);
+  t.after(()=>s.server.close());
+  const phone=await phoneFixture(t,s);
+  const alice=s.cmd('alice','bot',{name:'Alice'});
+  await s.chat(alice.sessionId,'Hello');
+  await until(()=>s.replies(alice.sessionId).at(-1)?.status==='complete');
+  const {page,errors}=await phone(375,667,'inkrose',true);
+  const contact=page.locator('.mobile-record').filter({hasText:'Alice'});
+  await contact.tap();
+  await page.locator('main .message.mine').first().waitFor();
+  await checkReturn(page,contact);
+  assert.deepEqual(errors,[]);
 });
 
 test('phone pet starts native gravity on cold launch and travels with home on back and cancellation', async t=>{

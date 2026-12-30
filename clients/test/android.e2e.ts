@@ -1,3 +1,4 @@
+import { checkReturn } from './mobile-return.ts';
 import { checkCapture } from './mobile-capture.ts';
 // Chromium exercises the bundled Capacitor entry. Native HTTPS is covered by TransportTest.
 import assert from 'node:assert/strict';
@@ -449,6 +450,8 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await page.locator('[data-phone-view=home]').waitFor();
   await contact.tap();
   await page.waitForFunction(()=>!document.querySelector('[data-chat-motion]'));
+  await page.locator('main .message.mine').first().waitFor();
+  await checkReturn(page,contact);
   await page.locator('.phone-head .who').tap();
   await page.getByRole('button',{name:'查看全部 · 跟进事项',exact:true}).tap();
   const topics = page.getByRole('dialog',{name:'跟进事项',exact:true});

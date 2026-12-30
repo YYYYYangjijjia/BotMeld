@@ -2,7 +2,7 @@ import { AttributesLine } from './BoardFields.tsx';
 import { fitComposer } from './fitComposer.ts';
 import { ContextButton } from './NativeContext.tsx';
 import { tr, locale } from './locale.ts';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { remaining } from './quota.ts';
 import { MatterIcon } from './MatterIcon.ts';
 import { topicHeader } from './layout.tsx';
@@ -50,7 +50,7 @@ import {
 } from './context.ts';
 import { DialogMark, NavArrow, TextChevron, Avatar, Badge, EngineIcon, Icon, ProjectIcon, Time } from './shared.tsx';
 import { MatterBar, useMatterThread, readOnly } from './Matters.tsx';
-import { Messages } from './Messages.tsx';
+import { Messages, type Bookmark } from './Messages.tsx';
 import { SessionRecovery } from './SessionRecovery.tsx';
 import { sharedInfo } from './recovery.ts';
 import { providerName } from './api.ts';
@@ -918,6 +918,10 @@ export function Conversation({banner, onHome, ...controls}: PaneControls & { onH
   const filter = useMatterThread();
   const m = current!;
   const chat = useRef<HTMLDivElement>(null);
+  // A reconnect replaces the connection object even for the same device.
+  // Keep per-thread anchors until this workspace or its access changes.
+  const bookmarks = useMemo(() => new Map<string, Bookmark>(),
+    [data.account?.instanceId, data.account?.deviceId, data.account?.manage]);
   const entered = useRef<string | undefined>(undefined);
   useLayoutEffect(()=>{
     if (!phone || onHome) {
@@ -969,7 +973,7 @@ export function Conversation({banner, onHome, ...controls}: PaneControls & { onH
         </div>
       ) : <SessionNotice m={m} />}
       {filter && <MatterBar filter={filter}/>}
-      <Messages key={m.sessionId + ':' + (filter?.id ?? '')} banner={banner} filter={filter}/>
+      <Messages key={m.sessionId + ':' + (filter?.id ?? '')} banner={banner} filter={filter} onHome={onHome} bookmarks={bookmarks}/>
       <div className="composer-area">
         <div className="column">
           {decision && (
