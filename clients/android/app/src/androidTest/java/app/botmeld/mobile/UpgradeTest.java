@@ -97,24 +97,36 @@ public class UpgradeTest {
             awaitPage(app, "window.track?.readyState === 'ended' && !document.querySelector('.pair-camera')",
                     "Camera still active after cancel");
             awaitPage(app, "(window.restHeight=innerHeight,window.heights=[]," +
-                "addEventListener('resize',()=>heights.push(innerHeight)),true)", "Cannot sample keyboard frames");
+                "addEventListener('resize',()=>{heights.push(innerHeight);window.resized=performance.now()})," +
+                "addEventListener('botmeldAndroidIme',e=>{window.imeEnd=e.detail.done ? performance.now() : 0}),true)",
+                "Cannot sample keyboard frames");
+            // A monotonic series can still lag by a second if Chromium has
+            // to lay out every intermediate size after the keyboard settles.
+            String singleResize = "new Set(heights).size===2 && !document.documentElement.style.getPropertyValue('--viewport-height')";
+            // An unanimated resize has no IME callback. When the OS animates,
+            // check the actual last resize against the end of that animation.
+            String caughtUp = "imeEnd===null || (imeEnd>0 && resized-imeEnd<400)";
             for (int cycle=0; cycle<2; cycle++) {
                 app.onActivity(a -> {
                     var web = a.getBridge().getWebView();
                     web.requestFocus();
-                    web.evaluateJavascript("heights=[innerHeight];document.querySelector('main.welcome input[type=password]').focus()", ignored ->
+                    web.evaluateJavascript("window.imeEnd=null;heights=[innerHeight];document.querySelector('main.welcome input[type=password]').focus()", ignored ->
                         a.getWindow().getInsetsController().show(android.view.WindowInsets.Type.ime()));
                 });
                 awaitPage(app, "innerHeight < window.restHeight - 90", "Keyboard did not resize WebView");
                 Thread.sleep(500);
                 awaitPage(app, "heights.every((h,i)=>!i || h<=heights[i-1]+2) && Math.abs(visualViewport.height-innerHeight)<2",
                     "Opening IME reversed direction or reduced viewport twice");
-                app.onActivity(a -> a.getBridge().getWebView().evaluateJavascript("heights=[innerHeight]", ignored ->
+                awaitPage(app, singleResize, "Opening IME queued intermediate WebView layouts");
+                awaitPage(app, caughtUp, "Opening WebView lagged behind the IME");
+                app.onActivity(a -> a.getBridge().getWebView().evaluateJavascript("window.imeEnd=null;heights=[innerHeight]", ignored ->
                     a.getWindow().getInsetsController().hide(android.view.WindowInsets.Type.ime())));
                 awaitPage(app, "Math.abs(innerHeight - window.restHeight) < 2", "Height did not recover after IME");
                 Thread.sleep(300);
                 awaitPage(app, "heights.every((h,i)=>!i || h>=heights[i-1]-2) && Math.abs(innerHeight-restHeight)<2",
                     "Closing IME reversed direction");
+                awaitPage(app, singleResize, "Closing IME queued intermediate WebView layouts");
+                awaitPage(app, caughtUp, "Closing WebView lagged behind the IME");
             }
         }
     }

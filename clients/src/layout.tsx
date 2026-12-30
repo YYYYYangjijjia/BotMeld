@@ -189,6 +189,15 @@ export function useVisualViewport() {
     const style = root.style;
     type KeyboardFrame = { width: number; height: number; available: number };
     let native: KeyboardFrame | undefined;
+    let android: {height: number; done: boolean} | undefined;
+    let chat: HTMLElement | null = null;
+    let expiry = 0;
+    const clearAndroid = () => {
+      clearTimeout(expiry);
+      android = undefined;
+      chat?.style.removeProperty('max-height');
+      chat = null;
+    };
     let previousHeight = 0;
     let previousField: Element | null = null;
     const clear = () => {
@@ -206,7 +215,15 @@ export function useVisualViewport() {
     let settled = 0;
     const measureView = () => {
       frame = 0;
-      if (stopInput && layoutHeight !== innerHeight) {
+      // While the IME moves, constrain the foreground conversation alone.
+      // Hand off to the physical resize once both heights agree.
+      // ResizeObserver still owns the reading anchor and bottom pinning.
+      if (android?.done && Math.abs(android.height - innerHeight) < 2) clearAndroid();
+      if (android && chat?.isConnected) {
+        chat.style.maxHeight = 'calc(100% - 100dvh + ' + android.height + 'px)';
+        return;
+      }
+      if (!android && stopInput && layoutHeight !== innerHeight) {
         // Android adjustResize already moved the layout viewport. Its visual
         // viewport may still describe the previous frame during dismissal.
         layoutHeight = innerHeight;
@@ -219,7 +236,7 @@ export function useVisualViewport() {
         clear();
         return;
       }
-      if (stopInput && settled) return;
+      if (!android && stopInput && settled) return;
       if (native && Math.abs(native.width - innerWidth) > 1) native = undefined;
       // After a screenshot or an interrupted dismissal WebKit can retain the
       // keyboard's old viewport (sometimes even its old layout height). A
@@ -230,7 +247,7 @@ export function useVisualViewport() {
         return;
       }
       style.removeProperty('--ios-rest-height');
-      const height = Math.min(Math.round(view.height), native?.available ?? innerHeight);
+      const height = android?.height ?? Math.min(Math.round(view.height), native?.available ?? innerHeight);
       // A disappearing WebView can report an empty visual viewport. Applying
       // that as keyboard overlap collapses both the app and its modal sheets.
       if (document.hidden || height <= 0 || innerWidth >= 1080 ||
@@ -238,7 +255,9 @@ export function useVisualViewport() {
         clear();
         return;
       }
-      root.toggleAttribute('data-soft-keyboard', innerHeight - height > 90);
+      // Native Android ends at a resized WebView. Keep that sheet fraction
+      // throughout instead of switching temporarily to a full-height sheet.
+      root.toggleAttribute('data-soft-keyboard', !android && innerHeight - height > 90);
       const field = (ios || stopInput) && document.activeElement?.matches(editor) ? document.activeElement : null;
       // Keep the background still through the last keyboard frame, even if
       // the sheet closes before the keyboard does. A new field takes over.
@@ -263,11 +282,27 @@ export function useVisualViewport() {
     const update = () => {
       if (!document.hidden && !frame) frame = requestAnimationFrame(measureView);
     };
+    const androidFrame = (event: Event) => {
+      if (document.hidden || Math.abs(view.scale - 1) > .01) return;
+      if (!android && !document.querySelector('dialog[open]')) {
+        chat = document.querySelector('[data-phone-view=chat] > .stage:not([inert]) #message')?.closest('.chat') ?? null;
+        if (chat) clear();
+      }
+      android = (event as CustomEvent).detail;
+      clearTimeout(expiry);
+      // A rotation or suspended native animation can skip its last resize.
+      expiry = window.setTimeout(() => {
+        clearAndroid();
+        update();
+      }, 400);
+      update();
+    };
     const keyboardFrame = (event: Event) => {
       native = event.type === 'botmeldKeyboardFrame' ? event as Event & KeyboardFrame : undefined;
       update();
     };
     const reset = () => {
+      clearAndroid();
       clearTimeout(settled);
       settled = 0;
       cancelAnimationFrame(frame);
@@ -282,7 +317,10 @@ export function useVisualViewport() {
     };
     const stopTaps = isMobile(root.dataset.platform) ? dismissOnTap() : undefined;
     measureView();
-    if (stopInput) document.addEventListener('focusin', focusField);
+    if (stopInput) {
+      document.addEventListener('focusin', focusField);
+      window.addEventListener('botmeldAndroidIme', androidFrame);
+    }
     if (ios) {
       document.addEventListener('focusin', update);
       window.addEventListener('botmeldKeyboardChanging', keyboardFrame);
@@ -299,6 +337,7 @@ export function useVisualViewport() {
     return () => {
       stopTaps?.();
       document.removeEventListener('focusin', focusField);
+      window.removeEventListener('botmeldAndroidIme', androidFrame);
       stopInput?.();
       if (ios) {
         document.removeEventListener('focusin', update);

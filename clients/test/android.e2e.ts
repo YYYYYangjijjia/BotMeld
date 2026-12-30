@@ -150,8 +150,25 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
     origin:'https://example.invalid/service/', invitation:inviteText(invitation),
   }), {width:440,margin:4});
   const image = page.locator('.welcome input[type=file]');
+  const ime = (height:number, done=false) => page.evaluate(({height,done})=>{
+    dispatchEvent(new CustomEvent('botmeldAndroidIme',{detail:{height,done}}));
+  },{height,done});
   async function checkField(field:ReturnType<typeof page.locator>,height:number) {
     await field.focus();
+    const opening = height < page.viewportSize()!.height;
+    if (opening) await ime(height,true);
+    const moving = opening && await field.evaluate(async el=>{
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const sheet=el.closest('dialog');
+      const frame=el.closest('dialog,.welcome')!.getBoundingClientRect();
+      const root=document.getElementById('root')!;
+      return {sheet:!!sheet, height:frame.height, bottom:frame.bottom, field:el.getBoundingClientRect().bottom,
+        still:root.clientHeight===innerHeight};
+    });
+    if (moving) {
+      assert.ok(Math.abs(moving.bottom-height)<2 && moving.field<=height+1,JSON.stringify(moving));
+      if (moving.sheet) assert.ok(moving.still,'keyboard moved the background behind a sheet');
+    }
     await page.setViewportSize({width:393,height});
     await page.waitForFunction(()=> {
       const field=document.activeElement;
@@ -160,6 +177,10 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
       const scroll=field.closest('.sheet-body, .welcome')?.getBoundingClientRect();
       return rect.top>=Math.max(0,scroll?.top??0)-1 && rect.bottom<=Math.min(innerHeight,scroll?.bottom??innerHeight)+1;
     });
+    if (moving && moving.sheet) {
+      const end = await field.evaluate(el=>el.closest('dialog')!.getBoundingClientRect().height);
+      assert.ok(Math.abs(end-moving.height)<2,JSON.stringify({end,moving}));
+    }
   }
   await checkField(code,510);
   await checkField(address,510);
@@ -402,6 +423,49 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   const controlHeight = await composer.evaluate(el=>el.clientHeight);
   await input.tap();
   await page.locator('html[data-chat-input]').waitFor();
+  // Android supplies intermediate IME positions without changing innerHeight.
+  // Include reversals, a busy renderer, and an endpoint resize that arrives
+  // after the last native frame. The chat alone moves, never the home screen.
+  const column = page.locator('main .bubbles > .column');
+  await column.evaluate(el=>{(el as HTMLElement).style.paddingTop='1600px';});
+  const atHeight = async (height:number, reading?:number) => {
+    const pos = await page.evaluate(async () => {
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const log=document.querySelector<HTMLElement>('main .bubbles')!;
+      return {viewport:innerHeight,root:document.getElementById('root')!.clientHeight,
+        bottom:document.querySelector('main .phone-composer')!.getBoundingClientRect().bottom,
+        top:log.scrollTop,gap:log.scrollHeight-log.clientHeight-log.scrollTop};
+    });
+    assert.equal(pos.root,pos.viewport);
+    assert.ok(pos.bottom<=height+1 && pos.bottom>height-35,JSON.stringify({height,pos}));
+    assert.ok(reading===undefined ? Math.abs(pos.gap)<2 : Math.abs(pos.top-reading)<2,JSON.stringify(pos));
+  };
+  await atHeight(852);
+  for (const height of [774,650,704,790,639]) {
+    await ime(height);
+    await atHeight(height);
+  }
+  await ime(520,true);
+  await atHeight(520);
+  await page.setViewportSize({width:393,height:520});
+  await atHeight(520);
+  assert.equal(await page.locator('main .chat').evaluate(el=>(el as HTMLElement).style.maxHeight),'');
+  await ime(520);
+  await page.setViewportSize({width:393,height:852});
+  await atHeight(520);
+  await ime(690);
+  await atHeight(690);
+  await ime(852,true);
+  await atHeight(852);
+  await page.locator('main .bubbles').evaluate(el=>{el.scrollTop=320;});
+  await page.locator('main .chat.reading').waitFor();
+  await page.evaluate(()=>{
+    for (const height of [775,720,590,540,615]) dispatchEvent(new CustomEvent('botmeldAndroidIme',{detail:{height}}));
+  });
+  await atHeight(615,320);
+  await ime(852,true);
+  await atHeight(852,320);
+  await column.evaluate(el=>{(el as HTMLElement).style.removeProperty('padding-top');});
   const visual = await page.evaluateHandle(()=>{
     const view=visualViewport!;
     let stale=innerHeight;
