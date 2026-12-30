@@ -85,7 +85,77 @@ test('Bot tracks its own direct messages with precise versioned links; user excl
   assert.equal(active.title,'Resident topic');
   assert.throws(()=>matter({action:'read',id:active.id}),/matter_not_found/);
   const project=cmd('home','project',{name:'Team',projectId:'study'});
-  assert.throws(()=>app.matters.request({sessionId:project.sessionId,action:'list'}),/matter_unavailable/);
+  const workerInProject=cmd(project.sessionId,'worker',{name:'Project worker'});
+  assert.throws(()=>app.matters.request({sessionId:workerInProject.sessionId,action:'list'}),/matter_unavailable/);
+});
+
+test('Bot settings use existing authority, and project topic reads require live access and stay within linked messages',async t=>{
+  const {app,cmd,script,l}=team(t);
+  cmd('home','bot',{name:'Global'});
+  const sid=cmd('home','project',{name:'Team',projectId:'study'}).sessionId;
+  const other=cmd(sid,'bot',{projectId:'study',name:'Peer'}).sessionId;
+  const leadId=l.actor(sid)!.id, memberId=l.actor(other)!.id;
+  const req=(action:string,data:object={})=>app.matters.request({sessionId:sid,action,...data});
+  const create={action:'create',title:'Topic'};
+  assert.equal(req('list').items.length,0);
+  assert.throws(()=>req('create',{title:'Topic'}),/matter_tracking_off/);
+  assert.equal(await script(sid,'matter_track',create),'matter_tracking_off');
+  assert.throws(()=>app.matters.request({sessionId:sid,action:'tracking',enabled:true},'turn'),/matter_unavailable/);
+  const settings=(session:string,id:string,matterTracking:boolean)=>
+    script(session,'work_configure_bot',{key:'setting',memberId:id,matterTracking});
+  assert.equal(JSON.parse(await script(sid,'work_bot_profile',{memberId})).matterTracking,false);
+  assert.equal(JSON.parse(await settings(sid,leadId,true)).matterTracking,true);
+  const {id}=JSON.parse(await script(sid,'matter_track',create));
+  assert.equal(req('read',{id}).messages.length,2);
+  assert.throws(()=>app.matters.request({sessionId:other,...create}),/matter_tracking_off/);
+  assert.equal(JSON.parse(await settings(sid,memberId,true)).matterTracking,true);
+  assert.equal(await settings('home',memberId,false),'invalid_target');
+  assert.equal(await script(other,'matter_track',{action:'read',id}),'matter_not_found');
+  const second=JSON.parse(await script(other,'matter_track',{...create,description:'Office'}));
+  assert.notEqual(second.id,id);
+  req('tracking',{enabled:false});
+  assert.equal(req('read',{id}).messages.length,2);
+  await assert.rejects(app.command({kind:'message',id:'ignored',sessionId:sid,matterId:id,text:'No'}),/matter_tracking_off/);
+  assert.equal(await script(sid,'matter_track',{action:'link',id}),'matter_tracking_off');
+  const read={action:'read',memberId,id:second.id};
+  const list={action:'list',memberId};
+  const index=JSON.parse(await script(sid,'matter_track',list)).items[0];
+  assert.equal(index.count,2);
+  assert.equal(index.status,'active');
+  assert.equal(index.description,'Office');
+  assert.equal(JSON.parse(await script(sid,'matter_track',read)).items.length,2);
+  assert.equal(await script(sid,'matter_track',{...read,action:'link'}),'invalid_target');
+  assert.equal(await script(other,'matter_track',{...list,memberId:leadId}),'invalid_target');
+  assert.equal(await script('home','matter_track',read),'invalid_target');
+  cmd('home','access',{projectId:'study',mode:'view'});
+  const item=JSON.parse(await script('home','matter_track',read)).items[0];
+  const part={...read,messageId:item.messageId,version:item.version};
+  assert.equal(JSON.parse(await script('home','matter_track',part)).text,item.text);
+  assert.equal(await script('home','matter_track',{...part,messageId:'unknown'}),'stale_reference');
+  assert.equal(await script('home','matter_track',{...list,action:'search',query:'Office'}),'invalid_target');
+  cmd('home','access',{projectId:'study',mode:'none'});
+  assert.equal(await script('home','matter_track',part),'invalid_target');
+  req('tracking',{enabled:true});
+  assert.equal(req('list').items[0]!.id,id);
+});
+
+test('a temporary visit grants linked reads only while the current access is live', async t=>{
+  const {app,cmd,chat,l,w}=team(t);
+  cmd('visitor','bot',{name:'Visitor'});
+  const {sessionId,memberId}=cmd('visitor','project',{name:'Team',projectId:'study'});
+  app.matters.request({sessionId,action:'tracking',enabled:true});
+  const topic=app.matters.request({sessionId,action:'create',title:'Visible'}).matter!;
+  await chat('visitor','hold');
+  await until(()=>l.state('visitor')?.active?.phase==='running');
+  const state=l.state('visitor')!;
+  const request=()=>app.matters.tool(state).run({action:'read',memberId,id:topic.id},new AbortController().signal);
+  await assert.rejects(request(),/invalid_target/);
+  const turn=state.active!.turnId;
+  l.store.transaction(()=>w.visits(l.bot('visitor'),turn,{action:'visit',projectId:'study'}));
+  assert.equal(l.grant('visitor','study').untilTurn,turn);
+  assert.equal(JSON.parse(await request()).matter.title,'Visible');
+  cmd('visitor','access',{projectId:'study',mode:'none'});
+  await assert.rejects(request(),/invalid_target/);
 });
 
 test('grouping history is incremental, uses versioned anchors, keeps the same matter ID across rename and does not steer across matters',t=>{
@@ -181,6 +251,9 @@ test('historical pairs migrate once and preserve device choices, removals and cl
   exchange('b','second','another');
   const refs=['a','b'].map(messageId=>({messageId,version:1}));
   const tag=(title:string,turn?:string)=>app.matters.request({action:'create',sessionId,title,refs},turn).matter!.id;
+  // A core note may have been read during turn a. Its final answer remains
+  // visible to the device but must not become retrievable by the model.
+  store.db.prepare('INSERT OR IGNORE INTO history_excluded VALUES(?,?)').run(sessionId,'a');
   const id=tag('Bot','organize'),manual=tag('Device'),closed=tag('Closed','organize');
   const read=(id:string)=>app.matters.request({sessionId,action:'read',id}).messages;
   const answer=read(id).find(m=>m.text==='another')!;
@@ -192,6 +265,8 @@ test('historical pairs migrate once and preserve device choices, removals and cl
   for(let i=0;i<2;i++){
     new Matters(app.work,app.continuity.history);
     assert.deepEqual(read(id).map(m=>m.text),['second','answer','question']);
+    const recalled=app.matters.request({sessionId,id,action:'read'},'later').messages;
+    assert.deepEqual(recalled.map(m=>m.text),['second','question']);
     assert.equal(read(manual).length,2);
     assert.equal(read(closed).length,2);
   }
@@ -218,4 +293,19 @@ test('a Bot can review and explicitly tag a mixed answer but cannot override a u
   app.matters.request({...link,sessionId,action:'unlink'});
   assert.equal(await call(link),'stale_reference');
   assert.equal(JSON.parse(await call({...link,refs})).count,1);
+});
+
+test('a Bot adds B to an input from A and both views share the same original pair', async t=>{
+  const {app,cmd,state,replies}=team(t);
+  const sessionId='both';
+  cmd(sessionId,'bot',{name:'Testing'});
+  const request=(args:object)=>app.matters.request({sessionId,...args});
+  const [a,b]=['A','B'].map(title=>request({action:'create',title}).matter!.id);
+  const text='Test tool:'+JSON.stringify({tool:'matter_track',args:{action:'link',id:b}});
+  await app.command({sessionId,kind:'message',matterId:a,id:'same',text});
+  await until(()=>!state(sessionId)?.active && replies(sessionId).some(m=>m.status==='complete'));
+  const all=timeline(app,sessionId,0,40).messages;
+  assert.equal(all.length,2);
+  for(const m of all) assert.deepEqual(m.matters?.map(i=>i.id).sort(),[a,b].sort());
+  for(const id of [a,b]) assert.deepEqual(request({action:'read',id}).messages.map(m=>m.id),all.map(m=>m.id).reverse());
 });

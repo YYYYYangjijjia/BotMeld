@@ -12,7 +12,7 @@
 | `work_capabilities({provider?, offset?})` | 核对可用引擎、登录、模型及强度，每个引擎每页至多 16 个模型。能力探测不消耗模型轮次，不保证配额 |
 | `bot_appearance`、`bot_propose`、`bot_proposals` | 常驻助手可查询[形象目录](companion-studio.md#bot-选配)，提出、查阅、换版或撤回[自己的建员提案](team-awareness.md)。创建仍需用户确认 |
 | `work_bot_profile` | 按当前用户直接要求读取自身配置，项目 Lead 也可读取本项目其他常驻 Bot 的配置。使用成员 ID |
-| `work_configure_bot` | 传 `memberId` 和操作键 `key`。Global Bot 可修改自己的名称、角色、指令、派工偏好、形象、引擎、模型和思考强度。引擎配置从下一轮生效。项目 Lead 可修改自己的形象，原有同项目空闲成员配置范围保持不变 |
+| `work_configure_bot` | 传 `memberId` 和操作键 `key`。Global Bot 可修改自己的名称、角色、指令、派工偏好、形象、引擎、模型和思考强度。引擎配置从下一轮生效。项目 Lead 可修改自己的形象。Global Bot 可为自己、项目 Lead 可为自己及同项目空闲 Bot 设置 [跟进事项](matters.md) 开关 `matterTracking` |
 | `work_configure_worker` | 根据直接用户请求新建常驻 Worker、恢复本全局助手直属的归档 Worker，或按 Worker ID 修改名称、置顶、职责、工作指令、形象和道具。返回 `workerId`、`name`、`pinned`、`profileVersion` |
 | `work_archive_worker` | 用 `work_list.workers` 中的 `id` 作为 `workerId`，传入操作键 `key`。仅在用户直接要求归档时设置 `userRequested: true`。一次归档一名空闲 Worker，检查回执的 `archived`。 |
 | `work_delegate`、`work_assign` | 新 Worker 可指定 `workerProvider`、`workerModel`、`workerEffort`，复用已有成员时保留其配置。委托另一位 Bot 时指定 `ownerId`，由接手方决定如何执行。用户指定的引擎不可用要报告缺口 |

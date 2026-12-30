@@ -346,7 +346,7 @@ function attach(
   }
   function sample(e: PointerEvent) {
     const { x, y, vx, vy } = drag!.sample(e);
-    const next = pull(x, y, bounds);
+    const next = pull(x, y, bounds, top);
     p.x = next.center;
     if (next.dx && !dx) strike('x', Math.sign(next.dx));
     if (Math.abs(next.dy) >= 6 && Math.abs(dy) < 6) strike('y', Math.sign(next.dy));

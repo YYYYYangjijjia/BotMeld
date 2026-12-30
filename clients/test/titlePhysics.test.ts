@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advance, fling, grab, hop, motion, overlaps, park, pull, rebound, sidestep, type Track } from '../src/titlePhysics.ts';
+import { advance, elastic, fling, grab, hop, motion, overlaps, park, pull, rebound, sidestep, type Track } from '../src/titlePhysics.ts';
 
 const track = { min: 24, max: 980, left: 315, right: 475 };
 test('layout shifts preserve clear resting places, push ahead or evacuate a closing lane', () => {
@@ -141,12 +141,27 @@ test('a pull preserves the hit target, resists all four edges and springs to res
     const mid = pull(wall + dir * 6,6 * dir,track);
     const far = pull(wall + dir * 120,120 * dir,track);
     assert.equal(far.center,wall);
-    assert.ok(mid.dx * dir > 0 && far.dx * dir > mid.dx * dir && Math.abs(far.dx) > 35 && Math.abs(far.dx) <= 42);
+    assert.ok(mid.dx * dir > 0 && far.dx * dir > mid.dx * dir && Math.abs(far.dx) > 35 && Math.abs(far.dx) <= 38);
     assert.ok(mid.dy * dir > 0 && far.dy * dir > mid.dy * dir && far.dy >= -10 && far.dy <= 38);
   }
   assert.equal(rebound(0),1);
   assert.ok(rebound(.1) < 0 && rebound(.25) > 0);
   assert.equal(rebound(.4),0);
+});
+
+test('horizontal and vertical pulls share resistance and reach until a physical edge', () => {
+  for (const distance of [1, 12, 40, 120, 1000]) {
+    const down = pull(500, distance, track).dy;
+    assert.equal(pull(track.max + distance, 0, track).dx, down);
+    assert.equal(pull(track.min - distance, 0, track).dx, -down);
+    assert.equal(pull(500, -distance, track, 90).dy, -down);
+    assert.equal(pull(500, -distance, track).dy, -Math.min(10, down));
+    for (const sign of [-1, 1]) {
+      const mobile = elastic(sign * distance, 82);
+      assert.equal(elastic(sign * distance, 82, 95), mobile);
+      assert.equal(elastic(sign * distance, 82, 28), sign * Math.min(28, Math.abs(mobile)));
+    }
+  }
 });
 
 test('upper and lower contacts fire once for a strong launch, never a soft landing', () => {

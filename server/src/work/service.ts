@@ -26,6 +26,7 @@ import {
   positive,
   profileFields,
   reviseProfile,
+  tracksMatters,
   sameScope,
   scopeKey,
   terminal,
@@ -204,7 +205,7 @@ export class WorkService {
 
   botProfile(sessionId: string, turnId: string, memberId: unknown) {
     const m = this.configurationTarget(this.actor(sessionId),turnId,memberId);
-    return {memberId:m.id, name:m.name, profileVersion:m.profileVersion ?? 1, title:m.title ?? '',
+    return {memberId:m.id, name:m.name, matterTracking:tracksMatters(m), profileVersion:m.profileVersion ?? 1, title:m.title ?? '',
       instructions:m.instructions ?? '', delegation:m.delegation ?? '', lastEdits:m.profileEdits ?? {},
       pet:this.ledger.appearance(m), engine:requestedEngine(this.ledger.effective(m))};
   }
@@ -215,7 +216,7 @@ export class WorkService {
     const target = this.configurationTarget(lead, caller.turnId, c.memberId);
     const self = target.id === lead.id;
     if (self && lead.scope.kind === 'project' &&
-        (c.pet === undefined || [...profileFields,'name','profileVersion','provider','model','effort'].some(k => c[k] !== undefined)))
+        ((c.pet === undefined && c.matterTracking === undefined) || [...profileFields,'name','profileVersion','provider','model','effort'].some(k => c[k] !== undefined)))
       throw new Fault('invalid_target',403);
     if (!self) this.requireModelIdle(target);
     if (c.name !== undefined) {
@@ -251,10 +252,17 @@ export class WorkService {
       target.pet = appearance;
       l.store.append(target.sessionId, { type: 'session.appearanceConfigured', actor: lead.id, previous, pet: appearance });
     }
-    const result = {memberId:target.id, ...(c.name !== undefined && {name:target.name}), ...(appearance && {pet:appearance}),
+    if (c.matterTracking!==undefined) {
+      if (typeof c.matterTracking!=='boolean') throw new Fault('invalid_option',400);
+      if (tracksMatters(target)!==c.matterTracking) {
+        target.matterTracking=c.matterTracking;
+        l.store.append(target.sessionId,{type:'session.matterTracking',actor:lead.id,turnId:caller.turnId,enabled:c.matterTracking},'server');
+      }
+    }
+    const result = {memberId:target.id, ...(c.matterTracking!==undefined && {matterTracking:c.matterTracking}), ...(c.name !== undefined && {name:target.name}), ...(appearance && {pet:appearance}),
       ...(changes.length > 0 && {profileVersion:target.profileVersion ?? 1, fields:changes})};
     if (c.provider === undefined && c.model === undefined && c.effort === undefined) {
-      if (!appearance && !changes.length && c.name === undefined) throw new Fault('missing_field', 400);
+      if (!appearance && !changes.length && c.name === undefined && c.matterTracking===undefined) throw new Fault('missing_field', 400);
       l.putMember(target);
       return result;
     }
@@ -715,7 +723,7 @@ export class WorkService {
             break;
           }
           case 'configureBot': {
-            check('memberId', 'provider', 'model', 'effort', 'name', 'pet', 'profileVersion', 'title', 'instructions', 'delegation');
+            check('memberId', 'provider', 'model', 'effort', 'name', 'pet', 'matterTracking', 'profileVersion', 'title', 'instructions', 'delegation');
             Object.assign(receipt, this.configureBot(m, caller, c));
             break;
           }

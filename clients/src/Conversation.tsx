@@ -439,7 +439,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
     ui.setAudience({ team: all, mentions: typeof value === 'function' ? value(mentions) : value });
   const [choosing, setChoosing] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
-  const team = all && !answer && !!project;
+  const team = all && !answer && !!project && !ui.matterId;
   const key = answer
     ? 'answer:' + answer.requestId + ':' + answer.revision
     : team
@@ -677,7 +677,7 @@ function Composer({ m, task, answer }: { m: Member; task?: Task; answer?: Issue 
       onClick={() => open({ kind: 'postAttributes', value: draft?.attributes ?? {}, save: (a) => client.boardAttributes(key, a) })}
     />
   );
-  const scope = project && !answer && (
+  const scope = project && !answer && !ui.matterId && (
     <button
       type="button"
       className="scope"

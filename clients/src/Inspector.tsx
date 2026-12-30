@@ -1,7 +1,7 @@
 import { ComputeLinks } from './Compute.tsx';
 import { tr, translated, locale } from './locale.ts';
 import {ProjectFiles} from './ProjectFiles.tsx';
-import { Matters } from './Matters.tsx';
+import { WorkMatters } from './Matters.tsx';
 import { WorkerWorkspace } from './WorkerWorkspace.tsx';
 import { Memory } from './Memory.tsx';
 import { BrowserPane } from './BrowserPane.tsx';
@@ -482,7 +482,7 @@ function People({ mode, setMode }: {
     </>
   );
 }
-function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
+function WorkList({ half, expand, children }: { half: boolean; expand: () => void; children?: ReactNode }) {
   const { phone, data, bot, project, home, open, showProject, go, panelPreview } = useUI();
   const rows = data.desk ?? data.projectActivity ?? panelPreview;
   const [scope, choose] = useState('all');
@@ -514,6 +514,7 @@ function WorkList({ half, expand }: { half: boolean; expand: () => void }) {
       <Pending />
       {!project && bot && !bot.quick && <ComputeLinks />}
       {!project && <ScheduleEntry />}
+      {children}
       {!!projects.length && (
         <select aria-label={tr("工作范围")} value={scope} onChange={(e) => choose(e.target.value)}>
           <option value="all">{tr("全部工作")}</option>
@@ -720,10 +721,12 @@ export function Inspector({
   else if (project) options = workspace ? [...projectTabs, 'workspace'] : projectTabs;
   else options = workspace ? ['work', 'workspace', 'members', 'files', 'memory'] : ['work', 'members', 'files', 'memory'];
   const matters = current && hasMatters(home,current);
-  if (matters) options = [options[0], 'matters', ...options.slice(1)];
+  const topics = matters && panelVisible && <WorkMatters key={JSON.stringify([current.id,route.matterRef])}
+    member={current} source={route.matterRef}/>;
   const available = !!api.platform.browser;
   const web = available && panel === 'web';
-  const tab = web || options.includes(panel) ? panel : options[0];
+  const tab = panel==='matters' && matters ? personal ? 'workspace' : 'work'
+    : web || options.includes(panel) ? panel : options[0];
   const previous = useRef(options[0]);
   useLayoutEffect(() => {
     if (!web) previous.current = tab;
@@ -789,7 +792,7 @@ export function Inspector({
             {phone && !half && <Icon label={tr("返回")} icon={ArrowLeft} onClick={hide} />}
             {project ? <ProjectIcon p={project} /> : bot && <Avatar member={bot} size={28} />}
             <strong className="clip">
-              {tab === 'workspace' || tab === 'matters' ? current?.name : project ? project.name : bot ? bot.name + tr(' 的工作') : current?.name}
+              {tab === 'workspace' ? current?.name : project ? project.name : bot ? bot.name + tr(' 的工作') : current?.name}
             </strong>
             <span className="fill" />
             {!phone && <>
@@ -829,13 +832,9 @@ export function Inspector({
       {web && <BrowserPane controls={controls} close={history.resume ?? (() => show(previous.current))} />}
       {(!web && fallback) || (
         <>
-          {panelVisible && matters && tab === 'matters' && (
-            <Page offsets={offsets} visible detail={':' + current.id}>
-              <Matters key={JSON.stringify([current.id,route.matterRef])} member={current} source={route.matterRef}/>
-            </Page>
-          )}
           {panelVisible && workspace && tab === 'workspace' && (
             <Page offsets={offsets} visible detail={':' + current.id}>
+              {personal && topics}
               <WorkerWorkspace key={current.id} member={current} />
             </Page>
           )}
@@ -850,7 +849,7 @@ export function Inspector({
           {bot && (
             <>
               <Page offsets={offsets} visible={tab === 'work'}>
-                <WorkList half={half} expand={() => setFull(true)} />
+                <WorkList half={half} expand={() => setFull(true)}>{tab==='work' && topics}</WorkList>
               </Page>
               <Page offsets={offsets} visible={tab === 'members'}>
                 <People mode={teamViewFor(route)} setMode={teamView => visit({ tab: 'members', teamView })} />

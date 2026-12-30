@@ -70,8 +70,10 @@ export function grab(e: PointerEvent, x: number, y: number) {
   };
 }
 
-export function elastic(distance: number, limit: number) {
-  return limit <= 0 ? 0 : limit * Math.tanh(.8 * distance / limit);
+export function elastic(distance: number, limit: number, space = Infinity) {
+  if (limit <= 0 || space <= 0) return 0;
+  // A physical edge clips the extension without changing the spring.
+  return clamp(limit * Math.tanh(.8 * distance / limit), -space, space);
 }
 
 // Outside the rail both pulling faster and stretching farther add energy.
@@ -88,9 +90,10 @@ export function fling(p: Motion, speed: number, dx = 0, dy = 0, vertical = 0) {
 }
 
 // The hit target stays inside the bar. Only the drawing can cross a stop.
-export function pull(x: number, y: number, b: Track) {
+export function pull(x: number, y: number, b: Track, top = 0) {
   const center = clamp(x, b.min, b.max);
-  return { center, dx: elastic(x - center, 42), dy: elastic(y, y < 0 ? 10 : 38) };
+  const limit = 38;
+  return { center, dx: elastic(x - center, limit), dy: elastic(y, limit, y < 0 ? top + 10 : Infinity) };
 }
 
 export function rebound(seconds: number) {

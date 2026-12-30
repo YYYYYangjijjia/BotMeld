@@ -2546,7 +2546,8 @@ export class Runtime {
         'For local server directories outside this workspace use only directory_files and directory_inspect (read-only sizing, disk space and metadata) with catalog paths. For ask access call directory_request for the narrowest exact directory. Never use a shell or other tools to bypass this policy. A grant is limited to these tools and does not change your workspace.',
       member?.role === 'bot' && !member.quick && member.scope.kind === 'private' &&
         'Use available BotMeld tools for requested settings, never edit server configuration directly. For monitoring use monitor_list then monitor_propose. A draft needs confirmation on a management device.',
-      member && supportsMatters(member) && matterRule,
+      member && supportsMatters(member) && matterRule + (member.scope.kind==='project'
+        ? ' Here tracking is off unless the current input has a BotMeld tracking-on or matter context header.' : ''),
       member?.role === 'bot' && !member.quick && historyRule,
       member && !member.quick && 'For earlier native sessions use native_history_list, then native_history_read with key (activity=true for redacted operation records). Historical evidence only. Never replay actions.',
       member && !member.quick &&

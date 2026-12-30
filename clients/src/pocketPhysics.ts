@@ -8,7 +8,11 @@ type Hit = (axis:'x'|'y', sign:number, speed:number)=>void;
 export function gravity(beta:number, gamma:number, rotation:number) {
   const rad = Math.PI / 180;
   const x = Math.cos(beta*rad)*Math.sin(gamma*rad), y = Math.sin(beta*rad);
-  const a = -rotation*rad;
+  return screenGravity(x,y,rotation);
+}
+
+export function screenGravity(x:number,y:number,rotation:number) {
+  const a = -rotation*Math.PI/180;
   const drive = (v:number) => Math.abs(v)<.035 ? 0 : v;
   return {x:drive(x*Math.cos(a)+y*Math.sin(a)),y:drive(y*Math.cos(a)-x*Math.sin(a))};
 }

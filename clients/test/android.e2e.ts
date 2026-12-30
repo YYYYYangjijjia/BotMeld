@@ -414,6 +414,14 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await page.locator('.mobile-record').filter({hasText:'Atlas'}).first().tap();
   await page.locator('.phone-head .project-route').waitFor();
   await page.waitForFunction(()=>!document.querySelector('[data-chat-motion]'));
+  assert.ok(await pet.isHidden() && await pet.isDisabled());
+  for(const x of [32,96,228,300])await touch.send('Input.dispatchTouchEvent',{
+    type:x===32?'touchStart':'touchMove',touchPoints:[{x,y:365}]});
+  await page.waitForFunction(()=>document.querySelector('main.stage')!.getBoundingClientRect().left>240);
+  assert.ok(await pet.isVisible() && await pet.isDisabled());
+  await touch.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
+  await page.waitForFunction(()=>!document.querySelector('[data-chat-motion]'));
+  assert.ok(await pet.isHidden());
   const frames = await page.evaluate(async ()=>{
     const avatar=document.querySelector<HTMLElement>('.phone-head .who .avatar')!;
     const name=document.querySelector<HTMLElement>('.phone-name')!;
@@ -442,7 +450,11 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await contact.tap();
   await page.waitForFunction(()=>!document.querySelector('[data-chat-motion]'));
   await page.locator('.phone-head .who').tap();
-  await page.locator('.rail-topic').getByText('Rail spacing').tap();
+  await page.getByRole('button',{name:'查看全部 · 跟进事项',exact:true}).tap();
+  const topics = page.getByRole('dialog',{name:'跟进事项',exact:true});
+  await topics.getByLabel('搜索事项').fill('spacing');
+  await topics.locator('.matter-row .item').filter({hasText:'Rail spacing'}).tap();
+  await topics.waitFor({state:'hidden'});
   const bar = page.locator('main .matter-bar');
   await bar.waitFor();
   await page.waitForFunction(()=>!document.querySelector('[data-bot-rail]'));

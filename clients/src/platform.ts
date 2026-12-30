@@ -145,6 +145,7 @@ export function isMobile(kind?: string) {
   return kind === 'ios' || kind === 'android';
 }
 export interface Platform {
+  petGravity?(sample:(x:number, y:number)=>void, unavailable:()=>void):()=>void;
   previewCache?(command:PreviewCommand):Promise<Reply<PreviewResult>>;
   historyCache?(command: PreviewCommand, deviceId: string, instanceId: string): Promise<Reply<PreviewResult>>;
   kind?: 'windows' | 'ios' | 'android';

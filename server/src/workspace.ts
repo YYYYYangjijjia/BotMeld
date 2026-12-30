@@ -1,3 +1,5 @@
+import { tracksMatters } from './work/model.ts';
+import { supportsMatters } from './matters.ts';
 import { serverVersion } from './version.ts';
 import { petCatalog } from './work/companions.ts';
 import { quoteExcerptLimit } from './commands.ts';
@@ -39,6 +41,7 @@ export function workspace(app: Runtime, device = 'server') {
       const m = JSON.parse(String(r.data)) as Member;
       return {
         ...l.profile(m, undefined, counts.sessions),
+        ...(m.role==='bot' && supportsMatters(m) && {matterTracking:tracksMatters(m)}),
         unreadMark: m.unreadMark,
         nativeAway: app.native?.journal.away(m.sessionId),
         instructions: m.instructions,

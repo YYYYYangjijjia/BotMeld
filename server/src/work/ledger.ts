@@ -135,7 +135,7 @@ export class Ledger {
   usage(
     m: Member,
     project: string,
-    operation: 'tasks' | 'report' | 'board' | 'contact' | 'delegate',
+    operation: 'tasks' | 'report' | 'matters' | 'board' | 'contact' | 'delegate',
     turnId: string,
     taskId?: string,
   ) {

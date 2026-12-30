@@ -45,6 +45,7 @@ import { VoiceSettings } from './VoiceSettings.tsx';
 import { ProfileEditor, ProjectEditor, StartChat } from './Profiles.tsx';
 import { RemoveProject, Repositories } from './Repositories.tsx';
 import { PetStudio } from './PetStudio.tsx';
+import { Matters } from './Matters.tsx';
 import { WorkerList } from './PhoneBotRail.tsx';
 import { ScheduleList, ReminderDetail } from './ScheduleList.tsx';
 import { RoutineEditor, Routines } from './Routines.tsx';
@@ -88,6 +89,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   repositories: '接入已有项目',
   connectProject: '确认接入项目',
   remind: '定时提醒',
+  matterList: '跟进事项',
   workerList: 'Worker',
   scheduleList: '定时任务',
   reminderDetail: '一次性提醒',
@@ -645,6 +647,8 @@ function View({ page }: { page: Sheet }) {
       return <Access member={page.member} />;
     case 'remind':
       return <Reminders member={page.member} />;
+    case 'matterList':
+      return <Matters member={page.member} sheet/>;
     case 'workerList':
       return <WorkerList member={page.member} delegated={page.delegated}/>;
     case 'scheduleList':
@@ -723,7 +727,7 @@ function View({ page }: { page: Sheet }) {
 function sheetTier(stack: Sheet[]) {
   const long = ['report', 'native', 'search', 'settings', 'devices', 'history', 'cacheManager', 'localCache',
     'cache', 'profile', 'petStudio', 'project', 'newProject', 'repositories', 'directories', 'protectedServices',
-    'connections', 'library', 'harness', 'compaction', 'dreamPolicy', 'workerNotes', 'residentNotes', 'workerList', 'scheduleList', 'routines', 'routineEdit'];
+    'connections', 'library', 'harness', 'compaction', 'dreamPolicy', 'workerNotes', 'residentNotes', 'workerList', 'matterList', 'scheduleList', 'routines', 'routineEdit'];
   if (stack.some(s => long.includes(s.kind))) return 'lg';
   return stack.every(s => ['contact', 'quickRename', 'confirm', 'removeProject'].includes(s.kind)) ? 'sm' : 'md';
 }

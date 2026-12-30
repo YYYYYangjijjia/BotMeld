@@ -136,12 +136,12 @@ function Group<T>({
       <header>
         {viewAll && more ? (
           <button className="rail-toggle-group" disabled={!expanded} aria-expanded={expanded} aria-label={title+' · '+label} onClick={toggle}>
-            <span>{topics && <MatterIcon size={13}/>}{title} · {total}</span>
+            <span>{title} · {total}</span>
             <svg width="24" height="9" viewBox="0 0 24 9" fill="none" aria-hidden>
               <path d="M2 2 L12 7 L22 2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
           </button>
-        ) : <span>{topics && <MatterIcon size={13}/>}{title} · {total}</span>}
+        ) : <span>{title} · {total}</span>}
         {viewAll ? (
           <button className="rail-all" aria-haspopup="dialog" aria-label={tr('查看全部') + ' · ' + title} onClick={viewAll}>
             {tr('查看全部')}<ChevronRight size={13}/>
@@ -204,19 +204,20 @@ function Pending({ member }: { member: Member }) {
   }}/>;
 }
 
-function MatterPreview({member,close,all}:{member:Member;close:()=>void;all:()=>void}) {
-  const {home,data,filterMatter,matterId}=useUI();
+function MatterPreview({member,close}:{member:Member;close:()=>void}) {
+  const {home,data,filterMatter,matterId,open}=useUI();
+  const all=()=>open({kind:'matterList',member});
   if (!hasMatters(home,member)) return null;
   const preview=data.timeline?.matterPreview;
-  if (!preview?.total) return <button className="rail-topic-heading"
-    aria-label={tr('查看全部')+' · '+tr('事项')} onClick={all}>
-    <MatterIcon size={15}/>{tr('事项')}<span>{tr('查看全部')}</span><ChevronRight size={13}/>
+  if (member.matterTracking===false || !preview?.total) return <button className="rail-topic-heading"
+    aria-haspopup="dialog" aria-label={tr('查看全部')+' · '+tr('跟进事项')} onClick={all}>
+    {tr('跟进事项')}<span>{member.matterTracking===false ? tr('未开启跟进') : tr('查看全部')}</span><ChevronRight size={13}/>
   </button>;
-  return <Group topics title={tr('事项')} rows={preview.items} total={preview.total}
+  return <Group topics title={tr('跟进事项')} rows={preview.items} total={preview.total}
     viewAll={all} empty={null} render={item=>
       <button key={item.id} className="rail-topic" aria-pressed={matterId===item.id}
         onClick={()=>{close();filterMatter(member,item.id);}}>
-        <strong className="clip">{item.title}</strong><ChevronRight size={14}/>
+        <MatterIcon size={15} strokeWidth={1.9} aria-hidden/><strong className="clip">{item.title}</strong><ChevronRight size={14}/>
       </button>}/>;
 }
 
@@ -244,7 +245,7 @@ function WorkerContents({ bot: worker, state, close }: Props) {
       </div>
       <div className="rail-scroll">
         <Pending member={worker}/>
-        <MatterPreview member={worker} close={close} all={()=>show('matters')}/>
+        <MatterPreview member={worker} close={close}/>
         <section>
           <header><span>{tr('工作区')}</span></header>
           <button className="rail-card rail-link" onClick={() => show('workspace')}>
@@ -317,7 +318,7 @@ function Contents({ bot, state, view, close }: Props) {
   const counts=[workers.length,delegated.length,timers.length];
   const available=height || Infinity;
   const topics=hasMatters(home,bot);
-  const n=topics ? data.timeline?.matterPreview?.total ?? 0 : 0;
+  const n=topics && bot.matterTracking!==false ? data.timeline?.matterPreview?.total ?? 0 : 0;
   const compact=n>0 && available < 28+39*Math.min(n,3)+(n>3?25:0)+
     counts.reduce((sum,k)=>sum+28+46*Math.max(1,Math.min(k,2))+(k>2?25:0),0);
   const reserved=topics ? 28+(compact?32:39)*Math.min(n,3)+(n>3?25:0) : 0;
@@ -345,8 +346,7 @@ function Contents({ bot, state, view, close }: Props) {
       <div ref={scroll} className="rail-scroll" data-compact={compact || undefined} data-dense={size<78 || undefined}
         style={size<78 ? {'--preview-height':Math.min(size,56)+'px'} as React.CSSProperties : undefined}>
         <Pending member={bot} />
-        <MatterPreview member={bot} close={close}
-          all={() => view({ ...scope, tab: 'matters', full: true })}/>
+        <MatterPreview member={bot} close={close}/>
         <Group
           title="Worker"
           rows={workers}

@@ -119,14 +119,9 @@ body.dark .bot-rail {
     color: var(--dim);
     & span { margin-left: auto; font-size: 10.5px; }
   }
-  & .rail-topics header span svg, & .rail-topic-heading > svg:first-child {
-    color: var(--rail-ink);
-    vertical-align: -2px;
-    margin-right: 3px;
-    transform: none;
-  }
   & .rail-topic {
-    justify-content: space-between;
+    & > svg:first-child { color: var(--rail-ink); }
+    & strong { flex: 1; min-width: 0; }
     min-height: 36px;
     padding: 0 9px;
     border-radius: 10px;

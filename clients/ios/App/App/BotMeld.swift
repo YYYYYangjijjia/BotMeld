@@ -1,4 +1,5 @@
 import UIKit
+import CoreMotion
 import Photos
 import Foundation
 import Security
@@ -452,6 +453,30 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
     private var speechEpoch = 0
     private var speechRoute = ""
     private var observers: [NSObjectProtocol] = []
+    private var motion: CMMotionManager?
+    private var gravityRequested = false
+
+    // WKWebView orientation events can require a tap and arrive too late
+    // on first launch. Only project the local gravity vector onto the screen.
+    private func updateGravity(active: Bool) {
+        guard gravityRequested, active else {
+            motion?.stopDeviceMotionUpdates()
+            return
+        }
+        let manager = motion ?? CMMotionManager()
+        motion = manager
+        guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
+        manager.deviceMotionUpdateInterval = 1.0 / 30
+        var last: (Double, Double)?
+        manager.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
+            guard let self, self.gravityRequested, self.motion?.isDeviceMotionActive == true,
+                  let g = data?.gravity else { return }
+            if let last, abs(last.0 - g.x) < 0.01, abs(last.1 - g.y) < 0.01 { return }
+            last = (g.x, g.y)
+            self.frame(["kind":"petGravity", "x":g.x, "y":-g.y])
+        }
+    }
+
     static weak var current: BotMeldPlugin?
     static var pending: String?
     static func tapped(_ notification: UNNotification) {
@@ -463,6 +488,11 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
     }
     public override func load() {
         Self.current = self
+        for state in [UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: state, object: nil, queue: .main) { [weak self] _ in
+                self?.updateGravity(active: state == UIApplication.didBecomeActiveNotification)
+            })
+        }
         UNUserNotificationCenter.current().delegate = self
         if let item = Self.pending { Self.pending = nil; frame(["kind":"openInbox", "item":item]) }
         network.opened = { [weak self] task in
@@ -489,6 +519,7 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
         }
     }
     deinit {
+        motion?.stopDeviceMotionUpdates()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         network.session.invalidateAndCancel()
     }
@@ -683,6 +714,10 @@ public final class BotMeldPlugin: CAPPlugin, CAPBridgedPlugin, UNUserNotificatio
         let generation = epoch
         func text(_ key: String) -> String { call.getString(key) ?? "" }
         switch action {
+        case "petGravity":
+            gravityRequested = call.getBool("enabled") == true
+            updateGravity(active: UIApplication.shared.applicationState == .active)
+            return motion?.isDeviceMotionAvailable ?? true
         case "iosCatalog":
             // No account, credentials, redirect or client-selected destination.
             guard let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,

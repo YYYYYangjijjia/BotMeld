@@ -889,8 +889,10 @@ for await (const line of input) {
         proposeMember(0);
         break;
       }
-      if (text.startsWith('Test tool:')) {
-        const { tool, args } = JSON.parse(text.slice(10));
+      const currentInput = text.startsWith('[BotMeld matters, labels only.')
+        ? text.split('[Current input]\n').at(-1) : text;
+      if (currentInput.startsWith('Test tool:')) {
+        const { tool, args } = JSON.parse(currentInput.slice(10));
         call(tool === 'work_archive_worker' ? 'archive-worker' : 'script', tool, args);
         break;
       }

@@ -591,6 +591,7 @@ export function Access({ member }: { member?: Member }) {
   const { value, error, retry } = useRead('grants' + b.id, () => api.call('desk', { botId: b.id }), true);
   const locked = !online || !data.account?.manage;
   const usage: Record<string, string> = {
+    matters: tr('跟进事项'),
     board: tr('查阅共享板'),
     tasks: tr('查阅任务'),
     report: tr('读取报告'),

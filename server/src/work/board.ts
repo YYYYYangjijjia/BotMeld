@@ -114,7 +114,7 @@ export class Board {
   get l() {
     return this.work.ledger;
   }
-  private canRead(m: Member, project: string) {
+  canRead(m: Member, project: string) {
     if (m.departure === 'left' || this.l.removed(project)) return false;
     return m.scope.kind === 'project'
       ? m.scope.id === project

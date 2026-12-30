@@ -25,6 +25,7 @@ export type Member = {
   title?: string;
   instructions?: string;
   delegation?: string;
+  matterTracking?: boolean;
   profileVersion?: number;
   profileEdits?: Partial<Record<typeof profileFields[number], ProfileEdit>>;
   quick?: true;
@@ -52,6 +53,9 @@ export type Member = {
   temporary?: true; // A fresh per-assignment Worker until pinned or explicitly reused.
   routineId?: string; // An unpinned per-run Worker lives under this plan.
 };
+export function tracksMatters(member: Member) {
+  return member.matterTracking ?? (member.scope.kind === 'private');
+}
 export type Project = { id: string; name: string; coordinatorId: string; icon?: string; color?: string };
 export type Grant = {
   mode: Access;

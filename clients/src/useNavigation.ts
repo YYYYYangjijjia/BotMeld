@@ -134,7 +134,7 @@ export function useNavigation(
       setAudience(empty);
     }
     // Desktop project tabs follow other members of that same project.
-    const keep = panel?.kind === 'project' && next?.scope.kind === 'project' && panel.id === next.scope.id &&
+    const keep = panel?.kind === 'project' && panel.tab!=='matters' && next?.scope.kind === 'project' && panel.id === next.scope.id &&
       (panel.tab !== 'workspace' || hasWorkspace(home, next));
     // A creation receipt can arrive before the workspace's member projection.
     request(created && tab && !next ? { sid, tab } : undefined);

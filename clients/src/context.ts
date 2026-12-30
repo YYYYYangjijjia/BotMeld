@@ -21,8 +21,9 @@ import { recoveryNotice } from './recovery.ts';
 
 export type Panel = 'overview' | 'work' | 'members' | 'board' | 'files' | 'memory' | 'workspace' | 'matters' | 'web';
 export function hasMatters(home: Home, m: Member) {
-  return !!home.matters && m.scope.kind === 'private' && !m.departure && !m.quick && !m.direct &&
-    (m.role === 'bot' || !!m.pinned || !!m.resident);
+  return !!home.matters && !m.departure && !m.quick && !m.direct &&
+    (m.scope.kind === 'project' ? m.role === 'bot' && m.matterTracking !== undefined :
+      m.role === 'bot' || !!m.pinned || !!m.resident);
 }
 export type MatterRef = {messageId: string; version: number; linked?: string[]};
 export function hasWorkspace(home: Home, m: Member) {
@@ -84,6 +85,7 @@ export type Sheet =
   | { kind: 'monitorAdd' }
   | { kind: 'access'; member?: Member }
   | { kind: 'remind'; member?: Member }
+  | { kind: 'matterList'; member: Member }
   | { kind: 'workerList'; member: Member; delegated: boolean }
   | { kind: 'scheduleList'; member: Member }
   | { kind: 'reminderDetail'; member: Member; id: string; history?: boolean }

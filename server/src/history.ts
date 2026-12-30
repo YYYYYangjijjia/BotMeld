@@ -131,7 +131,7 @@ export class History {
       .run(sessionId, e.messageId, e.version, sessionId, e.messageId, e.version, sessionId, sessionId);
   }
 
-  private exclude(session: string, turn: string) {
+  exclude(session: string, turn: string) {
     this.work.ledger.db.prepare('INSERT OR IGNORE INTO history_excluded VALUES(?,?)').run(session, turn);
   }
 

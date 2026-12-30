@@ -17,6 +17,7 @@ import { DirectSpeech } from './directSpeech.ts';
 import type { VoiceInput } from './speech.ts';
 
 type Event =
+  | { kind:'petGravity'; x:number; y:number }
   | { kind: 'updateProgress'; percent:number }
   | { kind: 'back' }
   | Extract<Frame, { kind: 'lifecycle' | 'openInbox' | 'memoryWarning' }>
@@ -211,7 +212,9 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'),
     if (entries.length) emit({ kind: 'batch', key, entries: entries.splice(0) });
   }
   const updates = kind==='android' ? androidUpdates(call) : undefined;
+  let gravity: ((x:number,y:number)=>void) | undefined;
   const listening = native.addListener('frame', (event) => {
+    if (event.kind==='petGravity') return gravity?.(event.x,event.y);
     if (event.kind==='updateProgress') return updates?.progress(event.percent);
     if (event.kind==='lifecycle' && event.active) updates?.resume();
     if (event.kind === 'back') {
@@ -263,7 +266,21 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'),
     previewCache: command => cache('previewCache', command),
     historyCache: (command, deviceId, instanceId) => cache('historyCache', command, { deviceId, instanceId }),
     saveFile: (name, bytes) => call('saveFile', { name, content: encode(bytes) }),
-    ...(kind === 'ios' ? { iosCatalog: () => call<import('./iosUpdates.ts').IOSVersion>('iosCatalog') } : {
+    ...(kind === 'ios' ? {
+      petGravity(sample,unavailable) {
+        gravity=sample;
+        void listening.then(async()=>{
+          if (gravity!==sample) return;
+          const result=await call<boolean>('petGravity',{enabled:true});
+          if (gravity===sample && (!result.ok || !result.data)) unavailable();
+        });
+        return ()=>{
+          if (gravity!==sample) return;
+          gravity=undefined;
+          void call('petGravity',{enabled:false});
+        };
+      },
+      iosCatalog: () => call<import('./iosUpdates.ts').IOSVersion>('iosCatalog') } : {
       ...updates!.bridge,
       onBack(handler: () => boolean) {
         back = handler;

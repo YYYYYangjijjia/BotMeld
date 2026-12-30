@@ -23,6 +23,7 @@ export type Member = {
   title?: string;
   instructions?: string;
   delegation?: string;
+  matterTracking?: boolean;
   profileVersion?: number;
   temporary?: boolean;
   creatorId?: string;

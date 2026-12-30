@@ -39,6 +39,7 @@ const errors: Record<string, string> = translated({
   stale_matter: '事项已更新，请刷新后再试。',
   matter_closed: '请先恢复该事项，再继续聊天。',
   matter_not_found: '找不到此事项。',
+  matter_tracking_off: '请先开启跟进事项。',
   matter_unavailable: '此对话暂不支持事项。',
   stale_profile:'工作约定已变更，请重新打开设置核对。',
   directory_overlap: '此目录与现有位置重名或重叠。请直接设置已有目录或其子目录。',

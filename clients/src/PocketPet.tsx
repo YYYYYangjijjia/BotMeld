@@ -3,7 +3,7 @@ import {tr} from './locale.ts';
 import {PetBody,PetHeart,PetTether,stretchTether} from './TitlePet.tsx';
 import {clamp,elastic,grab,rebound,releaseSpeed} from './titlePhysics.ts';
 import {impact,clearImpacts,petFlash} from './petImpact.ts';
-import {arcHeight,carry,departure,landing,gravity,stepPocket,type Ball} from './pocketPhysics.ts';
+import {arcHeight,carry,departure,landing,gravity,screenGravity,stepPocket,type Ball} from './pocketPhysics.ts';
 import {onPhoneBackground} from './usePhoneSwipe.ts';
 import './pocketPet.css';
 
@@ -11,8 +11,7 @@ export function PocketPet({deck,size,tilt,paused}:{deck:RefObject<HTMLDivElement
   const layer=useRef<HTMLDivElement>(null);
   const ball=useRef<Ball>({x:NaN,y:0,vx:0,vy:0,roll:0});
   useLayoutEffect(()=>{
-    if (paused) return;
-    return attach(deck.current!,layer.current!,ball.current,size,tilt);
+    return attach(deck.current!,layer.current!,ball.current,size,tilt,paused);
   },[deck,size,tilt,paused]);
   return <div className="pocket-pet" ref={layer}>
     <button type="button" className="pocket-touch" disabled={paused}
@@ -24,7 +23,7 @@ export function PocketPet({deck,size,tilt,paused}:{deck:RefObject<HTMLDivElement
   </div>;
 }
 
-function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:boolean) {
+function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:boolean,paused:boolean) {
   const home=deck.parentElement!;
   const slots=[...deck.querySelectorAll<HTMLElement>('.mobile-page > header > .fill')];
   const button=layer.querySelector('button')!;
@@ -32,6 +31,7 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
   const tether=button.querySelector<SVGPathElement>('.pet-tether path')!;
   const pupils=skin.querySelector<SVGGElement>('.pet-pupils')!;
   const heart=button.querySelector<HTMLElement>('.pocket-heart')!;
+  let stopGravity:(()=>void)|undefined;
   let flash:Animation|undefined;
   const reduce=matchMedia('(prefers-reduced-motion: reduce)');
   const radius=size/2;
@@ -48,7 +48,7 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
   let snap:{dx:number;dy:number;start:number}|undefined;
   let dx=0,dy=0;
   function wake() {
-    if (!stopped&&!disposed&&!raf) raf=requestAnimationFrame(frame);
+    if (!paused&&!stopped&&!disposed&&!raf) raf=requestAnimationFrame(frame);
   }
   function measure(){
     measureUntil=performance.now()+340;
@@ -180,9 +180,9 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     p.x=clamp(x,lane.min,lane.max);
     p.y=clamp(y,-lane.height,lane.height);
     // Keep the face on screen while the tether can reach over the page.
-    const margin=radius*1.45;
-    const nextX=elastic(x-p.x,Math.min(62,x<p.x?p.x-margin:width-p.x-margin));
-    const nextY=elastic(y-p.y,y<p.y?Math.min(60,cy+p.y-margin):82);
+    const margin=radius*1.45,limit=82;
+    const nextX=elastic(x-p.x,limit,x<p.x?p.x-margin:width-p.x-margin);
+    const nextY=elastic(y-p.y,limit,y<p.y?cy+p.y-margin:Infinity);
     if(Math.abs(nextX)>=6&&Math.abs(dx)<6)strike('x',Math.sign(nextX),Math.abs(vx));
     if(Math.abs(nextY)>=6&&Math.abs(dy)<6)strike('y',Math.sign(nextY),Math.abs(vy));
     dx=nextX;dy=nextY;
@@ -214,14 +214,18 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
   function click(e:MouseEvent){
     if(!e.detail)hop();
     const orientation=window.DeviceOrientationEvent as typeof DeviceOrientationEvent & {requestPermission?:()=>Promise<string>};
-    if(tilt&&!reduce.matches&&orientation?.requestPermission&&!asked){
+    if(tilt&&!stopGravity&&!reduce.matches&&orientation?.requestPermission&&!asked){
       asked=true;
       void orientation.requestPermission().catch(()=>{asked=false;});
     }
   }
   function sensor(e:DeviceOrientationEvent){
     if(stopped||reduce.matches||e.beta==null||e.gamma==null||!Number.isFinite(e.beta+e.gamma))return;
-    const next=gravity(e.beta,e.gamma,screen.orientation?.angle??window.orientation??0);
+    steer(gravity(e.beta,e.gamma,rotation()));
+  }
+  function rotation(){return screen.orientation?.angle??window.orientation??0;}
+  function steer(next:typeof g){
+    if(stopped||reduce.matches||!Number.isFinite(next.x+next.y))return;
     if(Math.abs(g.x-next.x)<.015&&Math.abs(g.y-next.y)<.015&&!!g.x===!!next.x&&!!g.y===!!next.y)return;
     g=next;
     if(Math.abs(g.x)>.06&&performance.now()>until)alert();
@@ -240,14 +244,42 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     clearImpacts(layer);
     p.vx=p.vy=p.roll=dx=dy=raf=time=pressed=0;
     previous=0;moving=detached=false;source=undefined;bounceAt=-Infinity;
+    stopGravity?.();
+    stopGravity=undefined;
     window.removeEventListener('deviceorientation',sensor);
   }
   function start(){
     if(document.hidden)return;
     stopped=false;
-    if(tilt&&!reduce.matches)window.addEventListener('deviceorientation',sensor);
+    if(reduce.matches) {
+      stopGravity?.();
+      stopGravity=undefined;
+      window.removeEventListener('deviceorientation',sensor);
+    } else if(tilt&&!stopGravity){
+      const web=()=>window.addEventListener('deviceorientation',sensor);
+      if(window.botmeld?.petGravity){
+        stopGravity=window.botmeld.petGravity((x,y)=>steer(screenGravity(x,y,rotation())),()=>{
+          stopGravity?.();
+          stopGravity=undefined;
+          web();
+        });
+      }else web();
+    }
     if(reduce.matches){snap=undefined;dx=dy=p.vx=p.vy=p.y=p.roll=0;clearImpacts(layer);}
     measure();
+  }
+  // Keep the sleeping drawing in the home layer throughout interactive
+  // back/cancel. The parent owns parallax. No sensors, timers or gestures.
+  if(paused){
+    const place=()=>{
+      width=time=0;
+      frame(performance.now());
+    };
+    place();
+    const observer=new ResizeObserver(place);
+    observer.observe(deck);
+    for(const slot of slots)observer.observe(slot);
+    return ()=>observer.disconnect();
   }
   const resize=new ResizeObserver(measure);
   resize.observe(deck);

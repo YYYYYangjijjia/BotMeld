@@ -1,5 +1,5 @@
 import { MatterIcon } from './MatterIcon.ts';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, Ellipsis, Plus, X } from 'lucide-react';
 import type { Member, Results } from './api.ts';
 import { useUI, useAction, useRead, type MatterRef } from './context.ts';
@@ -10,10 +10,11 @@ import './matters.css';
 type Matter = Results['matters']['items'][number];
 const labels = {active:'跟进中',archived:'已归档',cancelled:'已取消'} as const;
 
-export const readOnly = (m:Member)=>m.archived || m.role==='worker' && (!m.pinned || !!m.taskId);
+export const readOnly = (m:Member)=>m.matterTracking===false || m.archived || m.role==='worker' && (!m.pinned || !!m.taskId);
 
-export function Matters({member,source}:{member:Member;source?:MatterRef}) {
-  const {api, online, show, matterId, filterMatter, say} = useUI();
+export function Matters({member:target,source,sheet}:{member:Member;source?:MatterRef;sheet?:boolean}) {
+  const {home, api, client, online, show, close, matterId, filterMatter, say} = useUI();
+  const member=home.members.find(m=>m.id===target.id) ?? target;
   const sessionId = member.sessionId;
   const [status, filter] = useState<Matter['status']>('active');
   const [query, search] = useState('');
@@ -32,11 +33,15 @@ export function Matters({member,source}:{member:Member;source?:MatterRef}) {
   const start = (item?:Matter)=>{
     form(item ?? 'new');name(item?.title ?? '');setReason(item?.reason ?? '');mark(item?.status ?? 'active');
   };
+  function selectTopic(id:string) {
+    if (sheet) close();
+    filterMatter(member,id);
+  }
   function finish() {
     show('matters');
     say(tr('关联已更新，原消息保留在会话中。'));
   }
-  if (edit) return <section className="group">
+  if (edit && !readOnly(member)) return <section className="group">
     <div className="section-title">
       <Icon label={tr('返回')} icon={ArrowLeft} onClick={()=>form(undefined)}/>
       <h3>{edit==='new' ? tr('新建事项') : tr('管理事项')}</h3>
@@ -48,10 +53,11 @@ export function Matters({member,source}:{member:Member;source?:MatterRef}) {
           ? {action:'create',sessionId,title:title.trim(),refs}
           : {action:'update',sessionId,id:edit.id,version:edit.version,title:title.trim(),status:state,
             reason:state==='active' ? '' : reason.trim()});
+        client.invalidateTimeline();
         form(undefined);
         select(state);search('');read.retry();
         if (source) finish();
-        else if (edit==='new' && result.matter) filterMatter(member,result.matter.id);
+        else if (edit==='new' && result.matter) selectTopic(result.matter.id);
       });
     }}>
       <label>{tr('事项名称')}
@@ -76,9 +82,23 @@ export function Matters({member,source}:{member:Member;source?:MatterRef}) {
   return <section className="group matter-list">
     <div className="section-title">
       {source && <Icon label={tr('返回')} icon={ArrowLeft} onClick={()=>show('matters')}/>}
-      <h3>{source ? tr('关联到事项') : tr('事项')}</h3>
+      {sheet ? <span className="fill"/> : <h3>{source ? tr('关联到事项') : tr('跟进事项')}</h3>}
+      {!sheet && !source && <Icon label={tr('收起跟进事项')} icon={X}
+        onClick={()=>show(member.role==='worker'?'workspace':'work')}/>}
       {!readOnly(member) && <button className="link" onClick={()=>start()}><Plus size={15}/>{tr('新建事项')}</button>}
     </div>
+    {!source && member.matterTracking!==undefined && !member.archived &&
+      <label className="setting">{tr('自动跟进事项')}
+        <input type="checkbox" role="switch" checked={member.matterTracking} disabled={busy || !online}
+          onChange={e=>{
+            const enabled=e.currentTarget.checked;
+            void run(async()=>{
+              await api.call('matters',{action:'tracking',sessionId,enabled});
+              client.invalidateTimeline();
+            });
+          }}/>
+      </label>}
+    {member.matterTracking===false && <small>{tr('跟进已关闭，保留已有记录。')}</small>}
     <div className="form">
       <input type="search" placeholder={tr('搜索事项')} aria-label={tr('搜索事项')}
         value={query} maxLength={60} onChange={e=>{search(e.target.value);page(0);}}/>
@@ -96,9 +116,10 @@ export function Matters({member,source}:{member:Member;source?:MatterRef}) {
             tail={source ? (linked ? <Check size={16}/> : <Plus size={16}/>) : null}
             aria-description={source ? linked ? tr('解除关联') : tr('关联到事项') : tr('筛选对话')}
             onClick={()=>{
-              if (!source) return filterMatter(member,item.id);
+              if (!source) return selectTopic(item.id);
               void run(async()=>{
                 await api.call('matters',{sessionId,id:item.id,action:linked?'unlink':'link',refs});
+                client.invalidateTimeline();
                 finish();
               });
             }}/>
@@ -113,6 +134,32 @@ export function Matters({member,source}:{member:Member;source?:MatterRef}) {
       </div>}
     </>}
   </section>;
+}
+
+// The work panel expands in place. A direct link to a message opens
+// this same section, even when other work fills the viewport.
+export function WorkMatters({member,source}:{member:Member;source?:MatterRef}) {
+  const {data,show,panel,filterMatter}=useUI();
+  const block=useRef<HTMLDivElement>(null);
+  const expanded=panel==='matters';
+  useLayoutEffect(()=>{
+    if (expanded) block.current?.scrollIntoView({block:'nearest'});
+  },[expanded,source]);
+  const preview=data.selected===member.sessionId ? data.timeline?.matterPreview : undefined;
+  return <div ref={block} className="work-matters">
+    {expanded ? <Matters member={member} source={source}/> :
+      <section className="group">
+        <div className="section-title">
+          <h3>{tr('跟进事项')}{preview && member.matterTracking!==false && ' · '+preview.total}</h3>
+          <button className="link" onClick={()=>show('matters')}>{tr('查看全部')}</button>
+        </div>
+        {(member.scope.kind==='project' || member.matterTracking===false) && <small>
+          {[member.scope.kind==='project' && member.name, member.matterTracking===false && tr('未开启跟进')].filter(Boolean).join(' · ')}
+        </small>}
+        {member.matterTracking!==false && preview?.items.slice(0,3).map(item=>
+            <Row key={item.id} icon={MatterIcon} titleText={item.title} onClick={()=>filterMatter(member,item.id)}/>)}
+      </section>}
+  </div>;
 }
 
 export function useMatterThread() {
@@ -158,7 +205,7 @@ export function useMatterThread() {
 export type MatterFilter = NonNullable<ReturnType<typeof useMatterThread>>;
 
 export function MatterBar({filter}:{filter:MatterFilter}) {
-  const {current,filterMatter,api,online} = useUI();
+  const {current,client,filterMatter,api,online} = useUI();
   const {matter,read} = filter;
   const {run,busy} = useAction();
   if (!current) return null;
@@ -170,6 +217,7 @@ export function MatterBar({filter}:{filter:MatterFilter}) {
     {matter && matter.status!=='active' && !readOnly(member) && <button className="link" disabled={!online || busy}
       onClick={()=>void run(async()=>{
         await api.call('matters',{sessionId:member.sessionId,action:'update',id:matter.id,version:matter.version,status:'active'});
+        client.invalidateTimeline();
         read.retry();
       })}>{tr('恢复跟进')}</button>}
     <Icon icon={X} label={tr('返回完整对话')} onClick={()=>filterMatter(member)}/>

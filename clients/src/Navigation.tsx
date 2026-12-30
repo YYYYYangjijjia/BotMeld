@@ -791,8 +791,8 @@ export function MobileHome({ page, selectPage, overview, active, petPaused }: {
           );
         })}
       </div>
-      {active && !directory && titlePet?.enabled && titlePet.pocket &&
-        <PocketPet deck={deck} size={titlePet.pocket.size} tilt={titlePet.pocket.tilt} paused={petPaused}/>}
+      {!directory && titlePet?.enabled && titlePet.pocket &&
+        <PocketPet deck={deck} size={titlePet.pocket.size} tilt={titlePet.pocket.tilt} paused={!active || petPaused}/>}
       <div role="navigation" aria-label={tr('主页面')} className="mobile-tabs">
         <span aria-hidden="true" className="mobile-tab-slider" />
         {pageOrder.map((id) => {

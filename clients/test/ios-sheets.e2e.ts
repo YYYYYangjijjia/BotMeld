@@ -68,7 +68,7 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
   const adapter = await build({
     write:false, bundle:true, format:'iife', platform:'browser', entryPoints:['./src/mobile.ts'], globalName:'fixture',
   });
-  return async (width:number, height:number, palette:string, dark:boolean | null, language='zh-CN') => {
+  return async (width:number, height:number, palette:string, dark:boolean | null, language='zh-CN', motion=false) => {
     const page = await browser.newPage({viewport:{width,height}, isMobile:true, hasTouch:true, deviceScaleFactor:2});
     page.setDefaultTimeout(6500);
     const errors: Error[] = [];
@@ -92,12 +92,17 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
     });
     await page.addInitScript({content:adapter.outputFiles[0].text + `
       let frame, eventKey;
+      window.addEventListener('test-gravity', e => frame({kind:'petGravity',...e.detail}));
       window.addEventListener('test-activity', e => frame({kind:'lifecycle',active:e.detail}));
       window.addEventListener('test-disconnect', () =>
         frame({kind:'socket',name:'events',state:'closed',key:eventKey,error:'stream_lost'}));
       window.botmeld = fixture.mobilePlatform({
         addListener: async (_, handler) => { frame = handler },
         invoke: async args => {
+          if (args.action === 'petGravity' && ${motion}) {
+            document.documentElement.dataset.motion = String(args.enabled);
+            return {data:true};
+          }
           if (args.action === 'replay' && window.testReplayDelay)
             await new Promise(resolve => setTimeout(resolve, window.testReplayDelay));
           if (args.action === 'watch') {
@@ -2963,7 +2968,9 @@ test('iOS fits all three rail groups without scrolling over the footer', {timeou
       if (height===852 && !withTopics) assert.deepEqual(sizes.count,[3,3,3]);
       if (withTopics) {
         const topics=rail.locator('.rail-topics');
-        await topics.getByText('事项 · 11').waitFor();
+        await topics.getByText('跟进事项 · 11',{exact:true}).waitFor();
+        assert.equal(await topics.locator('header span svg').count(),0);
+        assert.equal(await topics.locator('.rail-topic > svg:first-child circle').count(),3);
         await topics.locator('.rail-more').tap();
         assert.equal(await topics.locator('.rail-topic').count(),10);
         await topics.locator('.rail-toggle-group').tap();
@@ -3008,6 +3015,18 @@ test('iOS Worker workspace shares the Bot rail gesture and keeps archived notes 
   const width = (await rail.boundingBox())!.width;
   assert.ok(Math.abs(width-375*0.618)<2);
   assert.doesNotMatch(await rail.innerText(),/委派协作|定时任务/);
+  await rail.getByRole('button',{name:'查看全部 · 跟进事项',exact:true}).tap();
+  const topics = page.getByRole('dialog',{name:'跟进事项',exact:true});
+  await topics.getByRole('button',{name:'新建事项'}).tap();
+  await topics.getByLabel('事项名称').fill('Worker ledger');
+  await topics.getByRole('button',{name:'保存',exact:true}).tap();
+  await topics.waitFor({state:'hidden'});
+  const bar = page.locator('main .matter-bar');
+  await bar.getByText('Worker ledger').waitFor();
+  await bar.getByRole('button',{name:'返回完整对话'}).tap();
+  await bar.waitFor({state:'detached'});
+  await head.tap();
+  await rail.locator('.rail-topic').getByText('Worker ledger').waitFor();
   await rail.getByText('工作资料').tap();
   const panel = page.locator('#work-panel');
   await panel.locator('.worker-workspace').waitFor();
@@ -3152,9 +3171,74 @@ test('phone pet follows home tabs, respects settings and stays behind sheets and
   assert.equal(await size(),30);
   await tabs.first().tap();
   await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
-  await pet.waitFor({state:'detached'});
+  await pet.waitFor({state:'hidden'});
+  assert.ok(await pet.isDisabled());
+  assert.equal(await page.getByRole('button',{name:'顶栏陪伴小宠'}).count(),0);
+  assert.equal(await pet.locator('.pet-body').isVisible(),false);
   assert.deepEqual(errors,[]);
   await page.close();
+});
+
+test('phone pet starts native gravity on cold launch and travels with home on back and cancellation', async t=>{
+  const s=await connected(t);
+  t.after(()=>s.server.close());
+  const phone=await phoneFixture(t,s);
+  const alice=s.cmd('alice','bot',{name:'Alice'});
+  await s.chat(alice.sessionId,'Hello');
+  await until(()=>s.replies(alice.sessionId).at(-1)?.status==='complete');
+  const {page,errors}=await phone(375,667,'inkrose',false,'zh-CN',true);
+  const pet=page.locator('.pocket-touch');
+  const motion=(on:boolean)=>page.waitForFunction(active=>document.documentElement.dataset.motion===String(active),on);
+  const settle=()=>page.waitForFunction(()=>!document.querySelector('[data-chat-motion]'));
+  await pet.waitFor();
+  await motion(true);
+  const x=(await pet.boundingBox())!.x;
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('test-gravity',{detail:{x:-.65,y:.7}})));
+  await page.waitForFunction(x=>document.querySelector('.pocket-touch')!.getBoundingClientRect().x<x-6,x);
+  await page.evaluate(()=>document.dispatchEvent(new Event('pause')));
+  await motion(false);
+  await page.evaluate(()=>document.dispatchEvent(new Event('resume')));
+  await motion(true);
+  await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+  await page.locator('.phone-head').waitFor();
+  await motion(false);
+  await settle();
+  assert.ok(await pet.isHidden());
+  const log=page.locator('main .bubbles');
+  const touch=(type:string,x:number)=>log.evaluate((el,{type,x})=>{
+    const event=new Event(type,{bubbles:true,cancelable:true});
+    Object.defineProperty(event,'touches',{value:[{clientX:x,clientY:235}]});
+    el.dispatchEvent(event);
+  },{type,x});
+  await touch('touchstart',15);
+  await touch('touchmove',285);
+  const offset=async()=>pet.evaluate(el=>{
+    const home=el.closest('.home-layer')!.getBoundingClientRect(), r=el.getBoundingClientRect();
+    const chat=document.querySelector('main.stage')!.getBoundingClientRect();
+    return {x:r.left-home.left,visible:r.left>=0 && r.right<chat.left && getComputedStyle(el).visibility==='visible'};
+  });
+  const drag=await offset();
+  assert.ok(drag.visible && await pet.isDisabled(),JSON.stringify(drag));
+  await touch('touchcancel',285);
+  await settle();
+  assert.ok(await pet.isHidden());
+  await motion(false);
+  await page.locator('.phone-head').getByRole('button',{name:'返回',exact:true}).evaluate(el=>{
+    (el as HTMLButtonElement).click();
+    for(const el of document.querySelectorAll('main.stage,.home-layer,.chat-shade'))
+      for(const a of el.getAnimations()){a.pause();a.currentTime=140;}
+  });
+  const returning=await offset();
+  assert.ok(returning.visible && Math.abs(returning.x-drag.x)<1,JSON.stringify(returning));
+  await page.evaluate(()=>{
+    for(const el of document.querySelectorAll('main.stage,.home-layer,.chat-shade'))
+      for(const a of el.getAnimations())a.play();
+  });
+  await motion(true);
+  await settle();
+  assert.ok(await pet.isEnabled());
+  assert.ok(Math.abs((await offset()).x-drag.x)<1);
+  assert.deepEqual(errors,[]);
 });
 
 test('iOS topic selection from the Bot rail filters the live thread and restores the draft', async t => {
@@ -3171,10 +3255,16 @@ test('iOS topic selection from the Bot rail filters the live thread and restores
   await input.fill('Keep this draft');
   await page.locator('.phone-head .who').tap();
   const rail = page.locator('.bot-rail');
-  const topics = rail.getByRole('button',{name:'查看全部 · 事项',exact:true});
+  const topics = rail.getByRole('button',{name:'查看全部 · 跟进事项',exact:true});
   await rail.locator('.rail-topic').getByText('Second report').waitFor();
   await topics.tap();
-  const panel = page.locator('#work-panel');
+  const panel = page.getByRole('dialog',{name:'跟进事项',exact:true});
+  await panel.locator('.matter-list').waitFor();
+  assert.equal(await panel.getAttribute('data-tier'),'lg');
+  assert.ok(await page.locator('#work-panel').isHidden());
+  await panel.getByRole('button',{name:'已归档',exact:true}).tap();
+  await panel.getByText('没有匹配的事项').waitFor();
+  await panel.getByRole('button',{name:'跟进中',exact:true}).tap();
   await panel.locator('.matter-row .item').filter({hasText:'Second report'}).tap();
   await panel.waitFor({state:'hidden'});
   await rail.waitFor({state:'hidden'});
@@ -3358,6 +3448,43 @@ test('phone pet reattaches to each landing page without waiting for pointerup', 
     const delta=row[1]!-row[0]!;
     assert.ok(Math.abs(delta-(i%2===0?52:-50))<8,JSON.stringify(trace));
   }
+  assert.deepEqual(errors,[]);
+  await page.close();
+});
+
+test('iOS project topics start off, open inside Work and keep replies out of the shared board',async t=>{
+  const s=await connected(t);
+  t.after(()=>s.server.close());
+  const phone=await phoneFixture(t,s);
+  const sid=s.cmd('home','project',{projectId:'study',name:'Team',coordinatorName:'Alice'}).sessionId!;
+  await s.chat(sid,'Initial question');
+  await until(()=>s.replies(sid).at(-1)?.status==='complete');
+  const {page,errors}=await phone(375,667,'inkrose',true);
+  await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+  await page.locator('main .scope').tap();
+  await page.locator('main .scope[aria-pressed=true]').waitFor();
+  await page.locator('.phone-head .who').tap();
+  const rail=page.locator('.bot-rail');
+  await rail.getByText('未开启跟进').waitFor();
+  await rail.getByText('全部工作与文件').tap();
+  const panel=page.locator('#work-panel');
+  const block=panel.locator('.work-matters');
+  await block.getByRole('button',{name:'查看全部'}).tap();
+  assert.equal(await panel.locator('.tabs [aria-pressed=true]').innerText(),'工作');
+  assert.equal(await panel.locator('.tabs').getByText('事项').count(),0);
+  const tracking=block.getByRole('switch',{name:'自动跟进事项'});
+  assert.ok(!await tracking.isChecked());
+  await tracking.tap();
+  await block.getByRole('button',{name:'新建事项'}).tap();
+  await block.getByLabel('事项名称').fill('Private follow-up');
+  await block.getByRole('button',{name:'保存'}).tap();
+  await page.locator('main .matter-bar').getByText('Private follow-up').waitFor();
+  assert.equal(await page.locator('main .scope').count(),0);
+  await page.locator('main #message').fill('Follow-up question');
+  await page.locator('main .send').tap();
+  await until(()=>s.app.matters.request({action:'list',sessionId:sid}).items[0]?.count===2);
+  await page.getByRole('button',{name:'返回完整对话'}).tap();
+  await page.locator('main .scope[aria-pressed=true]').waitFor();
   assert.deepEqual(errors,[]);
   await page.close();
 });
