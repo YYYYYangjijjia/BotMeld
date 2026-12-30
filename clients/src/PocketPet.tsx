@@ -3,7 +3,7 @@ import {tr} from './locale.ts';
 import {PetBody,PetHeart} from './TitlePet.tsx';
 import {clamp} from './titlePhysics.ts';
 import {impact,clearImpacts,petFlash} from './petImpact.ts';
-import {carry,gravity,stepPocket,type Ball} from './pocketPhysics.ts';
+import {arcHeight,carry,departure,gravity,stepPocket,type Ball} from './pocketPhysics.ts';
 import {onPhoneBackground} from './usePhoneSwipe.ts';
 import './pocketPet.css';
 
@@ -37,6 +37,8 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
   let raf=0, time=0, until=0, idle=0, lastHit=-Infinity, pressed=0, horizontal=true;
   let stopped=document.hidden, disposed=false, detached=false, previous=0;
   let width=0,cy=0, moving=false, measureUntil=0, fits=false;
+  let source:ReturnType<typeof departure>|undefined;
+  let receiving:typeof lane|undefined;
   let bounceAt=-Infinity, direction=0;
   let lane={min:0,max:0,height:8},g={x:0,y:1};
   let drag:{id:number;x:number;y:number;time:number;distance:number}|undefined;
@@ -72,7 +74,11 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     const offset=strip.left-origin.left;
     // A swipe can complete between paints. Only transport by actual deck
     // displacement, never by the selected tab or its new slot position.
-    const delta=width===strip.width ? offset-previous : 0;
+    const resize=width!==strip.width;
+    const delta=resize ? 0 : offset-previous;
+    if(resize||reduce.matches){source=undefined;detached=false;}
+    if(!resize&&!reduce.matches&&!drag&&!detached&&!source&&(delta||Math.abs(offset+index*strip.width)>.35)&&fits)
+      source=departure(lane);
     const travelling=Math.abs(offset+index*strip.width)>.35;
     const center=box.left-strip.left-index*strip.width;
     width=strip.width;
@@ -81,17 +87,27 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     lane={min:center+inset,max:center+box.width-inset,height:Math.max(2,Math.min(9,slot.parentElement!.offsetHeight/2-radius-4))};
     fits=box.width>=size+6 && width>0;
     button.hidden=!fits;
-    if (!fits) {previous=offset;return;}
+    if (!fits) {previous=offset;source=undefined;detached=false;return;}
     let contact=false;
     if(!Number.isFinite(p.x))p.x=(lane.min+lane.max)/2;
-    else if (!reduce.matches && !drag && !detached && delta) {
-      contact=carry(p,delta,width,radius,dt,strike);
-      detached=contact;
+    if(source){
+      contact=carry(p,source,delta,width,radius,dt,g,strike);
+      if(contact){source=undefined;detached=true;}
+      else if(!travelling && (source.pressure<.22 || Math.abs(source.offset)<.5))source=undefined;
+    }else if(reduce.matches || (!moving&&!travelling&&!detached&&!p.vx&&!drag)){
+      p.x=clamp(p.x,lane.min,lane.max);
     }
-    else if (!moving&&!travelling&&!detached && !p.vx) p.x=clamp(p.x,lane.min,lane.max);
-    if (reduce.matches) p.x=clamp(p.x,lane.min,lane.max);
-    if (!travelling) detached=false;
-    moving=travelling;
+    // A finger can still be holding the deck after release. Reinstate the
+    // incoming stops once the ball is inside its visible header.
+    receiving=undefined;
+    if(detached&&travelling){
+      const target=slots[clamp(Math.round(-offset/width),0,slots.length-1)]!.getBoundingClientRect();
+      const min=Math.max(radius,target.left-origin.left+inset);
+      const max=Math.min(width-radius,target.right-origin.left-inset);
+      if(p.x>=min&&p.x<=max)receiving={min,max,height:lane.height};
+    }
+    moving=travelling||!!source;
+    if (!moving) detached=false;
     previous=offset;
     return contact;
   }
@@ -104,23 +120,24 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     if(contact){bounceAt=now;direction=Math.sign(p.vx);}
     if(!drag&&!reduce.matches&&!contact){
       if(!moving) stepPocket(p,lane,g,dt,strike);
-      else if(detached) stepPocket(p,{...lane,min:radius,max:width-radius},g,dt,strike);
+      else if(detached) stepPocket(p,receiving??{...lane,min:radius,max:width-radius},g,dt,strike);
       dx*=Math.exp(-18*dt);dy*=Math.exp(-18*dt);
     }
     const flight=moving || p.x<lane.min-1 || p.x>lane.max+1;
     // The arc is visual only. The rolling body keeps its horizontal speed
     // and can hit the opposite wall before the arc has finished.
     const phase=reduce.matches ? 1 : clamp((now-bounceAt)/330,0,1);
-    const lift=Math.min(23,Math.max(0,cy+p.y-radius-2))*Math.sin(Math.PI*phase);
+    const lift=arcHeight(phase,cy+p.y-radius-2);
     const tilt=p.roll*phase+direction*25*Math.sin(2*Math.PI*phase);
     const stretch=Math.min(.45,Math.hypot(dx,dy)*.023);
     const angle=Math.atan2(dy,dx);
-    const sx=horizontal?1-pressed:1+pressed*.6;
+    const pressure=source?.pressure??0;
+    const sx=pressure ? 1-pressure : horizontal?1-pressed:1+pressed*.6;
     button.style.pointerEvents=flight&&!drag?'none':'';
-    button.style.transform='translate3d('+(p.x+dx-21)+'px,'+(cy+p.y+dy-21-lift)+'px,0)';
+    button.style.transform='translate3d('+(p.x+dx-21+(source?.side??0)*pressure*radius)+'px,'+(cy+p.y+dy-21-lift)+'px,0)';
     skin.style.transform='rotate('+angle+'rad) scale('+(1+stretch)+','+(1-.42*stretch)+') rotate('+(-angle)+'rad) scale('+sx+','+(1/Math.sqrt(sx))+') rotate('+tilt+'deg)';
     pupils.style.transform='translate('+clamp(p.vx/55+dx*.2,-6,6)+'px,'+clamp(p.vy/40+dy*.2,-4,4)+'px)';
-    button.toggleAttribute('data-squeeze',pressed>.06 || stretch>.25);
+    button.toggleAttribute('data-squeeze',pressure>.06 || pressed>.06 || stretch>.25);
     pressed=Math.max(0,pressed-1.65*dt);
     if (moving || now<measureUntil || (!drag&&!reduce.matches&&(p.vx||p.vy||pressed||Math.abs(p.roll)>.04||stretch>.001||flight||phase<1))) wake();
   }
@@ -193,7 +210,7 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     flash?.cancel();
     clearImpacts(layer);
     p.vx=p.vy=p.roll=dx=dy=raf=time=pressed=0;
-    previous=0;moving=detached=false;
+    previous=0;moving=detached=false;source=undefined;bounceAt=-Infinity;
     window.removeEventListener('deviceorientation',sensor);
   }
   function start(){

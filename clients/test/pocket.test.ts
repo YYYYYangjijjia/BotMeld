@@ -1,23 +1,32 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {gravity,carry,stepPocket} from '../src/pocketPhysics.ts';
+import {arcHeight,departure,gravity,carry,stepPocket} from '../src/pocketPhysics.ts';
 
 test('phone pet crosses tabs with retained momentum, never a centre target',()=>{
   const p={x:112,y:0,vx:-100,vy:0,roll:0};
   const lane={min:74,max:300,height:9};
   const contacts:number[]=[];
   const hit=(_:string,sign:number)=>contacts.push(sign);
-  assert.equal(carry(p,-80,390,11,.05,hit),false);
-  assert.equal(carry(p,-40,390,11,.05,hit),true);
+  const source=departure(lane);
+  const move=(dx:number)=>carry(p,source,dx,390,11,.05,{x:0,y:1},hit);
+  assert.equal(move(-80),false);
+  assert.equal(move(-40),false);
+  assert.equal(move(-200),false);
+  assert.equal(move(-70),true);
   assert.deepEqual(contacts,[-1]);
+  assert.ok(p.vx>0);
   const fast={...p};
   const down={x:0,y:1};
   for(let i=0;i<60;i++)stepPocket(p,lane,down,1/60,hit);
   for(let i=0;i<120;i++)stepPocket(fast,lane,down,1/120,()=>{});
-  assert.ok(p.x>lane.min && p.x<lane.max && p.vx>0);
+  // The stronger transfer reaches the opposite stop within a second.
+  assert.ok(p.x>lane.min && p.x<lane.max && p.vx<0);
+  assert.ok(fast.vx<0);
   assert.ok(Math.abs(p.x-fast.x)<3);
   assert.ok(Math.abs(p.x-(lane.max+lane.min)/2)>5);
-  assert.ok(carry(p,390,390,11,.02,hit));
+  const back=departure(lane);
+  assert.equal(carry(p,back,390,390,11,.04,down,hit),false);
+  assert.ok(carry(p,back,0,390,11,.02,down,hit));
   assert.ok(p.vx<0);
   p.vx=p.vy=0;p.x=89;
   stepPocket(p,lane,down,1,hit);
@@ -33,20 +42,76 @@ test('tilt rotates with the display and ignores tiny resting fluctuations',()=>{
   assert.equal(gravity(0,90,360).x,1);
 });
 
-test('partial swipes and reversals stay attached until actual edge contact',()=>{
+test('screen contact alone never transfers the pet, both header stops can squeeze and release',()=>{
   for(const sign of [-1,1]){
-    const p={x:180,y:1,vx:-90,vy:2,roll:3};
+    const p={x:180,y:0,vx:0,vy:0,roll:0};
+    const source=departure({min:80,max:280,height:8});
     const hits:number[]=[];
-    const hit=(_:string,d:number)=>hits.push(d);
-    for(const delta of [56,-23,-33]){
-      assert.equal(carry(p,sign*delta,360,11,.016,hit),false);
-      assert.equal(p.vx,-90);
-    }
+    const move=(delta:number)=>carry(p,source,sign*delta,360,11,1/60,{x:0,y:0},(_,d)=>hits.push(d));
+    for(const delta of [56,-23,-33]) assert.equal(move(delta),false);
     assert.equal(p.x,180);
+    assert.equal(move(168),false);
+    assert.equal(p.x,180+sign*168);
+    assert.equal(move(1),false);
+    for(const dx of [20,40,40,...Array(20).fill(0)]){
+      assert.equal(move(dx),false);
+      assert.equal(p.x,180+sign*169);
+      assert.equal(source.pressure,0);
+    }
+    assert.equal(move(5),false);
+    assert.ok(source.pressure>0 && source.pressure<.22);
+    assert.equal(move(-60),false);
+    assert.equal(source.pressure,0);
+    assert.equal(move(61),false);
+    assert.equal(move(5),false);
+    assert.equal(move(0),false);
     assert.deepEqual(hits,[]);
-    assert.equal(carry(p,sign*168,360,11,.016,hit),false);
-    assert.equal(carry(p,sign,360,11,.016,hit),true);
+    assert.equal(move(0),true);
     assert.deepEqual(hits,[sign]);
     assert.equal(Math.sign(p.vx),-sign);
   }
+  assert.deepEqual([0,.25,.5,.75,1].map(t=>arcHeight(t,24)),[0,17.25,23,17.25,0]);
+});
+
+test('interrupted page travel and gravity always return to a valid slot',()=>{
+  let seed=17;
+  const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  for(const width of [320,375,393,430]) for(const hz of [30,60,90,120]) for(const radius of [11,13,15]){
+    const dt=1/hz;
+    const p={x:width/2,y:0,vx:0,vy:0,roll:0};
+    let lane={min:84,max:width-60,height:8};
+    const hit=()=>{};
+    for(let i=0;i<60;i++){
+      const source=departure(lane), sign=i%2?1:-1;
+      const next={min:80+rand()*100,max:width-50-rand()*60,height:8};
+      let launched=false;
+      for(let n=0;n<24;n++){
+        const g=gravity(rand()*360-180,rand()*180-90,90*(i%4));
+        const x=sign*width*(n<16?rand():1);
+        if(!launched) launched=carry(p,source,x-source.offset,width,radius,dt,g,hit);
+        else stepPocket(p,{min:radius,max:width-radius,height:8},g,dt,hit);
+        assert.ok(p.x>=radius-.001 && p.x<=width-radius+.001);
+      }
+      assert.ok(launched);
+      lane=next;
+      for(let n=0;n<hz*2;n++) stepPocket(p,lane,{x:sign,y:0},dt,hit);
+      assert.ok(p.x>=lane.min && p.x<=lane.max && Math.abs(p.y)<=8);
+      assert.ok(Number.isFinite(p.roll));
+    }
+  }
+});
+
+test('a faster swipe keeps a larger impulse through the pressure hold',()=>{
+  function impulse(px:number){
+    const p={x:230,y:0,vx:0,vy:0,roll:0};
+    const origin=departure({min:90,max:300,height:8});
+    for(let i=0;i<150;i++){
+      const dx=Math.min(px,300-origin.offset);
+      if(carry(p,origin,dx,390,11,1/60,{x:0,y:0},()=>{})) return -p.vx;
+    }
+    throw Error('no release');
+  }
+  assert.ok(impulse(3)>=540);
+  assert.ok(impulse(25)>impulse(3)+80);
+  assert.ok(impulse(150)<=840);
 });

@@ -13,18 +13,54 @@ export function gravity(beta:number, gamma:number, rotation:number) {
   return {x:drive(x*Math.cos(a)+y*Math.sin(a)),y:drive(y*Math.cos(a)-x*Math.sin(a))};
 }
 
-// Once the moving strip pushes the pet into a screen edge it detaches.
-// Transfer momentum at contact. There is no target at the centre of a tab.
-export function carry(p:Ball, delta:number, width:number, radius:number, dt:number, hit:Hit) {
-  p.x += delta;
-  const sign = delta<0 && p.x<=radius ? -1 : delta>0 && p.x>=width-radius ? 1 : 0;
-  if (!sign) return false;
-  p.x=sign<0 ? radius : width-radius;
-  const speed = clamp(Math.abs(delta)/Math.max(dt,1/120)*.33+Math.abs(p.vx)*.53,260,840);
-  p.vx = -sign*speed;
-  p.vy = -116;
-  hit('x',sign,speed);
+// The outgoing header stays attached to its own page, even when the
+// selected tab changes at the start of the CSS transition.
+export function departure(lane:Lane) {
+  return {...lane,offset:0,speed:0,pressure:0,held:0,side:0};
+}
+
+export function carry(p:Ball, source:ReturnType<typeof departure>, delta:number, width:number,
+  radius:number, dt:number, g:{x:number;y:number}, hit:Hit) {
+  // Remember the approach, including a flick followed by stationary
+  // compression frames. A reversal should not inherit the previous flick.
+  if(source.speed*delta<0) source.speed=0;
+  const speed=delta/Math.max(dt,1/144);
+  source.speed*=Math.exp(-dt*6);
+  if(Math.abs(speed)>Math.abs(source.speed))source.speed=clamp(speed,-3500,3500);
+  source.offset+=delta;
+  const left=source.min+source.offset, right=source.max+source.offset;
+  const wall=width-radius;
+  const side=left>wall ? 1 : right<radius ? -1 : 0;
+  if(side!==source.side) source.held=0;
+  source.side=side;
+  if (!side) {
+    source.held=source.pressure=0;
+    const min=Math.max(radius,left),max=Math.min(wall,right);
+    p.x=clamp(p.x+delta,min,max);
+    if ((p.x===radius && p.vx<0) || (p.x===wall && p.vx>0)) p.vx=0;
+    // While the strip slides under a stationary ball the screen wall
+    // constrains its motion, but does not act like a spring.
+    stepPocket(p,{min,max,height:source.height},g,dt,(axis,sign,speed)=>{
+      if(axis==='x' && (sign<0 ? min===radius : max===wall)) return;
+      hit(axis,sign,speed);
+    });
+    if((min===radius && p.x===min && g.x<0)||(max===wall && p.x===max && g.x>0))p.vx=0;
+    return false;
+  }
+  p.x=side>0 ? wall : radius;
+  const excess=side>0 ? left-wall : radius-right;
+  source.pressure=.22*clamp(excess/radius,0,1);
+  // Render the pinch even if a fast flick crossed both stops in one frame.
+  if(excess<radius){source.held=0;return false;}
+  if(source.held<.032){source.held+=dt;return false;}
+  p.vx=-side*clamp(540+Math.max(0,source.speed*side)*.14+Math.abs(p.vx)*.3,540,840);
+  p.vy=0;
+  hit('x',side,Math.abs(p.vx));
   return true;
+}
+
+export function arcHeight(phase:number,room:number) {
+  return Math.min(23,Math.max(0,room))*4*phase*(1-phase);
 }
 
 export function stepPocket(p:Ball,lane:Lane,g:{x:number;y:number},seconds:number,hit:Hit) {

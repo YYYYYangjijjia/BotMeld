@@ -3136,3 +3136,62 @@ test('iOS topic selection from the Bot rail filters the live thread and restores
   assert.equal(await input.inputValue(),'Keep this draft');
   assert.deepEqual(errors,[]);
 });
+
+test('phone pet survives a held edge, reversal, rapid page changes and gravity', {timeout:60000}, async t=>{
+  const s=await connected(t);
+  t.after(()=>s.server.close());
+  const phone=await phoneFixture(t,s);
+  const {page,errors}=await phone(375,667,'inkrose',false);
+  const pet=page.locator('.pocket-touch');
+  await pet.waitFor();
+  const exercise=await pet.evaluate(async el=>{
+    const home=el.closest<HTMLElement>('.mobile-home')!;
+    const shell=home.closest<HTMLElement>('.workspace')!;
+    const tabs=home.querySelectorAll<HTMLButtonElement>('.mobile-tabs button');
+    const frame=()=>new Promise(requestAnimationFrame);
+    const center=()=>el.getBoundingClientRect().left+21;
+    const slot=()=>home.querySelector('.mobile-page:not([inert]) > header > .fill')!.getBoundingClientRect();
+    const tilt=(beta:number,gamma:number)=>window.dispatchEvent(Object.assign(new Event('deviceorientation'),{beta,gamma}));
+    const drag=async (px:number)=>{
+      home.style.setProperty('--swipe',String(px/home.clientWidth));
+      await frame(); await frame(); await frame();
+      return center();
+    };
+    await frame(); await frame();
+    const edge=11;
+    const limit=slot().right-21;
+    shell.dataset.drag='page';
+    const pinned=await drag(-(limit-edge-4));
+    const held=await drag(-(limit-edge));
+    const pinched=await drag(-(limit-edge+6));
+    const released=await drag(0);
+    home.style.removeProperty('--swipe');
+    delete shell.dataset.drag;
+    let escaped=0;
+    for(let i=0;i<72;i++){
+      tilt((i*17)%180-90,i%2?75:-68);
+      tabs[[1,0,2,1,2,0][i%6]!]!.click();
+      const list=home.querySelector<HTMLElement>('.mobile-page:not([inert]) > .scroll')!;
+      list.scrollTop=i%2?list.scrollHeight:0;
+      for(let j=0;j<1+i%7;j++){
+        await frame();
+        const x=center();
+        if(!Number.isFinite(x)||x<7||x>innerWidth-7||el.hidden)escaped++;
+      }
+    }
+    tilt(0,0);
+    await new Promise(resolve=>setTimeout(resolve,1200));
+    const final=center(),bounds=slot();
+    return {pinned,held,pinched,released,limit,escaped,final,left:bounds.left,right:bounds.right};
+  });
+  assert.ok(Math.abs(exercise.pinned-11)<1 && Math.abs(exercise.held-11)<1, JSON.stringify(exercise));
+  assert.ok(exercise.pinched<exercise.held && exercise.pinched>7,JSON.stringify(exercise));
+  assert.ok(Math.abs(exercise.released-exercise.limit)<1,JSON.stringify(exercise));
+  assert.equal(exercise.escaped,0);
+  assert.ok(exercise.final>=exercise.left && exercise.final<=exercise.right,JSON.stringify(exercise));
+  assert.equal(await pet.evaluate(el=>getComputedStyle(el).pointerEvents),'auto');
+  await pet.tap();
+  await page.waitForFunction(()=>!!document.querySelector('.pocket-heart')!.getAnimations().length);
+  assert.deepEqual(errors,[]);
+  await page.close();
+});
