@@ -1089,6 +1089,49 @@ test('an approval retires on receipt while a failed answer and sibling stay pend
   release.resolve();
 });
 
+for (const method of ['form','composer'] as const) {
+  test('Worker question retires on '+method+' receipt before slow reads, preserving the other request', async t => {
+    const {bridge,grant,w,task}=await setup(t);
+    w.register('alice');
+    const id=task('alice','help','personal');
+    const other=task('alice','review','decision');
+    const client=new Client(bridge);
+    t.after(client.start());
+    await until(()=>client.snapshot().status==='pair');
+    await client.connect(grant);
+    const count=()=>client.snapshot().home!.counts.sessions.alice ?? 0;
+    await until(()=>count()===2 && client.snapshot().issues.some(i=>i.taskId===id && i.available) &&
+      client.snapshot().inbox.some(i=>i.taskId===id));
+    const issue=client.snapshot().issues.find(i=>i.taskId===id)!;
+    if(issue.request.kind!=='question') assert.fail('expected Worker question');
+    const key=issue.request.questions[0]!.id;
+    const gate=Promise.withResolvers<void>();
+    t.after(()=>gate.resolve());
+    const call=bridge.call;
+    let fail=true;
+    bridge.call=async(route,params)=>{
+      if(fail && (route==='command'||route==='postMessage')) return {ok:false,error:'invalid_answer'};
+      const result=await call(route,params);
+      if(route==='requests'||route==='inbox'||route==='workspace') await gate.promise;
+      return result;
+    };
+    const send=()=>method==='form'
+      ? client.answerRequest(issue,'alice',{answers:{[key]:['include']}})
+      : client.replyRequest(issue,'alice','include');
+    await assert.rejects(send(),/invalid_answer/);
+    assert.equal(count(),2);
+    fail=false;
+    await send();
+    assert.equal(count(),1);
+    assert.equal(client.snapshot().home!.counts.total,1);
+    assert.equal(client.snapshot().home!.members.find(m=>m.sessionId==='alice')?.pending,1);
+    assert.ok(!client.snapshot().issues.some(i=>i.taskId===id && i.available));
+    assert.ok(!client.snapshot().inbox.some(i=>i.requestId===issue.requestId));
+    assert.ok(client.snapshot().issues.some(i=>i.taskId===other && i.available));
+    gate.resolve();
+  });
+}
+
 test('an older inbox read cannot resurrect an approval settled during a slow workspace refresh', async t => {
   const { bridge, grant, w, app, task } = await setup(t);
   w.register('alice');
@@ -1127,6 +1170,8 @@ test('an older inbox read cannot resurrect an approval settled during a slow wor
   hold = false;
   release.resolve();
   await refreshing;
+  assert.equal(client.snapshot().home!.counts.total,0);
+  assert.ok(!client.snapshot().home!.members.find(m=>m.sessionId==='alice')?.needsHuman);
   assert.ok(!alert());
   assert.ok(!client.snapshot().issues.some(i => i.requestId === q.requestId));
 });

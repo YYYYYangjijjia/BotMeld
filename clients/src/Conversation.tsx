@@ -591,13 +591,7 @@ function Composer({ m, task, answer, topic }: { m: Member; topic?:string; task?:
     void run(
       async () => {
         if (answer) {
-          await api.post('postMessage', {
-            kind: 'reply',
-            sessionId: sid,
-            text: finalText,
-            requestId: answer.requestId,
-            revision: answer.revision,
-          });
+          await client.replyRequest(answer, sid, finalText);
           if (client.snapshot().selected === sid) reply();
         } else if (team) {
           await api.post('postBoard', {
@@ -783,7 +777,7 @@ function Composer({ m, task, answer, topic }: { m: Member; topic?:string; task?:
       {answer && (
         <div className="preface">
           <span className="clip">
-            {invalidAnswer
+            {busy ? tr('正在发送') : invalidAnswer
               ? tr('问题已更新或已处理')
               : tr('回答 ') + memberName(ui.home, answer.executorSession) + ' · ' + issueText(answer)}
           </span>

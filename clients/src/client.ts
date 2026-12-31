@@ -219,7 +219,22 @@ export class Client {
       this.listeners.delete(fn);
     };
   };
+  // A workspace read also waits for the desk and project board. Never
+  // restore an older badge over a newer decision or request list.
+  private withCounts(home: Home, counts: Home['counts']): Home {
+    const members = home.members.map(m => {
+      const pending = counts.sessions[m.sessionId] ?? 0;
+      if (pending === (m.pending ?? 0)) return m;
+      const needsHuman = !!pending || m.taskStatus === 'needs_check' ||
+        !!home.sessions.find(s => s.id === m.sessionId)?.review;
+      return { ...m, pending, needsHuman };
+    });
+    return { ...home, counts, members };
+  }
   private patch(change: Partial<Data>) {
+    const prior = this.data.home?.counts;
+    if (prior && change.home && !('account' in change) && change.home.counts.cursor < prior.cursor)
+      change.home = this.withCounts(change.home, prior);
     if (change.scopeVersion !== undefined || 'account' in change) this.sentPictures.clear();
     if (change.scopeVersion !== undefined) change.projectActivity = undefined;
     if (change.home && this.completedTurns.size) {
@@ -715,7 +730,7 @@ export class Client {
         completed = true;
       }
       if (e.type === 'input.answered' && typeof e.requestId === 'string' && typeof e.revision === 'string')
-        this.dismissApproval(e.requestId, e.revision);
+        this.dismissRequest(e.requestId, e.revision, entry.seq);
       if (e.type === 'session.request' || e.type === 'session.directories' || e.type === 'session.harness' ||
           e.type === 'board.reminder' || e.type === 'board.routine' ||
           e.type === 'input.answered' || e.type === 'request.closed' || e.type === 'inbox.read' ||
@@ -852,25 +867,48 @@ export class Client {
   }
   // A confirmed decision retires just this revision, even if the inbox is
   // still paging or a workspace read started before the server received it.
-  private dismissApproval(requestId: string, revision: string) {
-    const issues = this.data.issues.filter(i => !(i.requestId === requestId && i.revision === revision &&
-      i.request.kind === 'approval' && i.phase === 'open'));
+  private dismissRequest(requestId: string, revision: string, seq?: number) {
+    const settled = this.data.issues.find(i => i.requestId === requestId && i.revision === revision && i.phase === 'open');
+    const issues = this.data.issues.filter(i => i !== settled);
     const inbox = this.data.inbox.filter(i => !(i.requestId === requestId && i.requestRevision === revision &&
-      i.kind === 'approval' && i.phase === 'open'));
-    if (issues.length === this.data.issues.length && inbox.length === this.data.inbox.length) return;
+      (i.kind === 'approval' || i.kind === 'question') && i.phase === 'open'));
+    if (!settled && inbox.length === this.data.inbox.length) return;
     this.attentionRevision++;
-    this.patch({ issues, inbox });
+    const home = this.data.home;
+    const counts = home?.counts;
+    if (home && counts && settled?.available && !settled.automatic && seq && home.cursor < seq && counts.sessions[settled.sessionId]) {
+      const withoutOne = (map: Record<string,number>, key?: string) => {
+        if (!key || !map[key]) return map;
+        const copy = {...map};
+        if (map[key] === 1) delete copy[key];
+        else copy[key] = map[key] - 1;
+        return copy;
+      };
+      const next = this.withCounts(home, {
+        sessions: withoutOne(counts.sessions, settled.sessionId),
+        projects: withoutOne(counts.projects, settled.projectId),
+        total: Math.max(0, counts.total - 1), cursor: Math.max(counts.cursor, seq),
+      });
+      this.patch({ issues, inbox, home: next });
+    } else this.patch({ issues, inbox });
   }
-  async answerRequest(issue: Issue, sessionId: string, answer: unknown) {
+  answerRequest(issue: Issue, sessionId: string, answer: unknown) {
+    return this.submitRequest(issue, sessionId, {kind:'answer', answer});
+  }
+  replyRequest(issue: Issue, sessionId: string, text: string) {
+    return this.submitRequest(issue, sessionId, {kind:'reply', text});
+  }
+  private async submitRequest(issue: Issue, sessionId: string, body: {kind:'answer';answer:unknown} | {kind:'reply';text:string}) {
     const generation = this.generation, scope = this.data.scopeVersion;
     const valid = () => generation === this.generation && scope === this.data.scopeVersion;
     const { requestId, revision } = issue;
     try {
-      await this.api.post('command', { kind: 'answer', sessionId, requestId, revision, answer });
-      if (valid()) this.dismissApproval(requestId, revision);
+      const receipt = await this.api.post(body.kind === 'reply' ? 'postMessage' : 'command',
+        { ...body, sessionId, requestId, revision });
+      if (valid()) this.dismissRequest(requestId, revision, receipt.seq);
     } catch (error) {
       if (valid() && ['request_expired', 'stale_request'].includes(code(error)))
-        this.dismissApproval(requestId, revision);
+        this.dismissRequest(requestId, revision);
       throw error;
     } finally {
       if (valid()) this.scheduleAttention();
@@ -907,7 +945,18 @@ export class Client {
     try {
       const [, inbox] = await Promise.all([
         this.api.call('requests', { scope: 'related' }).then(issues => {
-          if (!stale()) this.patch({ issues: issues.items });
+          if (stale()) return;
+          const home = this.data.home;
+          if (!home || issues.cursor < home.counts.cursor) return;
+          // 'related' is the unpaginated set used by the Server's counts.
+          const counts: Home['counts'] = {sessions:Object.create(null), projects:Object.create(null),
+            total:0, cursor:issues.cursor};
+          for (const i of issues.items) if (i.available && !i.automatic) {
+            counts.total++;
+            counts.sessions[i.sessionId] = (counts.sessions[i.sessionId] ?? 0) + 1;
+            if (i.projectId) counts.projects[i.projectId] = (counts.projects[i.projectId] ?? 0) + 1;
+          }
+          this.patch({ issues: issues.items, home: this.withCounts(home,counts) });
         }),
         this.loadInbox(),
       ]);

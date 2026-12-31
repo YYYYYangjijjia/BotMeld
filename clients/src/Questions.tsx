@@ -275,7 +275,7 @@ export function Question({ issue }: { issue: Issue }) {
           {live && (
             <Footer
               busy={busy}
-              label={tr("提交回答")}
+              label={busy ? tr('正在发送') : tr('提交回答')}
               disabled={disabled || q.questions.some((a) => !answers.get(a.id)?.trim())}
             >
               {q.questions.length === 1 && q.questions[0].allowOther && (
