@@ -3343,7 +3343,13 @@ test('phone pet follows home tabs, respects settings and stays behind sheets and
   await shot('pet-home');
   await pet.tap();
   const heart=pet.locator('.pocket-heart');
-  await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.pocket-heart')!).opacity)>.7);
+  // Headless WebKit can skip animation frames throughout the 820 ms flash.
+  // Sample computed opacity independently of requestAnimationFrame.
+  await page.waitForFunction(
+    () => Number(getComputedStyle(document.querySelector('.pocket-heart')!).opacity) > .7,
+    undefined,
+    { polling: 16 },
+  );
   await shot('pet-heart');
   await page.waitForFunction(()=>!document.querySelector('.pocket-heart')!.getAnimations().length);
   assert.equal(await heart.evaluate(el=>getComputedStyle(el).opacity),'0');
