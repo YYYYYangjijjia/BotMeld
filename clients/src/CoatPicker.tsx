@@ -6,33 +6,35 @@ import { useUI } from './context.ts';
 import { tr } from './locale.ts';
 import { Avatar } from './shared.tsx';
 import { toHex, toHSV } from './coatColor.ts';
-import type { Mood } from './portraits.ts';
+import { itemTone, type Mood } from './portraits.ts';
 import './coat-picker.css';
 
 type Props = {
   pet: Member['pet'];
   prop?: Prop;
   mood?: Mood;
+  accessory?: boolean;
   change: (hex: string) => void;
 };
 
 export function CoatPicker(props: Props) {
   const { client } = useUI();
   const [open, show] = useState(false);
-  const { pet, mood, change } = props;
-  const title = tr(mood ? '自选颜色' : '头像颜色');
+  const { pet, mood, change, accessory } = props;
+  const initial = accessory ? itemTone(pet) : pet.color;
+  const title = tr(accessory ? '自选配饰色' : mood ? '自选颜色' : '头像颜色');
   const content = (
     <>
       {mood && <Pipette size={15} />}
-      <span style={{ backgroundColor: pet.color }} />
-      {mood && <code>{pet.color.toUpperCase()}</code>}
+      <span style={{ backgroundColor: initial }} />
+      {mood && <code>{initial.toUpperCase()}</code>}
     </>
   );
   if (client.api.platform.kind !== 'android')
     return (
       <label className="tint" data-hint={mood ? title : tr('自定义颜色')}>
         {content}
-        <input type="color" aria-label={title} value={pet.color} onChange={(e) => change(e.target.value)} />
+        <input type="color" aria-label={title} value={initial} onChange={(e) => change(e.target.value)} />
       </label>
     );
   return (
@@ -47,7 +49,7 @@ export function CoatPicker(props: Props) {
       >
         {content}
       </button>
-      {open && createPortal(<ColorDialog {...props} dismiss={() => show(false)} />, document.body)}
+      {open && createPortal(<ColorDialog {...props} initial={initial} dismiss={() => show(false)} />, document.body)}
     </>
   );
 }
@@ -55,9 +57,12 @@ export function CoatPicker(props: Props) {
 const swatches = ['#FFF9F3', '#C6C5D5', '#333042', '#F796A8', '#FFBE76', '#84D5B9', '#74A9F8', '#B197F4'];
 const unit = (value: number) => Math.max(0, Math.min(1, value));
 
-function ColorDialog({ pet, mood, prop, change, dismiss }: Props & { dismiss: () => void }) {
+function ColorDialog({
+  pet, mood, prop, change, accessory, initial, dismiss,
+}: Props & { initial: string; dismiss: () => void }) {
+  const title = tr(accessory ? '自选配饰色' : '自选颜色');
   const modal = useRef<HTMLDialogElement>(null);
-  const [hsv, set] = useState(() => toHSV(pet.color));
+  const [hsv, set] = useState(() => toHSV(initial));
   const { h, s, v } = hsv;
   const color = toHex(hsv);
   const theta = (h * Math.PI) / 180;
@@ -91,7 +96,7 @@ function ColorDialog({ pet, mood, prop, change, dismiss }: Props & { dismiss: ()
     <dialog
       ref={modal}
       className="coat-picker"
-      aria-label={tr('自选颜色')}
+      aria-label={title}
       onClose={dismiss}
       onClick={(e) => {
         e.stopPropagation();
@@ -107,17 +112,22 @@ function ColorDialog({ pet, mood, prop, change, dismiss }: Props & { dismiss: ()
     >
       <div className="coat-content">
         <div className="coat-preview">
-          <Avatar pet={{ ...pet, color }} mood={mood} prop={prop} size={74} />
+          <Avatar
+            pet={accessory ? { ...pet, itemColor: color, itemFollow: undefined } : { ...pet, color }}
+            mood={mood}
+            prop={prop}
+            size={74}
+          />
           <div>
-            <strong>{tr('自选颜色')}</strong>
+            <strong>{title}</strong>
             <div className="coat-comparison">
-              <i style={{ background: pet.color }} />
+              <i style={{ background: initial }} />
               <ArrowRight size={14} />
               <i style={{ background: color }} />
               <code>{color}</code>
             </div>
           </div>
-          <button type="button" aria-label={tr('还原颜色')} onClick={() => set(toHSV(pet.color))}>
+          <button type="button" aria-label={tr('还原颜色')} onClick={() => set(toHSV(initial))}>
             <RotateCcw size={18} />
           </button>
         </div>
@@ -165,7 +175,7 @@ function ColorDialog({ pet, mood, prop, change, dismiss }: Props & { dismiss: ()
             <button
               type="button"
               key={hex}
-              aria-label={tr('毛色 ') + hex}
+              aria-label={tr(accessory ? '配饰色 ' : '毛色 ') + hex}
               aria-pressed={hex === color}
               onClick={() => set(toHSV(hex))}
             >

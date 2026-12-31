@@ -104,6 +104,7 @@ export type Home = Snapshot & {
   projectDirectories?: boolean;
   projectFolders?: Record<string, { id:string; name:string }[]>;
   petAccessories?: boolean;
+  petItemColors?: boolean;
   petCatalog?: ReturnType<typeof workspace>['petCatalog'];
   serverPresets?: boolean;
   visuals?: import('../../server/src/visual-format.ts').Notice;

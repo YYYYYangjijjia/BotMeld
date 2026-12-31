@@ -77,6 +77,36 @@
 .pet-shelf [aria-pressed='true'] small {
   color: currentColor;
 }
+.pet-color-controls,
+.pet-color-target {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.pet-color-controls {
+  flex-wrap: wrap;
+}
+.pet-color-controls button {
+  color: var(--dim);
+  font-size: 13px;
+  min-height: 32px;
+  padding: 0 8px;
+}
+.pet-color-controls button[aria-pressed='true'] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.pet-color-target {
+  background: var(--soft);
+  margin-right: auto;
+  border-radius: 12px;
+  padding: 3px;
+}
+.pet-color-target button[aria-pressed='true'] {
+  background: var(--paper);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
 .pet-tones {
   display: flex;
   align-items: center;

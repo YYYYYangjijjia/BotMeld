@@ -129,11 +129,11 @@ export const Avatar = memo(function Avatar({
   mood = memberMood(member),
   prop = member?.role === 'worker' ? (member.displayTool ?? member.tool ?? 'none') : undefined,
 }: AvatarProps) {
-  const {kind, color, item} = pet ?? {};
+  const {kind, color, item, itemColor, itemFollow} = pet ?? {};
   const packs = useSyncExternalStore(onVisualChange, visualSnapshot);
   const src = useMemo(
-    () => kind && color ? imageFor({kind, color, item}, size, mood, prop) : missingImage(missingRole, size),
-    [kind, color, item, size, mood, prop, missingRole, packs],
+    () => kind && color ? imageFor({kind, color, item, itemColor, itemFollow}, size, mood, prop) : missingImage(missingRole, size),
+    [kind, color, item, itemColor, itemFollow, size, mood, prop, missingRole, packs],
   );
   return (
     <span className={'avatar ' + mood} style={{ width: size, height: size }} aria-hidden="true">

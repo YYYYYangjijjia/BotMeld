@@ -179,6 +179,7 @@ export function workTools(
         return {
           shapes: studio.shapes.map(({kind, label, color, item}) => ({kind, label, defaults: {color, item}})),
           items: studio.items, color: '#RRGGBB',
+          itemColor: '#RRGGBB', itemFollow: 'Use instead of itemColor. True follows coat, false resets accessory tint.',
         };
       },
     )] : []),

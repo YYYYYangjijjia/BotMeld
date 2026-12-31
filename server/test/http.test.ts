@@ -135,7 +135,8 @@ test('CLI starts on a private loopback socket with no eager model calls and shut
   assert.equal(child.exitCode, null);
   const port = Number(output.match(/port (\d+)/)?.[1]);
   const client = new Client(port, token);
-  assert.deepEqual(await client.snapshot(), { cursor: 0, sessions: [] });
+  // The initial studio notification advances the cursor without creating a session.
+  assert.deepEqual(await client.snapshot(), { cursor: 1, sessions: [] });
   assert.equal(statSync(join(state, 'server.sqlite')).mode & 0o777, 0o600);
   assert.equal(statSync(join(state, 'skills')).mode & 0o777, 0o700);
   child.kill('SIGTERM');

@@ -44,6 +44,8 @@ export const petInput = {
   properties: {
     kind: { type: 'string' },
     color: { type: 'string', pattern: '^#[0-9A-Fa-f]{6}$', description: 'Custom coat #RRGGBB' },
-    item: { type: 'string', description: 'One accessory ID, or none' },
+    item: { type: 'string', description: 'One accessory ID, or none. Changing the accessory resets its tint.' },
+    itemColor: { type: 'string', pattern: '^#[0-9A-Fa-f]{6}$', description: 'Accessory tint #RRGGBB. Omit itemFollow.' },
+    itemFollow: { type: 'boolean', description: 'True links accessory tint to coat, false restores original tint. Omit itemColor.' },
   },
 };

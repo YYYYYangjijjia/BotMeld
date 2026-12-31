@@ -512,6 +512,16 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
     await picker.getByRole('button',{name:'完成',exact:true}).tap();
     await picker.waitFor({state:'detached'});
     assert.equal(await draft.textContent(),'#B197F4');
+    await tapButton('配饰色');
+    await tapButton('自选配饰色');
+    await picker.getByRole('button',{name:'配饰色 #84D5B9'}).tap();
+    assert.equal(await color.innerText(),'#84D5B9');
+    await preview.evaluate((i:HTMLImageElement)=>i.decode());
+    await picker.getByRole('button',{name:'完成',exact:true}).tap();
+    await picker.waitFor({state:'detached'});
+    assert.equal(await draft.textContent(),'#84D5B9');
+    await tapButton('毛色');
+    assert.equal(await draft.textContent(),'#B197F4');
     await back();
     await studio.waitFor({state:'detached'});
     await back();

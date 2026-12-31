@@ -72,6 +72,16 @@ test('Lead can mix independent avatar parts or update just one in a project with
   }
   const mixed = { kind: 'koala', color: '#91Ab02', item: 'specs' };
   assert.deepEqual(JSON.parse(await change(mixed)).pet, mixed);
+  const painted = { ...mixed, itemColor: '#BA3456' };
+  assert.deepEqual(JSON.parse(await change({ itemColor: painted.itemColor })).pet, painted);
+  assert.deepEqual(JSON.parse(await change({ item: 'specs' })).pet, painted);
+  assert.deepEqual(JSON.parse(await change({ itemFollow: true })).pet, { ...mixed, itemFollow: true });
+  assert.deepEqual(JSON.parse(await change({ itemFollow: false })).pet, mixed);
+  for (const invalid of [{itemColor:'url(x)'}, {itemFollow:1}, {itemColor:'#AC0FAB',itemFollow:true}, {item:'none',itemFollow:true}])
+    assert.match(await change(invalid), /invalid_appearance/);
+  assert.deepEqual(JSON.parse(await change({ itemColor: painted.itemColor })).pet, painted);
+  assert.deepEqual(JSON.parse(await change({ item: 'star' })).pet, { ...mixed, item: 'star' });
+  assert.deepEqual(JSON.parse(await change({ item: 'specs' })).pet, mixed);
   assert.deepEqual(JSON.parse(await change({color:'#030405'})).pet, {...mixed, color:'#030405'});
   assert.deepEqual(JSON.parse(await change({item:'none'})).pet, {...mixed, color:'#030405', item:'none'});
   assert.match(await change({kind:'bad'}), /invalid_appearance/);

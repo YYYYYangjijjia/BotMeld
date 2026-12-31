@@ -9,6 +9,8 @@
 | Major | 核心功能、长期运行、客户端、迁移与升级成熟后考虑 1.0。此后重大不兼容变化升 Major | 1.4.2 → 2.0.0 |
 | Beta | 实验功能、架构大改或需真实环境验证的升级 | 0.5.0-beta.1 → 0.5.0-beta.2 |
 
+[0.9.0](release-0.9.0.md) 联合更新三端客户端和 Linux Server，支持后台素材同步、配饰调色和 Android 选色器。沿用协议 1。
+
 ## 统一版本，按需构建
 
 - 产品版本以 `clients/package.json` 为准。同步修改 Server 和客户端各自的 package.json、package-lock.json 顶层和根包版本，以及 iOS 工程两处 MARKETING_VERSION。在根目录执行 `node scripts/version.mjs`，CI 同样检查。Server 在配对后的工作区报告实际运行版本。

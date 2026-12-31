@@ -161,3 +161,35 @@ test('all built-ins can be replaced together without adding aliases or changing 
   assert.deepEqual(studio.pets, petCatalog);
   assert.equal(botPet({ kind: 'cat' }).color, '#EF915E');
 });
+
+test('invalid paints, transforms and expression metadata cannot replace the active studio', (t) => {
+  const store = new Store(':memory:', workspaceKey(opts));
+  t.after(() => {
+    publishVisuals(store, []);
+    store.close();
+  });
+  const first = packs[0]!;
+  assert(first.type === 'shape');
+  const layer = { path: 'M12 12L17 18', fill: 'none', stroke: 'edge' };
+  publishVisuals(store, packs);
+  const revision = studio.revision;
+  for (const partial of [
+    { mounts: { 'pack-gem': [0, 0, 100] } },
+    { mounts: { nonexistent: [0, 0, 1] } },
+    ...[
+      { stroke: 'url(example)' },
+      { when: ['unknown'] },
+      { follow: 2 },
+      { width: -1 },
+      { opacity: '1' },
+      { blink: 'x' },
+      { onclick: 'x' },
+    ].map((fields) => ({ expression: [{ ...layer, ...fields }] })),
+  ]) {
+    assert.throws(
+      () => publishVisuals(store, [{ ...first, shape: { ...first.shape, ...partial } }, ...packs.slice(1)]),
+      /invalid_visual_pack/,
+    );
+    assert.equal(studio.revision, revision);
+  }
+});

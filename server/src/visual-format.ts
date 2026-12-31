@@ -14,7 +14,18 @@ export const themes = [
 // One complete set of overrides, motions and extensions still shares the byte budget.
 const maxFiles = 128;
 export type PackId = `pack-${string}`;
-export type Layer = { path: string; fill: string };
+const poses = ['idle', 'working', 'asking', 'paused', 'done'] as const;
+export type Layer = {
+  path: string;
+  fill: string;
+  stroke?: string;
+  width?: number;
+  opacity?: number;
+  mirror?: boolean;
+  blink?: boolean;
+  when?: (typeof poses)[number][];
+  follow?: number;
+};
 export type Motion = { style: 'float' | 'bob' | 'sway'; ms: number };
 export type Shape = {
   name: string;
@@ -23,6 +34,8 @@ export type Shape = {
   body: string;
   workerBody?: string;
   face?: string;
+  expression?: Layer[];
+  mounts?: Record<string, [number, number, number]>;
   back: Layer[];
   front: Layer[];
   workerBack: Layer[];
@@ -42,7 +55,7 @@ export type Pack = {
   label: string;
 } & (
   | { type: 'shape'; target?: string; shape: Shape }
-  | { type: 'item'; target?: string; layers: Layer[]; workerLayers?: Layer[] }
+  | { type: 'item'; target?: string; color?: string; layers: Layer[]; workerLayers?: Layer[] }
   | { type: 'theme'; target?: string; light: Colors; dark: Colors }
   | { type: 'motion'; target: string; motion: Motion }
 );
@@ -73,8 +86,13 @@ export const isPackId = (s: unknown): s is PackId =>
 const color = (s: unknown) => typeof s === 'string' && /^#[0-9a-f]{6}$/i.test(s);
 const version = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
 const hash = (s: unknown) => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
-function path(value: unknown) {
-  requireValid(typeof value === 'string' && value.length <= 2048 && /^M[\d., MLQCTSZ-]+Z$/.test(value));
+function path(value: unknown, open = false) {
+  requireValid(
+    typeof value === 'string' &&
+      value.length <= 2048 &&
+      /^M[\d., MLQCTSZ-]+$/.test(value) &&
+      (open || value.endsWith('Z')),
+  );
   // Absolute coordinates only. Bound command count, coordinate range and arity.
   const ops = value.match(/[A-Z][^A-Z]*/g)!;
   requireValid(ops.length <= 96);
@@ -95,12 +113,37 @@ function path(value: unknown) {
     );
   }
 }
+const within = (v: unknown, min: number, max: number) => typeof v === 'number' && v >= min && v <= max;
+const paint = (v: unknown) =>
+  color(v) ||
+  (typeof v === 'string' &&
+    [
+      'none',
+      'cream',
+      'coat',
+      'coatGloss',
+      'edge',
+      'ink',
+      'trim',
+      'trimLight',
+      'trimDark',
+      'trimGloss',
+      'mouth',
+    ].includes(v));
 function layers(value: unknown) {
   requireValid(Array.isArray(value) && value.length <= 24);
   for (const l of value) {
-    fields(l, ['path', 'fill']);
-    path(l.path);
-    requireValid(l.fill === 'coat' || l.fill === 'cream' || color(l.fill));
+    fields(l, ['path', 'fill', 'stroke', 'width', 'opacity', 'mirror', 'blink', 'when', 'follow']);
+    path(l.path, true);
+    requireValid(paint(l.fill) && (l.stroke === undefined || paint(l.stroke)));
+    if (l.width !== undefined) requireValid(within(l.width, 0, 8));
+    if (l.opacity !== undefined) requireValid(within(l.opacity, 0, 1));
+    if (l.follow !== undefined) requireValid(within(l.follow, 0, 1));
+    for (const flag of [l.mirror, l.blink]) requireValid(flag === undefined || typeof flag === 'boolean');
+    if (l.when !== undefined)
+      requireValid(
+        Array.isArray(l.when) && l.when.length <= poses.length && l.when.every((p) => poses.includes(p)),
+      );
   }
 }
 function luminance(hex: string) {
@@ -111,7 +154,7 @@ function luminance(hex: string) {
 }
 function validate(p: unknown): asserts p is Pack {
   const common = ['id', 'version', 'format', 'type', 'label', 'target'];
-  fields(p, [...common, 'shape', 'light', 'dark', 'motion', 'layers', 'workerLayers']);
+  fields(p, [...common, 'shape', 'light', 'dark', 'motion', 'layers', 'workerLayers', 'color']);
   switch (p.type) {
     case 'theme':
       fields(p, [...common, 'light', 'dark']);
@@ -130,7 +173,8 @@ function validate(p: unknown): asserts p is Pack {
       }
       break;
     case 'item':
-      fields(p, [...common, 'layers', 'workerLayers']);
+      fields(p, [...common, 'layers', 'workerLayers', 'color']);
+      if (p.color !== undefined) requireValid(color(p.color));
       if (p.workerLayers !== undefined) layers(p.workerLayers);
       layers(p.layers);
       requireValid(Array.isArray(p.layers) && p.layers.length);
@@ -160,12 +204,27 @@ function validate(p: unknown): asserts p is Pack {
         'body',
         'workerBody',
         'face',
+        'mounts',
+        'expression',
         'back',
         'front',
         'workerBack',
         'workerFront',
       ]);
       requireValid(label(s.name) && color(s.color) && typeof s.item === 'string');
+      if (s.expression !== undefined) layers(s.expression);
+      if (s.mounts !== undefined) {
+        requireValid(s.mounts && typeof s.mounts === 'object' && !Array.isArray(s.mounts));
+        for (const v of Object.values(s.mounts)) {
+          requireValid(
+            Array.isArray(v) &&
+              v.length === 3 &&
+              within(v[0], -30, 30) &&
+              within(v[1], -30, 30) &&
+              within(v[2], 0.5, 1.5),
+          );
+        }
+      }
       path(s.body);
       if (s.workerBody !== undefined) path(s.workerBody);
       if (s.face !== undefined) path(s.face);
@@ -204,7 +263,10 @@ export function validateCatalog(
     }
   }
   for (const p of input) {
-    if (p.type === 'shape') requireValid(extras.has(p.shape.item));
+    if (p.type === 'shape') {
+      requireValid(extras.has(p.shape.item));
+      for (const key of Object.keys(p.shape.mounts ?? {})) requireValid(extras.has(key));
+    }
     if (p.type === 'motion') requireValid(kinds.has(p.target));
   }
 }

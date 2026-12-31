@@ -1,4 +1,4 @@
-import { openSync, fstatSync, readFileSync, closeSync, constants, watchFile, unwatchFile } from 'node:fs';
+import { openSync, fstatSync, readFileSync, closeSync, constants } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { byteLimit, manifestData, size, validateCatalog, type Notice } from './visual-format.ts';
@@ -81,23 +81,31 @@ export function watchVisuals(
       console.warn('Stored visual catalog is invalid. Using the built-in collection.');
     }
   }
+  // Record the first observation synchronously. watchFile can take its initial
+  // snapshot after a write which happened immediately after startup.
+  let stamp = '';
   const load = () => {
     try {
       const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
-        const st = fstatSync(fd);
+        const st = fstatSync(fd, { bigint: true });
+        const current = [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':');
+        if (current === stamp) return;
         if (!st.isFile() || st.size > byteLimit * 2) throw Error('visual_size');
         publishVisuals(store, JSON.parse(readFileSync(fd, 'utf8')));
+        stamp = current;
       } finally {
         closeSync(fd);
       }
     } catch {
+      if (stamp === 'invalid') return;
+      stamp = 'invalid';
       console.warn('Visual catalog unavailable or invalid. Retaining the last valid collection.');
     }
   };
-  watchFile(path, { interval: 4000, persistent: false }, load);
   load();
-  return () => unwatchFile(path, load);
+  const timer = setInterval(load, 4000).unref();
+  return () => clearInterval(timer);
 }
 const receipt = (device: string) => 'visual_receipt:' + device;
 export function visualManifest(store: Store, device: string): Notice {

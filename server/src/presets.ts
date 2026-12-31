@@ -1,6 +1,6 @@
 import { digest, Fault, inputText, safeId } from './common.ts';
 import type { Store } from './store.ts';
-import { fields, pet } from './work/model.ts';
+import { fields, pet, petFields } from './work/model.ts';
 
 function text(x: unknown, limit: number) {
   if (typeof x !== 'string' || x.includes('\0') || x.length > limit) throw new Fault('invalid_preset', 400);
@@ -51,7 +51,7 @@ function template(item: unknown) {
   };
 }
 function portrait(item: unknown) {
-  fields(item, ['name', 'kind', 'color', 'item']);
+  fields(item, ['name', ...petFields]);
   const { name, ...rest } = item;
   return { name: inputText(name, 32).trim(), ...pet(rest, 'preset') };
 }

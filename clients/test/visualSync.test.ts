@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -333,26 +334,67 @@ test('Server restart between files and before acknowledgement recovers the same 
   assert.equal(active.filter((p) => p.length).length, 1);
 });
 
-test('full overrides install atomically, resume offline and roll back without changing saved IDs', async t => {
-  const {activateVisuals,visualFor}=await import('../src/visualStore.ts');
-  t.after(()=>activateVisuals([]));
-  const {sync,state}=device();
-  const all=builtinOverrides();
-  const version=manifest(all);
+test('full overrides install atomically, resume offline and roll back without changing saved IDs', async (t) => {
+  const { activateVisuals, visualFor } = await import('../src/visualStore.ts');
+  t.after(() => activateVisuals([]));
+  const { sync, state } = device();
+  const all = builtinOverrides();
+  const version = manifest(all);
   sync.update(version, 1);
   await settle();
-  assert.deepEqual(state.acks,[version.revision]);
-  assert.equal(state.reads.length,70);
-  const restart=device(state.cache);
+  assert.deepEqual(state.acks, [version.revision]);
+  assert.equal(state.reads.length, 70);
+  const restart = device(state.cache);
   activateVisuals(restart.state.active);
-  for (const pack of all) assert.equal(visualFor(pack.type,pack.target!)?.id,pack.id);
-  assert.equal(visualFor('shape','pack-art-cat'),undefined);
-  const update=manifest(all.map(p=>p.target==='cat' && p.type==='shape' ? {...p,version:2} : p));
-  restart.sync.update(update,2);
+  for (const pack of all) assert.equal(visualFor(pack.type, pack.target!)?.id, pack.id);
+  assert.equal(visualFor('shape', 'pack-art-cat'), undefined);
+  const update = manifest(
+    all.map((p) => (p.target === 'cat' && p.type === 'shape' ? { ...p, version: 2 } : p)),
+  );
+  restart.sync.update(update, 2);
   await settle();
-  assert.deepEqual(restart.state.reads,['pack-art-cat']);
-  restart.sync.update(manifest([]),3);
+  assert.deepEqual(restart.state.reads, ['pack-art-cat']);
+  restart.sync.update(manifest([]), 3);
   await settle();
   activateVisuals(restart.state.active);
-  for (const pack of all) assert.equal(visualFor(pack.type,pack.target!),undefined);
+  for (const pack of all) assert.equal(visualFor(pack.type, pack.target!), undefined);
+});
+
+test('shipped studio resumes after mid-transfer loss, retries only its receipt and works offline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const packs = JSON.parse(
+    readFileSync(new URL('../../shared/visual-packs.json', import.meta.url), 'utf8'),
+  ) as Pack[];
+  assert.equal(packs.filter((p) => p.type === 'shape').length, 4);
+  assert.equal(packs.filter((p) => p.type === 'item').length, 6);
+  const target = manifest(packs);
+  const { sync, state } = device();
+  sync.update(old, 1);
+  await settle();
+  const read = state.read;
+  state.read = async (f) => {
+    if (f.id === target.files[5]!.id) throw Error('disconnected');
+    return read(f);
+  };
+  sync.update(target, 2);
+  await settle();
+  assert.deepEqual(state.active, [sampleVisuals[3]]);
+  sync.pause();
+  const resumed = device(state.cache);
+  resumed.state.ack = async () => {
+    throw Error('receipt lost');
+  };
+  resumed.sync.update(target, 3);
+  await settle();
+  assert.deepEqual(resumed.state.active, packs);
+  assert.deepEqual(
+    resumed.state.reads,
+    target.files.slice(5).map((f) => f.id),
+  );
+  resumed.state.ack = async (revision) => revision;
+  t.mock.timers.tick(1500);
+  await settle();
+  assert.deepEqual(resumed.state.acks, [target.revision, target.revision]);
+  assert.equal(resumed.state.reads.length, 5);
+  assert.deepEqual(device(state.cache).state.active, packs);
 });

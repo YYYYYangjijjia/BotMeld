@@ -7,7 +7,7 @@ import { CoatPicker } from './CoatPicker.tsx';
 import { Palette, RotateCcw, Trash2 } from 'lucide-react';
 import type { Member, Prop } from './api.ts';
 import { type Sheet, useAction, useUI } from './context.ts';
-import { feelings, availablePets, quickPets, presetFor, samePet, shape, type Mood } from './portraits.ts';
+import { feelings, availablePets, quickPets, presetFor, itemTone, samePet, shape, type Mood } from './portraits.ts';
 import { presetLocation } from './presets.ts';
 import { Avatar, Field, Icon } from './shared.tsx';
 import './pet-studio.css';
@@ -48,6 +48,7 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
   const { back, client, data, home, open } = useUI();
   const { busy, run } = useAction();
   const [draft, setDraft] = useState(pet);
+  const [editItem, setEditItem] = useState(false);
   const [mood, pose] = useState<Mood>('idle');
   const [name, edit] = useState('');
   const [notice, show] = useState('');
@@ -70,7 +71,14 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
     library.find((p) => p.name === name && samePet(p, draft)) ?? library.find((p) => samePet(p, draft));
   const stored = presetLocation(home.serverPresets, data.account?.persistent);
   const item = draft.item ?? presetFor(draft.kind).item;
+  const canTint = home.petItemColors && item !== 'none' && extras.includes(item);
+  const tinting = !!canTint && editItem;
+  const tone = tinting ? itemTone(draft) : draft.color;
+  function pick(color: string) {
+    change(tinting ? { itemColor: color, itemFollow: undefined } : { color });
+  }
   function choose(next: Pet, title = '') {
+    setEditItem(false);
     setDraft(shape(next));
     edit(title);
     show('');
@@ -187,7 +195,11 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
                 <select
                   value={item}
                   disabled={!home.petAccessories}
-                  onChange={(e) => change({ item: e.target.value as Pet['item'] })}
+                  onChange={(e) => {
+                    const selected = e.target.value as Pet['item'];
+                    if (selected === 'none') setEditItem(false);
+                    change({ item: selected, itemColor: undefined, itemFollow: undefined });
+                  }}
                 >
                   {extras.map(key => (
                     <option value={key} key={key}>
@@ -200,21 +212,50 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
             {!home.petAccessories && <small>{tr("升级 Server 后可单独搭配配饰。")}</small>}
           </div>
           <div className="field">
-            <span>{tr("毛色")}</span>
+            {home.petItemColors ? (
+              <div className="pet-color-controls">
+                <div className="pet-color-target">
+                  <button type="button" aria-pressed={!tinting} onClick={() => setEditItem(false)}>
+                    {tr('毛色')}
+                  </button>
+                  <button type="button" disabled={!canTint} aria-pressed={tinting} onClick={() => setEditItem(true)}>
+                    {tr('配饰色')}
+                  </button>
+                </div>
+                {tinting && (
+                  <>
+                    <button
+                      type="button"
+                      aria-pressed={!draft.itemFollow && !draft.itemColor}
+                      onClick={() => change({ itemColor: undefined, itemFollow: undefined })}
+                    >
+                      {tr('原色')}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={!!draft.itemFollow}
+                      onClick={() => draft.itemFollow ? pick(tone) : change({ itemColor: undefined, itemFollow: true })}
+                    >
+                      {tr('跟随毛色')}
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : <span>{tr('毛色')}</span>}
             <div className="pet-tones">
               {colors.map((color) => (
                 <button
                   key={color}
                   type="button"
-                  aria-label={tr('毛色 ') + color}
+                  aria-label={tr(tinting ? '配饰色 ' : '毛色 ') + color}
                   aria-description={color}
-                  aria-pressed={color === draft.color.toUpperCase()}
-                  onClick={() => change({ color })}
+                  aria-pressed={color === tone.toUpperCase()}
+                  onClick={() => pick(color)}
                 >
                   <span style={{ backgroundColor: color }} />
                 </button>
               ))}
-              <CoatPicker pet={draft} mood={mood} prop={prop} change={color => change({ color })} />
+              <CoatPicker pet={draft} mood={mood} prop={prop} accessory={tinting} change={pick} />
             </div>
           </div>
           <form

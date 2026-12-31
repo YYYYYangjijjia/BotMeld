@@ -220,22 +220,24 @@ test('a paired pet edit crosses project and Worker inheritance without changing 
   const profile = () => l.profile(l.member(child.workerId!));
   const before = await directory();
   assert.equal(before.petAccessories, true);
+  assert.equal(before.petItemColors, true);
   assert.deepEqual(profile().pet, original);
   const flower = { kind: 'bear', color: '#6EC8C5', item: 'bloom' };
   const update = (id: string, pet: unknown, sessionId = 'assistant') =>
     request(desktop.c, '/work', { id, sessionId, kind: 'profile', pet });
-  await update('apply', flower);
+  const tinted = { ...flower, itemColor: '#C36792' };
+  await update('apply', tinted);
   const changed = await directory();
   for (const id of [delegate.id, child.workerId]) {
-    assert.deepEqual(changed.members.find((m) => m.id === id)?.pet, flower);
+    assert.deepEqual(changed.members.find((m) => m.id === id)?.pet, tinted);
   }
   const override = { ...flower, item: 'none' };
   await update('override', override, child.sessionId);
-  await update('edit', { ...flower, item: 'star' });
+  await update('edit', { ...flower, item: 'star', itemFollow: true });
   assert.deepEqual(profile().pet, override);
   assert.equal(profile().inherits, false);
   await update('restore', null, child.sessionId);
-  assert.deepEqual(profile().pet, { ...flower, item: 'star' });
+  assert.deepEqual(profile().pet, { ...flower, item: 'star', itemFollow: true });
   assert.equal(profile().inherits, true);
   assert.equal(profile().displayTool, 'book');
   assert.equal(profile().creatorId, delegate.id);
@@ -245,6 +247,7 @@ test('a paired pet edit crosses project and Worker inheritance without changing 
   assert.deepEqual((await directory()).members.find((m) => m.id === child.workerId)?.pet, {
     ...flower,
     item: 'star',
+    itemFollow: true,
   });
   assert.deepEqual((await directory()).sessions, before.sessions);
 });

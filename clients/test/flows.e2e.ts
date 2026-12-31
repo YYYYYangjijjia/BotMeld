@@ -5714,6 +5714,46 @@ test('owner can open a host path outside the catalog without granting it to a Bo
   assert.equal(await panel.getByText('Nonshared',{exact:true}).count(),0);
 });
 
+test('pet studio selects downloaded shapes, tints accessories and saves independently of coat color', async t => {
+  const { sheet, button, store, sid, l, closed } = await open(t);
+  await button('成员设置').click();
+  await button('形象工坊').click();
+  const stage = sheet.locator('.pet-stage img');
+  await stage.waitFor();
+  const kind = sheet.getByLabel('外形');
+  const item = sheet.locator('.fields').getByLabel('配饰');
+  const image = async () => decodeURIComponent((await stage.getAttribute('src'))!);
+  try {
+    publishVisuals(store, JSON.parse(readFileSync(new URL('../../shared/visual-packs.json', import.meta.url), 'utf8')));
+    await kind.selectOption('pack-ribboncat');
+    for (const id of ['pack-bigbow','pack-garland','pack-tie','pack-duck','pack-nightcap','pack-crown']) {
+      await item.selectOption(id);
+      await stage.evaluate((i: HTMLImageElement) => i.decode());
+      assert.equal(await item.inputValue(), id);
+    }
+    const original = await image();
+    await button('配饰色').click();
+    await button('配饰色 #6EC8C5').click();
+    assert.notEqual(await image(), original);
+    await button('跟随毛色').click();
+    assert.equal(await button('跟随毛色').getAttribute('aria-pressed'), 'true');
+    await button('原色').click();
+    assert.equal(await image(), original);
+    await sheet.getByLabel('自选配饰色').fill('#9b48e7');
+    await item.selectOption('pack-duck');
+    assert.equal(await button('原色').getAttribute('aria-pressed'), 'true');
+    await button('配饰色 #6EC8C5').click();
+    await button('毛色').click();
+    await button('毛色 #F2C35A').click();
+    await button('使用此形象').click();
+    await button('保存').click();
+    await closed();
+    assert.deepEqual(l.appearance(l.actor(sid)!), {
+      kind: 'pack-ribboncat', item: 'pack-duck', color: '#F2C35A', itemColor: '#6EC8C5',
+    });
+  } finally { publishVisuals(store, []); }
+});
+
 test('desktop receives visual revisions in an open studio without reconnecting', async t => {
   const { p, sheet, button, store } = await open(t);
   await button('成员设置').click();

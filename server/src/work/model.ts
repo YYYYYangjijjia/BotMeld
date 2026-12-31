@@ -8,7 +8,8 @@ import { studio } from '../visuals.ts';
 export type Scope = { kind: 'private' | 'project'; id: string };
 export type Access = 'none' | 'view' | 'delegate' | 'join';
 // Missing item uses the shape's original accessory. 'none' explicitly removes it.
-export type Pet = { kind: string; color: string; item?: Accessory };
+export type Pet = { kind: string; color: string; item?: Accessory; itemColor?: string; itemFollow?: boolean };
+export const petFields = ['kind', 'color', 'item', 'itemColor', 'itemFollow'];
 export const tools = ['auto', 'lens', 'wrench', 'brush', 'pencil', 'graph', 'book', 'none'] as const;
 export type Prop = (typeof tools)[number];
 export const profileFields = ['title', 'instructions', 'delegation'] as const;
@@ -222,7 +223,7 @@ export function fields(v: unknown, keys: string[]): asserts v is Dict {
   if (!record(v) || Object.keys(v).some((k) => !keys.includes(k))) throw new Fault('unknown_field', 400);
 }
 export function pet(value: unknown, source?: 'preset'): Pet {
-  fields(value, ['kind', 'color', 'item']);
+  fields(value, petFields);
   const kind = safeId(value.kind);
   if (kind.length > 32 || typeof value.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(value.color))
     throw new Fault('invalid_appearance', 400);
@@ -230,14 +231,39 @@ export function pet(value: unknown, source?: 'preset'): Pet {
   // Presets may outlive a withdrawn accessory. Validate it again on assignment.
   if (value.item !== undefined)
     result.item = source === 'preset' && isPackId(value.item) ? value.item : oneOf(value.item, studio.pets.items);
+  if (value.itemColor !== undefined) {
+    if (typeof value.itemColor !== 'string' ||
+        !/^#[0-9a-f]{6}$/i.test(value.itemColor) ||
+        value.itemFollow !== undefined)
+      throw new Fault('invalid_appearance', 400);
+    result.itemColor = value.itemColor;
+  }
+  if (value.itemFollow !== undefined) {
+    if (typeof value.itemFollow !== 'boolean') throw new Fault('invalid_appearance', 400);
+    if (value.itemFollow) result.itemFollow = true;
+  }
+  if (result.itemColor || result.itemFollow) {
+    // Bind a tint to the actual item so a later change of shape defaults can't move it to another accessory.
+    if (!source) result.item ??= studio.shapes.find(p => p.kind === kind)?.item;
+    if (result.item === 'none' || (!source && !result.item)) throw new Fault('invalid_appearance', 400);
+  }
   return result;
 }
 // Older profiles can contain legacy shapes. New Bot choices must be renderable.
 export function botPet(value: unknown, current?: Pet): Pet {
-  fields(value, ['kind', 'color', 'item']);
+  fields(value, petFields);
   if (!Object.keys(value).length) throw new Fault('invalid_appearance', 400);
-  if (current && (value.kind === undefined || value.kind === current.kind))
-    return pet({ ...current, ...value });
+  if (current && (value.kind === undefined || value.kind === current.kind)) {
+    const previous = current.item ?? studio.shapes.find(p => p.kind === current.kind)?.item;
+    const base = { ...current };
+    // A new accessory starts in its own palette. An explicit mode replaces the other mode.
+    const changed = value.item !== undefined && value.item !== previous;
+    if (changed || value.itemColor !== undefined || value.itemFollow !== undefined) {
+      delete base.itemColor;
+      delete base.itemFollow;
+    }
+    return pet({ ...base, ...value });
+  }
   const preset = studio.shapes.find(p => p.kind === value.kind);
   if (!preset) throw new Fault('invalid_appearance', 400);
   return pet({ kind: preset.kind, color: preset.color, ...value });

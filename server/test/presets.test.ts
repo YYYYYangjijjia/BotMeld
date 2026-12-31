@@ -8,10 +8,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
 const role = { name: 'Reviewer', title: 'Review', instructions: 'Only review the methodology' };
-const look = { kind: 'cat', item: 'leaf', color: '#234567' };
+const look = { kind: 'cat', item: 'leaf', color: '#234567', itemColor: '#AABBCC' };
 const value = {
   roles: [role],
-  pets: [{ name: 'Momo', ...look }],
+  pets: [{ name: 'Momo', ...look }, { name: 'Sky', kind: 'pup', color: '#A4D1F4', itemFollow: true }],
   templates: [
     {
       name: 'Paper',

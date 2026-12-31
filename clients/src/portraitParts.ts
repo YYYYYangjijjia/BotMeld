@@ -1,10 +1,42 @@
+import { toHSV, toHex } from './coatColor.ts';
 import { companions } from '../../server/src/work/companions.ts';
 import type { Mood } from './portraits.ts';
 import { visualSnapshot } from './visualStore.ts';
 import type { Layer } from '../../server/src/visual-format.ts';
 type Kind = string;
-export function layerPaths(layers: Layer[], coat: string) {
-  return layers.map(l => path(l.path, l.fill === 'coat' ? coat : l.fill === 'cream' ? cream : l.fill)).join('');
+// Match the original palette at both ends of the neutral ramp.
+export function linkedTone(base: string, original: string, coat: string, saturation=1) {
+  const {h,s,v}=toHSV(coat);
+  const x=Math.min(1,Math.max(0,(s*v-.03)/.4));
+  const weight=x*x*(3-2*x);
+  if (!weight || coat.toLowerCase()===original.toLowerCase()) return base;
+  const tone=toHSV(base);
+  const rotated=toHex({h:(tone.h+h-toHSV(original).h+360)%360,s:tone.s*saturation,v:tone.v});
+  return mix(base,rotated,weight).toUpperCase();
+}
+export function layerPaths(layers: Layer[], coat: string, original=coat, mood: Mood='idle', trim=coat) {
+  const colors: Record<string,string>={
+    coat, cream, coatGloss:'url(#coatGloss)', edge:mix(coat,'#574589',.36),
+    ink:toHSV(coat).v<.49?'#fff3f8':'#453955',
+    trim, trimLight:mix(trim,'#ffffff',.62), trimDark:mix(trim,ink,.27),
+    trimGloss:'url(#trimGloss)', mouth:'url(#mouthRed)',none:'none'
+  };
+  let still='',eyes='';
+  for (const layer of layers) {
+    if (layer.when && !layer.when.includes(mood)) continue;
+    const pigment=(key:string)=>colors[key] ?? (layer.follow===undefined ? key : linkedTone(key,original,coat,layer.follow));
+    let art=path(layer.path,pigment(layer.fill),
+      (layer.stroke?'stroke="'+pigment(layer.stroke)+'" stroke-width="'+(layer.width??1)+'" ':'')+
+      (layer.opacity!==undefined?'opacity="'+layer.opacity+'"':''));
+    if(layer.mirror) art=mirror(art);
+    if(layer.blink) eyes+=art;
+    else still+=art;
+  }
+  return '<g stroke-linecap="round" stroke-linejoin="round">'+still+(eyes?'<g class="pet-eyes">'+eyes+'</g>':'')+'</g>';
+}
+export function glossyDefs(coat:string,trim:string){
+  const gloss=(id:string,c:string)=>'<radialGradient id="'+id+'" cx=".34" cy=".18" r=".9"><stop stop-color="'+mix(c,'#ffffff',.48)+'"/><stop offset=".57" stop-color="'+c+'"/><stop offset="1" stop-color="'+mix(c,'#393061',.23)+'"/></radialGradient>';
+  return gloss('coatGloss',coat)+gloss('trimGloss',trim)+'<linearGradient id="mouthRed" x2="0" y2="1"><stop stop-color="#7D2945"/><stop offset="1" stop-color="#FF8997"/></linearGradient>'
 }
 const group = (transform: string, svg: string) => '<g transform="' + transform + '">' + svg + '</g>';
 const mirror = (s: string) => s + '<g transform="translate(100 0) scale(-1 1)">' + s + '</g>';
@@ -31,7 +63,7 @@ const shine = (x: number, y: number) =>
 export const shade =
   '<radialGradient id="shade" cx=".36" cy=".2" r=".83"><stop stop-color="white" stop-opacity=".52"/><stop offset=".6" stop-color="white" stop-opacity="0"/><stop offset="1" stop-color="#3D2347" stop-opacity=".18"/></radialGradient>';
 
-function mix(from: string, to: string, percent: number) {
+export function mix(from: string, to: string, percent: number) {
   const rgb = (hex: string) =>
     hex
       .slice(1)
@@ -82,17 +114,18 @@ function secondaryPalette(original: string, chosen: string) {
     return `hsl(${(hue + rotation + 720) % 360},${chroma * 100}%,${brightness * 100}%)`;
   };
 }
-export function artwork(kind: Kind, c: string, orb: boolean) {
+export function artwork(kind: Kind, c: string, orb: boolean, mood: Mood='idle') {
   const preset = companions.find((p) => p.kind === kind);
   if (!preset) {
     const pack = visualSnapshot().find(p => p.id === kind);
     if (pack?.type !== 'shape') return undefined;
     const s = pack.shape;
     return {
-      back: layerPaths(orb ? s.workerBack : s.back, c),
-      front: layerPaths(orb ? s.workerFront : s.front, c),
+      back: layerPaths(orb ? s.workerBack : s.back, c,s.color,mood),
+      front: layerPaths(orb ? s.workerFront : s.front, c,s.color,mood),
       coat: c, body: s.body, workerBody: s.workerBody, face: s.face ?? 'M20 56Q20 32 50 37Q80 32 80 56Q80 77 50 77T20 56Z',
-      faceColor: cream, iris: '', paws: '', y: 0, narrow: false,
+      faceColor: s.expression && !s.face ? 'none' : cream, iris: '', paws: '', y: 0, narrow: false,
+      details: s.expression ? layerPaths(s.expression,c,s.color,mood) : undefined,
     };
   }
   const custom = preset.color !== c.toUpperCase();

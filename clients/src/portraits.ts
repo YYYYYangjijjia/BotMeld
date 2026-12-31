@@ -1,5 +1,5 @@
 import { visualFor, visualSnapshot } from './visualStore.ts';
-import { layerPaths, artwork, coloredEye, expression, fabric, openMouth, safetyCap, shade, stripes } from './portraitParts.ts';
+import { mix, glossyDefs, linkedTone, layerPaths, artwork, coloredEye, expression, fabric, openMouth, safetyCap, shade, stripes } from './portraitParts.ts';
 import { tr, translated } from './locale.ts';
 import { companions, type accessories } from '../../server/src/work/companions.ts';
 // BotMeld V2/V4 companion artwork from prototype/BotMeld.html, rendered as
@@ -28,7 +28,7 @@ export const workerTools = translated({
 });
 
 type Accessory = NonNullable<Member['pet']['item']>;
-type Pet = { kind: string; name: string; label: string; color: string; item: Accessory };
+type Pet = Member['pet'] & { kind: string; name: string; label: string; color: string; item: Accessory };
 export function availablePets(): Pet[] {
   return [...pets, ...visualSnapshot().filter(p => p.type === 'shape').filter(p => !p.target).map(packPet)];
 }
@@ -44,12 +44,15 @@ export function presetFor(kind: string): Pet {
   return pack ? packPet(pack) : pets[0];
 }
 // Keep names local. Omit a shape's default accessory for compatibility with older servers.
-export function shape({ kind, color, item }: Member['pet']): Member['pet'] {
+export function shape({ kind, color, item, itemColor, itemFollow }: Member['pet']): Member['pet'] {
+  if (itemColor || itemFollow) {
+    return { kind, color, item: item ?? presetFor(kind).item, ...(itemFollow ? {itemFollow:true} : {itemColor}) };
+  }
   return item && item !== presetFor(kind).item ? { kind, color, item } : { kind, color };
 }
 export function samePet(a: Member['pet'], b: Member['pet']) {
   return (
-    a.kind === b.kind && a.color.toUpperCase() === b.color.toUpperCase() && shape(a).item === shape(b).item
+    a.kind === b.kind && a.color.toUpperCase() === b.color.toUpperCase() && shape(a).item === shape(b).item && a.itemColor?.toUpperCase() === b.itemColor?.toUpperCase() && !!a.itemFollow === !!b.itemFollow
   );
 }
 export function imageFor(pet: Member['pet'], size: number, mood: Mood, prop?: Prop) {
@@ -61,12 +64,52 @@ export function imageFor(pet: Member['pet'], size: number, mood: Mood, prop?: Pr
   // Use the pack's own drawing identity to skip species-specific built-in
   // details. Selection, motion and stored references keep the original ID.
   const kind = visualFor('shape', preset.kind)?.id ?? preset.kind;
-  return svgURL(portrait({ ...preset, kind, color, item }, size, mood, tool), preset.kind);
+  return svgURL(portrait({ ...preset, kind, color, item, itemFollow:item===pet.item && pet.itemFollow, itemColor:item===pet.item?pet.itemColor:undefined }, size, mood, tool), preset.kind);
 }
-function adornment(p: Pet) {
-  const extra = visualFor('item',p.item);
-  if (extra) return layerPaths(extra.layers, p.color);
-  return p.item === 'browmoon' ? browMoon(p.kind) : accessory[p.item as keyof typeof accessories] ?? '';
+const baseTone: Record<keyof typeof accessories,string> = {
+ none:'#C7C5D0',leaf:'#5CA45E',bloom:'#FFF9EE',specs:'#23203D',band:'#35355A',star:'#FFDF77',
+ bow:'#EF6890',moon:'#FFD66A',beret:'#CF5363',cherry:'#D93560',feather:'#65E1DD',tophat:'#33314F',browmoon:'#FFD976'
+};
+export function itemTone(pet:Member['pet']) {
+  const preset=presetFor(pet.kind), item=pet.item??preset.item;
+  const pack=visualFor('item',item);
+  const base=pack?.color ?? pack?.layers.find(l=>l.fill.startsWith('#'))?.fill ?? baseTone[item as keyof typeof accessories] ?? preset.color;
+  if(pet.itemFollow && /^#[a-f0-9]{6}$/i.test(pet.color)) return linkedTone(base,preset.color,pet.color);
+  return pet.itemColor && /^#[a-f0-9]{6}$/i.test(pet.itemColor) ? pet.itemColor : base;
+}
+function tintArt(p:Pet,art:string) {
+  if (!p.itemColor && !p.itemFollow) return art;
+  const t=itemTone(p);
+  const tones:Partial<Record<Accessory,string[]>>={
+    leaf:[t,mix(t,'#ffffff',.57)],bloom:[t],specs:[t],band:[t,t,mix(t,'#ffffff',.38)],
+    star:[t,mix(t,'#ffffff',.7)],bow:[t,mix(t,'#221936',.32),mix(t,'#ffffff',.68),mix(t,'#ffffff',.46)],
+    moon:[t,mix(t,'#ffffff',.73),mix(t,'#ffffff',.48)],beret:[mix(t,'#221936',.32),t,mix(t,'#221936',.36),mix(t,'#ffffff',.52)],
+    cherry:['#50743C','#76B94E',t,mix(t,'#ffffff',.14),mix(t,'#ffffff',.7)],
+    feather:[t,mix(t,'#221936',.4),mix(t,'#ffffff',.9)],tophat:[t,'#E78086',mix(t,'#221936',.25),mix(t,'#ffffff',.43)],
+    browmoon:[t,mix(t,'#221936',.25),mix(t,'#ffffff',.55)]
+  };
+  const keys=[...new Set(art.match(/#[\da-f]{6}/gi))];
+  return art.replace(/#[\da-f]{6}/gi,x=>tones[p.item]?.[keys.indexOf(x)]??x);
+}
+function adornment(p:Pet,worker=false,mood:Mood='idle') {
+  const extra=visualFor('item',p.item);
+  let art='';
+  if(extra){
+    const layers=worker?extra.workerLayers??extra.layers:extra.layers;
+    const tint=itemTone(p);
+    // A flat-color pack can use its primary paint as the customizable channel.
+    const source=extra.color??extra.layers.find(l=>l.fill.startsWith('#'))?.fill;
+    const adjusted=(p.itemColor||p.itemFollow)&&!extra.color ?
+      layers.map(l=>l.fill===source||(!source&&l.fill==='coat')?{...l,fill:'trim'}:l):layers;
+    art=layerPaths(adjusted,p.color,presetFor(p.kind).color,mood,tint);
+  }else{
+    const part=p.item==='browmoon'?browMoon(p.kind,worker):accessory[p.item as keyof typeof accessories]??'';
+    art=tintArt(p,part);
+  }
+  const fit=visualFor('shape',p.kind)?.shape.mounts?.[p.item];
+  if(!fit)return art;
+  const [x,y,scale]=fit;
+  return '<g transform="translate('+x+' '+y+') scale('+scale+')">'+art+'</g>';
 }
 function svgURL(source: string, kind?: string) {
   const pack = kind && visualFor('motion',kind);
@@ -163,8 +206,8 @@ function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string,
     ink = '#221d38',
     hue = p.color;
   const gid = 'orb';
-  const layers = missing ? undefined : artwork(p.kind, hue, true);
-  const orbDefs = `<defs>${layers || missing ? shade : ''}
+  const layers = missing ? undefined : artwork(p.kind, hue, true,pose);
+  const orbDefs = `<defs>${layers||visualFor('item',p.item)?glossyDefs(hue,itemTone(p)):''}${layers || missing ? shade : ''}
           <radialGradient id="${gid}g" cx=".34" cy=".24" r=".78">
             <stop offset="0%" stop-color="#ffffff" stop-opacity=".56"/>
             <stop offset="46%" stop-color="${hue}" stop-opacity=".08"/>
@@ -200,9 +243,8 @@ function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string,
     : layers?.workerBody ?? (p.kind === 'ghost' ? 'M8 56C8 31 27 16 50 16S92 31 92 56Q92 92 77 89Q66 83 57 90Q50 96 42 90Q36 84 22 89Q8 90 8 56Z' : 'M9 57C8 33 25 18 50 18C75 18 92 33 91 57C90 82 72 91 50 91C28 91 10 82 9 57Z');
   // Leave the eyes clear at sidebar size and reserve the bottom right for the task tool.
   const customItem = visualFor('item',p.item);
-  const ornament =
-    customItem ? layerPaths(customItem.workerLayers ?? customItem.layers, hue) :
-    p.item === 'browmoon' ? browMoon(p.kind, true) :
+  const decoration =
+    customItem || p.item === 'browmoon' ? adornment(p,true,pose) :
     p.item === 'specs'
       ? ''
       : p.item === 'band' && p.kind === 'bot'
@@ -210,9 +252,10 @@ function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string,
         : p.item === 'band'
           ? '<path d="M14 42Q19 15 50 15Q81 15 86 42" stroke="#3e4b7a" stroke-opacity=".7" fill="none" stroke-width="4.2" stroke-linecap="round"/>'
           : `<g transform="translate(0 -4)">${adornment(p)}</g>`;
+  const ornament = !customItem && p.item==='band' ? tintArt(p,decoration) : decoration;
   const spectacles =
-    !customItem && !small && p.item === 'specs'
-      ? `<g fill="none" stroke="#383253" stroke-width="2.6">${mirror('<circle cx="33" cy="48" r="17"/>')}</g>`
+    !customItem && p.item === 'specs'
+      ? `<g fill="none" stroke="${p.itemColor||p.itemFollow?itemTone(p):'#383253'}" stroke-width="2.6">${mirror('<circle cx="33" cy="48" r="17"/>')}</g>`
       : '';
   // Lively eye gaze offsets per pose & species
   const xo =
@@ -331,8 +374,8 @@ function portrait(p: Pet, size: number, mood: Mood, worker?: Tool) {
   const hash = [...(p.name + hue)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 997, 7);
   const petDelay = ((hash % 24) * -0.18).toFixed(2) + 's';
   if (worker) return workerArt(p, size, mood, worker, petDelay);
-  const layers = artwork(p.kind, hue, false);
-  const defs = `<defs>${layers ? shade : ''}<radialGradient id="${id}" cx=".34" cy=".2" r=".86"><stop stop-color="white" stop-opacity=".58"/><stop offset=".52" stop-color="${hue}"/><stop offset="1" stop-color="#22112c" stop-opacity=".3"/></radialGradient><linearGradient id="${rimId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="white" stop-opacity=".48"/><stop offset="45%" stop-color="white" stop-opacity="0"/><stop offset="100%" stop-color="#1e1b4b" stop-opacity=".14"/></linearGradient></defs>`;
+  const layers = artwork(p.kind, hue, false,mood);
+  const defs = `<defs>${layers||visualFor('item',p.item)?glossyDefs(hue,itemTone(p)):''}${layers ? shade : ''}<radialGradient id="${id}" cx=".34" cy=".2" r=".86"><stop stop-color="white" stop-opacity=".58"/><stop offset=".52" stop-color="${hue}"/><stop offset="1" stop-color="#22112c" stop-opacity=".3"/></radialGradient><linearGradient id="${rimId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="white" stop-opacity=".48"/><stop offset="45%" stop-color="white" stop-opacity="0"/><stop offset="100%" stop-color="#1e1b4b" stop-opacity=".14"/></linearGradient></defs>`;
   const ears: Partial<Record<Pet['kind'],string>> = {
     ghost: '',
     mouse: 'M39 26A18.5 18.5 0 1 0 19 43Z',
@@ -371,18 +414,18 @@ function portrait(p: Pet, size: number, mood: Mood, worker?: Tool) {
   return `<svg class="companion pet-${mood}${p.kind === 'ghost' ? ' ghost' : ''}" style="--pet-delay:${petDelay};--pet-hue:${hue}" aria-label="${p.name} · ${feelings[mood]}" role="img" width="${size}" height="${size}" viewBox="${tiny ? (layers ? '0 0 100 100' : '3 6 94 92') : showChevrons ? '-4 -24 108 126' : '-2 -2 104 104'}">
         ${defs}
         <ellipse cx="50" cy="94" rx="33" ry="4" fill="#273455" opacity=".14"/>
-        <g class="pet-body" fill="${hue}">${layers ? `${layers.back}<path d="${layers.body}" fill="${layers.coat}"/><path d="${layers.body}" fill="url(#pet)" stroke="#34243a" stroke-opacity=".15" stroke-width="1.4"/><path d="${layers.face}" fill="${layers.faceColor}"/>${layers.paws}` : p.kind === 'ghost' ? ghostCoat(hue) : `${p.kind === 'deer' ? antlers : ''}${mirror(`<path d="${ears[p.kind]}" fill="${p.kind === 'panda' ? ink : hue}"/>` + ear)}
+        <g class="pet-body" fill="${hue}">${layers ? `${layers.back}<path d="${layers.body}" fill="${layers.coat}"/><path d="${layers.body}" fill="url(#${'details' in layers && layers.details ? 'coatGloss':'pet'})" stroke="#34243a" stroke-opacity=".15" stroke-width="1.4"/><path d="${layers.face}" fill="${layers.faceColor}"/>${layers.paws}` : p.kind === 'ghost' ? ghostCoat(hue) : `${p.kind === 'deer' ? antlers : ''}${mirror(`<path d="${ears[p.kind]}" fill="${p.kind === 'panda' ? ink : hue}"/>` + ear)}
         <rect x="12" y="21" width="76" height="69" rx="${p.kind === 'bot' ? 22 : 33}"/><rect x="12" y="21" width="76" height="69" rx="${p.kind === 'bot' ? 22 : 33}" fill="url(#${id})"/><rect x="13" y="22" width="74" height="67" rx="${p.kind === 'bot' ? 21 : 32}" fill="none" stroke="url(#${rimId})" stroke-width="2"/>
         <path d="M20 57 C20 36 40 34 50 42 C60 34 80 36 80 57 Q80 77 50 77 Q20 77 20 57" fill="${light}"/>`}
-        <g transform="translate(0 ${layers?.y ?? 0})">${mirror('<ellipse cx="26" cy="63" rx="5.5" ry="3.2" fill="#ffa79a" opacity=".74"/>')}
+        ${layers && 'details' in layers && layers.details !== undefined ? layers.details : `<g transform="translate(0 ${layers?.y ?? 0})">${mirror('<ellipse cx="26" cy="63" rx="5.5" ry="3.2" fill="#ffa79a" opacity=".74"/>')}
         ${p.kind === 'panda' ? mirror('<ellipse cx="34" cy="54" rx="11" ry="13" transform="rotate(32 34 54)" fill="#514b64"/><ellipse cx="35" cy="54" rx="7" ry="8" fill="white"/>') : ''}
         ${p.kind === 'owl' ? mirror('<circle cx="35" cy="53" r="14" fill="white" stroke="#b97b48" stroke-width="2"/>') : ''}
         ${p.kind === 'deer' ? mirror('<path d="M28 35l3 -3M39 31l1 -2" stroke="#fff3da" stroke-width="4" stroke-linecap="round"/>') : ''}
         <g class="pet-eyes">${mirror(eye)}</g>
         ${layers || p.kind === 'ghost' ? expression(p.kind,mood) : muzzle(p.kind) || (ask ? openMouth : `<path d="M44 62Q47 67 50 62Q53 67 56 62" fill="none" stroke="${ink}" stroke-linecap="round" stroke-width="2.3"/>`)}
         ${['cat','fox','mouse'].includes(p.kind) ? mirror('<path d="M21 60L10 58M21 64L11 67" stroke="#583f42" stroke-width="1.6" stroke-linecap="round"/>') : ''}
-        </g>${layers ? layers.front : p.kind === 'ghost' ? '' : mirror('<ellipse cx="33" cy="85" rx="11" ry="8" stroke="#222139" stroke-opacity=".13"/><ellipse cx="33" cy="82" rx="6" ry="3" fill="white" opacity=".32"/>')}
-        ${adornment(p)}</g><g class="pet-prop">${prop}</g></svg>`;
+        </g>`}${layers ? layers.front : p.kind === 'ghost' ? '' : mirror('<ellipse cx="33" cy="85" rx="11" ry="8" stroke="#222139" stroke-opacity=".13"/><ellipse cx="33" cy="82" rx="6" ry="3" fill="white" opacity=".32"/>')}
+        ${adornment(p,false,mood)}</g><g class="pet-prop">${prop}</g></svg>`;
 }
 function crownFanPaths(stroke = '#fff7ed', sw = 1.1) {
   return (

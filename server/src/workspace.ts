@@ -102,6 +102,7 @@ export function workspace(app: Runtime, device = 'server') {
     sourceLinks: app.independent.links(),
     quickArchiveDays: app.quick.days(),
     petAccessories: true,
+    petItemColors: true,
     petCatalog: studio.pets,
     visuals: visualManifest(app.store,device),
     projects,

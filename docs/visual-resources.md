@@ -4,11 +4,11 @@
 
 [形象工坊](companion-studio.md)支持选择内置形象、改色、搭配配饰和保存预设。[成员外观逻辑](../server/src/work/ledger.ts)计算跟随关系，[成员配置](../server/src/work/model.ts)保存外形、颜色和可选配饰。[客户端形象](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/src/portraits.ts)与[动效样式](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/src/pet-motion.css)绘制内置 SVG。个人预设只保存配置，不能安装外部素材。
 
-客户端已有[语义化颜色与动效变量](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/src/palette.css)、[本机主题选择](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/src/index.tsx)和[对话环境光](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/src/Ambient.tsx)。主题及环境光显示偏好由设备保存。0.8.3 发行版仍使用内置资源。下述格式 1 在开发分支实现，首次使用需要升级 Server 和客户端。之后，在格式支持的范围内，维护者可只更新 Server 上的数据。新增动作算法、手势、工具绘制方式或主题变量仍需相应的客户端支持。
+客户端已有[语义化颜色与动效变量](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/src/palette.css)、[本机主题选择](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/src/index.tsx)和[对话环境光](https://github.com/YYYYYangjijjia/BotMeld/blob/main/clients/src/Ambient.tsx)。主题及环境光显示偏好由设备保存。0.9.0 起支持格式 1，首次使用需要升级 Server 和客户端。之后，在格式支持的范围内，维护者可只更新 Server 上的数据。新增动作算法、手势、工具绘制方式或主题变量仍需相应的客户端支持。
 
-## 后台同步（开发中）
+## 后台同步
 
-Server 读取 [shared/visual-packs.json](../shared/visual-packs.json)，默认是空数组。维护者可在开发环境以[样例](../server/test/visual-fixture.ts)中的数组为例，写入完整的 UTF-8 JSON 数组。用同目录临时文件写完后原子更名，一次提交所有互相引用的资源。无需在工作区上传或运行脚本。Server 大约每 4 秒检查文件变化，启动时也读取。文件缺失、内容超限、引用错误或格式损坏时，保留数据库中上一次校验通过的目录。明确写入 `[]` 会撤下所有扩展资源，回滚则放回上次的完整数组。升级前应保留自定义目录，避免安装包里的空目录覆盖它。
+Server 读取 [shared/visual-packs.json](../shared/visual-packs.json)，发行目录包括 4 个外形和 6 件配饰。维护者可在开发环境以[样例](../server/test/visual-fixture.ts)中的数组为例，写入完整的 UTF-8 JSON 数组。用同目录临时文件写完后原子更名，一次提交所有互相引用的资源。无需在工作区上传或运行脚本。Server 大约每 4 秒检查文件变化，启动时也读取。文件缺失、内容超限、引用错误或格式损坏时，保留数据库中上一次校验通过的目录。明确写入 `[]` 会撤下所有扩展资源，回滚则放回上次的完整数组。升级前应保留自定义目录，避免安装包里的默认目录覆盖它。
 
 1. Server 校验全套数据并在同一事务记录有效目录、摘要和 `session.visuals` 事件。重复内容不会重复通知。设备配对、重连和前台恢复时通过现有工作区同步取得 `visuals` 的格式、摘要和本设备的确认状态。
 2. 只有摘要变化或本地缓存缺失时才请求 `GET /v1/visuals?revision=…`。每项带 ID、版本、字节数和 SHA-256。客户端按摘要复用已经校验的文件，缺少的才请求 `GET /v1/visuals?id=…&hash=…`。选择形象和配色不会发起素材检查。
@@ -32,7 +32,8 @@ Server 读取 [shared/visual-packs.json](../shared/visual-packs.json)，默认�
 完整约束见[两端共用校验器](../server/src/visual-format.ts)。每项使用 `pack-` 前缀的稳定 ID、正整数版本、显示名和 `format: 1`。修改时递增版本，同一 ID 保持用途稳定。整个目录上限 128 项、紧凑 JSON 384 KiB，单项 32 KiB。文件原文不超过 768 KiB。仅接受以下四类数据。
 
 - `shape` 描述 Bot 的身体、可选面部轮廓、Bot 和 Worker 各自的前后图层、毛色、名称与默认配饰。Worker 默认使用球形，允许用 `workerBody` 替换轮廓。Bot 和 Worker 继续由本机绘制状态表情和工具。
-- `item` 描述配饰图层。可用 `workerLayers` 单独指定 Worker 图层，省略时复用 Bot 图层，空数组表示在 Worker 上隐藏。路径使用绝对坐标的 M、L、Q、C、T、S、Z，每条指令一组参数。填充只能用毛色 `coat`、奶白 `cream` 或六位十六进制颜色。
+- `item` 描述配饰图层。可用 `workerLayers` 单独指定 Worker 图层，省略时复用 Bot 图层，空数组表示在 Worker 上隐藏。路径使用绝对坐标的 M、L、Q、C、T、S、Z，每条指令一组参数。配饰的 `color` 提供默认色。图层的填充与描边可以使用六位十六进制颜色、`none` 和固定的颜色标记。毛色对应 `coat`、`coatGloss` 和 `edge`，配饰色对应 `trim`、`trimLight`、`trimDark` 和 `trimGloss`，另有 `ink`、`cream` 和 `mouth`。图层可设置描边、透明度、镜像和适用状态。形象图层的 `follow` 可让原色随毛色色相转动，数值为目标饱和度倍率（0 到 1），接近黑白灰时平滑恢复原色。
+- `shape.expression` 提供自定义 Bot 表情图层，`when` 选择对应工作状态，`blink` 标记允许眨眼的图层。Worker 沿用统一的眼睛和工具。`shape.mounts` 按配饰 ID 指定横向偏移、纵向偏移和缩放比例，坐标基于 100 × 100 画布。
 - `motion` 为指定形象配置空闲动画 `float`、`bob` 或 `sway`，周期 1200 至 15000 毫秒。保留工作、待回复等状态提示与减少动态效果偏好。
 - `theme` 以雾蓝为基础，分别提供日间和夜间的强调色、浅底色、纸张、背景、本人气泡五种颜色。检查亮度和对比度。危险操作等语义色固定。
 
