@@ -21,6 +21,14 @@ export const companions = [
   { kind: 'deer', label: '小鹿', name: '枫糖', color: '#D99A68', item: 'feather' },
   { kind: 'panda', label: '熊猫', name: '芝麻', color: '#B1BECB', item: 'cherry' },
   { kind: 'penguin', label: '企鹅', name: '冰川', color: '#467FB3', item: 'tophat' },
+  { kind: 'mushroom', label: '小蘑菇', name: '莓果', color: '#F87370', item: 'none' },
+  { kind: 'sheep', label: '小绵羊', name: '棉花', color: '#F6EFE0', item: 'bow' },
+  { kind: 'mochi', label: '团子熊', name: '糯米', color: '#FF829E', item: 'none' },
+  { kind: 'hatchling', label: '蛋壳精灵', name: '星芽', color: '#FFE09A', item: 'none' },
+  { kind: 'puff', label: '卷卷球', name: '桃酪', color: '#FFB5BF', item: 'none' },
+  { kind: 'tassel', label: '流苏猫', name: '银铃', color: '#F3F1FA', item: 'none' },
+  { kind: 'wingbear', label: '羽翼熊', name: '蜂蜜', color: '#FFCF64', item: 'none' },
+  { kind: 'wingcat', label: '蝶翼猫', name: '夜蓝', color: '#736497', item: 'none' },
 ] as const satisfies readonly { kind: string; label: string; name: string; color: string; item: Accessory }[];
 
 export const accessoryIds = Object.keys(accessories) as Accessory[];

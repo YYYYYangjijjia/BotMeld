@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { artwork, expression } from '../src/portraitParts.ts';
+
+function tones(svg: string) {
+  return Array.from(svg.matchAll(/hsl\(([\d.]+),([\d.]+)%,([\d.]+)%\)/g), m => m.slice(1).map(Number));
+}
+
+test('tassel colors rotate together while the white face and gold stay fixed', () => {
+  for (const orb of [false, true]) {
+    const original = artwork('tassel', '#f3f1fa', orb)!;
+    assert.ok(original.back.includes('#CF8398'));
+    const mint = artwork('tassel', '#69BDAE', orb)!;
+    const [ear] = tones(mint.back);
+    const [tip] = tones(mint.front);
+    assert.ok(Math.abs(ear[0] - 260) < 2 && Math.abs(tip[0] - ear[0]) < 4);
+    assert.ok(ear[2] + 10 < tip[2]);
+    assert.equal(mint.faceColor, original.faceColor);
+    assert.equal(mint.front.includes('#FFDE87'), !orb);
+    for (const grey of ['#ffffff', '#000000', '#808081']) {
+      const parts = artwork('tassel', grey, orb)!;
+      const muted = tones(parts.back + parts.front);
+      assert.ok(muted.length && muted.every(([, saturation]) => saturation < 10));
+    }
+  }
+});
+
+test('mint wing bear keeps adjacent hues, wing cat keeps a contrasting accent', () => {
+  const bear = tones(artwork('wingbear', '#69BDAE', false)!.back)[0];
+  const cat = tones(artwork('wingcat', '#69BDAE', false)!.back)[0];
+  assert.ok(Math.abs(bear[0] - 169) < 12);
+  assert.ok(Math.abs(cat[0] - 108) < 6);
+});
+
+test('asking mouths have a warm gradient and tongue independent of the usual smile', () => {
+  for (const kind of ['ghost', 'mochi', 'tassel', 'wingbear', 'wingcat'] as const) {
+    const mouth = expression(kind, 'asking');
+    assert.match(mouth, /linearGradient id="mouth".*#79253B.*#DA6977/);
+    assert.ok(mouth.includes('url(#mouth)') && mouth.includes('#F79AA4'));
+    assert.ok(!expression(kind, 'idle').includes('url(#mouth)'));
+  }
+});

@@ -1,3 +1,4 @@
+import { artwork, coloredEye, expression, fabric, openMouth, safetyCap, shade, stripes } from './portraitParts.ts';
 import { tr, translated } from './locale.ts';
 import { companions } from '../../server/src/work/companions.ts';
 // BotMeld V2/V4 companion artwork from prototype/BotMeld.html, rendered as
@@ -63,9 +64,9 @@ const accessory: Record<Accessory, string> = {
   band: mirror(
     `<path d="M12 58Q7 16 50 16" fill="none" stroke="#35355a" stroke-width="5"/><rect x="5" y="42" width="14" height="27" rx="7" fill="#36395d"/><rect x="6" y="46" width="7" height="17" rx="3" fill="#747ca1"/>`,
   ),
-  star: '<path d="M75 12L79 22L90 23L82 31L84 42L75 36L65 42L68 31L60 23L71 22Z" fill="#ffdf77" stroke="#fff8dd" stroke-width="2"/>',
+  star: '<g transform="translate(75 27) scale(.92) translate(-75 -27)"><path d="M75 12L79 22L90 23L82 31L84 42L75 36L65 42L68 31L60 23L71 22Z" fill="#ffdf77" stroke="#fff8dd" stroke-width="2"/></g>',
   bow: '<g transform="translate(73 28) rotate(20)"><path d="M0 0Q-20 -21 -16 4Q-15 14 0 0Q18 16 17 -3Q16 -16 0 0Z" fill="#ef6890" stroke="#a83c67" stroke-width="1.4"/><path d="M-10 -3L0 0L11 -3" fill="none" stroke="#ffd5df" stroke-width="2"/><circle r="4.7" fill="#ffb9ca"/></g>',
-  moon: '<path d="M81 11A14 14 0 1 0 89 32Q70 33 81 11Z" fill="#ffd66a" stroke="#fff5d4" stroke-width="1.7"/><path d="M88 11L90 18L96 20L90 22L88 28L86 22L80 20L86 18Z" fill="#ffefac"/>',
+  moon: '<g transform="translate(78 24) scale(.9) translate(-78 -24)"><path d="M81 11A14 14 0 1 0 89 32Q70 33 81 11Z" fill="#ffd66a" stroke="#fff5d4" stroke-width="1.7"/><path d="M88 11L90 18L96 20L90 22L88 28L86 22L80 20L86 18Z" fill="#ffefac"/></g>',
   beret: '<g transform="rotate(-11 50 23)"><path d="M50 14Q48 8 55 6" fill="none" stroke="#83364d" stroke-linecap="round" stroke-width="4"/><path d="M21 24C13 7 75 3 78 21Q81 29 67 28Q43 23 26 31Z" fill="#cf5363"/><path d="M26 29Q46 21 72 27" stroke="#892d48" stroke-width="4" fill="none"/><ellipse cx="38" cy="16" rx="9" ry="2.5" fill="#ffb6ae"/></g>',
   cherry: '<path d="M63 32Q67 21 77 14L82 29" stroke="#50743c" stroke-width="2.7" fill="none"/><path d="M77 14Q63 4 59 16Q68 21 77 14" fill="#76b94e"/><circle cx="63" cy="32" r="7.4" fill="#d93560"/><circle cx="81" cy="30" r="7.5" fill="#f15264"/><path d="M60 30l2 -2M78 28l2 -2" stroke="#ffe3d2" stroke-width="3" stroke-linecap="round"/>',
   feather: '<path d="M66 33Q61 14 89 7L86 18L79 21L84 22Q80 31 66 33Z" fill="#65e1dd" stroke="#307c92" stroke-width="1.4"/><path d="M61 37L82 15" stroke="#f7fff5" stroke-width="2.6" stroke-linecap="round"/>',
@@ -75,8 +76,6 @@ const accessory: Record<Accessory, string> = {
 const antlers = mirror('<path d="M34 30Q18 19 21 7M24 20L12 15M29 24L33 12" stroke="#915132" stroke-width="5" stroke-linecap="round" fill="none"/>');
 function muzzle(kind: Pet['kind']) {
   switch (kind) {
-    case 'ghost':
-      return '<path d="M45 60Q50 66 55 60" stroke="#342943" stroke-width="3" stroke-linecap="round" fill="none"/>';
     case 'owl':
     case 'penguin':
       return '<path d="M43 60Q50 55 57 60L50 68Z" fill="#f5ab3b" stroke="#ac6524" stroke-width="1.3"/>';
@@ -94,34 +93,37 @@ function muzzle(kind: Pet['kind']) {
 const ghostOutline = 'M13 53C13 30 27 15 50 15S87 30 87 53V79C87 89 81 93 73 89Q66 84 59 90Q50 99 41 90Q34 84 27 89C19 93 13 89 13 79Z';
 const ghostHands = mirror('<path d="M17 54C9 52 -1 66 5 72C10 78 23 70 23 62Q22 56 17 54Z"/>');
 const curl = '<path d="M38 34C39 22 58 22 58 33C58 41 45 42 46 34Q46 31 50 32Q45 28 38 34Z"/>';
-function ghostCoat(hue: string) {
+function ghostCoat(hue: string, woven = false) {
   const raised = (part: string) => `<g fill="${hue}" stroke="#504675" stroke-width="1.3" stroke-opacity=".19">${part}</g><g fill="url(#pet)">${part}</g>`;
   return raised(`<path d="${ghostOutline}"/>`) +
+    (woven ? `<path d="${ghostOutline}" fill="url(#cloth)"/>` : '') +
     '<path d="M20 55C20 41 33 34 50 34S80 41 80 55Q80 74 50 74T20 55Z" fill="#fff6ec"/>' +
     raised(curl + ghostHands);
 }
 
 // System marks are never Pet fields, including when using a custom coat color.
 export function missingImage(role: 'bot' | 'worker', size: number) {
+  if (role === 'worker') {
+    return svgURL(workerArt({ ...presetFor('ghost'), color: '#DBE0EC', item: 'none' }, size, 'idle', 'wrench', '0s', true));
+  }
   const hue = '#DFDFF1';
-  const mark = role === 'worker'
-    ? '<path d="M19 27Q23 5 50 5T81 27" fill="#8794C8"/><path d="M44 23V9Q50 1 56 9V23" fill="#C0C9EC"/><path d="M16 27Q50 20 84 27" stroke="#6474AB" stroke-width="7" stroke-linecap="round" fill="none"/>'
-    : '<g fill="none" stroke="#697AB6" stroke-width="6.5" stroke-linecap="round"><path d="M42 7C44 -3 61 0 58 8Q57 11 50 14"/><path d="M50 21v.2"/></g>';
+  const mark = '<g fill="none" stroke="#697AB6" stroke-width="6.5" stroke-linecap="round"><path d="M42 7C44 -3 61 0 58 8Q57 11 50 14"/><path d="M50 21v.2"/></g>';
   return svgURL(`<svg class="companion ghost pet-idle" width="${size}" height="${size}" viewBox="0 -5 100 105">
-    <defs><radialGradient id="pet" cx=".38" cy=".24" r=".8"><stop stop-color="white"/><stop offset="1" stop-color="#A1A3C4" stop-opacity=".6"/></radialGradient></defs>
-    <g class="pet-body"><g transform="${role === 'bot' ? 'translate(6 14) scale(.88)' : 'translate(0 0)'}">
-      ${ghostCoat(hue)}<g fill="#342943">${mirror('<circle cx="35" cy="53" r="6.4"/><circle cx="33" cy="51" r="2" fill="white"/><ellipse cx="27" cy="62" rx="5" ry="3" fill="#ffb8b5"/>')}</g>
+    <defs>${fabric}<radialGradient id="pet" cx=".38" cy=".24" r=".8"><stop stop-color="white"/><stop offset="1" stop-color="#A1A3C4" stop-opacity=".6"/></radialGradient></defs>
+    <g class="pet-body"><g transform="translate(6 14) scale(.88)">
+      ${ghostCoat(hue,size>32)}<g fill="#342943">${mirror('<circle cx="35" cy="53" r="6.4"/><circle cx="33" cy="51" r="2" fill="white"/><ellipse cx="27" cy="62" rx="5" ry="3" fill="#ffb8b5"/>')}</g>
       <path d="M45 60Q50 66 55 60" stroke="#342943" stroke-width="3.6" stroke-linecap="round" fill="none"/>
     </g>${mark}</g></svg>`);
 }
 
-function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string) {
+function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string, missing = false) {
   const tilt = tool === 'lens',
     small = sz < 28,
     ink = '#221d38',
     hue = p.color;
   const gid = 'orb';
-  const orbDefs = `<defs>
+  const layers = artwork(p.kind, hue, true);
+  const orbDefs = `<defs>${layers || missing ? shade : ''}
           <radialGradient id="${gid}g" cx=".34" cy=".24" r=".78">
             <stop offset="0%" stop-color="#ffffff" stop-opacity=".56"/>
             <stop offset="46%" stop-color="${hue}" stop-opacity=".08"/>
@@ -136,7 +138,7 @@ function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string)
         </defs>`;
   const mirror = (part: string) => part + '<g transform="translate(100,0) scale(-1,1)">' + part + '</g>';
   const earStroke = `stroke="${ink}" stroke-opacity="${small ? '.16' : '.11'}" stroke-width="${small ? '2.2' : '1.6'}"`;
-  const parts = {
+  const parts: Partial<Record<Pet['kind'],string>> = {
     ghost: '',
     mouse: `<circle cx="21" cy="24" r="19" ${earStroke}/><circle cx="21" cy="24" r="13" fill="#ffc2c7"/>`,
     owl: `<path d="M13 42Q12 23 5 9Q30 14 37 31Z" ${earStroke}/>`,
@@ -151,9 +153,10 @@ function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string)
     pup: `<path d="M24 27Q6 22 4 56Q4 74 22 54Z" fill="${hue}" ${earStroke}/><path d="M22 30Q10 27 8 52Q9 65 20 51Z" fill="#2c3e73" opacity=".26"/>`,
     bot: `<rect x="3" y="40" rx="6" width="13" height="24" fill="${hue}" ${earStroke}/><rect x="5" y="43" rx="4" width="9" height="18" fill="#2b2654" opacity=".28"/>`,
   };
-  const ear = mirror(parts[p.kind]) + (p.kind === 'deer' ? antlers : '');
+  const ear = layers?.back ?? mirror(parts[p.kind] ?? '') + (p.kind === 'deer' ? antlers : '');
   // Plump, bouncy World-of-Goo style living sphere (slightly squashed base, generous dome, no body)
-  const body = p.kind === 'ghost' ? ghostOutline : 'M9 57C8 33 25 18 50 18C75 18 92 33 91 57C90 82 72 91 50 91C28 91 10 82 9 57Z';
+  const body = missing ? 'M7 57C7 32 26 17 50 17S93 32 93 57Q93 84 75 88Q69 91 62 87Q58 86 55 89Q50 93 44 89Q40 86 36 87Q31 91 24 88Q7 83 7 57Z'
+    : p.kind === 'ghost' ? 'M8 56C8 31 27 16 50 16S92 31 92 56Q92 92 77 89Q66 83 57 90Q50 96 42 90Q36 84 22 89Q8 90 8 56Z' : 'M9 57C8 33 25 18 50 18C75 18 92 33 91 57C90 82 72 91 50 91C28 91 10 82 9 57Z';
   // Leave the eyes clear at sidebar size and reserve the bottom right for the task tool.
   const ornament =
     p.item === 'specs'
@@ -255,12 +258,12 @@ function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string)
   return `<svg class="companion worker-orb pet-${pose}" data-tool="${tool}" style="--pet-delay:${petDelay};--pet-hue:${hue}"
           role="img" aria-label="Worker · ${workerTools[tool]} · ${feelings[pose]}" width="${sz}" height="${sz}"
           viewBox="${small ? '0 0 100 100' : showChevrons ? '-4 -24 108 126' : '-4 -4 108 108'}">
-          ${orbDefs}<ellipse cx="50" cy="94" rx="31" ry="4" fill="#232c48" opacity=".13"/>
+          ${orbDefs}${missing ? `<defs>${stripes}<clipPath id="mask"><path d="${body}"/></clipPath></defs>` : ''}<ellipse cx="50" cy="94" rx="31" ry="4" fill="#232c48" opacity=".13"/>
           <g class="pet-body" fill="${hue}"><g transform="${orient}">
-            ${ear}<path d="${body}"/><path d="${body}" fill="url(#${gid}g)" stroke="${ink}" stroke-opacity="${small ? '.16' : '.10'}" stroke-width="${small ? '2.2' : '1.6'}"/>
+            ${ear}<g transform="${layers?.narrow ? 'translate(6 0) scale(.88 1)' : ''}"><path d="${body}"/><path d="${body}" fill="url(#${gid}g)" stroke="${ink}" stroke-opacity="${small ? '.16' : '.10'}" stroke-width="${small ? '2.2' : '1.6'}"/>
             <path d="${body}" fill="url(#${gid}r)" opacity=".62"/>
-            <ellipse cx="36" cy="26" rx="11" ry="3.4" transform="rotate(-17 36 26)" fill="#ffffff" fill-opacity=".50"/>
-            ${p.kind === 'ghost' ? ghostHands : ''}${ornament}${cheeks}<g class="pet-eyes">${look}</g>${spectacles}
+            <ellipse cx="36" cy="26" rx="11" ry="3.4" transform="rotate(-17 36 26)" fill="#ffffff" fill-opacity=".50"/></g>
+            ${missing ? safetyCap(sz) : layers?.front ?? ''}${ornament}${cheeks}<g class="pet-eyes">${look}</g>${spectacles}
             <g transform="translate(13 21) scale(.74)">${muzzle(p.kind)}</g></g>
             ${extraMood}
             <g class="orb-tool">${toolArt}</g>
@@ -280,9 +283,10 @@ function portrait(p: Pet, size: number, mood: Mood, worker?: Tool) {
     work = mood === 'working';
   const hash = [...(p.name + hue)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 997, 7);
   const petDelay = ((hash % 24) * -0.18).toFixed(2) + 's';
-  const defs = `<defs><radialGradient id="${id}" cx=".34" cy=".2" r=".86"><stop stop-color="white" stop-opacity=".58"/><stop offset=".52" stop-color="${hue}"/><stop offset="1" stop-color="#22112c" stop-opacity=".3"/></radialGradient><linearGradient id="${rimId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="white" stop-opacity=".48"/><stop offset="45%" stop-color="white" stop-opacity="0"/><stop offset="100%" stop-color="#1e1b4b" stop-opacity=".14"/></linearGradient></defs>`;
   if (worker) return workerArt(p, size, mood, worker, petDelay);
-  const ears = {
+  const layers = artwork(p.kind, hue, false);
+  const defs = `<defs>${layers ? shade : ''}<radialGradient id="${id}" cx=".34" cy=".2" r=".86"><stop stop-color="white" stop-opacity=".58"/><stop offset=".52" stop-color="${hue}"/><stop offset="1" stop-color="#22112c" stop-opacity=".3"/></radialGradient><linearGradient id="${rimId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="white" stop-opacity=".48"/><stop offset="45%" stop-color="white" stop-opacity="0"/><stop offset="100%" stop-color="#1e1b4b" stop-opacity=".14"/></linearGradient></defs>`;
+  const ears: Partial<Record<Pet['kind'],string>> = {
     ghost: '',
     mouse: 'M39 26A18.5 18.5 0 1 0 19 43Z',
     owl: 'M15 47Q16 27 7 10Q34 16 42 32Z',
@@ -303,7 +307,7 @@ function portrait(p: Pet, size: number, mood: Mood, worker?: Tool) {
       ? ''
       : `<path transform="translate(11 11) scale(.58)" d="${ears[p.kind]}" fill="#ffcdc1"/>`);
   const eyes = rest ? 'M28 55 Q35 61 42 55' : happy ? 'M28 56 Q35 46 42 56' : '';
-  const eye = eyes
+  const eye = !eyes && layers?.iris ? coloredEye(layers.iris, p.kind === 'puff', ask) : eyes
     ? `<path d="${eyes}" stroke="${ink}" stroke-width="4" fill="none" stroke-linecap="round"/>`
     : `<ellipse cx="35" cy="54" rx="${tiny ? 6 : 4.8}" ry="${ask ? 7.8 : 6.5}" fill="${ink}"/><circle cx="36.6" cy="51.4" r="1.7" fill="white"/>`;
   const prop = work
@@ -317,20 +321,20 @@ function portrait(p: Pet, size: number, mood: Mood, worker?: Tool) {
         : happy
           ? '<g class="pet-sparkle"><path fill="#efa829" d="M85 0L88 10L98 13L88 16L85 26L82 16L72 13L82 10ZM12 1L14 7L20 9L14 11L12 17L10 11L4 9L10 7Z"/></g>'
           : '';
-  return `<svg class="companion pet-${mood}${p.kind === 'ghost' ? ' ghost' : ''}" style="--pet-delay:${petDelay};--pet-hue:${hue}" aria-label="${p.name} · ${feelings[mood]}" role="img" width="${size}" height="${size}" viewBox="${tiny ? '3 6 94 92' : showChevrons ? '-4 -24 108 126' : '-2 -2 104 104'}">
+  return `<svg class="companion pet-${mood}${p.kind === 'ghost' ? ' ghost' : ''}" style="--pet-delay:${petDelay};--pet-hue:${hue}" aria-label="${p.name} · ${feelings[mood]}" role="img" width="${size}" height="${size}" viewBox="${tiny ? (layers ? '0 0 100 100' : '3 6 94 92') : showChevrons ? '-4 -24 108 126' : '-2 -2 104 104'}">
         ${defs}
         <ellipse cx="50" cy="94" rx="33" ry="4" fill="#273455" opacity=".14"/>
-        <g class="pet-body" fill="${hue}">${p.kind === 'ghost' ? ghostCoat(hue) : `${p.kind === 'deer' ? antlers : ''}${mirror(`<path d="${ears[p.kind]}" fill="${p.kind === 'panda' ? ink : hue}"/>` + ear)}
+        <g class="pet-body" fill="${hue}">${layers ? `${layers.back}<path d="${layers.body}" fill="${layers.coat}"/><path d="${layers.body}" fill="url(#pet)" stroke="#34243a" stroke-opacity=".15" stroke-width="1.4"/><path d="${layers.face}" fill="${layers.faceColor}"/>${layers.paws}` : p.kind === 'ghost' ? ghostCoat(hue) : `${p.kind === 'deer' ? antlers : ''}${mirror(`<path d="${ears[p.kind]}" fill="${p.kind === 'panda' ? ink : hue}"/>` + ear)}
         <rect x="12" y="21" width="76" height="69" rx="${p.kind === 'bot' ? 22 : 33}"/><rect x="12" y="21" width="76" height="69" rx="${p.kind === 'bot' ? 22 : 33}" fill="url(#${id})"/><rect x="13" y="22" width="74" height="67" rx="${p.kind === 'bot' ? 21 : 32}" fill="none" stroke="url(#${rimId})" stroke-width="2"/>
         <path d="M20 57 C20 36 40 34 50 42 C60 34 80 36 80 57 Q80 77 50 77 Q20 77 20 57" fill="${light}"/>`}
-        ${mirror('<ellipse cx="26" cy="63" rx="5.5" ry="3.2" fill="#ffa79a" opacity=".74"/>')}
+        <g transform="translate(0 ${layers?.y ?? 0})">${mirror('<ellipse cx="26" cy="63" rx="5.5" ry="3.2" fill="#ffa79a" opacity=".74"/>')}
         ${p.kind === 'panda' ? mirror('<ellipse cx="34" cy="54" rx="11" ry="13" transform="rotate(32 34 54)" fill="#514b64"/><ellipse cx="35" cy="54" rx="7" ry="8" fill="white"/>') : ''}
         ${p.kind === 'owl' ? mirror('<circle cx="35" cy="53" r="14" fill="white" stroke="#b97b48" stroke-width="2"/>') : ''}
         ${p.kind === 'deer' ? mirror('<path d="M28 35l3 -3M39 31l1 -2" stroke="#fff3da" stroke-width="4" stroke-linecap="round"/>') : ''}
         <g class="pet-eyes">${mirror(eye)}</g>
-        ${muzzle(p.kind) || (ask ? `<circle cx="50" cy="64" r="3.4" fill="${ink}"/>` : `<path d="M44 62Q47 67 50 62Q53 67 56 62" fill="none" stroke="${ink}" stroke-linecap="round" stroke-width="2.3"/>`)}
+        ${layers || p.kind === 'ghost' ? expression(p.kind,mood) : muzzle(p.kind) || (ask ? openMouth : `<path d="M44 62Q47 67 50 62Q53 67 56 62" fill="none" stroke="${ink}" stroke-linecap="round" stroke-width="2.3"/>`)}
         ${['cat','fox','mouse'].includes(p.kind) ? mirror('<path d="M21 60L10 58M21 64L11 67" stroke="#583f42" stroke-width="1.6" stroke-linecap="round"/>') : ''}
-        ${p.kind === 'ghost' ? '' : mirror('<ellipse cx="33" cy="85" rx="11" ry="8" stroke="#222139" stroke-opacity=".13"/><ellipse cx="33" cy="82" rx="6" ry="3" fill="white" opacity=".32"/>')}
+        </g>${layers ? layers.front : p.kind === 'ghost' ? '' : mirror('<ellipse cx="33" cy="85" rx="11" ry="8" stroke="#222139" stroke-opacity=".13"/><ellipse cx="33" cy="82" rx="6" ry="3" fill="white" opacity=".32"/>')}
         ${accessory[p.item]}</g><g class="pet-prop">${prop}</g></svg>`;
 }
 function crownFanPaths(stroke = '#fff7ed', sw = 1.1) {

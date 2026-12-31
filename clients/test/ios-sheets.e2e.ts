@@ -174,6 +174,26 @@ test('iOS Bot appearance decodes every shape and accessory combination for Bots 
   await page.addScriptTag({content:renderer.outputFiles[0].text});
   await page.evaluate(async () => {
     const art = (window as unknown as {portraits:typeof import('../src/portraits.ts')}).portraits;
+    const poses = ['idle', 'working', 'asking', 'paused', 'done'] as const;
+    for (const kind of ['ghost', 'mushroom', 'sheep', 'mochi', 'hatchling', 'puff', 'tassel', 'wingbear', 'wingcat']) {
+      const pet = art.pets.find(p => p.kind === kind);
+      if (!pet) throw Error(kind);
+      for (const size of [29,164]) {
+        const mouths = new Set<string>();
+        for (const pose of poses) {
+          for (const worker of [false,true]) {
+            const img = new Image();
+            img.src = art.imageFor(pet,size,pose,worker?'none':undefined);
+            await img.decode();
+            const svg = new DOMParser().parseFromString(decodeURIComponent(img.src.split(',')[1]), 'image/svg+xml');
+            const mouth = svg.querySelector('.pet-mouth');
+            if (worker ? !!mouth : !mouth) throw Error(kind + ' ' + pose);
+            if (mouth) mouths.add(mouth.innerHTML);
+          }
+        }
+        if (mouths.size !== poses.length) throw Error('missing pose for ' + kind);
+      }
+    }
     const system = [art.missingImage('bot',27), art.missingImage('worker',27)];
     if (new Set(system).size !== 2) throw Error('missing role distinction');
     for (const src of system) {
