@@ -8,8 +8,8 @@ const dot = (x: number, y: number, r: number, c: string, h = r) =>
   '<ellipse cx="' + x + '" cy="' + y + '" rx="' + r + '" ry="' + h + '" fill="' + c + '"/>';
 const stroke = (d: string, c: string, w: number) =>
   path(d, 'none', 'stroke="' + c + '" stroke-linecap="round" stroke-linejoin="round" stroke-width="' + w + '"');
-const raised = (d: string, c: string) =>
-  path(d, c) + path(d, 'url(#shade)', 'stroke="#352443" stroke-width="1.2" stroke-opacity=".17"');
+const raised = (d: string, c: string, tint?: string) =>
+  path(d, c) + (tint ? path(d, tint) : '') + path(d, 'url(#shade)', 'stroke="#352443" stroke-width="1.2" stroke-opacity=".17"');
 const cream = '#fff9f0',
   ink = '#26203E',
   egg = '#FFFDF6';
@@ -167,7 +167,9 @@ export function artwork(kind: Kind, c: string, orb: boolean) {
         raised('M17 80Q31 71 40 84Q43 92 29 93Q11 93 17 80Z', custom ? mix(c, '#54364a', 0.23) : '#E07F8F'),
       );
       break;
-    case 'tassel':
+    case 'tassel': {
+      // Blend each tip into its own coat near the root, keeping color at the points.
+      const tuft = (d: string, color: string) => raised(d, accent(color), 'url(#tuft)');
       y = -5;
       back =
         raised('M44 85C73 86 70 56 77 45Q90 28 99 33C89 44 112 89 63 90Z', c) +
@@ -177,7 +179,7 @@ export function artwork(kind: Kind, c: string, orb: boolean) {
       faceColor = '#fffdfa';
       front = mirror(
         raised('M23 32C12 35 11 51 4 65L19 70Q23 51 25 38Z', c) +
-          raised('M5 64L20 69L16 79Q15 82 13 76L8 80Q5 83 6 74L2 76Q0 77 2 71Z', accent('#F3A5BA')) +
+          tuft('M5 64L20 69L16 79Q15 82 13 76L8 80Q5 83 6 74L2 76Q0 77 2 71Z', '#F3A5BA') +
           stroke('M3 63Q11 68 21 68', '#B4813D', 3) +
           stroke('M4 62Q11 67 20 67', '#FFDE87', 1.6),
       );
@@ -185,13 +187,18 @@ export function artwork(kind: Kind, c: string, orb: boolean) {
         front =
           mirror(
             raised('M19 36Q9 39 4 49L8 48Q3 52 2 58L7 57Q6 61 7 65Q16 62 18 54Z', c) +
-              path('M4 55Q9 56 16 51Q15 60 7 64L8 56L3 57Z', accent('#ED9EAF')),
+              tuft('M4 55Q9 56 16 51Q15 60 7 64L8 56L3 57Z', '#ED9EAF'),
           ) + shine(50, 25);
       else front += shine(49, 29);
+      front =
+        `<defs><radialGradient id="tuft" cx=".49" cy=".14" r=".8">` +
+        `<stop stop-color="${c}" stop-opacity=".79"/><stop offset=".5" stop-color="${c}" stop-opacity=".42"/>` +
+        `<stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient></defs>` + front;
       iris = '#AD3A65';
       paws = mirror(raised('M30 77Q35 70 40 77Q47 93 37 93Q30 93 30 77Z', c));
 
       break;
+    }
     case 'wingbear':
       y = -4;
       back = mirror(

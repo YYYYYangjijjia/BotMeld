@@ -15,6 +15,8 @@ test('tassel colors rotate together while the white face and gold stay fixed', (
     const [tip] = tones(mint.front);
     assert.ok(Math.abs(ear[0] - 260) < 2 && Math.abs(tip[0] - ear[0]) < 4);
     assert.ok(ear[2] + 10 < tip[2]);
+    assert.match(mint.front, /radialGradient id="tuft".*stop-color="#69BDAE".*stop-opacity="0"/);
+    assert.equal(mint.front.match(/url\(#tuft\)/g)?.length, 2);
     assert.equal(mint.faceColor, original.faceColor);
     assert.equal(mint.front.includes('#FFDE87'), !orb);
     for (const grey of ['#ffffff', '#000000', '#808081']) {
