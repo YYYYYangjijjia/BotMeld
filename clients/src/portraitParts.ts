@@ -345,12 +345,12 @@ export function artwork(kind: Kind, c: string, orb: boolean, mood: Mood='idle') 
       break;
     }
     case 'axolotl': {
-      const rose = accent('#ED6187');
+      const rose = '#ED6187';
       const frill =
         raised(
           'M25 36Q8 33 10 24Q6 24 6 16Q7 5 14 12Q21 13 20 23Q24 23 25 36Z M19 52Q0 51 4 45Q-1 39 4 34Q11 29 13 37Q17 33 19 52Z M21 62Q10 78 7 71Q-1 70 3 62Q6 56 12 60Q16 55 21 62Z',
-          rose,
-        ) + stroke('M23 36L13 17M19 51L8 39M20 62L6 65', mix(rose, cream, 0.51), 2.5);
+          accent(rose),
+        ) + stroke('M23 36L13 17M19 51L8 39M20 62L6 65', accent(mix(rose, cream, 0.51)), 2.5);
       back = mirror(frill);
       body = 'M14 51C14 28 32 18 50 18S86 28 86 51Q86 76 69 76Q80 89 50 90T31 76Q14 76 14 51Z';
       face = 'M18 54Q18 34 50 37Q82 34 82 54Q82 77 50 77T18 54Z';

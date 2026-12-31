@@ -53,3 +53,14 @@ test('moonbell cats keep pink inner ears in both original and black coats and we
     assert.ok(worker.back.includes('#FFCF62'));
   }
 });
+
+test('axolotl frill highlights follow the coat without mixing CSS strings as hex colors', () => {
+  for (const orb of [false, true]) {
+    for (const color of ['#B389DE', '#69BDAE', '#ffffff', '#000000']) {
+      const { back } = artwork('axolotl', color, orb)!;
+      assert.doesNotMatch(back, /NaN/);
+      const [base, highlight] = tones(back);
+      assert.ok(highlight[2] > base[2]);
+    }
+  }
+});
