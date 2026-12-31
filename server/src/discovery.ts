@@ -36,6 +36,7 @@ const purposes: Record<string, string> = {
   board_tags: '标签 主题 tags',
   board_incident: '异常 事件 认领 恢复 移交 incident',
   memory_index: '成员记忆 按成员查阅 检索 上级 同级 归档 Worker member memory search',
+  file_link_check: '分享前校验工作区文件 图片链接 路径 file image link check',
   workspace_files: '工作区 工作资料 文件索引 归档 查阅 附件 引用 成果 workspace files archive attachments',
   memory_read: '长期记忆 recall memory',
   memory_write: '整理分发给直属 Worker 记住偏好 保存修改自身长期记忆 写入成员记忆 提议修改项目记忆 保存项目决定 remember preference save propose edit member project memory',

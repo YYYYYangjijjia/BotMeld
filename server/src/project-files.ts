@@ -19,7 +19,7 @@ const maxBytes = 256 * 1024;
 const maxDownload = 32 * 1024 * 1024;
 const directory = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 type Child = { name: string; folder: boolean; bytes: number; updatedAt: number; revision?: string };
-export type FileDetail = { item: Child; thumbnail?: string };
+export type FileDetail = { item: Child; thumbnail?: string; resolvedPath?: string };
 export type ReadChunk = { offset: number; revision: string };
 type Result =
   | { items: Child[]; limited: boolean }
@@ -156,6 +156,35 @@ export function serverFolders(input: string, reserved: string[], writeRoots = ''
   };
 }
 
+// A report-relative link may omit one leading folder. Require an exact,
+// unique directory suffix, never search by basename or follow a symlink.
+async function missingPrefix(root: FileHandle, first: string, managed: boolean) {
+  const base = join('/proc/self/fd', String(root.fd));
+  const before = await root.stat();
+  const entries = await opendir(base);
+  let seen = 0, folders = 0, prefix: string | undefined;
+  for await (const entry of entries) {
+    if (++seen > 256) return;
+    if (!entry.isDirectory() || !displayable(entry.name) || (managed && entry.name === 'reports') ||
+        /^dir_[0-9a-f]{18}$/.test(entry.name)) continue;
+    if (++folders > 32) return;
+    const parent = await open(join(base, entry.name), directory);
+    try {
+      if (!trusted(await parent.stat())) continue;
+      const child = await lstat(join('/proc/self/fd', String(parent.fd), first)).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (!child?.isDirectory() || !trusted(child)) continue;
+      if (prefix) throw new Fault('project_link_ambiguous', 409);
+      prefix = entry.name;
+    } finally {
+      await parent.close();
+    }
+  }
+  if ((await root.stat()).ctimeMs !== before.ctimeMs) throw new Fault('project_file_changed', 409);
+  return prefix;
+}
+
 // Linux Server only. Resolve each child relative to an open directory,
 // including the generated project path, so renaming an ancestor cannot
 // redirect a preview outside the workspace. No caller-selected base path.
@@ -165,7 +194,7 @@ export function projectFiles(
 ): Promise<Result>;
 export function projectFiles(
   root: string, projectId: string, path: string, externalId: string | undefined, chunk: undefined,
-  group: 'projects' | 'bots', pins: ReadonlyMap<string, string> | undefined, detail: 'file' | 'thumbnail' | 'entry',
+  group: 'projects' | 'bots', pins: ReadonlyMap<string, string> | undefined, detail: 'file' | 'thumbnail' | 'entry', recovery?: 'missing-prefix',
 ): Promise<FileDetail>;
 export async function projectFiles(
   root: string,
@@ -176,8 +205,10 @@ export async function projectFiles(
   group: 'projects' | 'bots' = 'projects',
   pins?: ReadonlyMap<string, string>,
   detail?: 'file' | 'thumbnail' | 'entry',
-  hidden = false,
+  option: boolean | 'missing-prefix' = false,
 ): Promise<Result | FileDetail> {
+  const hidden = !detail && option === true;
+  const recover = detail && detail !== 'entry' && option === 'missing-prefix';
   const parts = path ? path.split('/') : [];
   if (
     (detail && !path) || path.length > 1300 ||
@@ -205,12 +236,24 @@ export async function projectFiles(
       if (!trusted(stat) || identity(stat) !== externalId) throw new Fault('repository_changed', 409);
     }
     const walk = externalId ? parts : [group, projectId, 'workspace', ...parts];
+    let resolvedPath: string | undefined;
     for (const [i, name] of walk.entries()) {
       const last = i === walk.length - 1 && parts.length;
-      const child = await open(
-        entry(dir, name),
-        last ? constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK : directory,
-      );
+      const flags = last ? constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK : directory;
+      let child: FileHandle;
+      try {
+        child = await open(entry(dir, name), flags);
+      } catch (error) {
+        if (!recover || (error as NodeJS.ErrnoException).code !== 'ENOENT' ||
+            i !== walk.length - parts.length || parts.length < 2 || parts.length >= 18) throw error;
+        const prefix = await missingPrefix(dir, name, !externalId);
+        if (!prefix || prefix.length + 1 + path.length > 1300) throw error;
+        const parent = await open(entry(dir, prefix), directory);
+        handles.push(parent);
+        if (!trusted(await parent.stat())) throw error;
+        child = await open(entry(parent, name), flags);
+        resolvedPath = prefix + '/' + path;
+      }
       handles.push(child);
       const info = await child.stat();
       const expected = pins?.get(join(root, ...walk.slice(0, i + 1)));
@@ -230,7 +273,7 @@ export async function projectFiles(
         const item = { name, folder: false, bytes: info.size, updatedAt: Math.floor(info.mtimeMs), revision: fileRevision(info) };
         const thumb = detail === 'thumbnail' ? await thumbnail(child, name, info.size) : undefined;
         if (fileRevision(await child.stat()) !== item.revision) throw new Fault('project_file_changed', 409);
-        return { item, thumbnail: thumb };
+        return { item, thumbnail: thumb, resolvedPath };
       }
       // Open and authorize each chunk independently. A rename or in-place edit
       // must invalidate the reader, including one racing this individual read.

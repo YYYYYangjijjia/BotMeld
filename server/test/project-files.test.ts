@@ -182,6 +182,63 @@ test('paired devices resolve inline files against the speaker, bound originals a
   await assert.rejects(link(name));
 });
 
+test('reply links recover one missing parent only for an unambiguous workspace-relative directory', async t => {
+  const { app, cmd, server, pair, script } = await connected(t);
+  t.after(() => server.close());
+  const { c } = await pair('ios');
+  cmd('home', 'project', { projectId: 'album', name: 'Album' });
+  cmd('elsewhere', 'bot', {name: 'Other'});
+  const memberId = app.work.ledger.project('album').coordinatorId;
+  const sid = app.work.ledger.member(memberId).sessionId;
+  const scope = { kind: 'project', id: 'album' } as const;
+  const root = app.work.files.workspace(scope);
+  const folder = 'sample frames';
+  const path = folder + '/步骤 1.png';
+  mkdirSync(join(root,'notes',folder), {recursive:true});
+  const { default: sharp } = await import('sharp');
+  const bytes = await sharp({create:{width:24,height:24,channels:3,background:'#aff'}}).png().toBuffer();
+  writeFileSync(join(root,'notes',path),bytes);
+  const link = (path: string, preview = false, id = memberId) =>
+    request<Awaited<ReturnType<typeof app.work.files.link>>>(c,'/file-link',{memberId:id,path,preview});
+  const check = async (...paths: string[]) => JSON.parse(await script(sid,'file_link_check',{paths}));
+  assert.deepEqual(await check(path,'notes/'+path,'missing.png'),[
+    {path:'notes/'+path},{path:'notes/'+path},{error:'project_file_unavailable'}]);
+  assert.deepEqual(await check('/outside.png','dir_012345678901234567/'+path),
+    [{error:'invalid_project_path'},{error:'invalid_project_path'}]);
+  const result = await link(path);
+  assert.equal(result.path, 'notes/' + path);
+  assert.ok((await link(path,true)).thumbnail);
+  const read = () => request<{content:string}>(c, '/project-files?projectId=album&path=' +
+    encodeURIComponent(result.path) + '&offset=0&revision=' + result.item.revision);
+  assert.deepEqual(Buffer.from((await read()).content,'base64'),bytes);
+  await assert.rejects(link(path,false,'elsewhere'));
+  await assert.rejects(link(join(root,path)));
+  await assert.rejects(link('步骤 1.png'));
+  await assert.rejects(app.work.files.link(scope,path,false,true));
+  await assert.rejects(link('../'+path));
+  await assert.rejects(link('dir_012345678901234567/'+path));
+  symlinkSync(join(root,'notes',folder),join(root,folder));
+  await assert.rejects(link(path),/project_file_unavailable/);
+  renameSync(join(root,folder),join(root,'alias'));
+  mkdirSync(join(root,'second',folder),{recursive:true});
+  writeFileSync(join(root,'second',path),'different');
+  await assert.rejects(link(path),/project_link_ambiguous/);
+  assert.deepEqual(await check(path),[{error:'project_link_ambiguous'}]);
+  mkdirSync(join(root,folder));
+  await assert.rejects(link(path),/project_file_unavailable/);
+  writeFileSync(join(root,path),'exact');
+  assert.equal((await link(path)).path,path);
+  mkdirSync(join(root,'notes','alternate'));
+  symlinkSync(join(root,path),join(root,'notes','alternate','test.png'));
+  await assert.rejects(link('alternate/test.png'),/project_file_unavailable/);
+  writeFileSync(join(root,'notes','alternate','real.png'),bytes);
+  assert.equal((await link('alternate/real.png')).path,'notes/alternate/real.png');
+  for (let i=0;i<34;i++) mkdirSync(join(root,'folder'+i));
+  await assert.rejects(link('alternate/real.png'),/project_file_unavailable/);
+  writeFileSync(join(root,'notes',path),'changed');
+  await assert.rejects(read(),/project_file_changed/);
+});
+
 test('generated images require the exact Codex receipt, member and native filename on every read', async t => {
   const {imageReceipts} = await import('./generated-fixture.ts');
   const {app,cmd,server,admin,l} = await connected(t);

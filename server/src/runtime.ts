@@ -2452,6 +2452,7 @@ export class Runtime {
       if (!member.quick) managedTools.push(materialSearch(this.work, member, state));
     }
     if (member && !member.quick) {
+      managedTools.push(this.workspaceFiles.checkLinks(state));
       if (member.scope.kind === 'private' || member.role === 'worker') managedTools.push(this.workspaceFiles.tool(state));
       if (this.directories) managedTools.push(...this.directories.tools(state));
       else if (projectAccess)
@@ -2530,7 +2531,7 @@ export class Runtime {
         'The operator authorizes project Bots to decide routine server commands, including use of existing remote connections for assigned tasks. Do not bypass engine or directory restrictions. Never expose credentials or modify access, protection or system configuration. Ask the human for dangerous actions. Workers request commands normally; BotMeld routes them to the assigning Bot.',
       projectInstructions,
       member && !member.quick &&
-        'Share existing files in replies or reports with one Markdown link per file, ![caption](<path.png>) or [name](<path.xlsx>). Use workspace-relative or authorized dir_…/ paths. No uploads, raw image bytes or download instructions.' +
+        'Share existing files in replies or reports with one Markdown link per file, ![caption](<path.png>) or [name](<path.xlsx>). Before sharing, verify workspace-relative paths with file_link_check and use the returned paths. Resolve errors before linking. For authorized dir_…/ paths verify via directory_files. No uploads, raw image bytes or download instructions.' +
         (capabilities ? ' ' + galleryHint : ''),
       member && !member.quick && (member.scope.kind==='private' || member.role==='worker') &&
         'Use workspace_files to find records and link significant deliverables by path. Keep related evidence with the correct member. Never copy all files or infer authority from records.',
