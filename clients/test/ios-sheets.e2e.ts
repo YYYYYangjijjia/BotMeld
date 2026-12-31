@@ -3327,6 +3327,79 @@ test('phone pet tracks a slow swipe within one pixel', {timeout:45000}, async t=
   await page.close();
 });
 
+test('phone pet releases interrupted touches while home refresh is pending', {timeout:45000}, async t=>{
+  const s=await connected(t);
+  t.after(()=>s.server.close());
+  const phone=await phoneFixture(t,s);
+  const {page,errors}=await phone(402,874,'inkrose',false);
+  const pet=page.locator('.pocket-touch');
+  await page.locator('.pocket-touch[style]').waitFor();
+  // Hold a real pull-to-refresh request open throughout the drag.
+  await page.evaluate(()=>{
+    const w=window as any;
+    const respond=w.respond;
+    const gate=new Promise<void>(resolve=>{w.finishPull=resolve});
+    w.respond=async (args:any)=>{
+      if(args.path==='workspace') await gate;
+      return respond(args);
+    };
+  });
+  await swipe(page.locator('.mobile-page[data-view="messages"] > .scroll'),0,170);
+  const busy=page.locator('.mobile-page[data-pull="busy"]');
+  await busy.waitFor();
+  const pull=()=>pet.evaluate(el=>{
+    const r=el.getBoundingClientRect();
+    // Synthetic touches have no native capture. Replay the missing terminal
+    // pointer event without changing how a normal captured drag is handled.
+    const pointer=(type:string,y:number)=>el.dispatchEvent(new PointerEvent(type,{
+      bubbles:true, pointerId:17,pointerType:'touch',isPrimary:true,button:0,buttons:1,
+      clientX:r.x+21,clientY:r.y+y,
+    }));
+    el.setPointerCapture=()=>{};
+    try{pointer('pointerdown',21);pointer('pointermove',185)}
+    finally{Reflect.deleteProperty(el,'setPointerCapture')}
+  });
+  const released=async()=>{
+    await page.locator('.pocket-touch:not([data-held])').waitFor({timeout:1800});
+    // The spring crosses zero before it comes to rest at 400 ms.
+    await page.waitForTimeout(420);
+    await page.locator('.pocket-touch:not([data-pulled]):not([data-squeeze])').waitFor({timeout:1800});
+    assert.equal(await pet.locator('.pet-tether').isVisible(),false);
+    assert.equal(await pet.locator('.pocket-heart').evaluate(el=>el.getAnimations().length),0);
+  };
+  await pull();
+  await page.locator('.pocket-touch[data-held][data-pulled]').waitFor();
+  await page.evaluate(()=>document.body.dispatchEvent(new PointerEvent('pointercancel',{pointerId:18,bubbles:true})));
+  await page.evaluate(async()=>{
+    const e=new Event('touchend',{bubbles:true});
+    Object.defineProperty(e,'touches',{value:[{}]});
+    window.dispatchEvent(e);
+    await new Promise(requestAnimationFrame);
+  });
+  assert.ok(await pet.evaluate(el=>el.hasAttribute('data-held')));
+  await page.evaluate(()=>document.body.dispatchEvent(new PointerEvent('pointercancel',{pointerId:17,bubbles:true})));
+  await released();
+  for(const type of ['touchend','touchcancel','blur']){
+    await pull();
+    await page.locator('.pocket-touch[data-held][data-pulled]').waitFor();
+    await page.evaluate(type=>{
+      const e=new Event(type,{bubbles:true});
+      Object.defineProperty(e,'touches',{value:[]});
+      window.dispatchEvent(e);
+    },type);
+    await released();
+  }
+  assert.equal(await busy.count(),1);
+  await page.evaluate(()=>(window as any).finishPull());
+  await busy.waitFor({state:'detached'});
+  await pull();
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('test-activity',{detail:false})));
+  await released();
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('test-activity',{detail:true})));
+  await page.locator('.pocket-touch:enabled').waitFor();
+  assert.deepEqual(errors,[]);
+});
+
 test('phone pet stretches from the original grab, reverses and springs away after a hold', {timeout:45000}, async t=>{
   const s=await connected(t);
   t.after(()=>s.server.close());

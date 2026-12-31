@@ -44,7 +44,7 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
   let receiving:typeof lane|undefined;
   let bounceAt=-Infinity, direction=0;
   let lane={min:0,max:0,height:8},g={x:0,y:1};
-  let drag:ReturnType<typeof grab>|undefined;
+  let drag:(ReturnType<typeof grab> & {pointerType:string})|undefined;
   let snap:{dx:number;dy:number;start:number}|undefined;
   let dx=0,dy=0;
   function wake() {
@@ -164,12 +164,12 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     if (moving || now<measureUntil || (!drag&&!reduce.matches&&(p.vx||p.vy||pressed||Math.abs(p.roll)>.04||snap||flight||phase<1))) wake();
   }
   function down(e:PointerEvent){
-    if(!fits||drag||!e.isPrimary||e.button!==0||moving)return;
+    if(stopped||!fits||drag||!e.isPrimary||e.button!==0||moving)return;
     bounceAt=-Infinity;
     alert();
     button.setPointerCapture(e.pointerId);
     button.dataset.held='';
-    drag=grab(e,p.x,p.y);
+    drag={...grab(e,p.x,p.y),pointerType:e.pointerType};
     snap=undefined;
     p.vx=p.vy=dx=dy=pressed=0;
   }
@@ -189,13 +189,14 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     wake();
     return {vx,vy};
   }
-  function release(e:PointerEvent){
-    if(e.pointerId!==drag?.id)return;
-    const up=e.type==='pointerup';
-    const speed=up?move(e):undefined;
-    const tap=up&&!drag.moved;
+  function release(e?:PointerEvent){
+    if(!drag||(e&&e.pointerId!==drag.id))return;
+    const speed=e?.type==='pointerup'?move(e):undefined;
+    const tap=e?.type==='pointerup'&&!drag.moved;
+    const id=drag.id;
     drag=undefined;
     delete button.dataset.held;
+    if(!e&&button.hasPointerCapture(id))button.releasePointerCapture(id);
     if(speed){
       p.vx=releaseSpeed(dx,speed.vx,15,900);
       p.vy=releaseSpeed(dy,speed.vy,3.4,270);
@@ -203,6 +204,12 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     if(dx||dy)snap={dx,dy,start:performance.now()};
     if(tap)hop();
     else alert();
+  }
+  function endTouch(e:TouchEvent){
+    if(drag?.pointerType!=='touch'||e.touches.length)return;
+    // Let pointerup supply the throw velocity first. A later grab owns its own release.
+    const current=drag;
+    requestAnimationFrame(()=>{if(drag===current)release()});
   }
   function hop(){
     flash?.cancel();
@@ -237,6 +244,8 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     drag=snap=undefined;
     delete button.dataset.held;
     delete button.dataset.pulled;
+    delete button.dataset.squeeze;
+    skin.style.transform=pupils.style.transform='';
     cancelAnimationFrame(raf);
     clearTimeout(idle);
     delete button.dataset.awake;
@@ -299,7 +308,15 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
   button.addEventListener('contextmenu',e=>e.preventDefault(),options);
   button.addEventListener('pointerdown',down,options);
   button.addEventListener('pointermove',move,options);
-  for(const name of ['pointerup','pointercancel','lostpointercapture'] as const)button.addEventListener(name,release,options);
+  button.addEventListener('lostpointercapture',release,options);
+  // Web views can redirect the end of a gesture away from the captured button.
+  const capture={...options,capture:true,passive:true};
+  for(const name of ['pointerup','pointercancel'] as const)window.addEventListener(name,release,capture);
+  for(const name of ['touchend','touchcancel'] as const)window.addEventListener(name,endTouch,capture);
+  window.addEventListener('blur',()=>release(),options);
+  window.addEventListener('pointerdown',e=>{
+    if(e.isPrimary&&drag?.pointerType===e.pointerType)release();
+  },capture);
   button.addEventListener('click',click,options);
   start();
   return ()=>{disposed=true;cancel();unbind();resize.disconnect();change.disconnect();events.abort();};
