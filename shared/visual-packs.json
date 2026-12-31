@@ -2,7 +2,7 @@
   {
     "id": "pack-devil",
     "label": "小恶魔",
-    "version": 2,
+    "version": 3,
     "format": 1,
     "type": "shape",
     "shape": {
@@ -178,8 +178,16 @@
           "when": [
             "idle",
             "working",
-            "paused",
             "done"
+          ]
+        },
+        {
+          "path": "M46.8 68Q50 69.8 53.2 68",
+          "fill": "none",
+          "stroke": "#302236",
+          "width": 1.2,
+          "when": [
+            "paused"
           ]
         },
         {
