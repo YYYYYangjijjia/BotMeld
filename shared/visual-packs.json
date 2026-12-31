@@ -297,7 +297,7 @@
   {
     "id": "pack-ribboncat",
     "label": "蝴蝶结猫",
-    "version": 2,
+    "version": 3,
     "format": 1,
     "type": "shape",
     "shape": {
@@ -427,18 +427,18 @@
           "path": "M27 48Q31 54 35 48",
           "fill": "none",
           "stroke": "#FFFDFE",
-          "width": 3.6,
+          "width": 2.45,
           "mirror": true,
           "when": [
             "paused"
           ],
-          "opacity": 0.76
+          "opacity": 0.86
         },
         {
           "path": "M27 48Q31 54 35 48",
           "fill": "none",
           "stroke": "ink",
-          "width": 1.9,
+          "width": 1.55,
           "mirror": true,
           "when": [
             "paused"
@@ -448,18 +448,18 @@
           "path": "M27 48Q31 42 35 48",
           "fill": "none",
           "stroke": "#FFFDFE",
-          "width": 3.6,
+          "width": 2.45,
           "mirror": true,
           "when": [
             "done"
           ],
-          "opacity": 0.76
+          "opacity": 0.86
         },
         {
           "path": "M27 48Q31 42 35 48",
           "fill": "none",
           "stroke": "ink",
-          "width": 1.9,
+          "width": 1.55,
           "mirror": true,
           "when": [
             "done"
@@ -672,7 +672,7 @@
   {
     "id": "pack-cloudpup",
     "label": "云耳犬",
-    "version": 2,
+    "version": 3,
     "format": 1,
     "type": "shape",
     "shape": {
@@ -776,18 +776,18 @@
           "path": "M32 48.5Q36 54.5 40 48.5",
           "fill": "none",
           "stroke": "#FFFDFE",
-          "width": 3.6,
+          "width": 2.45,
           "mirror": true,
           "when": [
             "paused"
           ],
-          "opacity": 0.76
+          "opacity": 0.86
         },
         {
           "path": "M32 48.5Q36 54.5 40 48.5",
           "fill": "none",
           "stroke": "ink",
-          "width": 1.9,
+          "width": 1.55,
           "mirror": true,
           "when": [
             "paused"
@@ -797,18 +797,18 @@
           "path": "M32 48.5Q36 42.5 40 48.5",
           "fill": "none",
           "stroke": "#FFFDFE",
-          "width": 3.6,
+          "width": 2.45,
           "mirror": true,
           "when": [
             "done"
           ],
-          "opacity": 0.76
+          "opacity": 0.86
         },
         {
           "path": "M32 48.5Q36 42.5 40 48.5",
           "fill": "none",
           "stroke": "ink",
-          "width": 1.9,
+          "width": 1.55,
           "mirror": true,
           "when": [
             "done"
