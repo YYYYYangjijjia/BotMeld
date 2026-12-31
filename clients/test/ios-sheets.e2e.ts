@@ -158,6 +158,14 @@ test('iOS delegation shows the receiving Bot until assignment and the ghost pres
   await sheet.getByRole('button',{name:'云朵',exact:true}).tap();
   assert.equal(await sheet.getByLabel('外形').inputValue(),'ghost');
   assert.equal(await sheet.getByLabel('配饰').inputValue(),'moon');
+  await sheet.getByRole('button',{name:'月白',exact:true}).tap();
+  assert.equal(await sheet.getByLabel('配饰').inputValue(),'browmoon');
+  await sheet.getByLabel('配饰').selectOption('none');
+  assert.equal(await sheet.getByLabel('外形').inputValue(),'mooncat');
+  await sheet.getByRole('button',{name:'棉花',exact:true}).tap();
+  assert.equal(await sheet.getByLabel('配饰').inputValue(),'bow');
+  await sheet.getByLabel('配饰').selectOption('browmoon');
+  assert.equal(await sheet.getByLabel('外形').inputValue(),'sheep');
   assert.equal(await sheet.locator('option[value="question"],option[value="helmet"]').count(),0);
   await sheet.locator('.pet-stage img').evaluate(el => (el as HTMLImageElement).decode());
   assert.deepEqual(errors,[]);
@@ -175,7 +183,7 @@ test('iOS Bot appearance decodes every shape and accessory combination for Bots 
   await page.evaluate(async () => {
     const art = (window as unknown as {portraits:typeof import('../src/portraits.ts')}).portraits;
     const poses = ['idle', 'working', 'asking', 'paused', 'done'] as const;
-    for (const kind of ['ghost', 'mushroom', 'sheep', 'mochi', 'hatchling', 'puff', 'tassel', 'wingbear', 'wingcat']) {
+    for (const kind of ['ghost', 'mushroom', 'sheep', 'mochi', 'hatchling', 'puff', 'tassel', 'wingbear', 'wingcat', 'mooncat', 'whale', 'axolotl']) {
       const pet = art.pets.find(p => p.kind === kind);
       if (!pet) throw Error(kind);
       for (const size of [29,164]) {

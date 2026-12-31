@@ -45,10 +45,12 @@ export function team(t: TestContext, options: Partial<ConstructorParameters<type
     app.command({ kind: 'message', text, sessionId, id });
   const replies = (sid: string) => app.messages.page(sid).messages.filter((m) => m.direction === 'out');
   const script = async (sid: string, tool: string, args: Record<string, unknown>) => {
-    const previous = replies(sid).length;
+    // Count only replies to new turns, even after the first message page fills.
+    const after = store.latest();
+    const reply = () => app.messages.page(sid, after).messages.findLast(m => m.direction === 'out');
     await chat(sid, 'Test tool:' + JSON.stringify({ tool, args }));
-    await until(() => replies(sid).length > previous && replies(sid).at(-1)?.status === 'complete');
-    return replies(sid).at(-1)!.text;
+    await until(() => reply()?.status === 'complete');
+    return reply()!.text;
   };
   const task = (sid: string, title: string, brief = 'research', extra: Record<string, unknown> = {}) =>
     cmd(sid, 'delegate', { title, brief, ...extra }).taskId!;

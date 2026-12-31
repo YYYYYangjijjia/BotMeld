@@ -35,10 +35,21 @@ test('mint wing bear keeps adjacent hues, wing cat keeps a contrasting accent', 
 });
 
 test('asking mouths have a warm gradient and tongue independent of the usual smile', () => {
-  for (const kind of ['ghost', 'mochi', 'tassel', 'wingbear', 'wingcat'] as const) {
+  for (const kind of ['ghost', 'mochi', 'tassel', 'wingbear', 'wingcat', 'mooncat', 'whale', 'axolotl'] as const) {
     const mouth = expression(kind, 'asking');
     assert.match(mouth, /linearGradient id="mouth".*#79253B.*#DA6977/);
     assert.ok(mouth.includes('url(#mouth)') && mouth.includes('#F79AA4'));
     assert.ok(!expression(kind, 'idle').includes('url(#mouth)'));
+  }
+});
+
+test('moonbell cats keep pink inner ears in both original and black coats and wear the bell behind the Worker face', () => {
+  for (const color of ['#F1EAF5', '#464754', '#000000']) {
+    const bot = artwork('mooncat', color, false)!;
+    const worker = artwork('mooncat', color, true)!;
+    assert.ok(bot.back.includes('#F5ADC0') && worker.back.includes('#F5ADC0'));
+    assert.ok(!bot.back.includes('tailbell') && worker.back.includes('tailbell'));
+    assert.ok(bot.front.includes('#FFCF62') && !worker.front.includes('#FFCF62'));
+    assert.ok(worker.back.includes('#FFCF62'));
   }
 });

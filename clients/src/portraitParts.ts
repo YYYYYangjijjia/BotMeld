@@ -9,7 +9,9 @@ const dot = (x: number, y: number, r: number, c: string, h = r) =>
 const stroke = (d: string, c: string, w: number) =>
   path(d, 'none', 'stroke="' + c + '" stroke-linecap="round" stroke-linejoin="round" stroke-width="' + w + '"');
 const raised = (d: string, c: string, tint?: string) =>
-  path(d, c) + (tint ? path(d, tint) : '') + path(d, 'url(#shade)', 'stroke="#352443" stroke-width="1.2" stroke-opacity=".17"');
+  path(d, c) +
+  (tint ? path(d, tint) : '') +
+  path(d, 'url(#shade)', 'stroke="#352443" stroke-width="1.2" stroke-opacity=".17"');
 const cream = '#fff9f0',
   ink = '#26203E',
   egg = '#FFFDF6';
@@ -193,7 +195,8 @@ export function artwork(kind: Kind, c: string, orb: boolean) {
       front =
         `<defs><radialGradient id="tuft" cx=".49" cy=".14" r=".8">` +
         `<stop stop-color="${c}" stop-opacity=".79"/><stop offset=".5" stop-color="${c}" stop-opacity=".42"/>` +
-        `<stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient></defs>` + front;
+        `<stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient></defs>` +
+        front;
       iris = '#AD3A65';
       paws = mirror(raised('M30 77Q35 70 40 77Q47 93 37 93Q30 93 30 77Z', c));
 
@@ -236,17 +239,90 @@ export function artwork(kind: Kind, c: string, orb: boolean) {
         (orb ? '' : mirror(stroke('M37 75Q36 80 39 83', mix(c, ink, 0.48), 1.8)));
       paws = mirror(raised('M30 80Q39 77 45 84Q48 94 36 93Q23 92 30 80Z', c));
       break;
+    case 'mooncat': {
+      y = -3;
+      const earColor = '#F5ADC0';
+      const { span, light } = pigment(c);
+      const weight = Math.min(1, Math.max(0, (span - 0.055) / 0.08), Math.max(0, (light - 0.08) / 0.12));
+      const inside = 'M15 11Q14 28 20 38L35 25Q29 17 15 11Z';
+      const rose = weight === 0 ? earColor : accent(earColor);
+      const gold = '#FFCF62';
+      const bell =
+        raised('M44 81A6 6 0 1 0 56 81A6 6 0 1 0 44 81', gold) +
+        dot(48, 79, 1.65, cream) +
+        dot(50, 83, 1.05, '#B8793F') +
+        stroke('M50 83V86', '#B8793F', 1);
+      back =
+        raised(
+          orb
+            ? 'M55 84C91 87 82 60 86 49C89 39 100 41 98 51C94 67 100 94 54 90Z'
+            : 'M56 83C82 94 89 78 84 63C79 49 97 48 96 68Q96 97 54 89Z',
+          c,
+        ) +
+        mirror(
+          raised('M15 47Q6 30 10 5Q11 2 15 4Q36 10 43 26Z', c) +
+            path(inside, rose) +
+            (weight > 0 && weight < 1 ? path(inside, earColor, 'opacity="' + (1 - weight) + '"') : ''),
+        );
+      body = 'M12 52C12 31 31 16 50 16S88 31 88 52Q88 67 71 74Q78 90 50 90T29 74Q12 67 12 52Z';
+      face = 'M16 53Q17 37 34 37Q44 37 50 42Q56 37 66 37Q83 37 84 53C84 82 16 82 16 53Z';
+      faceColor = mix(c, '#FFFFFF', 0.78);
+      iris = '#F088AF';
+      const whiskers = mirror(stroke('M18 58L7 56M18 62L9 65', mix(c, ink, 0.5), 1.42));
+      if (orb) {
+        back +=
+          '<g class="tailbell">' +
+          stroke('M89 67Q92 68.5 95 68.5', '#AB6953', 1.7) +
+          group('translate(56 15.5) scale(.72)', bell) +
+          '</g>';
+        front = mirror(stroke('M15 59L7 57M15 62L8 63.5', mix(c, ink, 0.55), 1.48));
+      } else front = whiskers + stroke('M29 72Q50 81 71 72', mix(c, ink, 0.38), 2.1) + bell;
+      paws = mirror(raised('M25 86Q26 77 33 78Q44 78 43 89Q43 94 32 94Q24 94 25 86Z', c));
+      break;
+    }
+    case 'whale': {
+      const water = accent('#99E4F6');
+      body = 'M12 54C12 30 30 19 50 19S88 30 88 54Q93 88 50 91Q7 88 12 54Z';
+      back = raised('M26 79C9 79 6 58 9 45Q-1 40 2 28Q9 29 12 36Q13 26 23 24Q24 39 14 45Q12 62 27 66Z', c);
+      face = 'M16 61Q16 40 50 40Q84 40 84 61Q84 86 50 86Q16 86 16 61Z';
+      front =
+        raised('M49 22C48 7 32 19 33 10C34 1 48 5 50 16C51 3 65 0 67 8C69 17 54 7 52 22Z', water) +
+        dot(27, 15, 2.6, water) +
+        dot(73, 12, 2, water) +
+        dot(62, 6, 1.6, cream) +
+        mirror(raised('M17 62C10 75 20 85 27 81Q32 77 17 62', c));
+      if (orb) front = front + path('M25 80Q50 68 75 80Q52 99 25 80Z', mix(c, cream, 0.86));
+      else front += mirror(stroke('M41 74L42 83M34 73L35 81', mix(c, cream, 0.67), 1.8));
+      break;
+    }
+    case 'axolotl': {
+      const rose = accent('#ED6187');
+      const frill =
+        raised(
+          'M25 36Q8 33 10 24Q6 24 6 16Q7 5 14 12Q21 13 20 23Q24 23 25 36Z M19 52Q0 51 4 45Q-1 39 4 34Q11 29 13 37Q17 33 19 52Z M21 62Q10 78 7 71Q-1 70 3 62Q6 56 12 60Q16 55 21 62Z',
+          rose,
+        ) + stroke('M23 36L13 17M19 51L8 39M20 62L6 65', mix(rose, cream, 0.51), 2.5);
+      back = mirror(frill);
+      body = 'M14 51C14 28 32 18 50 18S86 28 86 51Q86 76 69 76Q80 89 50 90T31 76Q14 76 14 51Z';
+      face = 'M18 54Q18 34 50 37Q82 34 82 54Q82 77 50 77T18 54Z';
+      front = orb
+        ? mirror(dot(31, 72, 2, cream) + dot(25, 68, 1.6, cream))
+        : mirror(raised('M33 74Q39 69 45 74Q49 81 39 83Q31 83 33 74Z', c));
+      front += dot(44, 26, 2.2, cream) + dot(50, 24, 1.7, cream) + dot(56, 26, 2.2, cream);
+      paws = mirror(raised('M24 86Q25 78 35 81Q44 82 44 89Q38 96 25 92Z', c));
+      break;
+    }
     default:
       return undefined;
   }
-  if (kind !== 'tassel' && faceColor !== cream) faceColor = accent(faceColor);
+  if (kind !== 'tassel' && kind !== 'mooncat' && faceColor !== cream) faceColor = accent(faceColor);
   if (orb && kind === 'mochi')
     front =
       '<ellipse cx="50" cy="51" rx="37" ry="27.5" fill="' +
       faceColor +
       '" opacity=".78" stroke="#fffaf3" stroke-width="2"/>' +
       shine(28, 28);
-  const narrow = kind === 'tassel' || kind === 'wingcat' || kind === 'wingbear';
+  const narrow = kind === 'axolotl' || kind === 'tassel' || kind === 'wingcat' || kind === 'wingbear';
   return { back, front, coat, body, face, faceColor, iris, paws, y, narrow };
 }
 export function coloredEye(iris: string, large: boolean, ask: boolean) {

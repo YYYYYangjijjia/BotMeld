@@ -55,12 +55,17 @@ test('Lead can mix independent avatar parts or update just one in a project with
   assert.deepEqual(ghost.defaults, {color:'#C6C4F3',item:'moon'});
   assert.deepEqual(JSON.parse(await change({kind:'ghost'})).pet, {kind:'ghost',color:'#C6C4F3'});
   assert.deepEqual(JSON.parse(await change({item:'moon'})).pet, {kind:'ghost',color:'#C6C4F3',item:'moon'});
-  for (const kind of ['mushroom', 'sheep', 'mochi', 'hatchling', 'puff', 'tassel', 'wingbear', 'wingcat']) {
+  for (const kind of ['mushroom', 'sheep', 'mochi', 'hatchling', 'puff', 'tassel', 'wingbear', 'wingcat', 'mooncat', 'whale', 'axolotl']) {
     const shape = catalog.shapes.find((p: { kind: string }) => p.kind === kind);
     assert.ok(shape, kind);
     const selected = {kind, color: '#90Abea', item: 'specs'};
     assert.deepEqual(JSON.parse(await change(selected)).pet, selected);
+    assert.deepEqual(JSON.parse(await change({kind})).pet, selected);
   }
+  assert.equal(JSON.parse(await change({kind:'sheep'})).pet.kind, 'sheep');
+  assert.deepEqual(JSON.parse(await change({kind:'mooncat'})).pet, {kind:'mooncat', color:'#F1EAF5'});
+  assert.equal(JSON.parse(await change({item:'none'})).pet.item, 'none');
+  assert.equal(JSON.parse(await change({kind:'sheep', item:'browmoon'})).pet.item, 'browmoon');
   for (const item of ['question','helmet']) {
     assert.equal(Object.hasOwn(catalog.items,item),false);
     assert.match(await change({kind:'ghost',item}),/invalid_option/);

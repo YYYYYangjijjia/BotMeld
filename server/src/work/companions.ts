@@ -3,7 +3,7 @@
 export const accessories = {
   none: '无配饰', leaf: '新芽', bloom: '小花', specs: '眼镜', band: '耳机', star: '星星',
   bow: '蝴蝶结', moon: '月牙', beret: '贝雷帽',
-  cherry: '樱桃', feather: '羽毛', tophat: '礼帽',
+  cherry: '樱桃', feather: '羽毛', tophat: '礼帽', browmoon: '眉月',
 } as const;
 export type Accessory = keyof typeof accessories;
 export const defaultPet = { kind: 'bear', color: '#79a6a0' } as const;
@@ -29,6 +29,9 @@ export const companions = [
   { kind: 'tassel', label: '流苏猫', name: '银铃', color: '#F3F1FA', item: 'none' },
   { kind: 'wingbear', label: '羽翼熊', name: '蜂蜜', color: '#FFCF64', item: 'none' },
   { kind: 'wingcat', label: '蝶翼猫', name: '夜蓝', color: '#736497', item: 'none' },
+  { kind: 'mooncat', label: '月铃猫', name: '月白', color: '#F1EAF5', item: 'browmoon' },
+  { kind: 'whale', label: '小鲸鱼', name: '浪花', color: '#609FE2', item: 'none' },
+  { kind: 'axolotl', label: '六角恐龙', name: '泡芙', color: '#FFB6CA', item: 'none' },
 ] as const satisfies readonly { kind: string; label: string; name: string; color: string; item: Accessory }[];
 
 export const accessoryIds = Object.keys(accessories) as Accessory[];

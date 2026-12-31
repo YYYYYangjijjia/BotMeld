@@ -66,6 +66,7 @@ const accessory: Record<Accessory, string> = {
   ),
   star: '<g transform="translate(75 27) scale(.92) translate(-75 -27)"><path d="M75 12L79 22L90 23L82 31L84 42L75 36L65 42L68 31L60 23L71 22Z" fill="#ffdf77" stroke="#fff8dd" stroke-width="2"/></g>',
   bow: '<g transform="translate(73 28) rotate(20)"><path d="M0 0Q-20 -21 -16 4Q-15 14 0 0Q18 16 17 -3Q16 -16 0 0Z" fill="#ef6890" stroke="#a83c67" stroke-width="1.4"/><path d="M-10 -3L0 0L11 -3" fill="none" stroke="#ffd5df" stroke-width="2"/><circle r="4.7" fill="#ffb9ca"/></g>',
+  browmoon: '<path d="M42 21C42 34 58 34 58 21C65 35 51 41 44 35Q38 30 42 21Z" fill="#FFD976" stroke="#D19843" stroke-width=".9"/><path d="M43 29Q45 34 50 34" fill="none" stroke="#FFF3B0" stroke-width="1.5" stroke-linecap="round"/>',
   moon: '<g transform="translate(78 24) scale(.9) translate(-78 -24)"><path d="M81 11A14 14 0 1 0 89 32Q70 33 81 11Z" fill="#ffd66a" stroke="#fff5d4" stroke-width="1.7"/><path d="M88 11L90 18L96 20L90 22L88 28L86 22L80 20L86 18Z" fill="#ffefac"/></g>',
   beret: '<g transform="rotate(-11 50 23)"><path d="M50 14Q48 8 55 6" fill="none" stroke="#83364d" stroke-linecap="round" stroke-width="4"/><path d="M21 24C13 7 75 3 78 21Q81 29 67 28Q43 23 26 31Z" fill="#cf5363"/><path d="M26 29Q46 21 72 27" stroke="#892d48" stroke-width="4" fill="none"/><ellipse cx="38" cy="16" rx="9" ry="2.5" fill="#ffb6ae"/></g>',
   cherry: '<path d="M63 32Q67 21 77 14L82 29" stroke="#50743c" stroke-width="2.7" fill="none"/><path d="M77 14Q63 4 59 16Q68 21 77 14" fill="#76b94e"/><circle cx="63" cy="32" r="7.4" fill="#d93560"/><circle cx="81" cy="30" r="7.5" fill="#f15264"/><path d="M60 30l2 -2M78 28l2 -2" stroke="#ffe3d2" stroke-width="3" stroke-linecap="round"/>',
@@ -74,6 +75,12 @@ const accessory: Record<Accessory, string> = {
 };
 
 const antlers = mirror('<path d="M34 30Q18 19 21 7M24 20L12 15M29 24L33 12" stroke="#915132" stroke-width="5" stroke-linecap="round" fill="none"/>');
+const browMoon = (kind: Pet['kind'], worker = false) => {
+  const high = ['puff','ghost','wingcat'].includes(kind);
+  const dy = high ? -15 : worker ? -1 : 0;
+  return `<g transform="translate(50 ${dy}) scale(${worker ? '.88 .81' : '1'}) translate(-50 0)">${accessory.browmoon}</g>`;
+};
+
 function muzzle(kind: Pet['kind']) {
   switch (kind) {
     case 'owl':
@@ -159,6 +166,7 @@ function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string,
     : p.kind === 'ghost' ? 'M8 56C8 31 27 16 50 16S92 31 92 56Q92 92 77 89Q66 83 57 90Q50 96 42 90Q36 84 22 89Q8 90 8 56Z' : 'M9 57C8 33 25 18 50 18C75 18 92 33 91 57C90 82 72 91 50 91C28 91 10 82 9 57Z';
   // Leave the eyes clear at sidebar size and reserve the bottom right for the task tool.
   const ornament =
+    p.item === 'browmoon' ? browMoon(p.kind, true) :
     p.item === 'specs'
       ? ''
       : p.item === 'band' && p.kind === 'bot'
@@ -196,6 +204,9 @@ function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string,
     const pr = small ? 8.8 : 8.1;
     const px = x + xo + sgn,
       py = y + yo;
+    const pupil = p.kind === 'mooncat'
+      ? `<circle cx="${px}" cy="${py}" r="${pr + 1.8}" fill="#e2759d"/><circle cx="${px}" cy="${py}" r="${pr - .8}" fill="#362039"/>`
+      : `<circle cx="${px}" cy="${py}" r="${pr}" fill="${ink}"/>`;
     const brow =
       pose === 'asking'
         ? `<path d="M${x - 7} ${y - r - 2} q7 -4 14 -1" stroke="${ink}" stroke-opacity=".45" stroke-width="2.6" stroke-linecap="round" fill="none"/>`
@@ -206,7 +217,7 @@ function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string,
     return `${brow}<circle cx="${x}" cy="${y + 1.8}" r="${r + 0.6}" fill="#1f1530" opacity=".14"/>
             <circle cx="${x}" cy="${y}" r="${r}" fill="#fffefb"/>
             <g class="orb-pupils">
-              <circle cx="${px}" cy="${py}" r="${pr}" fill="${ink}"/>
+              ${pupil}
               <circle cx="${px - 2.6}" cy="${py - 2.8}" r="${small ? 3.0 : 2.8}" fill="#ffffff"/>
               ${subGlint}
             </g>`;
@@ -307,7 +318,7 @@ function portrait(p: Pet, size: number, mood: Mood, worker?: Tool) {
       ? ''
       : `<path transform="translate(11 11) scale(.58)" d="${ears[p.kind]}" fill="#ffcdc1"/>`);
   const eyes = rest ? 'M28 55 Q35 61 42 55' : happy ? 'M28 56 Q35 46 42 56' : '';
-  const eye = !eyes && layers?.iris ? coloredEye(layers.iris, p.kind === 'puff', ask) : eyes
+  const eye = !eyes && layers?.iris ? coloredEye(layers.iris, p.kind === 'mooncat' || p.kind === 'puff', ask) : eyes
     ? `<path d="${eyes}" stroke="${ink}" stroke-width="4" fill="none" stroke-linecap="round"/>`
     : `<ellipse cx="35" cy="54" rx="${tiny ? 6 : 4.8}" ry="${ask ? 7.8 : 6.5}" fill="${ink}"/><circle cx="36.6" cy="51.4" r="1.7" fill="white"/>`;
   const prop = work
@@ -335,7 +346,7 @@ function portrait(p: Pet, size: number, mood: Mood, worker?: Tool) {
         ${layers || p.kind === 'ghost' ? expression(p.kind,mood) : muzzle(p.kind) || (ask ? openMouth : `<path d="M44 62Q47 67 50 62Q53 67 56 62" fill="none" stroke="${ink}" stroke-linecap="round" stroke-width="2.3"/>`)}
         ${['cat','fox','mouse'].includes(p.kind) ? mirror('<path d="M21 60L10 58M21 64L11 67" stroke="#583f42" stroke-width="1.6" stroke-linecap="round"/>') : ''}
         </g>${layers ? layers.front : p.kind === 'ghost' ? '' : mirror('<ellipse cx="33" cy="85" rx="11" ry="8" stroke="#222139" stroke-opacity=".13"/><ellipse cx="33" cy="82" rx="6" ry="3" fill="white" opacity=".32"/>')}
-        ${accessory[p.item]}</g><g class="pet-prop">${prop}</g></svg>`;
+        ${p.item === 'browmoon' ? browMoon(p.kind) : accessory[p.item]}</g><g class="pet-prop">${prop}</g></svg>`;
 }
 function crownFanPaths(stroke = '#fff7ed', sw = 1.1) {
   return (
