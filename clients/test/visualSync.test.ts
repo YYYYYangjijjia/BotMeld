@@ -365,7 +365,7 @@ test('shipped studio resumes after mid-transfer loss, retries only its receipt a
   const packs = JSON.parse(
     readFileSync(new URL('../../shared/visual-packs.json', import.meta.url), 'utf8'),
   ) as Pack[];
-  assert.equal(packs.filter((p) => p.type === 'shape').length, 4);
+  assert.equal(packs.filter((p) => p.type === 'shape').length, 5);
   assert.equal(packs.filter((p) => p.type === 'item').length, 6);
   const target = manifest(packs);
   const { sync, state } = device();
@@ -395,6 +395,25 @@ test('shipped studio resumes after mid-transfer loss, retries only its receipt a
   t.mock.timers.tick(1500);
   await settle();
   assert.deepEqual(resumed.state.acks, [target.revision, target.revision]);
-  assert.equal(resumed.state.reads.length, 5);
+  assert.equal(resumed.state.reads.length, target.files.length - 5);
+  assert.deepEqual(device(state.cache).state.active, packs);
+});
+
+test('a synced studio downloads only the new tapir and keeps it offline', async () => {
+  const packs = JSON.parse(
+    readFileSync(new URL('../../shared/visual-packs.json', import.meta.url), 'utf8'),
+  ) as Pack[];
+  const previous = packs.filter((p) => p.id !== 'pack-tapir');
+  const { sync, state } = device();
+  sync.update(manifest(previous), 1);
+  await settle();
+  assert.deepEqual(state.active, previous);
+  state.reads.length = 0;
+  const update = manifest(packs);
+  sync.update(update, 2);
+  await settle();
+  assert.deepEqual(state.reads, ['pack-tapir']);
+  assert.deepEqual(state.active, packs);
+  assert.equal(state.acks.at(-1), update.revision);
   assert.deepEqual(device(state.cache).state.active, packs);
 });

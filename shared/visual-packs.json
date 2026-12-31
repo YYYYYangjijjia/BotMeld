@@ -916,6 +916,384 @@
   },
   {
     "format": 1,
+    "id": "pack-tapir",
+    "label": "小梦貘",
+    "type": "shape",
+    "version": 1,
+    "shape": {
+      "name": "芋泥",
+      "color": "#9084AC",
+      "item": "none",
+      "body": "M50 10C74 10 86 28 86 45Q86 50 86.946 52.753C92.31 58.72 93.3 70.6 87 76C83 88 66 93 50 93C34 93 17 88 13 76C6.7 70.6 7.69 58.72 13.054 52.753Q14 50 14 45C14 28 26 10 50 10Z",
+      "back": [
+        {
+          "path": "M30 23C21 21 17 5 9 7C0 8 0 22 7 28Q13 33 24 30Z",
+          "fill": "coat",
+          "mirror": true,
+          "stroke": "#49405B",
+          "width": 1.15
+        },
+        {
+          "path": "M30 23C21 21 17 5 9 7C0 8 0 22 7 28Q13 33 24 30Z",
+          "fill": "coatGloss",
+          "mirror": true
+        },
+        {
+          "path": "M23 26C16 24 13 13 8 15C4 17 7 26 14 27Q18 28 23 26Z",
+          "fill": "#FFFDFF",
+          "mirror": true,
+          "opacity": 0.62,
+          "stroke": "#49405B",
+          "width": 1
+        },
+        {
+          "path": "M11 10Q7 9 5 15Q8 12 12 13Z",
+          "fill": "#FFFDFF",
+          "mirror": true,
+          "opacity": 0.45
+        }
+      ],
+      "front": [
+        {
+          "path": "M26.3 66Q50 60 73.7 66C73.9 69 73.6 72.8 75 75Q73 91 50 91Q27 91 25 75C26.4 72.8 26.1 69 26.3 66Z",
+          "fill": "#FFFDFF",
+          "opacity": 0.66
+        },
+        {
+          "path": "M26.3 66Q50 60 73.7 66",
+          "fill": "none",
+          "stroke": "#49405B",
+          "width": 0.9,
+          "opacity": 0.72
+        },
+        {
+          "path": "M29 81Q50 93 71 81Q66 91 50 91Q34 91 29 81Z",
+          "fill": "#362858",
+          "opacity": 0.115
+        },
+        {
+          "path": "M13.05 52.75C7.69 58.72 6.7 70.6 13 76Q18 81 25 75C26.4 72.8 26.1 69 26.3 66Q26.5 61 29 58C30 50 17.05 48.75 13.05 52.75Z",
+          "fill": "coatGloss",
+          "mirror": true,
+          "opacity": 0.152
+        },
+        {
+          "path": "M12.04 54.02C7.59 60.28 7.12 70.96 13 76Q18 81 25 75C26.4 72.8 26.1 69 26.3 66Q26.45 62.25 27.89 59.63C28.89 51.63 16.04 50.02 12.04 54.02Z",
+          "fill": "coatGloss",
+          "mirror": true,
+          "opacity": 0.152
+        },
+        {
+          "path": "M11.15 55.43C7.56 61.77 7.54 71.32 13 76Q18 81 25 75C26.4 72.8 26.1 69 26.3 66Q26.4 63.5 27.07 61.5C28.07 53.5 15.15 51.43 11.15 55.43Z",
+          "fill": "coatGloss",
+          "mirror": true,
+          "opacity": 0.152
+        },
+        {
+          "path": "M10.38 56.94C7.59 63.21 7.96 71.68 13 76Q18 81 25 75C26.4 72.8 26.1 69 26.3 66Q26.35 64.75 26.54 63.63C27.54 55.63 14.38 52.94 10.38 56.94Z",
+          "fill": "coatGloss",
+          "mirror": true,
+          "opacity": 0.152
+        },
+        {
+          "path": "M9.75 58.55C7.68 64.6 8.38 72.04 13 76Q18 81 25 75C26.4 72.8 26.1 69 26.3 66Q26.3 66 26.3 66C27.3 58 13.75 54.55 9.75 58.55Z",
+          "fill": "coatGloss",
+          "mirror": true,
+          "opacity": 0.152
+        },
+        {
+          "path": "M10.3 66C11 72 17 76 25.9 72.5Q25.5 74.4 25 75Q18 81 13 76Q10.9 73 10.3 66Z",
+          "fill": "#362858",
+          "mirror": true,
+          "opacity": 0.17
+        },
+        {
+          "path": "M15 51C8 56 6 70 13 76Q18 81 25 75C26.4 72.8 26.1 69 26.3 66Q26.5 61 29 58",
+          "fill": "none",
+          "stroke": "#49405B",
+          "width": 1,
+          "mirror": true,
+          "opacity": 0.73
+        },
+        {
+          "path": "M19 77C21 70 29 70 35 76C39 80 43 88 40 92C37 96 24 95 19 92C15 89 16 82 19 77Z",
+          "fill": "coatGloss",
+          "mirror": true,
+          "stroke": "#49405B",
+          "width": 1,
+          "opacity": 1
+        },
+        {
+          "path": "M16.9 86Q23 92 41 89Q40.95 91 40 92C37 96 24 95 19 92Q16.95 90.5 16.9 86Z",
+          "fill": "#362858",
+          "mirror": true,
+          "opacity": 0.21
+        },
+        {
+          "path": "M21 79Q23 74 28 75Q23 77 21 79Z",
+          "fill": "#FFFDFF",
+          "mirror": true,
+          "opacity": 0.52
+        },
+        {
+          "path": "M18.9 52.3C18.9 49.37 30.5 49.37 30.5 52.3C30.5 55.23 18.9 55.23 18.9 52.3Z",
+          "fill": "#FF939F",
+          "mirror": true,
+          "opacity": 0.46
+        },
+        {
+          "path": "M13.054 52.753Q14 50 14 45C14 28 26 10 50 10C74 10 86 28 86 45Q86 50 86.946 52.753",
+          "fill": "none",
+          "stroke": "#49405B",
+          "width": 1,
+          "opacity": 0.73
+        }
+      ],
+      "expression": [
+        {
+          "path": "M22 35Q30 40 42 44C40 51 29 51 24 46Q20 42 22 35Z",
+          "fill": "#FFFDFF",
+          "mirror": true,
+          "stroke": "#30253F",
+          "width": 1.22,
+          "blink": true,
+          "when": [
+            "idle",
+            "working",
+            "asking"
+          ]
+        },
+        {
+          "path": "M25 47Q32 54 41 47.5",
+          "fill": "none",
+          "stroke": "#30253F",
+          "width": 1.15,
+          "mirror": true,
+          "blink": true,
+          "when": [
+            "idle",
+            "working"
+          ]
+        },
+        {
+          "path": "M43 40L57 40M45 37L55 37M47 34L53 34",
+          "fill": "none",
+          "stroke": "#49405B",
+          "width": 0.86,
+          "opacity": 0.78,
+          "when": [
+            "working"
+          ]
+        },
+        {
+          "path": "M25 43Q32 50 39 43",
+          "fill": "none",
+          "stroke": "#FFFDFF",
+          "width": 2.9,
+          "mirror": true,
+          "opacity": 0.6,
+          "when": [
+            "paused"
+          ]
+        },
+        {
+          "path": "M25 43Q32 50 39 43",
+          "fill": "none",
+          "stroke": "ink",
+          "width": 1.85,
+          "mirror": true,
+          "when": [
+            "paused"
+          ]
+        },
+        {
+          "path": "M25 44Q32 35 39 44",
+          "fill": "none",
+          "stroke": "#FFFDFF",
+          "width": 2.9,
+          "mirror": true,
+          "opacity": 0.6,
+          "when": [
+            "done"
+          ]
+        },
+        {
+          "path": "M25 44Q32 35 39 44",
+          "fill": "none",
+          "stroke": "ink",
+          "width": 1.85,
+          "mirror": true,
+          "when": [
+            "done"
+          ]
+        },
+        {
+          "path": "M46.6 49.1C46.6 46.5 53.4 46.5 53.4 49.1C53.4 51.7 46.6 51.7 46.6 49.1Z",
+          "fill": "#4C445C",
+          "stroke": "#281D34",
+          "width": 0.86
+        },
+        {
+          "path": "M47.85 48.55C47.85 47.98 50.55 47.98 50.55 48.55C50.55 49.12 47.85 49.12 47.85 48.55Z",
+          "fill": "#FFFDFF",
+          "opacity": 0.51
+        },
+        {
+          "path": "M40 53Q51 57 61 51Q66 58 57 60Q48 62 40 53Z",
+          "fill": "#FFFDFF",
+          "stroke": "#30253F",
+          "width": 0.95,
+          "when": [
+            "idle",
+            "done"
+          ]
+        },
+        {
+          "path": "M56 55.6L58.5 58.5M60 54L61.5 56",
+          "fill": "none",
+          "stroke": "#30253F",
+          "width": 0.68,
+          "opacity": 0.78,
+          "when": [
+            "idle",
+            "done"
+          ]
+        },
+        {
+          "path": "M44 54Q48 56 56 53",
+          "fill": "none",
+          "stroke": "ink",
+          "width": 1.45,
+          "when": [
+            "working"
+          ]
+        },
+        {
+          "path": "M47 54Q50 55.5 53 54",
+          "fill": "none",
+          "stroke": "ink",
+          "width": 1.18,
+          "when": [
+            "paused"
+          ]
+        },
+        {
+          "path": "M45.9 55.6C45.9 50.93 54.1 50.93 54.1 55.6C54.1 60.27 45.9 60.27 45.9 55.6Z",
+          "fill": "mouth",
+          "stroke": "#30253F",
+          "width": 0.95,
+          "when": [
+            "asking"
+          ]
+        }
+      ],
+      "workerBack": [
+        {
+          "path": "M30 23C21 21 17 5 9 7C0 8 0 22 7 28Q13 33 24 30Z",
+          "fill": "coat",
+          "mirror": true,
+          "stroke": "#49405B",
+          "width": 1.15
+        },
+        {
+          "path": "M30 23C21 21 17 5 9 7C0 8 0 22 7 28Q13 33 24 30Z",
+          "fill": "coatGloss",
+          "mirror": true
+        },
+        {
+          "path": "M23 26C16 24 13 13 8 15C4 17 7 26 14 27Q18 28 23 26Z",
+          "fill": "#FFFDFF",
+          "mirror": true,
+          "opacity": 0.62,
+          "stroke": "#49405B",
+          "width": 1
+        },
+        {
+          "path": "M11 10Q7 9 5 15Q8 12 12 13Z",
+          "fill": "#FFFDFF",
+          "mirror": true,
+          "opacity": 0.45
+        }
+      ],
+      "workerFront": [
+        {
+          "fill": "#FFFDFF",
+          "path": "M16.099 77.529C20.072 67.802 34.022 61 50 61C65.978 61 79.928 67.802 83.901 77.529C76.699 86.909 64.3 90.5 50 90.5C35.7 90.5 23.301 86.909 16.099 77.529Z",
+          "opacity": 0.55
+        },
+        {
+          "path": "M46.3 65C46.3 62.13 53.7 62.13 53.7 65C53.7 67.87 46.3 67.87 46.3 65Z",
+          "fill": "#443653",
+          "stroke": "#241D31",
+          "width": 0.75
+        },
+        {
+          "path": "M47.75 64.4C47.75 63.73 50.25 63.73 50.25 64.4C50.25 65.07 47.75 65.07 47.75 64.4Z",
+          "fill": "#FFFDFF",
+          "opacity": 0.69
+        }
+      ],
+      "mounts": {
+        "pack-bigbow": [
+          21,
+          2,
+          0.74
+        ],
+        "pack-garland": [
+          11,
+          -1,
+          0.78
+        ],
+        "pack-tie": [
+          8,
+          9,
+          0.84
+        ],
+        "pack-duck": [
+          8,
+          1,
+          0.84
+        ],
+        "pack-crown": [
+          8,
+          1,
+          0.84
+        ],
+        "pack-nightcap": [
+          8,
+          0,
+          0.84
+        ],
+        "browmoon": [
+          24,
+          0,
+          0.86
+        ],
+        "specs": [
+          0,
+          -10,
+          1
+        ],
+        "beret": [
+          14,
+          -3,
+          0.72
+        ],
+        "tophat": [
+          15,
+          -6,
+          0.7
+        ],
+        "leaf": [
+          10,
+          -1,
+          0.8
+        ]
+      }
+    }
+  },
+  {
+    "format": 1,
     "id": "pack-bigbow",
     "version": 1,
     "type": "item",
