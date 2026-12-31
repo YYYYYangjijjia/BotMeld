@@ -61,6 +61,7 @@ function App({ client }: { client: Client }) {
   });
   // Keep the built-in preference as the offline fallback. A downloaded theme
   // is opt-in and belongs to just this Server on this installation.
+  useLayoutEffect(() => localStorage.setItem('palette', theme), [theme]);
   const paletteKey = 'bm:palette:' + data.account?.instanceId;
   const [selection, select] = useState<{ key: string; id: string }>();
   const selected = useMemo(() => selection?.key === paletteKey ? selection.id : localStorage.getItem(paletteKey),
@@ -72,7 +73,6 @@ function App({ client }: { client: Client }) {
     const base = themes.find(([key]) => key === id);
     if (base) {
       localStorage.removeItem(paletteKey);
-      localStorage.setItem('palette', base[0]);
       setBase(base[0]);
     } else localStorage.setItem(paletteKey, id);
     select({ key: paletteKey, id });
