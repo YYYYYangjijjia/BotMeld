@@ -892,6 +892,57 @@ test('iOS sent pictures scroll inside the message and open in the original galle
   }
 });
 
+test('chat gallery explains missing and ambiguous links and retries the selected picture in place', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const {sessionId} = s.cmd('home','project',{projectId:'papers',name:'Papers',coordinatorName:'Alice'});
+  const dir = s.app.work.files.workspace({kind:'project',id:'papers'});
+  const image = readFileSync(new URL('../../docs/images/gpu-zh.png', import.meta.url));
+  for (const parent of ['one','two']) {
+    mkdirSync(join(dir,parent,'shared'),{recursive:true});
+    writeFileSync(join(dir,parent,'shared','c.png'),image);
+  }
+  writeFileSync(join(dir,'b.png'),image);
+  await s.chat(sessionId,'[图一](相册/a.png) · [图二](b.png) · [图三](shared/c.png)');
+  await until(() => s.replies(sessionId).at(-1)?.status === 'complete');
+  const phone = await phoneFixture(t,s);
+  const {page,errors} = await phone(375,667,'inkrose',false);
+  const reads = await page.evaluateHandle(() => {
+    const host = window.botmeld!, call = host.call.bind(host);
+    const paths: string[] = [];
+    host.call = async (route, params) => {
+      if (route === 'fileLink') {
+        const path = String(params?.path);
+        paths.push(path);
+        if (path === 'b.png' && paths.filter(p => p === path).length === 1)
+          return {ok:false,error:'timeout'};
+      }
+      return call(route, params);
+    };
+    return paths;
+  });
+  await page.locator('.mobile-record').filter({hasText:'Alice'}).tap();
+  const tiles = page.locator('main .theirs .chat-thumb');
+  for (const [i,cause] of ['文件不可用','连接超时','路径不明确'].entries()) {
+    const tile = tiles.nth(i);
+    await tile.getByText(cause,{exact:true}).waitFor();
+    assert.ok((await tile.getAttribute('aria-label'))?.includes('重试 · ' + cause));
+    assert.ok(await tile.locator('span').first().evaluate(el =>
+      el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1));
+  }
+  mkdirSync(join(dir,'notes','相册'),{recursive:true});
+  writeFileSync(join(dir,'notes','相册','a.png'),image);
+  for (const i of [0,1]) {
+    await tiles.nth(i).tap();
+    await tiles.nth(i).locator('img').evaluate(el => (el as HTMLImageElement).decode());
+  }
+  assert.deepEqual((await reads.jsonValue()).sort(),['b.png','b.png','shared/c.png','相册/a.png','相册/a.png']);
+  await tiles.last().getByText('路径不明确').waitFor();
+  await tiles.first().tap();
+  await page.locator('.photo-stage img[data-ready]').waitFor();
+  assert.deepEqual(errors,[]);
+});
+
 test('chat warms recent pictures and earlier history once before scrolling into view', async t => {
   const s = await connected(t);
   t.after(() => s.server.close());

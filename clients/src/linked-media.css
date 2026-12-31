@@ -88,6 +88,16 @@
   border: 1px solid var(--line2);
   overflow: hidden;
 }
+.chat-thumb .picture-hint {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1.15;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
 .chat-thumb img {
   width: 100%;
   height: 100%;

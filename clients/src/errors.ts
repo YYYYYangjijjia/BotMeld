@@ -136,6 +136,7 @@ const errors: Record<string, string> = translated({
   routine_not_found: '找不到该周期任务，可能已被取消。',
   routine_busy: '本次跟进仍在处理中，请稍后再试。',
   project_not_found: '项目不存在或当前助手无访问权限，请重新核对授权。',
+  project_link_ambiguous: '有多个匹配目录，请让 Bot 核对文件的完整相对路径。',
   project_file_unavailable: '文件已移动或不可访问，请返回上一级刷新。',
   folder_not_empty: '文件夹不为空，请先逐项核对。',
   project_file_changed: '文件在读取期间已变化，请重新打开。',

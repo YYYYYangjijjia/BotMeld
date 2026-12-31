@@ -170,6 +170,36 @@ async function botTile(api: Api, speaker: Member, target: LinkTarget, album: Alb
   if (valid()) return URL.createObjectURL(blob);
 }
 
+// Keep the error code until render so a language switch updates visible tiles.
+// An unavailable path may also be hidden by the workspace policy.
+function pictureFailure(reason: string) {
+  switch (reason) {
+    case 'project_link_ambiguous': return tr('路径不明确');
+    case 'invalid_project_path': return tr('路径无效');
+    case 'project_file_unavailable':
+    case 'file_unavailable':
+    case 'project_not_found':
+    case 'attachment_not_found': return tr('文件不可用');
+    case 'project_file_changed':
+    case 'attachment_changed':
+    case 'repository_changed': return tr('文件已变更');
+    case 'project_file_too_large': return tr('文件过大');
+    case 'permission_denied':
+    case 'directory_denied':
+    case 'repository_directory_denied':
+    case 'forbidden':
+    case 'device_revoked': return tr('权限受限');
+    case 'timeout': return tr('连接超时');
+    case 'gateway_busy':
+    case 'server_busy': return tr('服务繁忙');
+    case 'connection_lost':
+    case 'stream_lost':
+    case 'dns_failed':
+    case 'handshake_failed': return tr('网络异常');
+    default: return tr('预览失败');
+  }
+}
+
 function Thumb({ speaker, target, show, album }: {
   speaker: Member; target: ImageTarget; album: Album;
   show: (menu: boolean, tile: HTMLButtonElement) => void;
@@ -204,7 +234,7 @@ function Thumb({ speaker, target, show, album }: {
     if (tile.querySelector('img')?.complete) anchor.current = undefined;
   }
   useLayoutEffect(alignPreview, [preview]);
-  const [failed, fail] = useState(false);
+  const [failed, fail] = useState('');
   const [waiting, wait] = useState(false);
   const [requested, request] = useState(false);
   const [attempt, retry] = useState(0);
@@ -224,7 +254,7 @@ function Thumb({ speaker, target, show, album }: {
   }, [preview, previews, imageKey(target)]);
   useEffect(() => {
     if (preview || (!online && !('file' in target) && !auto)) return;
-    fail(false);
+    fail('');
     wait(false);
     let active = true,
       cancel: (() => void) | undefined;
@@ -277,14 +307,14 @@ function Thumb({ speaker, target, show, album }: {
               if (thumbnail && log && tile.closest('.chat-images.solo'))
                 anchor.current = { log, height: tile.offsetHeight };
               set(thumbnail);
-              fail(!thumbnail);
+              fail(thumbnail ? '' : 'preview_failed');
             }
           } catch (error) {
             if (!valid()) return;
             previews.delete(imageKey(target));
             set(undefined);
             if ('file' in target && error instanceof Error && error.message === 'preview_not_cached') wait(true);
-            else fail(true);
+            else fail(code(error) || 'preview_failed');
           } finally {
             if (online && local && 'file' in target && valid()) client.releaseSentPicture(target.file.id);
           }
@@ -298,12 +328,13 @@ function Thumb({ speaker, target, show, album }: {
       cancel?.();
       observer.disconnect();
     };
-  }, [online, api, speaker.id, imageKey(target), album, requested, data.account, data.scopeVersion, attempt, onHome]);
+  }, [online, api, speaker.id, imageKey(target), album, requested, data.account, data.scopeVersion, data.directoryRevision, attempt, onHome]);
   const upload = 'file' in target;
   const placeholder = (upload || auto) && (failed || !preview)
     ? !online ? 'offline' : failed ? 'retry' : waiting ? 'download' : 'loading'
     : undefined;
-  const label = placeholder === 'retry' ? tr('重试') : placeholder === 'offline' ? tr('等待连接')
+  const hint = placeholder === 'retry' ? pictureFailure(failed) : placeholder === 'offline' ? tr('等待连接') : '';
+  const label = placeholder === 'retry' ? tr('重试') + ' · ' + hint : placeholder === 'offline' ? hint
     : placeholder === 'loading' ? tr('正在读取附件') : upload ? tr('预览附件') : tr('查看原图');
   const button = (
     <button
@@ -322,7 +353,7 @@ function Thumb({ speaker, target, show, album }: {
         if (placeholder === 'retry') {
           previews.delete(imageKey(target));
           set(undefined);
-          fail(false);
+          fail('');
           retry(n => n + 1);
           return;
         }
@@ -332,8 +363,13 @@ function Thumb({ speaker, target, show, album }: {
       }}
     >
       <span className={waiting ? 'load-picture' : undefined}>
-        {placeholder && placeholder !== 'download' ? (
-          <RefreshCw aria-hidden size={21} strokeWidth={1.55} className={placeholder === 'loading' ? 'spin' : ''} />
+        {hint ? (
+          <small className="picture-hint">
+            <RefreshCw aria-hidden size={17} strokeWidth={1.55} />
+            {hint}
+          </small>
+        ) : placeholder === 'loading' ? (
+          <RefreshCw aria-hidden size={21} strokeWidth={1.55} className="spin" />
         ) : failed ? (
           <ImageOff aria-label={tr('缩略图不可用')} />
         ) : waiting && upload ? (
@@ -342,9 +378,9 @@ function Thumb({ speaker, target, show, album }: {
           <img src={preview} alt={target.label} draggable={false} decoding="async"
             onLoad={e => {
               alignPreview();
-              if (auto && e.currentTarget.naturalWidth * e.currentTarget.naturalHeight > 40_000_000) fail(true);
+              if (auto && e.currentTarget.naturalWidth * e.currentTarget.naturalHeight > 40_000_000) fail('preview_failed');
             }}
-            onError={() => fail(true)} />
+            onError={() => fail('preview_failed')} />
         ) : (
           <LoaderCircle className="spin" />
         )}
