@@ -2,7 +2,7 @@
   {
     "id": "pack-devil",
     "label": "小恶魔",
-    "version": 1,
+    "version": 2,
     "format": 1,
     "type": "shape",
     "shape": {
@@ -100,7 +100,7 @@
           "opacity": 0.55
         },
         {
-          "path": "M30 51Q34 54 37 54Q40 55 38 60C35 66 30 60 32 55L29 54L32 54Z",
+          "path": "M29.4 50.28Q33.88 53.64 37.24 53.64Q40.6 54.76 38.36 60.36C35 67.08 29.4 60.36 31.64 54.76L28.28 53.64L31.64 53.64Z",
           "fill": "#34233E",
           "mirror": true,
           "blink": true,
@@ -110,7 +110,7 @@
           ]
         },
         {
-          "path": "M31.3 57C31.3 53.962 32.957 51.5 35 51.5C37.043 51.5 38.7 53.962 38.7 57C38.7 60.038 37.043 62.5 35 62.5C32.957 62.5 31.3 60.038 31.3 57Z",
+          "path": "M30.856 57C30.856 53.597 32.712 50.84 35 50.84C37.288 50.84 39.144 53.597 39.144 57C39.144 60.403 37.288 63.16 35 63.16C32.712 63.16 30.856 60.403 30.856 57Z",
           "fill": "#34233E",
           "mirror": true,
           "blink": true,
@@ -119,7 +119,7 @@
           ]
         },
         {
-          "path": "M32.75 55C32.75 54.254 33.31 53.65 34 53.65C34.69 53.65 35.25 54.254 35.25 55C35.25 55.746 34.69 56.35 34 56.35C33.31 56.35 32.75 55.746 32.75 55Z",
+          "path": "M32.48 54.76C32.48 53.924 33.107 53.248 33.88 53.248C34.653 53.248 35.28 53.924 35.28 54.76C35.28 55.596 34.653 56.272 33.88 56.272C33.107 56.272 32.48 55.596 32.48 54.76Z",
           "fill": "#FFFDFE",
           "mirror": true,
           "blink": true,
@@ -130,20 +130,20 @@
           ]
         },
         {
-          "path": "M31 57Q35 63 39 57",
+          "path": "M30.52 57Q35 63.72 39.48 57",
           "fill": "none",
-          "stroke": "ink",
-          "width": 1.9,
+          "stroke": "#34233E",
+          "width": 2.17,
           "mirror": true,
           "when": [
             "paused"
           ]
         },
         {
-          "path": "M31 57Q35 51 39 57",
+          "path": "M30.52 57Q35 50.28 39.48 57",
           "fill": "none",
-          "stroke": "ink",
-          "width": 1.9,
+          "stroke": "#34233E",
+          "width": 2.17,
           "mirror": true,
           "when": [
             "done"
@@ -297,7 +297,7 @@
   {
     "id": "pack-ribboncat",
     "label": "蝴蝶结猫",
-    "version": 1,
+    "version": 2,
     "format": 1,
     "type": "shape",
     "shape": {
@@ -389,6 +389,20 @@
         },
         {
           "path": "M27.35 48C27.35 45.128 28.984 42.8 31 42.8C33.016 42.8 34.65 45.128 34.65 48C34.65 50.872 33.016 53.2 31 53.2C28.984 53.2 27.35 50.872 27.35 48Z",
+          "fill": "none",
+          "mirror": true,
+          "blink": true,
+          "when": [
+            "idle",
+            "working",
+            "asking"
+          ],
+          "stroke": "#FFFDFE",
+          "width": 1.8,
+          "opacity": 0.82
+        },
+        {
+          "path": "M27.35 48C27.35 45.128 28.984 42.8 31 42.8C33.016 42.8 34.65 45.128 34.65 48C34.65 50.872 33.016 53.2 31 53.2C28.984 53.2 27.35 50.872 27.35 48Z",
           "fill": "#312239",
           "mirror": true,
           "blink": true,
@@ -412,12 +426,34 @@
         {
           "path": "M27 48Q31 54 35 48",
           "fill": "none",
+          "stroke": "#FFFDFE",
+          "width": 3.6,
+          "mirror": true,
+          "when": [
+            "paused"
+          ],
+          "opacity": 0.76
+        },
+        {
+          "path": "M27 48Q31 54 35 48",
+          "fill": "none",
           "stroke": "ink",
           "width": 1.9,
           "mirror": true,
           "when": [
             "paused"
           ]
+        },
+        {
+          "path": "M27 48Q31 42 35 48",
+          "fill": "none",
+          "stroke": "#FFFDFE",
+          "width": 3.6,
+          "mirror": true,
+          "when": [
+            "done"
+          ],
+          "opacity": 0.76
         },
         {
           "path": "M27 48Q31 42 35 48",
@@ -481,7 +517,7 @@
   {
     "id": "pack-flowerbun",
     "label": "花冠兔",
-    "version": 1,
+    "version": 2,
     "format": 1,
     "type": "shape",
     "shape": {
@@ -570,7 +606,7 @@
         {
           "path": "M30.5 53Q34.5 59 38.5 53",
           "fill": "none",
-          "stroke": "ink",
+          "stroke": "#70404B",
           "width": 1.9,
           "mirror": true,
           "when": [
@@ -580,7 +616,7 @@
         {
           "path": "M30.5 53Q34.5 47 38.5 53",
           "fill": "none",
-          "stroke": "ink",
+          "stroke": "#70404B",
           "width": 1.9,
           "mirror": true,
           "when": [
@@ -636,7 +672,7 @@
   {
     "id": "pack-cloudpup",
     "label": "云耳犬",
-    "version": 1,
+    "version": 2,
     "format": 1,
     "type": "shape",
     "shape": {
@@ -702,6 +738,20 @@
         },
         {
           "path": "M32.35 48.5C32.35 45.628 33.984 43.3 36 43.3C38.016 43.3 39.65 45.628 39.65 48.5C39.65 51.372 38.016 53.7 36 53.7C33.984 53.7 32.35 51.372 32.35 48.5Z",
+          "fill": "none",
+          "mirror": true,
+          "blink": true,
+          "when": [
+            "idle",
+            "working",
+            "asking"
+          ],
+          "stroke": "#FFFDFE",
+          "width": 1.8,
+          "opacity": 0.82
+        },
+        {
+          "path": "M32.35 48.5C32.35 45.628 33.984 43.3 36 43.3C38.016 43.3 39.65 45.628 39.65 48.5C39.65 51.372 38.016 53.7 36 53.7C33.984 53.7 32.35 51.372 32.35 48.5Z",
           "fill": "#177DEE",
           "mirror": true,
           "blink": true,
@@ -725,12 +775,34 @@
         {
           "path": "M32 48.5Q36 54.5 40 48.5",
           "fill": "none",
+          "stroke": "#FFFDFE",
+          "width": 3.6,
+          "mirror": true,
+          "when": [
+            "paused"
+          ],
+          "opacity": 0.76
+        },
+        {
+          "path": "M32 48.5Q36 54.5 40 48.5",
+          "fill": "none",
           "stroke": "ink",
           "width": 1.9,
           "mirror": true,
           "when": [
             "paused"
           ]
+        },
+        {
+          "path": "M32 48.5Q36 42.5 40 48.5",
+          "fill": "none",
+          "stroke": "#FFFDFE",
+          "width": 3.6,
+          "mirror": true,
+          "when": [
+            "done"
+          ],
+          "opacity": 0.76
         },
         {
           "path": "M32 48.5Q36 42.5 40 48.5",
