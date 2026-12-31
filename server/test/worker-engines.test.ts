@@ -50,7 +50,11 @@ test('Lead can mix independent avatar parts or update just one in a project with
   const before = l.appearance(l.bot('global'));
   const change = (pet: object, other = {}) => script(lead.sessionId, 'work_configure_bot',
     {key:'look', memberId, pet, ...other});
-  assert.deepEqual(JSON.parse(await change({kind:'ghost'})).pet, {kind:'ghost',color:'#C6C4F3',item:'moon'});
+  // The catalog supplies implicit accessories. An explicit choice round-trips in the profile.
+  const ghost = catalog.shapes.find((p: { kind: string }) => p.kind === 'ghost');
+  assert.deepEqual(ghost.defaults, {color:'#C6C4F3',item:'moon'});
+  assert.deepEqual(JSON.parse(await change({kind:'ghost'})).pet, {kind:'ghost',color:'#C6C4F3'});
+  assert.deepEqual(JSON.parse(await change({item:'moon'})).pet, {kind:'ghost',color:'#C6C4F3',item:'moon'});
   for (const item of ['question','helmet']) {
     assert.equal(Object.hasOwn(catalog.items,item),false);
     assert.match(await change({kind:'ghost',item}),/invalid_option/);
