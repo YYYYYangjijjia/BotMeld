@@ -1,7 +1,7 @@
 import { tracksMatters } from './work/model.ts';
 import { supportsMatters } from './matters.ts';
 import { serverVersion } from './version.ts';
-import { petCatalog } from './work/companions.ts';
+import { studio, visualManifest } from './visuals.ts';
 import { quoteExcerptLimit } from './commands.ts';
 import { visibleMessage as visible } from './messages.ts';
 import { Fault, inputText, safeId } from './common.ts';
@@ -102,7 +102,8 @@ export function workspace(app: Runtime, device = 'server') {
     sourceLinks: app.independent.links(),
     quickArchiveDays: app.quick.days(),
     petAccessories: true,
-    petCatalog,
+    petCatalog: studio.pets,
+    visuals: visualManifest(app.store,device),
     projects,
     members: [...members.filter((m) => m.departure !== 'left'), ...direct],
     counts,

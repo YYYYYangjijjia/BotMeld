@@ -1,3 +1,4 @@
+import { acknowledgeVisuals, readVisual, visualFiles } from './visuals.ts';
 import { homedir } from 'node:os';
 import { hostFiles, pairedOwner } from './host-files.ts';
 import { timingSafeEqual } from 'node:crypto';
@@ -14,6 +15,7 @@ import { generatedImage } from './codex/generated.ts';
 
 const maxBody = 512 * 1024;
 const queries = new Map<string, string[]>([
+  ['/v1/visuals', ['id', 'hash', 'revision']],
   ['/v1/monitors',['services','projectId']],
   ['/v1/connections',['serviceId','memberId','projectId','query','offset']],
   ['/v1/engine', ['provider']],
@@ -149,6 +151,11 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       }
       if (pathname === '/v1/directories' && app.directories) return json(response,200,app.directories.read(searchParams.get('memberId') ?? undefined, searchParams.get('path') || undefined, peer));
       if(pathname==='/v1/connections'&&app.work.connections)return json(response,200,app.work.connections.page(Object.fromEntries(searchParams)));
+      if (pathname === '/v1/visuals') {
+        if (searchParams.has('revision') && searchParams.size === 1)
+          return json(response, 200, visualFiles(searchParams.get('revision')));
+        return json(response, 200, readVisual(searchParams.get('id'), searchParams.get('hash')));
+      }
       if (pathname === '/v1/presets') return json(response,200,app.presets.read());
       if (pathname === '/v1/harness' && app.harness)
         return json(response, 200, app.harness.read(Object.fromEntries(searchParams)));
@@ -427,6 +434,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         if (pathname === '/v1/directories' && app.directories) return record(data) && data.kind === 'root'
           ? app.directories.manage(data, peer)
           : app.directories.save(data, peer);
+        if (pathname === '/v1/visuals') return acknowledgeVisuals(app.store, peer.id, data);
         if (pathname === '/v1/presets') return app.presets.save(data,peer.id);
         if (pathname === '/v1/harness' && app.harness) {
           const saved=app.harness.save(data, peer.id);

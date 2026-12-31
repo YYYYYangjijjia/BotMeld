@@ -106,6 +106,7 @@ export type Home = Snapshot & {
   petAccessories?: boolean;
   petCatalog?: ReturnType<typeof workspace>['petCatalog'];
   serverPresets?: boolean;
+  visuals?: import('../../server/src/visual-format.ts').Notice;
   presetsVersion?: number;
   sourceLinks?: ReturnType<typeof workspace>['sourceLinks'];
   members: Member[];
@@ -168,6 +169,9 @@ export type Results = {
   saveProtectedServices: ProtectionView;
   native: import('../../server/src/native/contracts.ts').NativePage;
   speech:import('./speech.ts').SpeechStatus;
+  visualFiles: { files: import('../../server/src/visual-format.ts').FileRef[] };
+  visualPack: { text: string };
+  visualReceipt: { revision: string };
   presets: ReturnType<Runtime['presets']['read']>;
   savePresets: ReturnType<Runtime['presets']['read']>;
   directories: ReturnType<NonNullable<Runtime['directories']>['read']>;

@@ -5,7 +5,7 @@ export const accessories = {
   bow: '蝴蝶结', moon: '月牙', beret: '贝雷帽',
   cherry: '樱桃', feather: '羽毛', tophat: '礼帽', browmoon: '眉月',
 } as const;
-export type Accessory = keyof typeof accessories;
+export type Accessory = keyof typeof accessories | import('../visual-format.ts').PackId;
 export const defaultPet = { kind: 'bear', color: '#79a6a0' } as const;
 export const companions = [
   { kind: 'cat',   label: '小猫',   name: '琥珀', color: '#EF915E', item: 'leaf' },

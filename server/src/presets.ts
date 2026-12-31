@@ -28,7 +28,7 @@ function spec(item: unknown) {
     ...base,
     ...(m.delegation !== undefined && { delegation: text(m.delegation, 320) }),
     ...(m.provider && { provider: m.provider as 'claude' | 'antigravity' }),
-    pet: pet(m.pet),
+    pet: pet(m.pet, 'preset'),
     ...(m.model === undefined ? {} : { model: inputText(m.model, 160) }),
     ...(m.effort === undefined ? {} : { effort: inputText(m.effort, 50) }),
   };
@@ -53,7 +53,7 @@ function template(item: unknown) {
 function portrait(item: unknown) {
   fields(item, ['name', 'kind', 'color', 'item']);
   const { name, ...rest } = item;
-  return { name: inputText(name, 32).trim(), ...pet(rest) };
+  return { name: inputText(name, 32).trim(), ...pet(rest, 'preset') };
 }
 function entries<T extends { name: string }>(row: unknown, parse: (v: unknown) => T) {
   if (!Array.isArray(row) || row.length > 150) throw new Fault('invalid_preset', 400);

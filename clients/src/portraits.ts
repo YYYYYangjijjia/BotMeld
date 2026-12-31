@@ -1,12 +1,13 @@
-import { artwork, coloredEye, expression, fabric, openMouth, safetyCap, shade, stripes } from './portraitParts.ts';
+import { visualSnapshot } from './visualStore.ts';
+import { layerPaths, artwork, coloredEye, expression, fabric, openMouth, safetyCap, shade, stripes } from './portraitParts.ts';
 import { tr, translated } from './locale.ts';
-import { companions } from '../../server/src/work/companions.ts';
+import { companions, type accessories } from '../../server/src/work/companions.ts';
 // BotMeld V2/V4 companion artwork from prototype/BotMeld.html, rendered as
 // isolated SVG images. Only allow preset artwork, known states and a CSS hex color.
 import motion from './pet-motion.css?inline';
 import type { Prop, Member } from './api.ts';
 export const feelings = translated({ idle: '休息', working: '工作', asking: '待回复', paused: '暂停', done: '完成' });
-export const pets = companions.map(p => ({ ...p, get name(){ return tr(p.name); } }));
+export const pets = companions.map(p => ({ ...p, get name(){ return tr(p.name); }, get label(){ return tr(p.label); } }));
 export const quickPets = pets.slice(0, 6);
 // Shape comes from the creator. Changing a task only changes the prop and expression.
 export const workerTools = translated({
@@ -21,10 +22,21 @@ export const workerTools = translated({
 });
 
 type Accessory = NonNullable<Member['pet']['item']>;
-type Pet = Omit<(typeof pets)[number], 'color' | 'item'> & { color: string; item: Accessory };
+type Pet = { kind: string; name: string; label: string; color: string; item: Accessory };
+export function availablePets(): Pet[] {
+  return [...pets, ...visualSnapshot().filter(p => p.type === 'shape').map(packPet)];
+}
+function packPet(p: Extract<import('../../server/src/visual-format.ts').Pack, { type: 'shape' }>): Pet {
+  return { kind: p.id, name: p.shape.name, label: p.label, color: p.shape.color, item: p.shape.item as Accessory };
+}
 type Tool = Exclude<Prop, 'auto'>;
 export type Mood = keyof typeof feelings;
-export const presetFor = (kind: string) => pets.find((p) => p.kind === kind) ?? pets[0];
+export function presetFor(kind: string): Pet {
+  const builtin = pets.find(p => p.kind === kind);
+  if (builtin) return builtin;
+  const pack = visualSnapshot().find(p => p.id === kind);
+  return pack?.type === 'shape' ? packPet(pack) : pets[0];
+}
 // Keep names local. Omit a shape's default accessory for compatibility with older servers.
 export function shape({ kind, color, item }: Member['pet']): Member['pet'] {
   return item && item !== presetFor(kind).item ? { kind, color, item } : { kind, color };
@@ -38,17 +50,29 @@ export function imageFor(pet: Member['pet'], size: number, mood: Mood, prop?: Pr
   const preset = presetFor(pet.kind);
   const color = /^#[0-9a-f]{6}$/i.test(pet.color) ? pet.color : preset.color;
   const tool = prop && (Object.hasOwn(workerTools, prop) && prop !== 'auto' ? prop : 'none');
-  const item = pet.item && Object.hasOwn(accessory, pet.item) ? pet.item : preset.item;
-  return svgURL(portrait({ ...preset, color, item }, size, mood, tool));
+  const item = pet.item && (Object.hasOwn(accessory, pet.item) ||
+    visualSnapshot().some(p => p.id === pet.item && p.type === 'item')) ? pet.item : preset.item;
+  return svgURL(portrait({ ...preset, color, item }, size, mood, tool), preset.kind);
 }
-function svgURL(source: string) {
+function adornment(p: Pet) {
+  const extra = visualSnapshot().find(v => v.id === p.item);
+  return extra?.type === 'item' ? layerPaths(extra.layers, p.color) : accessory[p.item as keyof typeof accessories] ?? '';
+}
+function svgURL(source: string, kind?: string) {
+  const pack = kind && visualSnapshot().find(p => p.type === 'motion' && p.target === kind);
+  let style = motion;
+  if (pack && pack.type === 'motion') {
+    const key = { float: 'ghostFloat', bob: 'petIdle', sway: 'orbAskTilt' }[pack.motion.style];
+    style += '@media (prefers-reduced-motion:no-preference){.companion.pet-idle .pet-body{animation:' +
+      key + ' ' + pack.motion.ms + 'ms ease-in-out infinite}}';
+  }
   const svg = source
     .replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ')
-    .replace('<defs>', '<style>' + motion + '</style><defs>');
+    .replace('<defs>', '<style>' + style + '</style><defs>');
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 }
 const mirror = (part: string) => part + '<g transform="translate(100 0) scale(-1 1)">' + part + '</g>';
-const accessory: Record<Accessory, string> = {
+const accessory: Record<keyof typeof accessories, string> = {
   none: '',
   specs: mirror(
     `<circle cx="35" cy="55" r="12.8" fill="white" fill-opacity=".16" stroke="#23203d" stroke-width="2.5"/><path d="M47 55H51" stroke="#23203d" stroke-width="2.5"/>`,
@@ -173,7 +197,7 @@ function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string,
         ? '<path d="M50 19 55 7" stroke="#5f5588" stroke-width="3.6" stroke-linecap="round"/><circle cx="56" cy="6.5" r="5.2" fill="#8b7ef0" stroke="#ffffff" stroke-opacity=".65" stroke-width="1.3"/>'
         : p.item === 'band'
           ? '<path d="M14 42Q19 15 50 15Q81 15 86 42" stroke="#3e4b7a" stroke-opacity=".7" fill="none" stroke-width="4.2" stroke-linecap="round"/>'
-          : `<g transform="translate(0 -4)">${accessory[p.item]}</g>`;
+          : `<g transform="translate(0 -4)">${adornment(p)}</g>`;
   const spectacles =
     !small && p.item === 'specs'
       ? `<g fill="none" stroke="#383253" stroke-width="2.6">${mirror('<circle cx="33" cy="48" r="17"/>')}</g>`
@@ -346,7 +370,7 @@ function portrait(p: Pet, size: number, mood: Mood, worker?: Tool) {
         ${layers || p.kind === 'ghost' ? expression(p.kind,mood) : muzzle(p.kind) || (ask ? openMouth : `<path d="M44 62Q47 67 50 62Q53 67 56 62" fill="none" stroke="${ink}" stroke-linecap="round" stroke-width="2.3"/>`)}
         ${['cat','fox','mouse'].includes(p.kind) ? mirror('<path d="M21 60L10 58M21 64L11 67" stroke="#583f42" stroke-width="1.6" stroke-linecap="round"/>') : ''}
         </g>${layers ? layers.front : p.kind === 'ghost' ? '' : mirror('<ellipse cx="33" cy="85" rx="11" ry="8" stroke="#222139" stroke-opacity=".13"/><ellipse cx="33" cy="82" rx="6" ry="3" fill="white" opacity=".32"/>')}
-        ${p.item === 'browmoon' ? browMoon(p.kind) : accessory[p.item]}</g><g class="pet-prop">${prop}</g></svg>`;
+        ${p.item === 'browmoon' ? browMoon(p.kind) : adornment(p)}</g><g class="pet-prop">${prop}</g></svg>`;
 }
 function crownFanPaths(stroke = '#fff7ed', sw = 1.1) {
   return (

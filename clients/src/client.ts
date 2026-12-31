@@ -1,3 +1,5 @@
+import { VisualSync } from './visualSync.ts';
+import { activateVisuals } from './visualStore.ts';
 import {
   registerDevice,
   executeNotices,
@@ -155,6 +157,7 @@ const locked = [
 ];
 export class Client {
   readonly api: Api;
+  private readonly visuals: VisualSync;
   readonly history: HistoryCache;
   private data = fresh();
   // Bridge the last upload to its first preview without downloading it again.
@@ -210,6 +213,11 @@ export class Client {
   constructor(bridge: Platform) {
     this.bridge = bridge;
     this.api = new Api(bridge);
+    this.visuals = new VisualSync({
+      files: async revision => (await this.api.call('visualFiles', { revision })).files,
+      read: async ({ id, hash }) => (await this.api.call('visualPack', { id, hash })).text,
+      ack: async revision => (await this.api.call('visualReceipt', { revision })).revision,
+    }, activateVisuals);
     this.history = new HistoryCache(bridge);
   }
   snapshot = () => this.data;
@@ -261,6 +269,8 @@ export class Client {
       change.home = { ...change.home, members };
     }
     this.data = { ...this.data, ...change };
+    if (change.home && this.data.account && !this.suspended && this.data.status === 'ready')
+      this.visuals.update(change.home.visuals, change.home.cursor);
     this.listeners.forEach((fn) => fn());
     if (change.drafts || change.staged || change.outbox || change.status === 'ready') this.syncDrafts();
   }
@@ -268,6 +278,7 @@ export class Client {
     this.patch({ warning: error ? explain(error) : undefined });
   };
   private cancel(keepStream = false) {
+    this.visuals.pause();
     this.sentPictures.clear();
     this.generation++;
     this.inspections.clear();
@@ -325,6 +336,7 @@ export class Client {
     try {
       const account = switched ?? value(await (pair ? this.bridge.pair(pair) : this.bridge.restore()));
       if (g !== this.generation) return;
+      this.visuals.bind(account ?? undefined);
       if (!account) {
         this.patch({ status: 'pair' });
         return;
@@ -534,6 +546,7 @@ export class Client {
       this.seen.clear();
       this.presented.clear();
       this.queuedOpen = undefined;
+      this.visuals.forget();
       this.data = fresh();
       this.patch({ status: 'locked', problem: explain(error) });
       return;
@@ -549,6 +562,7 @@ export class Client {
     this.history.reset();
     clearTimeout(this.saveTimer);
     value(await this.bridge.forget());
+    this.visuals.forget();
     this.unreadChanges.clear();
     this.saveUnread();
     this.seen.clear();
@@ -699,6 +713,9 @@ export class Client {
     if (frame.kind === 'ready') {
       if (this.replaying) return; // A resumed native socket must not outrun cursor replay.
       this.retryDelay = 900;
+      // Replay may have announced newer packs. Refresh the workspace first in that case.
+      if (this.data.home && this.data.home.cursor >= this.cursor)
+        this.visuals.update(this.data.home.visuals, this.data.home.cursor);
       this.patch({ status: 'ready', problem: undefined, replayPending:false });
       for (const sid of this.unreadChanges.keys()) void this.syncUnread(sid);
       void this.readPage();

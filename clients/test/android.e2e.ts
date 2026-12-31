@@ -1,3 +1,5 @@
+import { publishVisuals, visualManifest } from '../../server/src/visuals.ts';
+import { sampleVisuals } from '../../server/test/visual-fixture.ts';
 import { checkReturn } from './mobile-return.ts';
 import { checkCapture } from './mobile-capture.ts';
 // Chromium exercises the bundled Capacitor entry. Native HTTPS is covered by TransportTest.
@@ -732,6 +734,19 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await page.locator('[data-phone-view=home]').waitFor();
   await page.locator('.mobile-tabs .update-dot').waitFor();
   await page.getByRole('button',{name:'我的',exact:true}).tap();
+  await activity(false);
+  publishVisuals(s.store, sampleVisuals);
+  await activity(true);
+  await until(() => visualManifest(s.store, device!.id).received, 6000);
+  assert.equal(visualManifest(s.store, windows.id).received, false);
+  const sea = page.getByRole('button',{name:'浅海',exact:true});
+  await sea.tap();
+  await page.waitForFunction(() => ['#065E70','#75D9EF'].includes(document.body.style.getPropertyValue('--bm-accent')));
+  await activity(false);
+  publishVisuals(s.store, []);
+  await activity(true);
+  await sea.waitFor({state:'detached'});
+  await page.waitForFunction(() => !document.body.style.getPropertyValue('--bm-accent'));
   await page.locator('.mobile-options').getByText('关于与更新').tap();
   await page.getByRole('switch',{name:'发现新版本时自动下载'}).check();
   await page.getByRole('button',{name:'安装更新'}).waitFor();

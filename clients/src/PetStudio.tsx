@@ -1,11 +1,12 @@
 import { isMobile } from './platform.ts';
 import { tr } from './locale.ts';
 import { accessories, accessoryIds } from '../../server/src/work/companions.ts';
-import { useRef, useState, type CSSProperties } from 'react';
+import { onVisualChange, visualSnapshot } from './visualStore.ts';
+import { useSyncExternalStore, useRef, useState, type CSSProperties } from 'react';
 import { Palette, Pipette, RotateCcw, Trash2 } from 'lucide-react';
 import type { Member, Prop } from './api.ts';
 import { type Sheet, useAction, useUI } from './context.ts';
-import { feelings, pets, quickPets, presetFor, samePet, shape, type Mood } from './portraits.ts';
+import { feelings, availablePets, quickPets, presetFor, samePet, shape, type Mood } from './portraits.ts';
 import { presetLocation } from './presets.ts';
 import { Avatar, Field, Icon } from './shared.tsx';
 import './pet-studio.css';
@@ -60,8 +61,16 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
   const nameInput = useRef<HTMLInputElement>(null);
   const saved = data.presets.pets ?? [];
   const catalog = home.petCatalog;
-  const animals = catalog ? pets.filter(p => catalog.kinds.includes(p.kind)) : quickPets;
-  const extras = catalog ? accessoryIds.filter(id => catalog.items.includes(id)) : accessoryIds.slice(0, 6);
+  const packs = useSyncExternalStore(onVisualChange, visualSnapshot);
+  const items = packs.filter(p => p.type === 'item');
+  const labels: Record<string, string> = {
+    ...Object.fromEntries(Object.entries(accessories).map(([key, text]) => [key, tr(text)])),
+    ...Object.fromEntries(items.map(p => [p.id, p.label])),
+  };
+  const animals = catalog ? availablePets().filter(p => catalog.kinds.includes(p.kind)) : quickPets;
+  const extras = catalog
+    ? [...accessoryIds, ...items.map(p => p.id)].filter(id => catalog.items.includes(id))
+    : accessoryIds.slice(0, 6);
   const library = [...animals, ...saved];
   const match =
     library.find((p) => p.name === name && samePet(p, draft)) ?? library.find((p) => samePet(p, draft));
@@ -175,7 +184,7 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
                   {!animals.some(p => p.kind === draft.kind) && <option value={draft.kind}>{tr("原有外形")}</option>}
                   {animals.map(({kind, label}) => (
                     <option value={kind} key={kind}>
-                      {tr(label)}
+                      {label}
                     </option>
                   ))}
                 </select>
@@ -188,7 +197,7 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
                 >
                   {extras.map(key => (
                     <option value={key} key={key}>
-                      {tr(accessories[key])}
+                      {labels[key]}
                     </option>
                   ))}
                 </select>

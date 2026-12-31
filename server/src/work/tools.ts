@@ -6,7 +6,8 @@ import type { State } from '../store.ts';
 import { actions, fields, localId, oneOf, positive, sameScope, tools, type Member, type Scope } from './model.ts';
 import { categories, conditions, importance, urgency, needs } from './tags.ts';
 import { routineActions } from './routines.ts';
-import { accessories, companions, petInput } from './companions.ts';
+import { studio } from '../visuals.ts';
+import { petInput } from './companions.ts';
 import type { WorkService } from './service.ts';
 
 const str = (description: string) => ({ type: 'string', description });
@@ -176,8 +177,8 @@ export function workTools(
       {}, [], () => {
         requireInteractive(current());
         return {
-          shapes: companions.map(({kind, label, color, item}) => ({kind, label, defaults: {color, item}})),
-          items: accessories, color: '#RRGGBB',
+          shapes: studio.shapes.map(({kind, label, color, item}) => ({kind, label, defaults: {color, item}})),
+          items: studio.items, color: '#RRGGBB',
         };
       },
     )] : []),

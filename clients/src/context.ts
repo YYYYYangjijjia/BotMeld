@@ -192,7 +192,8 @@ type Workspace = {
   notifyError: (error: unknown) => void;
   theme: Theme;
   dark: boolean;
-  setTheme: (theme: Theme) => void;
+  palette?: Theme | import('../../server/src/visual-format.ts').PackId;
+  setTheme: (theme: Theme | import('../../server/src/visual-format.ts').PackId) => void;
   darkChoice: boolean | null;
   setDark: (dark: boolean | null) => void;
 };

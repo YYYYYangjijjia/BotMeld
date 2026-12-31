@@ -1,7 +1,9 @@
 import { Fault, digest, inputText, record, safeId, type Dict } from '../common.ts';
 import type { Ref, Role } from '../commands.ts';
 import type { Receipt } from '../store.ts';
-import { accessoryIds, companions, type Accessory } from './companions.ts';
+import type { Accessory } from './companions.ts';
+import { isPackId } from '../visual-format.ts';
+import { studio } from '../visuals.ts';
 
 export type Scope = { kind: 'private' | 'project'; id: string };
 export type Access = 'none' | 'view' | 'delegate' | 'join';
@@ -219,13 +221,15 @@ export function identifiers(v: unknown, max = 16) {
 export function fields(v: unknown, keys: string[]): asserts v is Dict {
   if (!record(v) || Object.keys(v).some((k) => !keys.includes(k))) throw new Fault('unknown_field', 400);
 }
-export function pet(value: unknown): Pet {
+export function pet(value: unknown, source?: 'preset'): Pet {
   fields(value, ['kind', 'color', 'item']);
   const kind = safeId(value.kind);
   if (kind.length > 32 || typeof value.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(value.color))
     throw new Fault('invalid_appearance', 400);
   const result: Pet = { kind, color: value.color };
-  if (value.item !== undefined) result.item = oneOf(value.item, accessoryIds);
+  // Presets may outlive a withdrawn accessory. Validate it again on assignment.
+  if (value.item !== undefined)
+    result.item = source === 'preset' && isPackId(value.item) ? value.item : oneOf(value.item, studio.pets.items);
   return result;
 }
 // Older profiles can contain legacy shapes. New Bot choices must be renderable.
@@ -234,7 +238,7 @@ export function botPet(value: unknown, current?: Pet): Pet {
   if (!Object.keys(value).length) throw new Fault('invalid_appearance', 400);
   if (current && (value.kind === undefined || value.kind === current.kind))
     return pet({ ...current, ...value });
-  const preset = companions.find(p => p.kind === value.kind);
+  const preset = studio.shapes.find(p => p.kind === value.kind);
   if (!preset) throw new Fault('invalid_appearance', 400);
   return pet({ kind: preset.kind, color: preset.color, ...value });
 }

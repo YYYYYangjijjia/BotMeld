@@ -1,4 +1,5 @@
 import type { Member } from '../api.ts';
+import { visualSnapshot } from '../visualStore.ts';
 import { imageFor, presetFor } from '../portraits.ts';
 import { memberMood } from '../shared.tsx';
 
@@ -13,7 +14,13 @@ export class PortraitCache {
   // Only currently visible members retain a raster independently of the URI LRU.
   private visible = new Map<Member, Raster>();
   private recent = new Map<string, Raster>();
+  private packs = visualSnapshot();
   prepare(members: Member[], wake: () => void) {
+    if (this.packs !== visualSnapshot()) {
+      this.visible.clear();
+      this.recent.clear();
+      this.packs = visualSnapshot();
+    }
     const next = new Map<Member, Raster>();
     for (const m of members) {
       const current = this.visible.get(m);

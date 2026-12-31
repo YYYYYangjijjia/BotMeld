@@ -2,7 +2,9 @@ import { AndroidChoice } from './AndroidChoice.tsx';
 import { isMobile } from './platform.ts';
 import { alertTarget, isTimerAlert, routineIssue } from './timeline.ts';
 import { tr, setLocale, onLocaleChange, locale } from './locale.ts';
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import type { PackId } from '../../server/src/visual-format.ts';
+import { onVisualChange, visualSnapshot } from './visualStore.ts';
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { PanelLeft, RefreshCw, X } from 'lucide-react';
@@ -52,10 +54,28 @@ function App({ client }: { client: Client }) {
   useSyncExternalStore(onLocaleChange,locale);
   const data = useSyncExternalStore(client.subscribe, client.snapshot);
   useEffect(() => client.start(), [client]);
-  const [theme, setTheme] = useState<Theme>(() => {
+  const packs = useSyncExternalStore(onVisualChange, visualSnapshot);
+  const [theme, setBase] = useState<Theme>(() => {
     const key = localStorage.getItem('palette');
     return themes.find(([id]) => id === key)?.[0] ?? 'mist';
   });
+  // Keep the built-in preference as the offline fallback. A downloaded theme
+  // is opt-in and belongs to just this Server on this installation.
+  const paletteKey = 'bm:palette:' + data.account?.instanceId;
+  const [selection, select] = useState<{ key: string; id: string }>();
+  const selected = useMemo(() => selection?.key === paletteKey ? selection.id : localStorage.getItem(paletteKey),
+    [selection, paletteKey]);
+  const custom = packs.find(p => p.type === 'theme' && p.id === selected);
+  const palette = custom?.id ?? theme;
+  const setTheme = (id: Theme | PackId) => {
+    const base = themes.find(([key]) => key === id);
+    if (base) {
+      localStorage.removeItem(paletteKey);
+      localStorage.setItem('palette', base[0]);
+      setBase(base[0]);
+    } else localStorage.setItem(paletteKey, id);
+    select({ key: paletteKey, id });
+  };
   const [darkChoice, chooseDark] = useState(() => {
     const stored = localStorage.getItem('dark');
     return stored === null ? null : stored === 'true';
@@ -75,8 +95,17 @@ function App({ client }: { client: Client }) {
     return () => system.removeEventListener('change', sync);
   }, []);
   useLayoutEffect(() => {
-    document.body.className = `pal-${theme} ${dark ? 'dark' : 'light'}`;
-    document.body.toggleAttribute('data-duotone', themes.some(([key, , kind]) => key === theme && kind === '撞色'));
+    const tint = custom?.type === 'theme' ? custom[dark ? 'dark' : 'light'] : undefined;
+    for (const [token, color] of Object.entries({
+      accent: tint?.accent, 'accent-soft': tint?.soft, 'user-bg': tint?.user,
+      paper: tint?.paper, ground: tint?.ground, sidebar: tint?.ground,
+      'accent-ring': tint && tint.accent + '40',
+    })) {
+      if (color) document.body.style.setProperty('--bm-' + token, color);
+      else document.body.style.removeProperty('--bm-' + token);
+    }
+    document.body.className = `pal-${custom ? 'mist' : theme} ${dark ? 'dark' : 'light'}`;
+    document.body.toggleAttribute('data-duotone', !custom && themes.some(([key, , kind]) => key === theme && kind === '撞色'));
     const colors = getComputedStyle(document.body);
     if (isMobile(client.api.platform.kind)) {
       // The keyboard can pan the scroll view before WebKit paints the new viewport.
@@ -91,18 +120,16 @@ function App({ client }: { client: Client }) {
       colors.getPropertyValue('--side').trim(),
       colors.getPropertyValue('--ink').trim(),
     );
-    localStorage.setItem('palette', theme);
-
-  }, [theme, dark, darkChoice, client]);
+  }, [theme, custom, dark, darkChoice, client]);
   if (!data.home) return <Connect data={data} client={client} />;
   return (
     <Workspace
       key={data.account?.deviceId}
-      {...{ data, client, home: data.home, theme, setTheme, dark, darkChoice, setDark }}
+      {...{ data, client, home: data.home, theme, palette, setTheme, dark, darkChoice, setDark }}
     />
   );
 }
-type Props = Pick<ReturnType<typeof useUI>, 'client' | 'home' | 'theme' | 'dark' | 'darkChoice' | 'setTheme' | 'setDark'> & {
+type Props = Pick<ReturnType<typeof useUI>, 'client' | 'home' | 'theme' | 'palette' | 'dark' | 'darkChoice' | 'setTheme' | 'setDark'> & {
   data: Data;
 };
 function Workspace(props: Props) {

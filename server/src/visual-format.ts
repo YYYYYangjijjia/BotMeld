@@ -1,0 +1,183 @@
+// Format 1 is data only. Never accept raw SVG, CSS, URLs or executable templates.
+export type PackId = `pack-${string}`;
+export type Layer = { path: string; fill: string };
+export type Motion = { style: 'float' | 'bob' | 'sway'; ms: number };
+export type Shape = {
+  name: string;
+  color: string;
+  item: string;
+  body: string;
+  face?: string;
+  back: Layer[];
+  front: Layer[];
+  workerBack: Layer[];
+  workerFront: Layer[];
+};
+export type Colors = { accent: string; soft: string; paper: string; ground: string; user: string };
+export type Pack = {
+  format: 1;
+  id: PackId;
+  version: number;
+  label: string;
+} & (
+  | { type: 'shape'; shape: Shape }
+  | { type: 'item'; layers: Layer[] }
+  | { type: 'theme'; light: Colors; dark: Colors }
+  | { type: 'motion'; target: string; motion: Motion }
+);
+export type FileRef = { id: PackId; version: number; hash: string; bytes: number };
+export type Notice = { format: 1; revision: string; received: boolean };
+export type Manifest = Notice & { files: FileRef[] };
+export const byteLimit = 384 * 1024;
+export const size = (text: string) => new TextEncoder().encode(text).byteLength;
+export function requireValid(ok: unknown): asserts ok {
+  if (!ok) throw Error('invalid_visual_pack');
+}
+function fields(value: unknown, keys: string[]): asserts value is Record<string, unknown> {
+  requireValid(
+    value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      Object.keys(value).every((k) => keys.includes(k)),
+  );
+}
+const label = (s: unknown) => typeof s === 'string' && /^[\p{L}\p{N} ·_-]{1,24}$/u.test(s) && !!s.trim();
+export const isPackId = (s: unknown): s is PackId =>
+  typeof s === 'string' && /^pack-[a-z][a-z0-9-]{0,26}$/.test(s);
+const color = (s: unknown) => typeof s === 'string' && /^#[0-9a-f]{6}$/i.test(s);
+const version = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
+const hash = (s: unknown) => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
+function path(value: unknown) {
+  requireValid(typeof value === 'string' && value.length <= 2048 && /^M[\d., MLQCTSZ-]+Z$/.test(value));
+  // Absolute coordinates only. Bound command count, coordinate range and arity.
+  const ops = value.match(/[A-Z][^A-Z]*/g)!;
+  requireValid(ops.length <= 96);
+  const arity: Record<string, number> = { M: 2, L: 2, Q: 4, C: 6, T: 2, S: 4, Z: 0 };
+  for (const op of ops) {
+    const numbers = op.slice(1).trim().split(/[ ,]+/).filter(Boolean);
+    requireValid(
+      numbers.length === arity[op[0]!] &&
+        numbers.every((v) => /^-?\d{1,3}(?:\.\d{1,3})?$/.test(v) && Number(v) >= -20 && Number(v) <= 120),
+    );
+  }
+}
+function layers(value: unknown) {
+  requireValid(Array.isArray(value) && value.length <= 24);
+  for (const l of value) {
+    fields(l, ['path', 'fill']);
+    path(l.path);
+    requireValid(l.fill === 'coat' || l.fill === 'cream' || color(l.fill));
+  }
+}
+function luminance(hex: string) {
+  const channels = [1, 3, 5]
+    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+}
+function validate(p: unknown): asserts p is Pack {
+  const common = ['id', 'version', 'format', 'type', 'label'];
+  fields(p, [...common, 'shape', 'light', 'dark', 'target', 'motion', 'layers']);
+  switch (p.type) {
+    case 'theme':
+      fields(p, [...common, 'light', 'dark']);
+      for (const [i, c] of [p.light, p.dark].entries()) {
+        const keys = ['accent', 'soft', 'ground', 'paper', 'user'];
+        fields(c, keys);
+        requireValid(keys.every((k) => color(c[k])));
+        // The base palette supplies fixed light/dark inks for copy and buttons.
+        const accent = luminance(c.accent as string);
+        requireValid(i === 0 ? accent <= 0.18 : accent >= 0.25);
+        for (const k of keys.slice(1)) {
+          const background = luminance(c[k] as string);
+          requireValid(i === 0 ? background >= 0.55 : background <= 0.11);
+          requireValid((Math.max(background, accent) + 0.05) / (Math.min(background, accent) + 0.05) >= 3);
+        }
+      }
+      break;
+    case 'item':
+      fields(p, [...common, 'layers']);
+      layers(p.layers);
+      requireValid(Array.isArray(p.layers) && p.layers.length);
+      break;
+    case 'motion': {
+      fields(p, [...common, 'target', 'motion']);
+      const m = p.motion;
+      fields(m, ['style', 'ms']);
+      requireValid(
+        typeof p.target === 'string' &&
+          typeof m.style === 'string' &&
+          ['float', 'bob', 'sway'].includes(m.style) &&
+          typeof m.ms === 'number' &&
+          Number.isInteger(m.ms) &&
+          m.ms >= 1200 &&
+          m.ms <= 15000,
+      );
+      break;
+    }
+    case 'shape': {
+      fields(p, [...common, 'shape']);
+      const s = p.shape;
+      fields(s, ['name', 'color', 'item', 'body', 'face', 'back', 'front', 'workerBack', 'workerFront']);
+      requireValid(label(s.name) && color(s.color) && typeof s.item === 'string');
+      path(s.body);
+      if (s.face !== undefined) path(s.face);
+      for (const v of [s.back, s.front, s.workerBack, s.workerFront]) layers(v);
+      break;
+    }
+    default:
+      throw Error('invalid_visual_pack');
+  }
+  requireValid(p.format === 1 && isPackId(p.id) && version(p.version) && label(p.label));
+}
+export function validateCatalog(
+  input: unknown,
+  shapes: readonly string[],
+  items: readonly string[],
+): asserts input is Pack[] {
+  requireValid(Array.isArray(input) && input.length <= 64 && size(JSON.stringify(input)) <= byteLimit);
+  const ids = new Set<string>(),
+    kinds = new Set(shapes),
+    extras = new Set(items),
+    motions = new Set<string>();
+  for (const p of input) {
+    validate(p);
+    requireValid(!ids.has(p.id) && size(JSON.stringify(p)) <= 32768);
+    ids.add(p.id);
+    if (p.type === 'shape') kinds.add(p.id);
+    if (p.type === 'item') extras.add(p.id);
+  }
+  for (const p of input) {
+    if (p.type === 'shape') requireValid(extras.has(p.shape.item));
+    if (p.type === 'motion') {
+      requireValid(kinds.has(p.target) && !motions.has(p.target));
+      motions.add(p.target);
+    }
+  }
+}
+export function validateManifest(m: Manifest) {
+  requireValid(
+    m.format === 1 &&
+      hash(m.revision) &&
+      typeof m.received === 'boolean' &&
+      Array.isArray(m.files) &&
+      m.files.length <= 64,
+  );
+  let total = 2;
+  const ids = new Set<string>();
+  for (const f of m.files) {
+    requireValid(
+      isPackId(f.id) &&
+        !ids.has(f.id) &&
+        version(f.version) &&
+        hash(f.hash) &&
+        version(f.bytes) &&
+        f.bytes <= 32768,
+    );
+    ids.add(f.id);
+    total += f.bytes + Number(ids.size > 1);
+  }
+  requireValid(total <= byteLimit);
+}
+// Arrays avoid dependence on key ordering when crossing native JSON bridges.
+export const manifestData = (files: FileRef[]) => files.map((f) => [f.id, f.version, f.hash, f.bytes]);

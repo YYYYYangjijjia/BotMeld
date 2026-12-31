@@ -5,6 +5,9 @@ export const routes = {
   native: 'native',
   speech: 'speech',
   workspace: 'workspace',
+  visualFiles: 'visuals',
+  visualPack: 'visuals',
+  visualReceipt: 'visuals',
   presets: 'presets',
   savePresets: 'presets',
   timeline: 'timeline',
@@ -59,6 +62,8 @@ export const routes = {
 } as const;
 export const reads = new Set([
   'workspace',
+  'visualFiles',
+  'visualPack',
   'presets',
   'memory',
   'monitors',

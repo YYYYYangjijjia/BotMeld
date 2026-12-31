@@ -1,3 +1,4 @@
+import { watchVisuals } from './visuals.ts';
 import { takeVolcIam } from './volc-iam.ts';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
@@ -139,6 +140,7 @@ async function main() {
     Date.now,
     () => workspaceKey({ ...options, harness: undefined }),
   );
+  const stopVisuals=watchVisuals(store);
   let stopPairing: (() => void) | undefined;
   try {
     const folders = serverFolders(fileRoots, [cwd, dirname(file)], writeRoots, store.db);
@@ -188,6 +190,7 @@ async function main() {
     });
     await server.close();
   } finally {
+    stopVisuals();
     stopPairing?.();
     store.close();
   }

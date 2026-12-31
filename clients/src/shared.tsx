@@ -1,6 +1,7 @@
 import { tr, locale } from './locale.ts';
 import { copyText } from './platform.ts';
-import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { onVisualChange, visualSnapshot } from './visualStore.ts';
+import { useSyncExternalStore, type CSSProperties, memo, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   AppWindow,
   CornerDownRight,
@@ -31,7 +32,7 @@ import {
 import type { Member, Project, Prop } from './api.ts';
 import { imageFor, missingImage, pets, type Mood } from './portraits.ts';
 import { paletteRail } from './paletteRail.ts';
-import { themes, useUI } from './context.ts';
+import { themes as builtins, useUI } from './context.ts';
 
 // The serving engine owns the quota, even when it offers another engine's models.
 type EngineKey = NonNullable<Member['provider']> | 'codex';
@@ -129,9 +130,10 @@ export const Avatar = memo(function Avatar({
   prop = member?.role === 'worker' ? (member.displayTool ?? member.tool ?? 'none') : undefined,
 }: AvatarProps) {
   const {kind, color, item} = pet ?? {};
+  const packs = useSyncExternalStore(onVisualChange, visualSnapshot);
   const src = useMemo(
     () => kind && color ? imageFor({kind, color, item}, size, mood, prop) : missingImage(missingRole, size),
-    [kind, color, item, size, mood, prop, missingRole],
+    [kind, color, item, size, mood, prop, missingRole, packs],
   );
   return (
     <span className={'avatar ' + mood} style={{ width: size, height: size }} aria-hidden="true">
@@ -345,7 +347,14 @@ export function DisplayMode() {
 }
 
 export function Swatches({ layout = 'desktop' }: { layout?: 'desktop' | 'mobile' | 'settings' }) {
-  const { theme, setTheme } = useUI();
+  const { theme: base, palette: theme = base, setTheme, dark } = useUI();
+  const packs = useSyncExternalStore(onVisualChange, visualSnapshot);
+  const extra = packs.filter(p => p.type === 'theme');
+  const themes = [...builtins.map(([key,text,kind]) => [key,tr(text),kind] as const), ...extra.map(p => [p.id, p.label, '单色'] as const)];
+  const sample = (id: string) => {
+    const colors = extra.find(p => p.id === id)?.[dark ? 'dark' : 'light'];
+    return colors && { '--sample1': colors.soft, '--sample2': colors.accent } as CSSProperties;
+  };
   const floating = layout === 'desktop';
   const [expanded, expand] = useState(false);
   const [hovered, hover] = useState<number>();
@@ -355,9 +364,9 @@ export function Swatches({ layout = 'desktop' }: { layout?: 'desktop' | 'mobile'
   const rail = useRef<ReturnType<typeof paletteRail>>(undefined);
   const id = useId();
   const visible = !floating || expanded;
-  const current = themes.findIndex(([key]) => key === theme);
-  const [, label, kind = '单色'] = themes[floating && hovered != null ? hovered : current]!;
-  const name = tr(themes[current]![1]);
+  const current = Math.max(0, themes.findIndex(([key]) => key === theme));
+  const [, label, kind = '单色'] = themes[floating && hovered != null ? hovered : current] ?? themes[current]!;
+  const name = themes[current]![1];
 
   useLayoutEffect(() => {
     if (!visible) return;
@@ -367,11 +376,11 @@ export function Swatches({ layout = 'desktop' }: { layout?: 'desktop' | 'mobile'
       controls.destroy();
       rail.current = undefined;
     };
-  }, [visible]);
+  }, [visible, packs]);
 
   useLayoutEffect(() => {
     rail.current?.center(current);
-  }, [current]);
+  }, [current, packs]);
 
   useLayoutEffect(() => {
     if (!expanded) return;
@@ -407,12 +416,12 @@ export function Swatches({ layout = 'desktop' }: { layout?: 'desktop' | 'mobile'
         <button className="palette-trigger" type="button" ref={trigger} aria-expanded={expanded}
           aria-controls={id} aria-label={tr('色系') + ' · ' + name} aria-description={name}
           onClick={() => { hover(undefined); expand(!expanded); }}>
-          <i className={'sample ' + theme} /><ChevronUp size={12} />
+          <i className={'sample ' + theme} style={sample(theme)} /><ChevronUp size={12} />
         </button>
       )}
       <div className="palette-panel" ref={panel} id={id} role="group" aria-label={tr('配色')} inert={!visible}>
         <div className="palette-caption">
-          {floating ? <><strong>{tr(label)}</strong><span>{tr(kind)}</span></> :
+          {floating ? <><strong>{label}</strong><span>{tr(kind)}</span></> :
             <><strong>{layout === 'mobile' ? tr('外观') : tr('配色')}</strong>
               <span aria-live="polite">{name} · {tr(kind)}</span></>}
           {layout === 'mobile' && <DisplayMode />}
@@ -422,12 +431,12 @@ export function Swatches({ layout = 'desktop' }: { layout?: 'desktop' | 'mobile'
             onClick={() => rail.current?.advance(-1)}><ChevronLeft size={16} /></button>
           <div className="swatches" ref={strip} role="group" aria-label={tr('色系')}>
             {themes.map(([key, text], i) => (
-              <button key={key} type="button" aria-label={tr(text)} data-hint={tr(text)}
+              <button key={key} type="button" aria-label={text} data-hint={text}
                 aria-pressed={theme === key}
                 onPointerEnter={e => { if (floating && e.pointerType === 'mouse') hover(i); }}
                 onPointerLeave={() => hover(undefined)}
                 onClick={() => { if (theme === key) rail.current?.center(i); else setTheme(key); }}>
-                <i className={'sample ' + key} />
+                <i className={'sample ' + key} style={sample(key)} />
               </button>
             ))}
           </div>

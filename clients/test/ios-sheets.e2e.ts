@@ -1,3 +1,5 @@
+import { publishVisuals } from '../../server/src/visuals.ts';
+import { sampleVisuals } from '../../server/test/visual-fixture.ts';
 import { checkReturn } from './mobile-return.ts';
 import { checkCapture } from './mobile-capture.ts';
 // Run after build:ui with Playwright WebKit installed. Exercise the iOS adapter
@@ -3728,4 +3730,46 @@ test('iOS project topics start off, open inside Work and keep replies out of the
   await page.locator('main .scope[aria-pressed=true]').waitFor();
   assert.deepEqual(errors,[]);
   await page.close();
+});
+
+test('mobile visual packs catch up after sleep, acknowledge and preserve local palette choice', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  s.w.register('anna','Anna');
+  await s.chat('anna','hello');
+  await until(() => s.replies('anna').at(-1)?.status === 'complete');
+  const phone = await phoneFixture(t,s);
+  const {page,errors} = await phone(375,667,'inkrose',false);
+  const button = (name: string) => page.getByRole('button',{name,exact:true});
+  await button('我的').tap();
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-activity', {detail:false})));
+  try {
+    publishVisuals(s.store, sampleVisuals);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-activity', {detail:true})));
+    await button('浅海').waitFor();
+    assert.equal(await page.evaluate(() => document.body.className), 'pal-inkrose light');
+    await button('浅海').tap();
+    await page.waitForFunction(() => document.body.style.getPropertyValue('--bm-paper') === '#F9FFFF');
+    await page.locator('.palette-mode:visible').getByRole('button',{name:'深色'}).tap();
+    await page.waitForFunction(() => document.body.style.getPropertyValue('--bm-paper') === '#122527');
+    await until(() => s.store.db.prepare("SELECT 1 FROM meta WHERE key LIKE 'visual_receipt:%' AND value=(SELECT value FROM meta WHERE key='visual_revision')").get());
+    await page.reload();
+    await page.waitForFunction(() => document.body.style.getPropertyValue('--bm-paper') === '#F9FFFF');
+    await page.locator('.mobile-record').filter({hasText:'Anna'}).first().tap();
+    await button('更多会话操作').tap();
+    await button('成员设置').tap();
+    await button('形象工坊').tap();
+    const sheet = page.locator('.sheet-petStudio[open]');
+    await sheet.getByRole('button',{name:'晴空',exact:true}).tap();
+    assert.equal(await sheet.getByLabel('外形').inputValue(),'pack-cloud');
+    assert.equal(await sheet.getByLabel('配饰').inputValue(),'pack-gem');
+    const img=sheet.locator('.pet-stage img');
+    await img.evaluate((i:HTMLImageElement)=>i.decode());
+    assert.match(decodeURIComponent((await img.getAttribute('src'))!), /ghostFloat 3280ms/);
+    await sheet.getByRole('button',{name:'待回复',exact:true}).tap();
+    const asking = decodeURIComponent((await img.getAttribute('src'))!);
+    assert.match(asking,/pet-asking/);
+    assert.match(asking,/url\(#mouth\)/);
+    assert.deepEqual(errors,[]);
+  } finally { publishVisuals(s.store, []); }
 });

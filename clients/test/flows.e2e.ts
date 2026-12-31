@@ -1,3 +1,5 @@
+import { publishVisuals } from '../../server/src/visuals.ts';
+import { sampleVisuals } from '../../server/test/visual-fixture.ts';
 import {catalog} from '../../server/test/extension-fixture.ts';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -5698,4 +5700,29 @@ test('owner can open a host path outside the catalog without granting it to a Bo
   await button('已开放目录').click();
   await panel.getByText('Shared',{exact:true}).waitFor();
   assert.equal(await panel.getByText('Nonshared',{exact:true}).count(),0);
+});
+
+test('desktop receives visual revisions in an open studio without reconnecting', async t => {
+  const { p, sheet, button, store } = await open(t);
+  await button('成员设置').click();
+  await button('形象工坊').click();
+  await sheet.locator('.pet-stage').waitFor();
+  const cloud = button('晴空');
+  assert.equal(await cloud.count(), 0);
+  try {
+    publishVisuals(store, sampleVisuals);
+    await cloud.click();
+    const image = sheet.locator('.pet-stage img');
+    const svg = async () => decodeURIComponent((await image.getAttribute('src'))!);
+    assert.match(await svg(), /ghostFloat 3280ms/);
+    assert.match(await svg(), /#E56F77/);
+    await image.evaluate((i: HTMLImageElement) => i.decode());
+    publishVisuals(store, sampleVisuals.map(pack => pack.type === 'motion'
+      ? { ...pack, version: 2, motion: { ...pack.motion, ms: 4400 } } : pack));
+    await p.waitForFunction(() => decodeURIComponent(document.querySelector<HTMLImageElement>(
+      'dialog .pet-stage img')?.src ?? '').includes('ghostFloat 4400ms'));
+    await until(() => store.db.prepare("SELECT 1 FROM meta WHERE key LIKE 'visual_receipt:%' AND value=(SELECT value FROM meta WHERE key='visual_revision')").get());
+  } finally { publishVisuals(store, []); }
+  await cloud.waitFor({ state: 'detached' });
+  assert.doesNotMatch(decodeURIComponent((await sheet.locator('.pet-stage img').getAttribute('src'))!), /#E56F77/);
 });

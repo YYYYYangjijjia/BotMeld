@@ -1,6 +1,11 @@
 import { companions } from '../../server/src/work/companions.ts';
 import type { Mood } from './portraits.ts';
-type Kind = (typeof companions)[number]['kind'];
+import { visualSnapshot } from './visualStore.ts';
+import type { Layer } from '../../server/src/visual-format.ts';
+type Kind = string;
+export function layerPaths(layers: Layer[], coat: string) {
+  return layers.map(l => path(l.path, l.fill === 'coat' ? coat : l.fill === 'cream' ? cream : l.fill)).join('');
+}
 const group = (transform: string, svg: string) => '<g transform="' + transform + '">' + svg + '</g>';
 const mirror = (s: string) => s + '<g transform="translate(100 0) scale(-1 1)">' + s + '</g>';
 const path = (d: string, c: string, more = '') => '<path d="' + d + '" fill="' + c + '" ' + more + '/>';
@@ -78,7 +83,18 @@ function secondaryPalette(original: string, chosen: string) {
   };
 }
 export function artwork(kind: Kind, c: string, orb: boolean) {
-  const preset = companions.find((p) => p.kind === kind)!;
+  const preset = companions.find((p) => p.kind === kind);
+  if (!preset) {
+    const pack = visualSnapshot().find(p => p.id === kind);
+    if (pack?.type !== 'shape') return undefined;
+    const s = pack.shape;
+    return {
+      back: layerPaths(orb ? s.workerBack : s.back, c),
+      front: layerPaths(orb ? s.workerFront : s.front, c),
+      coat: c, body: s.body, face: s.face ?? 'M20 56Q20 32 50 37Q80 32 80 56Q80 77 50 77T20 56Z',
+      faceColor: cream, iris: '', paws: '', y: 0, narrow: false,
+    };
+  }
   const custom = preset.color !== c.toUpperCase();
   const accent = secondaryPalette(preset.color, c);
   let back = '',
