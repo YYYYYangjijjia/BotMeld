@@ -14,6 +14,7 @@ export const companions = [
   { kind: 'bear',  label: '小熊',   name: '松果', color: '#82B89D', item: 'specs' },
   { kind: 'fox',   label: '小狐',   name: '阿栗', color: '#DE7751', item: 'star' },
   { kind: 'bot',   label: '机灵球', name: '米粒', color: '#A496E6', item: 'band' },
+  { kind: 'ghost', label: '小幽灵', name: '云朵', color: '#C6C4F3', item: 'moon' },
   { kind: 'mouse', label: '小鼠',   name: '奶芋', color: '#AF91BA', item: 'bow' },
   { kind: 'owl',   label: '猫头鹰', name: '夜航', color: '#5974AB', item: 'moon' },
   { kind: 'koala', label: '考拉',   name: '青团', color: '#62B6AC', item: 'beret' },

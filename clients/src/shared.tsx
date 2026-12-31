@@ -29,7 +29,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { Member, Project, Prop } from './api.ts';
-import { imageFor, pets, type Mood } from './portraits.ts';
+import { imageFor, missingImage, pets, type Mood } from './portraits.ts';
 import { paletteRail } from './paletteRail.ts';
 import { themes, useUI } from './context.ts';
 
@@ -112,7 +112,7 @@ export function Logo({ markSize = 25, wordHeight = 16.5 }: { markSize?: number; 
     </span>
   );
 }
-type AvatarProps = { member?: Member; pet?: Member['pet']; size?: number; mood?: Mood; prop?: Prop };
+type AvatarProps = { member?: Member; missingRole?: 'bot' | 'worker'; pet?: Member['pet']; size?: number; mood?: Mood; prop?: Prop };
 export function memberMood(member?: Member): Mood {
   if (member?.needsHuman) return 'asking';
   if (member?.archived || member?.taskStatus === 'paused' || member?.taskStatus === 'pausing')
@@ -122,20 +122,21 @@ export function memberMood(member?: Member): Mood {
 }
 export const Avatar = memo(function Avatar({
   member,
-  pet = member?.pet ?? pets[0],
+  pet = member?.pet,
+  missingRole = 'bot',
   size = 32,
   mood = memberMood(member),
   prop = member?.role === 'worker' ? (member.displayTool ?? member.tool ?? 'none') : undefined,
 }: AvatarProps) {
-  const { kind, color, item } = pet;
+  const {kind, color, item} = pet ?? {};
   const src = useMemo(
-    () => imageFor({ kind, color, item }, size, mood, prop),
-    [kind, color, item, size, mood, prop],
+    () => kind && color ? imageFor({kind, color, item}, size, mood, prop) : missingImage(missingRole, size),
+    [kind, color, item, size, mood, prop, missingRole],
   );
   return (
     <span className={'avatar ' + mood} style={{ width: size, height: size }} aria-hidden="true">
       <img alt="" draggable={false} width={size} height={size} src={src} />
-      {mood === 'asking' && size < 72 && <i>!</i>}
+      {pet && mood === 'asking' && size < 72 && <i>!</i>}
     </span>
   );
 });

@@ -134,6 +134,35 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
   };
 }
 
+test('iOS delegation shows the receiving Bot until assignment and the ghost preset stays separate from system marks', async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const alice = s.cmd('home','project',{projectId:'chain',name:'Review',coordinatorName:'Alice'});
+  const bob = s.cmd(alice.sessionId,'bot',{projectId:'chain',name:'Bob',pet:{kind:'ghost',color:'#C6C4F3'}});
+  await s.chat(alice.sessionId,'hello');
+  await until(() => s.replies(alice.sessionId).at(-1)?.status === 'complete');
+  const id = s.task(alice.sessionId,'direct answer','short',{ownerId:bob.memberId});
+  await until(() => s.l.task(id).status === 'accepted');
+  assert.equal(s.l.task(id).executorId,undefined);
+  const phone = await phoneFixture(t,s);
+  const {page,errors} = await phone(393,852,'inkrose',false);
+  const button = (name: string) => page.getByRole('button',{name,exact:true});
+  await page.locator('.mobile-record').filter({hasText:'Alice'}).first().tap();
+  const row = page.locator('.milestone-info').filter({hasText:'direct answer'});
+  await row.getByText(/T-.*Bob/).waitFor();
+  assert.match(decodeURIComponent((await row.locator('img').getAttribute('src'))!), /云朵/);
+  await button('更多会话操作').tap();
+  await button('成员设置').tap();
+  await button('形象工坊').tap();
+  const sheet = page.locator('.sheet-petStudio[open]');
+  await sheet.getByRole('button',{name:'云朵',exact:true}).tap();
+  assert.equal(await sheet.getByLabel('外形').inputValue(),'ghost');
+  assert.equal(await sheet.getByLabel('配饰').inputValue(),'moon');
+  assert.equal(await sheet.locator('option[value="question"],option[value="helmet"]').count(),0);
+  await sheet.locator('.pet-stage img').evaluate(el => (el as HTMLImageElement).decode());
+  assert.deepEqual(errors,[]);
+});
+
 test('iOS Bot appearance decodes every shape and accessory combination for Bots and Workers', async t => {
   const browser = await webkit.launch({executablePath: webkit.executablePath()});
   t.after(() => browser.close());
@@ -143,6 +172,19 @@ test('iOS Bot appearance decodes every shape and accessory combination for Bots 
     globalName:'portraits', loader:{'.css':'text'},
   });
   await page.addScriptTag({content:renderer.outputFiles[0].text});
+  await page.evaluate(async () => {
+    const art = (window as unknown as {portraits:typeof import('../src/portraits.ts')}).portraits;
+    const system = [art.missingImage('bot',27), art.missingImage('worker',27)];
+    if (new Set(system).size !== 2) throw Error('missing role distinction');
+    for (const src of system) {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+    }
+    for (const pet of art.pets) {
+      if (system.includes(art.imageFor(pet,27,'idle'))) throw Error('selectable system mark');
+    }
+  });
   for (const worker of [false,true]) {
     const count = await page.evaluate(async ({items, worker}) => {
       const art = (window as unknown as {portraits:typeof import('../src/portraits.ts')}).portraits;

@@ -421,7 +421,10 @@ function Milestone({ event: e }: { event: Moment }) {
   if (!t) return null;
   const requested = e.kind === 'requested',
     completed = e.kind === 'completed';
-  const person = ui.members.find((m) => m.id === (requested ? t.executor?.id : t.ownerId));
+  // Until assignment (and for direct delivery) the accepting Bot is the counterpart.
+  const executor = requested ? t.executor : undefined;
+  const person = ui.members.find(m => m.id === (executor?.id ?? t.ownerId));
+  const counterpart = person?.name ?? executor?.name ?? (executor ? tr('未知 Worker') : tr('未知 Bot'));
   const label = requested
     ? t.executor
       ? tr('已委派')
@@ -434,14 +437,13 @@ function Milestone({ event: e }: { event: Moment }) {
   return (
     <div className="milestone">
       <button className="milestone-info" aria-haspopup="dialog" onClick={() => openTask(ui, t)}>
-        <Avatar size={27} member={person} />
+        <Avatar size={27} member={person} missingRole={executor ? 'worker' : 'bot'} />
         <span className="milestone-summary">
           <span className="clip">
             {label} · <b>{t.title}</b>
           </span>
           <small className="clip">
-            T-{t.number}
-            {person ? ' · ' + person.name : ''} · <Time at={e.at} />
+            T-{t.number} · {counterpart} · <Time at={e.at} />
           </small>
         </span>
         {requested && <span className={'job-status ' + t.status}>{taskStatusLabel(t)}</span>}

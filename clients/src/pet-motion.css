@@ -27,6 +27,14 @@
     animation: petJoy 3.6s ease-out infinite;
   }
 }
+@media (prefers-reduced-motion: no-preference) {
+  .pet-idle.ghost .pet-body {
+    animation: ghostFloat 3.8s ease-in-out var(--pet-delay, 0s) infinite;
+  }
+}
+@keyframes ghostFloat {
+  50% { transform: translateY(-3px); }
+}
 @keyframes petBlink {
   0%,
   88%,

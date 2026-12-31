@@ -50,6 +50,11 @@ test('Lead can mix independent avatar parts or update just one in a project with
   const before = l.appearance(l.bot('global'));
   const change = (pet: object, other = {}) => script(lead.sessionId, 'work_configure_bot',
     {key:'look', memberId, pet, ...other});
+  assert.deepEqual(JSON.parse(await change({kind:'ghost'})).pet, {kind:'ghost',color:'#C6C4F3',item:'moon'});
+  for (const item of ['question','helmet']) {
+    assert.equal(Object.hasOwn(catalog.items,item),false);
+    assert.match(await change({kind:'ghost',item}),/invalid_option/);
+  }
   const mixed = { kind: 'koala', color: '#91Ab02', item: 'specs' };
   assert.deepEqual(JSON.parse(await change(mixed)).pet, mixed);
   assert.deepEqual(JSON.parse(await change({color:'#030405'})).pet, {...mixed, color:'#030405'});
