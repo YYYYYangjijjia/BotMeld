@@ -1,5 +1,5 @@
 import { publishVisuals } from '../../server/src/visuals.ts';
-import { sampleVisuals } from '../../server/test/visual-fixture.ts';
+import { builtinOverrides, sampleVisuals } from '../../server/test/visual-fixture.ts';
 import { checkReturn } from './mobile-return.ts';
 import { checkCapture } from './mobile-capture.ts';
 // Run after build:ui with Playwright WebKit installed. Exercise the iOS adapter
@@ -178,7 +178,8 @@ test('iOS Bot appearance decodes every shape and accessory combination for Bots 
   t.after(() => browser.close());
   const page = await browser.newPage({viewport:{width:1050,height:1000}});
   const renderer = await build({
-    write:false, bundle:true, format:'iife', platform:'browser', entryPoints:['./src/portraits.ts'],
+    write:false, bundle:true, format:'iife', platform:'browser',
+    stdin:{resolveDir:process.cwd(),contents:"export * from './src/portraits.ts'; export { activateVisuals } from './src/visualStore.ts';"},
     globalName:'portraits', loader:{'.css':'text'},
   });
   await page.addScriptTag({content:renderer.outputFiles[0].text});
@@ -235,6 +236,34 @@ test('iOS Bot appearance decodes every shape and accessory combination for Bots 
       path:join(process.env.BM_SCREENSHOTS,worker?'worker-looks.png':'bot-looks.png'),fullPage:true,
     });
   }
+  const decoded = await page.evaluate(async ({items,packs}) => {
+    type Renderer = typeof import('../src/portraits.ts') & typeof import('../src/visualStore.ts');
+    const art = (window as unknown as {portraits: Renderer}).portraits;
+    const system = () => [art.missingImage('bot',27),art.missingImage('worker',27)].join();
+    const originals = () => art.pets.map(p=>art.imageFor(p,42,'idle')).join();
+    const marks = system(), before = originals();
+    art.activateVisuals(packs);
+    if (marks !== system()) throw Error('system mark changed');
+    let count = 0;
+    for (const pet of art.pets) for (const worker of [false,true]) {
+      await Promise.all(items.map(async item=>{
+        const img = new Image();
+        img.src = art.imageFor({...pet,item},42,'idle',worker?'none':undefined);
+        const svg=decodeURIComponent(img.src);
+        if (!svg.includes(worker?'M10 50Q50 0 90 50':'M20 80Q2 72 12 48') ||
+            !svg.includes('ghostFloat 3280ms') ||
+            svg.includes(worker?'#8765CF':'#E56F77') !== (item !== 'none')) {
+          throw Error([pet.kind,item,worker].join('/'));
+        }
+        await img.decode();
+        count++;
+      }));
+    }
+    art.activateVisuals([]);
+    if (marks !== system() || before !== originals()) throw Error('withdrawal did not restore artwork');
+    return count;
+  },{items:accessoryIds,packs:builtinOverrides()});
+  assert.equal(decoded, companions.length * accessoryIds.length * 2);
 });
 
 test('iOS member memory titles, hidden notes and search controls fit a narrow panel', async t => {
@@ -3744,10 +3773,12 @@ test('mobile visual packs catch up after sleep, acknowledge and preserve local p
   await button('我的').tap();
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-activity', {detail:false})));
   try {
-    publishVisuals(s.store, sampleVisuals);
+    publishVisuals(s.store, [...builtinOverrides().filter(p => p.type === 'theme'), ...sampleVisuals]);
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-activity', {detail:true})));
     await button('浅海').waitFor();
     assert.equal(await page.evaluate(() => document.body.className), 'pal-inkrose light');
+    assert.equal(await button('海inkrose').getAttribute('aria-pressed'),'true');
+    assert.equal(await page.evaluate(()=>document.body.style.getPropertyValue('--bm-paper')),'#F9FFFF');
     await button('浅海').tap();
     await page.waitForFunction(() => document.body.style.getPropertyValue('--bm-paper') === '#F9FFFF');
     await page.locator('.palette-mode:visible').getByRole('button',{name:'深色'}).tap();

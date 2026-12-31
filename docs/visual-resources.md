@@ -29,12 +29,35 @@ Server 读取 [shared/visual-packs.json](../shared/visual-packs.json)，默认�
 
 ### 格式 1
 
-完整约束见[两端共用校验器](../server/src/visual-format.ts)。每项使用 `pack-` 前缀的稳定 ID、正整数版本、显示名和 `format: 1`。修改时递增版本，同一 ID 保持用途稳定。整个目录上限 64 项、紧凑 JSON 384 KiB，单项 32 KiB。文件原文不超过 768 KiB。仅接受以下四类数据。
+完整约束见[两端共用校验器](../server/src/visual-format.ts)。每项使用 `pack-` 前缀的稳定 ID、正整数版本、显示名和 `format: 1`。修改时递增版本，同一 ID 保持用途稳定。整个目录上限 128 项、紧凑 JSON 384 KiB，单项 32 KiB。文件原文不超过 768 KiB。仅接受以下四类数据。
 
-- `shape` 描述 Bot 的身体、可选面部轮廓、Bot 和 Worker 各自的前后图层、毛色、名称与默认配饰。Worker 沿用球形和工具，Bot 沿用状态表情。
-- `item` 描述配饰图层。路径使用绝对坐标的 M、L、Q、C、T、S、Z，每条指令一组参数。填充只能用毛色 `coat`、奶白 `cream` 或六位十六进制颜色。
+- `shape` 描述 Bot 的身体、可选面部轮廓、Bot 和 Worker 各自的前后图层、毛色、名称与默认配饰。Worker 默认使用球形，允许用 `workerBody` 替换轮廓。Bot 和 Worker 继续由本机绘制状态表情和工具。
+- `item` 描述配饰图层。可用 `workerLayers` 单独指定 Worker 图层，省略时复用 Bot 图层，空数组表示在 Worker 上隐藏。路径使用绝对坐标的 M、L、Q、C、T、S、Z，每条指令一组参数。填充只能用毛色 `coat`、奶白 `cream` 或六位十六进制颜色。
 - `motion` 为指定形象配置空闲动画 `float`、`bob` 或 `sway`，周期 1200 至 15000 毫秒。保留工作、待回复等状态提示与减少动态效果偏好。
 - `theme` 以雾蓝为基础，分别提供日间和夜间的强调色、浅底色、纸张、背景、本人气泡五种颜色。检查亮度和对比度。危险操作等语义色固定。
+
+### 覆盖内置资源
+
+`shape`、`item`、`theme` 省略 `target` 时新增一项，填写时替换相应的内置项。包 ID 用于传输和缓存，成员、个人预设、Bot 工具、配饰引用、动效目标和本机主题选择仍使用原 ID。原有顺序不变，不会出现两个同名入口。显式设置的毛色和配饰保持不变，未指定配饰时跟随当前外形的默认值。
+
+- 可覆盖[内置目录](../server/src/work/companions.ts)中全部 24 款外形及 12 件配饰，含眼镜、耳机、眉月等特殊绘制。系统未知身份图和 `none` 永远保留。
+- [10 种配色](../server/src/visual-format.ts)都支持按原 ID 覆盖日夜两组颜色，沿用本机明暗偏好。原有主题的布局、对比色结构和安全提示继续由本机提供。
+- `motion` 必须有目标。内置形象用原 ID，新增形象用包 ID。同一个形象可以同时换外形和空闲动效。每类中同一目标只能出现一次，类型不匹配、重复或未知目标会拒绝整份更新。
+
+例如只替换「星星」，让 Bot 和 Worker 各自使用适合自身大小的轮廓。若已有其他包，应在现有数组中增改此项，移除此项即可恢复内置星星。
+
+```json
+[
+  {
+    "format": 1, "id": "pack-star-glint", "version": 1, "label": "闪星",
+    "type": "item", "target": "star",
+    "layers": [{"path": "M75 10L79 22L91 26L79 30L75 42L71 30L59 26L71 22Z", "fill": "#FFD977"}],
+    "workerLayers": [{"path": "M72 11L75 19L83 22L75 25L72 33L69 25L61 22L69 19Z", "fill": "#FFD977"}]
+  }
+]
+```
+
+内置原画继续随客户端提供。未下发覆盖时不下载重复副本。撤下覆盖后立即恢复内置资源。全量替换的测试数据见 [builtinOverrides](../server/test/visual-fixture.ts)，仅用于验收，不用于正式目录。
 
 不接收原始 SVG、CSS、脚本、文件路径或外部链接。校验摘要用于核对内容，分发身份沿用已有的配对传输。测试见 [Server](../server/test/visuals.test.ts)、[中断及恢复](../clients/test/visualSync.test.ts)、[Electron](../clients/test/flows.e2e.ts) 和 [WebKit](../clients/test/ios-sheets.e2e.ts)。
 

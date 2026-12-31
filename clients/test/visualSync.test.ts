@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { setImmediate as settle } from 'node:timers/promises';
-import { sampleVisuals } from '../../server/test/visual-fixture.ts';
+import { builtinOverrides, sampleVisuals } from '../../server/test/visual-fixture.ts';
 import { manifestData, type Pack, type Manifest, type FileRef } from '../../server/src/visual-format.ts';
 import { VisualSync } from '../src/visualSync.ts';
 
@@ -331,4 +331,28 @@ test('Server restart between files and before acknowledgement recovers the same 
   assert.equal(downloads, 4);
   assert.equal(indices, 2);
   assert.equal(active.filter((p) => p.length).length, 1);
+});
+
+test('full overrides install atomically, resume offline and roll back without changing saved IDs', async t => {
+  const {activateVisuals,visualFor}=await import('../src/visualStore.ts');
+  t.after(()=>activateVisuals([]));
+  const {sync,state}=device();
+  const all=builtinOverrides();
+  const version=manifest(all);
+  sync.update(version, 1);
+  await settle();
+  assert.deepEqual(state.acks,[version.revision]);
+  assert.equal(state.reads.length,70);
+  const restart=device(state.cache);
+  activateVisuals(restart.state.active);
+  for (const pack of all) assert.equal(visualFor(pack.type,pack.target!)?.id,pack.id);
+  assert.equal(visualFor('shape','pack-art-cat'),undefined);
+  const update=manifest(all.map(p=>p.target==='cat' && p.type==='shape' ? {...p,version:2} : p));
+  restart.sync.update(update,2);
+  await settle();
+  assert.deepEqual(restart.state.reads,['pack-art-cat']);
+  restart.sync.update(manifest([]),3);
+  await settle();
+  activateVisuals(restart.state.active);
+  for (const pack of all) assert.equal(visualFor(pack.type,pack.target!),undefined);
 });

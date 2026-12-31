@@ -218,7 +218,7 @@ export function mobilePlatform(native = registerPlugin<NativeBridge>('BotMeld'),
     if (event.kind==='updateProgress') return updates?.progress(event.percent);
     if (event.kind==='lifecycle' && event.active) updates?.resume();
     if (event.kind === 'back') {
-      const choice = kind === 'android' && typeof document !== 'undefined' && document.querySelector<HTMLDialogElement>('dialog.android-choice[open]');
+      const choice = kind === 'android' && typeof document !== 'undefined' && document.querySelector<HTMLDialogElement>('dialog.android-choice[open],dialog.coat-picker[open]');
       if (choice) return choice.close();
       if (kind === 'android' && !back?.()) void call('background');
       return;

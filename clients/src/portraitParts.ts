@@ -91,7 +91,7 @@ export function artwork(kind: Kind, c: string, orb: boolean) {
     return {
       back: layerPaths(orb ? s.workerBack : s.back, c),
       front: layerPaths(orb ? s.workerFront : s.front, c),
-      coat: c, body: s.body, face: s.face ?? 'M20 56Q20 32 50 37Q80 32 80 56Q80 77 50 77T20 56Z',
+      coat: c, body: s.body, workerBody: s.workerBody, face: s.face ?? 'M20 56Q20 32 50 37Q80 32 80 56Q80 77 50 77T20 56Z',
       faceColor: cream, iris: '', paws: '', y: 0, narrow: false,
     };
   }
@@ -339,7 +339,7 @@ export function artwork(kind: Kind, c: string, orb: boolean) {
       '" opacity=".78" stroke="#fffaf3" stroke-width="2"/>' +
       shine(28, 28);
   const narrow = kind === 'axolotl' || kind === 'tassel' || kind === 'wingcat' || kind === 'wingbear';
-  return { back, front, coat, body, face, faceColor, iris, paws, y, narrow };
+  return { back, front, workerBody: undefined, coat, body, face, faceColor, iris, paws, y, narrow };
 }
 export function coloredEye(iris: string, large: boolean, ask: boolean) {
   const r = large ? 8 : 6;

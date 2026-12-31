@@ -65,7 +65,8 @@ function App({ client }: { client: Client }) {
   const [selection, select] = useState<{ key: string; id: string }>();
   const selected = useMemo(() => selection?.key === paletteKey ? selection.id : localStorage.getItem(paletteKey),
     [selection, paletteKey]);
-  const custom = packs.find(p => p.type === 'theme' && p.id === selected);
+  const custom = packs.find(p => p.type === 'theme' && !p.target && p.id === selected);
+  const active = custom ?? packs.find(p => p.type === 'theme' && p.target === theme);
   const palette = custom?.id ?? theme;
   const setTheme = (id: Theme | PackId) => {
     const base = themes.find(([key]) => key === id);
@@ -95,11 +96,15 @@ function App({ client }: { client: Client }) {
     return () => system.removeEventListener('change', sync);
   }, []);
   useLayoutEffect(() => {
-    const tint = custom?.type === 'theme' ? custom[dark ? 'dark' : 'light'] : undefined;
+    const tint = active?.type === 'theme' ? active[dark ? 'dark' : 'light'] : undefined;
     for (const [token, color] of Object.entries({
       accent: tint?.accent, 'accent-soft': tint?.soft, 'user-bg': tint?.user,
       paper: tint?.paper, ground: tint?.ground, sidebar: tint?.ground,
       'accent-ring': tint && tint.accent + '40',
+      // Duotone palettes can otherwise keep the old button and bubble colours.
+      'text-button': tint?.accent, 'small-accent': tint?.accent,
+      'phone-action': tint?.accent, 'phone-action-ink': tint && (dark ? '#091322' : '#FFFFFF'),
+      'user-bubble': tint?.user, 'accent-ink': tint && (dark ? '#091322' : '#FFFFFF'),
     })) {
       if (color) document.body.style.setProperty('--bm-' + token, color);
       else document.body.style.removeProperty('--bm-' + token);
@@ -120,7 +125,7 @@ function App({ client }: { client: Client }) {
       colors.getPropertyValue('--side').trim(),
       colors.getPropertyValue('--ink').trim(),
     );
-  }, [theme, custom, dark, darkChoice, client]);
+  }, [theme, custom, active, dark, darkChoice, client]);
   if (!data.home) return <Connect data={data} client={client} />;
   return (
     <Workspace

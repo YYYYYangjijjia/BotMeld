@@ -1,4 +1,4 @@
-import { visualSnapshot } from './visualStore.ts';
+import { visualFor, visualSnapshot } from './visualStore.ts';
 import { layerPaths, artwork, coloredEye, expression, fabric, openMouth, safetyCap, shade, stripes } from './portraitParts.ts';
 import { tr, translated } from './locale.ts';
 import { companions, type accessories } from '../../server/src/work/companions.ts';
@@ -7,7 +7,13 @@ import { companions, type accessories } from '../../server/src/work/companions.t
 import motion from './pet-motion.css?inline';
 import type { Prop, Member } from './api.ts';
 export const feelings = translated({ idle: '休息', working: '工作', asking: '待回复', paused: '暂停', done: '完成' });
-export const pets = companions.map(p => ({ ...p, get name(){ return tr(p.name); }, get label(){ return tr(p.label); } }));
+export const pets = companions.map(p => ({
+  kind: p.kind,
+  get name(){ return visualFor('shape', p.kind)?.shape.name ?? tr(p.name); },
+  get label(){ return visualFor('shape', p.kind)?.label ?? tr(p.label); },
+  get color(){ return visualFor('shape', p.kind)?.shape.color ?? p.color; },
+  get item(){ return (visualFor('shape', p.kind)?.shape.item ?? p.item) as Accessory; },
+}));
 export const quickPets = pets.slice(0, 6);
 // Shape comes from the creator. Changing a task only changes the prop and expression.
 export const workerTools = translated({
@@ -24,7 +30,7 @@ export const workerTools = translated({
 type Accessory = NonNullable<Member['pet']['item']>;
 type Pet = { kind: string; name: string; label: string; color: string; item: Accessory };
 export function availablePets(): Pet[] {
-  return [...pets, ...visualSnapshot().filter(p => p.type === 'shape').map(packPet)];
+  return [...pets, ...visualSnapshot().filter(p => p.type === 'shape').filter(p => !p.target).map(packPet)];
 }
 function packPet(p: Extract<import('../../server/src/visual-format.ts').Pack, { type: 'shape' }>): Pet {
   return { kind: p.id, name: p.shape.name, label: p.label, color: p.shape.color, item: p.shape.item as Accessory };
@@ -34,8 +40,8 @@ export type Mood = keyof typeof feelings;
 export function presetFor(kind: string): Pet {
   const builtin = pets.find(p => p.kind === kind);
   if (builtin) return builtin;
-  const pack = visualSnapshot().find(p => p.id === kind);
-  return pack?.type === 'shape' ? packPet(pack) : pets[0];
+  const pack = visualFor('shape',kind);
+  return pack ? packPet(pack) : pets[0];
 }
 // Keep names local. Omit a shape's default accessory for compatibility with older servers.
 export function shape({ kind, color, item }: Member['pet']): Member['pet'] {
@@ -51,19 +57,23 @@ export function imageFor(pet: Member['pet'], size: number, mood: Mood, prop?: Pr
   const color = /^#[0-9a-f]{6}$/i.test(pet.color) ? pet.color : preset.color;
   const tool = prop && (Object.hasOwn(workerTools, prop) && prop !== 'auto' ? prop : 'none');
   const item = pet.item && (Object.hasOwn(accessory, pet.item) ||
-    visualSnapshot().some(p => p.id === pet.item && p.type === 'item')) ? pet.item : preset.item;
-  return svgURL(portrait({ ...preset, color, item }, size, mood, tool), preset.kind);
+    visualFor('item',pet.item)) ? pet.item : preset.item;
+  // Use the pack's own drawing identity to skip species-specific built-in
+  // details. Selection, motion and stored references keep the original ID.
+  const kind = visualFor('shape', preset.kind)?.id ?? preset.kind;
+  return svgURL(portrait({ ...preset, kind, color, item }, size, mood, tool), preset.kind);
 }
 function adornment(p: Pet) {
-  const extra = visualSnapshot().find(v => v.id === p.item);
-  return extra?.type === 'item' ? layerPaths(extra.layers, p.color) : accessory[p.item as keyof typeof accessories] ?? '';
+  const extra = visualFor('item',p.item);
+  if (extra) return layerPaths(extra.layers, p.color);
+  return p.item === 'browmoon' ? browMoon(p.kind) : accessory[p.item as keyof typeof accessories] ?? '';
 }
 function svgURL(source: string, kind?: string) {
-  const pack = kind && visualSnapshot().find(p => p.type === 'motion' && p.target === kind);
+  const pack = kind && visualFor('motion',kind);
   let style = motion;
-  if (pack && pack.type === 'motion') {
+  if (pack) {
     const key = { float: 'ghostFloat', bob: 'petIdle', sway: 'orbAskTilt' }[pack.motion.style];
-    style += '@media (prefers-reduced-motion:no-preference){.companion.pet-idle .pet-body{animation:' +
+    style += '@media (prefers-reduced-motion:no-preference){.companion.ghost.pet-idle .pet-body,.companion.pet-idle .pet-body{animation:' +
       key + ' ' + pack.motion.ms + 'ms ease-in-out infinite}}';
   }
   const svg = source
@@ -135,7 +145,7 @@ function ghostCoat(hue: string, woven = false) {
 // System marks are never Pet fields, including when using a custom coat color.
 export function missingImage(role: 'bot' | 'worker', size: number) {
   if (role === 'worker') {
-    return svgURL(workerArt({ ...presetFor('ghost'), color: '#DBE0EC', item: 'none' }, size, 'idle', 'wrench', '0s', true));
+    return svgURL(workerArt({ ...companions.find(p => p.kind === 'ghost')!, color: '#DBE0EC', item: 'none' }, size, 'idle', 'wrench', '0s', true));
   }
   const hue = '#DFDFF1';
   const mark = '<g fill="none" stroke="#697AB6" stroke-width="6.5" stroke-linecap="round"><path d="M42 7C44 -3 61 0 58 8Q57 11 50 14"/><path d="M50 21v.2"/></g>';
@@ -153,7 +163,7 @@ function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string,
     ink = '#221d38',
     hue = p.color;
   const gid = 'orb';
-  const layers = artwork(p.kind, hue, true);
+  const layers = missing ? undefined : artwork(p.kind, hue, true);
   const orbDefs = `<defs>${layers || missing ? shade : ''}
           <radialGradient id="${gid}g" cx=".34" cy=".24" r=".78">
             <stop offset="0%" stop-color="#ffffff" stop-opacity=".56"/>
@@ -187,9 +197,11 @@ function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string,
   const ear = layers?.back ?? mirror(parts[p.kind] ?? '') + (p.kind === 'deer' ? antlers : '');
   // Plump, bouncy World-of-Goo style living sphere (slightly squashed base, generous dome, no body)
   const body = missing ? 'M7 57C7 32 26 17 50 17S93 32 93 57Q93 84 75 88Q69 91 62 87Q58 86 55 89Q50 93 44 89Q40 86 36 87Q31 91 24 88Q7 83 7 57Z'
-    : p.kind === 'ghost' ? 'M8 56C8 31 27 16 50 16S92 31 92 56Q92 92 77 89Q66 83 57 90Q50 96 42 90Q36 84 22 89Q8 90 8 56Z' : 'M9 57C8 33 25 18 50 18C75 18 92 33 91 57C90 82 72 91 50 91C28 91 10 82 9 57Z';
+    : layers?.workerBody ?? (p.kind === 'ghost' ? 'M8 56C8 31 27 16 50 16S92 31 92 56Q92 92 77 89Q66 83 57 90Q50 96 42 90Q36 84 22 89Q8 90 8 56Z' : 'M9 57C8 33 25 18 50 18C75 18 92 33 91 57C90 82 72 91 50 91C28 91 10 82 9 57Z');
   // Leave the eyes clear at sidebar size and reserve the bottom right for the task tool.
+  const customItem = visualFor('item',p.item);
   const ornament =
+    customItem ? layerPaths(customItem.workerLayers ?? customItem.layers, hue) :
     p.item === 'browmoon' ? browMoon(p.kind, true) :
     p.item === 'specs'
       ? ''
@@ -199,7 +211,7 @@ function workerArt(p: Pet, sz: number, pose: Mood, tool: Tool, petDelay: string,
           ? '<path d="M14 42Q19 15 50 15Q81 15 86 42" stroke="#3e4b7a" stroke-opacity=".7" fill="none" stroke-width="4.2" stroke-linecap="round"/>'
           : `<g transform="translate(0 -4)">${adornment(p)}</g>`;
   const spectacles =
-    !small && p.item === 'specs'
+    !customItem && !small && p.item === 'specs'
       ? `<g fill="none" stroke="#383253" stroke-width="2.6">${mirror('<circle cx="33" cy="48" r="17"/>')}</g>`
       : '';
   // Lively eye gaze offsets per pose & species
@@ -370,7 +382,7 @@ function portrait(p: Pet, size: number, mood: Mood, worker?: Tool) {
         ${layers || p.kind === 'ghost' ? expression(p.kind,mood) : muzzle(p.kind) || (ask ? openMouth : `<path d="M44 62Q47 67 50 62Q53 67 56 62" fill="none" stroke="${ink}" stroke-linecap="round" stroke-width="2.3"/>`)}
         ${['cat','fox','mouse'].includes(p.kind) ? mirror('<path d="M21 60L10 58M21 64L11 67" stroke="#583f42" stroke-width="1.6" stroke-linecap="round"/>') : ''}
         </g>${layers ? layers.front : p.kind === 'ghost' ? '' : mirror('<ellipse cx="33" cy="85" rx="11" ry="8" stroke="#222139" stroke-opacity=".13"/><ellipse cx="33" cy="82" rx="6" ry="3" fill="white" opacity=".32"/>')}
-        ${p.item === 'browmoon' ? browMoon(p.kind) : adornment(p)}</g><g class="pet-prop">${prop}</g></svg>`;
+        ${adornment(p)}</g><g class="pet-prop">${prop}</g></svg>`;
 }
 function crownFanPaths(stroke = '#fff7ed', sw = 1.1) {
   return (

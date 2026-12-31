@@ -9,9 +9,10 @@ import { Store } from '../src/store.ts';
 import { Runtime, workspaceKey } from '../src/runtime.ts';
 import { listen } from '../src/http.ts';
 import { botPet } from '../src/work/model.ts';
-import { publishVisuals, visualFiles, visualManifest, watchVisuals } from '../src/visuals.ts';
 import { fixture, until } from './util.ts';
-import { sampleVisuals as packs } from './visual-fixture.ts';
+import { sampleVisuals as packs, builtinOverrides } from './visual-fixture.ts';
+import { studio, publishVisuals, visualFiles, visualManifest, watchVisuals } from '../src/visuals.ts';
+import { petCatalog } from '../src/work/companions.ts';
 const opts = { launch: fixture };
 test('visual distribution authenticates downloads and isolates idempotent receipts without event loops', async (t) => {
   const store = new Store(':memory:', workspaceKey(opts)),
@@ -43,7 +44,9 @@ test('visual distribution authenticates downloads and isolates idempotent receip
   for (const f of files) {
     const url = root + '/visuals?id=' + f.id + '&hash=' + f.hash;
     assert.equal((await fetch(url)).status, 401);
-    const { text } = (await (await fetch(url, { headers })).json()) as { text: string };
+    const { text } = (await (await fetch(url, { headers })).json()) as {
+      text: string;
+    };
     assert.equal(Buffer.byteLength(text), f.bytes);
     assert.equal(createHash('sha256').update(text).digest('hex'), f.hash);
     assert.deepEqual(
@@ -109,7 +112,13 @@ test('hot reload and restart retain the last valid collection across invalid wri
     [
       {
         ...packs[3],
-        light: { accent: '#FFFFFF', paper: '#FFFFFF', ground: '#FFFFFF', user: '#FFFFFF', soft: '#FFFFFF' },
+        light: {
+          accent: '#FFFFFF',
+          paper: '#FFFFFF',
+          ground: '#FFFFFF',
+          user: '#FFFFFF',
+          soft: '#FFFFFF',
+        },
       },
     ],
   ]) {
@@ -117,4 +126,38 @@ test('hot reload and restart retain the last valid collection across invalid wri
     assert.equal(visualFiles(visualManifest(store, 'other').revision).files.length, 4);
   }
   assert.equal(store.latest(), 1);
+});
+
+test('all built-ins can be replaced together without adding aliases or changing saved IDs', (t) => {
+  const store = new Store(':memory:', workspaceKey(opts));
+  t.after(() => {
+    publishVisuals(store, []);
+    store.close();
+  });
+  const full = builtinOverrides();
+  publishVisuals(store, full);
+  assert.equal(studio.refs.length, 70);
+  assert.deepEqual(studio.pets, petCatalog);
+  for (const kind of petCatalog.kinds) {
+    assert.equal(botPet({ kind }).color, '#85CBDF');
+    assert.equal(studio.shapes.find((s) => s.kind === kind)?.label, '新' + kind);
+  }
+  assert.throws(() => botPet({ kind: 'pack-art-cat' }));
+  assert.equal(studio.items.leaf, '新leaf');
+  const revision = studio.revision;
+  for (const invalid of [
+    { ...packs[0], target: 'ghost' },
+    { ...packs[1], target: 'none' },
+    { ...packs[1], target: 'cat' },
+    { ...packs[3], target: 'absent' },
+    { ...packs[3], target: null },
+    { ...packs[1], workerLayers: [{ path: '<script>', fill: 'coat' }] },
+    { ...packs[2], target: 'pack-art-ghost' },
+  ]) {
+    assert.throws(() => publishVisuals(store, [...full, invalid]), /invalid_visual_pack/);
+    assert.equal(studio.revision, revision);
+  }
+  publishVisuals(store, []);
+  assert.deepEqual(studio.pets, petCatalog);
+  assert.equal(botPet({ kind: 'cat' }).color, '#EF915E');
 });

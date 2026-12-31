@@ -3,7 +3,8 @@ import { tr } from './locale.ts';
 import { accessories, accessoryIds } from '../../server/src/work/companions.ts';
 import { onVisualChange, visualSnapshot } from './visualStore.ts';
 import { useSyncExternalStore, useRef, useState, type CSSProperties } from 'react';
-import { Palette, Pipette, RotateCcw, Trash2 } from 'lucide-react';
+import { CoatPicker } from './CoatPicker.tsx';
+import { Palette, RotateCcw, Trash2 } from 'lucide-react';
 import type { Member, Prop } from './api.ts';
 import { type Sheet, useAction, useUI } from './context.ts';
 import { feelings, availablePets, quickPets, presetFor, samePet, shape, type Mood } from './portraits.ts';
@@ -12,10 +13,10 @@ import { Avatar, Field, Icon } from './shared.tsx';
 import './pet-studio.css';
 
 type Pet = Member['pet'];
-const colors = [...quickPets.map((p) => p.color), '#F2C35A', '#6EC8C5'];
 
 export function Appearance({ pet, set, prop }: { pet: Pet; set: (pet: Pet) => void; prop?: Prop }) {
   const { open } = useUI();
+  useSyncExternalStore(onVisualChange, visualSnapshot);
   return (
     <div className="appearance">
       {quickPets.map((p) => (
@@ -30,15 +31,7 @@ export function Appearance({ pet, set, prop }: { pet: Pet; set: (pet: Pet) => vo
           <Avatar pet={p} prop={prop} size={36} />
         </button>
       ))}
-      <label className="tint" data-hint={tr("自定义颜色")}>
-        <span style={{ backgroundColor: pet.color }} />
-        <input
-          type="color"
-          aria-label={tr("头像颜色")}
-          value={pet.color}
-          onChange={(e) => set({ ...pet, color: e.target.value })}
-        />
-      </label>
+      <CoatPicker pet={pet} prop={prop} change={color => set({ ...pet, color })} />
       <button
         type="button"
         className="studio-trigger link"
@@ -62,14 +55,15 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
   const saved = data.presets.pets ?? [];
   const catalog = home.petCatalog;
   const packs = useSyncExternalStore(onVisualChange, visualSnapshot);
+  const colors = [...new Set([...quickPets.map(p => p.color.toUpperCase()), '#F2C35A', '#6EC8C5'])];
   const items = packs.filter(p => p.type === 'item');
   const labels: Record<string, string> = {
     ...Object.fromEntries(Object.entries(accessories).map(([key, text]) => [key, tr(text)])),
-    ...Object.fromEntries(items.map(p => [p.id, p.label])),
+    ...Object.fromEntries(items.map(p => [p.target ?? p.id, p.label])),
   };
   const animals = catalog ? availablePets().filter(p => catalog.kinds.includes(p.kind)) : quickPets;
   const extras = catalog
-    ? [...accessoryIds, ...items.map(p => p.id)].filter(id => catalog.items.includes(id))
+    ? [...accessoryIds, ...items.filter(p => !p.target).map(p => p.id)].filter(id => catalog.items.includes(id))
     : accessoryIds.slice(0, 6);
   const library = [...animals, ...saved];
   const match =
@@ -220,17 +214,7 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
                   <span style={{ backgroundColor: color }} />
                 </button>
               ))}
-              <label className="tint" data-hint={tr("自选颜色")}>
-                <Pipette size={15} />
-                <span style={{ backgroundColor: draft.color }} />
-                <code>{draft.color.toUpperCase()}</code>
-                <input
-                  type="color"
-                  aria-label={tr("自选颜色")}
-                  value={draft.color}
-                  onChange={(e) => change({ color: e.target.value })}
-                />
-              </label>
+              <CoatPicker pet={draft} mood={mood} prop={prop} change={color => change({ color })} />
             </div>
           </div>
           <form

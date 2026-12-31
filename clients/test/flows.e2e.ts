@@ -1,5 +1,5 @@
 import { publishVisuals } from '../../server/src/visuals.ts';
-import { sampleVisuals } from '../../server/test/visual-fixture.ts';
+import { builtinOverrides, sampleVisuals } from '../../server/test/visual-fixture.ts';
 import {catalog} from '../../server/test/extension-fixture.ts';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -1088,7 +1088,7 @@ test(
   'pet studio previews, saves a copy, applies only on submit and restores Worker inheritance',
   { timeout: 40000 },
   async (t) => {
-    const { p, sheet, button, mark, closed, sid, l, shot, size } = await open(t);
+    const { p, sheet, button, mark, closed, sid, l, shot, size, store } = await open(t);
     const openStudio = async () => {
       await button('形象工坊').click();
       // The outgoing quick picker contains the same named presets.
@@ -1151,6 +1151,18 @@ test(
     await openStudio();
     await sheet.locator('.pet-poses').getByRole('button', { name: '工作' }).click();
     await shot('pet-studio-worker');
+    const originalWorker = await draft();
+    try {
+      publishVisuals(store, builtinOverrides().filter(p=>p.target==='bear'||p.target==='bloom'));
+      await sheet.getByRole('button',{name:'云bear'}).waitFor();
+      const updated=decodeURIComponent((await draft())!);
+      assert.match(updated, /M10 50Q50 0 90 50Q50 110 10 50Z/);
+      assert.match(updated, /#8765CF/);
+      assert.match(updated, /#6EC8C5/);
+      assert.match(updated, /data-tool="lens"/);
+    } finally {publishVisuals(store, []);}
+    await sheet.getByRole('button',{name:'松果'}).waitFor();
+    assert.equal(await draft(), originalWorker);
     await button('取消').click();
     assert.equal(await sheet.getByRole('checkbox', { name: /跟随 Alice/ }).isChecked(), true);
     await button('创建 Worker').click();
@@ -5710,7 +5722,18 @@ test('desktop receives visual revisions in an open studio without reconnecting',
   const cloud = button('晴空');
   assert.equal(await cloud.count(), 0);
   try {
-    publishVisuals(store, sampleVisuals);
+    publishVisuals(store, [...builtinOverrides(), ...sampleVisuals]);
+    await cloud.waitFor();
+    const cat = button('云cat');
+    await cat.click();
+    await p.waitForFunction(() => decodeURIComponent(document.querySelector<HTMLImageElement>(
+      'dialog .pet-stage img')?.src ?? '').includes('#E56F77'));
+    assert.equal(await sheet.getByLabel('外形').inputValue(), 'cat');
+    assert.equal(await sheet.getByLabel('配饰').inputValue(), 'leaf');
+    assert.equal(await sheet.getByLabel('外形').locator('option').count(), 25);
+    assert.equal(await sheet.getByLabel('配饰').locator('option').count(), 14);
+    assert.equal(await sheet.locator('.pet-shelf img').evaluateAll(nodes =>
+      nodes.filter(node=>decodeURIComponent((node as HTMLImageElement).src).includes('ghostFloat 3280ms')).length),25);
     await cloud.click();
     const image = sheet.locator('.pet-stage img');
     const svg = async () => decodeURIComponent((await image.getAttribute('src'))!);

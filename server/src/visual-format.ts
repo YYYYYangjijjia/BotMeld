@@ -1,4 +1,18 @@
 // Format 1 is data only. Never accept raw SVG, CSS, URLs or executable templates.
+export const themes = [
+  ['mist', '雾蓝'],
+  ['warm', '暖陶'],
+  ['astral', '星砚雅青'],
+  ['graphite', '墨韵白'],
+  ['rose', '绯樱砚'],
+  ['wisteria', '紫藤雾'],
+  ['yuzu', '暮紫青柠', '撞色'],
+  ['jade', '石绿鎏金', '撞色'],
+  ['berry', '莓粉青柠', '撞色'],
+  ['inkrose', '烟粉墨银', '撞色'],
+] as const;
+// One complete set of overrides, motions and extensions still shares the byte budget.
+const maxFiles = 128;
 export type PackId = `pack-${string}`;
 export type Layer = { path: string; fill: string };
 export type Motion = { style: 'float' | 'bob' | 'sway'; ms: number };
@@ -7,25 +21,37 @@ export type Shape = {
   color: string;
   item: string;
   body: string;
+  workerBody?: string;
   face?: string;
   back: Layer[];
   front: Layer[];
   workerBack: Layer[];
   workerFront: Layer[];
 };
-export type Colors = { accent: string; soft: string; paper: string; ground: string; user: string };
+export type Colors = {
+  accent: string;
+  soft: string;
+  paper: string;
+  ground: string;
+  user: string;
+};
 export type Pack = {
   format: 1;
   id: PackId;
   version: number;
   label: string;
 } & (
-  | { type: 'shape'; shape: Shape }
-  | { type: 'item'; layers: Layer[] }
-  | { type: 'theme'; light: Colors; dark: Colors }
+  | { type: 'shape'; target?: string; shape: Shape }
+  | { type: 'item'; target?: string; layers: Layer[]; workerLayers?: Layer[] }
+  | { type: 'theme'; target?: string; light: Colors; dark: Colors }
   | { type: 'motion'; target: string; motion: Motion }
 );
-export type FileRef = { id: PackId; version: number; hash: string; bytes: number };
+export type FileRef = {
+  id: PackId;
+  version: number;
+  hash: string;
+  bytes: number;
+};
 export type Notice = { format: 1; revision: string; received: boolean };
 export type Manifest = Notice & { files: FileRef[] };
 export const byteLimit = 384 * 1024;
@@ -52,7 +78,15 @@ function path(value: unknown) {
   // Absolute coordinates only. Bound command count, coordinate range and arity.
   const ops = value.match(/[A-Z][^A-Z]*/g)!;
   requireValid(ops.length <= 96);
-  const arity: Record<string, number> = { M: 2, L: 2, Q: 4, C: 6, T: 2, S: 4, Z: 0 };
+  const arity: Record<string, number> = {
+    M: 2,
+    L: 2,
+    Q: 4,
+    C: 6,
+    T: 2,
+    S: 4,
+    Z: 0,
+  };
   for (const op of ops) {
     const numbers = op.slice(1).trim().split(/[ ,]+/).filter(Boolean);
     requireValid(
@@ -76,8 +110,8 @@ function luminance(hex: string) {
   return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
 }
 function validate(p: unknown): asserts p is Pack {
-  const common = ['id', 'version', 'format', 'type', 'label'];
-  fields(p, [...common, 'shape', 'light', 'dark', 'target', 'motion', 'layers']);
+  const common = ['id', 'version', 'format', 'type', 'label', 'target'];
+  fields(p, [...common, 'shape', 'light', 'dark', 'motion', 'layers', 'workerLayers']);
   switch (p.type) {
     case 'theme':
       fields(p, [...common, 'light', 'dark']);
@@ -96,12 +130,13 @@ function validate(p: unknown): asserts p is Pack {
       }
       break;
     case 'item':
-      fields(p, [...common, 'layers']);
+      fields(p, [...common, 'layers', 'workerLayers']);
+      if (p.workerLayers !== undefined) layers(p.workerLayers);
       layers(p.layers);
       requireValid(Array.isArray(p.layers) && p.layers.length);
       break;
     case 'motion': {
-      fields(p, [...common, 'target', 'motion']);
+      fields(p, [...common, 'motion']);
       const m = p.motion;
       fields(m, ['style', 'ms']);
       requireValid(
@@ -118,9 +153,21 @@ function validate(p: unknown): asserts p is Pack {
     case 'shape': {
       fields(p, [...common, 'shape']);
       const s = p.shape;
-      fields(s, ['name', 'color', 'item', 'body', 'face', 'back', 'front', 'workerBack', 'workerFront']);
+      fields(s, [
+        'name',
+        'color',
+        'item',
+        'body',
+        'workerBody',
+        'face',
+        'back',
+        'front',
+        'workerBack',
+        'workerFront',
+      ]);
       requireValid(label(s.name) && color(s.color) && typeof s.item === 'string');
       path(s.body);
+      if (s.workerBody !== undefined) path(s.workerBody);
       if (s.face !== undefined) path(s.face);
       for (const v of [s.back, s.front, s.workerBack, s.workerFront]) layers(v);
       break;
@@ -135,24 +182,30 @@ export function validateCatalog(
   shapes: readonly string[],
   items: readonly string[],
 ): asserts input is Pack[] {
-  requireValid(Array.isArray(input) && input.length <= 64 && size(JSON.stringify(input)) <= byteLimit);
+  requireValid(Array.isArray(input) && input.length <= maxFiles && size(JSON.stringify(input)) <= byteLimit);
   const ids = new Set<string>(),
     kinds = new Set(shapes),
     extras = new Set(items),
-    motions = new Set<string>();
+    targets = new Set<string>();
   for (const p of input) {
     validate(p);
     requireValid(!ids.has(p.id) && size(JSON.stringify(p)) <= 32768);
     ids.add(p.id);
-    if (p.type === 'shape') kinds.add(p.id);
-    if (p.type === 'item') extras.add(p.id);
+    if (p.target !== undefined) {
+      const key = p.type + ':' + p.target;
+      requireValid(typeof p.target === 'string' && !targets.has(key));
+      targets.add(key);
+      if (p.type === 'shape') requireValid(shapes.includes(p.target));
+      if (p.type === 'item') requireValid(p.target !== 'none' && items.includes(p.target));
+      if (p.type === 'theme') requireValid(themes.some(([id]) => id === p.target));
+    } else {
+      if (p.type === 'shape') kinds.add(p.id);
+      if (p.type === 'item') extras.add(p.id);
+    }
   }
   for (const p of input) {
     if (p.type === 'shape') requireValid(extras.has(p.shape.item));
-    if (p.type === 'motion') {
-      requireValid(kinds.has(p.target) && !motions.has(p.target));
-      motions.add(p.target);
-    }
+    if (p.type === 'motion') requireValid(kinds.has(p.target));
   }
 }
 export function validateManifest(m: Manifest) {
@@ -161,7 +214,7 @@ export function validateManifest(m: Manifest) {
       hash(m.revision) &&
       typeof m.received === 'boolean' &&
       Array.isArray(m.files) &&
-      m.files.length <= 64,
+      m.files.length <= maxFiles,
   );
   let total = 2;
   const ids = new Set<string>();

@@ -350,9 +350,12 @@ export function Swatches({ layout = 'desktop' }: { layout?: 'desktop' | 'mobile'
   const { theme: base, palette: theme = base, setTheme, dark } = useUI();
   const packs = useSyncExternalStore(onVisualChange, visualSnapshot);
   const extra = packs.filter(p => p.type === 'theme');
-  const themes = [...builtins.map(([key,text,kind]) => [key,tr(text),kind] as const), ...extra.map(p => [p.id, p.label, '单色'] as const)];
+  const themes = [
+    ...builtins.map(([key,text,kind]) => [key,extra.find(p => p.target === key)?.label ?? tr(text),kind] as const),
+    ...extra.filter(p => !p.target).map(p => [p.id, p.label, '单色'] as const),
+  ];
   const sample = (id: string) => {
-    const colors = extra.find(p => p.id === id)?.[dark ? 'dark' : 'light'];
+    const colors = extra.find(p => (p.target ?? p.id) === id)?.[dark ? 'dark' : 'light'];
     return colors && { '--sample1': colors.soft, '--sample2': colors.accent } as CSSProperties;
   };
   const floating = layout === 'desktop';

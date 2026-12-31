@@ -8,12 +8,25 @@ import type { Store } from './store.ts';
 
 function catalog(input: unknown) {
   validateCatalog(input, petCatalog.kinds, petCatalog.items);
-  const shapes: { kind: string; label: string; color: string; item: Accessory }[] = [...companions];
+  const shapes: {
+    kind: string;
+    label: string;
+    color: string;
+    item: Accessory;
+  }[] = [...companions];
   const items: Record<string, string> = { ...accessories };
   const files = input.map((p) => {
-    if (p.type === 'shape')
-      shapes.push({ kind: p.id, label: p.label, color: p.shape.color, item: p.shape.item as Accessory });
-    if (p.type === 'item') items[p.id] = p.label;
+    if (p.type === 'shape') {
+      const shape = {
+        kind: p.target ?? p.id,
+        label: p.label,
+        color: p.shape.color,
+        item: p.shape.item as Accessory,
+      };
+      if (p.target) shapes[shapes.findIndex((s) => s.kind === p.target)] = shape;
+      else shapes.push(shape);
+    }
+    if (p.type === 'item') items[p.target ?? p.id] = p.label;
     const text = JSON.stringify(p);
     const hash = createHash('sha256').update(text).digest('hex');
     return { id: p.id, version: p.version, bytes: size(text), hash, text };
@@ -25,7 +38,10 @@ function catalog(input: unknown) {
     files,
     refs,
     revision: digest(manifestData(refs)),
-    pets: { kinds: shapes.map((p) => p.kind), items: Object.keys(items) as Accessory[] },
+    pets: {
+      kinds: shapes.map((p) => p.kind),
+      items: Object.keys(items) as Accessory[],
+    },
   };
 }
 
@@ -43,7 +59,10 @@ export function publishVisuals(store: Store, input: unknown) {
       store.db
         .prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('visual_collection',?)")
         .run(JSON.stringify(input));
-      store.append('server', { type: 'session.visuals', revision: next.revision });
+      store.append('server', {
+        type: 'session.visuals',
+        revision: next.revision,
+      });
     });
   }
   studio = next;

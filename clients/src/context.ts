@@ -1,3 +1,4 @@
+import { themes } from '../../server/src/visual-format.ts';
 import { tr, translated } from './locale.ts';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { Client, Data } from './client.ts';
@@ -132,12 +133,7 @@ export type Sheet =
   | { kind: 'cacheManager' }
   | { kind: 'cache'; sid?: string }
   | { kind: 'attachment'; file: import('./files.ts').Part };
-export const themes = [
-  ['mist', '雾蓝'], ['warm', '暖陶'], ['astral', '星砚雅青'],
-  ['graphite', '墨韵白'], ['rose', '绯樱砚'], ['wisteria', '紫藤雾'],
-  ['yuzu', '暮紫青柠', '撞色'], ['jade', '石绿鎏金', '撞色'],
-  ['berry', '莓粉青柠', '撞色'], ['inkrose', '烟粉墨银', '撞色'],
-] as const;
+export { themes };
 export type Theme = typeof themes[number][0];
 type Workspace = {
   phone: boolean;

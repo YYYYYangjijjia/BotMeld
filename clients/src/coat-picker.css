@@ -1,0 +1,156 @@
+.pet-tones button.tint {
+  flex: none;
+  aspect-ratio: auto;
+}
+.pet-tones button.tint span {
+  width: 18px;
+}
+dialog.coat-picker {
+  position: fixed;
+  inset: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+  margin: auto;
+  width: min(344px, calc(100vw - 28px));
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  padding: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line2);
+  border-radius: 26px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--raised);
+  user-select: none;
+}
+.coat-picker::backdrop {
+  background: rgb(13 12 25 / 0.36);
+}
+.coat-content {
+  padding: 16px 18px 18px;
+  display: grid;
+  gap: 16px;
+}
+.coat-preview,
+.coat-comparison,
+.coat-swatches,
+.coat-actions {
+  display: flex;
+  align-items: center;
+}
+.coat-preview {
+  gap: 10px;
+}
+.coat-preview .avatar {
+  background: radial-gradient(closest-side, var(--soft), transparent);
+}
+.coat-preview strong {
+  font-size: 17px;
+}
+.coat-preview button {
+  margin-left: auto;
+  color: var(--dim);
+  width: 40px;
+  height: 44px;
+}
+.coat-comparison {
+  gap: 6px;
+  margin-top: 7px;
+  color: var(--dim);
+}
+.coat-comparison code {
+  font: 13px var(--code);
+  margin-left: 2px;
+}
+.coat-comparison i,
+.coat-swatches i {
+  display: block;
+  border-radius: 50%;
+  width: 21px;
+  aspect-ratio: 1;
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+.coat-wheel {
+  width: min(254px, 100%, 43dvh);
+  min-width: 190px;
+  aspect-ratio: 1;
+  position: relative;
+  margin: auto;
+  touch-action: none;
+}
+.coat-wheel input[type='range'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+.coat-ring,
+.coat-square {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+.coat-ring {
+  border-radius: 50%;
+  background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
+}
+.coat-ring::before {
+  content: '';
+  position: absolute;
+  inset: 12%;
+  border-radius: 50%;
+  background: var(--paper);
+}
+.coat-square {
+  inset: 24%;
+  border-radius: 12px;
+  background-image: linear-gradient(transparent, #000), linear-gradient(90deg, #fff, transparent);
+}
+.coat-wheel:has(input:first-of-type:focus-visible) .coat-ring,
+.coat-wheel:has(input:not(:first-of-type):focus-visible) .coat-square {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+.coat-wheel i {
+  width: 20px;
+  height: 20px;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 3px solid white;
+  box-shadow:
+    0 1px 5px #15152570,
+    inset 0 0 2px #15152580;
+  pointer-events: none;
+}
+.coat-swatches button {
+  flex: 1;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.coat-swatches i {
+  width: min(26px, 7vw);
+}
+.coat-swatches button[aria-pressed='true'] { background:transparent; }
+.coat-swatches button[aria-pressed='true'] i {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.coat-actions {
+  gap: 12px;
+}
+dialog.coat-picker .coat-actions button {
+  flex: 1;
+  min-height: 44px;
+}
+@media (max-height: 570px) {
+  .coat-content {
+    gap: 8px;
+    padding: 10px 14px;
+  }
+  .coat-wheel {
+    width: 190px;
+  }
+}
