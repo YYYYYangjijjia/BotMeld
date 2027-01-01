@@ -2940,6 +2940,7 @@ test('session recovery keeps chat available and separates retry, recheck and con
   await read('ping').getByText('服务器已接收').waitFor();
   await notice.getByText('已保存 1 条，等待投递').waitFor();
   assert.doesNotMatch(await p.locator('.chat').innerText(), /需核对|条待投递|RPC|thread_busy/);
+  await p.locator('.queue-preview').filter({hasText:'ping'}).waitFor();
   assert.equal(await button('核对结果').count(), 0);
   await shot('recovery-wait');
   const toggle = button('恢复详情');

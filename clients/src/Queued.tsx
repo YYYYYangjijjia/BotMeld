@@ -42,7 +42,7 @@ export function QueueButton({session}:{session:Session}) {
     types[value?.phase??''] || tr('查看详情');
   return <button type="button" className="queue-preview" onClick={()=>open({kind:'queue',sessionId:session.id})}>
     <ListClock size={16} />
-    <b>{entries.length} {tr('条待投递')}</b>
+    {!session.recovery && !session.review && <b>{entries.length} {tr('条待投递')}</b>}
     <span className="clip">{preview.slice(0,180)}</span>
     <ChevronRight size={15}/>
   </button>;
