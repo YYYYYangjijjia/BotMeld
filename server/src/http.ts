@@ -37,7 +37,7 @@ const queries = new Map<string, string[]>([
   ['/v1/work/reminders', ['botId', 'before', 'preview']],
   ['/v1/board', ['memberId', 'projectId', 'after']],
   ['/v1/board/inbox', ['memberId', 'after']],
-  ['/v1/inbox', ['after','messages']],
+  ['/v1/inbox', ['after','messages','open']],
   ['/v1/device-actions', ['after', 'capability']],
   ['/v1/requests', ['sessionId', 'projectId', 'scope', 'after', 'taskId', 'requestId', 'from', 'until']],
 ]);
@@ -190,8 +190,9 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       const after = () => number(searchParams.get('after'), 0);
       if (pathname === '/v1/inbox') {
         const mode = searchParams.get('messages');
-        if (mode !== null && mode !== '1') throw new Fault('invalid_query', 400);
-        return json(response, 200, app.inbox.page(peer.id, after(), mode === '1'));
+        const open = searchParams.get('open');
+        if ((mode !== null && mode !== '1') || (open !== null && open !== '1')) throw new Fault('invalid_query', 400);
+        return json(response, 200, app.inbox.page(peer.id, after(), mode === '1', open === '1'));
       }
       if (pathname === '/v1/device-actions')
         return json(

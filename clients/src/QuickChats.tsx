@@ -109,10 +109,9 @@ export function MarkUnread({ member: m, done }: { member: Member; done?: () => v
 }
 
 export function ContactMenu({ member: m }: { member: Member }) {
-  const { api, back, online, home } = useUI();
+  const { client, back, online, home } = useUI();
   const nested = m.scope.kind === 'project' &&
     home.projects.some(p => p.id === m.scope.id && p.coordinatorId !== m.id);
-  const { busy, run } = useAction();
   return (
     <section className="form">
       <h3 className="clip">{m.name}</h3>
@@ -122,12 +121,12 @@ export function ContactMenu({ member: m }: { member: Member }) {
         icon={m.pinned ? PinOff : Pin}
         titleText={nested ? (m.pinned ? tr('取消项目内置顶') : tr('在项目内置顶'))
           : (m.pinned ? tr('取消置顶') : tr('置顶'))}
-        disabled={!online || busy}
+        disabled={!online}
         tail={null}
-        onClick={() => void run(async () => {
-          await api.post('work', { kind: 'pinConversation', sessionId: m.sessionId, pinned: !m.pinned });
+        onClick={() => {
+          void client.pinConversation(m.sessionId, !m.pinned);
           back();
-        })}
+        }}
       />}
     </section>
   );

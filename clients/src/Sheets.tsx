@@ -289,7 +289,7 @@ function Mail({ item: i }: { item: Attention }) {
     ? knownReason(i.reason) : i.reason;
   const m = members.find((m) => m.sessionId === i.sessionId);
   const monitor = useMonitors().items.find((t) => t.id === i.monitorId);
-  const { busy, run } = useAction();
+  const { busy, run } = useAction(false);
   const mark = async () => {
     if (i.readAt) return;
     await client.markInbox([i]);
@@ -376,7 +376,7 @@ function Past({ read }: { read: Attention[] }) {
 
 function Inbox() {
   const { home, pending, data, client, online, open, say } = useUI();
-  const { busy, run } = useAction();
+  const { busy, run } = useAction(false);
   const [history, past] = useState(false);
   const proposals = data.account?.manage && !!home.protectedServices?.pending;
   const items = data.inbox.filter(i => !i.requestId);

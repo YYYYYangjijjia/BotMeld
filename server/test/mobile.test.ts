@@ -123,11 +123,16 @@ test('shared read watermark, isolated preferences and per-device claims across W
   assert.deepEqual(await read(first.revision), { read: 1 });
   assert.deepEqual(await read(first.revision), { read: 0 });
   assert.equal((await card(pc.c)).unreadCount, 1);
+  const live = await request<ReturnType<typeof app.inbox.page>>(pc.c, '/inbox?messages=1&open=1');
+  assert.ok(live.items.some(item => item.id === first.id && item.unreadCount === 1));
   assert.deepEqual(await read(second.revision), { read: 1 });
   const replay = await phone.c.stream(cursor);
   await until(() => replay.rows.some((r) => r.event.type === 'inbox.read'));
   const cleared = (await items(phone.c, cursor)).find((r) => r.id === first.id)!;
   assert.equal(cleared.closed, true);
+  const open = await request<ReturnType<typeof app.inbox.page>>(phone.c, '/inbox?messages=1&open=1');
+  assert.ok(!open.items.some(item => item.id === cleared.id));
+  await assert.rejects(request(phone.c, '/inbox?open=2'), /invalid_query/);
   assert.equal(cleared.unreadCount, 0);
   assert.ok(cleared.readAt);
   await assert.rejects(read(1e9), /invalid_cursor/);

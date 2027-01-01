@@ -451,7 +451,7 @@ const anchorOf = (a: Alert) => 'timer:' + (a.card?.timerId ?? a.issue?.id);
 
 function Reminder({ alert, unread }: { alert: Alert; unread: boolean }) {
   const { client, current, open, focus, online, answer } = useUI();
-  const { run, busy } = useAction();
+  const { run, busy } = useAction(false);
   const { card, issue } = alert;
   const name = card?.title ?? card?.routineTitle;
   const title = issue ? (issue.reason === 'routine_invalid' ? tr('周期任务已停止') : tr('本次周期任务未执行'))
@@ -498,7 +498,7 @@ function Reminder({ alert, unread }: { alert: Alert; unread: boolean }) {
 
 function UnreadTimers({ items }: { items: ReturnType<typeof unreadTimers> }) {
   const { client, jump, online } = useUI();
-  const { busy, run } = useAction();
+  const { busy, run } = useAction(false);
   const first = items[0];
   return (
     <div className="unread-timers" role="group" aria-label={tr('定时提醒')}>
