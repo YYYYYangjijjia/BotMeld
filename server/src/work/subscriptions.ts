@@ -36,6 +36,15 @@ const eligible = (scale: readonly string[], min?: string, actual?: string) =>
 const intersects = (filter?: string[], values?: string[]) =>
   !filter?.length || filter.some((f) => values?.includes(f));
 
+// A second turn can use a different command ID for exactly the same duty.
+// Compare parsed fields, allowing for order in set-valued filters only.
+function duty(rule: Rule) {
+  return JSON.stringify([rule.mode, rule.author, rule.wake, rule.expiresAt,
+    rule.types.toSorted(), rule.tags?.toSorted() ?? [], rule.needs?.toSorted() ?? [],
+    rule.importance, rule.urgency, rule.condition, rule.role, rule.priority, rule.purpose,
+    rule.instructions, rule.until, rule.taskIds?.toSorted() ?? [], rule.endOn, rule.eventId, rule.epoch]);
+}
+
 export class Subscriptions {
   readonly l: Ledger;
   readonly tags: Tags;
@@ -194,6 +203,12 @@ export class Subscriptions {
       epoch: grant?.epoch,
       legacy,
     };
+    if (agent && !old && !legacy && mode !== 'off') {
+      const requested = duty(s);
+      const existing = this.rows(project, m.id).find(r =>
+        !r.legacy && !r.claimed && duty(r) === requested && !this.reason(r));
+      if (existing) return existing;
+    }
     // Rotate the ID on edit so queued notifications cannot inherit different instructions.
     if (old && !old.legacy) this.l.db.prepare('DELETE FROM board_rules WHERE id=?').run(old.id);
     this.save(s);
