@@ -14,6 +14,7 @@ import {
   shell,
   dialog,
   clipboard,
+  ClipboardItem,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from 'electron';
@@ -196,6 +197,14 @@ async function launch() {
       throw new Error((e as NodeJS.ErrnoException).code === 'EEXIST' ? 'file_exists' : 'save_failed');
     }
     return true;
+  });
+  // Only the rendered PNG leaves the active workspace. Do not expose clipboard reads.
+  bind('copyImage', async (png: Uint8Array) => {
+    if (!win?.isFocused() || !(png instanceof Uint8Array) || png.byteLength > 32 * 1024 * 1024)
+      throw new Error('clipboard_denied');
+    const image = new Blob([new Uint8Array(png)], { type: 'image/png' });
+    await clipboard.write([new ClipboardItem({ 'image/png': image })]);
+    return null;
   });
   // Copy plain text from the active workspace. Paste is still a user gesture
   // in the editor. No host clipboard read is exposed to renderer code.
