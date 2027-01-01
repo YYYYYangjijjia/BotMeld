@@ -147,6 +147,7 @@ export function Settings() {
           </>
         )}
         <Swatches layout="settings" />
+        {home.visuals?.workshop && <button type="button" className="link" onClick={()=>open({kind:'visualWorkshop'})}>{tr('形象与主题包')}</button>}
         {ambient && (
           <div className="setting">
             {tr('聊天背景')}

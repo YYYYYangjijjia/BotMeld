@@ -44,6 +44,7 @@ import { nativeNotice, nativeTarget } from './native-state.ts';
 import { VoiceSettings } from './VoiceSettings.tsx';
 import { ProfileEditor, ProjectEditor, StartChat } from './Profiles.tsx';
 import { RemoveProject, Repositories } from './Repositories.tsx';
+import { VisualWorkshop } from './VisualWorkshop.tsx';
 import { PetStudio } from './PetStudio.tsx';
 import { Matters } from './Matters.tsx';
 import { WorkerList } from './PhoneBotRail.tsx';
@@ -107,6 +108,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   newWorker: '新建 Worker',
   profile: '成员设置',
   petStudio: '形象工坊',
+  visualWorkshop: '形象与主题包',
   project: '项目设置',
   removeProject: '移除项目',
   issue: '待处理',
@@ -691,6 +693,8 @@ function View({ page }: { page: Sheet }) {
     case 'newWorker':
     case 'profile':
       return <ProfileEditor page={page} />;
+    case 'visualWorkshop':
+      return <VisualWorkshop sessionId={page.sessionId} />;
     case 'petStudio':
       return <PetStudio {...page} />;
     case 'removeProject':
@@ -810,7 +814,7 @@ export function Sheets({ stack, snack }: { stack: Sheet[]; snack: ReactNode }) {
     const pane = dialog.current?.querySelector<HTMLElement>('.sheet-body:not([hidden])');
     const input = pane?.querySelector<HTMLElement>('input:not([type=checkbox],[type=color]),textarea');
     if (
-      page.kind !== 'petStudio' &&
+      page.kind !== 'petStudio' && page.kind !== 'visualWorkshop' &&
       (page.kind === 'search' || !matchMedia('(pointer: coarse), (max-width:759px)').matches) &&
       input
     )

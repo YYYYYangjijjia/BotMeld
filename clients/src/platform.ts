@@ -8,6 +8,7 @@ export const routes = {
   visualFiles: 'visuals',
   visualPack: 'visuals',
   visualReceipt: 'visuals',
+  visualEdit: 'visuals',
   presets: 'presets',
   savePresets: 'presets',
   timeline: 'timeline',

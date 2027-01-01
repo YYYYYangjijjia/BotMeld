@@ -149,6 +149,7 @@ export function PetStudio({ pet, prop, apply }: Extract<Sheet, { kind: 'petStudi
               <h3>
                 {tr("形象库")}<small>{stored}</small>
               </h3>
+              {home.visuals?.workshop && <button type="button" className="link" onClick={()=>open({kind:'visualWorkshop'})}>{tr('素材包')}</button>}
               {match && saved.includes(match) && (
                 <Icon
                   icon={Trash2}

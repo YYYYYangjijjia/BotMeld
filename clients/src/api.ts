@@ -11,6 +11,8 @@ import type { timeline, workspace } from '../../server/src/workspace.ts';
 import type { Connection, Platform, Reply, Route, Params, Invite } from './platform.ts';
 
 export type { Entry, Receipt, Project, Scope, Prop, Ref, Device, Connection, Platform, Params };
+export type VisualCard = Pick<import('../../server/src/visual-format.ts').Pack,'id'|'label'|'type'|'version'> &
+  { disabled?: boolean; previous?: boolean; shared?:boolean; sessionId?:string };
 type Work = Runtime['work'];
 type Snapshot = ReturnType<Runtime['snapshot']>;
 export type Session = Snapshot['sessions'][number];
@@ -173,6 +175,11 @@ export type Results = {
   visualFiles: { files: import('../../server/src/visual-format.ts').FileRef[] };
   visualPack: { text: string };
   visualReceipt: { revision: string };
+  visualEdit: {
+    installed: VisualCard[];
+    drafts: VisualCard[];
+    pack: import('../../server/src/visual-format.ts').Pack;
+  };
   presets: ReturnType<Runtime['presets']['read']>;
   savePresets: ReturnType<Runtime['presets']['read']>;
   directories: ReturnType<NonNullable<Runtime['directories']>['read']>;

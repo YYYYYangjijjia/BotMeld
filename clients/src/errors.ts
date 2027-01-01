@@ -1,5 +1,11 @@
 import { tr, translated } from './locale.ts';
 const errors: Record<string, string> = translated({
+  visual_in_use: '该素材仍被成员或预设使用，请先切换。',
+  stale_visual: '素材已更新，请重新读取。',
+  visual_id_conflict: '请检查素材包 ID、引用、版本和格式。',
+  invalid_visual_reference: '请检查素材包 ID、引用、版本和格式。',
+  invalid_visual_contrast: '无法预览。请检查格式、颜色对比度和配饰引用。',
+  invalid_visual_shape: '无法预览。请检查格式、颜色对比度和配饰引用。',
   stale_bot_proposal: '提案已处理、来源已更改或成员权限已失效。',
   proposal_conflict: '当前范围已有同名助手或提案，请核对成员列表。',
   oauth_failed:'授权失败或已过期，请重新申请设备码。',

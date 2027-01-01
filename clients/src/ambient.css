@@ -64,7 +64,7 @@
     pointer-events: none;
     z-index: -1;
     opacity: 0;
-    background: radial-gradient(ellipse closest-side, var(--companion-tint), transparent);
+    background: radial-gradient(ellipse closest-side, var(--bm-custom-glow, var(--companion-tint)), transparent);
   }
   &::before { width: 160%; height: 148%; left: -85%; top: -45%; }
   &::after { width: 172%; height: 155%; right: -88%; bottom: -51%; }
