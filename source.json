@@ -1,17 +1,27 @@
 {
   "name": "BotMeld",
   "identifier": "app.botmeld.mobile.source",
-  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.10.0/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.11.0/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   "website": "https://github.com/YYYYYangjijjia/BotMeld",
   "apps": [
     {
       "name": "BotMeld",
       "bundleIdentifier": "app.botmeld.mobile",
       "developerName": "YYYYYangjijjia",
-      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.10.0/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.11.0/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "subtitle": "个人助手、团队与项目",
       "localizedDescription": "连接你自己的 BotMeld Server，查看消息、跟进任务和处理请求。",
       "versions": [
+        {
+          "version": "0.11.0",
+          "buildVersion": "143",
+          "minOSVersion": "15.0",
+          "date": "2027-01-01T21:02:06Z",
+          "localizedDescription": "改善弱网下的会话切换和已读反馈。可在输入框上方查看待投递消息，编辑会取回原文，修改后再发送。支持在聊天中预览和应用角色、设备主题，并复用记忆与方法。部分功能需配合 0.11.0 Server。iPhoneOS Build 143 为未签名 IPA，请沿用原有签名方式覆盖安装。",
+          "downloadURL": "https://github.com/YYYYYangjijjia/BotMeld/releases/download/ios-v0.11.0/BotMeld-0.11.0-143-iphoneos-unsigned.ipa",
+          "size": 1807272,
+          "sha256": "87ee06f6683e93ee7db927523d40652f78f19e40bf7ca07e804568b7bce183a6"
+        },
         {
           "version": "0.10.0",
           "buildVersion": "140",
