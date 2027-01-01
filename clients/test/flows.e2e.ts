@@ -5840,3 +5840,54 @@ test('desktop receives visual revisions in an open studio without reconnecting',
   await cloud.waitFor({ state: 'detached' });
   assert.doesNotMatch(decodeURIComponent((await sheet.locator('.pet-stage img').getAttribute('src'))!), /#E56F77/);
 });
+
+test('desktop exports a complete message to a PNG file or image clipboard', {timeout:30000}, async t=>{
+  const {p,instance,root,send,see,read,button,composer,closed}=await open(t);
+  const text=Array.from({length:72},(_,n)=>'long image line '+n).join('\n');
+  await send(text);
+  await see('long image line 0');
+  const message=read('long image line 0');
+  await message.getByRole('button',{name:'展开全文'}).waitFor();
+  await composer.fill('保留草稿');
+  const preview=p.locator('.message-export img');
+  const render=async()=>{
+    const icon=message.getByRole('button',{name:'导出为长图'});
+    await message.hover();
+    await icon.click();
+    await preview.waitFor();
+    return preview.evaluate(async el=>{
+      const img=el as HTMLImageElement;
+      await img.decode();
+      return {width:img.naturalWidth,height:img.naturalHeight};
+    });
+  };
+  const size=await render();
+  assert.ok(size.height>3000,'the image includes the lines beyond the collapsed preview');
+  await button('复制图片').click();
+  await closed();
+  assert.deepEqual(await instance.evaluate(async ({clipboard,nativeImage})=>{
+    const entry=(await clipboard.read()).find(item=>item.types.includes('image/png'));
+    if (!entry) return;
+    const png=await entry.getType('image/png');
+    return nativeImage.createFromBuffer(Buffer.from(await png.arrayBuffer())).getSize();
+  }),size);
+  const file=join(root,'one-message.png');
+  await instance.evaluate(({dialog},filePath)=>{
+    let cancel=true;
+    dialog.showSaveDialog=async()=>{
+      if (cancel) { cancel=false; return {canceled:true,filePath:''}; }
+      return {canceled:false,filePath};
+    };
+  },file);
+  assert.deepEqual(await render(),size);
+  await button('另存为').click();
+  await preview.waitFor();
+  assert.ok(!existsSync(file));
+  await button('另存为').click();
+  await closed();
+  const bytes=readFileSync(file);
+  assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  assert.deepEqual({width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)},size);
+  assert.equal(await composer.inputValue(),'保留草稿');
+  await message.getByRole('button',{name:'展开全文'}).waitFor();
+});

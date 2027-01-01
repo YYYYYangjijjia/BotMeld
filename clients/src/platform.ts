@@ -181,6 +181,7 @@ export interface Platform {
   subscribe(listen: (event: Frame) => void): () => void;
   readDrafts(): Promise<Reply<string>>;
   saveDrafts(deviceId: string, value: string): Promise<Reply<null>>;
+  copyImage?(png: Uint8Array): Promise<Reply<null>>;
   copyText?(text: string): Promise<Reply<null>>;
   savePhoto?(name: string, bytes: Uint8Array): Promise<Reply<boolean>>;
   shareImage?(name: string, bytes: Uint8Array): Promise<Reply<boolean>>;

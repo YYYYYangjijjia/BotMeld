@@ -17,7 +17,7 @@ import './messageImage.css';
 
 function ExportImage({ source, plainText, back }: { source: HTMLElement; plainText?: string; back: () => void }) {
   const { api, say } = useUI();
-  const { savePhoto, shareImage, saveFile } = api.platform;
+  const { savePhoto, shareImage, saveFile, copyImage } = api.platform;
   const [image, setImage] = useState<{ blob: Blob; width: number }>();
   const url = useUrl(image?.blob);
   const [error, setError] = useState('');
@@ -31,18 +31,27 @@ function ExportImage({ source, plainText, back }: { source: HTMLElement; plainTe
     });
     return () => abort.abort();
   }, [source, plainText]);
-  async function save(action: typeof saveFile) {
+  async function save(action: typeof saveFile | 'copy') {
     if (!image || !action || busy) return;
     setBusy(true);
     setError('');
     try {
-      const saved = value(await action('BotMeld-' + Date.now() + '.png', new Uint8Array(await image.blob.arrayBuffer())));
+      const bytes = new Uint8Array(await image.blob.arrayBuffer());
+      if (action === 'copy') {
+        if (!copyImage) return;
+        value(await copyImage(bytes));
+        say(tr('图片已复制'));
+        back();
+        return;
+      }
+      const saved = value(await action('BotMeld-' + Date.now() + '.png', bytes));
       if (saved) {
         if (action === savePhoto) say(tr('已保存到相册'));
+        else if (action === saveFile) say(tr('已保存副本'));
         back();
       }
     } catch (e) {
-      setError(explain(e));
+      setError(action === 'copy' ? tr('图片复制失败，请重试或另存为。') : explain(e));
     } finally {
       setBusy(false);
     }
@@ -56,6 +65,7 @@ function ExportImage({ source, plainText, back }: { source: HTMLElement; plainTe
             <img src={url} style={{ maxWidth: image?.width }} alt={tr('消息长图预览')} />
           </div>
           <div className="row">
+            {copyImage && <button disabled={busy} className="secondary" onClick={() => void save('copy')}>{tr('复制图片')}</button>}
             {savePhoto && <button disabled={busy} className="secondary" onClick={() => void save(savePhoto)}>{tr('保存到相册')}</button>}
             {(shareImage || saveFile) && <button disabled={busy} className="primary" onClick={() => void save(shareImage ?? saveFile)}>
               {shareImage ? tr('分享图片') : tr('另存为')}
@@ -191,7 +201,7 @@ export function MessageActions({ source, close, select, text, mine, quote, relay
   const mobile = phone || isMobile(api.platform.kind);
   const short = isMobile(api.platform.kind) && locale() === 'en';
   const dialog = useRef<HTMLDialogElement>(null);
-  const [page, setPage] = useState<'export' | 'forward'>();
+  const [page, setPage] = useState<'export' | 'forward' | undefined>(mobile ? undefined : 'export');
   const dismiss = useLocalSheet(dialog, true, source);
   return sheetPortal(
     <dialog className="sheet message-sheet" data-tier={page ? 'md' : 'sm'} ref={dialog} aria-label={tr('消息')}

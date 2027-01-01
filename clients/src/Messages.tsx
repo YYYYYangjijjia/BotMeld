@@ -22,6 +22,7 @@ import {
   MoreHorizontal,
   Forward,
   FileText,
+  ImageDown,
   Pencil,
   RefreshCw,
   SquareTerminal,
@@ -300,6 +301,9 @@ function Bubble({ m }: { m: Message }) {
           <div className="inline-actions">
             {file && <Icon label={tr('关联到事项')} size={14} icon={MatterIcon} onClick={file}/>}
             <CopyButton text={m.text} label={tr("复制消息")} />
+            {!ui.phone && ui.api.platform.kind === 'windows' && m.status !== 'streaming' && (
+              <Icon label={tr('导出为长图')} size={14} icon={ImageDown} aria-haspopup="dialog" onClick={menu.open} />
+            )}
             {canEdit && (
               <>
                 <Icon

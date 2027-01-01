@@ -43,6 +43,7 @@ const platform: Platform = {
   },
   readDrafts: () => ipcRenderer.invoke('bm:readDrafts'),
   saveDrafts: (deviceId, value) => ipcRenderer.invoke('bm:saveDrafts', deviceId, value),
+  copyImage: (png) => ipcRenderer.invoke('bm:copyImage', png),
   copyText: (text) => ipcRenderer.invoke('bm:copyText', text),
   previewCache: command => ipcRenderer.invoke('bm:previewCache', command),
   historyCache: (command, deviceId, instanceId) => ipcRenderer.invoke('bm:historyCache', command, deviceId, instanceId),
