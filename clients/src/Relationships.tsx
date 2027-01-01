@@ -2,7 +2,7 @@ import { tr } from './locale.ts';
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { MessageCircle, Minus, Plus, Scan, UserRound } from 'lucide-react';
 import type { Member } from './api.ts';
-import { useUI, caption, memberName, status } from './context.ts';
+import { useUI, caption, memberName } from './context.ts';
 import { Avatar, Empty, Icon } from './shared.tsx';
 import { human, hierarchy, initialView, zoom, type Edge, type Point, type Camera } from './graph.ts';
 
@@ -95,7 +95,7 @@ function useCamera() {
 }
 
 function Organization({ leader, group }: Omit<Props, 'stars'>) {
-  const { members, home } = useUI();
+  const { members, memberActivity, home } = useUI();
   const canvas = useRef<HTMLDivElement>(null);
   const [size, measure] = useState({ width: 300, height: 324 });
   const [selected, pick] = useState<string>();
@@ -228,12 +228,7 @@ function Organization({ leader, group }: Omit<Props, 'stars'>) {
           {nodes.map((p) => {
             const m = members.find((m) => m.id === p.id);
             const active = focused === p.id;
-            const state = m
-              ? status(
-                  m,
-                  home.sessions.find((s) => s.id === m.sessionId),
-                )
-              : '';
+            const state = m ? memberActivity(m).status : '';
             const tag =
               m?.id === leader.id
                 ? m.globalId

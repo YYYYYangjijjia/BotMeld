@@ -1,8 +1,8 @@
 import { MatterIcon } from './MatterIcon.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AlarmClock, BookOpen, ChevronDown, ChevronRight, FolderOpen, Repeat2, RotateCcw, Settings2 } from 'lucide-react';
-import type { Desk, Member } from './api.ts';
-import { hasMatters, hasWorkerNotes, openTask, status, taskStatusLabel, useAction, workerPriority, delegatedStatus, delegatedWorkers, issueText, memberName, requestOrigin, scheduleDetail, teamBots, useRead, useUI, type PanelRoute } from './context.ts';
+import type { Member } from './api.ts';
+import { hasMatters, hasWorkerNotes, openTask, taskStatusLabel, useAction, workerRows, workerSummary, delegatedWorkers, issueText, memberName, requestOrigin, scheduleDetail, teamBots, useRead, useUI, type PanelRoute } from './context.ts';
 import { tr } from './locale.ts';
 import { Avatar, Empty, Loading, Row, Time } from './shared.tsx';
 import { useSchedules } from './ScheduleList.tsx';
@@ -14,35 +14,6 @@ type Props = {
   close: (closed?:()=>void) => void;
   view: (route: PanelRoute) => void;
 };
-
-function groupWorkers(bot: Member, members: Member[], desk?: Desk) {
-  const tasks = new Map([...(desk?.current ?? []), ...(desk?.history ?? [])].map((t) => [t.taskId, t]));
-  const lastActive = new Map<string, number>();
-  for (const t of tasks.values()) {
-    if (t.workerId && !t.stale)
-      lastActive.set(t.workerId, Math.max(lastActive.get(t.workerId) ?? 0, t.updatedAt));
-  }
-  return members
-    .flatMap((m) => {
-      if (m.role !== 'worker' || m.archived || (m.managerId ?? m.creatorId) !== bot.id) return [];
-      const task = m.taskId ? tasks.get(m.taskId) : undefined;
-      const order = workerPriority(m,task);
-      if (order === 2 && (m.temporary || m.routineId) && !m.pinned) return [];
-      const at = Math.max(lastActive.get(m.id) ?? 0, m.recent?.at ?? 0);
-      const status =
-        order === 0
-          ? tr('待检查')
-          : order === 1
-            ? m.waitingForJob
-              ? tr('后台执行')
-              : tr('运行中')
-            : m.taskStatus === 'paused'
-              ? tr('已暂停')
-              : tr('空闲');
-      return [{ m, order, status, at, task }];
-    })
-    .sort((a, b) => a.order - b.order || b.at - a.at);
-}
 
 function ago(at: number) {
   const minutes = Math.floor((Date.now() - at) / 60000);
@@ -56,21 +27,21 @@ function ago(at: number) {
 }
 
 export function WorkerList({member, delegated}: {member: Member; delegated: boolean}) {
-  const {home, api, go, open} = useUI();
+  const {home, api, go, open, memberActivity} = useUI();
   const {value: desk, error, retry} = useRead('workers:' + member.id,
     () => api.call('desk', {botId:member.id}), true);
   if (!desk) return <Loading error={error} retry={retry}/>;
   if (delegated) {
-    const rows = delegatedWorkers(member, home.members, desk);
+    const rows = delegatedWorkers(member, home.members, desk, memberActivity);
     return rows.length ? <section>{rows.map(task =>
-      <Row key={task.taskId} titleText={task.executor!.name + ' · ' + delegatedStatus(task,home.members.find(m=>m.id===task.executor!.id))}
+      <Row key={task.taskId} titleText={task.executor!.name + ' · ' + memberActivity(undefined, task).status}
         detail={tr('负责人 · {0}',memberName(home,task.ownerId)) + ' · ' + task.title}
         onClick={() => open({kind:'task', botId:member.id, taskId:task.taskId})}/>
     )}</section> : <Empty>{tr('暂无委派协作')}</Empty>;
   }
-  const workers = groupWorkers(member,home.members,desk);
-  return workers.length ? <section>{workers.map(({m, status, task}) =>
-    <Row key={m.id} lead={<Avatar member={m}/>} titleText={m.name + ' · ' + status}
+  const workers = workerRows(home.members, memberActivity, desk, member.id);
+  return workers.length ? <section>{workers.map(({m, order, status, task}) =>
+    <Row key={m.id} lead={<Avatar member={m} activityOrder={order}/>} titleText={m.name + ' · ' + status}
       detail={task?.title || m.title || m.recent?.text} onClick={() => go(m.sessionId)}/>
   )}</section> : <Empty>{tr('暂无运行中或常驻 Worker')}</Empty>;
 }
@@ -225,7 +196,8 @@ function MatterPreview({member,close}:{member:Member;close:Props['close']}) {
 // for a Bot desk of its own, or inherits the manager’s delegation controls.
 function WorkerContents({ bot: worker, state, close }: Props) {
   const ui = useUI();
-  const { home, api, open, session, go, show, tasks, online } = ui;
+  const { home, api, open, memberActivity, go, show, tasks, online } = ui;
+  const activity = memberActivity(worker);
   const { busy, run } = useAction();
   const manager = home.members.find(m => m.id === (worker.managerId ?? worker.creatorId));
   const related = tasks.filter(t => (t.executor?.id ?? t.workerId) === worker.id)
@@ -235,10 +207,10 @@ function WorkerContents({ bot: worker, state, close }: Props) {
   return (
     <>
       <div className="rail-title">
-        <Avatar member={worker} size={26}/>
+        <Avatar member={worker} activityOrder={activity.order} size={26}/>
         <div className="clip">
           <strong className="clip">{worker.name}</strong>
-          <span className="rail-state" data-order={workerPriority(worker)}>{status(worker, session)}</span>
+          <span className="rail-state" data-order={activity.order}>{activity.status}</span>
         </div>
         <button className="rail-workspace" aria-label={tr('成员设置')}
           onClick={() => open({kind:'profile', member:worker})}><Settings2 size={17}/></button>
@@ -290,7 +262,7 @@ function WorkerContents({ bot: worker, state, close }: Props) {
 }
 
 function Contents({ bot, state, view, close }: Props) {
-  const { home, data, api, project, go, open } = useUI();
+  const { home, data, api, project, go, open, memberActivity } = useUI();
   const cached = data.desk?.botId === bot.id ? data.desk : undefined;
   const fresh = useRead(
     'rail:' + bot.id,
@@ -299,9 +271,9 @@ function Contents({ bot, state, view, close }: Props) {
     state === 'open',
   ).value;
   const desk = fresh && (!cached || fresh.cursor > cached.cursor) ? fresh : cached;
-  const workers = groupWorkers(bot, home.members, desk);
-  const delegated = delegatedWorkers(bot, home.members, desk);
-  const active = workers.filter((w) => w.order < 2).length;
+  const workers = workerRows(home.members, memberActivity, desk, bot.id);
+  const delegated = delegatedWorkers(bot, home.members, desk, memberActivity);
+  const summary = workerSummary(workers);
   const {rows:timers} = useSchedules(bot, desk, true, state==='open');
   const scroll = useRef<HTMLDivElement>(null);
   const [height,measure] = useState(0);
@@ -334,13 +306,7 @@ function Contents({ bot, state, view, close }: Props) {
         <Avatar member={bot} size={26} />
         <div className="clip">
           <strong className="clip">{bot.name}</strong>
-          <span className="rail-state" data-order={active ? 1 : 2}>
-            {active
-              ? tr('{0} 个活跃', active)
-              : workers.length
-                ? tr('{0} 个空闲', workers.length)
-                : tr('暂无 Worker')}
-          </span>
+          <span className="rail-state" data-order={summary.order}>{summary.status}</span>
         </div>
       </div>
       <div ref={scroll} className="rail-scroll" data-compact={compact || undefined} data-dense={size<78 || undefined}
@@ -358,7 +324,7 @@ function Contents({ bot, state, view, close }: Props) {
             return (
               <button key={m.id} className="rail-card" data-order={order} onClick={() => go(m.sessionId)}>
                 <span>
-                  <Avatar member={m} size={21} />
+                  <Avatar member={m} activityOrder={order} size={21} />
                   <strong className="clip">{m.name}</strong>
                   <span className="rail-state">{status}</span>
                 </span>
@@ -386,20 +352,22 @@ function Contents({ bot, state, view, close }: Props) {
           limit={limits[1]}
           viewAll={() => open({kind:'workerList', member:bot, delegated:true})}
           empty={<div className="rail-empty">{tr('暂无委派协作')}</div>}
-          render={task => (
-            <button key={task.taskId} className="rail-card"
-              data-order={workerPriority(home.members.find(m=>m.id===task.executor!.id),task)}
-              onClick={() => open({kind:'task', botId:bot.id, taskId:task.taskId})}>
-              <span>
-                <strong className="clip">{task.executor!.name}</strong>
-                <span className="rail-state">{delegatedStatus(task,home.members.find(m=>m.id===task.executor!.id))}</span>
-              </span>
-              <span className="rail-assignment">
-                <span className="clip">{tr('负责人 · {0}', memberName(home, task.ownerId))}</span>
-                <span className="clip">{task.title}</span>
-              </span>
-            </button>
-          )}
+          render={task => {
+            const {order, status} = memberActivity(undefined, task);
+            return (
+              <button key={task.taskId} className="rail-card" data-order={order}
+                onClick={() => open({kind:'task', botId:bot.id, taskId:task.taskId})}>
+                <span>
+                  <strong className="clip">{task.executor!.name}</strong>
+                  <span className="rail-state">{status}</span>
+                </span>
+                <span className="rail-assignment">
+                  <span className="clip">{tr('负责人 · {0}', memberName(home, task.ownerId))}</span>
+                  <span className="clip">{task.title}</span>
+                </span>
+              </button>
+            );
+          }}
         />
         <Group
           title={tr('定时任务')}

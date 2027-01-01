@@ -114,7 +114,7 @@ function recentPreview(m: Member, inbox: Attention[]) {
 function Contact({ member: m, large = false, coordinator = false }: {
   member: Member; large?: boolean; coordinator?: boolean;
 }) {
-  const { go, members, current, open, data, home, phone } = useUI();
+  const { go, members, current, open, data, home, phone, memberActivity } = useUI();
   const [expanded, toggle] = useState(false);
   const workers = members.filter(
     (w) => w.role === 'worker' && (!(w.routineId || w.temporary) || w.pinned || w.sessionId === current?.sessionId) && (w.managerId ?? w.creatorId) === m.id && (!w.archived || w.sessionId === current?.sessionId),
@@ -125,6 +125,7 @@ function Contact({ member: m, large = false, coordinator = false }: {
   const hold = useRef<{ x: number; y: number; at: number }>(undefined);
   const menuShown = useRef(false);
   const pending = home.counts.sessions[m.sessionId] ?? 0;
+  const { order } = memberActivity(m);
   const own = m.role === 'worker',
     active = current?.sessionId === m.sessionId;
   const projectBot = !phone && !own && m.scope.kind === 'project';
@@ -171,7 +172,7 @@ function Contact({ member: m, large = false, coordinator = false }: {
           }}
           aria-description={m.name + ' · ' + caption(m)}
         >
-          <Avatar member={m} size={large ? 36 : own ? 23 : projectBot ? 24 : 28} />
+          <Avatar member={m} activityOrder={order} size={large ? 36 : own ? 23 : projectBot ? 24 : 28} />
           <span className="nav-info">
             <span className="nav-title">
               <span className="clip">{m.name}</span>
@@ -195,7 +196,7 @@ function Contact({ member: m, large = false, coordinator = false }: {
         </button>
         <span className="count">
           <Badge count={pending || unread} unread={!pending} />
-          {!pending && !unread && m.busy && (!m.taskStatus || m.taskStatus === 'running') && (
+          {!pending && !unread && order === 1 && (
             <span className="busy-dot" aria-label={tr("工作中")} />
           )}
           {projectBot && coordinator && <small className="nav-lead" data-hint={tr('项目协调者')}>
@@ -442,7 +443,7 @@ function MobileContact({ member: m, group, nested, afterPins }: {
   nested?: boolean;
   afterPins?: boolean;
 }) {
-  const { home, go, open, data } = useUI();
+  const { home, go, open, data, memberActivity } = useUI();
   const { update, busy } = useQuickActions();
   const sid = m.sessionId;
   const folded = group && !group.expanded ? group.others : [];
@@ -608,7 +609,7 @@ function MobileContact({ member: m, group, nested, afterPins }: {
             <MessageSquare size={20} />
           </span>
         ) : (
-          <Avatar member={m} size={nested ? 34 : 43} />
+          <Avatar member={m} activityOrder={m.role === 'worker' ? memberActivity(m).order : undefined} size={nested ? 34 : 43} />
         )}
         <span className="nav-info">
           <span className="nav-title">
@@ -956,14 +957,14 @@ export function MobileHome({ page, selectPage, overview, active, petPaused }: {
 }
 
 function ProjectCard({ project, onOpen }: { project: Project; onOpen: () => void }) {
-  const { home, members, data } = useUI();
+  const { home, members, data, memberActivity } = useUI();
   const team = members.filter(m => !m.archived && m.scope.kind === 'project' && m.scope.id === project.id);
   const bots = team.filter(assistant);
   const lead = bots.find(m => m.id === project.coordinatorId);
   const portraits = lead ? [lead, ...bots.filter(m => m !== lead)] : bots;
   const latest = team.reduce((at, m) => Math.max(at, m.recent?.at ?? 0), 0);
   const pending = home.counts.projects[project.id] ?? 0;
-  const running = team.filter(m => m.role === 'worker' && (m.taskStatus === 'running' || m.waitingForJob)).length;
+  const running = team.filter(m => m.role === 'worker' && memberActivity(m).order === 1).length;
   const sessions = new Set(team.map(m => m.sessionId));
   const unread = unseen(data.inbox.filter(item => sessions.has(item.sessionId))) + extraMarks(data.inbox, bots);
   const state = pending ? 'pending' : running ? 'running' : unread ? 'unread' : 'idle';

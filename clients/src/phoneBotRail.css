@@ -92,7 +92,7 @@ body.dark .bot-rail {
   & [data-order='1'] {
     --state: var(--ok);
   }
-  & [data-order='2'] {
+  & [data-order='2'], & [data-order='3'] {
     --state: var(--dim);
   }
   & .rail-title {

@@ -12,7 +12,7 @@ import { Rich } from './Rich.tsx';
 import { workerTools } from './portraits.ts';
 
 function WorkerField({ bot, id, onPick }: { bot: Member; id: string; onPick: (s: string) => void }) {
-  const { members } = useUI();
+  const { members, memberActivity } = useUI();
   const workers = members.filter(
     (m) => m.scope.kind === bot.scope.kind && m.scope.id === bot.scope.id && m.role === 'worker' && (!(m.routineId || m.temporary) || m.pinned || m.id === id),
   );
@@ -23,7 +23,7 @@ function WorkerField({ bot, id, onPick }: { bot: Member; id: string; onPick: (s:
         {workers.map((w) => (
           <option value={w.id} key={w.id} disabled={!!w.busy}>
             {w.name}
-            {w.busy ? tr(' · 执行中') : w.archived ? tr(' · 唤醒复用') : tr(' · 复用')}
+            {w.busy ? ' · ' + memberActivity(w).status : w.archived ? tr(' · 唤醒复用') : tr(' · 复用')}
           </option>
         ))}
       </select>

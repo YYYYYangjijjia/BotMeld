@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Member, Post } from '../api.ts';
-import { caption, memberName, status, useUI } from '../context.ts';
+import { caption, memberName, useUI } from '../context.ts';
 import { collaboration, human } from '../graph.ts';
 import { tr, translated } from '../locale.ts';
 import { Empty, Icon } from '../shared.tsx';
@@ -55,7 +55,7 @@ export function Collaboration({
   leader: Member;
   renderPeer: (active: Member) => ReactNode;
 }) {
-  const { members, home, dark, theme, tasks, data } = useUI();
+  const { members, home, memberActivity, dark, theme, tasks, data } = useUI();
   const posts = data.board?.items ?? noPosts;
   const scene = useMemo(
     () => buildScene(collaboration(members, tasks, posts), members, tasks, leader.id),
@@ -170,7 +170,6 @@ export function Collaboration({
     );
   });
   if (empty) return <Empty>{tr('有委派或共享板点名后，这里会显示协作关系。')}</Empty>;
-  const sessions = new Map(home.sessions.map((s) => [s.id, s]));
   const vertex = (id: string) => {
     const m = scene.byId.get(id),
       label = name(id);
@@ -189,7 +188,7 @@ export function Collaboration({
         data-archived={!!m?.archived}
         aria-label={label}
         aria-pressed={id === selected}
-        aria-description={m ? [label, caption(m), status(m, sessions.get(m.sessionId))].join(' · ') : label}
+        aria-description={m ? [label, caption(m), memberActivity(m).status].join(' · ') : label}
         onClick={(e) => {
           if (!e.detail) {
             stage.current?.locate(id);
