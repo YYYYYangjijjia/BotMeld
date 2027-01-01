@@ -28,6 +28,8 @@ export type SessionOptions = {
   model?: string;
   ephemeral?: boolean;
   instructions?: string;
+  /** Keep mutable profile data separate from the shared turn instructions. */
+  sharedProfile?: string;
   /** Changed managed profile only. Never used for direct native sessions. */
   profileUpdate?: string;
   reviewer?: 'user' | 'auto_review';
@@ -242,7 +244,7 @@ export class CodexSession {
   private readonly host?: Host;
   private shared?: SharedWriter;
   private limited = false;
-  private sharedInstructions?: string;
+  private sharedInstructions?: { base?: string; profile?: string };
   private readOnly = false;
   get sharing() {
     return this.shared && { limited: this.limited, readOnly: this.readOnly };
@@ -355,14 +357,15 @@ export class CodexSession {
       const cold = await session.shared?.cold();
       // A hot shared thread cannot replace its session configuration. Supply
       // current managed instructions only on turns started through BotMeld.
-      if (session.shared && !cold) session.sharedInstructions = instructions;
+      const profile = options.sharedProfile && 'Your BotMeld profile, set by the user: ' + options.sharedProfile;
+      if (session.shared && !cold) session.sharedInstructions = { base: instructions, profile };
       const base = {
         cwd: launch.cwd,
         model: options.model,
         sandbox: cold && !options.sharedWorkspaceWrite ? 'read-only' : (options.sandbox ?? 'read-only'),
         approvalPolicy: options.approvalPolicy ?? 'never',
         ...(options.sandbox ? { approvalsReviewer: options.reviewer ?? 'user', runtimeWorkspaceRoots: [launch.cwd] } : {}),
-        developerInstructions: instructions,
+        developerInstructions: profile ? [instructions, profile].filter(Boolean).join('\n') : instructions,
       };
       const dynamicTools = [
         askTool,
@@ -402,8 +405,14 @@ export class CodexSession {
             (oldMaterials && ['attachment_read', 'work_delegate'].map(wireName).includes(name)) ||
             (oldDelegation && ['work_delegate', 'work_assign', 'work_routine', 'history_read'].map(wireName).includes(name)))
           .map((name) => dynamicTools.find((t) => t.name === name)!);
-        if (session.shared && !cold) session.limited = missing.length > 0;
-        else if (missing.length) {
+        if (session.sharedInstructions && missing.length) {
+          session.limited = true;
+          session.sharedInstructions.base = [instructions,
+            'This already loaded Codex thread lacks the current BotMeld relay for: ' +
+            missing.map(tool => tool.name).join(', ') +
+            '. Do not retry closed MCP transports or report unconfirmed actions as completed.',
+          ].filter(Boolean).join('\n');
+        } else if (missing.length) {
           session.bridge = new ResumeTools(
             session.shared ?? session.host!,
             options.nativeId,
@@ -494,14 +503,7 @@ export class CodexSession {
       if (options.nativeId && options.profileUpdate) {
         // Resume parameters alone may leave an older developer message in
         // model-visible history. Update it on this verified, idle thread.
-        if (session.shared) await session.shared.idle();
-        await session.wire.request('thread/inject_items', {
-          threadId: session.current,
-          items: [{
-            type: 'message', role: 'developer',
-            content: [{ type: 'input_text', text: options.profileUpdate }],
-          }],
-        });
+        await session.injectProfile(options.profileUpdate);
       }
       session.connected = true;
       return session;
@@ -513,6 +515,21 @@ export class CodexSession {
   get threadId() {
     return this.current;
   }
+  private async injectProfile(text: string) {
+    if (this.shared) await this.shared.idle();
+    await this.wire.request('thread/inject_items', {
+      threadId: this.current,
+      items: [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text }] }],
+    });
+  }
+
+  async updateSharedProfile(text: string) {
+    if (!this.shared || !this.connected || this.closed || this.busy) throw new Fault('thread_busy', 409);
+    if (await accountKey(this.wire) !== this.owner) throw new Fault('profile_changed', 409);
+    await this.injectProfile(text);
+    if (this.sharedInstructions) this.sharedInstructions.profile = text;
+  }
+
   get accountKey() {
     return this.owner;
   }
@@ -786,11 +803,13 @@ export class CodexSession {
         model: options.model,
         effort: options.effort,
       };
+      const instructions = this.sharedInstructions &&
+        [this.sharedInstructions.base, this.sharedInstructions.profile].filter(Boolean).join('\n');
       params.collaborationMode = {
         mode: options.plan ? 'plan' : 'default',
         settings: {
           model: options.model ?? this.model, reasoning_effort: options.effort,
-          ...(this.sharedInstructions && { developer_instructions: this.sharedInstructions }),
+          ...(instructions && { developer_instructions: instructions }),
         },
       };
       const ack = object(await this.wire.request('turn/start', params));

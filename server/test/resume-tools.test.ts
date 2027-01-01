@@ -135,6 +135,27 @@ test('reopening the same missing-tool catalog keeps its public prefix scoped to 
   assert.notEqual(await alias('managed', ['botmeld_ask']), original);
 });
 
+test('a verified profile change keeps the legacy tool relay alive and a busy peer blocks injection', async t => {
+  const s = await open(t, { nativeId: 'managed', resumeTools: ['botmeld_ask', 'old', 'work_current'] });
+  assert.equal(await s.ask('ok'), 'memory_index ok');
+  // Simulate only the shared writer's idle check, retaining the real wire and MCP relay.
+  let busy = true;
+  const prompt = { base: 'existing instructions', profile: 'old' };
+  Reflect.set(s.session, 'sharedInstructions', prompt);
+  Reflect.set(s.session, 'shared', { async idle() { if (busy) throw new Fault('thread_busy', 409); } });
+  try {
+    await assert.rejects(s.session.updateSharedProfile('blocked'), /thread_busy/);
+    assert.equal(prompt.profile, 'old');
+    busy = false;
+    await s.session.updateSharedProfile('new');
+    assert.deepEqual(prompt, { base: 'existing instructions', profile: 'new' });
+  } finally {
+    Reflect.set(s.session, 'shared', undefined);
+  }
+  assert.equal(await s.ask('socket-first'), 'memory_index ok');
+  assert.deepEqual(s.calls, ['ok','socket-first']);
+});
+
 test('a private relay exposes only missing tools and requires both native events and exact MCP metadata', async (t) => {
   const s = await open(t, { nativeId: 'managed', resumeTools: ['botmeld_ask', 'old', 'work_current'] });
   assert.equal(await s.ask('list'), 'botmeld_consult,memory_index');

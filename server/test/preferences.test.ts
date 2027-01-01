@@ -204,3 +204,43 @@ for (const remove of [false, true]) {
     },
   );
 }
+
+test('quoted requests can propose a polished rule or note but never commit the quote as authority', async t => {
+  const { app, l, cmd, server, admin, state, replies } = await connected(t);
+  t.after(() => server.close());
+  const { sessionId } = cmd('home', 'project', {projectId:'study', name:'Study'});
+  const send = async (id: string, text: string, quote = true) => {
+    const n = replies(sessionId).length;
+    await request(admin, '/messages', {sessionId, id, text,
+      ...(quote && { references:[{messageId:'context', version:1}] })});
+    await until(() => !state(sessionId)?.active && replies(sessionId).length > n);
+    return replies(sessionId).at(-1)!.text;
+  };
+  await send('context','参考材料，不应自动写入',false);
+  const rule = '主动维护成员记忆，保存前先检查重复内容。';
+  const tool = (tool:string, args:object) => 'Test tool:'+JSON.stringify({tool,args});
+  const page = () => timeline(app,sessionId,0,50);
+  const before = l.actor(sessionId)!.instructions;
+  assert.match(await send('unchecked',tool('profile_update',{
+    field:'instructions',version:1,replacement:rule,
+  })), /pending/);
+  assert.equal(l.actor(sessionId)!.instructions,before);
+  assert.match(await send('rule',tool('profile_update',{
+    field:'instructions',version:1,replacement:rule,review:true,
+  })), /pending/);
+  assert.equal(page().profileChanges!.find(p=>p.messageId==='rule')!.replacement,rule);
+  assert.equal(l.actor(sessionId)!.instructions,before);
+  cmd(sessionId,'profileChange',{version:1,messageId:'rule',sourceVersion:1,action:'apply'});
+  assert.match(l.actor(sessionId)!.instructions!,/主动维护成员记忆/);
+  for (const scope of ['self','project']) {
+    const text = '每周三检查一次进度。';
+    assert.match(await send('note'+scope,tool('memory_write',{scope,text,review:scope==='self'})),/pending/);
+    const proposal = page().memoryProposals!.find(p=>p.messageId==='note'+scope)!;
+    assert.equal(proposal.text,text);
+    assert.equal(proposal.status,'pending');
+    const target = scope==='self' ? {botId:l.actor(sessionId)!.id} : {projectId:'study'};
+    assert.equal(app.notes.list(target).items.length,0);
+    await request(admin,'/memory',{action:'memoryProposal',sessionId,proposalId:proposal.id,id:'approve'+scope,decision:'approve'});
+    assert.equal(app.notes.list(target).items[0]!.text,text);
+  }
+});
