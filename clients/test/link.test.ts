@@ -3,79 +3,18 @@ import { openSpeechKey } from '../electron/speechKey.ts';
 import { SshTunnel } from '../electron/ssh.ts';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { test, type TestContext } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { connected, request } from '../../server/test/connected.ts';
+import { request } from '../../server/test/connected.ts';
 import { timeline, workspace } from '../../server/src/workspace.ts';
 import { feedbackAnchors, finalAnswerShown, projectEvents } from '../src/timeline.ts';
 import { until } from '../../server/test/util.ts';
 import { Client } from '../src/client.ts';
 import { inviteText, parseInvite, type Frame, type Platform, type Route } from '../src/platform.ts';
-import { Link, problem, result, serverAddress, type Credential, type Vault } from '../electron/link.ts';
+import { Link, problem, serverAddress } from '../electron/link.ts';
 
-class MemoryVault implements Vault {
-  persistent = true;
-  value: Credential | null = null;
-  contents = '';
-  read() {
-    return this.value;
-  }
-  write(value: Credential) {
-    this.value = value;
-  }
-  forget() {
-    this.value = null;
-    this.contents = '';
-  }
-  drafts(next?: string) {
-    if (next !== undefined) this.contents = next;
-    return this.contents;
-  }
-}
-// Exercise the same host and renderer state machines as Electron, including
-// the actual local HTTP/WebSocket transport. Only IPC and key storage differ.
-function host(vault = new MemoryVault()) {
-  let sink: ((event: Frame) => void) | undefined;
-  let current = '';
-  const link = new Link(vault, (frame) => sink?.(frame));
-  const bridge: Platform = {
-    watch: (key, after, session) =>
-      result(() => {
-        current = key;
-        return link.watch(key, after, session);
-      }),
-    unwatch: () => link.unwatch(),
-    subscribe: (fn) => {
-      sink = fn;
-      return () => {
-        sink = undefined;
-      };
-    },
-    readDrafts: () => result(() => link.drafts() as string),
-    saveDrafts: (device, contents) => result(() => link.drafts(device, contents) as null),
-    pair: (p) => result(() => link.pair(p)),
-    restore: () => result(() => link.restore()),
-    forget: () => result(() => link.forget()),
-    call: (route, p) => result(() => link.call(route, p)),
-    notify: async () => true,
-    external: async () => ({ ok: false, error: 'invalid_link' }),
-  };
-  return {
-    bridge,
-    vault,
-    link,
-    emit:(frame:Frame)=>sink?.(frame),
-    disconnect: () => sink?.({ kind: 'closed', key: current, error: 'connection_lost' }),
-  };
-}
-async function setup(t: TestContext) {
-  const suite = await connected(t);
-  t.after(() => suite.server.close());
-  const origin = 'http://127.0.0.1:' + suite.server.port;
-  const h = host();
-  const grant = { origin, name: '设备', invitation: inviteText(await suite.invite(suite.admin, true)) };
-  return { ...suite, ...h, origin, grant };
-}
+import { host, setup } from './link-host.ts';
+
 test('manual unread remains local through failed sync, refresh and restart, without warnings or notifications', async t => {
   const memory = new Map<string, string>();
   const prior = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
