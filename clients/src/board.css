@@ -126,8 +126,11 @@
 .board-entry[open] summary svg {
   transform: rotate(180deg);
 }
+.board-entry summary > .clip,
 .board-entry summary strong {
   display: block;
+}
+.board-entry summary strong {
   font-weight: 550;
 }
 .board-entry .row {

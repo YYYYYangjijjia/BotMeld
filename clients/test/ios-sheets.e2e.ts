@@ -3912,3 +3912,36 @@ test('mobile visual packs catch up after sleep, acknowledge and preserve local p
     assert.deepEqual(errors,[]);
   } finally { publishVisuals(s.store, []); }
 });
+
+for (const platform of ['ios','android'] as const) {
+  test(platform+' board incident notes stay within the panel on narrow screens', {timeout:60000}, async t => {
+    const s = await connected(t);
+    t.after(() => s.server.close());
+    const { sessionId } = s.cmd('home','project',{projectId:'work',name:'Work4',coordinatorName:'Alice'});
+    const board = s.app.work.board;
+    const incident = board.incidents.open('work','example','检查任务输出目录 '+ 'a'.repeat(64),s.l.actor(sessionId)!.id,[]);
+    const note = '核对运行记录和结果目录。'.repeat(8) + 'results/' + 'x'.repeat(96) + '.sh';
+    board.command({sessionId, id:'take', kind:'incident',action:'claim',eventId:incident.id, version:incident.version,note});
+    const phone = await phoneFixture(t,s,platform);
+    for (const width of [360,320,393]) {
+      const {page,errors} = await phone(width,750,'inkrose',false);
+      await page.getByRole('button',{name:'项目',exact:true}).tap();
+      await page.locator('.project-card').tap();
+      await page.locator('.panel-head .tabs').getByText('共享板',{exact:true}).tap();
+      await page.getByRole('button',{name:'事件处理',exact:true}).tap();
+      const panel = page.locator('.board-manage');
+      const summary = panel.locator('summary');
+      await summary.getByText(note,{exact:true}).waitFor();
+      for (const open of [false,true]) {
+        if (open) {
+          await summary.tap();
+          await panel.locator('.board-log').getByText(note,{exact:true}).waitFor();
+        }
+        const overflow = await panel.evaluate(el=>el.scrollWidth-el.clientWidth);
+        assert.ok(overflow<=1,platform+' '+width+' open='+open+' overflow='+overflow);
+      }
+      assert.deepEqual(errors,[]);
+      await page.close();
+    }
+  });
+}
