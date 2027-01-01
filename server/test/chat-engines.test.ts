@@ -11,7 +11,9 @@ test('quota banner holds the original question until a different model continues
   const {app,cmd,chat,replies,state,l} = team(t,{chatEngines:engineFixture(t)});
   await app.inspect('antigravity');
   cmd('a','bot',{name:'A',provider:'antigravity',model:'gem'});
-  await chat('a','quota-test','original');
+  const matterId=app.matters.request({action:'create',sessionId:'a',title:'Follow-up'}).matter!.id;
+  const original={kind:'message',sessionId:'a',id:'original',text:'quota-test',matterId};
+  await app.command(original);
   await until(()=>state('a')?.recovery?.reason==='quota_exhausted');
   const held = state('a')!;
   assert.equal(held.review,undefined);
@@ -27,6 +29,9 @@ test('quota banner holds the original question until a different model continues
   assert.equal(state('a')?.recovery,undefined);
   assert.deepEqual(app.messages.deliveredInputs('a',held.queue[0]!),[{messageId:'original',version:1}]);
   assert.equal(replies('a')[0]!.references[0]!.messageId,'original');
+  assert.equal((await app.command(original)).messageId,'original');
+  const linked=app.matters.request({action:'read',sessionId:'a',id:matterId}).messages;
+  assert.deepEqual(linked.map(m=>m.id),[replies('a')[0]!.id,'original']);
   assert.equal(app.messages.page('a').messages.length,4);
   assert.equal(l.state('a')?.queue.length,0);
 });
