@@ -35,7 +35,7 @@ import { reconcileCodex, type NativeReceipt } from './codex/reconcile.ts';
 import { parseCommand, type Command } from './commands.ts';
 import type { WorkerArchiveCommand } from './work/worker-archive.ts';
 import { UsageLedger } from './usage.ts';
-import { agyUsage, ChatSession, type ChatOptions, type ChatProvider, type EngineInfo } from './chat-engines.ts';
+import { agyUsage, verificationOrg, ChatSession, type ChatOptions, type ChatProvider, type EngineInfo } from './chat-engines.ts';
 import { hasAgyTerminal } from './native/agy-compact.ts';
 import type { EngineEvent } from './codex/events.ts';
 import { messageAnswer } from './codex/requests.ts';
@@ -637,6 +637,18 @@ export class Runtime {
     return { ...info, models };
   }
 
+  async verification(sessionId: string, reviewId: string) {
+    const state = this.slots.get(sessionId)?.state;
+    const binding = state?.chatBindings?.claude;
+    if (!binding || state?.review?.id !== reviewId || state.review.provider !== 'claude' ||
+        state.review.reason !== 'verification_required' || !this.options.chatEngines)
+      throw new Fault('stale_review', 409);
+    const org = await verificationOrg(this.options.chatEngines.claude ?? {}, binding);
+    if (state.review?.id !== reviewId || state.chatBindings?.claude !== binding)
+      throw new Fault('stale_review', 409);
+    return { org };
+  }
+
   // Only an explicit capability request launches the short-lived probe.
   async inspect(provider = 'codex'): Promise<EngineInfo> {
     if (this.closing) throw new Fault('shutting_down', 503);
@@ -1128,6 +1140,7 @@ export class Runtime {
       case 'pause': {
         const current = c.turnId ? target(c.turnId) : undefined;
         if (c.kind === 'pause') {
+          if (state.review?.verificationOnly) delete state.review.verificationOnly;
           state.paused = true;
           if (state.flight) state.flight.wasPaused = true;
           s.waiting = undefined;
@@ -1209,6 +1222,9 @@ export class Runtime {
       case 'confirm': {
         if (state.review?.id !== c.reviewId || checking(state.recovery)) throw new Fault('stale_review', 409);
         if (s.host) throw new Fault('host_still_running', 409);
+        if (c.resumeAfterVerification && (!state.review.verificationOnly ||
+            state.review.reason !== 'verification_required' || state.queue.length || state.active || state.flight))
+          throw new Fault('stale_review', 409);
         // Never replay a failed turn. Only after the human settled the
         // uncertainty can the next input use a clean context.
         const actor = this.work.ledger.actor(state.id);
@@ -1218,6 +1234,10 @@ export class Runtime {
         state.review = undefined;
         state.flight = undefined;
         this.store.record(state, { type: 'session.confirmed', reviewId: c.reviewId }, 'user', true, receipt);
+        if (c.resumeAfterVerification) {
+          state.paused = false;
+          this.store.record(state, { type: 'session.resumed' }, 'user', true);
+        }
         this.planCodexCatalog(s);
         break;
       }
@@ -1613,6 +1633,7 @@ export class Runtime {
     diagnostic?: Diagnostic,
     canRecheck?: boolean,
     outcome?: 'completed' | 'failed' | 'interrupted',
+    verificationOnly?: boolean,
   ) {
     const { state } = s;
     const answer = reason === 'server_restarted' ? this.decisions.records.interrupted(state.id) : undefined;
@@ -1637,6 +1658,7 @@ export class Runtime {
     state.recovery = undefined;
     state.review = {
       id: recoveryId(), reason, turnId, stop, diagnostic, canRecheck, outcome,
+      ...(verificationOnly && { verificationOnly: true as const }),
       provider: state.active?.provider, at: this.clock(), taskId: state.active?.taskId,
     };
     state.background = undefined;
@@ -1915,8 +1937,7 @@ export class Runtime {
         event.status === 'completed'
       )
         this.markDeliveryReview(s, turnId, unconfirmed);
-    }
-    if (active?.turnId === turnId && event.type === 'turn.completed' && active.phase !== 'stopping') {
+      if (active?.turnId !== turnId || active.phase === 'stopping') return;
       if (event.status !== 'completed') {
         const reason = event.issue ?? 'turn_' + event.status;
         this.review(
@@ -1927,6 +1948,8 @@ export class Runtime {
           diagnose(new Fault(reason), 'running'),
           false,
           event.status,
+          event.verificationOnly && active.provider === 'claude' && !active.taskId && !active.silent &&
+            !unconfirmed && !active.questions.length && !state.followups?.length && !state.paused && !state.queue.length,
         );
       }
       if (state.review) {

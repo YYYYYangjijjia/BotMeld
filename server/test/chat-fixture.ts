@@ -20,6 +20,10 @@ const recordInput = (text, blocks) => {
   if(trace) appendFileSync(trace, JSON.stringify({sid,text,blocks})+'\\n');
 };
 const args=process.argv, acp=args.includes('acp');
+if(args[2]==='auth' && args[3]==='status'){
+  console.log(JSON.stringify({loggedIn:true,email:'PRIVATE',orgId:'a'.repeat(8)+'-aaaa-aaaa-aaaa-'+'a'.repeat(12)}));
+  process.exit(0);
+}
 const terminal=${lateCommands === 'terminal'};
 async function database(id) {
   const {DatabaseSync}=await import('node:sqlite');
@@ -245,6 +249,23 @@ for await(const line of createInterface({input:process.stdin})){
         continue;
       }
       send({type:'user',isReplay:true,uuid});
+      if(message.content.endsWith('verify-result')){
+        send({type:'result',is_error:true,terminal_reason:'error',user_message_uuid:uuid,
+          result:"API Error: Your account can't receive replies from Claude right now. Anthropic Verification Portal PRIVATE"});
+        continue;
+      }
+      if(message.content.endsWith('verify-replay')){
+        send({type:'assistant',isReplay:true,error:'verification_required'});
+        send({type:'result',is_error:true,terminal_reason:'error',user_message_uuid:uuid,result:'unrelated PRIVATE failure'});
+        continue;
+      }
+      if(message.content.endsWith('verify-block') || message.content.endsWith('verify-tool')){
+        if(message.content.endsWith('verify-tool'))
+          send({type:'assistant',message:{content:[{type:'tool_use',id:'read',name:'Read',input:{}}]}});
+        send({type:'assistant',error:'verification_required',message:{content:[{type:'text',text:'PRIVATE'}]}});
+        send({type:'result',is_error:true,terminal_reason:'error',user_message_uuid:uuid,result:'PRIVATE'});
+        continue;
+      }
       if(classifier){
         const {utterance}=JSON.parse(message.content);
         if(!utterance.includes('missing-init'))send({type:'system',subtype:'init',tools:[]});

@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { until } from '../../server/test/util.ts';
 import { join } from 'node:path';
 import { build } from 'esbuild';
-import { webkit, type Locator, type Page } from 'playwright';
+import { chromium, webkit, type Locator, type Page } from 'playwright';
 import { connected, request } from '../../server/test/connected.ts';
 import { engineFixture } from '../../server/test/chat-fixture.ts';
 import { accessoryIds, companions } from '../../server/src/work/companions.ts';
@@ -64,9 +64,10 @@ async function expectExit(surface: Locator, target: Locator, axis: 'left' | 'top
   await surface.waitFor({state:'hidden'});
 }
 
-async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connected>>) {
-  const device = await s.pair('ios', true);
-  const browser = await webkit.launch({executablePath: webkit.executablePath()});
+async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connected>>, platform: 'ios'|'android' = 'ios') {
+  const device = await s.pair(platform, true);
+  const browser = platform === 'ios' ? await webkit.launch({executablePath: webkit.executablePath()})
+    : await chromium.launch({executablePath:process.env.BM_CHROMIUM});
   t.after(() => browser.close());
   const adapter = await build({
     write:false, bundle:true, format:'iife', platform:'browser', entryPoints:['./src/mobile.ts'], globalName:'fixture',
@@ -115,9 +116,13 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
               window.testReady = (window.testReady || 0) + 1;
             }, window.testDelay || 0);
           }
+          if (args.action === 'external') {
+            window.lastExternal = args.url;
+            return {data:null};
+          }
           return {data: await window.respond(args)};
         }
-      });
+      }, '${platform}');
       if (${dark} !== null) localStorage.setItem('dark', '${dark}');
       localStorage.setItem('palette', '${palette}');
       if (!localStorage.getItem('language')) localStorage.setItem('language', '${language}');
@@ -1304,6 +1309,36 @@ test('iOS shows a localized Worker archive in the Bot activity log', async t => 
     assert.deepEqual(errors,[]);
     await page.close();
   }
+});
+
+for (const platform of ['ios','android'] as const) test(platform+' Claude verification opens only the official portal and resumes without replay', async t => {
+  const s = await connected(t, Date.now, [], undefined, {chatEngines:engineFixture(t), harness:{}});
+  t.after(() => s.server.close());
+  await s.app.inspect('claude');
+  s.cmd('anna','bot',{name:'Anna',provider:'claude'});
+  await s.chat('anna','verify-block');
+  await until(() => !!s.state('anna')?.review);
+  const id = s.state('anna')!.review!.id;
+  const ordinary = await s.pair(platform);
+  await assert.rejects(request(ordinary.c, '/engine/verification?sessionId=anna&reviewId='+id), /device_admin_required/);
+  const phone = await phoneFixture(t, s, platform);
+  const {page,errors} = await phone(375,667,'inkrose',false);
+  await page.locator('.mobile-record').filter({hasText:'Anna'}).tap();
+  const notice = page.locator('.chat .recovery');
+  await notice.getByText(/账号需要验证/).waitFor();
+  assert.doesNotMatch(await notice.innerText(), /核对|PRIVATE|登录/);
+  assert.ok(await notice.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await notice.getByRole('button',{name:'前往验证'}).tap();
+  await page.waitForFunction(() => !!Reflect.get(window,'lastExternal'),undefined,{timeout:5000});
+  const url = new URL(await page.evaluate(() => Reflect.get(window,'lastExternal')));
+  assert.equal(url.origin + url.pathname,'https://portal.anthropic.com/verify');
+  assert.equal(url.searchParams.get('org')?.length,36);
+  assert.ok(s.state('anna')?.paused);
+  await notice.getByRole('button',{name:'已验证，恢复'}).tap();
+  await until(() => !s.state('anna')?.paused);
+  await notice.waitFor({state:'hidden'});
+  assert.equal(s.app.messages.page('anna').messages.length,1);
+  assert.deepEqual(errors,[]);
 });
 
 test('iOS review jumps to the matching request and leaves confirmation to the reader', async t => {

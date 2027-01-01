@@ -27,7 +27,7 @@ export type Command = { id: string; sessionId: string } & (
   | { kind: 'pause'; turnId?: string }
   | { kind: 'answer'; requestId: string; answer: Answer; revision?: string }
   | { kind: 'cancel'; targetId: string }
-  | { kind: 'confirm' | 'recheck'; reviewId: string }
+  | { kind: 'confirm' | 'recheck'; reviewId: string; resumeAfterVerification?: true }
   | { kind: 'retry'; recoveryId: string }
   | { kind: 'rotate' | 'cancelRotation' | 'compact'; revision: string }
   | { kind: 'rotationHint'; token: string; action: 'switch' | 'continue' | 'day' | 'week' }
@@ -145,7 +145,8 @@ export function parseCommand(value: unknown): Command {
       break;
     case 'recheck':
     case 'confirm':
-      parsed = { ...key, kind, reviewId: safeId(value.reviewId) };
+      parsed = { ...key, kind, reviewId: safeId(value.reviewId),
+        ...(kind === 'confirm' && value.resumeAfterVerification === true && { resumeAfterVerification: true as const }) };
       break;
     case 'cancel':
       parsed = { ...key, kind, targetId: safeId(value.targetId) };

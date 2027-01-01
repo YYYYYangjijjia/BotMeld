@@ -401,7 +401,7 @@ function RotationHint({ m }: { m: Member }) {
   </div>;
 }
 function SessionNotice({ m }: { m: Member }) {
-  const { session, api, online } = useUI();
+  const { session, api, online, client, say } = useUI();
   const { busy, run } = useAction();
   if (session?.review || session?.recovery)
     return <SessionRecovery key={session.id + ':' + (session.recovery?.id ?? session.review?.id ?? '')} m={m} s={session} />;
@@ -421,7 +421,10 @@ function SessionNotice({ m }: { m: Member }) {
           void run(() =>
             archive && m.quick
               ? changeQuick(api, 'restore', [m])
-              : api.post('command', { sessionId: m.sessionId, kind: archive ? 'wake' : 'resume' }),
+              : api.post('command', { sessionId: m.sessionId, kind: archive ? 'wake' : 'resume' }).then(() => {
+                  if (!archive) say(tr('已恢复会话。'));
+                  void client.refreshRecovery(m.sessionId).catch(client.warn);
+                }),
           )
         }
       >

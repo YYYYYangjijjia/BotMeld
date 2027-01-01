@@ -299,6 +299,7 @@ function Mail({ item: i }: { item: Attention }) {
       <Row
         icon={i.kind === 'reminder' ? Clock : i.kind === 'result' ? FileCheck : Bell}
         titleText={external ? nativeNotice(i.reason)
+          : i.kind === 'review' && i.reason === 'verification_required' ? tr('账号待验证')
           : i.monitorId ? (i.reason === 'recovered' ? tr('监控已恢复') : tr('监控异常'))
           : i.reason === 'routine_blocked' ? tr('本次周期任务未执行') : i.reason === 'routine_invalid' ? tr('周期任务已停止') : i.reminderTitle ?? i.reminder ?? labels[i.kind]}
         className={i.readAt ? '' : 'unread'}

@@ -44,7 +44,7 @@ const categories = {
     'disconnected',
   ],
   busy: ['thread_busy'],
-  login: ['login_required', 'unidentified_profile', 'profile_changed'],
+  login: ['verification_required', 'login_required', 'unidentified_profile', 'profile_changed'],
   quota: ['quota_exhausted', 'rate_limited'],
   configuration: [
     'invalid_config',

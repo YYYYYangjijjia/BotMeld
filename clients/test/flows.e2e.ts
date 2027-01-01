@@ -2799,6 +2799,21 @@ test(
   },
 );
 
+test('desktop Claude account block has one resume action and never replays the failed question', async t => {
+  const { app, sid, cmd, state, chat, button, p } = await open(t, [], true);
+  await app.inspect('claude');
+  cmd(sid, 'model', {provider:'claude', model:'sonnet'});
+  await chat(sid, 'verify-block');
+  const notice = p.locator('.chat .recovery');
+  await notice.getByText(/账号需要验证/).waitFor();
+  assert.doesNotMatch(await notice.innerText(), /核对|PRIVATE|登录/);
+  await button('前往验证').waitFor();
+  await button('已验证，恢复').click();
+  await notice.waitFor({state:'hidden'});
+  assert.equal(state(sid)?.paused, false);
+  assert.equal(app.messages.page(sid).messages.length,1);
+});
+
 test('review jumps to the failed request without resending or confirming a queued message', async t => {
   const { p, app, sid, state, chat, send, read, button, sheet, size, shot } = await open(t);
   await chat(sid, 'tool-overflow');
@@ -2820,6 +2835,7 @@ test('review jumps to the failed request without resending or confirming a queue
   await size(375, 667);
   await button('前去核对').click();
   await notice.getByText(/只看到压缩上下文/).waitFor();
+  await notice.locator('.recovery-tools').getByText('执行结果未确认').waitFor();
   assert.ok(await read('tool-overflow').evaluate(el =>
     !!el.closest('[data-message]')?.getAnimations().length));
   assert.equal(state(sid)?.review?.id, id);

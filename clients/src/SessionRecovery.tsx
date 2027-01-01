@@ -5,7 +5,7 @@ import type { Member, Session } from './api.ts';
 import { openTask, useAction, useUI } from './context.ts';
 import { knownReason } from './errors.ts';
 import { tr } from './locale.ts';
-import { recoveryDetails, recoveryNotice, reviewEvidence } from './recovery.ts';
+import { toolLabel, reviewToolStatus, recoveryDetails, recoveryNotice, reviewEvidence } from './recovery.ts';
 import { Icon, NavArrow, Time } from './shared.tsx';
 import './recovery.css';
 
@@ -19,6 +19,8 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
   if (!notice) return null;
   const r = s.recovery;
   const review = notice.review ? s.review : undefined;
+  const verification = review?.provider === 'claude' && review.reason === 'verification_required';
+  const verifyOnly = verification && review.verificationOnly && !s.queue.length;
   const timeline = data.selected === s.id && !data.historyPending ? data.timeline : undefined;
   const evidence = review && reviewEvidence(s.id, review, timeline);
   const task = review?.taskId ? ui.tasks.find(t => t.taskId === review.taskId) : undefined;
@@ -30,12 +32,32 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
   const category = diagnostic?.category;
   const repeatsBusy = !review && !s.paused && r?.reason === 'thread_busy' &&
     (r.status === 'waiting' || (r.category === 'busy' && notice.action === 'retry'));
-  const reason = !repeatsBusy && (details?.reason ?? (review && knownReason(review.reason)));
+  const reason = !verification && !repeatsBusy && (details?.reason ?? (review && knownReason(review.reason)));
   const account = category === 'quota' || category === 'login';
   const harness = category === 'permission' && home.nativeHarness && data.account?.manage && !m.direct;
   const disabled = busy || !online;
   const action = notice.action;
   const label = action === 'recheck' ? tr('重新检查') : action === 'resume' ? tr('恢复') : tr('重试');
+  const refresh = () => void client.refreshRecovery(s.id).catch(client.warn);
+  const confirm = async (resumeAfterVerification = false) => {
+    if (!review) return;
+    try {
+      await api.post('command', { sessionId: s.id, kind: 'confirm', reviewId: review.id,
+        ...(resumeAfterVerification && { resumeAfterVerification: true }) });
+      ui.say(resumeAfterVerification ? tr('已恢复，请手动重发原消息。')
+        : s.paused ? tr('已核对，会话仍暂停。点「恢复」继续。') : tr('已核对，原消息不会自动重发。'));
+    } finally {
+      refresh();
+    }
+  };
+  const verify = async () => {
+    if (!review) return;
+    const { org } = await api.call('verification', { sessionId: s.id, reviewId: review.id });
+    if (typeof org !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(org))
+      throw new Error('invalid_response');
+    const result = await api.platform.external('https://portal.anthropic.com/verify?org=' + org);
+    if (!result.ok) ui.say(tr('无法打开验证页，请在浏览器访问 portal.anthropic.com/verify。'));
+  };
   const execute = async () => {
     if (action === 'recheck' && review)
       return api.post('command', { sessionId: s.id, kind: 'recheck', reviewId: review.id });
@@ -64,12 +86,19 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
                 {subject && <span className="clip">{subject}</span>}
               </strong>
             )}
-            {notice.message}
+            {review?.outcome === 'failed' && review.reason === 'turn_failed' && timeline && !evidence?.tools.length
+              ? tr('上轮执行失败。') + tr('暂未找到本轮操作记录，请检查实际产物。') + tr('本轮已暂停，不会自动重发。')
+              : notice.message}
             {s.queue.length > 0 && <small>{tr('已保存 {0} 条，等待投递', s.queue.length)}</small>}
           </span>
         </div>
         <div className="recovery-actions">
-          {(account || category === 'configuration') && (
+          {verification && (data.account?.manage
+            ? <button className="link" disabled={disabled} onClick={() => void run(verify)}>{tr('前往验证')}</button>
+            : <span>{tr('请用管理设备打开验证页。')}</span>)}
+          {verifyOnly && <button className="link" disabled={disabled || s.loaded}
+            onClick={() => void run(() => confirm(true))}>{tr('已验证，恢复')}</button>}
+          {!verification && (account || category === 'configuration') && (
             <button className="link" onClick={() => open({ kind: 'engine' })}>
               {category === 'quota'
                 ? tr('查看额度')
@@ -88,16 +117,16 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
               {busy && action === 'retry' ? tr('重试中…') : label}
             </button>
           )}
-          {review && (canLocate || task) && (
+          {review && !verifyOnly && (canLocate || task) && (
             <button className="link recovery-jump" onClick={() => {
               setExpanded(true);
               if (canLocate) ui.jump(s.id, 'review:' + review.id);
               else if (task) openTask(ui, task);
             }}>
-              {tr('前去核对')} <NavArrow aria-hidden size={14} />
+              {evidence?.tools.length || task || timeline?.more ? tr('前去核对') : tr('查看原消息')} <NavArrow aria-hidden size={14} />
             </button>
           )}
-          {review && (
+          {review && !verifyOnly && (
             <button
               className="link"
               disabled={disabled}
@@ -107,8 +136,7 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
                   title: tr('已核对 {0} 的执行结果？', m.name),
                   description: [subject, evidence?.summary, tr('确认仅清除待核对标记，不会重发消息或恢复暂停的工作。')].filter(Boolean).join(' '),
                   action: tr('已核对'),
-                  onConfirm: () =>
-                    api.post('command', { sessionId: s.id, kind: 'confirm', reviewId: review.id }),
+                  onConfirm: () => confirm(),
                 })
               }
             >
@@ -138,8 +166,17 @@ export function SessionRecovery({ s, m }: { s: Session; m: Member }) {
       </div>
       <Reveal open={expanded} id={detailsId}>
         <div className="recovery-details">
-          {evidence && <span>{evidence.summary}</span>}
-          {review && !canLocate && !task && !data.historyPending &&
+          {evidence && !verifyOnly && <span>{evidence.summary}</span>}
+          {evidence && evidence.tools.length > 0 && <ul className="recovery-tools" aria-label={tr('查看这轮操作')}>
+            {evidence.tools.map(tool => <li key={tool.itemId}>
+              <span>{toolLabel(tool.tool)}
+                {tool.command && <code>{tool.command}</code>}
+                {tool.files?.map((file, i) => <code key={i}>{file.path}{file.movedTo && ' → ' + file.movedTo}</code>)}
+              </span>
+              <span>{reviewToolStatus(tool)}</span>
+            </li>)}
+          </ul>}
+          {review && !verifyOnly && !canLocate && !task && !data.historyPending &&
             <span>{tr('当前记录中找不到这轮原消息，请查看实际产物。')}</span>}
           {review?.reason === 'tool_description_too_long' &&
             <span>{m.role === 'worker'

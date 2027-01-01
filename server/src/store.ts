@@ -17,6 +17,7 @@ export type Review = {
   stop?: StopResult;
   diagnostic?: Diagnostic;
   canRecheck?: boolean;
+  verificationOnly?: true;
   outcome?: 'completed' | 'failed' | 'interrupted';
 };
 export type Active = {

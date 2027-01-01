@@ -19,6 +19,7 @@ const queries = new Map<string, string[]>([
   ['/v1/monitors',['services','projectId']],
   ['/v1/connections',['serviceId','memberId','projectId','query','offset']],
   ['/v1/engine', ['provider']],
+  ['/v1/engine/verification', ['sessionId', 'reviewId']],
   ['/v1/usage', ['provider','days']],
   ['/v1/directories', ['memberId','path']],
   ['/v1/harness', ['memberId', 'projectId']],
@@ -271,6 +272,13 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         }
         recheck();
         return json(response, 200, page);
+      }
+      if (pathname === '/v1/engine/verification') {
+        if (!peer.manage) throw new Fault('device_admin_required', 403);
+        const info = await app.verification(safeId(searchParams.get('sessionId')), safeId(searchParams.get('reviewId')));
+        recheck();
+        response.setHeader('Cache-Control', 'no-store');
+        return json(response, 200, info);
       }
       if (pathname === '/v1/engine') {
         const result = await app.inspect(searchParams.get('provider') ?? 'codex');

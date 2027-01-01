@@ -9,7 +9,7 @@ import { alertTarget, feedbackAnchors, finalAnswerShown, receipt, routineIssue, 
 import { Chips } from './Attachments.tsx';
 import { MonitorProposals } from './Monitors.tsx';
 import { relayFrom } from './native-state.ts';
-import { reviewEvidence, runningLabel } from './recovery.ts';
+import { reviewEvidence, runningLabel, toolLabel, tools } from './recovery.ts';
 import {
   ArrowDown,
   BellRing,
@@ -39,46 +39,6 @@ import { LinkedMedia, ReplyPictures } from './LinkedMedia.tsx';
 import type { Outgoing } from './client.ts';
 import { memberAudience } from './memoryAudience.ts';
 
-const tools: Record<string, string> = translated({
-  imageGeneration: '生成图片',
-  contextCompaction: '压缩上下文',
-  bot_propose: '提议创建常驻助手',
-  bot_appearance: '查看形象素材',
-  memory_write: '项目记忆',
-  bot_proposals: '管理常驻助手提案',
-  work_bot_profile: '查看项目成员配置',
-  work_configure_bot: '修改项目成员配置',
-  native_binding_propose: '提议绑定原生会话',
-  profile_update:'更新工作约定',
-  profile_read:'查看工作约定',
-  work_capabilities:'查看可用引擎',
-  quick_search: '检索独立对话',
-  quick_read: '核对来源原文',
-  quick_handoff: '转交给助手',
-  work_current: '核对当前任务',
-  work_evidence: '核对工作依据',
-  work_progress: '更新进度',
-  work_submit: '提交报告',
-  work_silent: '静默处理',
-  work_remind: '安排提醒',
-  work_list: '查看工作列表',
-  work_read: '查看任务与报告',
-  directory_request: '申请目录权限',
-  directory_files: '访问服务器目录',
-  remote_files: '访问远程项目目录',
-  remote_register: '管理远程工作目录',
-  work_delegate: '委派任务',
-  work_assign: '分配执行者',
-  work_control: '调整任务',
-  work_configure_worker: '配置 Worker',
-  work_archive_worker: '归档 Worker',
-  board_read: '查看共享板',
-  board_subscribe: '更新订阅',
-  board_ack: '确认已读',
-  board_post: '发布共享板消息',
-  botmeld_ask: '向你提问',
-  botmeld_consult: '征询委派方',
-});
 function Tools({ items }: { items: Tool[] }) {
   const { home, current, session, online } = useUI();
   const images = home.generatedImages && current && !current.direct
@@ -87,7 +47,6 @@ function Tools({ items }: { items: Tool[] }) {
   const [expanded, set] = useState(false);
   const heading = useRef<HTMLButtonElement>(null);
   const latest = items.at(-1)!;
-  const displayTool = Object.hasOwn(tools, latest.tool) ? latest.tool : latest.tool.replace(/^botmeld_/, '');
   const pending = items.some((t) => t.type === 'tool.started');
   const status = pending && runningLabel(session, latest.turnId, online);
   const files = items.flatMap((t) => t.files ?? []).length;
@@ -102,7 +61,7 @@ function Tools({ items }: { items: Tool[] }) {
           {commands ? tr(" · {0} 条命令", commands) : ''}
           {files ? tr(" · {0} 个文件", files) : ''}
           {!files && !commands
-            ? ' · ' + (Object.hasOwn(tools, displayTool) ? tools[displayTool] : latest.tool)
+            ? ' · ' + toolLabel(latest.tool)
             : ''}
         </span>
         <Time at={latest.at} />

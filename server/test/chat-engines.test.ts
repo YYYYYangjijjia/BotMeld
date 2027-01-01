@@ -7,6 +7,48 @@ import { team } from './team.ts';
 import { until } from './util.ts';
 import { workspace } from '../src/workspace.ts';
 
+test('Claude verification never replays input or bypasses review after a tool call', async t => {
+  const { app, cmd, chat, state } = team(t, { chatEngines: engineFixture(t) });
+  await app.inspect('claude');
+  cmd('a', 'bot', { name: 'A', provider: 'claude' });
+  for (const tool of [false, true]) {
+    await chat('a', tool ? 'verify-tool' : 'verify-block');
+    await until(() => !!state('a')?.review && !app.snapshot().sessions.find(s => s.id === 'a')?.loaded);
+    const review = state('a')!.review!;
+    assert.equal(review.reason, 'verification_required');
+    assert.equal(review.diagnostic?.category, 'login');
+    assert.equal(!!review.verificationOnly, !tool);
+    assert.equal(state('a')!.paused, true);
+    assert.doesNotMatch(JSON.stringify(app.snapshot()), /PRIVATE/);
+    assert.equal((await app.verification('a', review.id)).org.length, 36);
+    await assert.rejects(app.verification('a', 'wrong'), /stale_review/);
+    const resume = () => app.command({ id: 'resume-' + tool, sessionId: 'a', kind: 'confirm',
+      reviewId: review.id, resumeAfterVerification: true });
+    if (tool) {
+      await assert.rejects(resume, /stale_review/);
+      assert.equal(state('a')!.review?.id, review.id);
+      await app.command({ id:'review', sessionId:'a', kind:'confirm', reviewId:review.id });
+    } else await resume();
+    assert.equal(state('a')!.paused, tool);
+    assert.equal(state('a')!.queue.length, 0);
+    assert.equal(state('a')!.review, undefined);
+    await assert.rejects(app.verification('a', review.id), /stale_review/);
+  }
+  assert.equal(app.messages.page('a').messages.length, 2);
+});
+
+test('Claude terminal error fallback is scoped to a failed result and ignores replayed errors', async t => {
+  const { app, cmd, chat, state } = team(t, { chatEngines: engineFixture(t) });
+  await app.inspect('claude');
+  for (const type of ['result','replay']) {
+    cmd(type, 'bot', { name:type, provider:'claude' });
+    await chat(type, 'verify-'+type);
+    await until(() => !!state(type)?.review);
+    assert.equal(state(type)?.review?.reason, type === 'result' ? 'verification_required' : 'turn_failed');
+    assert.doesNotMatch(JSON.stringify(app.messages.page(type)), /PRIVATE/);
+  }
+});
+
 test('ACP only offers an actionable single-use permission decision', () => {
   const options = [{kind: 'allow_always', optionId: 'all'}, {kind: 'allow_once', optionId: ' '}];
   assert.equal(acpOnce(options), undefined);

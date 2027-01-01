@@ -229,7 +229,37 @@ function model(id: unknown, name: unknown, defaultId: unknown, levels?: unknown)
   ];
 }
 
+// Never copy provider text or a provider-supplied URL into the public journal.
+function verificationError(frame: Dict) {
+  if (frame.error === 'verification_required') return true;
+  const text = frame.result;
+  return frame.is_error === true && typeof text === 'string' &&
+    text.startsWith("API Error: Your account can't receive replies from Claude right now.") &&
+    text.includes('Anthropic Verification Portal');
+}
+
+// Only resolve the organization on explicit request, using the same identity as initializeClaude.
+export async function verificationOrg(cli: PersonalCLI, binding: ChatBinding) {
+  const env = personalEnv(cli);
+  let auth: Dict;
+  try {
+    const { stdout } = await promisify(execFile)(cli.bin ?? 'claude', ['auth', 'status', '--json'],
+      { cwd: env.HOME, env, timeout: 10000, maxBuffer: 65536 });
+    auth = object(JSON.parse(stdout));
+  } catch {
+    throw new Fault('native_unverified', 409);
+  }
+  if (auth.loggedIn !== true || !auth.email ||
+      digest([auth.apiProvider, auth.email, auth.orgName]) !== binding.accountKey)
+    throw new Fault('profile_changed', 409);
+  if (typeof auth.orgId !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(auth.orgId))
+    throw new Fault('native_unverified', 409);
+  return auth.orgId;
+}
+
 type Turn = {
+  verification?: boolean;
+  activity?: boolean;
   id: string;
   clientId: string;
   text: string;
@@ -881,7 +911,10 @@ export class ChatSession {
           });
       };
       if (req.subtype === 'mcp_message' && req.server_name === 'botmeld' && record(req.message)) {
-        if (current && req.message.method === 'tools/call') this.ack(current);
+        if (current && req.message.method === 'tools/call') {
+          current.activity = true;
+          this.ack(current);
+        }
         tools.sdk(id, req.message, (mcp_response) => reply({ mcp_response }));
       } else if (
         req.subtype === 'can_use_tool' &&
@@ -889,6 +922,7 @@ export class ChatSession {
         record(req.input) &&
         typeof req.tool_name === 'string'
       ) {
+        current.activity = true;
         this.ack(current);
         tools.permission(id, req.tool_name, req.input, (ok, reason) =>
           reply(
@@ -917,6 +951,10 @@ export class ChatSession {
     if (d.session_id !== undefined && d.session_id !== this.threadId) throw new Fault('wrong_thread');
     if (d.session_id !== this.threadId) return;
     if (d.type === 'assistant') {
+      if (!d.isReplay) {
+        current.verification = verificationError(d);
+        if (!current.verification) current.activity = true;
+      }
       const usage = record(d.message) && record(d.message.usage) ? d.message.usage : undefined;
       const cache = usage && record(usage.cache_creation) ? usage.cache_creation : undefined;
       if (!d.isReplay && usage && this.cacheMinutes !== 5)
@@ -968,6 +1006,7 @@ export class ChatSession {
     if (record(d.message) && Array.isArray(d.message.content)) {
       for (const block of d.message.content) {
         if (!record(block)) continue;
+        if (block.type === 'tool_use' || block.type === 'tool_result') current.activity = true;
         if (!tools) {
           if (block.type === 'tool_use') throw new Fault('native_policy_mismatch');
           continue;
@@ -999,6 +1038,7 @@ export class ChatSession {
       !d.isReplay &&
       !this.nativeCompact
     ) {
+      current.activity = true;
       this.nativeCompact = randomUUID();
       this.emit({
         type: 'tool.started',
@@ -1053,14 +1093,18 @@ export class ChatSession {
     const belongs = (id: string) => id === turn.id || turn.steers.has(id);
     if (typeof primary === 'string' ? !belongs(primary) : !ids.some(belongs)) throw new Fault('wrong_turn');
     this.lastResultIds = new Set(ids);
+    if (turn.steers.size || ids.some(id => id !== turn.id)) turn.activity = true;
+    const verification = verificationError(frame);
+    if (verification) turn.verification = true;
     const sample = this.meter.claude(frame);
     if (sample) this.emit({ type: 'usage.sample', turnId: turn.id, sample });
     for (const id of this.lastResultIds) {
       this.observeSteer(turn, id);
       turn.steers.delete(id);
     }
-    if (!turn.text && !frame.is_error) this.chunk(frame.result);
-    const status = frame.terminal_reason === 'completed' && !frame.is_error
+    const rejected = frame.is_error || verification || (turn.verification && frame.terminal_reason !== 'completed');
+    if (!turn.text && !rejected) this.chunk(frame.result);
+    const status = frame.terminal_reason === 'completed' && !rejected
       ? 'completed' : frame.terminal_reason === 'aborted_streaming' ? 'interrupted' : 'failed';
     // A zero queued_turn_count can arrive *before* the later line reaches
     // the CLI queue. Do not release the Worker or start another invocation
@@ -1134,7 +1178,12 @@ export class ChatSession {
     this.bridge?.reset();
     this.running = undefined;
     turn.done.resolve(status !== 'failed');
-    this.emit({ type: 'turn.completed', turnId: turn.id, status, ...(empty && { issue: 'empty_response' as const }) });
+    const blocked = status === 'failed' && turn.verification && !empty;
+    this.emit({ type: 'turn.completed', turnId: turn.id, status,
+      ...(empty && { issue: 'empty_response' as const }),
+      ...(blocked && { issue: 'verification_required' as const }),
+      ...(blocked && turn.humanInput && !turn.activity && !turn.text && turn.observed && { verificationOnly: true as const }),
+    });
   }
   private lost(code = 'engine_disconnected') {
     if (this.closed) return;

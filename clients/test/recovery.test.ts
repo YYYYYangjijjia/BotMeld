@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 import type { Session, Timeline } from '../src/api.ts';
 import { explain } from '../src/errors.ts';
 import { setLocale } from '../src/locale.ts';
-import { recoveryDetails, recoveryNotice, reviewEvidence, runningLabel, sharedInfo } from '../src/recovery.ts';
+import { recoveryDetails, recoveryNotice, reviewEvidence, runningLabel, sharedInfo, reviewToolStatus } from '../src/recovery.ts';
+
+test('review distinguishes tool receipts, command failures and incomplete actions', () => {
+  assert.equal(reviewToolStatus({type:'tool.started'}), '执行结果未确认');
+  assert.equal(reviewToolStatus({type:'tool.completed',status:'completed'}), '已完成');
+  assert.equal(reviewToolStatus({type:'tool.completed',status:'failed'}), '操作失败');
+  assert.equal(reviewToolStatus({type:'tool.completed',status:'completed',exitCode:1}), '操作失败');
+  assert.equal(reviewToolStatus({type:'tool.completed',status:'cancelled'}), '已取消');
+});
 
 test('review evidence stays on this session and turn, including a specific unconfirmed follow-up', () => {
   const review = { id: 'r', reason: 'unknown', turnId: 'one', outcome: 'failed' as const };
@@ -48,6 +56,18 @@ const review = {
   canRecheck: true,
   diagnostic: recovery,
 };
+test('Claude verification is separate from login and never retries a sent message', () => {
+  for (const verificationOnly of [true, undefined] as const) {
+    const notice = recoveryNotice({ paused: true, recovery: undefined, review: {
+      id: 'blocked', reason: 'verification_required', outcome: 'failed', provider: 'claude', verificationOnly,
+    } })!;
+    assert.equal(notice.short, '账号待验证');
+    assert.match(notice.message, verificationOnly ? /未调用工具/ : /核对本轮操作/);
+    assert.doesNotMatch(notice.message, /登录/);
+    assert.equal(notice.action, undefined);
+  }
+});
+
 const base = { recovery, paused: false, review: undefined };
 
 test('retry, read-only reconciliation and manual confirmation remain separate', () => {

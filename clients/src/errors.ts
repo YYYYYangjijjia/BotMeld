@@ -294,6 +294,7 @@ const errors: Record<string, string> = translated({
   cannot_edit: '此消息已不能修改。',
   engine_unavailable: '无法启动所选引擎，请检查服务器上的安装。',
   login_required: '请在服务器登录所选引擎。',
+  verification_required: 'Claude 账号需要验证，暂时无法回复。',
   no_credential: '缺少配对记录。',
   invalid_cursor: '历史位置已变动，正在重新同步。',
 });

@@ -7,6 +7,25 @@
   font-size: 13px;
   line-height: 1.55;
 }
+.recovery-tools {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+.recovery-tools li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.recovery-tools li > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.recovery-tools code {
+  display: block;
+  white-space: pre-wrap;
+}
+.recovery-tools li > :last-child { flex: none; }
 .recovery.caution {
   color: var(--bm-mandate);
   background: var(--bm-mandate-bg);

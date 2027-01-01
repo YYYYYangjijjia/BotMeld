@@ -2,6 +2,60 @@ import { providerName, type Member, type Session, type Timeline } from './api.ts
 import { knownReason } from './errors.ts';
 import { tr, translated } from './locale.ts';
 
+export const tools: Record<string, string> = translated({
+  imageGeneration: '生成图片',
+  contextCompaction: '压缩上下文',
+  bot_propose: '提议创建常驻助手',
+  bot_appearance: '查看形象素材',
+  memory_write: '项目记忆',
+  bot_proposals: '管理常驻助手提案',
+  work_bot_profile: '查看项目成员配置',
+  work_configure_bot: '修改项目成员配置',
+  native_binding_propose: '提议绑定原生会话',
+  profile_update:'更新工作约定',
+  profile_read:'查看工作约定',
+  work_capabilities:'查看可用引擎',
+  quick_search: '检索独立对话',
+  quick_read: '核对来源原文',
+  quick_handoff: '转交给助手',
+  work_current: '核对当前任务',
+  work_evidence: '核对工作依据',
+  work_progress: '更新进度',
+  work_submit: '提交报告',
+  work_silent: '静默处理',
+  work_remind: '安排提醒',
+  work_list: '查看工作列表',
+  work_read: '查看任务与报告',
+  directory_request: '申请目录权限',
+  directory_files: '访问服务器目录',
+  remote_files: '访问远程项目目录',
+  remote_register: '管理远程工作目录',
+  work_delegate: '委派任务',
+  work_assign: '分配执行者',
+  work_control: '调整任务',
+  work_configure_worker: '配置 Worker',
+  work_archive_worker: '归档 Worker',
+  board_read: '查看共享板',
+  board_subscribe: '更新订阅',
+  board_ack: '确认已读',
+  board_post: '发布共享板消息',
+  botmeld_ask: '向你提问',
+  botmeld_consult: '征询委派方',
+});
+
+export function toolLabel(name: string) {
+  const key = Object.hasOwn(tools, name) ? name : name.replace(/^(?:mcp__botmeld__|botmeld_)/, '');
+  return Object.hasOwn(tools, key) ? tools[key] : name;
+}
+
+export function reviewToolStatus(tool: Pick<Timeline['tools'][number], 'type'|'status'|'exitCode'>) {
+  if (tool.type === 'tool.started') return tr('执行结果未确认');
+  if (tool.status === 'cancelled' || tool.status === 'canceled') return tr('已取消');
+  if (tool.status === 'failed' || tool.status === 'error' || (tool.exitCode != null && tool.exitCode !== 0))
+    return tr('操作失败');
+  return tool.status === 'completed' ? tr('已完成') : tr('已结束');
+}
+
 type Frame = Pick<Session, 'recovery' | 'review' | 'paused'>;
 type Diagnostic = NonNullable<NonNullable<Session['review']>['diagnostic']>;
 
@@ -31,7 +85,7 @@ export function reviewEvidence(sessionId: string, review: NonNullable<Session['r
       ? tr('只看到压缩上下文的开始记录，未收到完成回执。')
       : tr('工具操作 {0} 项，收到结束回执 {1} 项，未确认 {2} 项。', tools.length, tools.length - pending, pending);
   return {
-    input, tool: tools[0], at: input?.at ?? tools[0]?.at ?? review.at,
+    input, tools, tool: tools[0], at: input?.at ?? tools[0]?.at ?? review.at,
     excerpt: excerpt && (excerpt.length > 48 ? excerpt.slice(0, 48) + '…' : excerpt),
     summary,
   };
@@ -89,6 +143,7 @@ function failedMessage(problem: Diagnostic, engine: string) {
     case 'busy':
       return tr('其他客户端仍在使用此会话，空闲后可重试。');
     case 'login':
+      if (problem.reason === 'verification_required') return tr('Claude 账号需要验证，暂时无法回复。');
       if (problem.reason === 'profile_changed')
         return tr('{0} 的账号或运行配置标记已变化，请核对原会话绑定。', engine);
       if (problem.reason === 'unidentified_profile') return tr('无法核实 {0} 的当前账号。', engine);
@@ -116,6 +171,15 @@ export function recoveryNotice(s: Frame, provider?: Member['provider']): Notice 
     return { short: tr('执行中'), message: tr('{0} 仍在执行，正在等待本轮结果。', engine) };
   if (s.review) {
     const { diagnostic, outcome } = s.review;
+    if (s.review.reason === 'verification_required' && s.review.provider === 'claude') {
+      return {
+        short: tr('账号待验证'),
+        message: tr('Claude 账号需要验证，暂时无法回复。') + (s.review.verificationOnly
+          ? tr('本轮未调用工具。完成验证后请恢复会话，原消息不会自动重发。')
+          : tr('核对本轮操作后再恢复，原消息不会自动重发。')),
+        attention: true, review: true,
+      };
+    }
     let message = tr('暂时无法确认上轮结果，请核对后再继续。');
     if (outcome === 'completed') message = tr('上轮已结束，请核实工具操作和消息回执。');
     if (outcome === 'interrupted') message = tr('上轮已中断，请检查已完成的操作。');

@@ -59,6 +59,7 @@ export type TurnStatus = 'completed' | 'interrupted' | 'failed';
 type Issue =
   | 'quota_exhausted'
   | 'rate_limited'
+  | 'verification_required'
   | 'empty_response'
   | 'context_full'
   | 'tool_description_too_long'
@@ -106,7 +107,7 @@ export type FileAction = {
 export type EngineEvent =
   | { type: 'turn.started'; turnId: string }
   | { type: 'turn.model'; turnId: string; model: string; rerouted?: true }
-  | { type: 'turn.completed'; turnId: string; status: TurnStatus; issue?: Issue; reconciled?: true }
+  | { type: 'turn.completed'; turnId: string; status: TurnStatus; issue?: Issue; verificationOnly?: true; reconciled?: true }
   | { type: 'turn.problem'; turnId: string; retrying: boolean; issue?: Issue }
   | { type: 'input.observed'; turnId: string; itemId: string; clientId: string; followup?: boolean }
   | {

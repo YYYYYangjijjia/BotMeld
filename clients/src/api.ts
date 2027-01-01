@@ -189,6 +189,7 @@ export type Results = {
   workspace: Home;
   timeline: Timeline;
   engine: Engine;
+  verification: { org: string };
   redeemReset: Awaited<ReturnType<Runtime['redeemReset']>>;
   usage: ReturnType<Runtime['usage']['page']>;
   devices: { ownerTransfer?: boolean; self: Device; devices: ReturnType<Runtime['deviceActions']['registry']['directory']>;
