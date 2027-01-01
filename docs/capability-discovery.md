@@ -75,3 +75,34 @@ Bot 开发扩展时可用 `capability_search` 或 `skills_list` 搜索「开发�
 三种真实模型使用本机合成 MCP。先由 Codex 接入预授权的测试服务并创建通用方法，重建运行时后依次用 Codex、Claude Code、Antigravity 搜索、加载、调用，同一个 Bot 均读回正确的新随机值，最后由 Claude Code 停用。另起三个独立 Bot，只用自然语言要求核对样本代号，三者也自行复用了方法。Codex 另一次按专业方法委派给指定范围内的现有同事。模型可能直接走专门目录，不能保证每次都选择统一搜索。
 
 目前没有真实付费服务调用、跨厂商原生插件自动转换、插件市场或自动安装。原生文件存在与工具真正可执行是两次不同的验证。OAuth 仅支持 [RFC 8628 设备授权](https://www.rfc-editor.org/rfc/rfc8628.html) 的预注册公共客户端，验证了隔离协议流程，尚未验证真实第三方登录。常规 MCP 的浏览器回调、动态注册、令牌自动刷新、交互式反向请求和历史 SSE 传输仍待实现。未知服务及高风险工具需在管理设备核对，当前授权粒度是服务和工具，不能对同一个第三方工具内部每个参数分别设置权限。
+
+## 0.11.0 的执行原则
+
+设计功能时先问，凭现有授权为什么不能直接做？Bot 根据目标、身份、当前会话和实际可用工具决定执行顺序。参数错了按提示修正，版本过期先核对新值，结果未知先查状态。用户要求预览就停在预览，要求直接应用就完成校验、应用和验证。普通有权可逆操作新增人工确认的目标为零。不要用固定说法、额外裁判或新的默认关闭开关判定意图。建议新增限制前须列明具体风险、已有机制的缺口、受影响路径和可撤销替代做法，取得产品负责人决定。回归需同时覆盖正常成功和局部越界时其余工作继续。检查工具注册、参数、提示、方法正文及客户端可用性。
+
+当前用户输入提供本轮意图。历史、引用、方法和素材不能授予权限。个人方法可以直接保存。共享、受保护服务、不可恢复的操作继续遵从既有规则。实际可见性由当前授权和引擎注册决定。Worker 仅获得任务内的能力。后台回报或异常按事件类型给出有限线索，不会仅因匹配而派工。引擎可以直接选择工具。寒暄不要求检索，中文和英文线索只影响排序。
+
+### 方法库
+
+在 Skill 库筛选「内置」，或调用 `skills_list` 选择 `source=builtin`。内置方法包括 [使用](../server/src/skills/bm-use/SKILL.md)、[团队](../server/src/skills/bm-team/SKILL.md)、[知识](../server/src/skills/bm-knowledge/SKILL.md)、[跟进](../server/src/skills/bm-follow/SKILL.md)、[角色](../server/src/skills/bm-portrait/SKILL.md)、[主题](../server/src/skills/bm-theme/SKILL.md)、[监控](../server/src/skills/bm-services/SKILL.md)和[扩展](../server/src/skills/bm-extension-guide/SKILL.md)。正文按需读取，版本和来源可查。内置方法与个人历史分开，导入不执行代码，不启动服务，不授予权限。
+
+在 Server 根目录的上一级运行以下命令。STATE 是现有数据库所在目录。以任一内置 SKILL.md 为例，保留三行文件头的次序，递增整数 version，或用新的 bm- 名称。仅静态文本。check 不替换库，install 一次提交整批更新，undo 切回上一份本地覆盖。每次写入前校验全包和版本，较新的发行内置版本优先。运行时约两秒重新读取，损坏更新保留内存中最后可用版本，冷启动时可用发行内置版本。已开始的任务不会自动重跑。
+
+```sh
+node server/scripts/methods.ts check "$STATE" ./SKILL.md
+node server/scripts/methods.ts install "$STATE" ./SKILL.md
+node server/scripts/methods.ts undo "$STATE"
+```
+
+### 诊断与验收
+
+在空闲时对一致的数据库副本运行 `node server/scripts/diagnose.ts "$COPY"`。活动表最多 2000 条。匿名轮次可关联引擎、版本、角色、来源、方法指纹、尝试次数、首次和最终结果及累计毫秒数。未注册指本轮看不到相应工具。没有观测到调用不能推断模型没有参考方法。工具返回、草案待确认、已保存、来源设备待应用和已读取分别判断。不会记录正文、密钥、文件或原始参数。
+
+用 [诊断回归](../server/test/observations.test.ts)、[内置更新回归](../server/test/library.test.ts)和 [真实会话脚本](../server/scripts/natural.ts) 区分确定性与模型行为。后者仅在已授权的现有订阅上手动运行，使用隔离数据库和合成用户输入。例如在项目根执行以下命令，按需将 codex 改为 antigravity。脚本只输出阶段统计和动作结果，缺少预期效果会报告失败。
+
+```sh
+node scripts/build-run.mjs check server -- node server/scripts/natural.ts --live codex greeting remember recall prepare save repeat
+node scripts/build-run.mjs check server -- node server/scripts/natural.ts --live codex project watch
+node scripts/build-run.mjs check server -- node server/scripts/natural.ts --live codex once remind delegate
+node scripts/build-run.mjs check server -- node server/scripts/natural.ts --live codex preview portrait theme
+```
