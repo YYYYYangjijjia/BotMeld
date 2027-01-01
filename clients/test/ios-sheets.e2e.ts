@@ -3988,7 +3988,7 @@ for (const platform of ['ios','android'] as const) {
       '<script>const video=document.querySelector("video"),file=document.querySelector("input"),label=document.querySelector("#state");'+
       'file.onchange=()=>{const url=URL.createObjectURL(file.files[0]);label.textContent="Selected";'+
       'if(video.canPlayType(file.files[0].type)){video.src=url;video.load()}};'+
-      'document.querySelector("#choose").onclick=()=>file.click();video.onerror=()=>label.textContent="Missing";'+
+      'document.querySelector("#choose").onclick=()=>file.click();video.onerror=()=>{if(video.error) label.textContent="Missing"};'+
       'video.ontimeupdate=()=>{if(video.currentTime>0) label.textContent="Playing"};'+
       'video.onloadedmetadata=()=>video.play();video.src="missing.mp4";video.load()</script>'+
       '<figure><div></div></figure><script>function show(n){document.querySelector("output").textContent=n;'+

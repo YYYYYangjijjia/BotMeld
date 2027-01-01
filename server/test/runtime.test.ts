@@ -573,9 +573,12 @@ test('abrupt process exit during a question blocks autonomous restart and expire
 test('exhausted quota is visible without needing another model turn', async (t) => {
   const { get, send, events } = create(t);
   await send('task', 'quota');
-  await until(() => get()?.review);
-  assert.equal(get()?.review?.reason, 'quota_exhausted');
-  assert.ok(get()?.paused);
+  await until(() => get()?.recovery);
+  assert.equal(get()?.recovery?.reason, 'quota_exhausted');
+  assert.equal(get()?.recovery?.status, 'failed');
+  assert.equal(get()?.review, undefined);
+  assert.equal(get()?.paused, false);
+  assert.equal(get()?.queue.length, 1);
   assert.doesNotMatch(JSON.stringify(events()), /PRIVATE/);
   assert.equal(events().filter((e) => e.event.type === 'turn.started').length, 1);
 });

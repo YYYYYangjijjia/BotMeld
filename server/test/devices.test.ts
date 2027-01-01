@@ -167,7 +167,9 @@ test('quota exhaustion is visible without a successful model turn, even after cl
   try {
     const { c, id } = await pair('windows');
     await c.post({ sessionId: 'alice', id: 'exhausted', text: 'quota' });
-    await until(() => state('alice')?.review);
+    await until(() => state('alice')?.recovery?.reason === 'quota_exhausted');
+    assert.equal(state('alice')?.queue.length,1);
+    assert.equal(state('alice')?.review,undefined);
     const items = app.inbox.page(id).items;
     assert.equal(items.filter((i) => i.kind === 'quota').length, 1);
     assert.equal(items.find((i) => i.kind === 'quota')?.notify, true);

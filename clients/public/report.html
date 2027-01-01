@@ -77,21 +77,23 @@ addEventListener('message',async ({source,data,ports:[port]})=>{
         el[guard]=token;
         el.removeAttribute(key);
         const item=await request(url);
+        const media=key==='src' && el.matches('audio,video,source');
+        const player=media ? (el.matches('source') ? el.parentElement : el) : null;
+        if (!item && player?.matches('audio,video')) {
+          const recovered=()=>port.postMessage({replaced:url});
+          if (player.readyState>=1 && el.hasAttribute(key)) recovered();
+          else player.addEventListener('loadedmetadata',recovered,{once:true});
+        }
         if (el[guard]!==token || el.hasAttribute(key)) continue;
         if (item) {
           el.setAttribute(key,item.src);
           if (el.matches('source')) el.parentElement?.load?.();
-        } else if (key==='src' && el.matches('audio,video,source')) {
-          // Removing src cancels the browser's native error event. Tell the
-          // report that its fallback picker can take over, unless the user
-          // already selected another file while the workspace read was pending.
-          const player=el.matches('source') ? el.parentElement : el;
-          if (player?.matches('audio,video')) {
-            player.addEventListener('loadedmetadata',()=>{
-              port.postMessage({replaced:url});
-            },{once:true});
-          }
-          el.dispatchEvent(new Event('error'));
+        } else if (media) {
+          // Removal alone leaves error null, even with a synthetic error
+          // event. An empty inline resource lets the browser set MediaError
+          // and run the report's own fallback without a network request.
+          el.setAttribute('src','data:,');
+          if (el.matches('source')) player?.load?.();
         }
       }
     }
