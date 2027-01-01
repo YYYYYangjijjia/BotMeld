@@ -1,0 +1,57 @@
+.visual-workshop {
+  & .pack-draft {
+    display: block;
+    width: 100%;
+    text-align: left;
+    color: var(--accent);
+  }
+  & .pack-panels {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin: 8px 0;
+  }
+  & .pack-panels > div {
+    border-radius: 12px;
+    padding: 8px;
+    display: grid;
+    min-width: 0;
+    gap: 6px;
+    text-align: center;
+  }
+  & .pack-panels :is(span, code) {
+    padding: 5px 3px;
+    border-radius: 7px;
+    font-size: 12px;
+  }
+  & .pack-pair {
+    display: flex;
+    justify-content: center;
+  }
+  & .pack-pair img {
+    max-width: 50%;
+    height: auto;
+  }
+  & .pack-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    padding: 6px 0;
+  }
+  & .pack-actions > :first-child {
+    margin-right: auto;
+    overflow-wrap: anywhere;
+  }
+  & select {
+    max-width: 100%;
+  }
+  & textarea {
+    font: 13px/1.5 var(--code);
+  }
+  & [role='status'] {
+    font-size: 14px;
+    color: var(--accent);
+  }
+}

@@ -3,7 +3,7 @@ import { isMobile } from './platform.ts';
 import { alertTarget, isTimerAlert, routineIssue } from './timeline.ts';
 import { tr, setLocale, onLocaleChange, locale } from './locale.ts';
 import type { PackId } from '../../server/src/visual-format.ts';
-import { onVisualChange, visualSnapshot } from './visualStore.ts';
+import { onVisualChange, visualSnapshot, visualRevision } from './visualStore.ts';
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -69,7 +69,12 @@ function App({ client }: { client: Client }) {
   const custom = packs.find(p => p.type === 'theme' && !p.target && p.id === selected);
   const active = custom ?? packs.find(p => p.type === 'theme' && p.target === theme);
   const palette = custom?.id ?? theme;
+  const workshop = data.home?.visuals?.workshop;
+  const intent = workshop?.selection;
+  const appliedKey = paletteKey + ':request:' + data.account?.deviceId;
   const setTheme = (id: Theme | PackId) => {
+    // A later manual choice also supersedes an in-flight download.
+    if (intent) localStorage.setItem(appliedKey, intent.key);
     const base = themes.find(([key]) => key === id);
     if (base) {
       localStorage.removeItem(paletteKey);
@@ -77,6 +82,16 @@ function App({ client }: { client: Client }) {
     } else localStorage.setItem(paletteKey, id);
     select({ key: paletteKey, id });
   };
+  useLayoutEffect(() => {
+    if (!intent || localStorage.getItem(appliedKey)===intent.key) return;
+    const previous = appliedKey + ':prior';
+    const next = intent.theme === 'undo' ? localStorage.getItem(previous) ?? theme : intent.theme;
+    if (!themes.some(([id])=>id===next) &&
+        (visualRevision!==(workshop?.catalog??data.home?.visuals)?.revision ||
+          !packs.some(p=>p.type==='theme'&&p.id===next))) return;
+    localStorage.setItem(previous,palette);
+    setTheme(next as Theme|PackId);
+  },[intent,appliedKey,packs,palette,theme,workshop,data.home?.visuals]);
   const [darkChoice, chooseDark] = useState(() => {
     const stored = localStorage.getItem('dark');
     return stored === null ? null : stored === 'true';
@@ -98,6 +113,7 @@ function App({ client }: { client: Client }) {
   useLayoutEffect(() => {
     const tint = active?.type === 'theme' ? active[dark ? 'dark' : 'light'] : undefined;
     for (const [token, color] of Object.entries({
+      'custom-code': tint?.code, 'custom-glow': tint?.glow,
       accent: tint?.accent, 'accent-soft': tint?.soft, 'user-bg': tint?.user,
       paper: tint?.paper, ground: tint?.ground, sidebar: tint?.ground,
       'accent-ring': tint && tint.accent + '40',
@@ -265,6 +281,22 @@ function Workspace(props: Props) {
     say,
   );
   const onHome = phone && !!page;
+  const preview = home.visuals?.workshop?.preview;
+  useEffect(() => {
+    if(!preview || preview.sessionId!==current?.sessionId || !online || onHome ||
+        stack.length || panes.drawer || data.suspended || data.replayPending) return;
+    const seen='bm:preview:'+data.account?.instanceId+':'+data.account?.deviceId;
+    if(localStorage.getItem(seen)===preview.key) return;
+    const show=()=>{
+      if(document.hidden || document.activeElement?.matches('textarea:not(:placeholder-shown),input,[contenteditable=true]:not(:empty)')) return;
+      localStorage.setItem(seen,preview.key);
+      stackTo(pages=>pages.length ? pages : [{kind:'visualWorkshop',sessionId:preview.sessionId}]);
+    };
+    const timer=setTimeout(show,180);
+    document.addEventListener('focusout',show);
+    document.addEventListener('visibilitychange',show);
+    return ()=>{ clearTimeout(timer);document.removeEventListener('focusout',show);document.removeEventListener('visibilitychange',show) };
+  },[preview?.key,current?.sessionId,online,onHome,stack.length,panes.drawer,data.suspended,data.replayPending,data.account]);
   useLayoutEffect(() => {
     if (isMobile(api.platform.kind)) closeLocalSheets();
   }, [onHome, panes.drawer, data.selected]);

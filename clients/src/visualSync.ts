@@ -51,9 +51,9 @@ export class VisualSync {
   private timer?: ReturnType<typeof setTimeout>;
   private delay = 1500;
   private transport: Transport;
-  private publish: (packs: Pack[]) => void;
+  private publish: (packs: Pack[], revision?: string) => void;
   private cache: () => Storage;
-  constructor(transport: Transport, publish: (packs: Pack[]) => void, cache = () => localStorage) {
+  constructor(transport: Transport, publish: (packs: Pack[], revision?: string) => void, cache = () => localStorage) {
     this.transport = transport;
     this.publish = publish;
     this.cache = cache;
@@ -80,7 +80,7 @@ export class VisualSync {
       const m: Manifest = JSON.parse(saved);
       verify(m);
       const packs = m.files.map((f) => checked(this.cache().getItem(key + f.hash)!, f));
-      this.publish(validated(packs));
+      this.publish(validated(packs),m.revision);
       this.current = m;
     } catch {
       // A corrupt or evicted cache is rebuilt from the authenticated workspace.
@@ -108,6 +108,7 @@ export class VisualSync {
   update(m: Notice | undefined, cursor: number) {
     if (!this.key || cursor < this.cursor) return;
     this.cursor = cursor;
+    m = m?.workshop?.catalog ?? m;
     if (m && m.format !== 1) {
       this.pause();
       return;
@@ -163,7 +164,7 @@ export class VisualSync {
         cache.setItem(this.key, JSON.stringify(m));
         this.current = m;
         this.receipt = '';
-        this.publish(ready);
+        this.publish(ready,m.revision);
         this.prune(m.files);
       }
       if (!notice.received && this.receipt !== notice.revision) {

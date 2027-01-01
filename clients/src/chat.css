@@ -726,7 +726,7 @@ html:is([data-platform=ios], [data-platform=android]) {
   padding: 2px 5px;
 }
 .bubble .rich :not(pre) > code {
-  color: var(--bm-inline-ink);
+  color: var(--bm-custom-code, var(--bm-inline-ink));
   background: var(--bm-inline-fill);
   border: 1px solid var(--bm-inline-line);
   padding: 0.07em 0.32em;
@@ -734,6 +734,7 @@ html:is([data-platform=ios], [data-platform=android]) {
   box-decoration-break: clone;
 }
 .rich pre code {
+  color: var(--bm-custom-code, inherit);
   background: none;
   padding: 0;
   font: inherit;

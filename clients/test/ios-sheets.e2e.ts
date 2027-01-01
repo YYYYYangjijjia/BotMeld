@@ -138,7 +138,7 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
     const shot = async (name:string) => {
       if (process.env.BM_SCREENSHOTS) await page.screenshot({path:join(process.env.BM_SCREENSHOTS, width+'-'+name+'.png')});
     };
-    return {page,shot,errors,backgrounds,copied};
+    return {page,shot,errors,backgrounds,copied,device};
   };
 }
 
@@ -4003,5 +4003,52 @@ for (const platform of ['ios','android'] as const) {
     await page.getByText('查看原文').tap();
     await page.locator('.file-preview pre').waitFor();
     assert.deepEqual(errors,[]);
+  });
+}
+
+for (const platform of ['ios','android'] as const) {
+  test(platform+' managed visual workshop previews two drafts and applies a private palette on reconnect', {timeout:45000}, async t=>{
+    const {bear,dusk}=await import('../../server/src/visual-spec.ts');
+    const s=await connected(t);
+    t.after(()=>s.server.close());
+    publishVisuals(s.store,[]);
+    s.w.register('anna','Anna');
+    await s.chat('anna','hello');
+    await until(()=>s.replies('anna').at(-1)?.status==='complete');
+    const phone=await phoneFixture(t,s,platform);
+    const {page,errors,device}=await phone(360,720,'inkrose',false);
+    const active=(detail:boolean)=>page.evaluate(detail=>window.dispatchEvent(new CustomEvent('test-activity',{detail})),detail);
+    await page.locator('.mobile-record').filter({hasText:'Anna'}).first().tap();
+    await page.locator('.phone-head .avatar').first().waitFor();
+    await active(false);
+    const render=(args:Record<string,unknown>)=>s.store.fromDevice(device.id,()=>s.script('anna','visual_pack',args));
+    await render({action:'preview',pack:bear});
+    await render({action:'preview',pack:{...bear,label:'焦糖',id:'pack-toffee'}});
+    await active(true);
+    const panel=page.locator('.visual-workshop');
+    const drafts=panel.locator('.pack-draft');
+    await drafts.nth(1).waitFor();
+    assert.equal(await drafts.count(),2);
+    assert.equal(await drafts.locator('img').count(),16);
+    await panel.getByRole('button',{name:'工作',exact:true}).tap();
+    await drafts.locator('img').evaluateAll(images=>Promise.all(images.map(i=>(i as HTMLImageElement).decode())));
+    assert.ok(await panel.evaluate(el=>el.scrollWidth-el.clientWidth<=1));
+    assert.notEqual(s.l.appearance(s.l.bot('anna')).kind,bear.id);
+    await drafts.nth(1).tap();
+    await panel.getByRole('button',{name:'应用',exact:true}).tap();
+    await until(()=>s.l.appearance(s.l.bot('anna')).kind==='pack-toffee');
+    await panel.locator('textarea').fill(JSON.stringify(dusk));
+    await panel.getByRole('button',{name:'预览',exact:true}).tap();
+    await panel.getByRole('button',{name:'应用',exact:true}).tap();
+    await page.waitForFunction(()=>document.body.style.getPropertyValue('--bm-custom-code')==='#6C3151');
+    assert.equal(await page.evaluate(()=>document.body.style.getPropertyValue('--bm-custom-glow')),'#E7B4CE');
+    await page.reload();
+    await page.waitForFunction(()=>document.body.style.getPropertyValue('--bm-paper')==='#FFF9FB');
+    await active(false);
+    await render({action:'undo',theme:true});
+    await active(true);
+    await page.waitForFunction(()=>document.body.classList.contains('pal-inkrose'));
+    assert.deepEqual(errors,[]);
+    await page.close();
   });
 }
