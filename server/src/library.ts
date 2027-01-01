@@ -1,5 +1,6 @@
+import { distribution, guideId, methodFile, relevant, watchDistribution } from './methods.ts';
 import { randomBytes } from 'node:crypto';
-import { lstatSync, mkdirSync, opendirSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, opendirSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { digest, Fault, inputText, safeId, type Dict } from './common.ts';
 import type { LocalTool } from './codex/requests.ts';
@@ -75,27 +76,11 @@ type Revision = Omit<Summary, 'ownerName'> & {
   deleted?: boolean;
 };
 type Item = Summary & { origin?: Origin; status: Status; missing?: string[]; nativeFolder?: string };
-export const guideId = 'bm-extension-guide';
-const guide: Item = {
-  skillId: guideId,
-  name: guideId,
-  origin: 'builtin',
-  version: 2,
-  updatedAt: 0,
-  enabled: true,
-  description: '开发工具、接入 MCP 服务、编写 Skill 的命名规范和验证步骤 · Build tools and skills',
-  source: 'managed',
-  scope: 'global',
-  ownerId: 'global',
-  ownerName: 'BotMeld',
-  status: 'unverified',
-  engines: [...engines],
-};
-export const guideIntent = (query: string) =>
-  /bm-extension-guide|(?:开发|编写|创建|接入|注册|新增|自制|实现|设计|命名|写个|写一个).{0,14}(?:工具|技能|插件|扩展包|skill|mcp|tools?)|(?:工具|技能|插件|扩展包|skill|mcp|tools?).{0,10}(?:开发|接入|命名|更新|规范|导入|导出)|(?:build|develop|author|create|register|write|name|naming)\b.{0,24}\b(?:tools?|skills?|plugins?|mcp)\b/i.test(
-    query,
-  );
-const canReadGuide = (v: View) => v.actor?.role === 'bot' && !v.actor.quick && !v.selected;
+function builtin({skillId, description, version}: {skillId:string;description:string;version:number}): Item {
+  return { skillId, name:skillId, origin:'builtin', version, updatedAt:0, enabled:true, description,
+    source:'managed', scope:'global', ownerId:'global', ownerName:'BotMeld', status:'unverified', engines:[...engines] };
+}
+const visibleMethod = (v:View,id:string) => !v.actor || (!v.selected && (v.actor.role==='bot' || !!v.grants?.has(id)));
 type Detail = Item &
   Partial<
     Pick<
@@ -185,6 +170,10 @@ function textAt(fd: string, path: string) {
 // integrity hashes live there. An interrupted publish can leave an unreferenced
 // private folder, never a partly updated active skill.
 export class Library {
+  private methods = distribution([]);
+  watchMethods() {
+    return watchDistribution(join(this.root,methodFile), (next)=>{ this.methods = next; });
+  }
   private readonly work: WorkService;
   private readonly root: string;
   private readonly pin: string;
@@ -512,6 +501,8 @@ export class Library {
     return out;
   }
   canGrant(owner: Member, skillId: string) {
+    if(owner.role==='bot' && skillId!==guideId && this.methods.has(skillId))
+      return visibleMethod(this.view(owner),skillId);
     const r = this.at(safeId(skillId));
     if (!r || owner.role !== 'bot') return false;
     const view = this.view(owner);
@@ -747,7 +738,7 @@ export class Library {
   discover(actor: Member, tools: Set<string>, native: boolean) {
     const v = this.view(actor);
     const items: (Item & { keywords?: string[] })[] = native ? this.native(v).items : [];
-    if (canReadGuide(v)) items.push(guide);
+    for(const method of this.methods.values()) if(visibleMethod(v,method.skillId)) items.push(builtin(method));
     for (const row of this.l.db.prepare('SELECT data FROM library_current ORDER BY skill').iterate()) {
       const r = JSON.parse(String(row.data)) as Revision;
       if (r.deleted || !r.enabled) continue;
@@ -774,7 +765,7 @@ export class Library {
     if (projectId && !this.project(v, projectId)) throw notFound();
     const engine = input.engine !== undefined ? oneOf(input.engine, engines) : undefined;
     const query = input.query ? inputText(input.query, 180).trim().toLowerCase() : '';
-    const native = input.source === 'managed' ? { items: [], skipped: 0 } : this.native(v, projectId);
+    const native = input.source === 'managed' || input.source === 'builtin' ? { items: [], skipped: 0 } : this.native(v, projectId);
     const scores = new Map<string, number>();
     const items: Item[] = [];
     // Only authorized, readable bodies participate in fallback matching.
@@ -809,8 +800,10 @@ export class Library {
       scores.set(item.skillId, score);
       items.push(item);
     }
-    if (!admin && canReadGuide(v) && guideIntent(query)) collect(guide, [query]);
-    if (input.source !== 'native')
+    if (input.source !== 'native' && (query || input.source === 'builtin'))
+      for (const method of this.methods.values())
+        if (visibleMethod(v,method.skillId)) collect(builtin(method), relevant(method.skillId,query) ? [query] : []);
+    if (input.source !== 'native' && input.source !== 'builtin')
       for (const row of this.l.db
         .prepare("SELECT data FROM library_current ORDER BY json_extract(data,'$.updatedAt') DESC")
         .all()) {
@@ -859,16 +852,10 @@ export class Library {
     if (action === 'info' || action === 'read') {
       fields(input, ['action', 'skillId', 'path', 'memberId']);
       const id = safeId(input.skillId);
-      if (id === guideId) {
-        if (!actor || !canReadGuide(v) || (input.path !== undefined && input.path !== 'SKILL.md'))
-          throw notFound();
-        return {
-          kind: 'detail',
-          skill: { ...guide },
-          ...(action === 'read' && {
-            content: readFileSync(new URL('./skills/bm-extension-guide/SKILL.md', import.meta.url), 'utf8'),
-          }),
-        };
+      const method=this.methods.get(id);
+      if (method) {
+        if (!visibleMethod(v,id) || (input.path !== undefined && input.path !== 'SKILL.md')) throw notFound();
+        return {kind:'detail',skill:builtin(method),...(action==='read' && {content:method.content})};
       }
       if (id.startsWith('native_')) {
         const { items, content } = this.native(v, undefined, id);
@@ -1179,6 +1166,12 @@ export class Library {
       name,
       description,
       tracked: true,
+      failureHints: {
+        stale_skill:'Read skill_info and check for an existing receipt before merging with the latest version. Never duplicate a saved method.',
+        invalid_skill:'Use a lowercase hyphenated name, a single-line description and body without frontmatter. Check with validate.',
+        skill_not_found:'Look up the visible skillId via skills_list. Do not infer a missing grant from the name.',
+        extension_duplicate:'Look up existing methods before choosing a distinct name or updating a method you maintain.',
+      },
       inputSchema: { type: 'object', properties, required, additionalProperties: false },
       run: async (args, signal) => {
         fields(args, Object.keys(properties));
@@ -1230,7 +1223,11 @@ export class Library {
           if (positive(args.version) !== r.version) throw new Fault('stale_skill', 409);
           target = { name: r.name, description: r.description, scope: r.scope, visibility: r.visibility };
         }
-        if (!(await verify({ ...args, instruction: text, ...(target && { target }) }, signal)))
+        // A personal reversible method is bound to the fresh device input below.
+        // Existing reviews for publishing to other scopes remain in place.
+        const personal = (target?.scope ?? args.scope ?? 'bot')==='bot' &&
+          (args.scope===undefined || args.scope==='bot') && !args.audience && target?.visibility!=='shared';
+        if (!personal && !(await verify({ ...args, instruction: text, ...(target && { target }) }, signal)))
           throw new Fault('explicit_intent_required', 403);
         if (
           signal.aborted ||
@@ -1246,8 +1243,8 @@ export class Library {
     const list = [
       tool(
         'skills_list',
-        'Search authorized Skills before creating one or choosing a specialist. Try short keywords. For delegate use work_delegate with ownerId. Native means use the original harness. Presence never proves execution.',
-        { query: string, scope, projectId: string, ownerId: string, offset: { type: 'integer', minimum: 0 } },
+        'Search authorized Skills before creating one or choosing a specialist. Describe the goal, or source=builtin for guides. For delegate use work_delegate with ownerId. Native means use the original harness. Presence never proves execution.',
+        { query: string, source: {...string, enum:['managed','native','builtin']}, scope, projectId: string, ownerId: string, offset: { type: 'integer', minimum: 0 } },
         [],
         'list',
       ),
@@ -1270,7 +1267,7 @@ export class Library {
       list.push(
         tool(
           'skill_manage',
-          'Use validate to check a draft without saving. On explicit human request create a reusable method (lowercase-hyphen name, description, body without frontmatter). Use bot for personal, project or global for shared. Update/undo needs skillId and version. Authors can set audience within project/global scope. Use share to propose scope changes for human confirmation. No secrets.',
+          'Use create directly to validate AND save a requested reusable method. Only validate for a preview (no save). Required fields (lowercase-hyphen name, description, body without frontmatter). Use bot for personal, project or global for shared. Update/undo needs skillId and version. Authors can set audience within project/global scope. Use share to propose scope changes for human confirmation. No secrets.',
           {
             action: { ...string, enum: ['create', 'update', 'undo', 'share', 'validate'] },
             skillId: string,

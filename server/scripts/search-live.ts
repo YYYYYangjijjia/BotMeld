@@ -1,3 +1,4 @@
+import { digest as metricDigest } from '../src/common.ts';
 // Opt in to real, potentially billable searches. Only the isolated Server reads IAM.
 // node scripts/build-run.mjs check server -- node server/scripts/search-live.ts --live --iam-file /private/server.env
 import { takeVolcIam } from '../src/volc-iam.ts';
@@ -130,7 +131,7 @@ async function run() {
         );
       const activity = app.store.db
         .prepare('SELECT kind FROM capability_activity WHERE session=? ORDER BY rowid')
-        .all(sessionId)
+        .all(metricDigest(sessionId).slice(0,16))
         .map((r) => r.kind);
       const calls = connections
         .page({ serviceId })

@@ -126,7 +126,7 @@ export function LibraryPanel({ memberId, projectId, skillId }: Target) {
       </div>
       <div className="library-filters">
         {facet('scope', tr('全部归属'), scopes)}
-        {facet('source', tr('全部来源'), { managed: 'BotMeld', native: tr('原生 Skills') })}
+        {facet('source', tr('全部来源'), { builtin: tr('内置'), managed: 'BotMeld', native: tr('原生 Skills') })}
         {facet('engine', tr('适用引擎'), Object.fromEntries(engines.map((e) => [e, providerName(e)])))}
         {facet('status', tr('技能状态'), statuses)}
       </div>
@@ -189,7 +189,7 @@ function ReadSkill({ skillId, done }: { skillId: string; done: () => void }) {
           <CopyButton text={skillId} />
         </div>
       </div>
-      {skill.source === 'native' ? (
+      {skill.origin === 'builtin' ? <pre>{value.content}</pre> : skill.source === 'native' ? (
         <>
           <small>{tr('原生内容由引擎管理。此处仅展示只读文件。')}</small>
           <code>{skill.nativeFolder}/SKILL.md</code>

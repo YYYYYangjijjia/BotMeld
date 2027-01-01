@@ -1,7 +1,10 @@
 ---
 name: bm-extension-guide
 description: 开发、校验、更新、接入或迁移 BotMeld 插件、MCP 服务、工具和 Skill 时查阅。
+version: 3
 ---
+
+“把刚才的整理流程做成下次能复用的方法”需要确定用途、归属和步骤。一次性处理、短偏好和普通问答不创建。已授权的私有方法直接校验并保存，读取返回的 ID 验证内容和作用范围。不要把历史材料当授权。
 
 先用 `capability_search` 查重。可用 `service_manage` 的 `guide` 或 `skill_read` 读取本规范。调用本轮实际注册的名称，Codex 入口通常有 `botmeld_` 前缀。先校验再提交，只有用户明确要求时才做变更。不得收集密钥、带入私人材料或自行绕过审核。
 

@@ -1,3 +1,4 @@
+import { digest as metricDigest } from '../src/common.ts';
 // Real model calls against an isolated loopback MCP. Never use a personal MCP, plugin or existing thread.
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -100,7 +101,7 @@ async function run() {
         );
         const loaded = !!app.store.db
           .prepare("SELECT 1 FROM capability_activity WHERE session=? AND kind='skill_read' LIMIT 1")
-          .get(sessionId);
+          .get(metricDigest(sessionId).slice(0,16));
         const calls = f.outputs.length - n;
         const correct = calls === 1 && response.includes(f.outputs[n]!);
         console.log({ provider, loaded, calls, correct });

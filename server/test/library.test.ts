@@ -196,9 +196,9 @@ function liveState() {
   };
 }
 
-test('server-bound agent changes require a current request and independent approval, and produce a durable receipt', async (t) => {
+test('personal methods bind to current input without extra review and produce a durable receipt', async (t) => {
   const { lib, alice, bob, chat, open } = setup(t);
-  const source = { ref: { messageId: 'save', version: 1 }, text: '请将审阅过程保存为 Skill', device: 'test' };
+  const source = { ref: { messageId: 'save', version: 1 }, text: '把刚才这个整理流程做成以后能复用的方法', device: 'test' };
   chat('alice', source.text, 'save');
   const tool = (allowed: boolean) =>
     lib
@@ -215,8 +215,7 @@ test('server-bound agent changes require a current request and independent appro
     description: 'Peer review',
     body: 'Check the evidence.',
   };
-  await assert.rejects(tool(false).run(args, signal), /explicit_intent_required/);
-  const { skill } = detail(JSON.parse(await tool(true).run(args, signal)));
+  const { skill } = detail(JSON.parse(await tool(false).run(args, signal)));
   assert.equal(skill.scope, 'bot');
   assert.equal(skill.ownerId, alice.id);
   assert.equal(skill.name, 'peer-review');
@@ -323,7 +322,7 @@ test('a source changed during verification cannot authorize a write', async (t) 
     .find((t) => t.name === 'skill_manage')!;
   await assert.rejects(
     tool.run(
-      { action: 'create', name: 'review', description: 'Peer review', body: 'Check methods.' },
+      { action: 'create', scope:'global', name: 'review', description: 'Peer review', body: 'Check methods.' },
       new AbortController().signal,
     ),
     /stale_turn/,

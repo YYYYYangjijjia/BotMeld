@@ -199,6 +199,7 @@ export class Runtime {
   readonly threads: Threads;
   readonly continuity: Continuity;
   readonly capabilities?: Discovery;
+  private stopMethods?: () => void;
   readonly uploads: Uploads;
   readonly work: WorkService;
   readonly matters: Matters;
@@ -335,6 +336,7 @@ export class Runtime {
       this.capabilities=new Discovery(this.work,m=>this.harness?.effective(m).extensions??[]);
       const connections=this.work.connections=new Connections(this.work,ext,this.clock);
       this.work.library=new Library(this.work,join(ext.root,'skills'),(m,name)=>connections.available(m,name),ext.env);
+      this.stopMethods=this.work.library.watchMethods();
     }
     this.decisions = this.work.decisions;
     if (options.harness || options.chatEngines)
@@ -1783,7 +1785,7 @@ export class Runtime {
           this.continuity.received(state);
           const t=targetOf(state,state.flight.provider);
           if(t){
-            if(state.flight.discovery)this.capabilities?.received(state,threadKey(t));
+            this.capabilities?.received(state,threadKey(t));
             this.threads.received(t);
           }
         }
@@ -2549,8 +2551,8 @@ export class Runtime {
           : policy.write
           ? 'Work only inside this workspace. Confirm destructive or external actions with the user unless already authorized. Respect project rules. Never expose credentials.'
           : projectAccess
-            ? 'The main workspace is read-only. Only directory_files may edit explicitly writable extra folders. Do not use side-effecting services or seek elevation.'
-            : 'Read-only session. Do not modify files, use side-effecting services or seek elevation.'),
+            ? 'The main workspace is read-only. Only directory_files may edit explicitly writable extra folders. Do not use side-effecting external services or seek elevation. Requested in-app changes within current BotMeld grants remain available.'
+            : 'The filesystem is read-only. Do not modify files, use side-effecting external services or seek elevation. Requested in-app changes within current BotMeld grants remain available.'),
       member?.scope.kind === 'project' && !member.quick && policy?.write && this.harness?.accountReview() &&
         'The operator authorizes project Bots to decide routine server commands, including use of existing remote connections for assigned tasks. Do not bypass engine or directory restrictions. Never expose credentials or modify access, protection or system configuration. Ask the human for dangerous actions. Workers request commands normally; BotMeld routes them to the assigning Bot.',
       projectInstructions,
@@ -3551,6 +3553,7 @@ export class Runtime {
   async shutdown() {
     this.closing = true;
     for (const s of this.slots.values()) this.clearTimer(s);
+    this.stopMethods?.();
     this.monitors.close();
     await Promise.allSettled([
       this.work.jobs?.close(),

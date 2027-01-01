@@ -9,7 +9,9 @@ import { localTool } from './work/tools.ts';
 import { registrations } from './codex/host.ts';
 import { binding } from './handoff.ts';
 import { targetOf } from './threads.ts';
-import { guideId, guideIntent } from './library.ts';
+import { guideId, relevant } from './methods.ts';
+import { instrument, observe, trim, snapshot, type Phase } from './observations.ts';
+import { matcher } from './matching.ts';
 
 // Only names of tools actually registered for this engine are eligible.
 const purposes: Record<string, string> = {
@@ -23,6 +25,10 @@ const purposes: Record<string, string> = {
   work_archive_worker: '归档 Worker 执行者 管理者 暂停 空闲 archive idle paused worker manager',
   work_bot_profile: '项目协调者 读取成员当前完整私有指令 职责 派工偏好 形象 lead read bot profile instructions',
   work_configure_bot: 'Global Bot 修改自身配置 开关跟进事项 matterTracking 头像 项目协调者 切换成员引擎 修改模型 思考强度 修改形象 修改工作指令 角色职责 委派偏好 project lead change bot engine model reasoning effort avatar duties',
+  visual_pack: '设计新形象 两版小熊 眼镜 主题配色 高亮 只换手机 恢复上一版 avatar theme preview restore',
+  profile_update: '以后每次都这样 工作指令 长期约定 派工偏好 standing instructions',
+  profile_read: '以前怎么约定 职责 工作规则 profile instructions',
+  board_post: '发布阶段成果 共享结果 publish results',
   bot_appearance: '形象工坊 头像素材 外形 毛色 配饰 avatar appearance color accessories',
   bot_propose: '创建常驻助手 增加团队成员 新建 Bot propose permanent team member',
   bot_proposals: '查看 撤回 放弃 更新 换版 旧提案 常驻助手 pending proposals list withdraw replace',
@@ -32,7 +38,7 @@ const purposes: Record<string, string> = {
   work_remind: '定时提醒 修改提醒 取消提醒 reminder edit cancel',
   board_read: '项目共享板 project board',
   board_directory: '项目职责 事件 订阅表 project duties incidents',
-  board_subscribe: '订阅 有效期 主责 协同 候补 subscription',
+  board_subscribe: '每次发布结果 结果出来复核 盯着 订阅 有效期 主责 协同 候补 subscription',
   board_tags: '标签 主题 tags',
   board_incident: '异常 事件 认领 恢复 移交 incident',
   memory_index: '成员记忆 按成员查阅 检索 上级 同级 归档 Worker member memory search',
@@ -53,104 +59,8 @@ const purposes: Record<string, string> = {
   skill_manage: '技能管理 保存工作方法 skill',
   project_visit: '访问项目 project access',
 };
-const aliases = [
-  ['小红书', 'xiaohongshu', 'rednote', 'xhs'],
-  ['微博', 'weibo'],
-  ['推特', 'twitter', '推文', 'tweet'],
-  ['抖音', 'douyin'],
-  ['论文', 'paper', 'manuscript'],
-  ['审稿', '评审', '审阅', 'peer review', 'reviewer'],
-  ['多模型', '多引擎', 'multi-engine'],
-  ['独立', 'independent'],
-  ['文献', 'literature', 'zotero'],
-  ['情绪', '舆情', 'sentiment'],
-  ['财经', 'finance', 'financial'],
-  ['黄金', 'gold'],
-  ['网盘', 'onedrive', '云盘'],
-  ['代码仓库', 'github', 'repository'],
-  ['天气', 'weather'],
-  ['样本', 'sample'],
-  ['发票', 'invoice'],
-  ['日历', 'calendar'],
-  ['浏览器', 'browser'],
-];
-const canonical = (s: string) => s.toLowerCase().replace(/[-_./]+/g, ' ');
 const brief = (s: string, n: number) =>
   restricted.test(s) ? '' : s.replace(/[\p{C}<>]+/gu, ' ').slice(0, n);
-function matcher(raw: string) {
-  const q = canonical(raw.slice(0, 1500));
-  const groups = aliases.filter((group) => group.some((w) => q.includes(w)));
-  const words = new Set(
-    q
-      .match(/[a-z0-9]{3,}/g)
-      ?.filter(
-        (x) =>
-          ![
-            'please',
-            'this',
-            'that',
-            'your',
-            'with',
-            'what',
-            'about',
-            'the',
-            'from',
-            'can',
-            'you',
-            'how',
-            'are',
-            'for',
-            'and',
-            'using',
-            'use',
-          ].includes(x),
-      ),
-  );
-  const pairs = new Set(
-    q.match(/\p{Script=Han}(?=\p{Script=Han})/gu)?.length
-      ? Array.from(q.matchAll(/(?=(\p{Script=Han}{2}))/gu))
-          .map((m) => m[1]!)
-          .filter(
-            (w) =>
-              ![
-                '一下',
-                '帮我',
-                '看看',
-                '最近',
-                '我们',
-                '之前',
-                '可以',
-                '怎么',
-                '这个',
-                '什么',
-                '继续',
-                '一个',
-                '没有',
-                '需要',
-                '问题',
-                '用户',
-                '使用',
-                '请问',
-                '是否',
-                '内容',
-                '进行',
-                '处理',
-                '你好',
-                '谢谢',
-                '收到',
-              ].includes(w),
-          )
-      : [],
-  );
-  return (s: string) => {
-    const text = canonical(s);
-    let score = 0;
-    for (const group of groups) if (group.some((w) => text.includes(w))) score += 6;
-    for (const word of words) if (text.includes(word)) score += word.length >= 5 ? 5 : 3;
-    for (const pair of pairs) if (text.includes(pair)) score += 2;
-    return score;
-  };
-}
 type Candidate = {
   kind: 'service' | 'skill' | 'tool' | 'bot' | 'system' | 'native';
   id: string;
@@ -162,6 +72,7 @@ type Candidate = {
   owner?: string;
   version?: number;
   keywords?: string;
+  builtin?: boolean;
 };
 
 // Format reference only. Keep examples out of the automatic shortlist,
@@ -186,6 +97,7 @@ const keyOf = (c: Candidate) =>
     : digest([c.kind, c.id, c.name, c.description]).slice(0, 20);
 const limit = 920;
 export class Discovery {
+  private observations = new WeakMap<State,{turn:string;phase:Phase;data:ReturnType<typeof snapshot>}>();
   private readonly work: WorkService;
   private readonly native: (m: Member) => string[];
   constructor(work: WorkService, native: (m: Member) => string[]) {
@@ -210,12 +122,8 @@ export class Discovery {
   private record(s: State, turn: string, kind: string, ids: string[]) {
     this.l.db
       .prepare('INSERT INTO capability_activity VALUES(?,?,?,?,?)')
-      .run(s.id, turn, Date.now(), kind, JSON.stringify(ids));
-    this.l.db
-      .prepare(
-        'DELETE FROM capability_activity WHERE rowid<=(SELECT rowid FROM capability_activity ORDER BY rowid DESC LIMIT 1 OFFSET 2000)',
-      )
-      .run();
+      .run(digest(s.id).slice(0,16),digest([s.id,turn]).slice(0,16), Date.now(), kind, JSON.stringify(ids));
+    trim(this.l.db);
   }
   private catalog(m: Member, s: State, names: Set<string>, query?: string) {
     membership(this.l, m);
@@ -224,7 +132,7 @@ export class Discovery {
     const explicit = query !== undefined;
     const selected = s.active && this.work.board.routines.scope(m, s.active.turnId);
     const all: Candidate[] = [];
-    const tools = this.work.connections?.discover(m) ?? [];
+    const tools = names.has('tool_call') ? this.work.connections?.discover(m) ?? [] : [];
     if (explicit) {
       if (/galler(?:y|ies)|多图|组图|图集|图片分组/i.test(query)) all.push(gallery);
       for (const service of this.work.connections?.unavailable(m) ?? [])
@@ -266,7 +174,7 @@ export class Discovery {
         version: t.version,
       });
     }
-    const skills = this.work.library?.discover(m, available, explicit) ?? [];
+    const skills = names.has('skill_read') ? this.work.library?.discover(m, available, explicit) ?? [] : [];
     for (const item of skills) {
       const use = {
         unverified: 'skill_read',
@@ -285,6 +193,7 @@ export class Discovery {
         ownerId: item.ownerId,
         description: brief(item.description, 150),
         keywords: item.keywords?.join(' '),
+        builtin: item.origin==='builtin'||undefined,
         version: item.version,
         use,
       });
@@ -327,9 +236,10 @@ export class Discovery {
           return [];
         const terms = [item.name, item.description, item.keywords, item.owner].filter(Boolean).join(' ');
         let weight = score(terms);
-        if (item.id === guideId && item.kind === 'skill') {
-          if (!guideIntent(query)) return [];
-          weight = Math.max(weight, 20);
+        if (item.builtin) {
+          if (relevant(item.id, query)) weight = Math.max(weight, 20);
+          else if (item.id === guideId) return [];
+          else if (auto && weight < 8) return [];
         }
         if (item.name === 'web_search_cn' && item.kind === 'tool') {
           const domestic = /豆包搜|doubao (?:web )?search|web_search_cn|国内(?:官方|官网|公告|政策|新闻|高校|会议|产品|消费|服务|网站|信息|互联网)|中国(?:大陆|政府|高校)|政府网|官网原文|官方原文|政策公告|学术会议|生活攻略|中文(?:互联网|新闻)|china government|chinese web/i.test(query);
@@ -346,6 +256,21 @@ export class Discovery {
       })
       .sort((a, b) => b.weight - a.weight)
       .map((x) => x.item);
+  }
+  private phase(s: State) {
+    const turn = s.active?.turnId ?? s.flight?.turnId;
+    if (!turn) return 'input';
+    if (s.active?.silent) return 'review';
+    if (turn.startsWith('notice_')) {
+      const event = this.work.board.notices.item(turn);
+      if (event?.source==='subscription') return 'subscription';
+      if (event?.source==='exception' || event?.source==='result') return event.source;
+      return 'notice';
+    }
+    if (!s.active?.taskId && !s.flight?.taskId) return 'input';
+    const delivery = this.l.delivery(turn);
+    if (delivery?.kind==='result'||delivery?.kind==='exception') return delivery.kind;
+    return 'assignment';
   }
   register(s: State, tools: LocalTool[]) {
     const names = new Set(tools.map((t) => t.name));
@@ -411,12 +336,32 @@ export class Discovery {
         return result;
       };
     }
+    instrument(this.l.db,s,tools,()=>this.phase(s));
     return names;
   }
   // No native filesystem scans, transcript lookups or network calls on send.
   prepare(m: Member, s: State, names: Set<string>, query: string) {
     const key = this.key(s);
-    if (!key || !s.flight || m.quick || m.role !== 'bot' || s.flight.turnId.startsWith('notice_')) return '';
+    if (!key || !s.flight || m.quick || s.flight.silent || m.role === "worker") return '';
+    const phase=this.phase(s);
+    const started=performance.now();
+    const track=()=>this.observations.set(s,{turn:s.flight!.turnId,phase,data:snapshot(names,s.flight!.discovery?.suggested??[],started)});
+    if (phase!=="input") {
+      // No free-form notification text in discovery and no autonomous re-dispatch.
+      const ids=
+        phase==='subscription'? ['board_read','board_ack'] :
+        phase==='exception'? ['work_read','board_incident'] :
+        phase==='result'? ['work_read','work_control'] : [];
+      const visible=ids.filter(id=>names.has(id));
+      if(!visible.length)return '';
+      const marker=digest([phase,visible]);
+      const prev=this.prior(key);
+      if(prev.known.includes(marker))return '';
+      s.flight.discovery={summary:prev.summary,known:[marker,...prev.known].slice(0,32),suggested:visible.map(id=>digest(id).slice(0,20))};
+      track();
+      const advice='Check existing handling before acting. Avoid duplicate wakes. Close completed follow-ups when appropriate.';
+      return '[BotMeld capabilities '+phase+' · optional, no new authority] '+visible.join(', ')+'. '+advice+'\n';
+    }
     const prev = this.prior(key);
     let all: Candidate[];
     try {
@@ -433,13 +378,13 @@ export class Discovery {
     const services = new Map<string, string>();
     for (const c of all)
       if (c.kind === 'tool' && !services.has(c.owner!)) services.set(c.owner!, brief(c.description, 32));
-    const summary = digest([m.title, all]);
+    const summary = digest([m.title,m.delegation,all]);
     const previous = this.l.db
       .prepare('SELECT target FROM handoff_inputs WHERE session=? ORDER BY rowid DESC LIMIT 1')
       .get(s.id);
     const changed = summary !== prev.summary || (!!previous && previous.target !== key);
     const topSkills = all
-      .filter((c) => c.kind === 'skill' && c.use === 'skill_read' && c.id !== guideId)
+      .filter((c) => c.kind === 'skill' && c.use === 'skill_read' && !c.builtin)
       .sort((a, b) => Number(b.ownerId === m.id) - Number(a.ownerId === m.id));
     const specialty = brief(m.title ?? '', 40);
     const overview = changed
@@ -461,6 +406,10 @@ export class Discovery {
           .slice(0, 470)
       : '';
     const suggestions: Candidate[] = [];
+    if (/^(?:就按|照着|再来|上次|刚才|沿用|第二个|换回|那个|同样|same as|use the second)/i.test(query.trim())) {
+      const prior = prev.known.map(id=>all.find(c=>c.builtin && keyOf(c)===id)).find(Boolean);
+      if(prior)query+=' '+prior.description;
+    }
     if (
       query.length >= 3 &&
       !/^(?:(?:hi|hello|thanks?|ok)\b|(?:你好|谢谢|收到)[!！。 ]*$|(?:请|帮我)?(?:翻译|润色|改写|校对文本|translate\b|rewrite\b))/i.test(
@@ -477,13 +426,17 @@ export class Discovery {
         if (suggestions.length === 3) break;
       }
     }
-    if (!changed && !suggestions.length) return '';
+    if (!changed && !suggestions.length) {
+      if(query.trim().length>3)track();
+      return '';
+    }
     const suggested = suggestions.map(keyOf);
     s.flight.discovery = {
       summary,
       known: [...suggested, ...prev.known].slice(0, 32),
       suggested: suggestions.map((c) => digest(c.id).slice(0, 20)),
     };
+    track();
     const hints = suggestions.map((c) =>
       brief([c.kind, c.owner, c.name, c.use].filter(Boolean).join(' '), 94),
     );
@@ -500,6 +453,12 @@ export class Discovery {
       .run(key, JSON.stringify(value));
   }
   received(s: State, key: string) {
+    const metric=this.observations.get(s);
+    this.observations.delete(s);
+    if(metric && metric.turn===s.flight?.turnId) {
+      const {data,turn,phase}=metric;
+      observe(this.l.db,s,turn,phase,'discovery',data.suggested.length?'suggested':'not_suggested',data.duration,undefined,data);
+    }
     const state = s.flight?.discovery;
     if (!state) return;
     delete s.flight!.discovery;
