@@ -160,7 +160,12 @@ export class Independent {
         .get(state.id, m.seq)
     )
       throw new Fault('human_instruction_required', 403);
-    return { ref, indirect: !!(m.attachments?.length || m.references?.length), device: String(device), turnId: turn.turnId, text: row.body };
+    // Keep quotes indirect for every privileged action. Only a device-authored
+    // request with its own text can be offered as a draft for human approval.
+    const quotedRequest = m.source === 'user' && !m.hidden && !m.attachments?.length &&
+      !!m.references?.length && typeof row.body === 'string' && !!row.body.trim();
+    return { ref, indirect: !!(m.attachments?.length || m.references?.length),
+      ...(quotedRequest && { quotedRequest: true }), device: String(device), turnId: turn.turnId, text: row.body };
   }
 
   // No search term, destination ID, identity or grant supplied by the agent.

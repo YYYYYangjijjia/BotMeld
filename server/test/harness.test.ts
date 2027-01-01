@@ -370,3 +370,45 @@ test('server account access is per resident Bot, revocable and never a Worker or
   assert.equal(h.evaluate(worker, alice, uncertain), undefined);
   assert.equal(h.evaluate(alice, alice, request), undefined);
 });
+
+test('editing a shared Bot profile keeps its verified host, but changing policy still reopens it', async t => {
+  const env: Record<string, string> = {};
+  const { root, app, cmd, l, chat, replies } = team(t, {launch:{...fixture,env},harness:{}});
+  const trace = env.PROFILE_TRACE = join(root,'updates');
+  // Substitute only the desktop boundary. Exercise the ordinary runtime,
+  // account checks, injection RPC and profile persistence on the fixture host.
+  Object.assign(app, {sharedSocket: () => 'fixture'});
+  const original = CodexSession.open;
+  let opens = 0, checks = 0;
+  t.mock.method(CodexSession, 'open', async (...args: Parameters<typeof original>) => {
+    ++opens;
+    const session = await original(...args);
+    Object.defineProperty(session,'sharing',{value:{limited:false,readOnly:true}});
+    const update = session.updateSharedProfile.bind(session);
+    t.mock.method(session, 'updateSharedProfile', async (text: string) => {
+      Reflect.set(session, 'shared', {async idle(){ ++checks; }});
+      try { await update(text); }
+      finally { Reflect.set(session, 'shared', undefined); }
+    });
+    return session;
+  });
+  cmd('member','bot',{name:'Alice',instructions:'Original'});
+  const ask = async (text:string) => {
+    const count = replies('member').length;
+    await chat('member',text);
+    await until(()=>replies('member').length>count && !l.state('member')!.active);
+  };
+  await ask('first');
+  const before = l.state('member')!.binding!.profileHash;
+  cmd('member','profile',{instructions:'Updated'});
+  await ask('second');
+  await ask('third');
+  assert.equal(opens,1);
+  assert.equal(checks,1);
+  assert.notEqual(l.state('member')!.binding!.profileHash,before);
+  assert.equal(readFileSync(trace,'utf8').split('Updated').length,2);
+  const h = app.harness!, memberId = l.actor('member')!.id;
+  h.save({memberId,version:h.read({memberId}).version,flags:{write:false}});
+  await ask('fourth');
+  assert.equal(opens,2);
+});

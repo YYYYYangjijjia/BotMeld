@@ -891,8 +891,10 @@ for await (const line of input) {
       }
       const currentInput = text.startsWith('[BotMeld matters, labels only.')
         ? text.split('[Current input]\n').at(-1) : text;
-      if (currentInput.startsWith('Test tool:')) {
-        const { tool, args } = JSON.parse(currentInput.slice(10));
+      const requestText = currentInput.startsWith('[引用 references ')
+        ? JSON.parse(currentInput.split('\n')[1]).userRequest : currentInput;
+      if (requestText.startsWith('Test tool:')) {
+        const { tool, args } = JSON.parse(requestText.slice(10));
         call(tool === 'work_archive_worker' ? 'archive-worker' : 'script', tool, args);
         break;
       }
