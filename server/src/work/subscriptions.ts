@@ -221,11 +221,15 @@ export class Subscriptions {
     });
     return s;
   }
-  match(project: string, author: string, attrs: Attributes, mentions?: string[], skip?: Set<string>) {
+  match(project: string, author: string, attrs: Attributes, mentions?: string[], skip?: Set<string>,
+    restoredIncident?: string) {
     const matches: Rule[] = [];
     const type = attrs.category ?? 'message';
     const tags = this.tags.canonical(project, attrs.tags);
     for (const s of this.rows(project)) {
+      // A recovery wait must not be consumed by another incident or by a
+      // free-form post that merely claims a resource is back online.
+      if ((s.condition === 'restored' ? s.eventId : undefined) !== restoredIncident) continue;
       if (
         s.memberId === author ||
         s.claimed ||
