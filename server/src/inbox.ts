@@ -67,6 +67,7 @@ export class Inbox {
     store.db.exec(`
       CREATE TABLE IF NOT EXISTS attention(id TEXT PRIMARY KEY,seq INTEGER NOT NULL,data TEXT NOT NULL) STRICT;
       CREATE INDEX IF NOT EXISTS attention_updates ON attention(seq);
+      CREATE INDEX IF NOT EXISTS attention_open ON attention(seq,id) WHERE json_extract(data,'$.closed')=0;
       CREATE TABLE IF NOT EXISTS notification_receipts(
         item TEXT NOT NULL,revision INTEGER NOT NULL,device TEXT NOT NULL,
         PRIMARY KEY(item,revision,device)
@@ -355,14 +356,17 @@ export class Inbox {
       });
     }
   }
-  page(device: string, after = 0, messages = false) {
+  page(device: string, after = 0, messages = false, open = false) {
     if (!Number.isSafeInteger(after) || after < 0 || after > this.store.latest())
       throw new Fault('invalid_cursor', 409);
     this.catchUp();
     const db = this.store.db;
     // One event can invalidate more than a page of links. Keep ties in a
     // single response so advancing the journal cursor never skips a card.
-    const filter = messages ? '' : "AND id NOT GLOB 'message_*'";
+    // Full snapshots do not need tombstones. Keep them for incremental
+    // consumers and older clients, and apply both predicates before paging.
+    const filter = (open ? "AND json_extract(data,'$.closed')=0 " : '') +
+      (messages ? '' : "AND id NOT GLOB 'message_*'");
     const rows = db
       .prepare(
         `SELECT data FROM attention WHERE seq>? ${filter} AND seq<=COALESCE(

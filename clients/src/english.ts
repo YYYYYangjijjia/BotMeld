@@ -3265,6 +3265,8 @@ export const english = {
   调整工作栏: 'Resize work panel',
   '本次已生效，无法保存此设备的显示偏好':
     "Applied for now. Couldn't save the display preference on this device.",
+  '正在提交 · {0}': 'Submitting · {0}',
+  '这条请求正在提交。': 'This request is being submitted.',
   正在同步: 'Syncing',
   '服务器暂不支持监控，请更新 Server': 'Update the server to enable monitoring',
   暂时无法读取监控: "Couldn't load monitors",

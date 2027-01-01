@@ -7,7 +7,7 @@ import {
   permits,
   type NotificationSettings,
 } from './deviceSync.ts';
-import type { SystemPermission } from './platform.ts';
+import type { SystemPermission, Route, Params } from './platform.ts';
 import { tr, translated } from './locale.ts';
 import { nativeNotice, type NativeDraft } from './native-state.ts';
 import {
@@ -77,6 +77,7 @@ export type Data = {
     board?: Board;
   };
   issues: Issue[];
+  submitting?: string;
   inbox: Attention[];
   openItem?: string;
   presets: Presets;
@@ -186,12 +187,22 @@ export class Client {
   private saveTimer?: ReturnType<typeof setTimeout>;
   private refreshing?: Promise<void>;
   private attentionRevision = 0;
+  private attentionRead?: { revision: number; promise: Promise<void> };
+  private confirmedInbox: Attention[] = [];
+  private pendingReads = new Map<string, { at:number }>();
+  private failedReads = new Map<string, number>();
+  private submissions = new Map<symbol, string>();
+  private deciding = new Set<string>();
+  private selectionWatch = '';
   private attentionTimer?: ReturnType<typeof setTimeout>;
   private dirty = false;
   private collecting?: Entry[];
   private selection = 0;
   private pageDirty = true;
-  private flushing = false;
+  private sending = new Set<string>();
+  private savingMessages = new Set<string>();
+  private pins = new Map<string, { desired:boolean; confirmed:boolean }>();
+  private presetSave?: { desired: Presets; confirmed: Presets; done: Promise<boolean> };
   private seen = new Set<string>();
   private presented = new Map<string, string>();
   private get suspended() { return !!this.data.suspended; }
@@ -212,13 +223,39 @@ export class Client {
   private unreadKey = '';
   constructor(bridge: Platform) {
     this.bridge = bridge;
-    this.api = new Api(bridge);
+    this.api = new Api(bridge, (route, params) => this.begin(route, params));
     this.visuals = new VisualSync({
       files: async revision => (await this.api.call('visualFiles', { revision })).files,
       read: async ({ id, hash }) => (await this.api.call('visualPack', { id, hash })).text,
       ack: async revision => (await this.api.call('visualReceipt', { revision })).revision,
     }, activateVisuals);
     this.history = new HistoryCache(bridge);
+  }
+  // Only expose target labels already visible on screen. Never echo command
+  // parameters (text, tokens, approval payloads) into status UI.
+  private begin(route: Route, p: Params) {
+    if (!(route === 'postMessage' && p.kind === 'reply') &&
+        !['work','postBoard','command','handoff','native','saveDirectory','saveProtectedServices',
+          'saveHarness','saveMemory','savePresets','quick','device','mark'].includes(route)) return;
+    if (route === 'mark' && p.kind === 'readSession' ||
+        route === 'native' && ['status','list','locate','read'].includes(String(p.kind)) ||
+        ['draft','markConversationUnread','clearUnreadMark'].includes(String(p.kind))) return;
+    const home = this.data.home;
+    const target = home?.members.find(m => m.sessionId === p.sessionId || m.id === p.botId || m.id === p.memberId)?.name
+      ?? home?.projects.find(item => item.id === p.projectId)?.name
+      ?? (route === 'mark' ? tr('收件箱') : tr('设置'));
+    const token = Symbol();
+    const label = tr('正在提交 · {0}', target);
+    this.submissions.set(token, label);
+    this.patch({ submitting: label });
+    return (error?: unknown) => {
+      if (!this.submissions.delete(token)) return;
+      this.patch({ submitting: [...this.submissions.values()].at(-1) });
+      if (error && networkProblem(error)) {
+        // A missing reply is ambiguous. Read state and never replay a command.
+        this.schedule(0);
+      }
+    };
   }
   snapshot = () => this.data;
   subscribe = (fn: () => void) => {
@@ -239,7 +276,36 @@ export class Client {
     });
     return { ...home, counts, members };
   }
-  private patch(change: Partial<Data>) {
+  private renderFrame?: number;
+  private render = () => {
+    if (this.renderFrame !== undefined) cancelAnimationFrame(this.renderFrame);
+    this.renderFrame = undefined;
+    this.listeners.forEach(fn => fn());
+  };
+  private patch(change: Partial<Data>, background = false) {
+    if (change.scopeVersion !== undefined || 'account' in change) {
+      if (this.presetSave) change.presets ??= this.presetSave.confirmed;
+      this.presetSave = undefined;
+      if (this.pins.size && !change.home && this.data.home && !('account' in change)) {
+        const home = this.data.home;
+        change.home = { ...home, members:home.members.map(m => {
+          const pin = this.pins.get(m.sessionId);
+          return pin ? { ...m, pinned:pin.confirmed } : m;
+        }) };
+      }
+      this.pins.clear();
+      this.reading.clear();
+      this.failedReads.clear();
+      this.submissions.clear();
+      change.submitting = undefined;
+      this.pendingReads.clear();
+      this.deciding.clear();
+      this.attentionRevision++;
+    }
+    if (change.inbox) {
+      this.confirmedInbox = change.inbox;
+      change.inbox = this.previewReads(change.inbox);
+    }
     const prior = this.data.home?.counts;
     if (prior && change.home && !('account' in change) && change.home.counts.cursor < prior.cursor)
       change.home = this.withCounts(change.home, prior);
@@ -261,6 +327,12 @@ export class Client {
         ? { ...m, busy: false } : m);
       change.home = { ...home, sessions, members };
     }
+    if (change.home && this.pins.size) {
+      change.home = { ...change.home, members: change.home.members.map(m => {
+        const pending = this.pins.get(m.sessionId);
+        return pending ? { ...m, pinned: pending.desired } : m;
+      }) };
+    }
     if (change.home && this.unreadChanges.size) {
       const members = change.home.members.map(m => {
         const local = this.unreadChanges.get(m.sessionId);
@@ -271,7 +343,11 @@ export class Client {
     this.data = { ...this.data, ...change };
     if (change.home && this.data.account && !this.suspended && this.data.status === 'ready')
       this.visuals.update(change.home.visuals, change.home.cursor);
-    this.listeners.forEach((fn) => fn());
+    // Independent HTTP lanes often resolve in the same frame. Notify React
+    // once for background snapshots, immediately for actions and revocation.
+    if (background && typeof requestAnimationFrame === 'function')
+      this.renderFrame ??= requestAnimationFrame(this.render);
+    else this.render();
     if (change.drafts || change.staged || change.outbox || change.status === 'ready') this.syncDrafts();
   }
   warn = (error?: unknown) => {
@@ -281,6 +357,24 @@ export class Client {
     this.visuals.pause();
     this.sentPictures.clear();
     this.generation++;
+    this.attentionRevision++;
+    this.pendingReads.clear();
+    this.deciding.clear();
+    this.submissions.clear();
+    if (this.presetSave || this.pins.size || this.data.submitting) {
+      const home = this.data.home;
+      const members = home?.members.map(m => {
+        const pin = this.pins.get(m.sessionId);
+        return pin ? { ...m, pinned: pin.confirmed } : m;
+      });
+      this.pins.clear();
+      const presets = this.presetSave?.confirmed ?? this.data.presets;
+      this.presetSave = undefined;
+      this.patch({ submitting: undefined, presets, ...(members && home && { home:{ ...home, members } }) });
+    }
+    this.failedReads.clear();
+    this.selectionWatch = '';
+    if (this.data.inbox !== this.confirmedInbox) this.patch({ inbox: this.confirmedInbox });
     this.inspections.clear();
     this.replaying = undefined;
     if (this.data.replayPending) this.patch({replayPending:false});
@@ -374,30 +468,37 @@ export class Client {
       if (g !== this.generation) return;
       this.history.bind(account, home.members);
       let { presets, pendingLibrary } = this.data;
-      if (home.serverPresets) {
-        if (
-          presets.serverVersion === undefined &&
-          (presets.roles.length || presets.templates.length || presets.pets?.length)
-        )
-          pendingLibrary = presets;
-        let result;
-        if (pendingLibrary) {
-          try {
-            result = await this.api.call('savePresets', { kind: 'import', value: pendingLibrary });
-            pendingLibrary = undefined;
-          } catch (e) {
-            if (g !== this.generation) return;
-            if (networkProblem(e)) throw e;
-            this.warn('preset_import');
+      // Device settings and presets depend on workspace capabilities, not
+      // on each other. Reuse a checked library version across reconnects.
+      const [info] = await Promise.all([
+        this.bridge.kind ? this.api.call('devices') : undefined,
+        (async () => {
+          if (!home.serverPresets || (!pendingLibrary && presets.serverVersion !== undefined &&
+              presets.serverVersion === home.presetsVersion)) return;
+          if (
+            presets.serverVersion === undefined &&
+            (presets.roles.length || presets.templates.length || presets.pets?.length)
+          )
+            pendingLibrary = presets;
+          let result;
+          if (pendingLibrary) {
+            try {
+              result = await this.api.call('savePresets', { kind: 'import', value: pendingLibrary });
+              pendingLibrary = undefined;
+            } catch (e) {
+              if (g !== this.generation) return;
+              if (networkProblem(e)) throw e;
+              this.warn('preset_import');
+            }
           }
-        }
-        result ??= await this.api.call('presets');
-        if (g !== this.generation) return;
-        presets = { ...result.value, serverVersion: result.version };
-      } else if (presets.serverVersion !== undefined) presets = pendingLibrary ?? blankPresets();
-      if (this.bridge.kind) {
-        const info = await this.api.call('devices');
-        if (g !== this.generation) return;
+          result ??= await this.api.call('presets');
+          if (g !== this.generation) return;
+          presets = { ...result.value, serverVersion: result.version };
+        })(),
+      ]);
+      if (g !== this.generation) return;
+      if (!home.serverPresets && presets.serverVersion !== undefined) presets = pendingLibrary ?? blankPresets();
+      if (info) {
         if (info.notifications !== undefined) {
           const settings = info.notifications ?? {
             enabled: this.data.notify,
@@ -421,7 +522,7 @@ export class Client {
       const sameScope = previousHome && this.data.account?.manage === account.manage &&
         previousHome.members.every(old => identities.get(old.id) === old.sessionId);
       const attention = mobile && sameScope && (this.data.inbox.length || this.data.issues.length)
-        ? await Promise.all([this.loadInbox(), this.api.call('requests', { scope: 'related' })])
+        ? await Promise.all([this.loadInbox(home.openInbox), this.api.call('requests', { scope: 'related' })])
         : undefined;
       if (g !== this.generation) return;
       this.cursor = home.cursor;
@@ -500,10 +601,11 @@ export class Client {
         ?.sessionId
     );
   }
-  private async watch() {
+  private async watch(selection = false) {
     this.replaying = undefined;
     if (this.data.replayPending) this.patch({replayPending:false});
     const key = (this.watchKey = operationId());
+    this.selectionWatch = selection ? key : '';
     const r = await this.bridge.watch(key, this.cursor, this.data.selected);
     if (key === this.watchKey && !r.ok) this.lost(r.error);
   }
@@ -547,6 +649,7 @@ export class Client {
       this.presented.clear();
       this.queuedOpen = undefined;
       this.visuals.forget();
+      this.confirmedInbox = [];
       this.data = fresh();
       this.patch({ status: 'locked', problem: explain(error) });
       return;
@@ -568,6 +671,7 @@ export class Client {
     this.seen.clear();
     this.presented.clear();
     this.queuedOpen = undefined;
+    this.confirmedInbox = [];
     this.data = fresh();
     this.patch({ status: 'pair' });
   }
@@ -610,8 +714,10 @@ export class Client {
     this.saveSoon();
     if (this.data.status === 'ready') {
       void this.readPage();
-      this.schedule(0);
-      await this.watch();
+      // Navigation itself changes no remote state. Collapse rapid switches
+      // into one detail read without delaying the local selection or timeline.
+      this.schedule(16);
+      await this.watch(true);
     }
   }
   private changePage() {
@@ -660,7 +766,7 @@ export class Client {
         prev && page.more && prev.after < page.after ? mergePages(prev, page) : page, collected, m);
       const outbox = this.data.outbox.filter(item =>
         item.accepted === undefined || (selected === item.sessionId && item.accepted > page.cursor));
-      this.patch({ timeline, historyPending: undefined, outbox });
+      this.patch({ timeline, historyPending: undefined, outbox }, !!prev);
       this.history.save(selected, timeline);
       // An event needing server projection may have arrived while this
       // request was outstanding and already consumed its refresh timer.
@@ -720,7 +826,8 @@ export class Client {
       for (const sid of this.unreadChanges.keys()) void this.syncUnread(sid);
       void this.readPage();
       if (this.data.notificationSettings && !this.registering) void this.register();
-      this.schedule(0);
+      if (frame.key !== this.selectionWatch) this.schedule(0);
+      this.selectionWatch = '';
       void this.flush();
       return;
     }
@@ -750,10 +857,17 @@ export class Client {
         this.dismissRequest(e.requestId, e.revision, entry.seq);
       if (e.type === 'session.request' || e.type === 'session.directories' || e.type === 'session.harness' ||
           e.type === 'board.reminder' || e.type === 'board.routine' ||
-          e.type === 'input.answered' || e.type === 'request.closed' || e.type === 'inbox.read' ||
+          e.type === 'input.answered' || e.type === 'request.closed' ||
           e.type === 'session.retry' || e.type === 'session.recovery' || e.type === 'session.recovered') this.scheduleAttention();
-      if (e.type === 'inbox.read' && entry.sessionId && typeof e.through === 'number')
-        this.applyRead(entry.sessionId, e.through);
+      // A read changes a badge, not the conversation, task desk or roster.
+      // Partial reads need a fresh count. Old servers can omit the details.
+      if (e.type === 'inbox.read') {
+        if (entry.sessionId && typeof e.through === 'number') this.applyRead(entry.sessionId, e.through);
+        else if (typeof e.itemId === 'string' && typeof e.revision === 'number') {
+          this.settleReads([{itemId:e.itemId, revision:e.revision}], !!e.cleared, entry.at);
+        } else this.scheduleAttention();
+        continue;
+      }
       if (e.type === 'device.operation') this.checkActions();
       if (e.type === 'session.directories') this.patch({ directoryRevision: entry.seq });
       if (e.type === 'session.connection') this.patch({ connectionRevision: entry.seq });
@@ -829,7 +943,10 @@ export class Client {
       const delta = this.data.historyPending ? redactions : current;
       if (timeline && delta.length) this.patch({ timeline: projectEvents(timeline, delta, member) });
     }
-    if (dirty) this.schedule();
+    if (dirty) {
+      this.attentionRevision++;
+      this.schedule();
+    }
   };
   schedule = (ms = 75) => {
     if (this.suspended || this.data.status !== 'ready') return;
@@ -840,12 +957,44 @@ export class Client {
       void this.refresh(false);
     }, ms);
   };
+  // Pending reads are an overlay. A failed request reveals the latest
+  // authoritative inbox, never a saved copy from before a concurrent edit.
+  private previewReads(items: Attention[]) {
+    if (!this.pendingReads.size) return items;
+    return items.flatMap(i => {
+      const at = this.pendingReads.get(i.id + ':' + i.revision);
+      if (!at || i.readAt) return [i];
+      return i.kind === 'message' ? [] : [{...i, readAt:at.at, notify:false}];
+    });
+  }
+  private previewRead(items: Attention[]) {
+    const ids = items.map(i => i.id + ':' + i.revision);
+    const at = { at:Date.now() };
+    for (const id of ids) this.pendingReads.set(id, at);
+    this.patch({inbox:this.confirmedInbox});
+    return () => {
+      for (const id of ids) if (this.pendingReads.get(id) === at) this.pendingReads.delete(id);
+      this.patch({inbox:this.confirmedInbox});
+    };
+  }
+  private settleReads(refs: {itemId:string;revision:number}[], clear: boolean, at = Date.now()) {
+    if (this.attentionRead) this.scheduleAttention();
+    const ids = new Map(refs.map(r => [r.itemId,r.revision]));
+    const inbox = this.confirmedInbox.flatMap(i => {
+      if (ids.get(i.id) !== i.revision) return [i];
+      if (i.kind === 'message' || clear) return [];
+      return [{ ...i, readAt:i.readAt ?? at, notify:false }];
+    });
+    this.patch({inbox});
+  }
   // Apply the server receipt only to its own revision, even if an unread
   // message or a different paired server arrived during this round trip.
   async markInbox(items: Attention[], kind: 'read' | 'readMany' | 'clearProcessed' = 'read') {
     const generation = this.generation, scope = this.data.scopeVersion;
     const valid = () => generation === this.generation && scope === this.data.scopeVersion && this.data.status === 'ready';
     let count = 0;
+    if (!items.length || !valid()) return count;
+    const finish = kind === 'clearProcessed' ? undefined : this.previewRead(items);
     try {
       for (let n = 0; n < items.length && valid(); n += 100) {
         const refs = items.slice(n, n + 100).map(i => ({ itemId:i.id, revision:i.revision }));
@@ -853,16 +1002,15 @@ export class Client {
         if (!valid()) break;
         const ids = new Set(kind === 'read' ? [refs[0]!.itemId] : (result as { changed:string[] }).changed);
         count += ids.size;
-        this.attentionRevision++;
-        this.patch({ inbox:this.data.inbox.flatMap(i => {
-          if (!ids.has(i.id) || !refs.some(r=>r.itemId===i.id && r.revision===i.revision)) return [i];
-          if (i.kind === 'message' || kind === 'clearProcessed') return [];
-          return [{ ...i, readAt:i.readAt ?? Date.now(), notify:false }];
-        }) });
+        this.settleReads(refs.filter(r => ids.has(r.itemId)), kind === 'clearProcessed');
+        if (ids.size !== refs.length) this.scheduleAttention();
       }
       return count;
-    } finally {
+    } catch (e) {
       if (valid()) this.scheduleAttention();
+      throw e;
+    } finally {
+      if (valid()) finish?.();
     }
   }
   private recoveryRead = 0;
@@ -887,9 +1035,9 @@ export class Client {
   private dismissRequest(requestId: string, revision: string, seq?: number) {
     const settled = this.data.issues.find(i => i.requestId === requestId && i.revision === revision && i.phase === 'open');
     const issues = this.data.issues.filter(i => i !== settled);
-    const inbox = this.data.inbox.filter(i => !(i.requestId === requestId && i.requestRevision === revision &&
+    const inbox = this.confirmedInbox.filter(i => !(i.requestId === requestId && i.requestRevision === revision &&
       (i.kind === 'approval' || i.kind === 'question') && i.phase === 'open'));
-    if (!settled && inbox.length === this.data.inbox.length) return;
+    if (!settled && inbox.length === this.confirmedInbox.length) return;
     this.attentionRevision++;
     const home = this.data.home;
     const counts = home?.counts;
@@ -919,6 +1067,9 @@ export class Client {
     const generation = this.generation, scope = this.data.scopeVersion;
     const valid = () => generation === this.generation && scope === this.data.scopeVersion;
     const { requestId, revision } = issue;
+    const key = JSON.stringify([requestId,revision]);
+    if (this.deciding.has(key)) throw Error('command_in_progress');
+    this.deciding.add(key);
     try {
       const receipt = await this.api.post(body.kind === 'reply' ? 'postMessage' : 'command',
         { ...body, sessionId, requestId, revision });
@@ -928,17 +1079,22 @@ export class Client {
         this.dismissRequest(requestId, revision);
       throw error;
     } finally {
-      if (valid()) this.scheduleAttention();
+      if (valid()) {
+        this.deciding.delete(key);
+        this.scheduleAttention();
+      }
     }
   }
-  private async loadInbox() {
+  private async loadInbox(open = this.data.home?.openInbox, stale = () => false) {
     let after = 0;
     const all: Attention[] = [];
     for (;;) {
       const page = await this.api.call('inbox', {
         after,
         ...(this.data.notificationSettings ? { messages: 1 } : {}),
+        ...(open && { open: 1 }),
       });
+      if (stale()) break;
       all.push(...page.items.filter((i) => !i.closed));
       if (page.items.length < 100 || page.after <= after || page.after >= page.cursor) break;
       after = page.after;
@@ -956,7 +1112,17 @@ export class Client {
     clearTimeout(this.attentionTimer);
     this.attentionTimer = undefined;
     if (this.data.status !== 'ready') return;
-    const revision = ++this.attentionRevision, generation = this.generation, scope = this.data.scopeVersion;
+    if (this.attentionRead?.revision === this.attentionRevision) return this.attentionRead.promise;
+    const revision = ++this.attentionRevision;
+    const pending = this.attentionRead = {revision, promise:this.readAttention(revision)};
+    try {
+      await pending.promise;
+    } finally {
+      if (this.attentionRead === pending) this.attentionRead = undefined;
+    }
+  }
+  private async readAttention(revision: number) {
+    const generation = this.generation, scope = this.data.scopeVersion;
     const stale = () => revision !== this.attentionRevision || generation !== this.generation ||
       scope !== this.data.scopeVersion || this.data.status !== 'ready';
     try {
@@ -973,13 +1139,13 @@ export class Client {
             counts.sessions[i.sessionId] = (counts.sessions[i.sessionId] ?? 0) + 1;
             if (i.projectId) counts.projects[i.projectId] = (counts.projects[i.projectId] ?? 0) + 1;
           }
-          this.patch({ issues: issues.items, home: this.withCounts(home,counts) });
+          this.patch({ issues: issues.items, home: this.withCounts(home,counts) }, true);
         }),
-        this.loadInbox(),
+        this.loadInbox(this.data.home?.openInbox, stale),
       ]);
       if (stale()) return;
-      this.patch({ inbox });
-      this.notifications(inbox);
+      this.patch({ inbox }, true);
+      this.notifications(this.data.inbox);
     } catch (error) {
       if (stale()) return;
       if (networkProblem(error) || locked.includes(code(error))) this.lost(error);
@@ -1026,8 +1192,22 @@ export class Client {
       recovery !== this.recoveryRead || g !== this.generation || selection !== this.selection || selected !== this.data.selected ||
       scope !== this.data.scopeVersion;
     try {
-      const [home] = await Promise.all([this.api.call('workspace'), this.refreshAttention()]);
+      // A long inbox history or a slow approval read cannot hold the list
+      // and desk hostage. Their own revision guards reject stale responses.
+      void this.refreshAttention();
+      const workspace = this.api.call('workspace');
+      const previous = this.data.home;
+      const viewed = previous?.members.find(m => m.sessionId === selected);
+      const owner = previous && viewed && botFor(viewed, previous);
+      const early = owner && !this.data.desk
+        ? this.api.call('desk', {botId:owner.id, viewing:selected}).then(
+          desk => ({desk}), error => ({error})) : undefined;
+      const home = await workspace;
       if (stale()) return;
+      for (const member of home.members) {
+        const pending = this.pins.get(member.sessionId);
+        if (pending) pending.confirmed = !!member.pinned;
+      }
       const ids = new Set(home.members.map((m) => m.sessionId));
       for (const m of home.members) this.history.register(m);
       const removed = this.data.home!.members.filter(m => !ids.has(m.sessionId));
@@ -1040,10 +1220,9 @@ export class Client {
       const pick = this.choose(home);
       const m = home.members.find((m) => m.sessionId === pick);
       const b = m && botFor(m, home);
-      if (pick === selected && m && !this.data.home?.members.some(item => item.sessionId === pick)) {
-        this.patch({ home });
-        void this.readPage();
-      }
+      const missing = pick === selected && m && !this.data.home?.members.some(item => item.sessionId === pick);
+      this.patch({ home }, true);
+      if (missing) void this.readPage();
       // Both cursors come from the same event log. Only skip pagination on
       // a member switch with an unchanged project and a project-wide rules list.
       const saved = this.data.projectActivity;
@@ -1051,17 +1230,24 @@ export class Client {
         saved?.projectId === m.scope.id && saved.board?.rules && saved.board.cursor === home.cursor
         ? saved.board : undefined;
       const [desk, board, library] = await Promise.all([
-        b ? this.api.call('desk', { botId: b.id, viewing: pick }) : undefined,
-        m?.scope.kind === 'project' ? sharedBoard ?? this.loadBoard(m) : undefined,
-        home.serverPresets && home.presetsVersion !== this.data.presets.serverVersion
+        b ? (async () => {
+          if (early && pick === selected && owner?.id === b.id) {
+            const response = await early;
+            if (stale()) return;
+            if ('error' in response) throw response.error;
+            if (response.desk.cursor >= home.cursor) return response.desk;
+          }
+          return this.api.call('desk', {botId:b.id, viewing:pick});
+        })() : undefined,
+        m?.scope.kind === 'project' ? sharedBoard ?? this.loadBoard(m, stale) : undefined,
+        home.serverPresets && !this.presetSave && home.presetsVersion !== this.data.presets.serverVersion
           ? this.api.call('presets')
           : undefined,
       ]);
       if (stale()) return;
       if (selected !== pick) this.changePage();
       this.patch({
-        home,
-        ...(library && library.version > (this.data.presets.serverVersion ?? -1)
+        ...(library && !this.presetSave && library.version > (this.data.presets.serverVersion ?? -1)
           ? { presets: { ...library.value, serverVersion: library.version } }
           : {}),
         selected: pick,
@@ -1071,7 +1257,7 @@ export class Client {
         ...(selected !== pick && {timeline: undefined, historyPending: undefined, moreBusy: false}),
         ...(this.queuedOpen ? { openItem: this.queuedOpen } : {}),
         refresh: this.data.refresh + 1,
-      });
+      }, selected === pick);
       if (selected !== pick) {
         if (pick) void this.restorePage(pick);
         void this.readPage();
@@ -1085,11 +1271,11 @@ export class Client {
       else this.warn(e);
     }
   }
-  async loadBoard(m: Member) {
+  async loadBoard(m: Member, stale = () => false) {
     const query = { memberId: m.id, projectId: m.scope.id };
     const b = await this.api.call('board', query);
     let n = b.items.length;
-    while (n === 50 && b.after < b.cursor) {
+    while (n === 50 && b.after < b.cursor && !stale()) {
       const next = await this.api.call('board', { ...query, after: b.after });
       b.items.push(...next.items);
       n = next.items.length;
@@ -1187,10 +1373,12 @@ export class Client {
   // A session receipt covers only completed messages through that revision.
   // Reject earlier in-flight inbox pages without touching prompts or newer replies.
   private applyRead(sessionId: string, through: number) {
-    this.attentionRevision++;
-    const inbox = this.data.inbox.filter(i => i.kind !== 'message' ||
+    if (this.attentionRead || this.confirmedInbox.some(i => i.kind === 'message' &&
+        i.sessionId === sessionId && i.revision > through && (i.unreadCount ?? 0) > 1))
+      this.scheduleAttention();
+    const inbox = this.confirmedInbox.filter(i => i.kind !== 'message' ||
       i.sessionId !== sessionId || i.revision > through);
-    if (inbox.length !== this.data.inbox.length) this.patch({ inbox });
+    if (inbox.length !== this.confirmedInbox.length) this.patch({ inbox });
   }
   async readVisible(sessionId: string, through: number) {
     if (
@@ -1203,23 +1391,31 @@ export class Client {
       this.reading.has(sessionId)
     )
       return;
-    if (
-      !this.data.inbox.some(
-        (i) => i.sessionId === sessionId && i.kind === 'message' && !i.readAt && i.revision <= through,
-      )
-    )
-      return;
+    const items = this.data.inbox.filter(i =>
+      i.sessionId === sessionId && i.kind === 'message' && !i.readAt && i.revision <= through);
+    if (!items.length) return;
+    const revision = items.reduce((n,i) => Math.max(n,i.revision),0);
+    if (this.failedReads.get(sessionId) === revision) return;
     this.reading.add(sessionId);
+    const generation = this.generation, scope = this.data.scopeVersion;
+    const valid = () => generation === this.generation && scope === this.data.scopeVersion;
+    const finish = this.previewRead(items);
     try {
-      const generation = this.generation, scope = this.data.scopeVersion;
       await this.api.call('mark', { kind: 'readSession', sessionId, through });
-      if (generation !== this.generation || scope !== this.data.scopeVersion) return;
-      this.applyRead(sessionId, through);
-      this.scheduleAttention();
+      if (valid()) {
+        this.failedReads.delete(sessionId);
+        this.applyRead(sessionId, through);
+      }
     } catch (e) {
-      this.warn(e);
+      if (!valid()) return;
+      this.failedReads.set(sessionId,revision);
+      if (networkProblem(e) || locked.includes(code(e))) this.lost(e);
+      else this.warn(e);
     } finally {
-      this.reading.delete(sessionId);
+      if (valid()) {
+        this.reading.delete(sessionId);
+        finish();
+      }
     }
   }
   private async register() {
@@ -1330,6 +1526,40 @@ export class Client {
       else localStorage.removeItem(this.unreadKey);
     } catch { /* The in-memory mark still works. */ }
   }
+  async pinConversation(sessionId: string, pinned: boolean) {
+    const home = this.data.home;
+    const member = home?.members.find(m => m.sessionId === sessionId);
+    if (!home || !member || this.data.status !== 'ready') return;
+    const saving = this.pins.get(sessionId);
+    if (saving) {
+      saving.desired = pinned;
+      this.patch({ home });
+      return;
+    }
+    const job = { desired:pinned, confirmed:!!member.pinned };
+    this.pins.set(sessionId, job);
+    this.patch({ home });
+    const valid = () => this.pins.get(sessionId) === job;
+    try {
+      do {
+        const sent = job.desired;
+        const result = await this.api.post('work', { kind:'pinConversation', sessionId, pinned:sent });
+        if (!valid()) return;
+        if ((this.data.home?.cursor ?? 0) <= (result.seq ?? 0)) job.confirmed = sent;
+        if (sent === job.desired) break;
+      } while (valid());
+    } catch (error) {
+      if (valid()) this.warn(error);
+    } finally {
+      if (valid()) {
+        this.pins.delete(sessionId);
+        const current = this.data.home!;
+        this.patch({home:{...current, members:current.members.map(m =>
+          m.sessionId === sessionId ? {...m,pinned:job.confirmed} : m)}});
+        this.schedule(0);
+      }
+    }
+  }
   markUnread(m: Member) {
     this.changeUnread(m.sessionId);
   }
@@ -1360,8 +1590,15 @@ export class Client {
         this.saveUnread();
         this.schedule(0);
       }
-    } catch {
-      // Keep the local state and retry the same command on reconnect, silently.
+    } catch (error) {
+      // A transport failure retains the stable id for reconnect. A rejection
+      // retires only the rejected intent and reloads the affected marker.
+      if (!networkProblem(error) && generation === this.generation && this.unreadChanges.get(sessionId) === op) {
+        this.unreadChanges.delete(sessionId);
+        this.saveUnread();
+        this.warn(error);
+        this.schedule(0);
+      }
     } finally {
       if (generation === this.generation) {
         this.sendingUnread.delete(sessionId);
@@ -1443,26 +1680,50 @@ export class Client {
     this.saveSoon();
   }
   async setPresets(presets: Presets) {
-    if (this.data.home?.serverPresets) {
-      const { serverVersion: version, ...value } = presets;
-      const g = this.generation;
-      try {
-        if (this.data.status !== 'ready') throw Error('connection_lost');
-        const result = await this.api.call('savePresets', { kind: 'save', version, value });
-        if (g !== this.generation) return false;
-        if (result.version >= (this.data.presets.serverVersion ?? -1))
-          this.patch({ presets: { ...result.value, serverVersion: result.version } });
-        return true;
-      } catch (e) {
-        if (g === this.generation) {
-          this.warn(e);
-          this.schedule(0);
-        }
-        return false;
+    if (!this.data.home?.serverPresets) {
+      this.patch({ presets });
+      return this.persist();
+    }
+    if (this.data.status !== 'ready') {
+      this.warn('connection_lost');
+      return false;
+    }
+    const active = this.presetSave;
+    if (active) {
+      active.desired = presets;
+      this.patch({ presets });
+      return await active.done && active.desired === presets;
+    }
+    const job = { desired:presets, confirmed:this.data.presets, done:Promise.resolve(false) };
+    this.presetSave = job;
+    this.patch({ presets });
+    job.done = this.writePresets(job);
+    return await job.done && job.desired === presets;
+  }
+  private async writePresets(job: NonNullable<Client['presetSave']>) {
+    let version = job.desired.serverVersion;
+    try {
+      for (;;) {
+        const sent = job.desired;
+        const { serverVersion: _, ...value } = sent;
+        // Use only our own previous receipt as the base for a queued edit.
+        // Never rebase a whole local library onto another device's revision.
+        const result = await this.api.call('savePresets', {kind:'save', version, value});
+        if (this.presetSave !== job) return false;
+        version = result.version;
+        job.confirmed = { ...result.value, serverVersion: version };
+        if (sent === job.desired) return true;
+      }
+    } catch (error) {
+      if (this.presetSave === job) this.warn(error);
+      return false;
+    } finally {
+      if (this.presetSave === job) {
+        this.presetSave = undefined;
+        this.patch({presets:job.confirmed});
+        this.schedule();
       }
     }
-    this.patch({ presets });
-    return this.persist();
   }
   selectFiles(sid: string, incoming: File[]) {
     if (Object.hasOwn(this.data.transfers, sid)) return;
@@ -1573,8 +1834,12 @@ export class Client {
       references,
       attachments,
     };
+    this.savingMessages.add(item.id);
     this.patch({ drafts, staged, outbox: [...this.data.outbox, item] });
-    void this.persist().then(() => this.flush());
+    void this.persist().finally(() => {
+      this.savingMessages.delete(item.id);
+      this.flush();
+    });
   }
   discard(id: string) {
     this.patch({ outbox: this.data.outbox.filter((i) => i.id !== id) });
@@ -1584,15 +1849,27 @@ export class Client {
     this.patch({ outbox: this.data.outbox.map((i) => (i.id === id ? { ...i, error: undefined } : i)) });
     void this.flush();
   }
-  private async flush() {
-    if (this.flushing) return;
-    this.flushing = true;
+  // Preserve FIFO per conversation while letting unrelated Bots proceed.
+  private flush() {
+    if (this.suspended || this.data.status !== 'ready') return;
+    const seen = new Set<string>();
+    for (const item of this.data.outbox) {
+      if (this.sending.size >= 4) break;
+      const sid = item.sessionId;
+      if (item.error || item.accepted !== undefined || this.sending.has(sid) || seen.has(sid)) continue;
+      seen.add(sid);
+      if (this.savingMessages.has(item.id)) continue;
+      this.sending.add(sid);
+      void this.sendSession(sid);
+    }
+  }
+  private async sendSession(sid:string) {
     try {
       while (!this.suspended && this.data.status === 'ready') {
-        const item = this.data.outbox.find((i) => !i.error && i.accepted === undefined);
-        if (!item) break;
+        const item = this.data.outbox.find((i) => i.sessionId === sid && !i.error && i.accepted === undefined);
+        if (!item || this.savingMessages.has(item.id)) break;
         const { id, text, sessionId, references } = item;
-        const g = this.generation;
+        const g = this.generation, account = this.data.account;
         try {
           const receipt = await this.api.call('postMessage', {
             kind: 'message',
@@ -1603,7 +1880,7 @@ export class Client {
             ...(item.matterId && {matterId:item.matterId}),
             attachments: item.attachments?.map((f) => f.id),
           });
-          if (g !== this.generation) continue;
+          if (account !== this.data.account || !this.data.outbox.some(i => i.id === id)) continue;
           // Keep the bubble until the server timeline catches up, without
           // persisting or replaying anything already acknowledged.
           if (
@@ -1616,7 +1893,11 @@ export class Client {
             });
             void this.persist();
           } else this.discard(id);
-          this.schedule(0);
+          // Give the live receipt and adjacent events one batch window.
+          // A delayed or missing stream still needs a real timeline read.
+          if (this.data.selected === sessionId && receipt.seq && (this.data.timeline?.cursor ?? 0) < receipt.seq)
+            this.pageDirty = true;
+          this.schedule();
         } catch (e) {
           if (g !== this.generation) continue;
           if (networkProblem(e)) {
@@ -1630,7 +1911,8 @@ export class Client {
         }
       }
     } finally {
-      this.flushing = false;
+      this.sending.delete(sid);
+      this.flush();
     }
   }
 }

@@ -68,6 +68,7 @@ export type Home = Snapshot & {
   speech?: boolean;
   nativeHarness?: boolean;
   inboxActions?: boolean;
+  openInbox?: boolean;
   timelineReminders?: boolean;
   quoteExcerptLimit?: number;
   chatEngines?: boolean;
@@ -243,11 +244,21 @@ export function value<T>(r: Reply<T>): T {
 export const operationId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,'0')).join('');
 export class Api {
   readonly platform: Platform;
-  constructor(platform: Platform) {
+  private readonly begin?: (route: Route, params: Params) => ((error?: unknown) => void) | undefined;
+  constructor(platform: Platform, begin?: Api['begin']) {
     this.platform = platform;
+    this.begin = begin;
   }
   async call<K extends Route>(key: K, params?: Params): Promise<Results[K]> {
-    return value(await this.platform.call(key, params)) as Results[K];
+    const finish = params && this.begin?.(key, params);
+    try {
+      const result = value(await this.platform.call(key, params)) as Results[K];
+      finish?.();
+      return result;
+    } catch (error) {
+      finish?.(error);
+      throw error;
+    }
   }
   post<K extends 'library' | 'connection' | 'work' | 'postBoard' | 'command' | 'postMessage' | 'saveMemory' | 'monitor'>(key: K, params: Params) {
     return this.call(key, { id: operationId(), ...params });

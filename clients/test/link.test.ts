@@ -3,79 +3,18 @@ import { openSpeechKey } from '../electron/speechKey.ts';
 import { SshTunnel } from '../electron/ssh.ts';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { test, type TestContext } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { connected, request } from '../../server/test/connected.ts';
+import { request } from '../../server/test/connected.ts';
 import { timeline, workspace } from '../../server/src/workspace.ts';
 import { feedbackAnchors, finalAnswerShown, projectEvents } from '../src/timeline.ts';
 import { until } from '../../server/test/util.ts';
 import { Client } from '../src/client.ts';
 import { inviteText, parseInvite, type Frame, type Platform, type Route } from '../src/platform.ts';
-import { Link, problem, result, serverAddress, type Credential, type Vault } from '../electron/link.ts';
+import { Link, problem, serverAddress } from '../electron/link.ts';
 
-class MemoryVault implements Vault {
-  persistent = true;
-  value: Credential | null = null;
-  contents = '';
-  read() {
-    return this.value;
-  }
-  write(value: Credential) {
-    this.value = value;
-  }
-  forget() {
-    this.value = null;
-    this.contents = '';
-  }
-  drafts(next?: string) {
-    if (next !== undefined) this.contents = next;
-    return this.contents;
-  }
-}
-// Exercise the same host and renderer state machines as Electron, including
-// the actual local HTTP/WebSocket transport. Only IPC and key storage differ.
-function host(vault = new MemoryVault()) {
-  let sink: ((event: Frame) => void) | undefined;
-  let current = '';
-  const link = new Link(vault, (frame) => sink?.(frame));
-  const bridge: Platform = {
-    watch: (key, after, session) =>
-      result(() => {
-        current = key;
-        return link.watch(key, after, session);
-      }),
-    unwatch: () => link.unwatch(),
-    subscribe: (fn) => {
-      sink = fn;
-      return () => {
-        sink = undefined;
-      };
-    },
-    readDrafts: () => result(() => link.drafts() as string),
-    saveDrafts: (device, contents) => result(() => link.drafts(device, contents) as null),
-    pair: (p) => result(() => link.pair(p)),
-    restore: () => result(() => link.restore()),
-    forget: () => result(() => link.forget()),
-    call: (route, p) => result(() => link.call(route, p)),
-    notify: async () => true,
-    external: async () => ({ ok: false, error: 'invalid_link' }),
-  };
-  return {
-    bridge,
-    vault,
-    link,
-    emit:(frame:Frame)=>sink?.(frame),
-    disconnect: () => sink?.({ kind: 'closed', key: current, error: 'connection_lost' }),
-  };
-}
-async function setup(t: TestContext) {
-  const suite = await connected(t);
-  t.after(() => suite.server.close());
-  const origin = 'http://127.0.0.1:' + suite.server.port;
-  const h = host();
-  const grant = { origin, name: '设备', invitation: inviteText(await suite.invite(suite.admin, true)) };
-  return { ...suite, ...h, origin, grant };
-}
+import { host, setup } from './link-host.ts';
+
 test('manual unread remains local through failed sync, refresh and restart, without warnings or notifications', async t => {
   const memory = new Map<string, string>();
   const prior = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -1527,4 +1466,144 @@ test('native speech sync never returns secrets, caches one revision and rejects 
   assert.equal(await link.speechKey({op:'has',deviceId}),false);
   link.forget();
   assert.equal(vault.value,null);
+});
+
+test('slow inbox coalesces reads without stalling the selected desk, rejected reads reveal the latest revision', async t => {
+  const {bridge, grant, w, chat, app} = await setup(t);
+  w.register('alice');
+  w.register('bob');
+  bridge.kind = 'ios';
+  const client = new Client(bridge);
+  t.after(client.start());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => !!client.snapshot().desk && !!client.snapshot().notificationSettings);
+  const call = bridge.call;
+  const gate = Promise.withResolvers<void>();
+  const deny = Promise.withResolvers<void>();
+  t.after(() => { gate.resolve(); deny.resolve(); });
+  let pages = 0;
+  bridge.call = async (key, args) => {
+    if (key === 'inbox') {
+      pages++;
+      assert.equal(args?.open,1);
+      await gate.promise;
+    }
+    if (key === 'mark' && args?.kind === 'readSession') {
+      await deny.promise;
+      return {ok:false,error:'stale_inbox_item'};
+    }
+    return call(key, args);
+  };
+  await client.select('bob');
+  await until(() => client.snapshot().desk?.botId === 'bob' && pages === 1);
+  // Device registration can advance the revision during navigation.
+  const first = client.refreshAttention(), readCount = pages;
+  const second = client.refreshAttention();
+  assert.equal(pages,readCount);
+  gate.resolve();
+  await Promise.all([first,second]);
+  const unread = () => client.snapshot().inbox.find(i => i.sessionId==='bob' && i.kind==='message');
+  await chat('bob','first');
+  await until(() => !!unread());
+  client.setViewing('bob');
+  const pending = client.readVisible('bob',app.store.latest());
+  assert.equal(unread(),undefined);
+  await chat('bob','newer');
+  await until(() => unread()?.unreadCount===2);
+  deny.resolve();
+  await pending;
+  assert.equal(unread()?.unreadCount,2);
+});
+
+test('per-session sends keep FIFO without blocking a sibling or repeating an in-flight approval', async t => {
+  const {bridge,grant,w,task,app} = await setup(t);
+  w.register('alice','Alice');
+  w.register('bob','Bob');
+  const id = task('alice','review','two-identical');
+  const client = new Client(bridge);
+  t.after(client.start());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  const current = () => client.snapshot().issues.find(i => i.taskId===id && i.available);
+  await until(() => !!current());
+  const q = current()!;
+  const gate = Promise.withResolvers<void>();
+  t.after(() => gate.resolve());
+  const call = bridge.call, messages:string[] = [];
+  let decisions = 0;
+  bridge.call = async (key,args) => {
+    if (key === 'command') {
+      decisions++;
+      await gate.promise;
+    }
+    if (key === 'postMessage') {
+      messages.push(String(args?.text));
+      if (args?.text === 'first') await gate.promise;
+    }
+    return call(key,args);
+  };
+  const decide = () => client.answerRequest(q,'alice',{decision:'decline'});
+  const pending = decide();
+  await assert.rejects(decide(),/command_in_progress/);
+  assert.match(client.snapshot().submitting!, /Alice/);
+  assert.equal(decisions,1);
+  client.enqueue('alice','first');
+  client.enqueue('alice','second');
+  client.enqueue('bob','third');
+  await until(() => app.messages.page('bob').messages.some(m => m.direction==='out' && m.status==='complete'));
+  assert.deepEqual(messages,['first','third']);
+  gate.resolve();
+  await pending;
+  await until(() => !client.snapshot().outbox.length);
+  assert.deepEqual(messages,['first','third','second']);
+  assert.equal(decisions,1);
+  assert.equal(client.snapshot().submitting,undefined);
+});
+
+test('rapid pins and shared edits show the last intent, coalesce, and reconcile refused and conflicting writes', async t => {
+  const {bridge, grant, w, l} = await setup(t);
+  w.register('alice');
+  const client = new Client(bridge);
+  t.after(client.start());
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => !!client.snapshot().desk);
+  const call = bridge.call, gate = Promise.withResolvers<void>();
+  t.after(() => gate.resolve());
+  let pin = 0, saves = 0, refused = false;
+  bridge.call = async (route,args) => {
+    if (route === 'work' && args?.kind === 'pinConversation') {
+      pin++;
+      await gate.promise;
+      if (refused) return {ok:false,error:'invalid_member'};
+    }
+    if (route === 'savePresets') {
+      saves++;
+      await gate.promise;
+    }
+    return call(route,args);
+  };
+  const current = () => client.snapshot().home!.members.find(m => m.sessionId==='alice')!;
+  const firstPin = client.pinConversation('alice',true);
+  assert.equal(current().pinned,true);
+  await client.pinConversation('alice',false);
+  assert.equal(current().pinned,false);
+  await client.pinConversation('alice',true);
+  const old = client.snapshot().presets;
+  const edit = (name:string) => client.setPresets({...old,roles:[{name,title:'title',instructions:'do work'}]});
+  const edits = [edit('first'),edit('second'),edit('last')];
+  assert.equal(client.snapshot().presets.roles[0]?.name,'last');
+  gate.resolve();
+  await firstPin;
+  assert.deepEqual(await Promise.all(edits),[false,false,true]);
+  assert.equal(pin,1);
+  assert.equal(saves,2);
+  assert.equal(l.member('alice').pinned,true);
+  assert.equal(client.snapshot().presets.roles[0]?.name,'last');
+  refused = true;
+  await client.pinConversation('alice',false);
+  assert.equal(current().pinned,true);
+  assert.equal(await edit('stale'),false);
+  assert.equal(client.snapshot().presets.roles[0]?.name,'last');
 });

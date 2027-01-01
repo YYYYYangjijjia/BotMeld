@@ -74,6 +74,7 @@ export function workspace(app: Runtime, device = 'server') {
     protectedServices: app.protection.info(),
     nativeHarness: !!app.harness,
     inboxActions: true,
+    openInbox: true,
     timelineReminders: true,
     quoteExcerptLimit,
     chatEngines: app.chatEngines,

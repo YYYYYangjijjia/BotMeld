@@ -4052,3 +4052,52 @@ for (const platform of ['ios','android'] as const) {
     await page.close();
   });
 }
+// Measure the first paint opportunity containing the actual local bubble. The
+// synthetic bridge below delays delivery, not React, and uses no real account.
+if (process.env.BM_FEEDBACK_PROBE) test('visible feedback on send', async t => {
+  const s = await connected(t);
+  t.after(()=>s.server.close());
+  s.cmd('alice','bot',{name:'Alice'}); await s.chat('alice','warmup'); await until(()=>s.replies('alice').at(-1)?.status==='complete');
+  const phone = await phoneFixture(t,s);
+  const {page,errors} = await phone(393,852,'inkrose',false);
+  await page.locator('.mobile-record').filter({hasText:'Alice'}).first().tap();
+  await page.locator('main #message').waitFor();
+  await page.waitForFunction(()=>!document.querySelector('[data-chat-motion]'));
+  for (const rtt of [0,400]) {
+    const samples: number[] = [];
+    await page.evaluate(ms => {
+      const w = window as unknown as { delay?: number; botmeld: import('../src/platform.ts').Platform };
+      if (w.delay === undefined) {
+        const call = w.botmeld.call.bind(w.botmeld);
+        w.botmeld.call = async (...args) => {
+          if (w.delay) await new Promise(resolve=>setTimeout(resolve,w.delay!/2));
+          const result = await call(...args);
+          if (w.delay) await new Promise(resolve=>setTimeout(resolve,w.delay!/2));
+          return result;
+        };
+      }
+      w.delay = ms;
+    },rtt);
+    for (let n=0;n<20;n++) {
+      const text = 'local-'+rtt+'-'+n;
+      await page.locator('main #message').fill(text);
+      const ms = await page.locator('main .send').evaluate((el,text) => new Promise<number>((resolve,reject)=>{
+        const start = performance.now();
+        (el as HTMLButtonElement).click();
+        function check() {
+          const row = [...document.querySelectorAll('main .mine .plain')].at(-1);
+          if (row?.textContent===text && row.getBoundingClientRect().height && row.getBoundingClientRect().top<innerHeight) {
+            resolve(performance.now()-start);
+          } else if (performance.now()-start>3000) reject(Error('local bubble missing'));
+          else requestAnimationFrame(check);
+        }
+        requestAnimationFrame(check);
+      }),text);
+      samples.push(Math.round(ms));
+      assert.equal(await page.locator('main #message').inputValue(),'');
+    }
+    console.log('feedback-probe',JSON.stringify({rtt,samples}));
+    await until(()=>s.app.messages.page('alice',0,50,true).messages.some(m=>m.text==='local-'+rtt+'-19'),25000);
+  }
+  assert.deepEqual(errors,[]);
+});

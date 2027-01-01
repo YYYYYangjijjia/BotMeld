@@ -484,6 +484,10 @@ function Workspace(props: Props) {
       {warning}
       <X size={14} />
     </button>
+  ) : data.submitting ? (
+    <span className="toast clip" role="status" style={{pointerEvents:'none', position:'absolute', transform:'translateX(-50%)'}}>
+      {data.submitting}
+    </span>
   ) : null;
   const dialog = stack.length ? <Sheets stack={stack} snack={snack} /> : null;
   const localDialog = panelDialog && !!route && panes.right;

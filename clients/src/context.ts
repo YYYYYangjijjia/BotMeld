@@ -17,7 +17,7 @@ import type {
   Params,
   Prop,
 } from './api.ts';
-import { explain } from './errors.ts';
+import { code, explain } from './errors.ts';
 import { recoveryNotice } from './recovery.ts';
 
 export type Panel = 'overview' | 'work' | 'members' | 'board' | 'files' | 'memory' | 'workspace' | 'matters' | 'web';
@@ -200,7 +200,7 @@ export function useUI() {
   if (!ui) throw Error('no_workspace');
   return ui;
 }
-export function useAction() {
+export function useAction(refresh = true) {
   const { client, notifyError, say } = useUI();
   const [busy, set] = useState(false);
   const working = useRef(false);
@@ -216,7 +216,7 @@ export function useAction() {
     } finally {
       working.current = false;
       set(false);
-      client.schedule(0);
+      if (refresh) client.schedule(0);
     }
   }
   return { busy, run };
@@ -240,7 +240,9 @@ export function useRead<T>(key: string, load: () => Promise<T>, watch: boolean |
         if (!gone) set({ key, value });
       },
       (e) => {
-        if (!gone) set({ key, error: explain(e) });
+        if (gone) return;
+        const temporary = ['timeout','connection_lost','stream_lost','gateway_busy','dns_failed'].includes(code(e));
+        set(old => ({ key, error: explain(e), value: temporary && old?.key === key ? old.value : undefined }));
       },
     );
     return () => {
