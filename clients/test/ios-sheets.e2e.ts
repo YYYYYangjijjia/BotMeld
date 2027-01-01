@@ -729,6 +729,28 @@ test('iOS reconnect keeps the reading position on every frame, including expande
   }
 });
 
+for (const platform of ['ios', 'android'] as const) {
+  test(platform + ' server concurrency changes from the narrow status overview', async t => {
+    const s = await connected(t);
+    t.after(() => s.server.close());
+    s.w.register('anna', 'Anna');
+    const phone = await phoneFixture(t, s, platform);
+    const en = platform === 'ios';
+    const { page, errors } = await phone(360, 680, 'inkrose', false, en ? 'en' : 'zh-CN');
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button(en ? 'Me' : '我的').tap();
+    await button(en ? 'Status overview' : '状态概览').tap();
+    await button(en ? 'Adjust' : '调整').tap();
+    const input = page.getByLabel(en ? 'Concurrent sessions' : '会话并行上限');
+    await input.fill('7');
+    assert.ok(await page.locator('.monitor-overview').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await button(en ? 'Save' : '保存').tap();
+    await page.getByText(en ? '0/7 occupied · 0 waiting' : '已占用 0/7 · 排队 0').waitFor();
+    assert.equal(s.app.monitors.page({ id: 'server', manage: true }).concurrency?.limit, 7);
+    assert.deepEqual(errors, []);
+  });
+}
+
 test('iOS Doubao Search opens an opt-in editor without running a query', async t => {
   const root = mkdtempSync(join(tmpdir(), 'bm-phone-search-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

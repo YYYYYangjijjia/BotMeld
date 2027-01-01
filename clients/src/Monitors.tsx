@@ -385,6 +385,58 @@ function Connections() {
     </section>
   );
 }
+
+function Concurrency() {
+  const { concurrency, manage, invalidate, error } = useMonitors();
+  const { api, online } = useUI();
+  const { run, busy } = useAction(false);
+  const [draft, edit] = useState<{ revision: string; value: string }>();
+  if (!concurrency) return null;
+  const { occupied, limit, waiting, workerLimit, revision } = concurrency;
+  const next = Number(draft?.value);
+  const stale = draft && draft.revision !== revision;
+  const valid = draft && /^\d+$/.test(draft.value) && Number.isSafeInteger(next) && next > 0;
+  const disabled = !online || !!error || busy || stale || !valid || next === limit;
+  return (
+    <section className="field">
+      <div className="row wrap">
+        <strong className="push">{tr('会话并行上限')}</strong>
+        <small>{tr('已占用 {0}/{1} · 排队 {2}', occupied, limit, waiting)}</small>
+        {manage && !draft && (
+          <button type="button" className="link" onClick={() => edit({ revision, value: String(limit) })}>
+            {tr('调整')}
+          </button>
+        )}
+      </div>
+      {manage && draft && (
+        <form className="row" onSubmit={(event) => {
+          event.preventDefault();
+          if (disabled) return;
+          void run(async () => {
+            try {
+              await api.post('monitor', { kind: 'concurrency', revision: draft.revision, limit: next });
+              edit(undefined);
+            } finally {
+              invalidate();
+            }
+          }, tr('并行上限已更新'));
+        }}>
+          <input aria-label={tr('会话并行上限')} className="fill" inputMode="numeric" required
+            disabled={busy || stale} value={draft.value} onChange={e => edit({ ...draft, value: e.target.value })} />
+          <button type="button" className="link" disabled={busy} onClick={() => edit(undefined)}>{tr('取消')}</button>
+          <button className="primary" disabled={disabled}>{tr('保存')}</button>
+        </form>
+      )}
+      {stale && <small className="caution">{tr('其他设备已更新此监控，请按最新设置重新确认。')}</small>}
+      {draft && !stale && !valid && <small className="caution">{tr('请输入大于零的整数。')}</small>}
+      <small>
+        {tr('全服务器共享，Worker 最多占 {0} 路。', workerLimit)}
+        {draft && tr('调整后立即生效，正在运行的会话会继续完成。')}
+      </small>
+    </section>
+  );
+}
+
 export function MonitorCenter({ connections = false }: { connections?: boolean }) {
   const { open, phone } = useUI();
   // The monitor grid switches to desktop columns before the navigation does.
@@ -424,6 +476,7 @@ export function MonitorCenter({ connections = false }: { connections?: boolean }
                 <Card item={m} key={m.id} mobile={mobile} />
               ))}
             </div>
+            <Concurrency />
             <small>{mobile ? tr('在「消息」页右滑查看置顶项，仅在本机生效。') : tr('图钉只影响此设备的左栏显示。')}
               {!manage && tr('请使用管理设备更改监控设置。')}</small>
           </>}

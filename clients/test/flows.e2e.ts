@@ -1839,6 +1839,64 @@ test('SSH workspace controls include projects without a root and save self-regis
     assert.equal(app.work.jobs!.fileNodes('sample').length, 1);
   });
 
+test('server concurrency editor preserves drafts on refresh and rejects a stale revision', async t => {
+  const { app, sheet, button, close, closed } = await open(t);
+  const peer = { id: 'server', manage: true };
+  const status = () => app.monitors.page(peer).concurrency!;
+  await button('打开状态概览').click();
+  const input = sheet.getByLabel('会话并行上限');
+  const save = sheet.getByRole('button', { name: '保存', exact: true });
+  await button('调整').click();
+  assert.equal(await input.inputValue(), '8');
+  for (const value of ['', '0', '1.5', '1e3', '9007199254740992']) {
+    await input.fill(value);
+    assert.ok(await save.isDisabled());
+  }
+  await input.fill('7');
+  await sheet.getByRole('button', { name: '同步最新状态', exact: true }).click();
+  await sheet.getByText(/已同步/).first().waitFor();
+  assert.equal(await input.inputValue(), '7');
+  app.monitors.command(peer, { id: 'other', kind: 'concurrency', revision: status().revision, limit: 3 });
+  await sheet.getByText('已占用 0/3 · 排队 0').waitFor();
+  assert.ok(await save.isDisabled());
+  assert.equal(await input.inputValue(), '7');
+  await button('取消').click();
+  await button('调整').click();
+  assert.equal(await input.inputValue(), '3');
+  await input.fill('7');
+  await input.press('Enter');
+  await sheet.getByText('已占用 0/7 · 排队 0').waitFor();
+  assert.equal(status().limit, 7);
+  await close();
+  await closed();
+  await button('打开状态概览').click();
+  await sheet.getByText('已占用 0/7 · 排队 0').waitFor();
+  assert.equal(await input.count(), 0);
+});
+
+test('server concurrency is view-only for regular devices and optional on older servers', async t => {
+  const { app, button, sheet } = await open(t);
+  const peer = { id: 'server', manage: true };
+  const read = app.monitors.page.bind(app.monitors);
+  let legacy = false;
+  app.monitors.page = (...args) => {
+    const page = read(...args);
+    return { ...page, manage: legacy, concurrency: legacy ? undefined : page.concurrency };
+  };
+  const change = (limit: number) => app.monitors.command(peer, {
+    id: 'resize' + limit, kind: 'concurrency', revision: read(peer).concurrency!.revision, limit,
+  });
+  await button('打开状态概览').click();
+  change(5);
+  await sheet.getByText('已占用 0/5 · 排队 0').waitFor();
+  assert.equal(await button('调整').count(), 0);
+  legacy = true;
+  change(6);
+  await sheet.getByText('会话并行上限').waitFor({ state: 'hidden' });
+  await sheet.locator('.mon-grid .mon-card').first().waitFor();
+  assert.equal(await button('调整').count(), 0);
+});
+
 test('manual monitor sync shares reads, reports unchanged and failed reads, and unlocks retry',
   { timeout: 30000 }, async t => {
     const { app, sheet, button, close, closed, shot } = await open(t);

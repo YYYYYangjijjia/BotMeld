@@ -6,6 +6,7 @@ import { unlinkSync, mkdtempSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Runtime, workspaceKey } from '../src/runtime.ts';
+import { administrator } from '../src/devices.ts';
 import { Store } from '../src/store.ts';
 import { fixture, until } from './util.ts';
 
@@ -34,7 +35,12 @@ function create(t: TestContext, maxHosts = 4) {
   const stress = (low = true) => {
     pressure = low;
   };
-  return { app, store, get, events, send, wait, done, tick, stress };
+  const status = () => app.monitors.page(administrator).concurrency!;
+  const resize = (limit: number) => {
+    const { revision } = status();
+    app.monitors.command(administrator, { kind: 'concurrency', id: 'resize' + revision, revision, limit });
+  };
+  return { app, store, get, events, send, wait, done, tick, stress, status, resize };
 }
 
 test('concurrent duplicate command, immutable ID and late events remain on the original turn', async (t) => {
@@ -166,6 +172,79 @@ test('capacity and memory waits never start a second host before a slot is free'
   stress(false);
   await tick();
   await wait('three');
+});
+
+test('live resizing preserves running turns, limits cached starts and wakes waiters on exit or growth', async t => {
+  const { app, send, get, wait, status, resize, tick, stress } = create(t, 3);
+  await send('cache', 'hello', 'b');
+  await wait('cache');
+  await send('first', 'hold');
+  await until(() => get()?.active?.phase === 'running');
+  resize(1);
+  await send('cached', 'hold', 'b');
+  await until(() => get('b')?.waiting === 'capacity');
+  assert.equal(status().occupied, 2);
+  assert.equal(status().waiting, 1);
+  assert.equal(get()?.active?.turnId, 'first');
+  assert.ok(get('b')?.loaded && !get('b')?.active);
+  resize(2);
+  await until(() => get('b')?.active?.phase === 'running');
+  resize(1);
+  await send('third', 'hold', 'c');
+  await until(() => get('c')?.waiting === 'capacity');
+  await tick();
+  assert.equal(status().occupied, 2);
+  await app.command({ id: 'stopA', sessionId: 'a', kind: 'stop', turnId: 'first' });
+  assert.equal(get('b')?.active?.turnId, 'cached');
+  assert.equal(get('c')?.waiting, 'capacity');
+  stress();
+  resize(3);
+  await until(() => get('c')?.waiting === 'memory');
+  assert.equal(status().waiting, 0);
+  stress(false);
+  resize(1);
+  await until(() => get('c')?.waiting === 'capacity');
+  await app.command({ id: 'stopB', sessionId: 'b', kind: 'stop', turnId: 'cached' });
+  await until(() => get('c')?.active?.phase === 'running');
+  assert.equal(status().occupied, 1);
+  assert.equal(status().waiting, 0);
+});
+
+test('a reduced Worker limit frees the reserved Bot slot without losing queued cached work', async t => {
+  const { app, send, get, wait, status, resize, tick } = create(t, 3);
+  await send('workerA', 'hold', 'a', 'worker');
+  await send('workerB', 'hello', 'b', 'worker');
+  await wait('workerB');
+  await until(() => get()?.active?.phase === 'running');
+  resize(2);
+  assert.equal(status().workerLimit, 1);
+  await send('workerNext', 'hello', 'b');
+  await send('bot', 'hold', 'c');
+  await until(() => status().waiting === 2);
+  await tick();
+  await until(() => get('c')?.active?.phase === 'running');
+  assert.equal(get('b')?.loaded, false);
+  assert.deepEqual(get('b')?.queue, ['workerNext']);
+  assert.equal(status().waiting, 1);
+  await app.command({ id: 'stopA', sessionId: 'a', kind: 'stop', turnId: 'workerA' });
+  await wait('workerNext');
+  assert.equal(status().waiting, 0);
+});
+
+test('shrinking only releases excess idle hosts, including watched caches', async t => {
+  const { app, send, wait, status, resize, tick } = create(t, 3);
+  for (const id of ['a', 'b', 'c']) {
+    app.watch(id);
+    await send(id, 'hello', id);
+    await wait(id);
+  }
+  resize(2);
+  await tick();
+  assert.equal(status().occupied, 2);
+  resize(1);
+  await tick();
+  assert.equal(status().occupied, 1);
+  assert.ok(app.snapshot().sessions.every(s => s.bound && !s.review));
 });
 
 test('a listed background terminal outlives the turn, blocks reclamation and resets the idle clock', async (t) => {

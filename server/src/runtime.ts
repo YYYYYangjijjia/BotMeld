@@ -239,8 +239,28 @@ export class Runtime {
   private readonly slots = new Map<string, Slot>();
   private readonly views = new Map<string, number>();
   private readonly pending = new Map<string, { hash: string; result: Promise<Receipt> }>();
-  private readonly capacity: number;
-  private readonly workerLimit: number;
+  private capacity: number;
+  private get workerLimit() {
+    // Leave one host for a Bot whenever concurrency permits.
+    return Math.max(1, this.capacity - 1);
+  }
+  private hostUsage() {
+    const dreams = Number(this.notes.dreams.busy);
+    const auxiliary = this.probes.size + Number(!!this.redemption) + Number(!!this.claudeIntent) +
+      Number(!!this.discovery) + dreams;
+    let occupied = auxiliary, active = auxiliary, workers = dreams, activeWorkers = dreams, waiting = 0;
+    for (const s of this.slots.values()) {
+      if (s.waiting === 'capacity') waiting++;
+      if (!s.host && !s.opening) continue;
+      occupied++;
+      if (s.state.role === 'worker') workers++;
+      if (s.state.active || s.opening || s.host?.busy || s.jobs) {
+        active++;
+        if (s.state.role === 'worker') activeWorkers++;
+      }
+    }
+    return { occupied, active, workers, activeWorkers, waiting };
+  }
   private readonly idle: { watched: number; bot: number; worker: number };
   private scheduled = false;
   private closing = false;
@@ -451,11 +471,13 @@ export class Runtime {
         }
       }
     };
-    this.capacity = options.maxHosts ?? 4;
-    if (!Number.isSafeInteger(this.capacity) || this.capacity < 1) throw new Fault('invalid_host_limit', 400);
-    // Long-running Workers may all be waiting on the human at the same time.
-    // Keep one host available for conversation whenever concurrency permits.
-    this.workerLimit = Math.max(1, this.capacity - 1);
+    this.capacity = this.monitors.configureConcurrency(options.maxHosts ?? 4, () => {
+      const { occupied, waiting } = this.hostUsage();
+      return { occupied, waiting, workerLimit: this.workerLimit };
+    }, (limit) => {
+      this.capacity = limit;
+      this.schedule();
+    });
     this.idle = { watched: 600_000, bot: 120_000, worker: 60_000, ...options.idleMs };
     const interrupted = store.interruptedCommands();
     for (const state of store.sessions()) {
@@ -621,11 +643,9 @@ export class Runtime {
   }
 
   private probeAvailable() {
-    const occupied = [...this.slots.values()].filter((s) => s.host || s.opening).length;
-    const probes = this.probes.size + Number(!!this.claudeIntent) + Number(!!this.discovery) + Number(!!this.redemption);
     // A selection uses one host and keeps one more available for the next chat.
-    const reserved = this.notes.dreams.busy ? 2 : 0;
-    return !this.options.pressure?.() && occupied + probes + reserved < this.capacity;
+    const reserved = Number(this.notes.dreams.busy);
+    return !this.options.pressure?.() && this.hostUsage().occupied + reserved < this.capacity;
   }
 
   private recentUsage(provider: ChatProvider, account: string) {
@@ -3167,8 +3187,9 @@ export class Runtime {
       !this.native?.away(state.id)
     );
   }
-  private idleCandidate(s: Slot) {
-    return !!s.host && !s.state.active && !s.state.review && !s.host.busy && !s.state.queue.length;
+  private idleCandidate(s: Slot, yieldCache = false) {
+    return !!s.host && !s.state.active && !s.state.review && !s.host.busy &&
+      (!s.state.queue.length || (yieldCache && s.waiting === 'capacity'));
   }
   private wakeMember(s: Slot) {
     if (!s.state.archived) return;
@@ -3314,13 +3335,9 @@ export class Runtime {
       const all = [...this.slots.values()].sort(
         (a, b) => Number(a.state.role === 'worker') - Number(b.state.role === 'worker'),
       );
-      const occupied = all.filter((s) => s.host || s.opening);
-      let count =
-        occupied.length +
-        this.probes.size + Number(!!this.redemption) + Number(!!this.claudeIntent) +
-        Number(!!this.discovery) +
-        Number(this.notes.dreams.busy);
-      let workers = occupied.filter((s) => s.state.role === 'worker').length + Number(this.notes.dreams.busy);
+      // Cached hosts occupy process slots, but only active turns should block
+      // their reuse after a reduction. Count each new start in this pass too.
+      let { occupied, workers, active, activeWorkers } = this.hostUsage();
       for (const s of all) {
         if (s.jobs || this.recovering(s)) continue;
         if (this.canSteer(s)) {
@@ -3329,8 +3346,9 @@ export class Runtime {
         }
         const readOnly = checking(s.state.recovery);
         if (!readOnly && !this.ready(s)) continue;
-        const full = count >= this.capacity || (s.state.role === 'worker' && workers >= this.workerLimit);
-        const waiting = !s.host && (this.options.pressure?.() ? 'memory' : full ? 'capacity' : undefined);
+        const full = (s.host ? active : occupied) >= this.capacity ||
+          (s.state.role === 'worker' && (s.host ? activeWorkers : workers) >= this.workerLimit);
+        const waiting = !s.host && this.options.pressure?.() ? 'memory' : full ? 'capacity' : undefined;
         if (waiting) {
           if (s.waiting !== waiting) {
             s.waiting = waiting;
@@ -3338,9 +3356,13 @@ export class Runtime {
           }
           continue;
         }
+        s.waiting = undefined;
+        active++;
+        if (s.state.role === 'worker') activeWorkers++;
+        // Reserve across asynchronous host replacement as well as cold starts.
+        s.opening = true;
         if (!s.host) {
-          s.opening = true;
-          count++;
+          occupied++;
           if (s.state.role === 'worker') workers++;
         }
         void this.run(s, () => (readOnly ? this.checkReceipt(s) : this.start(s)));
@@ -3498,10 +3520,10 @@ export class Runtime {
   }
 
   private async release(s: Slot, reason: string, receipt?: Receipt) {
-    if (!this.idleCandidate(s)) return false;
+    if (!this.idleCandidate(s, reason === 'capacity')) return false;
     const pending = s.state.background;
     if (!(await this.checkBackground(s)) || (pending && reason === 'idle')) return false;
-    if (!this.idleCandidate(s)) return false;
+    if (!this.idleCandidate(s, reason === 'capacity')) return false;
     return this.closeHost(s, reason, receipt);
   }
 
@@ -3518,19 +3540,24 @@ export class Runtime {
     this.native?.sweep();
     const pressure = this.options.pressure?.() ?? false;
     const all = [...this.slots.values()];
-    const waiting = all.filter((s) => s.waiting === 'capacity');
+    const waiting = all.filter((s) => s.waiting === 'capacity' && !s.host);
     let bots = waiting.filter((s) => s.state.role === 'bot').length;
     let workers = waiting.length - bots;
-    let workerSlots =
-      this.workerLimit -
-      Number(this.notes.dreams.busy) -
-      all.filter((s) => s.state.role === 'worker' && (s.host || s.opening)).length;
+    const capacity = this.capacity;
+    const usage = this.hostUsage();
+    let surplus = usage.occupied - capacity;
+    let workerSlots = this.workerLimit - usage.workers;
     const watched = (s: Slot) => this.views.has(s.state.id);
+    // After shrinking, a cached Worker waiting for its turn must also be
+    // able to yield the reserved Bot slot, without discarding its queue.
+    const excess = (s: Slot) => surplus > 0 || (s.state.role === 'worker' && workerSlots < 0);
     const idle = all
-      .filter((s) => !s.jobs && this.idleCandidate(s))
-      .sort((a, b) => Number(watched(a)) - Number(watched(b)) || a.idleSince - b.idleSince);
+      .filter((s) => !s.jobs && this.idleCandidate(s, excess(s)))
+      .sort((a, b) => (workerSlots < 0 ? Number(a.state.role === 'bot') - Number(b.state.role === 'bot') : 0) ||
+        Number(watched(a)) - Number(watched(b)) || a.idleSince - b.idleSince);
     for (const s of idle) {
-      if (this.closing || s.jobs || !this.idleCandidate(s)) continue;
+      if (this.closing || this.capacity !== capacity) break;
+      if (s.jobs || !this.idleCandidate(s, excess(s))) continue;
       const ttl = watched(s) ? this.idle.watched : this.idle[s.state.role];
       const worker = s.state.role==='worker' && this.work.ledger.actor(s.state.id);
       const waitingOnJob = worker && this.work.jobs?.pending(this.work.ledger.current(worker.id));
@@ -3538,7 +3565,7 @@ export class Runtime {
       // A live conversation takes priority over a cached host, even if a
       // client is watching it. A Worker cannot displace the reserved Bot.
       const forWorker = workers > 0 && !watched(s) && (s.state.role === 'worker' || workerSlots > 0);
-      const reason = pressure ? 'memory' : bots > 0 || forWorker ? 'capacity' : expired ? 'idle' : undefined;
+      const reason = pressure ? 'memory' : excess(s) || bots > 0 || forWorker ? 'capacity' : expired ? 'idle' : undefined;
       // Async questions can outlive the native turn. Preserve the live context
       // on ordinary timeouts. Explicit release still keeps the question card.
       if (reason === 'idle' && s.state.followups?.length) continue;
@@ -3549,8 +3576,9 @@ export class Runtime {
       if (await this.run(s, () => this.release(s, reason))) {
         if (pressure) break;
         if (s.state.role === 'worker') workerSlots++;
+        if (surplus-- > 0) continue;
         if (bots) bots--;
-        else if (workers && workerSlots) {
+        else if (workers && workerSlots > 0) {
           workers--;
           workerSlots--;
         }
