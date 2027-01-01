@@ -238,7 +238,9 @@ test('a quota-blocked message can switch models and receive one answer', {timeou
   await button('保存').click();
   await closed();
   await see('Gem');
-  assert.equal(await p.getByText('quota-test',{exact:true}).count(),1);
+  // The mounted home lists can still show the previous message preview.
+  assert.equal(await p.locator('main .mine').filter({hasText:'quota-test'}).count(),1);
+  assert.equal(await p.locator('main .theirs').filter({hasText:'Gem'}).count(),1);
   assert.equal(await p.getByText(/Individual quota reached/).count(),0);
 });
 
