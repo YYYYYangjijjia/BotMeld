@@ -3350,11 +3350,11 @@ test('phone pet tracks a slow swipe within one pixel', {timeout:45000}, async t=
     shell.dataset.drag='page';
     const result:number[]=[];
     for(let i=0;i<=64;i++){
-      home.style.setProperty('--swipe',String(-.11*(1-Math.cos(i*Math.PI/32))));
+      deck.style.setProperty('--swipe',String(-.11*(1-Math.cos(i*Math.PI/32))));
       await frame();
       result.push(el.getBoundingClientRect().left-deck.getBoundingClientRect().left);
     }
-    home.style.removeProperty('--swipe');
+    deck.style.removeProperty('--swipe');
     delete shell.dataset.drag;
     return result;
   }));
@@ -3691,12 +3691,13 @@ test('phone pet survives a held edge, reversal, rapid page changes and gravity',
   await pet.waitFor();
   const contact=await gripFrames(page,330,()=>pet.evaluate(async el=>{
     const home=el.closest<HTMLElement>('.mobile-home')!;
+    const deck=home.querySelector<HTMLElement>('.mobile-deck')!;
     const shell=home.closest<HTMLElement>('.workspace')!;
     const frame=()=>new Promise(requestAnimationFrame);
     const center=()=>el.getBoundingClientRect().left+21;
     const slot=()=>home.querySelector('.mobile-page:not([inert]) > header > .fill')!.getBoundingClientRect();
     const drag=async (px:number)=>{
-      home.style.setProperty('--swipe',String(px/home.clientWidth));
+      deck.style.setProperty('--swipe',String(px/home.clientWidth));
       await frame(); await frame(); await frame();
       return center();
     };
@@ -3709,11 +3710,11 @@ test('phone pet survives a held edge, reversal, rapid page changes and gravity',
     const distance=center()-edge;
     for(let i=1;i<=96;i++){
       const px=-distance*.5*(1-Math.cos(i*Math.PI/96));
-      home.style.setProperty('--swipe',String(px/home.clientWidth));
+      deck.style.setProperty('--swipe',String(px/home.clientWidth));
       await frame();
     }
     for(let px=distance;px<limit-edge-4;px+=.5){
-      home.style.setProperty('--swipe',String(-px/home.clientWidth));
+      deck.style.setProperty('--swipe',String(-px/home.clientWidth));
       await frame();
     }
     const pinned=await drag(-(limit-edge-4));
@@ -3723,11 +3724,11 @@ test('phone pet survives a held edge, reversal, rapid page changes and gravity',
     await drag(-(limit-edge));
     for(let i=1;i<=80;i++){
       const px=-(limit-edge)*.5*(1+Math.cos(i*Math.PI/80));
-      home.style.setProperty('--swipe',String(px/home.clientWidth));
+      deck.style.setProperty('--swipe',String(px/home.clientWidth));
       await frame();
     }
     const released=await drag(0);
-    home.style.removeProperty('--swipe');
+    deck.style.removeProperty('--swipe');
     delete shell.dataset.drag;
     return {pinned,held,pinched,released,limit};
   }));
@@ -3776,10 +3777,11 @@ test('phone pet reattaches to each landing page without waiting for pointerup', 
   await pet.waitFor();
   const trace=await pet.evaluate(async el=>{
     const home=el.closest<HTMLElement>('.mobile-home')!;
+    const deck=home.querySelector<HTMLElement>('.mobile-deck')!;
     const shell=home.closest<HTMLElement>('.workspace')!;
     const frame=()=>new Promise(requestAnimationFrame);
     const move=async(dx:number)=>{
-      home.style.setProperty('--swipe',String(dx/home.clientWidth));
+      deck.style.setProperty('--swipe',String(dx/home.clientWidth));
       await frame(); await frame(); await frame();
       return el.getBoundingClientRect().left+21;
     };
@@ -3798,7 +3800,7 @@ test('phone pet reattaches to each landing page without waiting for pointerup', 
     const glide=async(from:number,to:number)=>{
       for(let i=1;i<=36;i++){
         const dx=from+(to-from)*.5*(1-Math.cos(i*Math.PI/36));
-        home.style.setProperty('--swipe',String(dx/home.clientWidth));
+        deck.style.setProperty('--swipe',String(dx/home.clientWidth));
         await frame();
       }
       return move(to);
@@ -3820,7 +3822,7 @@ test('phone pet reattaches to each landing page without waiting for pointerup', 
       result.push([back,again]);
     }
     await move(0);
-    home.style.removeProperty('--swipe');
+    deck.style.removeProperty('--swipe');
     delete shell.dataset.drag;
     return result;
   });
@@ -4123,6 +4125,93 @@ for (const platform of ['ios','android'] as const) {
     await dock.waitFor({state:'hidden'});
     assert.equal(await page.locator('main #message').inputValue(),'准备补充几句');
     assert.deepEqual(s.app.snapshot().sessions.find(x=>x.id==='alice')?.queue,[]);
+    assert.deepEqual(errors,[]);
+  });
+}
+
+for (const platform of ['ios','android'] as const) {
+  test(platform+' page motion follows the visible strip during a reversal and exposes the latest chat', {timeout:40000}, async t=>{
+    const s=await connected(t);
+    t.after(()=>s.server.close());
+    s.cmd('alice','bot',{name:'Alice'});
+    await s.chat('alice','first');
+    await until(()=>s.replies('alice').at(-1)?.status==='complete');
+    const phone=await phoneFixture(t,s,platform);
+    const {page,errors}=await phone(375,667,'inkrose',false);
+    const contact=page.locator('.mobile-record').filter({hasText:'Alice'});
+    await contact.tap();
+    const back=page.locator('.phone-head button').first();
+    await back.waitFor();
+    const settle=()=>page.waitForFunction(()=>!document.querySelector('[data-chat-motion]'));
+    await settle();
+    await back.tap();
+    await contact.waitFor();
+    await settle();
+    const trace=await page.locator('.mobile-home').evaluate(async home=>{
+      const deck=home.querySelector<HTMLElement>('.mobile-deck')!;
+      const marker=home.querySelector<HTMLElement>('.mobile-tab-slider')!;
+      const root=home.closest<HTMLElement>('.workspace')!;
+      const frame=()=>new Promise(requestAnimationFrame);
+      const left=()=>deck.getBoundingClientRect().left;
+      const slider=()=>marker.getBoundingClientRect().left;
+      const width=marker.getBoundingClientRect().width;
+      const origin=slider();
+      home.querySelectorAll<HTMLButtonElement>('.mobile-tabs button')[1].click();
+      await frame();
+      for(const el of [deck,marker]) for(const a of el.getAnimations()) {
+        a.pause();
+        a.currentTime=55;
+      }
+      await frame();
+      const start=left();
+      const scroll=deck.querySelector('.mobile-page:not([inert]) > .scroll')!;
+      const send=(type:string,x:number)=>scroll.dispatchEvent(new PointerEvent(type,{
+        bubbles:true,pointerType:'touch',pointerId:21,isPrimary:true,button:0,buttons:1,clientX:x,clientY:205,
+      }));
+      // Synthetic pointer events do not have a native capture handle.
+      root.setPointerCapture=()=>{};
+      try {
+        send('pointerdown',100);
+        send('pointermove',125);
+        await frame();
+        const dragged=left();
+        const alignment=(slider()-origin)/width+dragged/deck.clientWidth;
+        const inherited=getComputedStyle(scroll).getPropertyValue('--swipe');
+        send('pointermove',190);
+        send('pointerup',190);
+        return {start,dragged,alignment,inherited};
+      } finally {
+        Reflect.deleteProperty(root,'setPointerCapture');
+      }
+    });
+    assert.ok(trace.start < -50 && trace.start > -350, JSON.stringify(trace));
+    assert.ok(Math.abs(trace.dragged-trace.start-25)<1, JSON.stringify(trace));
+    assert.ok(Math.abs(trace.alignment)<.01, JSON.stringify(trace));
+    assert.equal(Number(trace.inherited),0);
+    await page.waitForFunction(()=>Math.abs(document.querySelector('.mobile-deck')!.getBoundingClientRect().left)<1);
+    // The fixture has no live push. Deliver a real server replay while
+    // Home covers the conversation, then also exercise a list-only refresh.
+    const ready=await page.evaluate(()=>{
+      window.dispatchEvent(new CustomEvent('test-activity',{detail:false}));
+      window.dispatchEvent(new Event('test-disconnect'));
+      return Reflect.get(window,'testReady');
+    });
+    await s.chat('alice','message while away','updated');
+    await until(()=>s.replies('alice').length===2 && s.replies('alice').at(-1)?.status==='complete');
+    await page.evaluate(()=>window.dispatchEvent(new CustomEvent('test-activity',{detail:true})));
+    await page.waitForFunction(n=>Reflect.get(window,'testReady')>n,ready);
+    await swipe(page.locator('.mobile-page[data-view=messages] > .scroll'),0,180);
+    await page.waitForFunction(()=>!document.querySelector('[data-pull]'));
+    await contact.tap();
+    await page.locator('main .message.mine').filter({hasText:'message while away'}).waitFor();
+    await settle();
+    await page.locator('.phone-head .who').tap();
+    await page.locator('[data-bot-rail=open]').waitFor();
+    await page.locator('.bot-dim').tap({position:{x:24,y:90}});
+    await page.waitForFunction(()=>!document.querySelector('[data-bot-rail]'));
+    await back.tap();
+    await contact.waitFor();
+    await settle();
     assert.deepEqual(errors,[]);
   });
 }

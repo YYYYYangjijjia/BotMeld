@@ -115,20 +115,29 @@
 }
 /* The header, list and floating actions move on one strip. Its width is one
    viewport, so the page and the tab highlight use the same fractional position. */
-.mobile-home {
-  --page: 0;
-  --position: calc(var(--page) - var(--swipe, 0));
-  --settle: transform 245ms cubic-bezier(.2, .8, .25, 1);
-  overflow: clip;
+/* Per-frame gesture values belong to the two moving layers. Inheriting
+   them from Home re-styles every record and avatar on each pointermove. */
+@property --swipe {
+  syntax: '<number>';
+  initial-value: 0;
+  inherits: false;
 }
-.mobile-home[data-page='projects'] { --page: 1; }
-.mobile-home[data-page='me'] { --page: 2; }
+@property --page {
+  syntax: '<number>';
+  initial-value: 0;
+  inherits: false;
+}
+.mobile-home { overflow: clip; }
+.mobile-home[data-page='projects'] :is(.mobile-deck, .mobile-tab-slider) { --page: 1; }
+.mobile-home[data-page='me'] :is(.mobile-deck, .mobile-tab-slider) { --page: 2; }
+.mobile-deck, .mobile-tab-slider {
+  transition: transform 245ms cubic-bezier(.2, .8, .25, 1);
+}
 .mobile-deck {
   flex: 1;
   min-height: 0;
   display: flex;
-  transform: translate3d(calc(-100% * var(--position)), 0, 0);
-  transition: var(--settle);
+  transform: translate3d(calc(-100% * (var(--page, 0) - var(--swipe, 0))), 0, 0);
 }
 .mobile-page {
   position: relative;
@@ -148,7 +157,7 @@
   min-height: 0;
   padding: 4px var(--list-gutter) 16px;
 }
-.workspace[data-drag] .mobile-home { --settle: none; }
+.workspace[data-drag] :is(.mobile-deck, .mobile-tab-slider) { transition: none; }
 .mobile-page:is([data-view='messages'], [data-view='projects']) {
   --pull: 0px;
   --return: 320ms cubic-bezier(.22, .84, .32, 1.1);
@@ -697,8 +706,7 @@
   left: 14px;
   top: 6px;
   width: calc((100% - 28px) / 3);
-  transform: translate3d(calc(100% * var(--position)), 0, 0);
-  transition: var(--settle);
+  transform: translate3d(calc(100% * (var(--page, 0) - var(--swipe, 0))), 0, 0);
 }
 .mobile-tab-slider::before {
   content: '';

@@ -294,6 +294,7 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
   resize.observe(deck);
   const change=new MutationObserver(measure);
   change.observe(home,{attributes:true,attributeFilter:['style','data-page']});
+  change.observe(deck,{attributes:true,attributeFilter:['style']});
   for(const s of slots){
     resize.observe(s);
     change.observe(s.parentElement!.parentElement!,{attributes:true,attributeFilter:['style','data-pull']});

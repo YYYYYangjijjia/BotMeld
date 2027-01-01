@@ -1,6 +1,6 @@
 import { themes } from '../../server/src/visual-format.ts';
 import { tr, translated } from './locale.ts';
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, use, useEffect, useRef, useState } from 'react';
 import type { Client, Data } from './client.ts';
 import type {
   Api,
@@ -196,8 +196,11 @@ type Workspace = {
   setDark: (dark: boolean | null) => void;
 };
 export const Context = createContext<Workspace | null>(null);
+// A memoized surface subscribes to its own snapshot. Reading both contexts
+// would let a shell update invalidate every row even on an inert page.
+export const SurfaceContext = createContext<Workspace | null>(null);
 export function useUI() {
-  const ui = useContext(Context);
+  const ui = use(SurfaceContext) ?? use(Context);
   if (!ui) throw Error('no_workspace');
   return ui;
 }
