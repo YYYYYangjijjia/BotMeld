@@ -1,3 +1,4 @@
+import { ManagedTools } from '../src/managed-tools.ts';
 import { timeline } from '../src/workspace.ts';
 import { DreamPolicy } from '../src/dream-policy.ts';
 import { test } from 'node:test';
@@ -1115,4 +1116,31 @@ test('project conventions have one source, scoped Worker dispatch, version check
   assert.equal(constraints(),undefined);
   assert.equal(app.notes.list(project).items[0]?.text,text);
   assert.equal((await tools(app,colleague).index({convention:true})).length,0);
+});
+
+test('managed ACP memory calls teach the minimal payload on invalid arguments and recover in the same turn', async t => {
+  const {app,cmd,root} = team(t);
+  cmd('alice','bot',{name:'Alice'});
+  const writer = app.notes.writer(tools(app,'alice').state,()=>({
+    ref:{sessionId:'alice',messageId:'m',version:1},turnId:'turn1',device:'desktop',indirect:false,
+    text:'我看实验进展时喜欢先看结论和关键数据，帮我记住。',
+  }));
+  const bridge = new ManagedTools({
+    cwd:root,tools:[writer],instructions:'',approvals:false,
+    policy:{apps:false,write:false,web:false,subagents:false,memory:false,extensions:[]},
+  },()=> 'turn1',()=>{});
+  const call = (args:Record<string,unknown>) => new Promise<string>(resolve =>
+    bridge.call('memory_write',args,(_ok,text)=>resolve(text)));
+  for (const bad of [{content:'not echoed'},{scope:'self'},{scope:'self',text:'not echoed',version:1}]) {
+    const reply = await call(bad);
+    assert.match(reply,/"scope":"self","text":/);
+    assert.doesNotMatch(reply,/not echoed/);
+  }
+  assert.equal(app.notes.list(alice).items.length,0);
+  const args = {scope:'self',text:'实验进展先列结论与关键数据。'};
+  const reply = await call(args);
+  assert.equal(JSON.parse(reply).status,'saved');
+  assert.equal(await call(args),reply);
+  assert.equal(app.notes.list(alice).items.length,1);
+  bridge.end();
 });

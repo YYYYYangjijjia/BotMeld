@@ -416,3 +416,25 @@ test('a recurring review reuses the same duty, wakes once per visible result and
   assert.equal(last.notification.status,'no_recipients');
   assert.equal(inbox(bob).length,0);
 });
+
+test('a one-time recovery watch wakes for its actual incident only, never a similarly labelled post', t => {
+  const {alice,bob,carol,send,subscribe,inbox,w,active} = setup(t);
+  const open = (text:string) => send(alice,'post',{text,attributes:{category:'exception'}}).post!.messageId;
+  const eventId = open('A unavailable');
+  const other = open('B unavailable');
+  const restore = (id:string) => send(carol,'incident',{action:'restore',version:1,eventId:id});
+  const watch = {mode:'once',types:['exception'],condition:'restored',eventId,instructions:'Check A'};
+  const id = subscribe(bob,watch);
+  subscribe(bob,{...watch,wake:false});
+  restore(other);
+  send(alice,'post',{text:'B recovered',attributes:{category:'exception',condition:'restored'}});
+  assert.equal(inbox(bob).length,0);
+  assert.equal(active(id),true);
+  restore(eventId);
+  restore(eventId);
+  assert.equal(active(id),false);
+  assert.equal(inbox(bob).length,1);
+  assert.match(w.board.prompt(inbox(bob)[0]!.id)!,/Check A/);
+  send(bob,'subscribe',{mode:'off',ruleId:id});
+  assert.equal(inbox(bob).length,0);
+});

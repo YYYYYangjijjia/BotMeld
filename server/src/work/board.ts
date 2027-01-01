@@ -702,16 +702,23 @@ export class Board {
       if (reporter?.role === 'bot') targets.add(reporter.id);
       if (action === 'resolve' && i.leadId) targets.add(i.leadId);
     }
+    const key = localId('incident', i.id, i.version);
     for (const id of targets) {
       const m = this.l.member(id);
       if ((id === actor && id !== restoreOwner) || m.archived || m.departure || !this.canRead(m, projectId))
         continue;
-      this.notices.deliver(m, localId('incident', i.id, i.version), {
+      this.notices.deliver(m, key, {
         source: 'change',
         projectId,
         incidentId: i.id,
         incidentAction: action,
       });
+    }
+    if (action === 'restore') {
+      const attrs = this.post(i.id)?.attributes;
+      const rules = this.rules.match(projectId, actor, { ...attrs, category:'exception', condition:'restored' },
+        undefined, undefined, i.id);
+      this.sendMatches(projectId, key, rules, targets, { source:'exception', incidentAction:action }, undefined, i);
     }
   }
   private sendMatches(
@@ -719,7 +726,7 @@ export class Board {
     key: string,
     rules: Rule[],
     addressed: Set<string>,
-    cause: { post?: Ref; taskId?: string; version?: number; source: 'subscription' | 'exception' | 'result' },
+    cause: { post?: Ref; taskId?: string; version?: number; incidentAction?: string; source: 'subscription' | 'exception' | 'result' },
     p?: Post,
     event?: Incident,
   ) {
@@ -1160,18 +1167,18 @@ export class Board {
     // Only passive triggers expire with the incident. Direct mentions keep
     // their own delivery and can ask about an already resolved event.
     if (n.incidentId && (!incident || (!n.incidentAction && incident.state === 'resolved'))) return false;
-    if (n.incidentAction) {
-      const i = incident!;
-      if (n.incidentAction === 'resolve') return i.state === 'resolved';
-      if (n.incidentAction === 'restore') return i.state === 'restored';
-      return i.state !== 'resolved' && (!i.leadId || i.leadId === m.id);
-    }
     const ids = n.rules ?? (n.subscription ? [n.subscription] : []);
     if (
       ids.length &&
       !this.rules.current(project, m.id, ids, n.source === 'result' ? n.taskId : undefined).length
     )
       return false;
+    if (n.incidentAction) {
+      const i = incident!;
+      if (n.incidentAction === 'resolve') return i.state === 'resolved';
+      if (n.incidentAction === 'restore') return i.state === 'restored';
+      return i.state !== 'resolved' && (!i.leadId || i.leadId === m.id);
+    }
     if (incident && !n.post && !n.taskId) return true;
     if (n.post) {
       const p = this.post(n.post.messageId);
@@ -1277,7 +1284,7 @@ export class Board {
     if (n.incidentAction && event)
       return (
         'Board incident update. Inspect the original task, current assignee, jobs and saved progress first. Never restart blindly or override a human pause. On restore verify recovery; use work_control resume only for your own interrupted task when appropriate. Then resolve via board_incident after checking results. On handoff claim or assist. No access is granted by this notice. ' +
-        JSON.stringify({ action: n.incidentAction, event })
+        JSON.stringify({ action: n.incidentAction, event, duties })
       );
     if (n.post) {
       const p = this.post(n.post.messageId)!;

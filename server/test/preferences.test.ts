@@ -140,6 +140,7 @@ test('only one exact line can change. Proposals need a matching revision, source
     { ...args, review: true }, signal,
   );
   assert.equal(await update(args, signal), pending);
+  await assert.rejects(update({...args,replacement:'different'},signal),/command_id_conflict/);
   assert.equal(JSON.parse(pending).status, 'pending');
   assert.equal(l.bot('alice').instructions, 'first\nsecond');
   cmd('alice', 'profileChange', { version: 1, messageId: 'original', sourceVersion: 1, action: 'apply' });
