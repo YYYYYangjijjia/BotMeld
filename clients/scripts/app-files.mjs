@@ -6,7 +6,7 @@ export function verifyAppFiles(paths) {
   const files = paths.map((file) => '/' + file.replaceAll('\\', '/').replace(/^\//, ''));
   const worker = /^\/ui\/assets\/pdf\.worker\.min-[\w-]+\.mjs$/;
   const allowed =
-    /^\/(LICENSE|main\.cjs|preload\.cjs|package\.json|tray\.png|ui(\/(?:index\.html|mark\.svg|microphone\.js|THIRD-PARTY\.md|assets(\/[\w.-]+-[\w-]{8}\.(?:css|js))?))?)$/;
+    /^\/(LICENSE|main\.cjs|preload\.cjs|package\.json|tray\.png|ui(\/(?:(?:index|report|report-network)\.html|mark\.svg|microphone\.js|THIRD-PARTY\.md|assets(\/[\w.-]+-[\w-]{8}\.(?:css|js))?))?)$/;
   assert.ok(
     files.every((file) => allowed.test(file) || worker.test(file)),
     'Unexpected file in application',
@@ -19,6 +19,8 @@ export function verifyAppFiles(paths) {
     '/package.json',
     '/tray.png',
     '/ui/index.html',
+    "/ui/report.html",
+    "/ui/report-network.html",
     '/ui/mark.svg',
     '/ui/microphone.js',
     '/ui/THIRD-PARTY.md',

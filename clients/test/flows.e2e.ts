@@ -2412,7 +2412,10 @@ test(
     assert.deepEqual(readFileSync(saved), pdf);
     await back();
     await files.getByText('read.html', { exact: true }).click();
-    await view.getByRole('heading', { name: '静态报告' }).waitFor();
+    const report=view.frameLocator("iframe");
+    await report.getByRole("heading", { name: "静态报告" }).waitFor();
+    assert.equal(await report.locator("body").evaluate(()=>Reflect.get(window,"bad")),true);
+    await view.getByText("跳过",{exact:true}).click();
     assert.equal(await view.locator('img, a, script').count(), 0);
     assert.equal(await p.evaluate(() => 'bad' in window), false);
     await back();

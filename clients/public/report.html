@@ -1,0 +1,167 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<body>
+<script>
+// Only the parent-created, opaque frame receives a port. Never interpret an
+// untrusted HTML string in the application's document or request its URLs there.
+addEventListener('message',async ({source,data,ports:[port]})=>{
+  if (parent===window || source!==parent || !port || typeof data!=='string') return;
+  const error=()=>port.postMessage('error');
+  if (window.androidBridge && typeof window.androidBridge.addEventListener!=='function') {
+    error();
+    return;
+  }
+  port.postMessage('ready');
+  const pending=new Map(), cache=new Map();
+  let serial=0;
+  port.onmessage=({data:{id,bytes,type}})=>{
+    pending.get(id)?.(bytes ? {bytes,type} : null);
+    pending.delete(id);
+  };
+  function request(url) {
+    if (!cache.has(url)) {
+      if (cache.size>=128) return Promise.resolve(null);
+      cache.set(url,new Promise(resolve=>{
+        pending.set(++serial,resolve);
+        port.postMessage({url,id:serial});
+      }).then(file=>{
+        if (!file) return null;
+        let src;
+        return {
+          get src(){return src??=URL.createObjectURL(new Blob([file.bytes],{type:file.type}));},
+          text:()=>new TextDecoder().decode(file.bytes),
+          response:()=>new Response(file.bytes,{headers:{'Content-Type':file.type}})
+        };
+      }));
+    }
+    return cache.get(url);
+  }
+  const local=/^(?:data:|blob:|#)/i;
+  function resolve(base,url) {
+    if (!base || local.test(url) || /^(?:[a-z]+:|\/)/i.test(url)) return url;
+    if (/^https:\/\//i.test(base)) return new URL(url,base).href;
+    return base.slice(0,base.lastIndexOf('/')+1)+url;
+  }
+  async function rewrite(css,base='') {
+    const matches=[...css.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"]+))\s*\)/gi)];
+    let result='', offset=0;
+    for (const match of matches) {
+      const url=(match[1]??match[2]??match[3]).trim();
+      if (local.test(url)) continue;
+      const asset=await request(resolve(base,url));
+      result+=css.slice(offset,match.index)+'url("'+(asset?.src||'data:,')+'")';
+      offset=match.index+match[0].length;
+    }
+    return result+css.slice(offset);
+  }
+  async function update(el) {
+    if (el.matches('style')) {
+      const text=el.textContent, next=await rewrite(text);
+      if (text!==next && el.textContent===text) el.textContent=next;
+    }
+    const style=el.getAttribute('style');
+    if (style?.includes('url(')) {
+      const next=await rewrite(style);
+      if (style!==next && el.getAttribute('style')===style) el.setAttribute('style',next);
+    }
+    if (el.matches('img,video,audio,source')) {
+      for (const key of ['src','poster']) {
+        const url=el.getAttribute(key);
+        if (!url || local.test(url)) continue;
+        // Do not mount unapproved src attributes, even for one paint.
+        const token=Symbol();
+        const guard='pendingReport'+key;
+        el[guard]=token;
+        el.removeAttribute(key);
+        const item=await request(url);
+        if (item && el[guard]===token && !el.hasAttribute(key)) {
+          el.setAttribute(key,item.src);
+          if (el.matches('source')) el.parentElement?.load?.();
+        }
+      }
+    }
+  }
+  window.fetch=async (input,options)=>{
+    if (typeof input!=='string' || (options?.method||'GET').toUpperCase()!=='GET') throw TypeError();
+    const asset=await request(input);
+    if (!asset) throw TypeError('Unavailable resource');
+    return asset.response();
+  };
+  addEventListener('error',e=>{if (e instanceof ErrorEvent) error();});
+  addEventListener('unhandledrejection',error);
+  addEventListener('click',async e=>{
+    const link=e.target.closest?.('a[href]');
+    if (!link) return;
+    const url=link.getAttribute('href');
+    if (url.startsWith('#')) return;
+    e.preventDefault();
+    if (!/\.(png|jpe?g|webp|gif|avif)([?#]|$)/i.test(url)) return;
+    const item=await request(url);
+    if (!item) return;
+    const dialog=document.createElement('dialog'), image=new Image();
+    image.src=item.src;
+    image.style.cssText='max-width:85vw;max-height:85vh;display:block';
+    dialog.append(image);
+    dialog.onclick=()=>dialog.close();
+    dialog.onclose=()=>dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+  },true);
+  try {
+    const doc=new DOMParser().parseFromString(data,'text/html');
+    doc.querySelectorAll('base,meta,iframe,frame,object,embed,link:not([rel=stylesheet]),input[type=file]').forEach(el=>el.remove());
+    const scripts=[...doc.querySelectorAll('script')].filter(el=>!el.type || /^(module|(?:text|application)\/javascript)$/i.test(el.type));
+    const jobs=scripts.map(el=>{
+      const src=el.getAttribute('src');
+      const marker=document.createComment('script');
+      el.replaceWith(marker);
+      return {marker,type:el.type,text:el.textContent,item:src?request(src):null};
+    });
+    await Promise.all([...doc.querySelectorAll('link[rel=stylesheet]')].map(async link=>{
+      const url=link.getAttribute('href');
+      if (!url) return;
+      const item=await request(url);
+      const style=document.createElement('style');
+      if (item) style.textContent=await rewrite(item.text(),url);
+      link.replaceWith(style);
+    }));
+    doc.querySelectorAll('[srcset]').forEach(el=>el.removeAttribute('srcset'));
+    const selector='style,[style],img,video,audio,source';
+    for (const el of doc.querySelectorAll(selector)) {
+      if (el.matches('style')) await update(el);
+      else void update(el);
+    }
+    document.head.append(...doc.head.childNodes);
+    for (const el of [doc.documentElement,doc.body]) {
+      const dest=el===doc.body?document.body:document.documentElement;
+      for (const name of ['class','style','dir','lang','id'])
+        if (el.hasAttribute(name)) dest.setAttribute(name,el.getAttribute(name));
+    }
+    document.body.replaceChildren(...doc.body.childNodes);
+    new MutationObserver(changes=>{
+      const nodes=new Set();
+      for (const c of changes) {
+        if (c.type==='attributes' || c.target.localName==='style') nodes.add(c.target);
+        for (const el of c.addedNodes) if (el.nodeType===1) {
+          if (el.matches(selector)) nodes.add(el);
+          for (const child of el.querySelectorAll(selector)) nodes.add(child);
+        }
+      }
+      for (const el of nodes) void update(el);
+    }).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style','src','poster']});
+    for (const job of jobs) {
+      const script=document.createElement('script');
+      script.type=job.type;
+      const item=await job.item;
+      if (job.item && !item) continue;
+      script.textContent=item ? item.text() : job.text;
+      job.marker.replaceWith(script);
+    }
+    document.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true}));
+    window.dispatchEvent(new Event('load'));
+  } catch { error(); }
+},{once:true});
+</script>

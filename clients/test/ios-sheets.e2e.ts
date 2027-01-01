@@ -95,6 +95,7 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
       return null;
     });
     await page.addInitScript({content:adapter.outputFiles[0].text + `
+      if (window===window.top) {
       let frame, eventKey;
       window.addEventListener('test-gravity', e => frame({kind:'petGravity',...e.detail}));
       window.addEventListener('test-activity', e => frame({kind:'lifecycle',active:e.detail}));
@@ -125,12 +126,12 @@ async function phoneFixture(t: TestContext, s: Awaited<ReturnType<typeof connect
       }, '${platform}');
       if (${dark} !== null) localStorage.setItem('dark', '${dark}');
       localStorage.setItem('palette', '${palette}');
-      if (!localStorage.getItem('language')) localStorage.setItem('language', '${language}');
+      if (!localStorage.getItem('language')) localStorage.setItem('language', '${language}'); }
     `});
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
-      if (url.origin !== 'http://127.0.0.1') return route.abort();
       if (url.protocol === 'blob:') return route.continue();
+      if (url.origin !== 'http://127.0.0.1') return route.abort();
       return route.fulfill({path: join('build/ui', url.pathname === '/' ? 'index.html' : url.pathname)});
     });
     await page.goto('http://127.0.0.1/');
@@ -3912,3 +3913,62 @@ test('mobile visual packs catch up after sleep, acknowledge and preserve local p
     assert.deepEqual(errors,[]);
   } finally { publishVisuals(s.store, []); }
 });
+
+for (const platform of ['ios','android'] as const) {
+  test(platform+' interactive HTML keeps frame position and loads sibling assets', {timeout:45000}, async t=>{
+    const s=await connected(t);
+    t.after(()=>s.server.close());
+    s.cmd('home','project',{projectId:'work',name:'Work4',coordinatorName:'Alice'});
+    const root=s.app.work.files.workspace({kind:'project',id:'work'});
+    const folder=join(root,'report');
+    mkdirSync(folder);
+    mkdirSync(join(root,'图片'));
+    writeFileSync(join(root,'图片','a.png'),readFileSync(new URL('../../docs/images/gpu-zh.png',import.meta.url)));
+    writeFileSync(join(folder,'style.css'),'output {color:rgb(40, 50, 60)}');
+    writeFileSync(join(folder,'data.json'),'{"frame":95}');
+    writeFileSync(join(folder,'show.js'),'fetch("data.json").then(r=>r.json()).then(d=>show(d.frame))');
+    writeFileSync(join(folder,'demo.html'), '<link rel="stylesheet" href="style.css"><output></output><button onclick="show(96)">Next</button>'+
+      '<figure><div></div></figure><script>function show(n){document.querySelector("output").textContent=n;'+
+      'document.querySelector("figure div").style.backgroundImage="url(../图片/a.png)"}</script><script src="show.js"></script>');
+    const phone=await phoneFixture(t,s,platform);
+    const {page,errors}=await phone(375,667,'inkrose',false);
+    let requests=0;
+    await page.route('https://example.org/chart.png',route=>{
+      requests++;
+      assert.equal(route.request().headers().cookie,undefined);
+      assert.equal(route.request().headers().referer,undefined);
+      return route.fulfill({contentType:'image/png',headers:{'Access-Control-Allow-Origin':'*'},
+        body:readFileSync(join(root,'图片','a.png'))});
+    });
+    await page.getByRole('button',{name:'项目',exact:true}).tap();
+    await page.locator('.project-card').tap();
+    await page.locator('.panel-head .tabs').getByText('文件',{exact:true}).tap();
+    await page.getByText('report',{exact:true}).tap();
+    await page.getByText('demo.html',{exact:true}).tap();
+    const report=page.frameLocator('.html-report iframe');
+    await report.getByText('95',{exact:true}).waitFor();
+    await report.locator('figure div[style*="blob:"]').waitFor({state:'attached'});
+    assert.equal(await report.locator('output').evaluate(el=>getComputedStyle(el).color),'rgb(40, 50, 60)');
+    assert.equal(await report.locator('body').evaluate(()=>{
+      try { return !!parent.document; } catch { return false; }
+    }),false);
+    await report.locator('body').evaluate(el=>{
+      const image=new Image();image.src='https://example.org/chart.png';el.append(image);
+    });
+    await page.getByText('允许一次').waitFor();
+    assert.equal(requests,0);
+    await page.getByText('允许一次').tap();
+    await report.locator('img[src^="blob:"]').waitFor();
+    await report.locator('img').evaluate(el=>(el as HTMLImageElement).decode());
+    assert.equal(requests,1);
+    await report.getByText('Next').tap();
+    await page.getByText('全屏预览').tap();
+    await page.setViewportSize({width:667,height:375});
+    await report.getByText('96',{exact:true}).waitFor();
+    await page.getByText('退出全屏').tap();
+    await report.getByText('96',{exact:true}).waitFor();
+    await page.getByText('查看原文').tap();
+    await page.locator('.file-preview pre').waitFor();
+    assert.deepEqual(errors,[]);
+  });
+}

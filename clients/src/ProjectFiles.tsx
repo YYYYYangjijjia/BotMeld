@@ -88,7 +88,7 @@ export function Document({ source }: { source: Source }) {
           </button>
         )}
       </div>
-      <FilePreview name={name} bytes={bytes} />
+      <FilePreview name={name} bytes={bytes} source={{location:source.location,path:source.path}} />
     </>
   );
 }

@@ -7,8 +7,7 @@
   justify-self: end;
 }
 .preview-table,
-.pdf-page,
-.html-excerpt {
+.pdf-page {
   overflow: auto;
   max-height: min(60dvh, 940px);
   border: 1px solid var(--line);
@@ -44,9 +43,6 @@
 }
 .preview-table tr:hover td {
   background: var(--tint);
-}
-.html-excerpt {
-  padding: 14px;
 }
 .file-add {
   color: var(--ok);
@@ -108,4 +104,43 @@
   max-width: 100%;
   max-height: 50dvh;
   margin: 10px auto 0;
+}
+
+/* Inline until showModal promotes this same frame, keeping the current report state. */
+dialog.html-report {
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  width:100%;
+  max-width:none;
+  max-height:none;
+  position:static;
+  background:transparent;
+  color:inherit;
+  border:0;
+  padding:0;
+  margin:0;
+  min-width:0;
+}
+.html-report.expanded {
+  position:fixed;
+  inset:0;
+  box-sizing:border-box;
+  height:100dvh;
+  background:var(--side);
+  padding:max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+    max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+}
+.report-permission { padding:10px; background:var(--soft); border-radius:10px; font-size:13px; }
+.report-permission code { display:block; max-height:12dvh; overflow:auto; overflow-wrap:anywhere; margin:6px 0; }
+.report-body { height:clamp(280px,60dvh,940px); min-height:0; }
+.expanded .report-body { flex:1; }
+.report-body iframe {
+  width:100%;
+  height:100%;
+  display:block;
+  background:white;
+  border:1px solid var(--line);
+  border-radius:10px;
+  box-sizing:border-box;
 }

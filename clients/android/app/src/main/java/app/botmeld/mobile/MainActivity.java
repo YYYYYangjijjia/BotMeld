@@ -14,6 +14,16 @@ public class MainActivity extends BridgeActivity {
         SplashScreen.installSplashScreen(this);
         registerPlugin(BotMeldPlugin.class);
         super.onCreate(state);
+        // Subframe navigations must not launch Android intents via Capacitor.
+        getBridge().setWebViewClient(new com.getcapacitor.BridgeWebViewClient(getBridge()) {
+            @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView view,
+                    android.webkit.WebResourceRequest request) {
+                if (request.isForMainFrame()) return super.shouldOverrideUrlLoading(view, request);
+                android.net.Uri uri = request.getUrl();
+                return !("https".equals(uri.getScheme()) && "localhost".equals(uri.getAuthority())
+                    && ("/report.html".equals(uri.getPath()) || "/report-network.html".equals(uri.getPath())));
+            }
+        });
         getBridge().getWebView().setVerticalScrollBarEnabled(false);
         getBridge().getWebView().setHorizontalScrollBarEnabled(false);
         if (Build.VERSION.SDK_INT >= 30) animateKeyboard(getWindow().getDecorView());

@@ -9,6 +9,8 @@
 | Major | 核心功能、长期运行、客户端、迁移与升级成熟后考虑 1.0。此后重大不兼容变化升 Major | 1.4.2 → 2.0.0 |
 | Beta | 实验功能、架构大改或需真实环境验证的升级 | 0.5.0-beta.1 → 0.5.0-beta.2 |
 
+[0.10.0](release-0.10.0.md) 在三端文件预览中加入交互式 HTML 报告，沿用协议 1。
+
 [0.9.2](release-0.9.2.md) 联合更新 Windows、iOS、Android 和 Linux Server，区分 Claude 账号验证与执行核对，补全操作回执和恢复反馈。沿用协议 1。
 
 [0.9.1](release-0.9.1.md) 仅发布 iOS 和 Android，修复首页小宠在拖拽中断后保持拉伸的问题。Windows 和 Linux Server 保持 0.9.0，沿用协议 1。

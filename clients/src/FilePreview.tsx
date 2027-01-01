@@ -1,9 +1,11 @@
 import { tr } from './locale.ts';
-import { createElement, lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Empty, Loading } from './shared.tsx';
 import { PicturePreview } from './PhotoViewer.tsx';
 import { Rich } from './Rich.tsx';
 import { decodeText, formatJson, mime, tablePreview, textLimit } from './file-types.ts';
+import { HtmlReport } from './HtmlReport.tsx';
+import type { ReportSource } from './report-assets.ts';
 import './file-preview.css';
 
 const OfficePreview = lazy(() => import('./OfficePreview.tsx'));
@@ -51,62 +53,12 @@ function Table({ text, tsv }: { text: string; tsv: boolean }) {
   );
 }
 
-// Sanitize before parsing into a detached tree, then create new React nodes. No
-// original nodes, attributes, URLs, embedded documents or styles are mounted.
-const safeTags = new Set(
-  'h1 h2 h3 h4 h5 h6 p br hr ul ol li table thead tbody tfoot tr th td caption em strong b i blockquote pre code div section article main'.split(
-    ' ',
-  ),
-);
-
-function HtmlText({ text }: { text: string }) {
-  const body = useMemo(() => {
-    const source = document.implementation.createHTMLDocument('').createElement('div') as HTMLDivElement & {
-      setHTML?(text: string, config: { sanitizer: SanitizerConfig }): void;
-    };
-    if (!source.setHTML) return;
-    // Chromium checks event attributes against CSP before the sanitizer
-    // removes them. Rename them to avoid spurious console violations. The
-    // sanitizer still rejects every attribute, regardless of spelling.
-    const inert = text.replace(/([\s/])on(?=[a-z]+\s*=)/gi, '$1data-ignored-');
-    source.setHTML(inert, {
-      sanitizer: {
-        elements: [...safeTags],
-        attributes: [],
-        replaceWithChildrenElements: ['a', 'span', 'center', 'header', 'footer', 'figure', 'figcaption'],
-      },
-    });
-    let count = 0;
-    function copy(node: Node, depth: number): ReactNode[] {
-      const result: ReactNode[] = [];
-      for (const child of node.childNodes) {
-        if (++count > 4000 || depth > 32) break;
-        if (child.nodeType === Node.TEXT_NODE) result.push(child.textContent);
-        else if (child instanceof Element && safeTags.has(child.localName)) {
-          const tag = child.localName;
-          const key = count;
-          const children = copy(child, depth + 1);
-          result.push(createElement(tag, { key }, ...children));
-        }
-      }
-      return result;
-    }
-    return copy(source, 0);
-  }, [text]);
-  if (!body?.length) return <pre className="file-view scroll">{text}</pre>;
-  return (
-    <>
-      <small>{tr("HTML 摘录 · 已忽略脚本、样式和外部资源")}</small>
-      <div className="rich html-excerpt scroll">{body}</div>
-    </>
-  );
-}
-function TextPreview({ name, text, clipped }: { name: string; text: string; clipped: boolean }) {
+function TextPreview({ name, text, clipped, source }: { source?:ReportSource; name: string; text: string; clipped: boolean }) {
   const [raw, setRaw] = useState(false);
   const display = useMemo(() => {
     if (/\.(md|markdown|mdx)$/i.test(name) && text.length < 60000 && !clipped) return <Rich text={text} />;
     if (/\.(csv|tsv)$/i.test(name)) return <Table text={text} tsv={/\.tsv$/i.test(name)} />;
-    if (/\.html?$/i.test(name)) return <HtmlText text={text} />;
+    if (/\.html?$/i.test(name)) return !clipped && <HtmlReport text={text} source={source} />;
     if (/\.json$/i.test(name) && !clipped) {
       const formatted = formatJson(text);
       if (formatted) return <pre className="file-view scroll">{formatted}</pre>;
@@ -129,7 +81,7 @@ function TextPreview({ name, text, clipped }: { name: string; text: string; clip
           </pre>
         );
     }
-  }, [name, text, clipped]);
+  }, [name, text, clipped, source]);
   return (
     <>
       {display && (
@@ -143,7 +95,7 @@ function TextPreview({ name, text, clipped }: { name: string; text: string; clip
   );
 }
 
-export function FilePreview({ name, bytes }: { name: string; bytes: Uint8Array<ArrayBuffer> }) {
+export function FilePreview({ name, bytes, source }: { source?:ReportSource; name: string; bytes: Uint8Array<ArrayBuffer> }) {
   const type = mime(name);
   const file=useMemo(()=>({name,bytes}),[name,bytes]);
   const image = useMemo(
@@ -167,11 +119,12 @@ export function FilePreview({ name, bytes }: { name: string; bytes: Uint8Array<A
         <PdfPreview bytes={bytes} />
       </Suspense>
     );
-  const text = !type || type === 'text/plain' ? decodeText(bytes) : undefined;
+  const report=/\.html?$/i.test(name) && bytes.length<=8*1024*1024;
+  const text = report ? new TextDecoder().decode(bytes) : !type || type === 'text/plain' ? decodeText(bytes) : undefined;
   if (text !== undefined)
     return (
       <div className="file-preview">
-        <TextPreview name={name} text={text} clipped={bytes.length > textLimit} />
+        <TextPreview name={name} text={text} source={source} clipped={!report && bytes.length > textLimit} />
       </div>
     );
   return <Empty>{tr("此格式暂不支持预览，可保存副本后查看。")}</Empty>;

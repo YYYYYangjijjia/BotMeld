@@ -1,0 +1,26 @@
+<!doctype html>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; connect-src https:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<script>
+// This frame never receives document markup, workspace paths or session credentials.
+addEventListener('message', async ({source,data,ports:[port]}) => {
+  if (source!==parent || !port || parent===window) return;
+  try {
+    const response=await fetch(data,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',
+      signal:AbortSignal.timeout(15000)});
+    if (!response.ok || !response.body) throw Error();
+    const reader=response.body.getReader(), chunks=[];
+    let length=0;
+    for (;;) {
+      const {value,done}=await reader.read();
+      if (done) break;
+      length+=value.length;
+      if (length>8*1024*1024) { await reader.cancel(); throw Error(); }
+      chunks.push(value);
+    }
+    const bytes=new Uint8Array(await new Blob(chunks).arrayBuffer());
+    port.postMessage({bytes,type:response.headers.get('content-type')||''},[bytes.buffer]);
+  } catch { port.postMessage(null); }
+  finally { port.close(); }
+},{once:true});
+</script>
