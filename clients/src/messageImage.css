@@ -102,3 +102,18 @@
   & .row button { flex: 1; min-height: 44px; }
   & small { color: var(--dim); }
 }
+
+.excerpt-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  min-width: 112px;
+  background: var(--card);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  & button { display: block; width: 100%; padding: 7px 14px; text-align: start; border-radius: 8px; }
+  & button:hover, & button:focus-visible { background: var(--line); }
+}

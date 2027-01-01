@@ -3350,6 +3350,7 @@ export const english = {
   空手: 'None',
   服务器: 'Server',
   本次连接: 'This connection',
+  内置: 'Built-in',
   复制: 'Copy',
   已复制: 'Copied',
   '无法访问剪贴板，可选中文字后复制': 'Clipboard unavailable. Select the text and copy it manually.',

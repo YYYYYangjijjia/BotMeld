@@ -647,6 +647,38 @@ test(
     await p.locator('main .theirs').last().getByLabel('复制消息').click();
     await p.locator('main .theirs').last().getByLabel('已复制').waitFor();
     assert.equal(await instance.evaluate(({ clipboard }) => clipboard.readText()), '日程里的第一条消息');
+    const selectExcerpt = async () => {
+      const point = await p.locator('main .theirs .bubble').last().evaluate(el => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode();
+        while (node && !node.textContent?.includes('第一条')) node = walker.nextNode();
+        const start = node!.textContent!.indexOf('第一条');
+        const range = document.createRange();
+        range.setStart(node!, start);
+        range.setEnd(node!, start + 3);
+        window.getSelection()!.removeAllRanges();
+        window.getSelection()!.addRange(range);
+        const box = range.getBoundingClientRect();
+        return {x:box.x+box.width/2,y:box.y+box.height/2};
+      });
+      await p.mouse.click(point.x,point.y,{button:'right'});
+    };
+    const excerptMenu = p.locator('.excerpt-menu');
+    await selectExcerpt();
+    await excerptMenu.getByText('复制',{exact:true}).click();
+    await p.waitForSelector('.excerpt-menu',{state:'hidden'});
+    assert.equal(await instance.evaluate(({ clipboard }) => clipboard.readText()), '第一条');
+    await composer.fill('保留草稿');
+    await selectExcerpt();
+    await excerptMenu.getByText('引用',{exact:true}).click();
+    await button('取消引用').waitFor();
+    assert.equal(await composer.inputValue(),'保留草稿');
+    assert.match(await p.locator('.draft-quotes .clip').innerText(), /引用\s*·\s*第一条$/);
+    await button('取消引用').click();
+    await composer.fill('');
+    await selectExcerpt();
+    await p.keyboard.press('Escape');
+    await excerptMenu.waitFor({state:'hidden'});
     const clip = '仅私聊的片段'.repeat(250);
     await instance.evaluate(({ clipboard }, text) => clipboard.writeText(text), clip);
     await composer.press('Control+v');

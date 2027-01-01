@@ -208,3 +208,56 @@ export function MessageSelection({
     source.closest('dialog') ?? document.body,
   );
 }
+
+// Read the native selection before the menu moves focus. A quote must resolve
+// to exactly one message, excluding previous citations and action labels.
+export function desktopExcerpt(source: HTMLElement, x: number, y: number) {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+  const range = selection.getRangeAt(0);
+  if (!source.contains(range.commonAncestorContainer) ||
+      range.startContainer.parentElement?.closest(excluded) ||
+      range.endContainer.parentElement?.closest(excluded)) return;
+  if ((x || y) && !Array.from(range.getClientRects()).some(r =>
+      x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) return;
+  const text = selectedText(range);
+  if (text.trim()) return { x, y, text };
+}
+
+export function DesktopExcerptMenu({ selection, quote, close }: {
+  selection: { x: number; y: number; text: string };
+  quote?: (text: string) => boolean;
+  close: () => void;
+}) {
+  const { home, say } = useUI();
+  const menu = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = menu.current!;
+    el.showPopover();
+    el.style.left = Math.max(6, Math.min(selection.x, innerWidth - el.offsetWidth - 6)) + 'px';
+    el.style.top = Math.max(6, Math.min(selection.y, innerHeight - el.offsetHeight - 6)) + 'px';
+    const hide = () => el.hidePopover();
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    window.addEventListener('blur', hide);
+    return () => {
+      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
+      window.removeEventListener('blur', hide);
+    };
+  }, [selection]);
+  return createPortal(
+    <div className="excerpt-menu" ref={menu} role="group" popover="auto"
+      onToggle={e => { if (e.newState === 'closed') close(); }}
+      onContextMenu={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}>
+      <button onClick={() => {
+        void copyText(selection.text).then(() => say(tr('已复制')), () => say(tr('复制失败，请重试')));
+        close();
+      }}>{tr('复制')}</button>
+      {quote && !!home.quoteExcerptLimit && <button onClick={() => {
+        if (quote(selection.text)) window.getSelection()?.removeAllRanges();
+        close();
+      }}>{tr('引用')}</button>}
+    </div>, document.body,
+  );
+}

@@ -7,7 +7,7 @@ import { useUI } from './context.ts';
 import { explain } from './errors.ts';
 import { useUrl } from './FilePreview.tsx';
 import { locale, tr } from './locale.ts';
-import { MessageSelection, pressedWord } from './MessageSelection.tsx';
+import { desktopExcerpt, DesktopExcerptMenu, MessageSelection, pressedWord } from './MessageSelection.tsx';
 import { renderMessage } from './messageImage.ts';
 import { copyText } from './platform.ts';
 import { assistant } from './quick.ts';
@@ -110,7 +110,7 @@ function ForwardDraft({ text, mine, cancel }: { text: string; mine: boolean; can
 export function useMessageMenu(id: string, version: number, removed = false, quote?: (excerpt: string) => boolean) {
   const bubble = useRef<HTMLDivElement>(null);
   const mobileShell = isMobile(document.documentElement.dataset.platform);
-  const [opened, show] = useState<{ id: string; version: number; word?: Range; selecting?: boolean }>();
+  const [opened, show] = useState<{ id: string; version: number; word?: Range; excerpt?: ReturnType<typeof desktopExcerpt>; selecting?: boolean }>();
   const active = !removed && opened?.id === id && opened.version === version ? opened : undefined;
   const press = useRef<{ timer: number; x: number; y: number }>(undefined);
   const cancel = () => {
@@ -140,6 +140,15 @@ export function useMessageMenu(id: string, version: number, removed = false, quo
     onPointerUp: cancel,
     onPointerLeave: cancel,
     onContextMenu(e) {
+      if (!mobileShell && !removed) {
+        const excerpt = desktopExcerpt(e.currentTarget, e.clientX, e.clientY);
+        if (excerpt) {
+          cancel();
+          e.preventDefault();
+          show({ id, version, excerpt });
+          return;
+        }
+      }
       if (!press.current) {
         if (mobileShell) e.preventDefault();
         return;
@@ -151,9 +160,11 @@ export function useMessageMenu(id: string, version: number, removed = false, quo
   return {
     bubble, open,
     events: { ...events, 'data-message-body': mobileShell ? (active?.selecting ? 'select' : 'menu') : undefined },
-    source: active && !active.selecting ? bubble.current : null,
+    source: active && !active.selecting && !active.excerpt ? bubble.current : null,
     select: active?.word ? () => show({ ...active, selecting: true }) : undefined,
-    selection: active?.selecting && active.word && bubble.current
+    selection: active?.excerpt
+      ? <DesktopExcerptMenu selection={active.excerpt} quote={quote} close={() => show(undefined)} />
+      : active?.selecting && active.word && bubble.current
       ? <MessageSelection source={bubble.current} range={active.word} quote={quote} close={() => show(undefined)} /> : null,
     close: () => show(undefined),
   };

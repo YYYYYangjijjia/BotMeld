@@ -108,10 +108,10 @@ async function run() {
         const revision = app.snapshot().sessions.find((v) => v.id === sessionId)!.threads!.revision;
         await app.command({ id: next(), sessionId, kind: 'rotate', revision });
       }
-      const seen = app.messages
+      const seen = new Set(app.messages
         .page(sessionId, 0, 100)
         .messages.filter((m) => m.direction === 'out')
-        .at(-1)?.id;
+        .map((m)=>m.id));
       const id = next(),
         cursor = app.store.latest(),
         start = performance.now();
@@ -124,7 +124,7 @@ async function run() {
         if (s?.review || s?.recovery?.status === 'failed' || s?.active?.questions.length)
           throw new Fault(s?.review?.reason ?? s?.recovery?.reason ?? 'pending_question');
         if (s && !s.active && !s.queue.length) break;
-        if (performance.now() - start > 120000) throw new Fault('turn_timeout');
+        if (performance.now() - start > 240000) throw new Fault('turn_timeout');
       }
       const state = ledger.state(sessionId)!;
       const native = state.binding?.nativeId ?? state.chatBindings?.antigravity?.nativeId;
@@ -135,7 +135,7 @@ async function run() {
       const answer =
         app.messages
           .page(sessionId, 0, 100)
-          .messages.filter((m) => m.direction === 'out' && m.status === 'complete' && m.id !== seen)
+          .messages.filter((m) => m.direction === 'out' && m.status === 'complete' && !seen.has(m.id))
           .at(-1)?.text ?? '';
       const metrics = db
         .prepare("SELECT items FROM capability_activity WHERE turn=? AND kind='metric' ORDER BY rowid")
