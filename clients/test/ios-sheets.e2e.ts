@@ -4101,3 +4101,28 @@ if (process.env.BM_FEEDBACK_PROBE) test('visible feedback on send', async t => {
   }
   assert.deepEqual(errors,[]);
 });
+
+for (const platform of ['ios','android'] as const) {
+  test(platform+' pending queue returns the selected text to the private composer', {timeout:40000},async t=>{
+    const s=await connected(t);
+    t.after(()=>s.server.close());
+    s.cmd('alice','bot',{name:'Alice'});
+    await s.chat('alice','hello');
+    await until(()=>s.replies('alice').at(-1)?.status==='complete');
+    await s.app.command({kind:'pause',sessionId:'alice',id:'hold'});
+    await s.chat('alice','准备补充几句','queued_a');
+    const phone=await phoneFixture(t,s,platform);
+    const {page,errors}=await phone(375,667,'inkrose',false);
+    await page.locator('.mobile-record').filter({hasText:'Alice'}).first().tap();
+    const dock=page.locator('.queue-preview');
+    await dock.filter({hasText:'准备补充几句'}).waitFor();
+    await page.waitForFunction(()=>!document.querySelector('[data-chat-motion]'));
+    assert.ok(await dock.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+    await dock.tap();
+    await page.locator('.queue-item').getByRole('button',{name:'编辑',exact:true}).tap();
+    await dock.waitFor({state:'hidden'});
+    assert.equal(await page.locator('main #message').inputValue(),'准备补充几句');
+    assert.deepEqual(s.app.snapshot().sessions.find(x=>x.id==='alice')?.queue,[]);
+    assert.deepEqual(errors,[]);
+  });
+}

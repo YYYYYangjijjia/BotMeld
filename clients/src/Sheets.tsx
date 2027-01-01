@@ -1,6 +1,7 @@
 import { isMobile } from './platform.ts';
 import { alertTarget, isTimerAlert, routineIssue } from './timeline.ts';
 import { ContextDetails } from './NativeContext.tsx';
+import { QueueDetails } from './Queued.tsx';
 import { tr, translated } from './locale.ts';
 import { code, knownReason } from './errors.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -115,6 +116,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   task: '任务详情',
   report: '成果报告',
   delegate: '派工',
+  queue: '待投递',
   revise: '修改消息',
   revisePost: '修改共享板消息',
   confirm: '确认操作',
@@ -715,6 +717,7 @@ function View({ page }: { page: Sheet }) {
       return <ReportView {...page} />;
     case 'delegate':
       return <Delegate {...page} />;
+    case 'queue': return <QueueDetails sessionId={page.sessionId} />;
     case 'revise':
     case 'revisePost':
       return <Revise page={page} />;

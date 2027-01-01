@@ -199,6 +199,18 @@ export class Messages {
     return { ...message, text, references };
   }
 
+  queued(session: string, work: Work) {
+    const row = work.ref && this.get(session,work.ref.messageId,work.ref.version);
+    const m = row?.message;
+    // Never disclose prompt envelopes, hidden notices or internal control text.
+    return {
+      phase: m?.phase,
+      taskId: work.taskId,
+      message: row && m && !m.hidden && m.source==='user' && !m.withdrawn
+        ? this.present(session,m,row.text) : undefined,
+    };
+  }
+
   private valid(m: Message, ref: Ref) {
     return (
       m.version === ref.version &&
@@ -389,6 +401,9 @@ export class Messages {
       AND json_extract(detail,'$.delivery') IN ('sending','submitted','delivered','uncertain') LIMIT 1`,
         )
         .get(state.id, id);
+    // A queue edit must never turn into a new instruction after a dispatch race.
+    if (revision && c.queueId && (state.queue[index]?.id !== c.queueId || needsNotice ||
+        state.queue[index]?.managed || old?.delivery !== 'received')) throw new Fault('not_queued',409);
     const enqueue = !withdraw || needsNotice;
     const automatic = old
       ? (state.queue[index]?.automatic ?? state.role === 'bot')

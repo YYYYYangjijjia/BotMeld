@@ -5894,3 +5894,38 @@ test('desktop exports a complete message to a PNG file or image clipboard', {tim
   assert.equal(await composer.inputValue(),'保留草稿');
   await message.getByRole('button',{name:'展开全文'}).waitFor();
 });
+
+test('pending deliveries open next to composer, edit removes the original and preserves the unrelated draft', {timeout:30000},async t=>{
+  const {p,app,sid,send,state,composer,sheet,closed,close,size}=await open(t);
+  await app.command({kind:'message',sessionId:sid,id:'warmup',text:'hello'}); await until(()=>!!state(sid) && !state(sid)?.active && !state(sid)?.queue.length);
+  await app.command({kind:'pause',sessionId:sid,id:'hold'});
+  await send('first in line');
+  await until(()=>state(sid)?.queue.length===1);
+  await send('second in line');
+  await until(()=>state(sid)?.queue.length===2);
+  await composer.fill('unrelated draft');
+  const dock=p.locator('.queue-preview');
+  await dock.filter({hasText:'second in line'}).click();
+  await sheet.locator('summary').filter({hasText:'second in line'}).click();
+  await sheet.locator('.queue-item').filter({hasText:'second in line'}).getByRole('button',{name:'编辑',exact:true}).click();
+  await closed();
+  assert.equal(await composer.inputValue(),'second in line');
+  assert.equal(state(sid)?.queue.length,1);
+  await send('second revised');
+  await until(()=>state(sid)?.queue.length===2);
+  assert.equal(await composer.inputValue(),'unrelated draft');
+  await size(375,667);
+  await dock.filter({hasText:'second revised'}).click();
+  await sheet.getByRole('button',{name:'取消发送'}).click();
+  await until(()=>state(sid)?.queue.length===1);
+  await close();await closed();
+  assert.match(await dock.innerText(),/second revised/);
+  assert.ok(await dock.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+  await dock.click();
+  await sheet.getByRole('button',{name:'取消发送'}).click();
+  await sheet.getByText('暂无待投递消息').waitFor();
+  await close();await closed();
+  await dock.waitFor({state:'hidden'});
+  assert.equal(await composer.inputValue(),'unrelated draft');
+  assert.equal(state(sid)?.queue.length,0);
+});

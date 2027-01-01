@@ -1214,3 +1214,35 @@ html:is([data-platform=ios], [data-platform=android]) {
 .question-quote > strong { display: block; }
 .question-quote summary { cursor: pointer; }
 .question-quote[open] > summary span { display: none; }
+
+.queue-dock, .queue-preview, .queue-item summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.queue-dock {
+  border-radius: 14px;
+  padding: 2px 6px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.queue-preview {
+  flex: 1;
+  text-align: start;
+  padding: 9px 6px;
+  font-size: 13px;
+  color: var(--accent);
+}
+.queue-preview b, .queue-preview svg { flex: none; }
+.queue-preview .clip, .queue-item summary .clip { flex: 1; color: var(--text); }
+.queue-item {
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 8px;
+}
+.queue-item summary { cursor: pointer; padding-block: 8px; }
+.queue-item summary::before { content: '›'; color: var(--accent); }
+.queue-item[open] summary::before { transform: rotate(90deg); }
+.queue-item .plain { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.queue-item .row { margin-top: 8px; gap: 20px; }
+.queue-edit { justify-content: space-between; font-size: 13px; }

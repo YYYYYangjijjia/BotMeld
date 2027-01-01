@@ -1,3 +1,4 @@
+import { editMessage } from './Queued.tsx';
 import { MatterIcon } from './MatterIcon.ts';
 import { isMobile } from './platform.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
@@ -197,7 +198,8 @@ export function MessageActions({ source, close, select, text, mine, quote, relay
   source: HTMLElement; close: () => void; select?: () => void; text: string; mine?: boolean;
   matter?: () => void; quote?: () => void; relay?: () => void; edit?: Message;
 }) {
-  const { api, phone, say, open } = useUI();
+  const ui = useUI();
+  const { api, phone, say, open } = ui;
   const mobile = phone || isMobile(api.platform.kind);
   const short = isMobile(api.platform.kind) && locale() === 'en';
   const dialog = useRef<HTMLDialogElement>(null);
@@ -224,7 +226,7 @@ export function MessageActions({ source, close, select, text, mine, quote, relay
             {edit && <>
               <Row icon={Pencil} titleText={short ? tr('编辑') : tr('修改消息')} tail={null} onClick={() => {
                 dismiss();
-                open({ kind: 'revise', message: edit });
+                editMessage(ui,edit);
               }} />
               <Row className="withdraw" icon={Undo2} titleText={short ? tr('撤回') : tr('撤回消息')} tail={null} onClick={() => {
                 dismiss();

@@ -1,3 +1,4 @@
+import { QueueButton } from './Queued.tsx';
 import { AttributesLine } from './BoardFields.tsx';
 import { fitComposer } from './fitComposer.ts';
 import { ContextButton } from './NativeContext.tsx';
@@ -754,6 +755,11 @@ function Composer({ m, task, answer, topic }: { m: Member; topic?:string; task?:
         }
       }}
     >
+      {draft?.recalled && <div className="row queue-edit">
+        <small>{tr('已取回 · 修改后重新发送')}</small>
+        <button type="button" className="link" disabled={busy || progress!==undefined || voice.active}
+          onClick={()=>client.discardRecall(sid)}>{tr('放弃编辑')}</button>
+      </div>}
       {!!files?.length && <Picks {...{ sid, files, progress }} />}
       {!!files?.length && !supports && <small role="status">{tr('附件已保留。请等待私聊恢复或移除附件。')}</small>}
       {phone && topic && !answer && !task && (
@@ -983,16 +989,12 @@ export function Conversation({banner, ...controls}: PaneControls & { banner?: Re
             </button>
           )}
           {questions.length > 0 && <QuestionCards questions={questions} />}
-          {session?.queue.length && !session.paused && !session.recovery && !session.review && !task ? (
-            <button
-              className="link pause"
-              disabled={busy || !online}
-              onClick={() => void run(() => api.post('command', { kind: 'pause', sessionId: m.sessionId }))}
-            >
-              <Pause size={13} />
-              {tr("暂停后续投递")}
-            </button>
-          ) : null}
+          {!!session?.queue.length && <div className="queue-dock">
+            <QueueButton session={session} />
+            {!session.paused && !session.recovery && !session.review && !task &&
+              <Icon label={tr('暂停后续投递')} icon={Pause} size={15} disabled={busy || !online}
+                onClick={() => void run(() => api.post('command', {kind:'pause',sessionId:m.sessionId}))} />}
+          </div>}
           {m.nativeAway ? (
             <div className="native-away" role="status">
               <span>{tr('此会话已交给原生端，取回后才能继续聊天。')}</span>

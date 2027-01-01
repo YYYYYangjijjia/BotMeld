@@ -18,7 +18,7 @@ concurrency:
 jobs:
   mobile-ui:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       BM_SUDO_LSOF: '1'
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'

@@ -495,6 +495,12 @@ export class Runtime {
     return slot;
   }
 
+  queuedMessage(sessionId:string, id:string) {
+    const entry = this.slots.get(sessionId)?.state.queue.find(item=>item.id===id);
+    if (!entry) throw new Fault('not_queued',409);
+    return this.messages.queued(sessionId,entry);
+  }
+
   snapshot() {
     const removed = new Set(
       this.store.db
@@ -526,6 +532,8 @@ export class Runtime {
           archived,
           followups: state.followups ?? [],
           queue: queue.map((entry) => entry.id),
+          // References only. Reuse the active timeline without growing all-device snapshots by message bodies.
+          ...(queue.length && {queueItems:queue.map(({id,ref,managed,taskId})=>({id,ref,managed,taskId}))}),
           loaded: !!s.host,
           watchers: this.views.get(id) ?? 0,
           waiting: s.waiting,

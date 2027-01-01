@@ -29,6 +29,7 @@ const queries = new Map<string, string[]>([
   ['/v1/project-files', ['projectId', 'memberId', 'server', 'folder', 'path', 'offset', 'revision', 'generated']],
   ['/v1/events', ['after', 'limit', 'watch']],
   ['/v1/messages', ['after', 'limit', 'sessionId']],
+  ['/v1/queued-message', ['id','sessionId']],
   ['/v1/timeline', ['before', 'limit', 'sessionId']],
   ['/v1/attachments', ['sessionId', 'id']],
   ['/v1/work', ['botId', 'viewing', 'routineMode', 'routineProjects', 'workerId']],
@@ -318,6 +319,8 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
             searchParams.has('id') ? safeId(searchParams.get('id')) : undefined,
           ),
         );
+      if (pathname === '/v1/queued-message')
+        return json(response,200,app.queuedMessage(safeId(searchParams.get('sessionId')),safeId(searchParams.get('id'))));
       if (pathname === '/v1/timeline')
         return json(
           response,

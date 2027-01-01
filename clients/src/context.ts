@@ -118,6 +118,7 @@ export type Sheet =
   | { kind: 'task'; taskId: string; botId: string }
   | { kind: 'report'; taskId: string; botId: string; version: number }
   | { kind: 'delegate'; bot: Member; workerId?: string; board?: Ref; basis?: Ref[]; previous?: Task }
+  | { kind: 'queue'; sessionId: string }
   | { kind: 'revise'; message: Message; withdraw?: boolean }
   | { kind: 'revisePost'; post: Post; withdraw?: boolean }
   | {

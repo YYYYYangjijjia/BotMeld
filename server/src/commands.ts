@@ -17,8 +17,8 @@ export type ChatInput =
       taskId?: string;
       taskVersion?: number;
     }
-  | { kind: 'edit'; text: string; messageId: string; version: number; references?: MessageRef[] }
-  | { kind: 'withdraw'; messageId: string; version: number };
+  | { kind: 'edit'; queueId?: string; text: string; messageId: string; version: number; references?: MessageRef[] }
+  | { kind: 'withdraw'; queueId?: string; messageId: string; version: number };
 export type Command = { id: string; sessionId: string } & (
   | Input
   | ChatInput
@@ -97,7 +97,8 @@ export function parseCommand(value: unknown): Command {
       break;
     case 'edit':
     case 'withdraw': {
-      const existing = { ...key, messageId: safeId(value.messageId), version: version(value.version) };
+      const existing = { ...key, messageId: safeId(value.messageId), version: version(value.version),
+        ...(value.queueId !== undefined && {queueId:safeId(value.queueId)}) };
       parsed =
         kind === 'withdraw'
           ? { ...existing, kind }

@@ -195,6 +195,7 @@ export type Results = {
   library:import('../../server/src/library.ts').LibraryResult;
   skills: Awaited<ReturnType<Runtime['skills']>>;
   workspace: Home;
+  queuedMessage: ReturnType<Runtime['queuedMessage']>;
   timeline: Timeline;
   engine: Engine;
   verification: { org: string };

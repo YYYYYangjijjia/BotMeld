@@ -1,3 +1,4 @@
+import { editMessage } from './Queued.tsx';
 import { MatterIcon } from './MatterIcon.ts';
 import { readOnly, type MatterFilter } from './Matters.tsx';
 import { isMobile } from './platform.ts';
@@ -310,7 +311,7 @@ function Bubble({ m }: { m: Message }) {
                   label={tr("修改消息")}
                   size={13}
                   icon={Pencil}
-                  onClick={() => open({ kind: 'revise', message: m })}
+                  onClick={() => editMessage(ui,m)}
                 />
                 <Icon
                   label={tr("撤回消息")}
@@ -936,12 +937,6 @@ export function Messages({banner, filter, bookmarks}: {
               <span className="dots" />
             </div>
           )}
-          {session?.queue.length && !session.recovery && !session.review ? (
-            <div className="thinking">
-              <FileText size={14} />
-              {session.queue.length} {tr("条待投递")}{session.waiting ? tr(' · 正在等候引擎资源') : ''}
-            </div>
-          ) : null}
         </MessageColumn>
       </div>
       {banner}

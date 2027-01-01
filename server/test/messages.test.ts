@@ -572,3 +572,31 @@ test('waiting Workers cannot fill the last Bot slot and the next Worker runs aft
   await wait('other');
   assert.equal(outputs('clara')[0]?.text, 'another job');
 });
+
+test('queue details and take-back match the pending revision, never send a correction after dispatch', async t=>{
+  const {app,submit,execute,state,message} = scenario(t,{lowMemory:true});
+  await submit('one','first');
+  await submit('two','second');
+  await execute('updated','edit',{messageId:'one',version:1,text:'changed'});
+  const work = state()!.queueItems!;
+  assert.deepEqual(work.map(w=>w.id),['updated','two']);
+  assert.deepEqual(work[0]!.ref,{messageId:'one',version:2});
+  assert.equal(app.queuedMessage('alice','updated').message?.text,'changed');
+  assert.throws(()=>app.queuedMessage('bob','updated'),{code:'not_queued'});
+  await assert.rejects(execute('wrong','withdraw',{messageId:'one',version:2,queueId:'two'}),{code:'not_queued'});
+  await execute('takeback','withdraw',{messageId:'one',version:2,queueId:'updated'});
+  assert.deepEqual(state()!.queue,['two']);
+  assert.equal(message('one')?.withdrawn,true);
+  await execute('drop','withdraw',{messageId:'two',version:1,queueId:'two'});
+  assert.equal(state()!.queue.length,0);
+  assert.throws(()=>app.queuedMessage('alice','two'),{code:'not_queued'});
+});
+
+test('a take-back arriving after delivery cannot turn into another queued instruction',async t=>{
+  const {submit,execute,state,wait,message}=scenario(t);
+  await submit('gone','already sent');
+  await wait('gone');
+  await assert.rejects(execute('late','withdraw',{messageId:'gone',version:1,queueId:'gone'}),{code:'not_queued'});
+  assert.deepEqual(state()!.queue,[]);
+  assert.equal(message('gone')?.delivery,'delivered');
+});

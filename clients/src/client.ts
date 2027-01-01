@@ -25,6 +25,7 @@ import {
   type Issue,
   type Home,
   type Platform,
+  type Message,
   type MessageRef,
   type Engine,
 } from './api.ts';
@@ -34,9 +35,9 @@ import type { Pairing, Frame } from './platform.ts';
 import { hasDraft } from './quick.ts';
 import { isTimerAlert, mergePages, projectEvents } from './timeline.ts';
 import { HistoryCache } from './history-cache.ts';
-import { attachmentLimits, preparePictures, sharePictures, sizeLabel, upload, type Picked, type Part } from './files.ts';
+import { readFile, attachmentLimits, preparePictures, sharePictures, sizeLabel, upload, type Picked, type Part } from './files.ts';
 
-type Draft = { text: string; quotes?: MessageRef[]; paste?: string; attributes?: Attributes };
+type Draft = { recalled?: { previous?: Draft; key: string }; text: string; quotes?: MessageRef[]; paste?: string; attributes?: Attributes };
 function restoreDrafts(drafts: Record<string, Draft & { quote?: MessageRef }> = {}) {
   // Earlier clients saved a single quote, including for board replies.
   for (const draft of Object.values(drafts)) {
@@ -1668,13 +1669,54 @@ export class Client {
     const d = this.data.drafts[id];
     this.draft(id, d?.text ?? '', d?.quotes, d?.paste, attributes);
   }
+  // Park the previous draft (including local files) instead of merging unrelated messages.
+  async recallQueued(m:Message, queueId:string) {
+    const sid = m.sessionId;
+    const {account,scopeVersion} = this.data;
+    const valid = () => this.data.account===account && this.data.scopeVersion===scopeVersion;
+    const files: Picked[] = [];
+    for (const part of m.attachments??[]) {
+      const stored = (await this.api.call('attachments',{id:part.id})).items[0];
+      if (!stored || stored.messageId!==m.id || stored.sessionId!==sid) throw Error('attachment_changed');
+      const bytes = await readFile(this.api,stored,valid,()=>{});
+      files.push({id:operationId(),file:new File([bytes],part.name)});
+    }
+    if (!valid() || this.data.transfers[sid]!==undefined) throw Error('stale_message');
+    await this.api.post('postMessage',{kind:'withdraw',sessionId:sid,messageId:m.id,version:m.version,queueId});
+    if (!valid()) return;
+    const key = 'recalled:'+queueId;
+    const quotes = m.references.filter(r=>r.valid!==false).map(({messageId,version,excerpt})=>({messageId,version,excerpt}));
+    const draft:Draft = {text:m.text,quotes:quotes.length?quotes:undefined,recalled:{previous:this.data.drafts[sid],key}};
+    const staged = {...this.data.staged};
+    if (staged[sid]?.length) staged[key] = staged[sid]!;
+    staged[sid] = files;
+    this.patch({drafts:{...this.data.drafts,[sid]:draft},staged});
+    await this.persist();
+  }
+  private finishDraft(sid:string) {
+    const drafts = {...this.data.drafts}, staged = {...this.data.staged};
+    const saved = drafts[sid]?.recalled;
+    if (saved?.previous) drafts[sid] = saved.previous;
+    else delete drafts[sid];
+    if (saved) {
+      staged[sid] = staged[saved.key]??[];
+      delete staged[saved.key];
+    }
+    return {drafts,staged};
+  }
+  discardRecall(sid:string) {
+    if (!this.data.drafts[sid]?.recalled) return;
+    this.patch(this.finishDraft(sid));
+    this.saveSoon();
+  }
   draft(id: string, text: string, quotes?: MessageRef[], paste?: string, attributes?: Attributes) {
     const drafts = { ...this.data.drafts };
     if (!quotes?.length) quotes = undefined;
-    const keep = text || quotes || paste;
+    const recalled = drafts[id]?.recalled;
+    const keep = text || quotes || paste || recalled;
     const details = attributes ?? (keep ? drafts[id]?.attributes : undefined);
     if (details && Object.values(details).some(Boolean)) drafts[id] = { text, quotes, paste, attributes: details };
-    else if (keep) drafts[id] = { text, quotes, paste };
+    else if (keep) drafts[id] = { text, quotes, paste, ...(recalled && {recalled}) };
     else delete drafts[id];
     this.patch({ drafts });
     this.saveSoon();
@@ -1821,10 +1863,8 @@ export class Client {
   // Only ordinary chat is replayable. Approvals, answers, task commands
   // and announcements never enter the offline queue.
   enqueue(sessionId: string, text: string, references?: MessageRef[], attachments?: Part[], matterId?:string) {
-    const drafts = { ...this.data.drafts };
-    delete drafts[sessionId];
-    const staged = { ...this.data.staged };
-    if (attachments) delete staged[sessionId];
+    const {drafts,staged} = this.finishDraft(sessionId);
+    if (attachments && !this.data.drafts[sessionId]?.recalled) delete staged[sessionId];
     const item = {
       sessionId,
       text,
