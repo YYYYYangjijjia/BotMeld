@@ -272,6 +272,7 @@ const errors: Record<string, string> = translated({
   member_not_found: '未找到成员。',
   stale_decision: '全队决定已更新，请重新核对。',
   expired_monitor_proposal: '这份建议已撤回、过期或被处理。',
+  invalid_host_limit: '请输入大于零的整数。',
   stale_monitor: '其他设备已更新此监控，请按最新设置重新确认。',
   invalid_monitor_settings: '请检查监控目标和采样间隔。',
   unknown_monitor: '该监控目标已移除。',

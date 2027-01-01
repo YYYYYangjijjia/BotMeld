@@ -16,6 +16,7 @@ const MonitorContext = createContext<{
   error?: string;
   ready: boolean;
   manage: boolean;
+  concurrency?: Page['concurrency'];
   sync?: Sync;
   refresh: () => void;
   invalidate: () => void;
@@ -172,6 +173,7 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
         ready: !!page,
         error: problem,
         manage: page?.manage === true,
+        concurrency: page?.concurrency,
         prefs,
         setPrefs,
         sync,

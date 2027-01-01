@@ -6,7 +6,9 @@ import { monitorTargets, probes, publicAddress, type Reading, type Target } from
 import { Monitors } from '../src/monitors/service.ts';
 import { administrator } from '../src/devices.ts';
 import { connected, request } from './connected.ts';
-import { until } from './util.ts';
+import { Runtime } from '../src/runtime.ts';
+import { Store } from '../src/store.ts';
+import { until, fixture } from './util.ts';
 import { team } from './team.ts';
 
 type Page = ReturnType<Monitors['page']>;
@@ -55,6 +57,47 @@ test('monitor HTTP access, real host measurement, manager preferences, revision 
   const restarted = new Monitors(app.work, [], probes('.'), Date.now);
   assert.deepEqual(restarted.page(administrator).items[0]?.settings, item.settings);
   restarted.close();
+});
+
+test('only managers can persist a versioned server limit, with replay across restart', async t => {
+  const { server, admin, store, pair, root } = await connected(t);
+  t.after(() => server.close());
+  const viewer = (await pair('android')).c;
+  const manager = (await pair('ios', true)).c;
+  const get = async () => (await request<Page>(viewer, '/monitors')).concurrency!;
+  const before = await get();
+  assert.equal(before.limit, 8);
+  const save = { id: 'resize', kind: 'concurrency', revision: before.revision, limit: 7 };
+  await assert.rejects(request(viewer, '/monitors', save), { code: 'device_admin_required' });
+  await assert.rejects(request(manager, '/monitors', { ...save, target: 'host' }), { code: 'unknown_field' });
+  for (const limit of [0, -1, 2.5, null, '7', Number.MAX_SAFE_INTEGER + 1])
+    await assert.rejects(request(manager, '/monitors', { ...save, limit }), { code: 'invalid_host_limit' });
+  const cursor = store.latest();
+  await request(manager, '/monitors', save);
+  const changed = await get();
+  assert.equal(changed.limit, 7);
+  assert.equal(changed.workerLimit, 6);
+  assert.notEqual(changed.revision, before.revision);
+  await request(manager, '/monitors', save);
+  await request(manager, '/monitors', { ...save, id: 'same', revision: changed.revision });
+  await assert.rejects(request(manager, '/monitors', { ...save, limit: 6 }), { code: 'command_id_conflict' });
+  await assert.rejects(request(admin, '/monitors', { ...save, id: 'stale', limit: 6 }), {
+    code: 'stale_monitor', status: 409,
+  });
+  assert.deepEqual(await get(), changed);
+  assert.equal(store.latest(), cursor + 1);
+  const copy = join(root, 'restart.db');
+  store.db.prepare('VACUUM INTO ?').run(copy);
+  const db = new Store(copy, 'testing');
+  const restarted = new Runtime(db, { launch: fixture, maxHosts: 4 });
+  try {
+    assert.deepEqual(restarted.monitors.page(administrator).concurrency, changed);
+    restarted.monitors.command({ id: store.sourceDevice('resize')!, manage: true }, save);
+    assert.equal(db.latest(), cursor + 1);
+  } finally {
+    await restarted.shutdown();
+    db.close();
+  }
 });
 
 test('daily speech monitor schedules the next check at the end of its 24 hour reading', async t => {

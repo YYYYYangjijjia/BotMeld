@@ -1,6 +1,6 @@
 import type { Provider, ServiceReading, SpeechPlan } from './accounts.ts';
 import { randomBytes } from 'node:crypto';
-import { digest, Fault, safeId, type Dict } from '../common.ts';
+import { digest, Fault, record, safeId, type Dict } from '../common.ts';
 import type { Peer } from '../devices.ts';
 import type { Ref } from '../commands.ts';
 import type { State } from '../store.ts';
@@ -10,6 +10,7 @@ import { localTool } from '../work/tools.ts';
 import { projectSample, trackInactivity, type Binding, type PublicSample } from './gpu.ts';
 import type { Probe, Reading, Target } from './probes.ts';
 
+type HostUsage = () => { workerLimit: number; occupied: number; waiting: number };
 type Preferences = { interval: number; notify: boolean; paused: boolean };
 // An omitted root inherits the operator's default. null is an explicit unbind.
 type Workspace = { key: string; selfRegister: boolean; root?: string | null; version: string };
@@ -86,6 +87,22 @@ export class Monitors {
   private readonly checks = new Map<string, Check>();
   private active = true;
   private watchingUntil = 0;
+  private scheduler?: {
+    limit: number;
+    revision: string;
+    usage: HostUsage;
+    apply(limit: number): void;
+  };
+
+  configureConcurrency(initial: number, usage: HostUsage, apply: (limit: number) => void) {
+    const saved = this.store.db.prepare("SELECT value FROM meta WHERE key='host_limit'").get();
+    const config = saved ? JSON.parse(String(saved.value)) : { limit: initial, revision: revision() };
+    if (!Number.isSafeInteger(config.limit) || config.limit < 1 || typeof config.revision !== 'string')
+      throw new Fault('invalid_host_limit', 400);
+    this.scheduler = { limit: config.limit, revision: config.revision, usage, apply };
+    return this.scheduler.limit;
+  }
+
   private get store() {
     return this.work.ledger.store;
   }
@@ -268,6 +285,9 @@ export class Monitors {
       version: 1 as const,
       now: this.clock(),
       manage: peer.manage,
+      ...(projectId === undefined && this.scheduler && {
+        concurrency: { limit: this.scheduler.limit, revision: this.scheduler.revision, ...this.scheduler.usage() },
+      }),
       items: targets.map((t) => this.describe(t, { manage: peer.manage, projectId, jobs })),
       proposals: peer.manage && !projectId
         ? this.drafts().filter((p) => includeServices || this.targets.get(p.target)?.kind !== 'service')
@@ -293,15 +313,41 @@ export class Monitors {
 
   command(peer: Peer, data: unknown) {
     if (!peer.manage) throw new Fault('device_admin_required', 403);
-    fields(data, ['id', 'kind', 'target', 'revision', 'interval', 'notify', 'paused', 'proposalId', 'projectIds', 'selfRegister']);
-    const kind = oneOf(data.kind, ['save', 'remove', 'dismiss'] as const);
-    const id = safeId(data.id),
-      target = safeId(data.target);
+    const concurrency = record(data) && data.kind === 'concurrency';
+    fields(data, concurrency ? ['id', 'kind', 'revision', 'limit'] :
+      ['id', 'kind', 'target', 'revision', 'interval', 'notify', 'paused', 'proposalId', 'projectIds', 'selfRegister']);
+    const id = safeId(data.id);
     if (/^(dispatch|tool|halt|retire|notice|rule)_/.test(id)) throw new Fault('reserved_command_id', 400);
+    const hash = digest(['monitor', peer.id, data]);
+    if (concurrency && this.scheduler) {
+      const scheduler = this.scheduler, limit = data.limit;
+      if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1)
+        throw new Fault('invalid_host_limit', 400);
+      const next = this.store.transaction(() => {
+        if (this.store.reserve(id, '', hash)) return;
+        if (scheduler.revision !== data.revision) throw new Fault('stale_monitor', 409);
+        const version = limit !== scheduler.limit ? revision() : undefined;
+        if (version) {
+          this.store.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('host_limit',?)")
+            .run(JSON.stringify({ limit, revision: version }));
+          this.store.append('', { type: 'session.monitor', kind: 'concurrency', limit }, 'user');
+        }
+        this.store.finish(id, { value: { id, sessionId: '' } });
+        return version;
+      });
+      if (next) {
+        scheduler.limit = limit;
+        scheduler.revision = next;
+        scheduler.apply(limit);
+      }
+      return { ok: true };
+    }
+    const kind = oneOf(data.kind, ['save', 'remove', 'dismiss'] as const);
+    const target = safeId(data.target);
     const t = this.targets.get(target);
     if (!t) throw new Fault('unknown_monitor', 404);
     const changed = this.store.transaction(() => {
-      if (this.store.reserve(id, '', digest(['monitor', peer.id, data]))) return false;
+      if (this.store.reserve(id, '', hash)) return false;
       const before = this.config(target);
       if (data.revision !== before.revision) throw new Fault('stale_monitor', 409);
       const proposal =
