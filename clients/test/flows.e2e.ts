@@ -3358,11 +3358,14 @@ test('chat text proposals distinguish project edits and personal instructions', 
   await card.getByText('优先使用简短直接的表述。').waitFor();
   assert.ok(!l.actor(sid)?.instructions);
   await card.getByRole('button',{name:'应用更改'}).click();
-  await button('撤销更改').waitFor();
+  const instruction = p.locator('main .agreement').filter({hasText:'已更新工作指令'});
+  const undo = instruction.getByRole('button',{name:'撤销更改',exact:true});
+  await undo.waitFor();
   assert.equal(l.actor(sid)?.instructions,'优先使用简短直接的表述。');
-  await button('撤销更改').click();
-  await p.getByText('已撤销更改', {exact:false}).waitFor();
+  await undo.click();
+  await p.locator('main .agreement summary').filter({hasText:'已撤销更改'}).waitFor();
   assert.ok(!l.actor(sid)?.instructions);
+  assert.equal(app.notes.list(target).items[0]!.text, '由两位成员独立复核样本。');
   await button('查看项目记忆').click();
   await p.getByRole('button',{name:'记忆',exact:true}).waitFor();
 });
