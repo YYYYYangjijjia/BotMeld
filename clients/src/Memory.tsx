@@ -353,7 +353,7 @@ export function Memory({ worker }: { worker?: { botId: string; taskId?: string }
         (n.source?.valid === false ? (
           <small className="caution">{tr('来源已变更，已停止检索')}</small>
         ) : (
-          <small>{n.core && <b>{tr('核心记忆')} · </b>}{labels[n.visibility]}</small>
+          <small>{n.core && <b>{tr('核心记忆')} · </b>}{n.convention && <b>{tr('项目约定')} · </b>}{labels[n.visibility]}</small>
         ))}
       <p className="plain">{n.text}</p>
       {indexed && <NoteInfo note={n} />}

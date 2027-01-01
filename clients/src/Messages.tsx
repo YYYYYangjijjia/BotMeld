@@ -1159,20 +1159,20 @@ function MemoryCard({ message, proposal: p }: {
     sessionId: message.sessionId, action: 'memoryProposal', proposalId: p.id, decision,
   });
   const destination = p.managerId ? bot.name + ' · ' : '';
-  if (p.status === 'undone') return <div className="agreement">{destination}{tr('成员记忆')} · {tr('已撤销更改')}</div>;
+  if (p.status === 'undone') return <div className="agreement">{destination}{project ? tr('项目记忆') : tr('成员记忆')} · {tr('已撤销更改')}</div>;
   if (p.status === 'saved') return <div className="agreement">
     {project ? <>
-      <Check size={14} aria-hidden />{tr('已写入项目记忆')} · {project.name}
+      <Check size={14} aria-hidden />{tr('已写入项目记忆')} · {project.name}{p.convention && ' · ' + tr('项目约定')}
       <button className="link" onClick={() => showProject(project, 'memory')}>{tr('查看项目记忆')}</button>
     </> : <>
       <span><Check size={14} aria-hidden /> {destination}{p.target ? tr('已修改成员记忆') : tr('已写入成员记忆')} · v{(p.target?.version ?? 0) + 1}</span>
       <button className="link" onClick={() => bot.role === 'worker'
         ? open({ kind: 'residentNotes', botId: bot.id }) : showBot(bot, 'memory')}>{tr('查看成员记忆')}</button>
-      {p.current && <button className="link" disabled={!online || busy}
-        onClick={() => void run(() => decide('undo').finally(() => client.invalidateTimeline()))}>{tr('撤销更改')}</button>}
     </>}
+    {p.current && <button className="link" disabled={!online || busy}
+      onClick={() => void run(() => decide('undo').finally(() => client.invalidateTimeline()))}>{tr('撤销更改')}</button>}
   </div>;
-  const audience = project ? project.name + ' · ' + tr('项目成员可检索')
+  const audience = project ? project.name + ' · ' + (p.convention ? tr('项目约定') + ' · ' : '') + tr('项目成员可检索')
     : memberAudience(home, bot);
   return <TextProposal key={p.id}
     title={project ? (p.target ? tr('修改项目记忆') : tr('新增项目记忆'))

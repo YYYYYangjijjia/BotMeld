@@ -272,7 +272,7 @@ for await (const line of input) {
     }
     if (id === 'read-edit-note' && value?.success) {
       const { memoryId,version } = JSON.parse(value.contentItems[0].text);
-      call('chat-draft','memory_write',{memoryId,version,text:'由两位成员独立复核样本。'});
+      call('chat-draft','memory_write',{memoryId,version,review:true,text:'由两位成员独立复核样本。'});
       continue;
     }
     if (id === 'chat-draft' && value?.success) {
@@ -681,7 +681,11 @@ for await (const line of input) {
         call('pref-chat','profile_update',{field:'instructions',version:1});
         break;
       }
-      if (['以后正式审阅文章时，都让三个引擎分别审阅一下。','这次让 Claude Code 审阅。','我比较喜欢 Claude Code 给出的审稿意见。'].includes(text)) {
+      if (text === '先把长期审阅方案列出来，我看看。') {
+        call('pref-chat','profile_update',{field:'delegation',version:1,review:true,replacement:'正式审阅时让三个引擎分别审阅。'});
+        break;
+      }
+      if (text === '以后正式审阅文章时，都让三个引擎分别审阅一下。') {
         call('pref-chat','profile_update',{field:'delegation',version:1});
         break;
       }
@@ -866,7 +870,7 @@ for await (const line of input) {
         break;
       }
       if (text === '以后请把双盲评审要求写入项目记忆' || text === '可以写入项目记忆吗？') {
-        call('script', 'memory_write', { text: '评审采用双盲' });
+        call('script', 'memory_write', { text: '评审采用双盲', review:text === '可以写入项目记忆吗？' });
         break;
       }
       if (text === 'Test memory retrieval') {
@@ -889,8 +893,9 @@ for await (const line of input) {
         proposeMember(0);
         break;
       }
-      const currentInput = text.startsWith('[BotMeld matters, labels only.')
-        ? text.split('[Current input]\n').at(-1) : text;
+      const currentInput = text.startsWith('[BotMeld core memory') && text.split('\n').at(-1).startsWith('Test tool:')
+        ? text.split('\n').at(-1)
+        : text.split('[Current context]\n').at(-1).split('[Current input]\n').at(-1);
       const requestText = currentInput.startsWith('[引用 references ')
         ? JSON.parse(currentInput.split('\n')[1]).userRequest : currentInput;
       if (requestText.startsWith('Test tool:')) {

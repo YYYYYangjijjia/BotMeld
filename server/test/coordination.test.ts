@@ -383,3 +383,36 @@ test('a topic-only subscription includes incidents and a matching direct post fu
   assert.equal(inbox(bob).length, 1);
   assert.equal(inbox(carol).length, 1);
 });
+
+test('a recurring review reuses the same duty, wakes once per visible result and can be retired', async t => {
+  const {alice,bob,carol,member,script,inbox,page,replies} = setup(t);
+  const directory = JSON.parse(await script(bob,'board_directory',{query:'Alice'}));
+  assert.equal(directory.members.length,1);
+  const author = directory.members[0].id;
+  assert.equal(author,member(alice));
+  const duty = {create:true,mode:'always',types:['result'],author,wake:true,instructions:'核对提交的结果'};
+  const original = JSON.parse(await script(bob,'board_subscribe',{key:'review',...duty}));
+  const again = JSON.parse(await script(bob,'board_subscribe',{key:'review2',...duty}));
+  assert.equal(again.subscriptionId,original.subscriptionId);
+  assert.equal(again.reused,true);
+  assert.equal(page().rules.length,1);
+  const post = async (sid:string,key:string,category='result') => JSON.parse(await script(sid,'board_post',{
+    key,text:'Shared '+key,attributes:{category},
+  }));
+  await post(alice,'partial','progress');
+  await post(carol,'other');
+  assert.equal(inbox(bob).length,0);
+  const before = replies(bob).length;
+  const event = await post(alice,'submitted');
+  assert.equal(event.notification.status,'wake_queued');
+  assert.doesNotMatch(event.notification.hint,/No direct recipients/);
+  await until(()=>replies(bob).length===before+1);
+  assert.equal(inbox(bob).length,1);
+  await post(bob,'reviewed');
+  await post(alice,'second');
+  await until(()=>inbox(bob).length===2 && replies(bob).length===before+3);
+  await script(bob,'board_subscribe',{key:'stop',mode:'off',ruleId:original.subscriptionId});
+  const last = await post(alice,'final');
+  assert.equal(last.notification.status,'no_recipients');
+  assert.equal(inbox(bob).length,0);
+});

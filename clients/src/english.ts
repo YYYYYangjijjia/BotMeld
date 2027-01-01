@@ -1785,6 +1785,7 @@ export const english = {
   采纳: 'Accept',
   记忆整理: 'Memory review',
   核心记忆: 'Core memory',
+  项目约定: 'Project convention',
   设为核心记忆: 'Set as core memory',
   '项目 Bot 在新会话和笔记更新后自动加载。': 'Project Bots load this in new sessions and after updates.',
   '仅此 Bot 在新会话和笔记更新后自动加载。': 'Only this Bot loads it in new sessions and after updates.',

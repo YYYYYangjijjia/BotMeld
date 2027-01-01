@@ -148,7 +148,7 @@ export function projectEvents(
         (e.status === 'dismissed' || e.status === 'saved' || e.status === 'undone')) {
       const status = e.status;
       memory = memory.map(p => p.id === e.proposalId ? { ...p, status, text: '', previous: undefined,
-        current: p.self && status === 'saved' } : p);
+        current: (p.self || p.current !== undefined) && status === 'saved' } : p);
     }
     if (proposals && e.type === 'session.botProposalResolved' && e.status === 'dismissed') {
       proposals = proposals.map(p => p.id !== e.proposalId ? p : {

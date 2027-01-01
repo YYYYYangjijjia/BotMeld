@@ -182,7 +182,8 @@ export class Notes {
           (!p.target || !!this.ledger.db.prepare('SELECT 1 FROM member_memory_undo WHERE scope=? AND id=? AND proposal=?')
             .get(scope,p.target.memoryId,p.id)) : undefined;
         // An older client would otherwise show a personal draft as a project write.
-        return { ...p, projectId: p.self ? undefined : p.projectId, previous, outdated, ...(current !== undefined && {current}),
+        return { ...p, projectId: p.self ? undefined : p.projectId, previous, outdated,
+          ...((current !== undefined || p.status === 'pending') && {current: current ?? false}),
           ...(outdated && {title: undefined}), text: outdated ? '' : p.text };
       });
     });
