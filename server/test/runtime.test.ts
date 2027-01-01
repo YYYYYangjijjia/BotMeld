@@ -574,6 +574,8 @@ test('exhausted quota is visible without needing another model turn', async (t) 
   const { get, send, events } = create(t);
   await send('task', 'quota');
   await until(() => get()?.recovery);
+  // Allow the original turn/start RPC to resolve after turn/completed.
+  await new Promise(resolve=>setTimeout(resolve,80));
   assert.equal(get()?.recovery?.reason, 'quota_exhausted');
   assert.equal(get()?.recovery?.status, 'failed');
   assert.equal(get()?.review, undefined);

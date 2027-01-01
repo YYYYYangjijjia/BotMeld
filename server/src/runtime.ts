@@ -3019,7 +3019,10 @@ export class Runtime {
           this.store.record(state, { type: 'session.acknowledged', turnId: work.id });
         }
         this.messages.transition(state, work, 'submitted');
-        if (state.recovery && !checking(state.recovery)) this.recovered(s, 'submitted');
+        // A fast terminal event may already have parked a new continuation.
+        // A late turn/start acknowledgement only resolves its own live attempt.
+        if (state.active?.turnId === work.id && state.recovery && !checking(state.recovery))
+          this.recovered(s, 'submitted');
       });
     } catch (error) {
       // A completed turn can beat even a failed RPC response. Never resurrect
