@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "pack-dusk",
+  "version": 1,
+  "type": "theme",
+  "label": "暮粉",
+  "light": {
+    "accent": "#8C3C60",
+    "soft": "#F7E7EF",
+    "paper": "#FFF9FB",
+    "ground": "#F3EBEF",
+    "user": "#F6DEEA",
+    "code": "#6C3151",
+    "glow": "#E7B4CE"
+  },
+  "dark": {
+    "accent": "#EBA4BF",
+    "soft": "#422D36",
+    "paper": "#201D21",
+    "ground": "#161517",
+    "user": "#38242F",
+    "code": "#FFC7DA",
+    "glow": "#753F59"
+  }
+}

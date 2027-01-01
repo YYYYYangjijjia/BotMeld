@@ -1,5 +1,13 @@
 // Only UI copy is translated. Runtime names, prompts and messages keep their original text.
 export const english = {
+  '请核对日夜两组颜色，强调色与各底色对比度至少为 3∶1。':'Check both palettes. Accent contrast must be at least 3:1 on every surface.',
+  '请用六位十六进制代码色，与各底色对比度至少为 4.5∶1。':'Use a six-digit hex code color with at least 4.5:1 contrast on every surface.',
+  '请核对路径指令和坐标，轮廓须从 M 开始并以 Z 结束。':'Check path commands and coordinates. Closed outlines start at M and end at Z.',
+  '请检查图层填色和描边色。':'Check the fill and stroke of each layer.',
+  '配饰偏移最多 30，缩放范围为 0.5 至 1.5。':'Accessory offsets cannot exceed 30. Scale ranges from 0.5 to 1.5.',
+  '请用 pack- 开头的素材 ID。':'Use an ID starting with pack-.',
+  '请用格式 1，版本从 1 起逐次递增。':'Use format 1 and increment the version from 1.',
+  '素材已停用，请先恢复。':'This pack is disabled. Restore it before use.',
   '形象与主题包': 'Avatar and theme packs',
   '素材包': 'Packs',
   '无法预览。请检查格式、颜色对比度和配饰引用。': 'Check the format, contrast and accessory references before previewing.',

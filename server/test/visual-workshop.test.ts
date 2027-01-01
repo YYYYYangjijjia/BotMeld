@@ -45,7 +45,8 @@ test('visual packs preview privately, install atomically, follow Workers and pre
   assert.equal(JSON.parse(await render({ action: 'undo' })).pet.kind, before.kind);
   assert.equal(JSON.parse(await render({ action: 'disable', id: bear.id, version: 3 })).disabled, true);
   assert.equal(studio.pets.kinds.includes(bear.id), false);
-  assert.equal(JSON.parse(await render({ action: 'restore', id: bear.id, version: 3 })).disabled, false);
+  assert.match(await render({ action: 'restore', id: bear.id, version: 3 }), /stale_visual/);
+  assert.equal(JSON.parse(await render({ action: 'restore', id: bear.id, version: 4 })).disabled, false);
   publishVisuals(store, [second]);
   assert.ok(studio.pets.kinds.includes(bear.id));
   assert.ok(studio.pets.kinds.includes(second.id));
@@ -91,7 +92,7 @@ test('device-only themes are invisible by ID, hash and revision to other devices
   assert.equal(visualManifest(store, 'pc').workshop?.selection, undefined);
   assert.throws(
     () => send({ action: 'apply', pack: { ...dusk, light: { code: 'url(x)' } } }),
-    /invalid_visual_contrast/,
+    /invalid_visual_code/,
   );
   assert.throws(
     () =>
@@ -106,4 +107,76 @@ test('device-only themes are invisible by ID, hash and revision to other devices
   const ref = studio.refs[0]!;
   assert.equal(JSON.parse(readVisual(ref.id, ref.hash).text).light.code, undefined);
   assert.ok(visualManifest(store, 'pc').workshop?.catalog);
+});
+
+function readPack(result: ReturnType<typeof visualWorkshop>){
+  assert.ok('pack' in result && result.pack);
+  return result.pack;
+}
+
+test('two portable characters and themes install with no changes to the distribution', async (t) => {
+  const { readFileSync } = await import('node:fs');
+  const files = ['pack-honey', 'pack-mint', 'pack-dusk', 'pack-pine'].map((name) =>
+    JSON.parse(readFileSync(new URL('../examples/visual-packs/' + name + '.json', import.meta.url), 'utf8')),
+  );
+  const { cmd, w, l, store } = team(t);
+  const dist = JSON.parse(readFileSync(new URL('../../shared/visual-packs.json', import.meta.url), 'utf8'));
+  publishVisuals(store, dist);
+  cmd('a', 'bot', { name: 'Ada' });
+  const send = (args: Record<string, unknown>, device = 'phone') => visualWorkshop(w, args, device);
+  for (const pack of files) {
+    const apply = { action: 'apply', pack, memberId: 'a', key: pack.id };
+    const first = send(apply);
+    assert.deepEqual(first, send(apply));
+    assert.deepEqual(readPack(send({ action: 'read', id: pack.id })), pack);
+    if (pack.type === 'shape') assert.equal(l.appearance(l.bot('a')).kind, pack.id);
+    else assert.equal(visualManifest(store, 'phone').workshop?.selection?.theme, pack.id);
+  }
+  const before = visualManifest(store, 'phone');
+  publishVisuals(store, dist);
+  assert.deepEqual(visualManifest(store, 'phone'), before);
+  assert.throws(() => publishVisuals(store, [...dist, files[2]]), /visual_id_conflict/);
+  assert.deepEqual(visualManifest(store, 'phone'), before);
+  assert.throws(() => send({ action: 'save', pack: files[3], shared: true }, 'tablet'), /visual_id_conflict/);
+  assert.throws(() => send({ action: 'read', id: files[3].id }, 'tablet'), /visual_not_found/);
+  assert.equal(l.appearance(l.bot('a')).kind, 'pack-mint');
+  send({ action: 'undo', memberId: 'a' });
+  assert.equal(l.appearance(l.bot('a')).kind, 'pack-honey');
+});
+test('shared dependency removal rolls back the entire graph and edits are monotonic', async (t) => {
+  const { sampleVisuals } = await import('./visual-fixture.ts');
+  const { w, store } = team(t);
+  publishVisuals(store, []);
+  const send = (args: Record<string, unknown>) => visualWorkshop(w, args, 'phone');
+  const [cloud, gem, drift] = sampleVisuals;
+  assert.throws(() => send({ action: 'save', pack: cloud }), /invalid_visual_reference/);
+  for (const pack of [gem, cloud, drift]) send({ action: 'save', pack });
+  const before = studio.revision;
+  for (const id of ['pack-gem', 'pack-cloud']) {
+    assert.throws(() => send({ action: 'disable', id, version: 1 }), /invalid_visual_reference/);
+    assert.equal(studio.revision, before);
+    assert.equal(readPack(send({ action: 'read', id })).version, 1);
+  }
+  for (const id of ['pack-drift', 'pack-cloud', 'pack-gem']) {
+    send({ action: 'disable', id, version: 1 });
+    assert.throws(() => send({ action: 'restore', id, version: 1 }), /stale_visual/);
+  }
+  assert.equal(studio.files.length, 0);
+});
+test('coincident draft names stay in their own chats on one device', async (t) => {
+  const { cmd, script, w, store } = team(t);
+  publishVisuals(store, []);
+  for (const id of ['a', 'b']) {
+    cmd(id, 'bot', { name: id });
+    const render = (args: Record<string, unknown>) =>
+      store.fromDevice('phone', () => script(id, 'visual_pack', args));
+    await render({ action: 'preview', pack: { ...bear, label: id } });
+    assert.equal(JSON.parse(await render({ action: 'list' })).drafts.length, 1);
+  }
+  for (const id of ['a', 'b']) {
+    assert.deepEqual(
+      readPack(visualWorkshop(w, { action: 'read', id: bear.id, draftSession: id }, 'phone')),
+      { ...bear, label:id },
+    );
+  }
 });
