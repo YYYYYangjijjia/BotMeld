@@ -1,3 +1,4 @@
+import { matcher } from './matching.ts';
 import { distribution, guideId, methodFile, relevant, watchDistribution } from './methods.ts';
 import { randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, opendirSync, writeFileSync } from 'node:fs';
@@ -735,13 +736,25 @@ export class Library {
     return { items, skipped, content };
   }
 
+  // History is append-only. Recheck grants, engine and tool visibility for every actor.
+  private catalog?: { revision: number; entries: Revision[] };
+  private activeRevisions() {
+    const revision = Number(this.l.db.prepare('SELECT max(rowid) n FROM library_history').get()?.n ?? 0);
+    if (this.catalog?.revision !== revision) {
+      const entries: Revision[] = [];
+      for (const row of this.l.db.prepare('SELECT data FROM library_current ORDER BY skill').iterate()) {
+        const item = JSON.parse(String(row.data)) as Revision;
+        if (!item.deleted && item.enabled) entries.push(item);
+      }
+      this.catalog = { revision, entries };
+    }
+    return this.catalog.entries;
+  }
   discover(actor: Member, tools: Set<string>, native: boolean) {
     const v = this.view(actor);
     const items: (Item & { keywords?: string[] })[] = native ? this.native(v).items : [];
     for(const method of this.methods.values()) if(visibleMethod(v,method.skillId)) items.push(builtin(method));
-    for (const row of this.l.db.prepare('SELECT data FROM library_current ORDER BY skill').iterate()) {
-      const r = JSON.parse(String(row.data)) as Revision;
-      if (r.deleted || !r.enabled) continue;
+    for (const r of this.activeRevisions()) {
       const item = this.present(r, v, false, tools);
       if (item) items.push({ ...item, keywords: item.status === 'delegate' ? [] : r.keywords });
     }
@@ -766,6 +779,7 @@ export class Library {
     const engine = input.engine !== undefined ? oneOf(input.engine, engines) : undefined;
     const query = input.query ? inputText(input.query, 180).trim().toLowerCase() : '';
     const native = input.source === 'managed' || input.source === 'builtin' ? { items: [], skipped: 0 } : this.native(v, projectId);
+    const rank = matcher(query);
     const scores = new Map<string, number>();
     const items: Item[] = [];
     // Only authorized, readable bodies participate in fallback matching.
@@ -788,6 +802,10 @@ export class Library {
             return n + (index < 0 ? 0 : 4 - index);
           }, 0)
         : 1;
+      if (query && item.origin === 'builtin') {
+        if (relevant(item.skillId, query)) score = Math.max(score, 20);
+        else if (input.source === 'builtin') score = Math.max(score, rank(terms.join(' ')));
+      }
       if (!score && budget > 0 && readBody && item.status === 'unverified') {
         budget--;
         try {
@@ -802,7 +820,7 @@ export class Library {
     }
     if (input.source !== 'native' && (query || input.source === 'builtin'))
       for (const method of this.methods.values())
-        if (visibleMethod(v,method.skillId)) collect(builtin(method), relevant(method.skillId,query) ? [query] : []);
+        if (visibleMethod(v,method.skillId)) collect(builtin(method));
     if (input.source !== 'native' && input.source !== 'builtin')
       for (const row of this.l.db
         .prepare("SELECT data FROM library_current ORDER BY json_extract(data,'$.updatedAt') DESC")

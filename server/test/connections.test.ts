@@ -751,3 +751,28 @@ test('an author can narrow and share a registered MCP package only inside its ap
   await manage('alice', { ...share, version: live2.version, audience: { mode: 'all' } });
   assert.ok(sees('alice') && !sees('david'));
 });
+
+test('Spoken goals expose the eight methods without names or a forced search. Read is data only',async t=>{
+  const {script,app,l}=await setup(t);
+  const samples=[
+    ['你能帮我干嘛呀','bm-use'],['想找两个人分工处理','bm-team'],
+    ['我看实验进展时喜欢先看结论和关键数据，帮我记住。','bm-knowledge'],
+    ['以后 Atlas 每次发布实验结果，你都独立复核一下','bm-follow'],
+    ['When Atlas publishes a result please review it','bm-follow'],
+    ['先给我看两版小熊，别换','bm-portrait'],
+    ['只把手机换成粉黑配色，代码高亮清楚一点','bm-theme'],
+    ['服务器为什么不报状态了','bm-services'],
+    ['把刚才这个整理流程做成以后能复用的方法','bm-extension-guide']
+  ] as const;
+  for(const [query,id] of samples){
+    const hits=JSON.parse(await script('alice','capability_search',{query})).matches;
+    assert.ok(hits.some((h:{id:string})=>h.id===id),query);
+    const result=app.work.library!.request({action:'list',query,source:'builtin'},l.bot('alice'));
+    assert.ok(result.kind==='list'&&result.items.some(m=>m.skillId===id),query);
+    const read=JSON.parse(await script('alice','skill_read',{skillId:id}));
+    assert.equal(read.skill.origin,'builtin');
+    assert.ok(read.content.includes(id));
+  }
+  assert.equal(l.db.prepare('SELECT count(*) n FROM board_rules').get()?.n,0);
+  assert.equal(l.db.prepare('SELECT count(*) n FROM library_current').get()?.n,0);
+});

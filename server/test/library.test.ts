@@ -427,3 +427,50 @@ test('shared Bot skills keep their recipients after retirement, without exposing
   lib.request({ action: 'update', skillId: shared.skillId, version: 1, maintainer: 'bob' });
   assert.equal(detail(lib.request({ action: 'info', skillId: shared.skillId })).skill.maintainer, 'bob');
 });
+
+test('built-in method upgrades and rollback cannot replace a user method or start a service',async t=>{
+  const {execFileSync}=await import('node:child_process');
+  const {fileURLToPath}=await import('node:url');
+  const {method,distribution,readDistribution,methodFile}=await import('../src/methods.ts');
+  const {lib,alice,root,create}=setup(t);
+  const id=create({name:'special-review'}).skillId;
+  const old=detail(lib.request({action:'read',skillId:id},alice)).content;
+  const folder=join(root,'skills');mkdirSync(folder,{recursive:true});
+  const file=join(root,'example.md');
+  const cli=fileURLToPath(new URL('../scripts/methods.ts',import.meta.url));
+  const run=(op:string)=>execFileSync(process.execPath,[cli,op,root,...(op==='undo'?[]:[file])],{stdio:'pipe'});
+  const read=()=>distribution(readDistribution(join(folder,methodFile)));
+  const text='---\nname: bm-special-review\ndescription: Review figures\nversion: 1\n---\nCompare both figures.';
+  writeFileSync(file,text);
+  run('check');
+  assert.equal(read().size,8);
+  run('install');
+  assert.equal(read().get('bm-special-review')?.version,1);
+  assert.throws(()=>run('install'));
+  writeFileSync(file,text.replace('version: 1','version: 2'));
+  run('install');
+  assert.equal(read().get('bm-special-review')?.version,2);
+  assert.throws(()=>method(text.replace('bm-special-review','../x')));
+  assert.throws(()=>distribution([text,text]));
+  writeFileSync(file,'damaged');
+  assert.throws(()=>run('install'));
+  assert.equal(read().get('bm-special-review')?.version,2);
+  run('undo');
+  assert.equal(read().get('bm-special-review')?.version,1);
+  assert.equal(detail(lib.request({action:'read',skillId:id},alice)).content,old);
+});
+
+test('independent updates reindex on a running server and keep the last valid edition on corruption',async t=>{
+  const {lib,alice,root}=setup(t);
+  const stop=lib.watchMethods();t.after(stop);
+  const path=join(root,'library','builtin-methods.json');
+  const file=detail(lib.request({action:'read',skillId:'bm-team'},alice)).content!;
+  const current=()=>detail(lib.request({action:'read',skillId:'bm-team'},alice)).skill.version;
+  writeFileSync(path,JSON.stringify([file.replace('version: 1','version: 2')]));
+  await until(()=>current()===2,5500);
+  writeFileSync(path,'{}');
+  await new Promise(resolve=>setTimeout(resolve,2150));
+  assert.equal(current(),2);
+  writeFileSync(path,'[]');
+  await until(()=>current()===1,5500);
+});
