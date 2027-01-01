@@ -9,6 +9,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { PanelLeft, RefreshCw, X } from 'lucide-react';
 import { botFor, Client, type Data } from './client.ts';
+import { PhoneSurface } from './PhoneSurface.tsx';
 import { Context, hasConversationRail, activityLookup, themes, type Sheet, type Theme, useUI } from './context.ts';
 import { explain } from './errors.ts';
 import { IOSUpdateNotice } from './IOSUpdate.tsx';
@@ -536,7 +537,9 @@ function Workspace(props: Props) {
           {desktop && banner}
           {phone && (
             <div className="home-layer" inert={!onHome || !!panes.drawer}>
-              <MobileHome page={lastPage} selectPage={selectPage} overview={overview} active={onHome} petPaused={!!stack.length || !!panes.drawer || panes.expanded} />
+              <PhoneSurface ui={ui} covered={!onHome && !!rail}>
+                <MobileHome page={lastPage} selectPage={selectPage} overview={overview} active={onHome} petPaused={!!stack.length || !!panes.drawer || panes.expanded} />
+              </PhoneSurface>
               <span className="chat-shade" aria-hidden="true" />
             </div>
           )}
@@ -558,6 +561,7 @@ function Workspace(props: Props) {
           <main className="stage" inert={onHome || !!panes.drawer || panes.expanded || rail === 'open'}>
             <div className="stage-content">
               {current ? <Conversation {...{ toggleLeft, toggleRight }} panelOpen={panes.right}
+                covered={!!rail && !showOffline && !home.maintenance && !showPhoneDisconnect}
                 banner={chatBanner && banner} /> : <Fresh start={toggleLeft} />}
             </div>
           </main>

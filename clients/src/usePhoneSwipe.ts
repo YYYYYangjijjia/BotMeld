@@ -116,6 +116,8 @@ type Drag = {
   width: number;
   viewport: number;
   deck: HTMLElement;
+  layers?: HTMLElement[];
+  carry: number;
   nav: HTMLElement;
   shade: HTMLElement;
   sign: number;
@@ -147,7 +149,7 @@ export function usePhoneSwipe(
     if (!s) return;
     clearRail(s);
     delete s.root.dataset.drag;
-    s.deck.style.removeProperty('--swipe');
+    s.layers?.forEach(el => el.style.removeProperty('--swipe'));
     s.deck.style.removeProperty('--overview');
     s.shade.style.removeProperty('--shade');
     s.nav.style.removeProperty('--drawer-x');
@@ -216,6 +218,7 @@ export function usePhoneSwipe(
         deck: root.querySelector<HTMLElement>('.mobile-home')!,
         shade: root.querySelector<HTMLElement>('.scrim')!,
         sign: 1,
+        carry: 0,
         id: e.pointerId,
         x: e.clientX,
         y: e.clientY,
@@ -239,16 +242,24 @@ export function usePhoneSwipe(
         }
         swiped.current = true;
         s.root.setPointerCapture(s.id);
+        if (!drawer) {
+          // A second swipe may catch a tap or a previous release part-way
+          // through its transition. Sample before data-drag cancels it.
+          s.layers = Array.from(s.deck.querySelectorAll<HTMLElement>('.mobile-deck, .mobile-tab-slider'));
+          const strip = s.layers[0].getBoundingClientRect();
+          const offset = strip.left - s.deck.getBoundingClientRect().left + pageOrder.indexOf(page) * strip.width;
+          if (Math.abs(offset) > .5 && strip.width) s.carry = offset / strip.width;
+        }
       }
       // Lock the axis, not the initial direction. Crossing the starting
       // point can switch between the rail and Projects in the same drag.
       if (!s.mode || dx * s.sign < 0) {
         clearRail(s);
         s.sign = dx > 0 ? 1 : -1;
-        s.deck.style.removeProperty('--swipe');
+        s.layers?.forEach(el => el.style.removeProperty('--swipe'));
         s.deck.style.removeProperty('--overview');
         if (drawer) s.mode = 'close';
-        else if (s.deck.dataset.page === 'messages' && (dx > 0 || overview.current.open)) {
+        else if (!s.carry && s.deck.dataset.page === 'messages' && (dx > 0 || overview.current.open)) {
           // Use the same distance as the rendered column, including its gutter.
           s.mode = 'overview';
           const panel = s.deck.querySelector<HTMLElement>('.message-rail')!;
@@ -296,7 +307,11 @@ export function usePhoneSwipe(
         const remaining = s.width + Math.min(0, offset);
         s.nav.style.setProperty('--drawer-x', remaining + 'px');
         s.shade.style.setProperty('--shade', String(remaining / s.width));
-      } else if (s.mode !== 'edge') s.deck.style.setProperty('--swipe', String(offset / s.width));
+      } else if (s.mode !== 'edge' || s.carry) {
+        const index = pageOrder.indexOf(page);
+        const progress = String(Math.max(index - pageOrder.length + 1, Math.min(index, s.carry + offset / s.width)));
+        s.layers!.forEach(el => el.style.setProperty('--swipe', progress));
+      }
     },
     onPointerUpCapture(e) {
       finish(e.pointerId, e.timeStamp, e.clientX);

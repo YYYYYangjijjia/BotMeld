@@ -50,6 +50,7 @@ import {
 } from './context.ts';
 import { DialogMark, NavArrow, TextChevron, Avatar, Badge, EngineIcon, Icon, ProjectIcon, Time } from './shared.tsx';
 import { MatterBar, useMatterThread, readOnly } from './Matters.tsx';
+import { PhoneSurface } from './PhoneSurface.tsx';
 import { Messages, type Bookmark } from './Messages.tsx';
 import { SessionRecovery } from './SessionRecovery.tsx';
 import { sharedInfo } from './recovery.ts';
@@ -915,8 +916,9 @@ function Composer({ m, task, answer, topic }: { m: Member; topic?:string; task?:
     </div>
   );
 }
-export function Conversation({banner, ...controls}: PaneControls & { banner?: React.ReactNode }) {
-  const { current, data, session, pending, tasks, answer, show, api, online, open, home, ambient, phone, onHome } = useUI();
+export function Conversation({banner, covered, ...controls}: PaneControls & { banner?: React.ReactNode; covered: boolean }) {
+  const ui = useUI();
+  const { current, data, session, pending, tasks, answer, show, api, online, open, home, ambient, phone, onHome } = ui;
   const { busy, run } = useAction();
   const filter = useMatterThread();
   const m = current!;
@@ -977,7 +979,9 @@ export function Conversation({banner, ...controls}: PaneControls & { banner?: Re
         </div>
       ) : <SessionNotice m={m} />}
       {filter && <MatterBar filter={filter}/>}
-      <Messages key={m.sessionId + ':' + (filter?.id ?? '')} banner={banner} filter={filter} bookmarks={bookmarks}/>
+      <PhoneSurface ui={ui} covered={phone && (onHome || covered) && !filter}>
+        <Messages key={m.sessionId + ':' + (filter?.id ?? '')} banner={banner} filter={filter} bookmarks={bookmarks}/>
+      </PhoneSurface>
       <div className="composer-area">
         <div className="column">
           {decision && (
