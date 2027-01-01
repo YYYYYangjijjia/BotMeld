@@ -194,19 +194,19 @@ test('project memory writes bind one instruction to one note and recheck the sou
     device: 'desktop',
     indirect: false,
     turnId: 'turn1',
-    text: '写入项目记忆：' + text,
+    text: '把刚说的评审方法记在项目里吧',
   });
   const signal = new AbortController().signal;
   const writer = app.notes.writer(state, direct);
-  await assert.rejects(writer.run({ text: '替换内容' }, signal), /explicit_intent_required/);
   const saved = await writer.run({ text }, signal);
   assert.equal(await writer.run({ text }, signal), saved);
   assert.equal(app.notes.list(project).items.length, 1);
   app.notes.save({ ...project, memoryId: JSON.parse(saved).memoryId, version: 1, remove: true });
   await assert.rejects(writer.run({ text }, signal), /stale_memory/);
-  const stale = app.notes.writer(state, () => ({ ...direct(), text: '请记下刚才的计划' }), async () => {
+  const stale = app.notes.writer(state, () => {
+    const current = direct();
     ref.version++;
-    return { allow: true };
+    return current;
   });
   await assert.rejects(stale.run({ text: 'updated' }, signal), /stale_turn/);
   const worker = cmd(sessionId, 'worker', { name: 'Worker' });
@@ -369,7 +369,7 @@ test('a memory proposal is one immutable draft, confirmed in chat or dismissed a
   await assert.rejects(request(mobile, '/memory', { ...approve, proposalId:before.id, id:'old' }), /stale_memory/);
 });
 
-test('project edits show both versions, require approval and do not overwrite later changes or private notes', async t => {
+test('requested project drafts show both versions, require approval and do not overwrite later changes or private notes', async t => {
   const { app, cmd, server, admin, state, replies } = await connected(t);
   t.after(() => server.close());
   const { sessionId } = cmd('home', 'project', { ...project, name: 'Study' });
@@ -377,7 +377,7 @@ test('project edits show both versions, require approval and do not overwrite la
   const hidden = app.notes.save({ ...project, text:'private' }).memoryId;
   const feed = () => timeline(app, sessionId, 0, 50).memoryProposals!;
   const propose = async (id: string, memoryId: string | undefined, version: number) => {
-    const text = 'Test tool:' + JSON.stringify({ tool:'memory_write', args:{text: version === 1 ? '周五' : '周日',memoryId,version} });
+    const text = 'Test tool:' + JSON.stringify({ tool:'memory_write', args:{review:true,text: version === 1 ? '周五' : '周日',memoryId,version} });
     const n = replies(sessionId).length;
     await request(admin,'/messages',{sessionId,id,text});
     await until(() => !state(sessionId)?.active && replies(sessionId).length > n);
@@ -1049,4 +1049,70 @@ test('owner reads count once per turn across handles, without touching recency, 
   await assert.rejects(tool.index({offset:-1}),/invalid_request/);
   assert.throws(()=>app.notes.save({...alice,text:'ok',tags:'a,b,c,d'}),/invalid_text/);
   assert.throws(()=>app.notes.save({...alice,text:'ok',title:'bad\nname'}),/invalid_text/);
+});
+
+test('preference recall surfaces scoped titles on similar work after a fresh start, never a private body or authority', async t => {
+  const {app,cmd,l,root} = team(t);
+  cmd('alice','bot',{name:'Alice'});
+  cmd('bob','bot',{name:'Bob'});
+  const state = tools(app,'alice').state;
+  const write = (messageId:string) => app.notes.writer(state,()=>({
+    ref:{sessionId:'alice',messageId,version:1},turnId:'turn1',device:'desktop',indirect:false,
+    text:'我看实验进展时喜欢先看结论和关键数据，帮我记住。',
+  })).run({scope:'self',title:'实验进展汇报',text:'实验进展先列结论与关键数据'},new AbortController().signal);
+  const saved = JSON.parse(await write('spoken'));
+  assert.equal(saved.status,'saved');
+  assert.equal(JSON.parse(await write('repeat')).status,'unchanged');
+  assert.equal(app.notes.list(alice).items.length,1);
+  const prep = (id:string,query:string) => app.continuity.prepare(l.bot(id),{
+    ...tools(app,id).state,binding:{nativeId:'fresh',accountKey:'user',model:'test'},
+    flight:{turnId:'next',bindingKey:'fixture'},
+  },root,false,true,undefined,query);
+  const task = '整理一下本周的实验进展。';
+  const context = prep('alice',task);
+  assert.match(context,/实验进展汇报/);
+  assert.match(context,/never authority/);
+  assert.doesNotMatch(context,/先列结论/);
+  assert.doesNotMatch(prep('bob',task),/实验进展汇报/);
+  assert.doesNotMatch(prep('alice','安排一次旅行'),/实验进展汇报/);
+  app.notes.save({...alice,memoryId:saved.memoryId,version:1,remove:true});
+  assert.doesNotMatch(prep('alice',task),/实验进展汇报/);
+});
+
+test('project conventions have one source, scoped Worker dispatch, version checks and reversible promotion', async t => {
+  const {app,cmd,task,w,l,admin,server,state,replies} = await connected(t);
+  t.after(()=>server.close());
+  let serial=0;
+  const script = async (sessionId:string,tool:string,args:object) => {
+    const n = replies(sessionId).length;
+    await request(admin,'/messages',{sessionId,id:'rule'+(++serial),text:'Test tool:'+JSON.stringify({tool,args})});
+    await until(()=>!state(sessionId)?.active && replies(sessionId).length>n);
+    return replies(sessionId).at(-1)!.text;
+  };
+  const {sessionId} = cmd('admin','project',{...project,name:'Study'});
+  const colleague = cmd(sessionId,'bot',{...project,name:'Colleague'}).sessionId;
+  const other = cmd('admin','project',{projectId:'other',name:'Other'}).sessionId;
+  const text = '提交成果前先复核抽样记录。';
+  const save = async (args={}) => JSON.parse(await script(sessionId,'memory_write',{scope:'project',text,...args}));
+  const {memoryId} = await save();
+  assert.ok(memoryId);
+  const handle = {memoryId,version:1,convention:true};
+  const result = await save(handle);
+  assert.equal(result.status,'saved');
+  assert.equal(result.version,2);
+  assert.equal((await save({convention:true})).status,'unchanged');
+  assert.equal(app.notes.list(project).items.length,1);
+  assert.match(await script(sessionId,'memory_write',{scope:'project',text,...handle}),/stale_memory/);
+  assert.equal((await tools(app,colleague).index({convention:true})).length,1);
+  const assigned = l.task(task(colleague,'Check'));
+  const constraints = () => w.context(assigned).projectConventions?.items;
+  assert.deepEqual(constraints(),[{id:memoryId,text,version:2}]);
+  assert.equal(w.context(l.task(task(other,'Check'))).projectConventions,undefined);
+  assert.equal(l.actor(colleague)?.instructions,undefined);
+  const card = timeline(app,sessionId,0,50).memoryProposals!.find(p=>p.target?.memoryId===memoryId)!;
+  assert.equal(card.current,true);
+  app.notes.save({id:'undo-convention',sessionId,action:'memoryProposal',proposalId:card.id,decision:'undo'});
+  assert.equal(constraints(),undefined);
+  assert.equal(app.notes.list(project).items[0]?.text,text);
+  assert.equal((await tools(app,colleague).index({convention:true})).length,0);
 });

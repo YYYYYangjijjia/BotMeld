@@ -79,13 +79,13 @@ test('standing agreement is bound to the latest human input, shows a line diff a
     return replies('alice').at(-1)!.text;
   };
   const preference = '以后正式审阅文章时，都让三个引擎分别审阅一下。';
-  for (const [i, text] of ['这次让 Claude Code 审阅。', '我比较喜欢 Claude Code 给出的审稿意见。'].entries())
-    assert.match(await send('once' + i, text), /explicit_intent_required/);
+  assert.equal(JSON.parse(await send('draft','先把长期审阅方案列出来，我看看。')).status, 'pending');
+  cmd('alice','profileChange',{action:'dismiss',messageId:'draft',sourceVersion:1,version:1});
   assert.equal(l.bot('alice').delegation, 'keep this too');
   const updated = JSON.parse(await send('add', preference));
   assert.equal(updated.status, 'applied');
   assert.equal(l.bot('alice').delegation, 'keep this too\n' + preference);
-  const change = timeline(app, 'alice', 0, 50).profileChanges![0]!;
+  const change = timeline(app, 'alice', 0, 50).profileChanges!.find(c=>c.messageId==='add')!;
   assert.equal(change.replacement, preference);
   assert.equal(change.messageId, 'add');
   assert.equal(change.version, 2);
@@ -114,7 +114,7 @@ test('standing agreement is bound to the latest human input, shows a line diff a
   ]);
   assert.equal(outcomes.filter((x) => x.status === 'fulfilled').length, 1);
   assert.equal(l.bot('alice').delegation, 'keep this too');
-  assert.equal(timeline(app, 'alice', 0, 50).profileChanges![0]!.status, 'undone');
+  assert.equal(timeline(app, 'alice', 0, 50).profileChanges!.find(c=>c.messageId==='add')!.status, 'undone');
 });
 
 test('only one exact line can change. Proposals need a matching revision, source and human action', async (t) => {
@@ -127,28 +127,19 @@ test('only one exact line can change. Proposals need a matching revision, source
   const source = () => app.independent.direct(s);
   const args = { version: 1, field: 'instructions', previous: 'second' };
   const signal = new AbortController().signal;
-  const update = (verify?: () => Promise<{ allow: boolean }>) =>
-    app.work.preferences.tools(s, source, verify)[1]!.run;
-  await assert.rejects(update()({ ...args, memberId: 'other' }, signal), /unknown_field/);
-  await assert.rejects(update()({ ...args, field: 'write' }, signal), /invalid_option/);
-  await assert.rejects(update()({ ...args, previous: 'second part' }, signal), /stale_profile/);
-  await assert.rejects(update()({ ...args, replacement: 'new', remove:true }, signal), /explicit_intent_required/);
-  await assert.rejects(update()({ ...args, replacement: 'new\u202e' }, signal), /explicit_intent_required/);
-  await assert.rejects(update()({ ...args, replacement: 'api_key=test-value' }, signal), /explicit_intent_required/);
-  const rejected = app.work.preferences.tools(s, source, async (input) => {
-    assert.equal(input.utterance, 'delayed-start');
-    assert.equal(input.replacement, 'unrelated');
-    return {allow:false};
-  })[1]!;
-  await assert.rejects(rejected.run({...args, replacement:'unrelated'},signal), /explicit_intent_required/);
-  await assert.rejects(
-    update(() => Promise.resolve({ allow: false }))(args, signal),
-    /explicit_intent_required/,
-  );
-  const pending = await update(async () => assert.fail('explicit review must not infer consent'))(
+  const update = app.work.preferences.tools(s, source)[1]!.run;
+  await assert.rejects(update({ ...args, memberId: 'other' }, signal), /unknown_field/);
+  await assert.rejects(update({ ...args, field: 'write' }, signal), /invalid_option/);
+  await assert.rejects(update({ ...args, previous: 'second part' }, signal), /stale_profile/);
+  await assert.rejects(update({ ...args, replacement: 'new', remove:true }, signal), /invalid_request/);
+  await assert.rejects(update({ ...args, replacement: 'new\u202e' }, signal), /explicit_intent_required/);
+  await assert.rejects(update({ ...args, replacement: 'api_key=test-value' }, signal), /explicit_intent_required/);
+  const stale = app.work.preferences.tools(s, () => ({ ...source(), turnId:'another' }))[1]!;
+  await assert.rejects(stale.run(args, signal), /stale_turn/);
+  const pending = await update(
     { ...args, review: true }, signal,
   );
-  assert.equal(await update()(args, signal), pending);
+  assert.equal(await update(args, signal), pending);
   assert.equal(JSON.parse(pending).status, 'pending');
   assert.equal(l.bot('alice').instructions, 'first\nsecond');
   cmd('alice', 'profileChange', { version: 1, messageId: 'original', sourceVersion: 1, action: 'apply' });
@@ -185,7 +176,6 @@ for (const remove of [false, true]) {
       const update = app.work.preferences.tools(
         s,
         () => app.independent.direct(s),
-        async () => ({ allow: true }),
       )[1]!;
       await update.run(
         { version: 1, field: 'instructions', previous: 'second', remove },
