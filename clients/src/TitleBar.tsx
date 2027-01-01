@@ -48,22 +48,13 @@ const preference = 'botmeld.captionView';
 
 function useActivity() {
   const ui = useUI();
-  const { current, online, home, project, members, data, session, go, open, say } = ui;
+  const { current, online, home, project, members, data, session, go, open, say, memberActivity } = ui;
   const [choice, choose] = useState(() => localStorage.getItem(preference));
 
   const count = home.counts.total + (data.account?.manage ? (home.protectedServices?.pending ?? 0) : 0);
   const tasks = data.desk?.current ?? data.projectActivity?.current;
   const active = online
-    ? members.filter((m) => {
-        if (m.role !== 'worker' || m.archived || m.departure === 'left') return false;
-        if (!m.taskStatus)
-          return home.sessions.some((s) => s.id === m.sessionId && s.active?.phase === 'running');
-        if (m.waitingForJob) {
-          const job = tasks?.find((t) => t.taskId === m.taskId && t.workerId === m.id)?.backgroundJob;
-          return job?.status === 'running' && !job.wakeAt && !job.stopRequestedAt;
-        }
-        return m.taskStatus === 'running';
-      })
+    ? members.filter(m => m.role === 'worker' && m.departure !== 'left' && memberActivity(m).order === 1)
     : [];
   const busy = online && (!!session?.active || !!active.length);
   // Follow live work by default. Only persistent views survive an app restart,

@@ -43,7 +43,6 @@ import {
   issueText,
   memberName,
   openTask,
-  status,
   taskStatusLabel,
   teamBots,
   useAction,
@@ -229,7 +228,7 @@ function Header({ toggleLeft, toggleRight, panelOpen }: PaneControls) {
   const m = current!;
   const worker = m.role === 'worker';
   const assistant = isCompanion(m);
-  const state = status(m, session);
+  const {status: state, order, idle} = ui.memberActivity(m);
   const { busy, run } = useAction();
   const profile = () => open({ kind: 'profile', member: m });
   const controls = (
@@ -285,6 +284,7 @@ function Header({ toggleLeft, toggleRight, panelOpen }: PaneControls) {
             >
               <Avatar
                 member={m}
+                activityOrder={order}
                 size={worker ? 29 : assistant && ambient ? 50 : 43}
                 mood={session?.paused || m.archived ? 'paused' : undefined}
               />
@@ -300,10 +300,10 @@ function Header({ toggleLeft, toggleRight, panelOpen }: PaneControls) {
         {m.quick && <EngineButton />}
         <div className="route-line">
           {project && assistant && <ProjectRoute key={project.id} project={project} />}
-          {(worker || (state !== tr('空闲') && !session?.recovery && !session?.review)) && !m.quick && (
+          {(worker || (!idle && !session?.recovery && !session?.review)) && !m.quick && (
             tracked ? <button className="state link" onClick={() => openTask(ui,tracked)}>{state}</button> :
             <small className="state" role="status">
-              <i className={m.needsHuman ? 'ask' : 'ok'} />
+              {order < 2 && <i className={order === 0 ? 'ask' : 'ok'} />}
               {worker ? 'Worker · ' : ''}
               {state}
             </small>

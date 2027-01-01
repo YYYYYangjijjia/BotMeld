@@ -9,7 +9,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { PanelLeft, RefreshCw, X } from 'lucide-react';
 import { botFor, Client, type Data } from './client.ts';
-import { Context, hasConversationRail, themes, type Sheet, type Theme, useUI } from './context.ts';
+import { Context, hasConversationRail, activityLookup, themes, type Sheet, type Theme, useUI } from './context.ts';
 import { explain } from './errors.ts';
 import { IOSUpdateNotice } from './IOSUpdate.tsx';
 import { Connect } from './Connect.tsx';
@@ -164,6 +164,8 @@ function Workspace(props: Props) {
     current?.scope.kind === 'project' ? home.projects.find((p) => p.id === current.scope.id) : undefined;
   const bot = current && botFor(current, home);
   const session = home.sessions.find((s) => s.id === data.selected);
+  const currentTasks = data.desk?.current ?? data.projectActivity?.current;
+  const memberActivity = useMemo(() => activityLookup(members, home.sessions, currentTasks), [members, home.sessions, currentTasks]);
   const [panelDialog, fromPanel] = useState(false);
   const [stack, stackTo] = useState<Sheet[]>([]);
   const [toast, say] = useState('');
@@ -338,6 +340,7 @@ function Workspace(props: Props) {
     } : undefined,
     api,
     members,
+    memberActivity,
     current,
     project,
     bot,

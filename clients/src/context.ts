@@ -152,6 +152,7 @@ type Workspace = {
   bot?: Member;
   session?: Session;
   members: Member[];
+  memberActivity: ReturnType<typeof activityLookup>;
   tasks: Task[];
   // Display only. Actions always resolve against data.desk and the live workspace.
   panelPreview?: Pick<Desk, 'current' | 'history'> & {
@@ -313,21 +314,77 @@ export function taskStatusLabel(t: Task) {
     return t.backgroundJob.wakeAt ? tr('定时等待') : tr('等待后台结果');
   return taskLabels[t.status];
 }
-export function status(m: Member, s?: Session) {
-  if (m.archived) return tr('已归档');
-  if (m.nativeAway) return tr('已交给原生端');
-  if (m.checkingResult) return tr('负责人核查中');
-  if (m.taskStatus === 'needs_check') return tr('查看异常');
-  const notice = s && recoveryNotice(s, m.provider);
-  if (notice) return notice.short;
-  if (m.needsHuman) return tr('等你回复');
-  if (m.waitingForJob) return tr('等待后台结果');
-  if (m.taskStatus && m.taskStatus !== 'running') return taskLabels[m.taskStatus];
-  if (s?.paused) return tr('已暂停');
-  if (s?.waiting) return tr('排队中');
-  if (s?.active?.phase === 'starting') return s.bound ? tr('正在恢复会话') : tr('正在启动');
-  if (s?.active) return s.active.phase === 'stopping' ? tr('停止中') : tr('处理中');
-  return s?.queue.length ? tr('待投递') : m.busy ? tr('处理中') : tr('空闲');
+// In priority order, show attention, execution, pending work and inactive members.
+// Member.busy protects assignment and archiving even when delivery is blocked.
+export type Activity = { order: 0 | 1 | 2 | 3; status: string; idle?: true };
+function activity(m?: Member, task?: Task, s?: Session): Activity {
+  const state = m?.taskStatus ?? task?.status;
+  if (m?.archived) return {order:3, status:tr('已归档')};
+  if (m?.nativeAway) return {order:3, status:tr('已交给原生端')};
+  if (m?.checkingResult) return {order:2, status:tr('负责人核查中')};
+  const notice = s && recoveryNotice(s, m?.provider);
+  if (notice) return {
+    order: notice.attention ? 0 : s?.recovery?.status === 'running' ? 1 : 2,
+    status: notice.short,
+  };
+  if (task?.dispatchIssue) return {order:0, status:tr('等待引擎重试')};
+  if (state === 'needs_check') return {order:0, status:tr('待检查')};
+  if (m?.needsHuman || task?.attention) return {order:0, status:tr('等你回复')};
+  if (state === 'paused' || s?.paused) return {order:3, status:tr('已暂停')};
+  if (m?.waitingForJob || (state === 'waiting' && task?.backgroundJob)) {
+    const job = task?.backgroundJob;
+    if (job?.wakeAt) return {order:2, status:tr('定时等待')};
+    return job?.status === 'running' && !job.stopRequestedAt
+      ? {order:1, status:tr('后台执行')}
+      : {order:2, status:tr('等待后台结果')};
+  }
+  if (state && state !== 'running')
+    return {order: state === 'accepted' || state === 'cancelled' ? 3 : 2, status:taskLabels[state]};
+  if (s?.waiting) return {order:2, status:tr('排队中')};
+  if (s?.active?.phase === 'starting') return {order:2, status:s.bound ? tr('正在恢复会话') : tr('正在启动')};
+  if (s?.active?.phase === 'stopping') return {order:2, status:tr('停止中')};
+  if (s?.active) return {order:1, status:m?.role === 'worker' ? tr('运行中') : tr('处理中')};
+  if (s?.queue.length) return {order:2, status:tr('待投递')};
+  // A desk-only executor may lack a local session. When available, the
+  // session can already be between turns while a task still says running.
+  if (state === 'running') return s ? {order:2, status:tr('待处理')} : {order:1, status:tr('运行中')};
+  if (m?.busy && m.role === 'bot') return {order:1, status:tr('处理中')};
+  if (m?.busy && !s) return {order:2, status:tr('待处理')};
+  return {order:3, status:tr('空闲'), idle:true};
+}
+export function activityLookup(members: Member[], sessions: Session[], current?: Task[]) {
+  const byId = new Map(members.map(m => [m.id, m]));
+  const bySession = new Map(sessions.map(s => [s.id, s]));
+  const tasks = new Map(current?.map(t => [t.taskId, t]));
+  return (member?: Member, task?: Task) => {
+    const m = member ? byId.get(member.id) ?? member : task?.executor && byId.get(task.executor.id);
+    if (task && m?.taskId && task.taskId !== m.taskId) return activity(undefined, task);
+    return activity(m, task ?? (m?.taskId ? tasks.get(m.taskId) : undefined), m && bySession.get(m.sessionId));
+  };
+}
+export function workerRows(members: Member[], memberActivity: Workspace['memberActivity'], desk?: Desk, managerId?: string) {
+  const tasks = new Map([...(desk?.current ?? []), ...(desk?.history ?? [])].map(t => [t.taskId, t]));
+  const lastActive = new Map<string, number>();
+  for (const t of tasks.values()) {
+    if (t.workerId && !t.stale)
+      lastActive.set(t.workerId, Math.max(lastActive.get(t.workerId) ?? 0, t.updatedAt));
+  }
+  return members.flatMap(m => {
+    if (m.role !== 'worker' || m.archived || (managerId && (m.managerId ?? m.creatorId) !== managerId)) return [];
+    const task = m.taskId ? tasks.get(m.taskId) : undefined;
+    const state = memberActivity(m, task);
+    if (state.order === 3 && (m.temporary || m.routineId) && !m.pinned) return [];
+    const at = Math.max(lastActive.get(m.id) ?? 0, m.recent?.at ?? 0);
+    return [{ m, ...state, at, task }];
+  }).sort((a, b) => a.order - b.order || b.at - a.at);
+}
+export function workerSummary(rows: Activity[]): Activity {
+  if (!rows.length) return {order:3, status:tr('暂无 Worker')};
+  const active = rows.filter(w => w.order === 1).length;
+  const pending = rows.filter(w => w.order === 0).length;
+  if (pending) return {order:0, status:tr('{0} 个活跃', active) + ' · ' + tr('待处理 {0}', pending)};
+  if (rows.every(w => w.idle)) return {order:3, status:tr('{0} 个空闲', rows.length)};
+  return {order:active ? 1 : 2, status:tr('{0} 个活跃', active)};
 }
 export function ref(m: Message): Ref {
   return { messageId: m.id, version: m.version };
@@ -354,24 +411,14 @@ export function requestOrigin(home: Home, issue: Issue) {
     : path.length === 2 && executor?.role === 'worker' ? tr('直属 Worker') : tr('委派协作');
   return {label, path, chain:path.map(id => memberName(home,id)).join(' → ')};
 }
-export function workerPriority(worker?: Member, task?: Task) {
-  const status = task?.status ?? worker?.taskStatus;
-  if (worker?.needsHuman || task?.attention || status === 'needs_check') return 0;
-  if (status === 'paused') return 2;
-  return worker?.busy || worker?.waitingForJob || status === 'running' ||
-    (task && !['accepted','cancelled'].includes(status ?? '')) ? 1 : 2;
-}
-export function delegatedStatus(task: Task, worker?: Member) {
-  return workerPriority(worker,task) === 0 ? tr('待检查') : taskStatusLabel(task);
-}
 // Only the selected Bot's desk has a meaningful "related" flag. A project
 // overview includes other members' assignments and is not a delegation chain.
-export function delegatedWorkers(bot: Member, members: Member[], desk?: Desk) {
+export function delegatedWorkers(bot: Member, members: Member[], desk?: Desk, memberActivity: Workspace['memberActivity'] = activity) {
   if (!desk || desk.botId !== bot.id) return [];
   const roster = new Map(members.map(m => [m.id, m]));
   const seen = new Set<string>();
   return desk.current.filter(t => t.related && !t.stale && t.executor && t.ownerId !== bot.id)
-    .sort((a,b) => workerPriority(roster.get(a.executor!.id),a) - workerPriority(roster.get(b.executor!.id),b)
+    .sort((a,b) => memberActivity(roster.get(a.executor!.id),a).order - memberActivity(roster.get(b.executor!.id),b).order
       || b.updatedAt - a.updatedAt)
     .filter(t => {
       const id = t.executor!.id, worker = roster.get(id);

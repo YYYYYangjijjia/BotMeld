@@ -33,7 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { providerName, type Member, type Task } from './api.ts';
-import { botSchedules, delegatedWorkers, delegatedStatus, caption, hasMatters, hasWorkerNotes, hasWorkspace, memberName, openTask, projectTabs, status, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
+import { botSchedules, delegatedWorkers, workerRows, caption, hasMatters, hasWorkerNotes, hasWorkspace, memberName, openTask, projectTabs, taskStatusLabel, teamBots, teamViewFor, type Panel, useUI } from './context.ts';
 import { TextChevron, Avatar, Badge, Empty, Icon, ProjectIcon, Row, Time } from './shared.tsx';
 import { IssueRow } from './Questions.tsx';
 import { useProjectBots } from './directoryOrder.ts';
@@ -229,8 +229,8 @@ function ScheduleEntry() {
 
 function Overview({ read }: { read: (t: Task) => void }) {
   const ui = useUI();
-  const { home, project, bot, current, show, open, data, tasks } = ui;
-  const delegated = bot ? delegatedWorkers(bot, home.members, data.desk) : [];
+  const { home, project, bot, current, show, open, data, tasks, memberActivity } = ui;
+  const delegated = bot ? delegatedWorkers(bot, home.members, data.desk, memberActivity) : [];
   const currentTasks = (data.desk ?? data.projectActivity ?? ui.panelPreview)?.current ?? [];
   const files = tasks.filter((t) => t.report).slice(0, 3);
   const active = tasks.toSorted((a, b) => b.updatedAt - a.updatedAt).slice(0, 4);
@@ -248,7 +248,7 @@ function Overview({ read }: { read: (t: Task) => void }) {
           {delegated.map(t => (
             <button key={t.taskId} onClick={() => open({kind:'task', botId:bot.id, taskId:t.taskId})}>
               <span>
-                <b className="clip">{t.executor!.name} · {delegatedStatus(t, home.members.find(m => m.id === t.executor!.id))}</b>
+                <b className="clip">{t.executor!.name} · {memberActivity(undefined, t).status}</b>
                 <small>{tr('负责人 · {0}', memberName(home, t.ownerId))}</small>
               </span>
               <span>{t.title}</span>
@@ -334,8 +334,8 @@ function Overview({ read }: { read: (t: Task) => void }) {
 }
 
 function Seat({ m }: { m: Member }) {
-  const { data, go, home, open, showBot } = useUI();
-  const s = home.sessions.find((v) => v.id === m.sessionId);
+  const { data, go, open, showBot, memberActivity } = useUI();
+  const activity = memberActivity(m);
   return (
     <div className={'seat' + (data.selected === m.sessionId ? ' active' : '')}>
       <button
@@ -347,7 +347,7 @@ function Seat({ m }: { m: Member }) {
         }}
       >
         {m.pinned && <Pin className="pinned" size={12} />}
-        <Avatar member={m} size={m.role === 'worker' ? 43 : 48} />
+        <Avatar member={m} activityOrder={activity.order} size={m.role === 'worker' ? 43 : 48} />
         <strong className="clip">{m.name}</strong>
         <small className="clip">
           {m.role === 'worker' && m.creatorId && !m.title
@@ -356,10 +356,10 @@ function Seat({ m }: { m: Member }) {
         </small>
         <small
           className={
-            m.needsHuman ? 'caution' : m.busy && (!m.taskStatus || m.taskStatus === 'running') ? 'live' : ''
+            activity.order === 0 ? 'caution' : activity.order === 1 ? 'live' : ''
           }
         >
-          {status(m, s)}
+          {activity.status}
         </small>
       </button>
       {m.role === 'bot' && (
@@ -483,12 +483,12 @@ function People({ mode, setMode }: {
   );
 }
 function WorkList({ half, expand, children }: { half: boolean; expand: () => void; children?: ReactNode }) {
-  const { phone, data, bot, project, home, open, showProject, go, panelPreview } = useUI();
+  const { phone, data, bot, project, home, open, showProject, go, panelPreview, memberActivity } = useUI();
   const rows = data.desk ?? data.projectActivity ?? panelPreview;
   const [scope, choose] = useState('all');
   const desk = data.desk;
   const roster = useRoster();
-  const workers = roster.filter((m) => m.role === 'worker' && !isTemporary(m) && !m.archived);
+  const workers = !project && bot && !half ? workerRows(roster.filter(m => !isTemporary(m)), memberActivity, desk) : [];
   const projects = desk?.directory.projects.filter(d => d.mode !== 'none') ?? panelPreview?.projects ?? [];
   const relatedProjects =
     !bot || project
@@ -564,12 +564,12 @@ function WorkList({ half, expand, children }: { half: boolean; expand: () => voi
               </button>
             }
           >
-            {workers.map((m) => (
+            {workers.map(({m, order, status}) => (
               <Row
                 key={m.id}
-                lead={<Avatar member={m} size={29} />}
+                lead={<Avatar member={m} activityOrder={order} size={29} />}
                 titleText={m.name}
-                tail={<small>{status(m)}</small>}
+                tail={<small>{status}</small>}
                 onClick={() => go(m.sessionId)}
               />
             ))}

@@ -32,7 +32,7 @@ import {
 import type { Member, Project, Prop } from './api.ts';
 import { imageFor, missingImage, pets, type Mood } from './portraits.ts';
 import { paletteRail } from './paletteRail.ts';
-import { themes as builtins, useUI } from './context.ts';
+import { type Activity, themes as builtins, useUI } from './context.ts';
 
 // The serving engine owns the quota, even when it offers another engine's models.
 type EngineKey = NonNullable<Member['provider']> | 'codex';
@@ -113,12 +113,13 @@ export function Logo({ markSize = 25, wordHeight = 16.5 }: { markSize?: number; 
     </span>
   );
 }
-type AvatarProps = { member?: Member; missingRole?: 'bot' | 'worker'; pet?: Member['pet']; size?: number; mood?: Mood; prop?: Prop };
-export function memberMood(member?: Member): Mood {
-  if (member?.needsHuman) return 'asking';
+type AvatarProps = { member?: Member; missingRole?: 'bot' | 'worker'; pet?: Member['pet']; size?: number; mood?: Mood; activityOrder?: Activity['order']; prop?: Prop };
+export function memberMood(member?: Member, order?: Activity['order']): Mood {
+  if (member?.needsHuman || order === 0) return 'asking';
   if (member?.archived || member?.taskStatus === 'paused' || member?.taskStatus === 'pausing')
     return 'paused';
   if (member?.taskStatus === 'submitted' || member?.taskStatus === 'accepted') return 'done';
+  if (member?.role === 'worker') return (order === undefined ? member.taskStatus === 'running' : order === 1) ? 'working' : 'idle';
   return member?.busy ? 'working' : 'idle';
 }
 export const Avatar = memo(function Avatar({
@@ -126,7 +127,8 @@ export const Avatar = memo(function Avatar({
   pet = member?.pet,
   missingRole = 'bot',
   size = 32,
-  mood = memberMood(member),
+  activityOrder,
+  mood = memberMood(member, activityOrder),
   prop = member?.role === 'worker' ? (member.displayTool ?? member.tool ?? 'none') : undefined,
 }: AvatarProps) {
   const {kind, color, item, itemColor, itemFollow} = pet ?? {};

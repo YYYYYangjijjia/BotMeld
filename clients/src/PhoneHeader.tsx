@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, Ellipsis, HardDrive, Search, Settings2 } from 'lucide-react';
 import { providerName, type Member } from './api.ts';
-import { caption, hasConversationRail, requestOrigin, status, useUI } from './context.ts';
+import { caption, hasConversationRail, requestOrigin, useUI } from './context.ts';
 import { Avatar, EngineIcon, Icon } from './shared.tsx';
 import { tr } from './locale.ts';
 import { chatTitle } from './quick.ts';
@@ -36,8 +36,9 @@ export function Balance({ provider, pct, model, usageOnly }: {
 export function PhoneHeader({ m, route, controls }: {
   m: Member; route: ReactNode; controls: ReactNode;
 }) {
-  const { home, open, openRail, session, pending, data, client, online, showOffline, navigateBack } = useUI();
+  const { home, open, openRail, session, pending, memberActivity, data, client, online, showOffline, navigateBack } = useUI();
   const rail = hasConversationRail(home, m);
+  const activity = memberActivity(m);
   const bot = m.role === 'bot' && rail;
   const menu = useRef<HTMLDialogElement>(null);
   const [visible, show] = useState(false);
@@ -80,7 +81,7 @@ export function PhoneHeader({ m, route, controls }: {
   };
   const streaming = data.timeline?.messages.at(-1)?.status === 'streaming';
   const mood = showOffline || session?.paused || m.archived || pct === 0 || exhausted ? 'paused' :
-    issue ? 'asking' : streaming ? 'done' : session?.active ? 'working' : 'idle';
+    issue || activity.order === 0 ? 'asking' : streaming ? 'done' : activity.order === 1 ? 'working' : 'idle';
   return (
     <header className={'chat-head conversation-head phone-head' + (bot ? ' pet-head' : '')}>
       <div className="head-tools">
@@ -94,7 +95,7 @@ export function PhoneHeader({ m, route, controls }: {
       </div>
       <div className="identity">
         <h1 className="chat-name">
-          <button className="who" aria-description={caption(m) + ' · ' + status(m, session)}
+          <button className="who" aria-description={caption(m) + ' · ' + activity.status}
             aria-label={rail ? tr('查看 ') + m.name + tr(' 的工作') : tr('管理 ') + chatTitle(m)}
             onPointerDown={e => {
               cancel(); held.current = false;
@@ -112,7 +113,7 @@ export function PhoneHeader({ m, route, controls }: {
           </button>
         </h1>
         {bot && route && <div className="route-line">{route}</div>}
-        {m.role === 'worker' && <small className="clip">{status(m, session)}</small>}
+        {m.role === 'worker' && <small className="clip">{activity.status}</small>}
       </div>
       <div className="head-tools">
         <Balance provider={m.provider} model={modelName} pct={!showOffline && exhausted ? 0 : pct} />
