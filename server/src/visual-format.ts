@@ -47,6 +47,8 @@ export type Colors = {
   paper: string;
   ground: string;
   user: string;
+  code?: string;
+  glow?: string;
 };
 export type Pack = {
   format: 1;
@@ -65,7 +67,13 @@ export type FileRef = {
   hash: string;
   bytes: number;
 };
-export type Notice = { format: 1; revision: string; received: boolean };
+export type CatalogNotice = { format: 1; revision: string; received: boolean };
+export type WorkshopNotice = {
+  selection?: { key: string; theme: string };
+  preview?: { key: string; sessionId: string };
+  catalog?: CatalogNotice;
+};
+export type Notice = CatalogNotice & { workshop?: WorkshopNotice };
 export type Manifest = Notice & { files: FileRef[] };
 export const byteLimit = 384 * 1024;
 export const size = (text: string) => new TextEncoder().encode(text).byteLength;
@@ -152,7 +160,7 @@ function luminance(hex: string) {
     .map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
   return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
 }
-function validate(p: unknown): asserts p is Pack {
+export function validatePack(p: unknown): asserts p is Pack {
   const common = ['id', 'version', 'format', 'type', 'label', 'target'];
   fields(p, [...common, 'shape', 'light', 'dark', 'motion', 'layers', 'workerLayers', 'color']);
   switch (p.type) {
@@ -160,13 +168,19 @@ function validate(p: unknown): asserts p is Pack {
       fields(p, [...common, 'light', 'dark']);
       for (const [i, c] of [p.light, p.dark].entries()) {
         const keys = ['accent', 'soft', 'ground', 'paper', 'user'];
-        fields(c, keys);
+        fields(c, [...keys, 'code', 'glow']);
+        requireValid(c.glow === undefined || color(c.glow));
+        requireValid(c.code === undefined || color(c.code));
         requireValid(keys.every((k) => color(c[k])));
         // The base palette supplies fixed light/dark inks for copy and buttons.
         const accent = luminance(c.accent as string);
         requireValid(i === 0 ? accent <= 0.18 : accent >= 0.25);
         for (const k of keys.slice(1)) {
           const background = luminance(c[k] as string);
+          if (c.code !== undefined) {
+            const ink = luminance(c.code as string);
+            requireValid((Math.max(background, ink) + 0.05) / (Math.min(background, ink) + 0.05) >= 4.5);
+          }
           requireValid(i === 0 ? background >= 0.55 : background <= 0.11);
           requireValid((Math.max(background, accent) + 0.05) / (Math.min(background, accent) + 0.05) >= 3);
         }
@@ -247,7 +261,7 @@ export function validateCatalog(
     extras = new Set(items),
     targets = new Set<string>();
   for (const p of input) {
-    validate(p);
+    validatePack(p);
     requireValid(!ids.has(p.id) && size(JSON.stringify(p)) <= 32768);
     ids.add(p.id);
     if (p.target !== undefined) {

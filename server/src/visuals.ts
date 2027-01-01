@@ -1,7 +1,15 @@
 import { openSync, fstatSync, readFileSync, closeSync, constants } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { byteLimit, manifestData, size, validateCatalog, type Notice } from './visual-format.ts';
+import {
+  byteLimit,
+  manifestData,
+  size,
+  validateCatalog,
+  type Pack,
+  type Notice,
+  type WorkshopNotice,
+} from './visual-format.ts';
 import { accessories, companions, petCatalog, type Accessory } from './work/companions.ts';
 import { digest, Fault, record } from './common.ts';
 import type { Store } from './store.ts';
@@ -45,27 +53,71 @@ function catalog(input: unknown) {
   };
 }
 
-// A process has one read-only distribution, just like the bundled companions.
-// Device receipts belong to the workspace, never to the distribution.
+export type Edition = { pack: Pack; prior?: Pack; owner?: string; disabled?: boolean };
+export type Personal = Omit<WorkshopNotice, 'catalog'> & {
+  themes: Edition[];
+  drafts: { pack: Pack; sessionId: string }[];
+};
+export const personalKey = (device: string) => 'visual_device:' + device;
+export const sharedKey = 'visual_shared';
+export function stored<T>(store: Store, key: string, fallback: T): T {
+  const row = store.db.prepare('SELECT value FROM meta WHERE key=?').get(key);
+  return row ? JSON.parse(String(row.value)) : fallback;
+}
+export function persist(store: Store, key: string, value: unknown) {
+  store.db.prepare('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)').run(key, JSON.stringify(value));
+}
+export function editions(store: Store) {
+  return stored<Edition[]>(store, sharedKey, []);
+}
+export function personal(store: Store, device: string) {
+  return stored<Personal>(store, personalKey(device), { themes: [], drafts: [] });
+}
+export const enabled = (list: Edition[]) => list.filter((x) => !x.disabled).map((x) => x.pack);
+export function distribution(store: Store) {
+  return stored<Pack[]>(store, 'visual_distribution', []);
+}
+
+// Format 1 clients before 0.11 reject extra fields. Keep their manifest byte-compatible.
+function legacy(p: Pack): Pack {
+  if (p.type !== 'theme') return p;
+  const colors = ({ code, glow, ...base }: typeof p.light) => base;
+  return { ...p, light: colors(p.light), dark: colors(p.dark) };
+}
 export let studio = catalog([]);
+let full = studio;
+let devices = new Map<string, { view: typeof studio; notice: WorkshopNotice }>();
+export function invalidateVisualDevice(device: string) {
+  devices.delete(device);
+}
+export function visualTransaction<T>(store: Store, fn: () => T): T {
+  const before = { studio, full, devices };
+  try {
+    return store.transaction(fn);
+  } catch (e) {
+    ({ studio, full, devices } = before);
+    throw e;
+  }
+}
 export function publishVisuals(store: Store, input: unknown) {
-  const next = catalog(input);
+  validateCatalog(input, petCatalog.kinds, petCatalog.items);
+  const merged = [...input, ...enabled(editions(store))];
+  const next = catalog(merged);
+  const compatible = catalog(merged.map(legacy));
   const old = store.db.prepare("SELECT value FROM meta WHERE key='visual_revision'").get()?.value;
-  if (old !== next.revision && (old || next.files.length)) {
-    store.transaction(() => {
+  visualTransaction(store, () => {
+    if (old !== next.revision && (old || next.files.length)) {
       store.db
         .prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('visual_revision',?)")
         .run(next.revision);
-      store.db
-        .prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('visual_collection',?)")
-        .run(JSON.stringify(input));
-      store.append('server', {
-        type: 'session.visuals',
-        revision: next.revision,
-      });
-    });
-  }
-  studio = next;
+      persist(store, 'visual_collection', merged);
+      store.append('server', { type: 'session.visuals', revision: next.revision });
+    }
+    persist(store, 'visual_distribution', input);
+    studio = compatible;
+    full = next;
+    devices = new Map();
+  });
 }
 export function watchVisuals(
   store: Store,
@@ -73,10 +125,13 @@ export function watchVisuals(
 ) {
   // A damaged or missing replacement must not erase the last good catalog on restart.
   const previous = store.db.prepare("SELECT value FROM meta WHERE key='visual_collection'").get()?.value;
-  studio = catalog([]);
+  studio = full = catalog([]);
+  devices.clear();
   if (typeof previous === 'string') {
     try {
-      studio = catalog(JSON.parse(previous));
+      const active = JSON.parse(previous);
+      full = catalog(active);
+      studio = catalog(active.map(legacy));
     } catch {
       console.warn('Stored visual catalog is invalid. Using the built-in collection.');
     }
@@ -108,28 +163,58 @@ export function watchVisuals(
   return () => clearInterval(timer);
 }
 const receipt = (device: string) => 'visual_receipt:' + device;
+function deviceCatalog(store: Store, device: string) {
+  const cached = devices.get(device);
+  if (cached) return cached;
+  const { themes, selection, preview } = personal(store, device);
+  const extra = enabled(themes);
+  const view = extra.length ? catalog([...full.files.map((f) => JSON.parse(f.text)), ...extra]) : full;
+  const entry = { view, notice: { selection, preview } };
+  devices.set(device, entry);
+  return entry;
+}
 export function visualManifest(store: Store, device: string): Notice {
+  const { view, notice } = deviceCatalog(store, device);
+  const last = store.db.prepare('SELECT value FROM meta WHERE key=?').get(receipt(device))?.value;
   const received =
     (!studio.refs.length && !store.db.prepare("SELECT 1 FROM meta WHERE key='visual_revision'").get()) ||
-    store.db.prepare('SELECT value FROM meta WHERE key=?').get(receipt(device))?.value === studio.revision;
-  return { format: 1, revision: studio.revision, received };
+    last === studio.revision;
+  return {
+    format: 1,
+    revision: studio.revision,
+    received,
+    workshop: {
+      ...notice,
+      ...(view.revision !== studio.revision && {
+        catalog: { format: 1, revision: view.revision, received: last === view.revision },
+      }),
+    },
+  };
 }
-export function visualFiles(revision: string | null) {
-  if (revision !== studio.revision) throw new Fault('stale_visual', 409);
-  return { files: studio.refs };
+export function visualFiles(revision: string | null, store?: Store, device?: string) {
+  if (revision === studio.revision) return { files: studio.refs };
+  const current = store && device && deviceCatalog(store, device).view;
+  if (!current || revision !== current.revision) throw new Fault('stale_visual', 409);
+  return { files: current.refs };
 }
-export function readVisual(id: string | null, hash: string | null) {
-  const file = studio.files.find((f) => f.id === id && f.hash === hash);
+export function readVisual(id: string | null, hash: string | null, store?: Store, device?: string) {
+  const matches = (f: (typeof studio.files)[number]) => f.id === id && f.hash === hash;
+  const file =
+    studio.files.find(matches) ?? (store && device && deviceCatalog(store, device).view.files.find(matches));
   if (!file) throw new Fault('stale_visual', 409);
   return { text: file.text };
 }
 export function acknowledgeVisuals(store: Store, device: string, input: unknown) {
-  if (!record(input) || Object.keys(input).length !== 1 || input.revision !== studio.revision)
+  if (
+    !record(input) ||
+    Object.keys(input).length !== 1 ||
+    (input.revision !== studio.revision && input.revision !== deviceCatalog(store, device).view.revision)
+  )
     throw new Fault('stale_visual', 409);
   store.db
     .prepare(
       'INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value!=excluded.value',
     )
-    .run(receipt(device), studio.revision);
-  return { revision: studio.revision };
+    .run(receipt(device), input.revision);
+  return { revision: input.revision };
 }

@@ -6,6 +6,7 @@ import type { State } from '../store.ts';
 import { actions, fields, localId, oneOf, positive, sameScope, tools, type Member, type Scope } from './model.ts';
 import { categories, conditions, importance, urgency, needs } from './tags.ts';
 import { routineActions } from './routines.ts';
+import { visualWorkshop, visualActions } from '../visual-workshop.ts';
 import { studio } from '../visuals.ts';
 import { petInput } from './companions.ts';
 import type { WorkService } from './service.ts';
@@ -182,6 +183,18 @@ export function workTools(
           itemColor: '#RRGGBB', itemFollow: 'Use instead of itemColor. True follows coat, false resets accessory tint.',
         };
       },
+    ), localTool(
+      'visual_pack',
+      'Design and install editable avatars, matching Workers, accessories, motion and device themes. spec gives complete templates. preview only stages, apply validates + saves + applies immediately on a direct request. No extra confirmation. Themes default to the requesting device. Distinguish scheduled selection from device receipt. On invalid fields correct and retry; on stale_visual read first. For ID conflicts fork with a fresh pack- ID.',
+      {action:options(visualActions),key,id:str('Pack ID. Read or apply a staged draft or installed pack.'),
+        memberId:str('Default yourself. Lead may target a project Bot.'),
+        pack:{type:'object',description:'One complete format 1 object from spec. Increment version for an update.'},
+        pet:{...petInput,required:[],description:'apply only, existing pet changes without a pack.'},
+        version:{type:'integer',minimum:1,description:'Current version for disable/restore.'},
+        shared:{type:'boolean',description:'Publish a new theme to other devices only on request.'},
+        draft:{type:'boolean',description:'Set false to ignore staged previews.'},
+        theme:{type:'boolean',description:'undo the last device theme instead of the outfit.'}},
+      ['action'],a=>{const turnId=current();requireInteractive(turnId);return visualWorkshop(work,a,{member:m,turnId})}
     )] : []),
     localTool('board_directory','Inspect current project responsibilities, subscriptions and incidents before choosing a matching role. Other members’ private instructions are omitted. Review your own until conditions during relevant work, without polling.',
       search,[],a=>work.board.directory(m,boardScope(a),a.query===undefined?undefined:String(a.query))),

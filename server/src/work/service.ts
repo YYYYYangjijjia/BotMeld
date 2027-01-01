@@ -203,6 +203,14 @@ export class WorkService {
     return target;
   }
 
+  visualTarget(actor: Member, turnId: string, memberId: unknown) {
+    const target = memberId===actor.id ? actor : this.configurationTarget(actor,turnId,memberId);
+    if (target===actor) this.directInstruction(actor,turnId);
+    else this.requireModelIdle(target);
+    if (this.decisions.ownerAway?.(target.sessionId)) throw new Fault('native_away',409);
+    return target;
+  }
+
   botProfile(sessionId: string, turnId: string, memberId: unknown) {
     const m = this.configurationTarget(this.actor(sessionId),turnId,memberId);
     return {memberId:m.id, name:m.name, matterTracking:tracksMatters(m), profileVersion:m.profileVersion ?? 1, title:m.title ?? '',

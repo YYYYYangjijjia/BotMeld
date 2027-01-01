@@ -1,3 +1,4 @@
+import { visualWorkshop } from './visual-workshop.ts';
 import { acknowledgeVisuals, readVisual, visualFiles } from './visuals.ts';
 import { homedir } from 'node:os';
 import { hostFiles, pairedOwner } from './host-files.ts';
@@ -154,8 +155,8 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       if(pathname==='/v1/connections'&&app.work.connections)return json(response,200,app.work.connections.page(Object.fromEntries(searchParams)));
       if (pathname === '/v1/visuals') {
         if (searchParams.has('revision') && searchParams.size === 1)
-          return json(response, 200, visualFiles(searchParams.get('revision')));
-        return json(response, 200, readVisual(searchParams.get('id'), searchParams.get('hash')));
+          return json(response, 200, visualFiles(searchParams.get('revision'), app.store, peer.id));
+        return json(response, 200, readVisual(searchParams.get('id'), searchParams.get('hash'), app.store, peer.id));
       }
       if (pathname === '/v1/presets') return json(response,200,app.presets.read());
       if (pathname === '/v1/harness' && app.harness)
@@ -442,6 +443,8 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         if (pathname === '/v1/directories' && app.directories) return record(data) && data.kind === 'root'
           ? app.directories.manage(data, peer)
           : app.directories.save(data, peer);
+        if (pathname === '/v1/visuals' && record(data) && 'action' in data)
+          return visualWorkshop(app.work, data, recheck().id);
         if (pathname === '/v1/visuals') return acknowledgeVisuals(app.store, peer.id, data);
         if (pathname === '/v1/presets') return app.presets.save(data,peer.id);
         if (pathname === '/v1/harness' && app.harness) {
