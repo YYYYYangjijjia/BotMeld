@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "pack-pine",
+  "version": 1,
+  "type": "theme",
+  "label": "松林",
+  "light": {
+    "accent": "#235344",
+    "soft": "#D7F0E9",
+    "paper": "#FBFFFC",
+    "ground": "#EBF7F4",
+    "user": "#DEF2E5",
+    "code": "#305642",
+    "glow": "#99DABC"
+  },
+  "dark": {
+    "accent": "#8EE3CE",
+    "soft": "#20413D",
+    "paper": "#102622",
+    "ground": "#0B1818",
+    "user": "#25413D",
+    "code": "#B4F5D5",
+    "glow": "#2B695B"
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "id": "pack-mint",
+  "version": 1,
+  "type": "shape",
+  "label": "薄荷狐",
+  "shape": {
+    "name": "薄荷",
+    "color": "#70BFA5",
+    "item": "star",
+    "body": "M10 48Q50 -8 90 48Q89 79 50 89Q11 79 10 48Z",
+    "back": [
+      {
+        "path": "M12 45L10 13Q10 9 17 13L41 28Z",
+        "fill": "coat",
+        "mirror": true
+      },
+      {
+        "path": "M17 35L16 20L30 27Z",
+        "fill": "#EDADB3",
+        "mirror": true
+      }
+    ],
+    "front": [],
+    "workerBack": [
+      {
+        "path": "M12 45L10 13Q10 9 17 13L41 28Z",
+        "fill": "coat",
+        "mirror": true
+      },
+      {
+        "path": "M17 35L16 20L30 27Z",
+        "fill": "#EDADB3",
+        "mirror": true
+      }
+    ],
+    "workerFront": [],
+    "mounts": {
+      "star": [
+        -3,
+        4,
+        0.84
+      ]
+    }
+  }
+}

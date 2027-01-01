@@ -59,6 +59,23 @@ export function localTool(
   return {
     name,
     description,
+    ...(name === 'visual_pack' && {failureHints:{
+      invalid_visual_id:'Use a fresh ID matching ^pack-[a-z][a-z0-9-]{0,26}$.',
+      invalid_visual_version:'Set format to 1 and version to a positive integer, incrementing by 1 for an update.',
+      invalid_visual_label:'Set label to 1–24 letters, digits, spaces, ·, _ or -.',
+      invalid_visual_shape:'Check shape.name, color (#RRGGBB), item and four layer arrays against spec.',
+      invalid_visual_shape_body:'Check shape.body, workerBody and face. Use closed absolute paths from M to Z, coordinates -20 to 120.',
+      invalid_visual_mounts:'Each shape.mounts item needs [dx,dy,scale], offsets ±30, scale 0.5 to 1.5.',
+      invalid_visual_layer_path:'Use absolute layer.path commands M L Q C T S Z, one set of coordinates per command, -20 to 120.',
+      invalid_visual_layer_fill:'Use #RRGGBB or a spec paint token for fill and stroke.',
+      invalid_visual_contrast:'Check light and dark accent against soft, paper, user and ground, 3:1 or more. See spec for luminance bounds.',
+      invalid_visual_code:'Use #RRGGBB for code with contrast >=4.5:1 on all surfaces, or omit code.',
+      invalid_visual_glow:'Use #RRGGBB for glow, or omit glow.',
+      invalid_visual_motion:'Use motion.style float, bob or sway and an integer ms from 1200 to 15000.',
+      invalid_visual_reference:'Check shape.item, shape.mounts and motion.target against spec and list. Save dependencies first.',
+      visual_in_use:'Keep the selected pack available. Use a fresh ID for a new option.',
+      stale_visual:'Read the current version, then reapply your change to the latest data.',
+    }}),
     ...(name === 'work_delegate' && { failureHints: delegationHints }),
     ...(name === 'work_configure_worker' && {failureHints:{
       stale_profile:'Refresh work_list. Review the current name and profileVersion before applying only the requested fields.',

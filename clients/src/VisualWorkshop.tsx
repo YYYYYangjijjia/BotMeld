@@ -1,5 +1,5 @@
 import { useMemo, useState, useSyncExternalStore } from 'react';
-import { validateCatalog, type Pack, size } from '../../server/src/visual-format.ts';
+import { VisualIssue, validateCatalog, type Pack, size } from '../../server/src/visual-format.ts';
 import { petCatalog } from '../../server/src/work/companions.ts';
 import { operationId, type VisualCard } from './api.ts';
 import { copyText } from './platform.ts';
@@ -7,6 +7,7 @@ import { useUI, useAction, useRead } from './context.ts';
 import { feelings, imageFor, presetFor, type Mood } from './portraits.ts';
 import { onVisualChange, previewVisual, visualSnapshot } from './visualStore.ts';
 import { tr } from './locale.ts';
+import { knownReason } from './errors.ts';
 import { Loading } from './shared.tsx';
 import './visual-workshop.css';
 
@@ -49,15 +50,26 @@ function Preview({ pack, mood }: { pack: Pack; mood: Mood }) {
     );
   });
 }
-function Draft({ item, mood, choose }: { item: VisualCard; mood: Mood; choose: (p: Pack) => void }) {
+function Draft({
+  item,
+  mood,
+  choose,
+}: {
+  item: VisualCard;
+  mood: Mood;
+  choose: (p: Pack, session?: string) => void;
+}) {
   const { api, home } = useUI();
   const { value, error, retry } = useRead(
-    'draft:' + item.id + home.visuals?.workshop?.preview?.key,
-    async () => verify((await api.call('visualEdit', { action: 'read', id: item.id })).pack),
+    'draft:' + item.sessionId + ':' + item.id + home.visuals?.workshop?.preview?.key,
+    async () =>
+      verify(
+        (await api.call('visualEdit', { action: 'read', id: item.id, draftSession: item.sessionId })).pack,
+      ),
   );
   if (!value) return <Loading error={error} retry={retry} />;
   return (
-    <button type="button" className="pack-draft" onClick={() => choose(value)}>
+    <button type="button" className="pack-draft" onClick={() => choose(value, item.sessionId)}>
       <span>{value.label}</span>
       <Preview pack={value} mood={mood} />
     </button>
@@ -67,6 +79,7 @@ function Draft({ item, mood, choose }: { item: VisualCard; mood: Mood; choose: (
 export function VisualWorkshop({ sessionId }: { sessionId?: string }) {
   const { members, current, home, api, online, notifyError, say } = useUI();
   const [draft, show] = useState<Pack>();
+  const [draftSession, fromSession] = useState<string>();
   const [shared, share] = useState(false);
   const [mood, pose] = useState<Mood>('idle');
   const [text, edit] = useState('');
@@ -93,7 +106,8 @@ export function VisualWorkshop({ sessionId }: { sessionId?: string }) {
       return;
     }
   }, [draft, packs]);
-  function choose(pack: Pack) {
+  function choose(pack: Pack, session?: string) {
+    fromSession(session);
     show(pack);
     note('');
     share(false);
@@ -102,9 +116,12 @@ export function VisualWorkshop({ sessionId }: { sessionId?: string }) {
     try {
       if (size(s) > 65536) throw Error('invalid_visual_pack');
       choose(verify(JSON.parse(s)));
-    } catch {
+    } catch (e) {
       show(undefined);
-      note(tr('无法预览。请检查格式、颜色对比度和配饰引用。'));
+      note(
+        (e instanceof VisualIssue && knownReason(e.code)) ||
+          tr('无法预览。请检查格式、颜色对比度和配饰引用。'),
+      );
     }
   }
   function act(action: string, p?: VisualCard) {
@@ -116,7 +133,7 @@ export function VisualWorkshop({ sessionId }: { sessionId?: string }) {
       }
       const args = p
         ? { id: p.id, version: p.version, draft: false }
-        : { pack: ready, shared, memberId: member?.id };
+        : { pack: ready, shared, memberId: member?.id, draft: !!draftSession, draftSession };
       await api.call('visualEdit', { action, key: operationId(), ...args });
       show(undefined);
       edit('');
@@ -196,7 +213,7 @@ export function VisualWorkshop({ sessionId }: { sessionId?: string }) {
         <section>
           <h3>{tr('待选方案')}</h3>
           {staged.map((p) => (
-            <Draft key={p.id} item={p} mood={mood} choose={choose} />
+            <Draft key={p.sessionId + ':' + p.id} item={p} mood={mood} choose={choose} />
           ))}
         </section>
       )}

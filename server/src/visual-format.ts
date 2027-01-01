@@ -77,8 +77,27 @@ export type Notice = CatalogNotice & { workshop?: WorkshopNotice };
 export type Manifest = Notice & { files: FileRef[] };
 export const byteLimit = 384 * 1024;
 export const size = (text: string) => new TextEncoder().encode(text).byteLength;
-export function requireValid(ok: unknown): asserts ok {
-  if (!ok) throw Error('invalid_visual_pack');
+// Field names and hints are static. Never echo untrusted SVG path text in an error.
+export class VisualIssue extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super('invalid_visual_pack: ' + code);
+    this.code = code;
+  }
+}
+export function requireValid(ok: unknown, field?: string): asserts ok {
+  if (!ok) {
+    if (field) throw new VisualIssue(field);
+    throw Error('invalid_visual_pack');
+  }
+}
+function checkField(field: string, check: () => void) {
+  try {
+    check();
+  } catch (e) {
+    if (e instanceof Error && e.message === 'invalid_visual_pack') throw new VisualIssue(field);
+    throw e;
+  }
 }
 function fields(value: unknown, keys: string[]): asserts value is Record<string, unknown> {
   requireValid(
@@ -142,8 +161,8 @@ function layers(value: unknown) {
   requireValid(Array.isArray(value) && value.length <= 24);
   for (const l of value) {
     fields(l, ['path', 'fill', 'stroke', 'width', 'opacity', 'mirror', 'blink', 'when', 'follow']);
-    path(l.path, true);
-    requireValid(paint(l.fill) && (l.stroke === undefined || paint(l.stroke)));
+    checkField('invalid_visual_layer_path', () => path(l.path, true));
+    requireValid(paint(l.fill) && (l.stroke === undefined || paint(l.stroke)), 'invalid_visual_layer_fill');
     if (l.width !== undefined) requireValid(within(l.width, 0, 8));
     if (l.opacity !== undefined) requireValid(within(l.opacity, 0, 1));
     if (l.follow !== undefined) requireValid(within(l.follow, 0, 1));
@@ -169,20 +188,29 @@ export function validatePack(p: unknown): asserts p is Pack {
       for (const [i, c] of [p.light, p.dark].entries()) {
         const keys = ['accent', 'soft', 'ground', 'paper', 'user'];
         fields(c, [...keys, 'code', 'glow']);
-        requireValid(c.glow === undefined || color(c.glow));
-        requireValid(c.code === undefined || color(c.code));
-        requireValid(keys.every((k) => color(c[k])));
+        requireValid(c.glow === undefined || color(c.glow), 'invalid_visual_glow');
+        requireValid(c.code === undefined || color(c.code), 'invalid_visual_code');
+        requireValid(
+          keys.every((k) => color(c[k])),
+          'invalid_visual_contrast',
+        );
         // The base palette supplies fixed light/dark inks for copy and buttons.
         const accent = luminance(c.accent as string);
-        requireValid(i === 0 ? accent <= 0.18 : accent >= 0.25);
+        requireValid(i === 0 ? accent <= 0.18 : accent >= 0.25, 'invalid_visual_contrast');
         for (const k of keys.slice(1)) {
           const background = luminance(c[k] as string);
           if (c.code !== undefined) {
             const ink = luminance(c.code as string);
-            requireValid((Math.max(background, ink) + 0.05) / (Math.min(background, ink) + 0.05) >= 4.5);
+            requireValid(
+              (Math.max(background, ink) + 0.05) / (Math.min(background, ink) + 0.05) >= 4.5,
+              'invalid_visual_code',
+            );
           }
-          requireValid(i === 0 ? background >= 0.55 : background <= 0.11);
-          requireValid((Math.max(background, accent) + 0.05) / (Math.min(background, accent) + 0.05) >= 3);
+          requireValid(i === 0 ? background >= 0.55 : background <= 0.11, 'invalid_visual_contrast');
+          requireValid(
+            (Math.max(background, accent) + 0.05) / (Math.min(background, accent) + 0.05) >= 3,
+            'invalid_visual_contrast',
+          );
         }
       }
       break;
@@ -205,6 +233,7 @@ export function validatePack(p: unknown): asserts p is Pack {
           Number.isInteger(m.ms) &&
           m.ms >= 1200 &&
           m.ms <= 15000,
+        'invalid_visual_motion',
       );
       break;
     }
@@ -225,7 +254,7 @@ export function validatePack(p: unknown): asserts p is Pack {
         'workerBack',
         'workerFront',
       ]);
-      requireValid(label(s.name) && color(s.color) && typeof s.item === 'string');
+      requireValid(label(s.name) && color(s.color) && typeof s.item === 'string', 'invalid_visual_shape');
       if (s.expression !== undefined) layers(s.expression);
       if (s.mounts !== undefined) {
         requireValid(s.mounts && typeof s.mounts === 'object' && !Array.isArray(s.mounts));
@@ -236,19 +265,22 @@ export function validatePack(p: unknown): asserts p is Pack {
               within(v[0], -30, 30) &&
               within(v[1], -30, 30) &&
               within(v[2], 0.5, 1.5),
+            'invalid_visual_mounts',
           );
         }
       }
-      path(s.body);
-      if (s.workerBody !== undefined) path(s.workerBody);
-      if (s.face !== undefined) path(s.face);
+      checkField('invalid_visual_shape_body', () => path(s.body));
+      if (s.workerBody !== undefined) checkField('invalid_visual_shape_body', () => path(s.workerBody));
+      if (s.face !== undefined) checkField('invalid_visual_shape_body', () => path(s.face));
       for (const v of [s.back, s.front, s.workerBack, s.workerFront]) layers(v);
       break;
     }
     default:
       throw Error('invalid_visual_pack');
   }
-  requireValid(p.format === 1 && isPackId(p.id) && version(p.version) && label(p.label));
+  requireValid(isPackId(p.id), 'invalid_visual_id');
+  requireValid(p.format === 1 && version(p.version), 'invalid_visual_version');
+  requireValid(label(p.label), 'invalid_visual_label');
 }
 export function validateCatalog(
   input: unknown,
@@ -278,10 +310,11 @@ export function validateCatalog(
   }
   for (const p of input) {
     if (p.type === 'shape') {
-      requireValid(extras.has(p.shape.item));
-      for (const key of Object.keys(p.shape.mounts ?? {})) requireValid(extras.has(key));
+      requireValid(extras.has(p.shape.item), 'invalid_visual_reference');
+      for (const key of Object.keys(p.shape.mounts ?? {}))
+        requireValid(extras.has(key), 'invalid_visual_reference');
     }
-    if (p.type === 'motion') requireValid(kinds.has(p.target));
+    if (p.type === 'motion') requireValid(kinds.has(p.target), 'invalid_visual_reference');
   }
 }
 export function validateManifest(m: Manifest) {

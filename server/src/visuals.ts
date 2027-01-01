@@ -86,7 +86,7 @@ function legacy(p: Pack): Pack {
 }
 export let studio = catalog([]);
 let full = studio;
-let devices = new Map<string, { view: typeof studio; notice: WorkshopNotice }>();
+let devices = new Map<string, { store: Store; view: typeof studio; notice: WorkshopNotice }>();
 export function invalidateVisualDevice(device: string) {
   devices.delete(device);
 }
@@ -101,7 +101,20 @@ export function visualTransaction<T>(store: Store, fn: () => T): T {
 }
 export function publishVisuals(store: Store, input: unknown) {
   validateCatalog(input, petCatalog.kinds, petCatalog.items);
-  const merged = [...input, ...enabled(editions(store))];
+  const custom = editions(store);
+  const merged = [...input, ...enabled(custom)];
+  // Disabled IDs must also remain available for later restoration. A replacement
+  // from disk must not invalidate a private view on an offline device.
+  const reserved = new Set(input.map((p) => p.id));
+  for (const e of custom) {
+    if (reserved.has(e.pack.id)) throw new Fault('visual_id_conflict', 409);
+    reserved.add(e.pack.id);
+  }
+  for (const row of store.db.prepare("SELECT value FROM meta WHERE key GLOB 'visual_device:*'").all()) {
+    const { themes }: Personal = JSON.parse(String(row.value));
+    if (themes.some((e) => reserved.has(e.pack.id))) throw new Fault('visual_id_conflict', 409);
+    if (themes.length) validateCatalog([...merged, ...enabled(themes)], petCatalog.kinds, petCatalog.items);
+  }
   const next = catalog(merged);
   const compatible = catalog(merged.map(legacy));
   const old = store.db.prepare("SELECT value FROM meta WHERE key='visual_revision'").get()?.value;
@@ -165,11 +178,11 @@ export function watchVisuals(
 const receipt = (device: string) => 'visual_receipt:' + device;
 function deviceCatalog(store: Store, device: string) {
   const cached = devices.get(device);
-  if (cached) return cached;
+  if (cached?.store === store) return cached;
   const { themes, selection, preview } = personal(store, device);
   const extra = enabled(themes);
   const view = extra.length ? catalog([...full.files.map((f) => JSON.parse(f.text)), ...extra]) : full;
-  const entry = { view, notice: { selection, preview } };
+  const entry = { store, view, notice: { selection, preview } };
   devices.set(device, entry);
   return entry;
 }

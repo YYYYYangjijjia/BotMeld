@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "id": "pack-honey",
+  "version": 1,
+  "type": "shape",
+  "label": "蜜糖熊",
+  "shape": {
+    "name": "蜜糖",
+    "color": "#D99B65",
+    "item": "specs",
+    "body": "M11 54C11 8 89 8 89 54C89 99 11 99 11 54Z",
+    "back": [
+      {
+        "path": "M18 37C-2 10 32 1 39 24Z",
+        "fill": "coat",
+        "mirror": true
+      },
+      {
+        "path": "M20 30C10 15 29 12 32 24Z",
+        "fill": "cream",
+        "mirror": true
+      }
+    ],
+    "front": [],
+    "workerBack": [
+      {
+        "path": "M18 37C-2 10 32 1 39 24Z",
+        "fill": "coat",
+        "mirror": true
+      },
+      {
+        "path": "M20 30C10 15 29 12 32 24Z",
+        "fill": "cream",
+        "mirror": true
+      }
+    ],
+    "workerFront": [],
+    "mounts": {
+      "specs": [
+        0,
+        0,
+        1
+      ]
+    }
+  }
+}
