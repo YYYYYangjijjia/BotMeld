@@ -61,6 +61,7 @@ type BoardReceipt = {
   reminderId?: string;
   routine?: ReturnType<Routines['command']>;
   subscriptionId?: string;
+  reused?: boolean;
   overlapping?: string[];
   tag?: BoardTag;
   incident?: Incident;
@@ -319,6 +320,7 @@ export class Board {
           } else {
             const s = this.rules.change(m, project!, c, !!caller);
             receipt.subscriptionId = s.id;
+            if (caller && s.id !== localId('sub', c.id)) receipt.reused = true;
             if (caller && s.mode !== 'off')
               receipt.overlapping = [
                 ...new Set(
@@ -638,7 +640,12 @@ export class Board {
     const incidents = this.incidents
       .list(project)
       .filter((i) => !q || i.id === q || i.title.toLowerCase().includes(q));
+    const members = this.l.roster(this.l.member(this.l.project(project).coordinatorId))
+      .filter(b => b.role === 'bot' && !b.departure && (!q || b.id === q || b.name.toLowerCase().includes(q)))
+      .map(({id,name,title}) => ({id,name,title}));
     return {
+      members: members.slice(0, 40),
+      totalMembers: members.length,
       rules: rules.slice(0, 40),
       incidents: incidents.slice(0, 20),
       totalRules: rules.length,
@@ -811,7 +818,7 @@ export class Board {
           ? 'wake_queued'
           : 'recorded_only',
       mentions,
-      hint: !mentions.length
+      hint: !notices.length
         ? 'No direct recipients. Names in the text do not notify anyone. Address members by ID in mentions.'
         : 'wake_queued means queued only. recorded_only does not wake the recipient. Check board_read receipts for delivery, silent reading or application. Do not repeat or assume execution.',
     };

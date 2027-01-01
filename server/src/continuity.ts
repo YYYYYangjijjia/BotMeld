@@ -42,7 +42,7 @@ export class Continuity {
   // The caller serializes starts and resolves uncertain turns before allowing
   // another independent start. A fresh snapshot never replays a previous action.
   prepare(m: Member, state: State, cwd: string, replacedMissing = false, direct = true,
-    folders?: { access: DirectoryAccess; write: boolean }) {
+    folders?: { access: DirectoryAccess; write: boolean }, query = '') {
     const l = this.work.ledger;
     const flight = state.flight!;
     const notice = flight.turnId.startsWith('notice_');
@@ -75,13 +75,13 @@ export class Continuity {
         ? this.folders.prepare(state, t, m, folders.access, this.work.files.external(m.scope) ? cwd : undefined, folders.write)
         : '';
     if (notice) return changesToFolders;
-    const core =
-      direct && (m.role === 'bot' || residentAccess(l, m)) && !m.quick && !m.archived && !flight.taskId
-        ? this.notes.core(m, key, flight)
-        : '';
+    const foreground = direct && (m.role === 'bot' || residentAccess(l, m)) && !m.quick &&
+      !m.archived && !m.departure && !flight.taskId;
+    const core = foreground ? this.notes.core(m, key, flight) : '';
+    const related = foreground && query ? this.notes.related(m,query) : '';
     // As for explicit memory reads, the answer may quote a later-revoked note.
-    if (core) l.db.prepare('INSERT OR IGNORE INTO history_excluded VALUES(?,?)').run(state.id, flight.turnId);
-    const prefix = changesToFolders + core;
+    if (core || related) l.db.prepare('INSERT OR IGNORE INTO history_excluded VALUES(?,?)').run(state.id, flight.turnId);
+    const prefix = changesToFolders + core + related;
     if (!switched && !replacedMissing) return prefix;
     const after = this.batches.cursor(t);
     const changes = this.changes(m, key, after, cwd);
