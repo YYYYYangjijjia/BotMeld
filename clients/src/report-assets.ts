@@ -1,6 +1,6 @@
 import type { Api } from './api.ts';
 import { mime } from './file-types.ts';
-import { readProjectFile, type FileLocation } from './files.ts';
+import { maxFile, readProjectFile, type FileLocation } from './files.ts';
 
 export type ReportSource = {location: FileLocation; path: string};
 const types: Record<string,string> = {
@@ -54,7 +54,9 @@ export function reportReader(api:Api, source:ReportSource|undefined, valid:()=>b
     const listing=await api.call('projectFiles',{...source.location,path:directory});
     const entry='items' in listing && listing.items.find(item=>item.name===name && !item.folder &&
       !('link' in item && item.link));
-    if (!entry || !valid() || entry.bytes>left) throw Error('unavailable_resource');
+    if (!entry || !valid()) throw Error('unavailable_resource');
+    if (entry.bytes>maxFile) throw Error('project_file_too_large');
+    if (entry.bytes>left) throw Error('asset_limit');
     left-=entry.bytes;
     const bytes=await readProjectFile(api,source.location,directory ? directory+'/'+name : name,
       entry,valid,()=>{},{resolvedLink:true});

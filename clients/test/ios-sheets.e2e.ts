@@ -1,3 +1,4 @@
+import { clip as testClip } from './video-fixture.ts';
 import { publishVisuals } from '../../server/src/visuals.ts';
 import { builtinOverrides, sampleVisuals } from '../../server/test/visual-fixture.ts';
 import { checkReturn } from './mobile-return.ts';
@@ -3961,6 +3962,13 @@ for (const platform of ['ios','android'] as const) {
     writeFileSync(join(folder,'data.json'),'{"frame":95}');
     writeFileSync(join(folder,'show.js'),'fetch("data.json").then(r=>r.json()).then(d=>show(d.frame))');
     writeFileSync(join(folder,'demo.html'), '<link rel="stylesheet" href="style.css"><output></output><button onclick="show(96)">Next</button>'+
+      '<video muted playsinline></video><input type=file hidden><button id=choose>Choose</button><span id=state>Checking</span>'+
+      '<script>const video=document.querySelector("video"),file=document.querySelector("input"),label=document.querySelector("#state");'+
+      'file.onchange=()=>{const url=URL.createObjectURL(file.files[0]);label.textContent="Selected";'+
+      'if(video.canPlayType(file.files[0].type)){video.src=url;video.load()}};'+
+      'document.querySelector("#choose").onclick=()=>file.click();video.onerror=()=>label.textContent="Missing";'+
+      'video.ontimeupdate=()=>{if(video.currentTime>0) label.textContent="Playing"};'+
+      'video.onloadedmetadata=()=>video.play();video.src="missing.mp4";video.load()</script>'+
       '<figure><div></div></figure><script>function show(n){document.querySelector("output").textContent=n;'+
       'document.querySelector("figure div").style.backgroundImage="url(../图片/a.png)"}</script><script src="show.js"></script>');
     const phone=await phoneFixture(t,s,platform);
@@ -3980,6 +3988,18 @@ for (const platform of ['ios','android'] as const) {
     await page.getByText('demo.html',{exact:true}).tap();
     const report=page.frameLocator('.html-report iframe');
     await report.getByText('95',{exact:true}).waitFor();
+    await report.getByText('Missing',{exact:true}).waitFor();
+    await page.getByText('找不到或无法读取 missing.mp4').waitFor();
+    const [chooser]=await Promise.all([page.waitForEvent('filechooser'),report.getByText('Choose').tap()]);
+    await chooser.setFiles({name:'local.webm',mimeType:'video/webm',buffer:testClip});
+    const playable=await report.locator('video').evaluate(el=>(el as HTMLVideoElement).canPlayType('video/webm'));
+    if (playable) {
+      await report.getByText('Playing',{exact:true}).waitFor();
+      await page.getByText('找不到或无法读取 missing.mp4').waitFor({state:'hidden'});
+    } else {
+      t.diagnostic('WebM decoding unavailable in this browser, checking selected file only');
+      await report.getByText('Selected',{exact:true}).waitFor();
+    }
     await report.locator('figure div[style*="blob:"]').waitFor({state:'attached'});
     assert.equal(await report.locator('output').evaluate(el=>getComputedStyle(el).color),'rgb(40, 50, 60)');
     assert.equal(await report.locator('body').evaluate(()=>{

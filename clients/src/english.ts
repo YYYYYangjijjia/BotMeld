@@ -843,6 +843,7 @@ export const english = {
   '缓存命中 / 合并': 'Cached / merged',
   '缓存命中': 'Cached',
   '合并请求': 'Merged',
+  '切换到其他模型后继续未完成的回复，已暂停的会话仍保持暂停。': 'Switch to a different model to continue unfinished replies. Paused sessions stay paused.',
   '统计包含连接测试。缓存命中和合并请求不重复计费。共享免费额度和实际费用以火山引擎账单为准。': 'Includes connection tests. Cache hits and merged calls add no extra requests. Check Volcengine for shared quota and actual charges.',
   '账户余额': 'Balance',
   '免费额度': 'Free credits',
@@ -1617,6 +1618,8 @@ export const english = {
   '仅显示部分行或列，保存副本可查看全部数据。':
     'Only some rows or columns are shown. Save a copy to see all the data.',
   '引号未闭合，请切换到原文核对。': 'Unclosed quote. Check the source text.',
+  '找不到或无法读取 {0}':'Cannot find or read {0}',
+  '{0} 超过 32 MiB，无法自动加载':'{0} exceeds 32 MiB and cannot load automatically',
   '交互式报告':'Interactive report',
   '部分内容未加载，重试':'Some content failed · Retry',
   '全屏预览':'Full screen',

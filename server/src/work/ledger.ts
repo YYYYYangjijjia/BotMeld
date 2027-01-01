@@ -468,6 +468,7 @@ export class Ledger {
     this.db
       .prepare("INSERT OR IGNORE INTO dispatches(id,task,session,status,data) VALUES(?,?,?,'pending',?)")
       .run(d.id, t.id, d.sessionId, JSON.stringify(d));
+    return d;
   }
   delivery(id: string) {
     return decode<Delivery>(this.db.prepare('SELECT data FROM dispatches WHERE id=?').get(id));

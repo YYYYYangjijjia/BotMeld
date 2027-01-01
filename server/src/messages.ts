@@ -222,6 +222,20 @@ export class Messages {
     );
   }
 
+  quotaContinuation(state: State, turnId: string): Work | undefined {
+    const rows = this.store.db.prepare('SELECT * FROM messages WHERE session=? AND turn=?')
+      .all(state.id,turnId).map(decode);
+    const inputs = rows.filter(row => row.clientId);
+    if (inputs.length !== 1 || rows.some(({message:m}) =>
+      m.direction === 'out' && m.phase === 'final_answer' && m.status === 'complete')) return;
+    const {message:m} = inputs[0]!;
+    if (m.source !== 'user' || m.hidden || m.withdrawn || m.requestId || m.route !== 'start' ||
+        !['delivered','submitted','sending'].includes(m.delivery ?? '') ||
+        this.get(state.id,m.id)?.message.version !== m.version) return;
+    return { id:'continue_'+digest([state.id,turnId]).slice(0,32), resumeOf:turnId,
+      ref:{messageId:m.id,version:m.version} };
+  }
+
   // Only link a tool decision to the exact user input versions that were
   // recorded by the native engine. Merely sharing a turn proves no dependency.
   deliveredInputs(session: string, turnId: string, preview = false) {
@@ -636,6 +650,15 @@ export class Messages {
     if (!work.ref) return;
     const row = this.row(state, work);
     const m = row.message;
+    // Retain the old receipt while waiting. Only rebind when actually dispatching
+    // the continuation, so references, uploads, matter links and the original
+    // device identity stay on one user message. The journal retains both attempts.
+    if (delivery === 'sending' && work.resumeOf && m.turnId === work.resumeOf) {
+      this.store.db.prepare(`UPDATE messages SET client_id=?,native_turn=NULL,native_item=NULL
+        WHERE session=? AND id=? AND version=?`).run(work.id,state.id,m.id,m.version);
+      m.observedAt = m.submittedAt = m.deliveredAt = m.itemId = undefined;
+      m.delivery = 'received';
+    }
     if (
       m.delivery === delivery ||
       m.delivery === 'delivered' ||

@@ -1635,6 +1635,33 @@ export class Runtime {
     }
   }
 
+  private holdQuota(s: Slot, turnId: string) {
+    const {state} = s;
+    const active = state.active!;
+    if (state.role !== 'bot' || active.silent || state.paused || state.review ||
+        active.questions.length || state.followups?.length || state.background ||
+        this.messages.unresolved(state,turnId).length || s.host?.sharing) return false;
+    const ledger = this.work.ledger;
+    const delivery = ledger.delivery(turnId);
+    if (delivery) {
+      if (delivery.sessionId !== state.id || delivery.kind !== 'result') return false;
+      const next = this.work.continueResult(turnId,state.id);
+      const signal = next && this.work.signal(next);
+      // Full queues retain the normal pending dispatch. Never reopen a report
+      // accepted before the quota banner, even if more results are waiting.
+      if (signal) this.enqueue(ledger.member(next.targetId),signal);
+    } else {
+      const work = this.messages.quotaContinuation(state,turnId);
+      if (!work) return false;
+      state.queue.unshift(work);
+    }
+    state.active = undefined;
+    state.flight = undefined;
+    s.idleSince = this.clock();
+    this.recovery(s,retryPlan(diagnose(new Fault('quota_exhausted'),'running'),this.clock()));
+    return true;
+  }
+
   private review(
     s: Slot,
     reason: string,
@@ -1948,6 +1975,11 @@ export class Runtime {
       )
         this.markDeliveryReview(s, turnId, unconfirmed);
       if (active?.turnId !== turnId || active.phase === 'stopping') return;
+      if (event.status === 'failed' && event.issue === 'quota_exhausted' && !unconfirmed &&
+          this.holdQuota(s,turnId)) {
+        this.schedule();
+        return;
+      }
       if (event.status !== 'completed') {
         const reason = event.issue ?? 'turn_' + event.status;
         this.review(
@@ -2922,6 +2954,8 @@ export class Runtime {
           if (member && work.managed) this.work.board.routines.verifyDispatch(work.id, member);
           let text = work.managed ? this.work.prompt(work.id) : this.messages.render(state, work);
           if (!work.managed && text !== undefined) text = this.matters.context(state,work) + text;
+          if (text !== undefined && (work.resumeOf || (work.managed && this.work.ledger.delivery(work.id)?.reason === 'quota_resume')))
+            text = '[额度中断后的续答。请核对前次进度，只完成未完成的部分，不重复已执行的操作。]\n' + text;
           let context = '';
           if (text === undefined) throw new Fault('stale_report', 409);
           this.store.transaction(() => {

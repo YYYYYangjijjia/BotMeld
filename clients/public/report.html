@@ -77,9 +77,21 @@ addEventListener('message',async ({source,data,ports:[port]})=>{
         el[guard]=token;
         el.removeAttribute(key);
         const item=await request(url);
-        if (item && el[guard]===token && !el.hasAttribute(key)) {
+        if (el[guard]!==token || el.hasAttribute(key)) continue;
+        if (item) {
           el.setAttribute(key,item.src);
           if (el.matches('source')) el.parentElement?.load?.();
+        } else if (key==='src' && el.matches('audio,video,source')) {
+          // Removing src cancels the browser's native error event. Tell the
+          // report that its fallback picker can take over, unless the user
+          // already selected another file while the workspace read was pending.
+          const player=el.matches('source') ? el.parentElement : el;
+          if (player?.matches('audio,video')) {
+            player.addEventListener('loadedmetadata',()=>{
+              port.postMessage({replaced:url});
+            },{once:true});
+          }
+          el.dispatchEvent(new Event('error'));
         }
       }
     }
@@ -112,7 +124,9 @@ addEventListener('message',async ({source,data,ports:[port]})=>{
   },true);
   try {
     const doc=new DOMParser().parseFromString(data,'text/html');
-    doc.querySelectorAll('base,meta,iframe,frame,object,embed,link:not([rel=stylesheet]),input[type=file]').forEach(el=>el.remove());
+    // Keep file controls: report scripts often bind onchange before loading
+    // sibling media. A file chosen by the user stays in the sandboxed report.
+    doc.querySelectorAll('base,meta,iframe,frame,object,embed,link:not([rel=stylesheet])').forEach(el=>el.remove());
     const scripts=[...doc.querySelectorAll('script')].filter(el=>!el.type || /^(module|(?:text|application)\/javascript)$/i.test(el.type));
     const jobs=scripts.map(el=>{
       const src=el.getAttribute('src');

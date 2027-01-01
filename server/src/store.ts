@@ -41,6 +41,8 @@ export type Work = {
   automatic?: boolean;
   taskId?: string;
   managed?: boolean;
+  // A quota continuation keeps the original input version, not its native attempt.
+  resumeOf?: string;
 };
 export type State = {
   id: string;

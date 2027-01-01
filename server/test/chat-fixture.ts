@@ -126,6 +126,18 @@ for await(const line of createInterface({input:process.stdin})){
         reply({stopReason:'end_turn'});continue;
       }
       recordInput(text,params.prompt.length > 1 ? params.prompt : undefined);
+      if(text.endsWith('ordinary-warning')) {
+        send('agent_message_chunk','⚠ Individual quota reached. Please upgrade your subscription to increase your limits. 示例');
+        reply({stopReason:'end_turn'});
+        continue;
+      }
+      if(selectedModel!=='gem-high' && (text.endsWith('quota-test') ||
+          (text.startsWith('A Worker submitted a report.') && text.includes('quota-report')))) {
+        send('agent_message_chunk','⚠');
+        send('agent_message_chunk',' Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h25m51s.');
+        reply({stopReason:'end_turn'});
+        continue;
+      }
       if(text.includes('explicit-agy') && selectedModel!=='gem-high')process.exit(1);
       if(work&&text.startsWith('Execute the following')){
         await rpc(3,'tools/call',{name:'work_current',arguments:{}});

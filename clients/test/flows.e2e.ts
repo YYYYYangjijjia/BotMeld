@@ -1,3 +1,4 @@
+import { clip as testClip } from './video-fixture.ts';
 import { publishVisuals } from '../../server/src/visuals.ts';
 import { builtinOverrides, sampleVisuals } from '../../server/test/visual-fixture.ts';
 import {catalog} from '../../server/test/extension-fixture.ts';
@@ -218,6 +219,27 @@ test('usage breakdown follows the chosen engine on desktop and phone', {timeout:
   await expand.click();
   await report.getByText('有用量记录 1/1 轮 · 工具启动 1 次').first().waitFor();
   assert.ok(await report.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+});
+
+test('a quota-blocked message can switch models and receive one answer', {timeout:40000}, async t=>{
+  const {p,size,sheet,button,closed,send,see} = await open(t,[],true);
+  await size(375,667);
+  const meter=p.locator('.phone-balance');
+  await meter.click();
+  await sheet.getByLabel('对话引擎').selectOption('antigravity');
+  await sheet.getByLabel('模型',{exact:true}).selectOption('gem');
+  await button('保存').click();
+  await closed();
+  await send('quota-test');
+  await meter.filter({hasText:/^0%$/}).waitFor();
+  await p.getByText('查看额度',{exact:true}).click();
+  await sheet.getByText(/切换到其他模型后/).waitFor();
+  await sheet.getByLabel('模型',{exact:true}).selectOption('gem-high');
+  await button('保存').click();
+  await closed();
+  await see('Gem');
+  assert.equal(await p.getByText('quota-test',{exact:true}).count(),1);
+  assert.equal(await p.getByText(/Individual quota reached/).count(),0);
 });
 
 test('phone model meter follows the current engine, its default pool and live receipts', {timeout:40000}, async t => {
@@ -4213,8 +4235,7 @@ test('workspace media opens grouped pictures and Office files from the original 
   wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);wav.writeUInt32LE(8000,28);
   wav.writeUInt16LE(1,32);wav.writeUInt16LE(8,34);wav.write('data',36);wav.writeUInt32LE(8000,40);
   writeFileSync(join(dir,'tone.wav'),wav);
-  // Two 16px solid-color frames recorded from a test canvas (VP8).
-  writeFileSync(join(dir,'clip.webm'),Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAGnEU2bdLlNu4tTq4QVSalmU6yBbk27i1OrhBZUrmtTrIGTTbuLU6uEH0O2dVOsgdRNu4xTq4QcU7trU6yCAZXsrgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBEiYRDA6tETYCGQ2hyb21lV0GGQ2hyb21lFlSua7yuuteBAXPFh3NMiYopKbiDgQFV7oEBhoVWX1ZQOOCdsIEQuoEQU8CBAVWwkFWxgQFVuYECVbqBDVW7gQEfQ7Z1AQAAAAAAALXngQCg5aG6gQAAAPACAJ0BKhAAEAAABwiFhYiZhIgBJBATrVAfwB/AEGptsP799UH/0mjVPx9pb/774Zb3b/zFAHWhpqak7oEBpZ8QAgCdASoQABAAAAcIhYWImYSIASQQAGBrAP7/uoMAoMmhqIEAgwCxAQAAEAkgAMABgf+gYAYQ/vKpf/0mjVPx9pb/7/VeL+B/64B1oZmml+6BAaWS0QEAABAJIADAAMLBf6AAQAAA+4EAHFO7a427i7OBALeG94EB8YHU','base64'));
+  writeFileSync(join(dir,'clip.webm'),testClip);
   await send('[母图](样例/原%20图.png) · ![第二张](样例/second.png)\n\n[表格](样例/table.xlsx) [幻灯](样例/slides.pptx) [文档](样例/note.docx) [目录](样例/bundle.zip) [声音](样例/tone.wav) [视频](样例/clip.webm)');
   const thumbs=p.locator('main .chat-thumb');
   const link=(name:string)=>p.locator('main .chat-file').filter({hasText:name}).click();

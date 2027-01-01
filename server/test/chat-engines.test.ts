@@ -7,6 +7,79 @@ import { team } from './team.ts';
 import { until } from './util.ts';
 import { workspace } from '../src/workspace.ts';
 
+test('quota banner holds the original question until a different model continues it once', async t => {
+  const {app,cmd,chat,replies,state,l} = team(t,{chatEngines:engineFixture(t)});
+  await app.inspect('antigravity');
+  cmd('a','bot',{name:'A',provider:'antigravity',model:'gem'});
+  await chat('a','quota-test','original');
+  await until(()=>state('a')?.recovery?.reason==='quota_exhausted');
+  const held = state('a')!;
+  assert.equal(held.review,undefined);
+  assert.equal(held.queue.length,1);
+  assert.equal(replies('a').length,0);
+  await chat('a','second','later');
+  cmd('a','model',{model:'gem'});
+  assert.equal(state('a')?.recovery?.id,held.recovery!.id);
+  assert.throws(()=>cmd('a','model',{model:'invalid'}),/unknown_model/);
+  assert.equal(state('a')?.queue.length,2);
+  cmd('a','model',{model:'gem-high'});
+  await until(()=>replies('a').length===2 && !state('a')?.active);
+  assert.equal(state('a')?.recovery,undefined);
+  assert.deepEqual(app.messages.deliveredInputs('a',held.queue[0]!),[{messageId:'original',version:1}]);
+  assert.equal(replies('a')[0]!.references[0]!.messageId,'original');
+  assert.equal(app.messages.page('a').messages.length,4);
+  assert.equal(l.state('a')?.queue.length,0);
+});
+
+test('quota during report review queues only the review and never reruns the Worker', async t=>{
+  const {app,cmd,task,l,state,replies} = team(t,{chatEngines:engineFixture(t)});
+  await app.inspect('antigravity');
+  cmd('boss','bot',{name:'Boss',provider:'antigravity',model:'gem'});
+  const id=task('boss','quota-report');
+  await until(()=>state('boss')?.recovery?.reason==='quota_exhausted');
+  assert.equal(l.task(id).status,'submitted');
+  assert.equal(replies('boss').length,0);
+  cmd('boss','model',{model:'gem-high'});
+  await until(()=>replies('boss').length===1 && !state('boss')?.active);
+  assert.equal(l.task(id).reports.length,1);
+  assert.equal(l.task(id).run,1);
+});
+
+test('acceptance while quota-blocked retires the queued report without another review',async t=>{
+  const {app,cmd,task,l,state,control,replies}=team(t,{chatEngines:engineFixture(t)});
+  await app.inspect('antigravity');
+  cmd('boss','bot',{name:'Boss',provider:'antigravity',model:'gem'});
+  const id=task('boss','quota-report');
+  await until(()=>state('boss')?.recovery?.reason==='quota_exhausted');
+  const retry = state('boss')!.queue[0]!;
+  control('boss',id,'accept');
+  assert.equal(app.work.prompt(retry),undefined);
+  cmd('boss','model',{model:'gem-high'});
+  await until(()=>!state('boss')?.queue.length && !state('boss')?.active);
+  assert.equal(l.task(id).status,'accepted');
+  assert.equal(replies('boss').length,0);
+});
+
+test('quota switch respects pause and preserves a normal warning as an answer', async t=>{
+  const {app,cmd,chat,replies,state}=team(t,{chatEngines:engineFixture(t)});
+  await app.inspect('antigravity');
+  cmd('a','bot',{name:'A',provider:'antigravity',model:'gem'});
+  await chat('a','ordinary-warning');
+  await until(()=>!!replies('a').length && !state('a')?.active);
+  assert.match(replies('a')[0]!.text,/⚠ Individual quota reached.*示例/);
+  await chat('a','quota-test');
+  await until(()=>state('a')?.recovery?.reason==='quota_exhausted');
+  await app.command({kind:'pause',sessionId:'a',id:'paused'});
+  cmd('a','model',{model:null,provider:'codex',id:'switch'});
+  cmd('a','model',{model:null,provider:'codex',id:'switch'});
+  assert.equal(state('a')?.paused,true);
+  assert.equal(state('a')?.queue.length,1);
+  assert.equal(state('a')?.active,undefined);
+  await app.command({kind:'resume',sessionId:'a',id:'continue'});
+  await until(()=>replies('a').length===2 && !state('a')?.active);
+  assert.equal(state('a')?.queue.length,0);
+});
+
 test('Claude verification never replays input or bypasses review after a tool call', async t => {
   const { app, cmd, chat, state } = team(t, { chatEngines: engineFixture(t) });
   await app.inspect('claude');

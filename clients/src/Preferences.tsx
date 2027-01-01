@@ -481,7 +481,9 @@ export function Models({usageOnly = false, initialProvider}: {usageOnly?: boolea
   const pool = m && quotaGroup(engine, model);
   const showContext = m && !m.quick && !m.direct && !answer && !(audience.team && project) &&
     provider === m.provider && model === (m.model ?? '');
-  const balance = online ? (session?.recovery?.category === 'quota' ? 0 : remaining(engine, model || session?.model)) : undefined;
+  const sameChoice = provider === m?.provider && model === (m?.model ?? '');
+  const exhausted = session?.recovery?.category === 'quota' && sameChoice;
+  const balance = online ? (exhausted ? 0 : remaining(engine, model || (sameChoice ? session?.model : undefined))) : undefined;
   const groups = phone && pool
     ? [pool, ...(engine?.groups ?? []).filter(g => g !== pool)]
     : engine?.groups;
@@ -491,9 +493,10 @@ export function Models({usageOnly = false, initialProvider}: {usageOnly?: boolea
       setEffort(v.effort ?? '');
     }} />
   );
+  const quotaHold = session?.recovery?.status === 'failed' && session.recovery.reason === 'quota_exhausted';
   const blocked = !!(
     session?.active || session?.review || m?.nativeAway || data.staged[m?.sessionId ?? '']?.length ||
-    session?.queue.length ||
+    (session?.queue.length && !quotaHold) ||
     session?.background ||
     session?.followups.length
   );
@@ -567,7 +570,7 @@ export function Models({usageOnly = false, initialProvider}: {usageOnly?: boolea
               </div>
               {!phone && picker}
               <small>
-                {blocked ? tr('请在当前任务和待处理请求结束后更改模型。') : provider !== m.provider && !m.quick && !m.direct ? tr('切换后恢复该引擎的会话，补充近期问答与工作变化。') : provider !== m.provider ? tr('下轮切换引擎。切回来时恢复各自的会话，跨引擎请引用需要的原文。') : tr('下轮生效，沿用当前引擎的会话。')}
+                {blocked ? tr('请在当前任务和待处理请求结束后更改模型。') : quotaHold ? tr('切换到其他模型后继续未完成的回复，已暂停的会话仍保持暂停。') : provider !== m.provider && !m.quick && !m.direct ? tr('切换后恢复该引擎的会话，补充近期问答与工作变化。') : provider !== m.provider ? tr('下轮切换引擎。切回来时恢复各自的会话，跨引擎请引用需要的原文。') : tr('下轮生效，沿用当前引擎的会话。')}
               </small>
               <Footer busy={busy} disabled={blocked || (!!model && !current) || !engine.signedIn || (!!provider && !value)} />
             </>

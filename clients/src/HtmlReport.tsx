@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Maximize, Minimize, RefreshCw } from 'lucide-react';
 import { useUI } from './context.ts';
 import { tr } from './locale.ts';
-import { publicAsset, reportReader, type ReportSource } from './report-assets.ts';
+import { publicAsset, reportAsset, reportReader, type ReportSource } from './report-assets.ts';
 
 type Asset = {bytes:Uint8Array<ArrayBuffer>;type:string};
 type Permission = {url:URL; decide:(allow:boolean)=>void};
@@ -37,6 +37,7 @@ export function HtmlReport({text,source}:{text:string;source?:ReportSource}) {
   const [wide,setWide]=useState(false);
   const [reload,retry]=useState(0);
   const [failed,fail]=useState(false);
+  const [missing,setMissing]=useState('');
   const [pending,ask]=useState<Permission[]>([]);
   const scope=JSON.stringify(source && [source.location,source.path]);
   const {account,directoryRevision,scopeVersion}=data;
@@ -55,6 +56,9 @@ export function HtmlReport({text,source}:{text:string;source?:ReportSource}) {
     const channel=new MessageChannel();
     let count=0, remote=0;
     fail(false);
+    const issues=new Map<string,string>();
+    const showIssue=()=>setMissing(issues.values().next().value ?? '');
+    showIssue();
     ask([]);
     const load=async(url:string)=>{
       const target=publicAsset(url);
@@ -72,14 +76,23 @@ export function HtmlReport({text,source}:{text:string;source?:ReportSource}) {
       if (!valid()) return;
       if (msg==='ready') { clearTimeout(timeout); return; }
       if (msg==='error') { fail(true); return; }
+      if (typeof msg?.replaced==='string' && issues.delete(msg.replaced)) { showIssue(); return; }
       if (!Number.isSafeInteger(msg?.id) || typeof msg.url!=='string') return;
       const id=msg.id;
       try {
         if (++count>128) throw Error('asset_limit');
         const asset=await load(msg.url);
         if (valid()) channel.port1.postMessage({id,...asset});
-      } catch {
-        if (valid()) { fail(true); channel.port1.postMessage({id}); }
+      } catch (error) {
+        if (!valid()) return;
+        const asset=source && reportAsset(source.path,msg.url);
+        if (asset && error instanceof Error && error.message==='unavailable_resource')
+          issues.set(msg.url,tr('找不到或无法读取 {0}',asset.name));
+        else if (asset && error instanceof Error && error.message==='project_file_too_large')
+          issues.set(msg.url,tr('{0} 超过 32 MiB，无法自动加载',asset.name));
+        else fail(true);
+        showIssue();
+        channel.port1.postMessage({id});
       }
     };
     frame.addEventListener('load',()=>frame.contentWindow?.postMessage(text,'*',[channel.port2]),{once:true});
@@ -106,11 +119,12 @@ export function HtmlReport({text,source}:{text:string;source?:ReportSource}) {
     }} onCancel={event=>{event.preventDefault(); setWide(false);}}>
     <div className="wrap">
       <small className="push">{tr('交互式报告')}</small>
-      {failed && <button type="button" className="link" onClick={()=>retry(n=>n+1)}>
-        <RefreshCw size={14}/>{tr('部分内容未加载，重试')}</button>}
+      {(failed || missing) && <button type="button" className="link" onClick={()=>retry(n=>n+1)}>
+        <RefreshCw size={14}/>{missing ? tr('重试') : tr('部分内容未加载，重试')}</button>}
       <button type="button" className="link" onClick={()=>setWide(!wide)}>
         {wide ? <Minimize size={15}/> : <Maximize size={15}/>}{wide?tr('退出全屏'):tr('全屏预览')}</button>
     </div>
+    {missing && <small role="status" style={{overflowWrap:'anywhere'}}>{missing}</small>}
     {choice && <div className="report-permission">
       <span>{tr('仅本次加载此外部资源？外部脚本可读取报告内容。')}</span>
       <code dir="ltr">{choice.url.href}</code>

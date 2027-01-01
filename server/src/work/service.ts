@@ -166,9 +166,16 @@ export class WorkService {
     return this.ledger.store.transaction(() => this.newBot(id, name, { kind: 'private', id }));
   }
 
-  private requireModelIdle(m: Member) {
+  private modelKey(m: Member) {
+    const {provider, model} = this.ledger.effective(m);
+    const choices = provider ? this.chatModels.get(provider) : this.models;
+    return [provider ?? 'codex', model ?? choices?.find(c => c.isDefault)?.id].join('/');
+  }
+
+  private requireModelIdle(m: Member, selecting = false) {
     const state = this.ledger.state(m.sessionId);
-    if (state?.active || state?.review || state?.flight || state?.queue.length || state?.background || state?.followups?.length)
+    const quota = selecting && state?.recovery?.status === 'failed' && state.recovery.reason === 'quota_exhausted';
+    if (state?.active || state?.review || state?.flight || (state?.queue.length && !quota) || state?.background || state?.followups?.length)
       throw new Fault('not_idle', 409);
   }
 
@@ -218,7 +225,7 @@ export class WorkService {
       pet:this.ledger.appearance(m), engine:requestedEngine(this.ledger.effective(m))};
   }
 
-  private configureBot(lead: Member, caller: Caller | undefined, c: Dict) {
+  private configureBot(lead: Member, caller: Caller | undefined, c: Dict, changedModel: (member: Member, before: string) => void) {
     if (!caller) throw new Fault('coordinator_required', 403);
     const l = this.ledger;
     const target = this.configurationTarget(lead, caller.turnId, c.memberId);
@@ -226,7 +233,7 @@ export class WorkService {
     if (self && lead.scope.kind === 'project' &&
         ((c.pet === undefined && c.matterTracking === undefined) || [...profileFields,'name','profileVersion','provider','model','effort'].some(k => c[k] !== undefined)))
       throw new Fault('invalid_target',403);
-    if (!self) this.requireModelIdle(target);
+    if (!self) this.requireModelIdle(target, c.provider !== undefined || c.model !== undefined);
     if (c.name !== undefined) {
       if (!self || lead.scope.kind !== 'private') throw new Fault('invalid_target',403);
       const before = target.name;
@@ -275,6 +282,7 @@ export class WorkService {
       return result;
     }
 
+    const previousModel = this.modelKey(target);
     const before = requestedEngine(l.effective(target));
     const provider = c.provider === undefined ? before.provider :
       oneOf(c.provider, ['codex', 'claude', 'antigravity'] as const);
@@ -293,6 +301,7 @@ export class WorkService {
     if (effort == null) target.effort = undefined;
     const engine = requestedEngine(l.effective(target));
     l.putMember(target);
+    changedModel(target,previousModel);
     l.store.append(target.sessionId, { type: 'session.engineConfigured', actor: lead.id, before, engine });
     return {...result, engine};
   }
@@ -646,6 +655,17 @@ export class WorkService {
     const hash = digest(['work', c, caller?.member.id, caller?.turnId, caller?.basedOn]);
     const receipt: WorkReceipt = { id, sessionId: sid };
     let restored: State | undefined;
+    let resumed: State | undefined;
+    const changedModel = (member: Member, before: string) => {
+      const state = l.state(member.sessionId);
+      const r = state?.recovery;
+      if (!state || r?.status !== 'failed' || r.reason !== 'quota_exhausted' ||
+          before === this.modelKey(member)) return;
+      // Commit the change and release together. Paused sessions stay paused.
+      l.store.record({...state,recovery:undefined}, {type:'session.retry', recoveryId:r.id,
+        reason:'model_changed'}, caller ? 'server' : 'user');
+      resumed = state;
+    };
     const check = (...keys: string[]) => fields(c, ['kind', 'id', 'sessionId', ...keys]);
     const response = l.store.transaction(() => {
       const saved = l.store.reserve(id, sid, hash) as WorkReceipt | undefined;
@@ -732,17 +752,19 @@ export class WorkService {
           }
           case 'configureBot': {
             check('memberId', 'provider', 'model', 'effort', 'name', 'pet', 'matterTracking', 'profileVersion', 'title', 'instructions', 'delegation');
-            Object.assign(receipt, this.configureBot(m, caller, c));
+            Object.assign(receipt, this.configureBot(m, caller, c,changedModel));
             break;
           }
           case 'model': {
             check('model', 'effort', 'provider');
-            this.requireModelIdle(m);
+            this.requireModelIdle(m,true);
+            const before = this.modelKey(m);
             if (c.model === undefined) throw new Fault('unknown_model', 400);
             this.selectModel(m, c);
             const assignment = m.role === 'worker' && l.current(m.id);
             if (assignment) this.requireEngine(assignment, m);
             l.putMember(m);
+            changedModel(m,before);
             receipt.memberId = m.id;
             break;
           }
@@ -1138,6 +1160,7 @@ export class WorkService {
       return receipt;
     });
     if (restored) restored.archived = false;
+    if (resumed) resumed.recovery = undefined;
     this.schedule();
     return response;
   }
@@ -1843,6 +1866,7 @@ export class WorkService {
             t.interventions.some((i) => i.version === d.version && i.outcome !== 'superseded'))
         );
       case 'result':
+        if (d.reason === 'quota_resume' && (t.status !== 'submitted' || d.version !== t.version)) return false;
         if (d.reason === 'owner_accepted')
           return t.status === 'accepted' && t.version === d.version && l.reportRecipient(t).id === d.targetId;
         return ['submitted', 'accepted'].includes(t.status) && t.reports.at(-1)?.version === d.version;
@@ -1878,6 +1902,16 @@ export class WorkService {
     const d = this.ledger.delivery(id);
     return !!d && this.eligible(d, this.ledger.task(d.taskId));
   }
+  continueResult(id: string, session: string) {
+    const d = this.ledger.delivery(id);
+    if (!d || d.sessionId !== session || d.kind !== 'result') return;
+    const t = this.ledger.task(d.taskId);
+    // Revalidate before queuing and again when building the prompt. An accepted
+    // report or a different run must never restart a Worker.
+    if (t.status !== 'submitted' || t.version !== d.version || !this.eligible(d,t)) return;
+    return this.ledger.post(t,'result',d.targetId,d.senderId,{reason:'quota_resume',requestId:id});
+  }
+
   signal(d: Delivery): Signal | undefined {
     const t = this.ledger.task(d.taskId);
     if (!this.eligible(d, t)) return;

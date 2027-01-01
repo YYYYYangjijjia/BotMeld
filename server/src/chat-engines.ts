@@ -257,7 +257,12 @@ export async function verificationOrg(cli: PersonalCLI, binding: ChatBinding) {
   return auth.orgId;
 }
 
+// ACP may stream this provider diagnostic as an ordinary end_turn. Hold only
+// its short, leading warning prefix; prose containing it still streams normally.
+const quotaBanner = /^⚠\uFE0F?\s*Individual quota reached\. Please upgrade your subscription to increase your limits\.(?: Resets in (?:\d+[dhms]\s*)+\.?)?$/;
+
 type Turn = {
+  heldWarning?: boolean;
   verification?: boolean;
   activity?: boolean;
   id: string;
@@ -1156,7 +1161,15 @@ export class ChatSession {
     if (turn.text.length + delta.length > 1024 * 1024) throw new Fault('frame_too_large');
     this.ack(turn);
     turn.text += delta;
-    this.emit({ type: 'message.delta', turnId: turn.id, itemId: turn.outputId, text: delta });
+    if (this.provider === 'antigravity' && turn.text.length <= 240 &&
+        !turn.text.slice(0,-delta.length).trim() && turn.text.trimStart().startsWith('⚠'))
+      turn.heldWarning = true;
+    if (turn.heldWarning) {
+      if (turn.text.length <= 240) return;
+      turn.heldWarning = false;
+      delta = turn.text;
+    }
+    this.emit({ type: 'message.delta', turnId: turn.id, itemId: turn.outputId, text: delta as string });
   }
   private complete(turn: Turn, status: 'completed' | 'interrupted' | 'failed') {
     if (this.running !== turn || this.closed) return;
@@ -1165,7 +1178,9 @@ export class ChatSession {
     // ACP may end a denied file read with end_turn and no answer at all.
     // Report the failed interaction instead of acknowledging a blank reply.
     const empty = status === 'completed' && turn.humanInput && !turn.text.trim();
-    if (empty) status = 'failed';
+    const exhausted = status !== 'interrupted' && turn.heldWarning && quotaBanner.test(turn.text.trim());
+    if (exhausted) turn.text = '';
+    if (empty || exhausted) status = 'failed';
     if (turn.text)
       this.emit({
         type: 'message.completed',
@@ -1180,6 +1195,7 @@ export class ChatSession {
     turn.done.resolve(status !== 'failed');
     const blocked = status === 'failed' && turn.verification && !empty;
     this.emit({ type: 'turn.completed', turnId: turn.id, status,
+      ...(exhausted && { issue: 'quota_exhausted' as const }),
       ...(empty && { issue: 'empty_response' as const }),
       ...(blocked && { issue: 'verification_required' as const }),
       ...(blocked && turn.humanInput && !turn.activity && !turn.text && turn.observed && { verificationOnly: true as const }),
@@ -1266,7 +1282,7 @@ export class ChatSession {
           if (reason === 'end_turn' && !turn.humanInput && this.running === turn &&
               !this.closed && !turn.stopping && tools && this.wire) {
             const due = tools.config.outstandingReport?.();
-            if (due) {
+            if (due && !quotaBanner.test(turn.text.trim())) {
               tools.reportOnly = true;
               this.ack(turn);
               const follow = await prompt([{
