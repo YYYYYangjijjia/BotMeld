@@ -73,12 +73,11 @@ while ($line = [Console]::ReadLine()) {
         [void][Order]::SetForegroundWindow($h)
       }
     }
-    'obscure' {
-      foreach ($h in @($Left,$Right)) {
-        if (![Order]::SetWindowPos($h,0,0,0,0,0,19)) { throw 'Cannot cover without activating' }
-      }
+    'clickCaption' {
+      # Keep consecutive title clicks distinct from a maximize double-click.
+      Start-Sleep -Milliseconds ([System.Windows.Forms.SystemInformation]::DoubleClickTime)
+      Invoke-TestClick 17
     }
-    'clickCaption' { Invoke-TestClick 17 }
     'clickClient' { Invoke-TestClick 150 }
     'behind' {
       # Same placement as floating behind a non-topmost shell anchor.

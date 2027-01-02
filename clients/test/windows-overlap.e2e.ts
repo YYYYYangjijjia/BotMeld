@@ -78,7 +78,7 @@ test('Windows caption, client and pin with two overlapping applications', {
     button.onclick = () => { button.textContent += 'x'; };
     document.body.append(button);
   });
-  for (const cover of ['cover', 'obscure']) {
+  for (const cover of ['cover', 'behind']) {
     for (const click of ['clickCaption', 'clickClient']) {
       await check(cover, 2, false);
       await check(click, 0, false);
