@@ -99,7 +99,8 @@ html[data-platform=android] .workspace .mobile-page[data-view='messages'] {
     /* Keep the live flex widths, including the time and badges. Offscreen
        rows retain their measured height without laying out every preview. */
     contain: layout style;
-    content-visibility: auto;
+    /* Paint containment would clip the full-width press highlight. */
+    &:not([data-pressing=row]) { content-visibility: auto; }
     contain-intrinsic-block-size: auto 76px;
     &.nested { contain-intrinsic-block-size: auto 70px; }
     &.project-head { contain-intrinsic-block-size: auto 118px; }

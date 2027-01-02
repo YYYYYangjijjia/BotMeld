@@ -351,14 +351,16 @@
   font-size: 12px;
 }
 /* WKWebView can retain :hover after the finger leaves a scrolled row. */
-.mobile-contact .mobile-record[data-pressing] {
+/* Mark the contact directly. A descendant :has() on this hot path also
+   invalidates unrelated workspace selectors on touch and cancellation. */
+.mobile-contact[data-pressing] > .mobile-record {
   background: var(--soft);
 }
 /* Extend only the paint into the gutters. Keep the tree, rail and hit targets intact. */
-.mobile-contact:has(> .mobile-record[data-pressing]:not([data-quick])) {
+.mobile-contact[data-pressing=row] {
   overflow: visible;
 }
-.mobile-record[data-pressing]:not([data-quick])::after {
+.mobile-contact[data-pressing=row] > .mobile-record::after {
   content: '';
   position: absolute;
   inset: 0 calc(-1 * var(--list-gutter)) 0 calc((var(--rail-progress) - 1) * var(--list-gutter));
@@ -366,7 +368,7 @@
   z-index: -1;
   background: var(--soft);
 }
-.mobile-contact.nested .mobile-record[data-pressing]::after {
+.mobile-contact.nested[data-pressing=row] > .mobile-record::after {
   left: 0;
 }
 @media (hover: hover) and (pointer: fine) {

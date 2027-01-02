@@ -5,7 +5,7 @@
   initial-value: transparent;
 }
 
-.workspace[data-ambient]:not(:has(.home-layer)) {
+.workspace[data-ambient]:not([data-phone-view]) {
   background: var(--side);
   & > nav { box-shadow: none; }
   & > .stage { background: var(--paper); }

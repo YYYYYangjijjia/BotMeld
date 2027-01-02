@@ -892,7 +892,7 @@ test(
     const rowColor = () => row.evaluate(el => getComputedStyle(el).backgroundColor);
     const idle = await rowColor();
     const released = async () => {
-      assert.equal(await row.getAttribute('data-pressing'), null);
+      assert.equal(await row.evaluate(el => el.parentElement!.getAttribute('data-pressing')), null);
       assert.equal(await rowColor(), idle);
     };
     await drag(120, 139, y + 100);
@@ -949,7 +949,7 @@ test(
       }));
     const before = await fixed();
     await touch('touchStart', 50, y);
-    await p.locator('.mobile-record[data-pressing]').waitFor({timeout: 400});
+    await p.locator('.mobile-contact[data-pressing] > .mobile-record').waitFor({timeout: 400});
     assert.notEqual(await rowColor(), idle);
     assert.deepEqual(await fixed(), before);
     assert.deepEqual(await row.evaluate(el => {

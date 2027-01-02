@@ -489,7 +489,7 @@ function MobileContact({ member: m, group, nested, afterPins }: {
     return () => observer.disconnect();
   }, [preview, prefix]);
   const cancel = () => {
-    record.current?.removeAttribute('data-pressing');
+    record.current?.parentElement?.removeAttribute('data-pressing');
     clearTimeout(touch.current?.timer);
     touch.current?.unsubscribe();
     touch.current = undefined;
@@ -563,7 +563,7 @@ function MobileContact({ member: m, group, nested, afterPins }: {
           cancel();
           const node = e.currentTarget;
           node.setPointerCapture(e.pointerId);
-          if (e.pointerType !== 'mouse') node.setAttribute('data-pressing', '');
+          if (e.pointerType !== 'mouse') node.parentElement!.setAttribute('data-pressing', m.quick ? 'quick' : 'row');
           touch.current = { id: e.pointerId, x: e.clientX, y: e.clientY,
             row: !!m.quick && rowGesture(node, e.clientX),
             timer: m.quick || home.conversationPins || assistant(m) ? setTimeout(menu, 450) : undefined,
@@ -581,7 +581,7 @@ function MobileContact({ member: m, group, nested, afterPins }: {
           const dx = start.x - e.clientX;
           const dy = start.y - e.clientY;
           if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
-          e.currentTarget.removeAttribute('data-pressing');
+          e.currentTarget.parentElement!.removeAttribute('data-pressing');
           clearTimeout(start.timer);
           ignoreClick.current = true;
           if (!start.row || Math.abs(dy) > Math.abs(dx)) {

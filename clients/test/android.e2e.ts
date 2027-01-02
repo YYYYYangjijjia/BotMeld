@@ -281,6 +281,19 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
     }
     await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   }
+  // Pressing a regular row must still paint into the gutters. Dragging
+  // or cancelling releases the highlight and returns it to containment.
+  const box = (await contact.boundingBox())!;
+  await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+42,y:box.y+24}]});
+  const press = () => contact.evaluate(el => {
+    const row = el.parentElement!;
+    const style = getComputedStyle(row);
+    return [row.getAttribute('data-pressing'), style.overflow, style.contentVisibility];
+  });
+  assert.deepEqual(await press(), ['row', 'visible', 'visible']);
+  await touch.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
+  await page.waitForFunction(()=>!document.querySelector('.mobile-contact[data-pressing]'));
+  assert.deepEqual(await press(), [null, 'hidden', 'auto']);
   // Check intermediate positions, not just the settled layout. Right-aligned
   // times stay fixed while the project label folds and its icon fades in.
   await page.mouse.move(92,365);
