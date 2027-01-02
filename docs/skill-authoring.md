@@ -65,3 +65,13 @@ Compare the script output to 42. Report a mismatch.
 - 附件最多 64 份，每份最多 96000 字节，总计最多 256 KiB。相对路径最多 8 段、180 字符。测试包包含脚本、样本、子项及十余份参考资料，超过早期 12 个附件的限制。只提交普通 UTF-8 文本，移除密钥、链接、缓存和依赖安装目录。大型样本放工作区，在正文说明读取方式。
 - `scope` 使用 bot、project 或 global。范围和归属分开，全局可见的自定义包仍是用户资源。默认 Bot 专长可由同范围同事发现和委派，私密内容指定 `visibility=private`。Worker 沿用当前任务授权。个人、项目及全局范围的细节见[能力发现](capability-discovery.md)。
 - 跨包引用用 `refs` 填独立方法 ID。先保存被引用项，引用不转授权。循环和缺失依赖会报告错误。必需外部工具名放入 `requires`，解释器要求写到 compatibility 或正文。旧版[扩展迁移包](extension-packages.md)中官方引用加 `builtin:` 前缀，自定义引用用机器名。导入不继承权限。
+
+## 自然语言验收
+
+确认允许使用已登录的订阅额度后，在受管工作树运行。下例先创建一个已有的 Codex 项目会话，再让 Antigravity 日常助手保存全局方法。两个参数依次指定作者和项目阅读者。可将作者改为 codex，在一个引擎里验证完整流程。
+
+```sh
+node scripts/build-run.mjs check server -- node server/scripts/natural-skills.ts --live antigravity codex
+```
+
+验收只用合成分数和隔离实例，不依赖真实 Bot、账号资料或项目文件。脚本核对包内脚本、参考资料、子项、已打开的会话、原生执行退出码和输出、更新版本以及回退前后的内容摘要。Codex 负责实际计算，至少让一端使用它。其他引擎在只读环境下验证其获准的创建、回读、应用或更新操作。受管检查目录下的 natural-skills.json 只记录阶段、工具类别、粗粒度结果和耗时。引擎不可用、出现提问、执行失败或结果不符均不计通过。

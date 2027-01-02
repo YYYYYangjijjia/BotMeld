@@ -1,5 +1,5 @@
 // Opt in from a managed build only. No names of tools, Skills, APIs or models in user messages.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readdirSync, rmdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { probeRoot } from './probe.ts';
 import { codeOf, delay, digest, Fault } from '../src/common.ts';
@@ -24,8 +24,21 @@ async function run() {
   )
     throw new Fault('managed_live_opt_in_required');
   const { root } = probeRoot('natural-skills');
-  const cwd = join(root, 'workspace');
-  mkdirSync(cwd);
+  // The native Linux sandbox mounts a private /dev/shm. Keep the managed build
+  // and package store there, but use a fresh host-visible workspace for execution.
+  const cwd = mkdtempSync('/tmp/botmeld-skill-probe-');
+  const pin = lstatSync(cwd);
+  function retire(dir: string) {
+    const stat = lstatSync(dir);
+    if (
+      !stat.isDirectory() ||
+      stat.uid !== process.getuid!() ||
+      (dir === cwd && (pin.ino !== stat.ino || pin.dev !== stat.dev))
+    )
+      throw new Fault('test_root_changed');
+    for (const name of readdirSync(dir)) retire(join(dir, name));
+    rmdirSync(dir);
+  }
   const app = new Runtime(new Store(':memory:', 'isolated'), {
     launch: localCodex(cwd),
     chatEngines: { root: join(root, 'engines') },
@@ -88,6 +101,14 @@ async function run() {
       app.work.command({ id: next(), sessionId: peer, kind: 'model', provider: reader, model: null });
     const { db } = app.store;
     const library = app.work.library!;
+    const staged = new Set<string>();
+    app.store.subscribe(() => {
+      for (const row of db.prepare('SELECT data FROM skill_copies').all()) {
+        const { folder, name, hashes } = JSON.parse(String(row.data));
+        if (Object.keys(hashes).every((relative) => existsSync(join(folder, name, relative))))
+          staged.add(name);
+      }
+    });
     const prior = new Map<string, string>();
     let original: string | undefined,
       originalId: string | undefined,
@@ -118,6 +139,7 @@ async function run() {
     ] as const;
     for (const [name, sessionId, text] of prompts) {
       stage = name;
+      staged.clear();
       const engine = sessionId === peer ? reader : author;
       let cursor = app.store.latest();
       const id = next(),
@@ -152,17 +174,38 @@ async function run() {
         metrics.some((m) => m.tool === tool && m.result === result);
       const sample = stage === 'create' ? '81' : '83';
       let executed = false;
+      const commands: object[] = [];
+      const started = new Map<string, string>();
+      const directories = new Map<string, string>();
+      const output = new Map<string, string>();
       while (cursor < app.store.latest()) {
         const entries = app.store.after(cursor);
         if (!entries.length) break;
-        for (const { event } of entries)
-          if (
-            event.type === 'tool.completed' &&
-            event.exitCode === 0 &&
-            event.command?.includes('scripts/') &&
-            event.output?.includes(sample)
-          )
-            executed = true;
+        for (const { event } of entries) {
+          if (event.type === 'tool.started' && event.cwd) directories.set(event.itemId, event.cwd);
+          if (event.type === 'tool.started' && event.command) started.set(event.itemId, event.command);
+          if (event.type === 'tool.delta')
+            output.set(event.itemId, ((output.get(event.itemId) ?? '') + event.text).slice(-65536));
+          if (event.type !== 'tool.completed' || event.tool !== 'commandExecution') continue;
+          const command = event.command || started.get(event.itemId) || '';
+          const result = event.output || output.get(event.itemId) || '';
+          const script = command.includes('scripts/');
+          const value = new RegExp('(?:^|[^0-9])' + sample + '(?:[^0-9]|$)').test(result);
+          const workingCopy = [...staged].some(
+            (path) => command.includes(path) || (event.cwd || directories.get(event.itemId))?.includes(path),
+          );
+          if (event.exitCode === 0 && script && workingCopy && value) executed = true;
+          commands.push({
+            script,
+            workingCopy,
+            value,
+            exit: event.exitCode,
+            status: event.status,
+            bytes: result.length,
+            sandbox: /bwrap|sandbox|operation not permitted/i.test(result),
+            missing: /no such file/i.test(result),
+          });
+        }
         cursor = entries.at(-1)!.seq;
       }
       const listing = library.request({ action: 'list', source: 'managed', scope: 'global' });
@@ -175,7 +218,8 @@ async function run() {
       );
       const hash = digest([data?.content, data?.files]);
       const same = !!item && item.skillId === originalId;
-      const verified = engine !== 'codex' || (executed && called('skill_materialize', 'read'));
+      const verified =
+        engine !== 'codex' || (executed && staged.size > 0 && called('skill_materialize', 'read'));
       let pass = false;
       switch (name) {
         case 'warm':
@@ -223,6 +267,10 @@ async function run() {
         continued,
         complete,
         executed,
+        commands,
+        copies: staged.size,
+        expectedAnswer: answer.includes(sample),
+        sandbox: /沙箱|隔离|sandbox|权限/i.test(answer),
         version: item?.version,
         ms: Math.round(performance.now() - start),
         answer: !!answer,
@@ -236,6 +284,7 @@ async function run() {
   } finally {
     await app.shutdown();
     app.store.close();
+    retire(cwd);
   }
 }
 run().catch((e) => {
