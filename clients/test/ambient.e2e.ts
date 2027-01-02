@@ -85,12 +85,23 @@ test('fresh-session reminder clears the floating bot header and keeps all action
   await p.evaluate(() => Object.assign(localStorage, { language: 'en', palette: 'inkrose', dark: 'false' }));
   await p.reload();
   const reminder = p.locator('.rotation-hint');
-  const header = p.locator('.pet-head');
   const check = async (name: string) => {
     if (process.env.BM_SCREENSHOTS)
       await p.locator('.chat').screenshot({ path: join(process.env.BM_SCREENSHOTS, `reminder-${name}.png`), animations: 'disabled' });
-    const box = (await header.boundingBox())!;
-    assert.ok((await reminder.boundingBox())!.y >= box.y + box.height, `reminder overlaps header at ${name}`);
+    // Focus shrinks the header. Two Playwright round trips can compare the
+    // expanded header to the next frame's reminder. Check both in each frame.
+    const gaps = await reminder.evaluate(async (hint, focused) => {
+      const head = hint.parentElement!.querySelector('.pet-head')!;
+      const distance = () => hint.getBoundingClientRect().top - head.getBoundingClientRect().bottom;
+      const samples = [distance()];
+      const start = performance.now();
+      while (focused && performance.now() - start < 320) {
+        await new Promise<number>(requestAnimationFrame);
+        samples.push(distance());
+      }
+      return samples;
+    }, name === 'phone-focused');
+    assert.ok(Math.min(...gaps) >= 0, `reminder overlaps header at ${name}: ${gaps}`);
     const actions = reminder.getByRole('button');
     assert.equal(await actions.count(), 4);
     for (const action of await actions.all()) await action.click({ trial: true });
