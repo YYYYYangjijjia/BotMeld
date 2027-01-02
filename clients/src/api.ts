@@ -84,6 +84,7 @@ export type Home = Snapshot & {
   usageStats?: boolean;
   serviceMonitors?: boolean;
   connections?: boolean;
+  resourceBundles?: boolean;
   extensionPackages?: boolean;
   webSearchCn?: boolean;
   library?:boolean;

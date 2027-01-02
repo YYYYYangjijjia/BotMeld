@@ -1,3 +1,4 @@
+import { Resources } from './Resources.tsx';
 import { isMobile } from './platform.ts';
 import { alertTarget, isTimerAlert, routineIssue, sessionNotices } from './timeline.ts';
 import { ContextDetails } from './NativeContext.tsx';
@@ -109,6 +110,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   newWorker: '新建 Worker',
   profile: '成员设置',
   petStudio: '形象工坊',
+  resources: '自定义资源',
   visualWorkshop: '形象与主题包',
   project: '项目设置',
   removeProject: '移除项目',
@@ -703,6 +705,7 @@ function View({ page }: { page: Sheet }) {
     case 'newWorker':
     case 'profile':
       return <ProfileEditor page={page} />;
+    case 'resources': return <Resources/>;
     case 'visualWorkshop':
       return <VisualWorkshop sessionId={page.sessionId} />;
     case 'petStudio':

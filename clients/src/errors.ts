@@ -19,6 +19,8 @@ const errors: Record<string, string> = translated({
   proposal_conflict: '当前范围已有同名助手或提案，请核对成员列表。',
   oauth_failed:'授权失败或已过期，请重新申请设备码。',
   mcp_already_attempted: '本轮已请求过此操作，请先检查结果。',
+  resource_mapping_required:'请指定对应的项目或 Bot。',
+  resource_dependency_missing:'资源包缺少依赖，请补齐后重试。',
   invalid_extension_package: '扩展包格式、内容或校验值有误。',
   extension_duplicate: '已有同名 Skill 或已绑定的扩展，请先核对。',
   extension_limit: '扩展包超出大小或数量限制。',

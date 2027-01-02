@@ -476,7 +476,7 @@ function install(app: Runtime, entries: Entry[], input: Dict, device?: string, a
     const equal = () =>
       old && hash({ ...pack, id: old.pack.id, version: old.pack.version }) === hash(old.pack);
     if (!equal() && (official.some((v) => v.id === pack.id) || (old && policy === 'copy'))) {
-      pack.id = 'pack-copy-' + suffix;
+      pack.id = `pack-copy-${suffix}`;
       old = values.find((v) => v.pack.id === pack.id);
     }
     if (equal()) {

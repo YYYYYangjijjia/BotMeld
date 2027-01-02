@@ -13,6 +13,7 @@ import { UpdateEntry } from './Updates.tsx';
 import { useEffect, useState } from 'react';
 import {
   Activity,
+  Package,
   CalendarClock,
   Clock,
   Cloud,
@@ -113,6 +114,8 @@ export function Settings() {
             onClick={() => open({ kind: 'dreamPolicy' })} />
         )}
         <LibraryLink />
+        {home.resourceBundles && data.account?.manage && <Row icon={Package} titleText={tr('自定义资源')}
+          detail={tr('导出、导入与迁移')} onClick={()=>open({kind:'resources'})}/>}
       </section>
       <ArchivePolicy key={home.quickArchiveDays} />
       <section>

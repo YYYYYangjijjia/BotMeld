@@ -112,6 +112,7 @@ export type Sheet =
   | { kind: 'residentNotes'; botId: string }
   | { kind: 'workerNotes'; botId: string; taskId: string }
   | { kind: 'harness'; memberId?: string; projectId?: string }
+  | { kind: 'resources' }
   | { kind: 'visualWorkshop'; sessionId?:string }
   | { kind: 'petStudio'; pet: Member['pet']; prop?: Prop; apply: (pet: Member['pet']) => void }
   | { kind: 'issue'; issue: Issue }
