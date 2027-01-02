@@ -95,6 +95,7 @@ export type McpPackage = {
   files: File[];
 };
 export type SkillPackage = {
+  extra?: Dict;
   group?: string;
   name: string;
   description: string;

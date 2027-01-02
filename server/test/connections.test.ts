@@ -752,7 +752,7 @@ test('an author can narrow and share a registered MCP package only inside its ap
   assert.ok(sees('alice') && !sees('david'));
 });
 
-test('Spoken goals expose the eight methods without names or a forced search. Read is data only',async t=>{
+test('Spoken goals expose built-in methods without names or a forced search. Read is data only',async t=>{
   const {script,app,l}=await setup(t);
   const samples=[
     ['你能帮我干嘛呀','bm-use'],['想找两个人分工处理','bm-team'],
@@ -762,6 +762,7 @@ test('Spoken goals expose the eight methods without names or a forced search. Re
     ['先给我看两版小熊，别换','bm-portrait'],
     ['只把手机换成粉黑配色，代码高亮清楚一点','bm-theme'],
     ['服务器为什么不报状态了','bm-services'],
+    ['把刚才的实验核对流程做成全局 Skill','bm-skill-creator'],
     ['把刚才这个整理流程做成以后能复用的方法','bm-extension-guide']
   ] as const;
   for(const [query,id] of samples){

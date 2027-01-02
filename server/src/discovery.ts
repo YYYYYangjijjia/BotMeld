@@ -58,6 +58,7 @@ const purposes: Record<string, string> = {
   quick_search: '独立对话 independent chat',
   resource_bundle: '打包 导入 导出 自定义资源 迁移 依赖 换机 import export migrate custom resources',
   service_manage: '服务连接 MCP 配置 connection',
+  skill_materialize: '准备工作副本 脚本 附件 materialize scripts',
   skill_manage: '技能管理 保存工作方法 skill',
   project_visit: '访问项目 project access',
 };

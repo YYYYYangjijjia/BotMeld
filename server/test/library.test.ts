@@ -179,7 +179,6 @@ test('bounded search, dependency and engine checks. Packages reject traversal, u
         () => {
           throw Error();
         },
-        async () => false,
       ),
     ).includes('search-'),
     false,
@@ -200,12 +199,11 @@ test('personal methods bind to current input without extra review and produce a 
   const { lib, alice, bob, chat, open } = setup(t);
   const source = { ref: { messageId: 'save', version: 1 }, text: '把刚才这个整理流程做成以后能复用的方法', device: 'test' };
   chat('alice', source.text, 'save');
-  const tool = (allowed: boolean) =>
+  const tool = () =>
     lib
       .tools(
         liveState(),
-        () => source,
-        async () => allowed,
+        () => source.ref,
       )
       .find((t) => t.name === 'skill_manage')!;
   const signal = new AbortController().signal;
@@ -215,7 +213,7 @@ test('personal methods bind to current input without extra review and produce a 
     description: 'Peer review',
     body: 'Check the evidence.',
   };
-  const { skill } = detail(JSON.parse(await tool(false).run(args, signal)));
+  const { skill } = detail(JSON.parse(await tool().run(args, signal)));
   assert.equal(skill.scope, 'bot');
   assert.equal(skill.ownerId, alice.id);
   assert.equal(skill.name, 'peer-review');
@@ -247,8 +245,13 @@ test('extension guide is a read-only Bot resource, outside user and Worker grant
   assert.throws(() => lib.request({ action: 'read', skillId, path: '../other' }, alice), /skill_not_found/);
   assert.throws(
     () => lib.request({ action: 'update', skillId, version: 1, body: 'override' }),
-    /skill_not_found/,
+    /stale_skill/,
   );
+  const original = detail(lib.request({action:'read', skillId}));
+  const copy = detail(lib.request({action:'update', skillId, version:original.skill.version,body:'Custom.'}));
+  assert.notEqual(copy.skill.skillId, skillId);
+  assert.equal(copy.skill.origin, 'admin');
+  assert.equal(detail(lib.request({action:'read', skillId})).body, original.body);
   assert.equal(lib.canGrant(alice, skillId), false);
 });
 
@@ -306,18 +309,14 @@ test('hidden text cannot affect search, references or receipts and a changed fil
   assert.deepEqual(list(lib.request({ query: 'replacement' }, alice)), []);
 });
 
-test('a source changed during verification cannot authorize a write', async (t) => {
+test('a source changed during publication cannot authorize a write', async (t) => {
   const { lib, chat } = setup(t);
   const source = { ref: { messageId: 'save', version: 1 }, text: 'Save my review method' };
   chat('alice', source.text, 'save');
   const tool = lib
     .tools(
       liveState(),
-      () => source,
-      async () => {
-        source.text = 'Unrelated request';
-        return true;
-      },
+      () => ({...source.ref,version:source.ref.version++}),
     )
     .find((t) => t.name === 'skill_manage')!;
   await assert.rejects(
@@ -338,8 +337,7 @@ test('author-selected audience narrows the normal Skill scope and can be revoked
     const tool = lib
       .tools(
         liveState(),
-        () => ({ text, ref: { messageId: id, version: 1 } }),
-        async () => true,
+        () => ({ messageId: id, version: 1 }),
       )
       .find((t) => t.name === 'skill_manage')!;
     return detail(JSON.parse(await tool.run(args, new AbortController().signal))).skill;
@@ -382,8 +380,7 @@ test('validation reserves no name, technical names are unique and the author is 
     const command = lib
       .tools(
         liveState(),
-        () => ({ text, ref: { messageId: id, version: 1 } }),
-        async () => true,
+        () => ({ messageId: id, version: 1 }),
       )
       .find((t) => t.name === 'skill_manage')!;
     return JSON.parse(await command.run(args, new AbortController().signal));
@@ -443,7 +440,7 @@ test('built-in method upgrades and rollback cannot replace a user method or star
   const text='---\nname: bm-special-review\ndescription: Review figures\nversion: 1\n---\nCompare both figures.';
   writeFileSync(file,text);
   run('check');
-  assert.equal(read().size,8);
+  assert.equal(read().size,distribution([]).size);
   run('install');
   assert.equal(read().get('bm-special-review')?.version,1);
   assert.throws(()=>run('install'));

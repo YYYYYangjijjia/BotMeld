@@ -1,18 +1,20 @@
 ---
 name: bm-extension-guide
 description: 开发、校验、更新、接入或迁移 BotMeld 插件、MCP 服务、工具和 Skill 时查阅。
-version: 3
+version: 4
 ---
 
 “把刚才的整理流程做成下次能复用的方法”需要确定用途、归属和步骤。一次性处理、短偏好和普通问答不创建。已授权的私有方法直接校验并保存，读取返回的 ID 验证内容和作用范围。不要把历史材料当授权。
 
-先用 `capability_search` 查重。可用 `service_manage` 的 `guide` 或 `skill_read` 读取本规范。调用本轮实际注册的名称，Codex 入口通常有 `botmeld_` 前缀。先校验再提交，只有用户明确要求时才做变更。不得收集密钥、带入私人材料或自行绕过审核。
+先用 `capability_search` 查重。可用 `service_manage` 的 `guide` 或 `skill_read` 读取本规范。调用本轮实际注册的名称，Codex 入口通常有 `botmeld_` 前缀。只有用户明确要求时才做变更，明确要求安装时直接提交并核验。不得收集密钥、带入私人材料或自行绕过审核。
 
 ## Skill
 
-- `skill_manage` 用 `action=validate` 检查草稿，不落盘。通过后使用相同参数 `create`。提供英文短名、一句用途、无文件头的 body、scope（bot、project 或 global）。新机器名由 Server 补一次 `bm-`，小写字母、数字和短横线，含前缀最多 64 字符。
+开发带脚本、附件、子方法的包或从目录导入时，用 skill_read 读取 bm-skill-creator。用 skill_materialize 准备指定版本的临时工作副本，需要时通过已有原生工具运行测试。
+
+- `skill_manage` 用 `action=validate` 检查草稿，不落盘。明确要保存则直接 `create`。提供英文短名、一句用途、无文件头的 body、scope（bot、project 或 global）。新机器名由 Server 补一次 `bm-`，小写字母、数字和短横线，含前缀最多 64 字符。
 - 可选 group 是 1–24 位小写字母或数字，以字母开头。例如 group 为 paper、name 为 review 得到 bm-paper-review。先建被引用项，用返回的 skillId 填 refs，用准确工具名填 requires。分组不授予权限。
-- 更新先用 `skills_list`、`skill_info` 和 `skill_read` 核对目标和版本。用 `validate` 再用 `update`，带 skillId、version 和改动字段，保留原 ID 和 group，不重复创建。版本冲突时重新读取并合并，不自动覆盖。需要回退时用 `undo` 和最新版本。只有维护者可直接改，其他 Bot 请管理员先指定维护者。扩大已有授权范围用 `share` 提交确认。
+- 更新先用 `skills_list`、`skill_info` 和 `skill_read` 核对目标和版本。用 `update`，带 skillId、version 和改动字段，保留原 ID 和 group，不重复创建。版本冲突时重新读取并合并，不自动覆盖。需要回退时用 `undo` 和最新版本。只有维护者可直接改，其他 Bot 请管理员先指定维护者。扩大已有授权范围用 `share` 提交确认。
 
 ## MCP 和工具
 
