@@ -108,7 +108,7 @@ export class VisualSync {
   update(m: Notice | undefined, cursor: number) {
     if (!this.key || cursor < this.cursor) return;
     this.cursor = cursor;
-    m = m?.workshop?.catalog ?? m;
+    m = m?.workshop?.extended ?? m?.workshop?.catalog ?? m;
     if (m && m.format !== 1) {
       this.pause();
       return;

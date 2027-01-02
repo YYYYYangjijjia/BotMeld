@@ -1,0 +1,13 @@
+.syntax-keyword { color: var(--bm-syntax-keyword, var(--bm-syntax-foreground, var(--bm-custom-code, var(--accent)))); }
+.syntax-string { color: var(--bm-syntax-string, var(--bm-syntax-foreground, var(--bm-custom-code, var(--ok)))); }
+.syntax-number { color: var(--bm-syntax-number, var(--bm-syntax-foreground, var(--bm-custom-code, var(--warn)))); }
+.syntax-function { color: var(--bm-syntax-function, var(--bm-syntax-foreground, var(--bm-custom-code, var(--accent)))); }
+.syntax-type { color: var(--bm-syntax-type, var(--bm-syntax-foreground, var(--bm-custom-code, var(--accent)))); }
+.syntax-variable { color: var(--bm-syntax-variable, var(--bm-syntax-foreground, var(--bm-custom-code, inherit))); }
+.syntax-constant { color: var(--bm-syntax-constant, var(--bm-syntax-foreground, var(--bm-custom-code, var(--warn)))); }
+.syntax-comment { color: var(--bm-syntax-comment, var(--bm-syntax-foreground, var(--bm-custom-code, var(--dim)))); }
+.syntax-operator { color: var(--bm-syntax-operator, var(--bm-syntax-foreground, var(--bm-custom-code, inherit))); }
+.syntax-punctuation { color: var(--bm-syntax-punctuation, var(--bm-syntax-foreground, var(--bm-custom-code, inherit))); }
+.syntax-property { color: var(--bm-syntax-property, var(--bm-syntax-foreground, var(--bm-custom-code, var(--accent)))); }
+.syntax-addition { color: var(--bm-addition, var(--ok)); }
+.syntax-deletion { color: var(--bm-deletion, var(--red)); }

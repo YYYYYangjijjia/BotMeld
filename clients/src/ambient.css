@@ -184,7 +184,7 @@
   }
   & .message .bubble { border-radius: 18px; }
   body:not(.pal-berry, .pal-inkrose) & .message .bubble { border-color: transparent; }
-  .pal-mist.dark & { --bm-bot-bubble: #26282e; --bm-user-bubble: #345579; }
+  .pal-mist.dark:not([data-custom-theme]) & { --bm-bot-bubble: #26282e; --bm-user-bubble: #345579; }
   & .milestone {
     border-radius: 16px;
     background: color-mix(in srgb, var(--card) 74%, transparent);

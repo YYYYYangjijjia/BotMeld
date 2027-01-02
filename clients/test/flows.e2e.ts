@@ -5985,6 +5985,48 @@ test('pet studio selects downloaded shapes, tints accessories and saves independ
   } finally { publishVisuals(store, []); }
 });
 
+test('desktop keeps its palette until selected and retints real code on shared updates', {timeout:45000}, async t=>{
+  const {p,button,store,send,w} = await open(t);
+  const {visualWorkshop} = await import('../../server/src/visual-workshop.ts');
+  const phone = (args:Record<string,unknown>)=>visualWorkshop(w,args,'mobile');
+  const result = phone({action:'read',id:'pack-base-inkrose'});
+  assert.ok('pack' in result && result.pack?.type==='theme');
+  const pack = {...result.pack,label:'薄荷粉黑',
+    light:{...result.pack.light,syntax:{string:'#087960'}},
+    dark:{...result.pack.dark,syntax:{string:'#93ECD2'}}};
+  await p.evaluate(()=>Object.assign(localStorage,{palette:'warm',dark:'false'}));
+  await p.reload();
+  await p.locator('.who').waitFor();
+  await send(['Example','```js','const n = "Hi"','```','```python',"print('Hi')",'```',
+    '```sql',"SELECT 'Hi';",'```','```other','plain text','```'].join('\n'));
+  const snippets = p.locator('main .theirs .rich pre');
+  await snippets.nth(3).waitFor();
+  const first = phone({action:'apply',pack});
+  assert.ok('pack' in first && first.pack);
+  await p.locator('.nav-bottom .palette-trigger').click();
+  await button('薄荷粉黑').waitFor();
+  assert.equal(await p.evaluate(()=>document.body.className),'pal-warm light');
+  await button('薄荷粉黑').click();
+  const colors = async (color:string)=>p.waitForFunction(expected=>{
+    const matches = [...document.querySelectorAll('main .theirs .rich pre .syntax-string')];
+    return matches.length===3 && matches.every(el=>getComputedStyle(el).color===expected);
+  },color);
+  await colors('rgb(8, 121, 96)');
+  assert.equal(await snippets.nth(3).textContent(),'plain text\n');
+  assert.equal(await snippets.nth(3).locator('span').count(),0);
+  await button('切换明暗').click();
+  await colors('rgb(147, 236, 210)');
+  const changed = {...pack,id:first.pack.id,version:2,dark:{...pack.dark,syntax:{string:'#44DD99'}}};
+  delete changed.target;
+  phone({action:'save',pack:changed});
+  await colors('rgb(68, 221, 153)');
+  await p.emulateMedia({contrast:'more'});
+  await p.waitForFunction(()=>!document.body.hasAttribute('data-custom-theme'));
+  await p.emulateMedia({contrast:'no-preference'});
+  await colors('rgb(68, 221, 153)');
+  publishVisuals(store,[]);
+});
+
 test('desktop receives visual revisions in an open studio without reconnecting', async t => {
   const { p, sheet, button, store } = await open(t);
   await button('成员设置').click();

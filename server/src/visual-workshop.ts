@@ -1,5 +1,13 @@
 import { digest, Fault, record, safeId, type Dict } from './common.ts';
-import { VisualIssue, isPackId, validateCatalog, validatePack, type Pack } from './visual-format.ts';
+import {
+  VisualIssue,
+  themeWarnings,
+  isPackId,
+  validateCatalog,
+  validatePack,
+  type Pack,
+} from './visual-format.ts';
+import { builtinThemes } from './visual-themes.ts';
 import { visualSpec } from './visual-spec.ts';
 import {
   distribution,
@@ -13,6 +21,7 @@ import {
   sharedKey,
   stored,
   studio,
+  visualManifest,
   visualTransaction,
 } from './visuals.ts';
 import { petCatalog } from './work/companions.ts';
@@ -25,6 +34,7 @@ export const visualActions = [
   'read',
   'preview',
   'save',
+  'share',
   'apply',
   'disable',
   'restore',
@@ -62,6 +72,7 @@ export function visualWorkshop(work: WorkService, a: Dict, source: Actor | strin
     'id',
     'version',
     'shared',
+    'device',
     'theme',
     'key',
     'draft',
@@ -79,6 +90,7 @@ export function visualWorkshop(work: WorkService, a: Dict, source: Actor | strin
   if (action === 'spec')
     return {
       ...visualSpec,
+      builtinThemes: builtinThemes.map(summary),
       items: studio.items,
       shapes: studio.pets.kinds,
       memberId: actor?.id,
@@ -93,6 +105,30 @@ export function visualWorkshop(work: WorkService, a: Dict, source: Actor | strin
     released = distribution(store);
   const desk = device ? personal(store, device) : { themes: [], drafts: [] };
   const all = [...shared, ...desk.themes];
+  const bundledPacks = [
+    ...released,
+    ...builtinThemes.filter(
+      (t) =>
+        !released.some((p) => p.id === t.id || (p.type === 'theme' && p.target === t.target)) &&
+        !all.some((e) => e.pack.id === t.id),
+    ),
+  ];
+  const platform =
+    device && store.db.prepare("SELECT 1 FROM sqlite_master WHERE name='devices'").get()
+      ? store.db.prepare('SELECT platform FROM devices WHERE id=? AND revoked IS NULL').get(device)?.platform
+      : undefined;
+  function syncStatus() {
+    if (!device) return undefined;
+    const m = visualManifest(store, device);
+    const v = m.workshop?.extended ?? m.workshop?.catalog ?? m;
+    return {
+      platform: platform ?? null,
+      revision: v.revision,
+      catalog: v.received ? 'installed' : 'pending',
+      requested: m.workshop?.selection?.theme ?? null,
+      currentSelection: 'device-local',
+    };
+  }
   const draftSession = actor ? session : a.draftSession;
   const drafts = desk.drafts.filter((d) => !draftSession || d.sessionId === draftSession);
   if (action === 'list')
@@ -102,22 +138,46 @@ export function visualWorkshop(work: WorkService, a: Dict, source: Actor | strin
         disabled: !!e.disabled,
         previous: !!e.prior,
         shared: shared.includes(e),
+        sourceId: e.sourceId,
+        sourceVersion: e.sourceVersion,
       })),
       drafts: drafts.map((d) => ({ ...summary(d.pack), ...(!actor && { sessionId: d.sessionId }) })),
-      bundled: released.map(summary),
+      bundled: bundledPacks.map(summary),
+      source: syncStatus(),
     };
-  const incoming = a.pack === undefined ? undefined : checked(a.pack);
+  let incoming = a.pack === undefined ? undefined : checked(a.pack);
+  const original = incoming && bundledPacks.find((p) => p.id === incoming?.id);
+  if (incoming && original && (action === 'preview' || action === 'save' || action === 'apply')) {
+    if (original.type !== incoming.type) throw new Fault('visual_id_conflict', 409);
+    // A modified original always gets a new identity. The same edit from
+    // the same author gives the same ID on retries across turns.
+    const copy = { ...incoming, version: 1 };
+    if (copy.type !== 'motion') delete copy.target;
+    const author = actor?.id ?? device;
+    const fork: Pack['id'] = ('pack-copy-' + digest([author, copy]).slice(0, 19)) as Pack['id'];
+    incoming = { ...copy, id: fork };
+  }
   const id = incoming?.id ?? a.id;
-  if (id !== undefined && (!isPackId(id) || (a.id !== undefined && id !== a.id)))
+  if (id !== undefined && (!isPackId(id) || (a.id !== undefined && id !== a.id && a.id !== original?.id)))
     throw new Fault('invalid_visual_id', 400);
   const existing = all.find((e) => e.pack.id === id);
-  const bundled = released.find((p) => p.id === id);
-  const staged = a.draft === false ? undefined : drafts.find((d) => d.pack.id === id);
+  const bundled = bundledPacks.find((p) => p.id === id);
+  const staged =
+    a.draft === false || ['share', 'restore', 'disable'].includes(action)
+      ? undefined
+      : drafts.find((d) => d.pack.id === id);
   if (action === 'read' && a.draftSession && !staged) throw new Fault('stale_visual', 409);
   let pack = incoming ?? staged?.pack ?? existing?.pack ?? bundled;
   if (action === 'read') {
     if (!pack || incoming) throw new Fault('visual_not_found', 404);
-    return { pack, draft: !!staged, disabled: existing?.disabled };
+    return {
+      pack,
+      draft: !!staged,
+      disabled: existing?.disabled,
+      builtin: !!bundled,
+      warnings: themeWarnings(pack),
+      source: syncStatus(),
+    };
   }
   const origin = actor?.id ?? device;
   const request = digest([a, origin, turn]);
@@ -125,8 +185,8 @@ export function visualWorkshop(work: WorkService, a: Dict, source: Actor | strin
   return visualTransaction(store, () => {
     const saved = store.reserve(key, session ?? 'server', request);
     if (saved) return saved;
-    if (a.draftSession && (!staged || (incoming && digest(incoming)!==digest(staged.pack))))
-      throw new Fault('stale_visual',409);
+    if (a.draftSession && (!staged || (incoming && digest(incoming) !== digest(staged.pack))))
+      throw new Fault('stale_visual', 409);
     function finish(result: Dict) {
       const receipt = { id: key, sessionId: session ?? 'server', ...result };
       store.finish(key, { value: receipt });
@@ -167,11 +227,18 @@ export function visualWorkshop(work: WorkService, a: Dict, source: Actor | strin
       }
       return { memberId: target.id, pet: l.appearance(target), applied: true };
     };
+    if (
+      a.device !== undefined &&
+      a.device !== 'source' &&
+      (!platform ||
+        (a.device === 'phone' ? platform !== 'ios' && platform !== 'android' : a.device !== platform))
+    )
+      throw new Fault('visual_device_required', 409);
     if (action === 'undo') {
       if (!a.theme) return finish(applyPet());
       desk.selection = { key, theme: 'undo' };
       updateDevice();
-      return finish({ scheduledOnSource: true });
+      return finish({ scheduledOnSource: true, source: syncStatus() });
     }
     if (!pack) {
       if (action === 'apply' && a.pet !== undefined && id === undefined) return finish(applyPet(a.pet));
@@ -183,19 +250,34 @@ export function visualWorkshop(work: WorkService, a: Dict, source: Actor | strin
       a.version !== (staged?.pack.version ?? existing?.pack.version ?? bundled?.version)
     )
       throw new Fault('stale_visual', 409);
-    const editing = action === 'disable' || action === 'restore';
-    const isPrivate = existing
-      ? desk.themes.includes(existing)
-      : !bundled && pack.type === 'theme' && !a.shared;
+    // shared is accepted from older clients, never used to silently promote
+    // an existing private entry. Only an explicit share moves that edition.
+    const promote = action === 'share';
+    if (
+      promote &&
+      (!existing ||
+        !desk.themes.includes(existing) ||
+        incoming ||
+        existing.pack.type !== 'theme' ||
+        a.version !== existing.pack.version)
+    )
+      throw new Fault('stale_visual', 409);
+    const editing = action === 'disable' || action === 'restore' || promote;
+    const isPrivate = !!existing && desk.themes.includes(existing) && !promote;
     const list = isPrivate ? desk.themes : shared;
     if (action === 'preview') {
-      validateChange([...studio.files.filter((f) => f.id !== id).map((f) => JSON.parse(f.text)), pack]);
+      validateChange([...released, ...enabled(all)].filter((p) => p.id !== id).concat([pack]));
       desk.drafts = desk.drafts.filter((d) => d.pack.id !== id || d.sessionId !== (session ?? 'server'));
-      desk.drafts.push({ pack, sessionId: session ?? 'server' });
+      desk.drafts.push({
+        pack,
+        sessionId: session ?? 'server',
+        sourceId: original?.id ?? staged?.sourceId,
+        sourceVersion: original?.version ?? staged?.sourceVersion,
+      });
       desk.drafts = desk.drafts.slice(-8);
       desk.preview = { key, sessionId: session ?? 'server' };
       updateDevice();
-      return finish({ draft: summary(pack), applied: false });
+      return finish({ draft: summary(pack), warnings: themeWarnings(pack), applied: false });
     }
     const changed = !existing || digest(existing.pack) !== digest(pack);
     if (editing || incoming || staged) {
@@ -215,7 +297,11 @@ export function visualWorkshop(work: WorkService, a: Dict, source: Actor | strin
       if (editing) {
         if (!existing || incoming || a.version !== existing.pack.version)
           throw new Fault('stale_visual', 409);
-        if (action === 'disable') {
+        if (promote) {
+          desk.themes = desk.themes.filter((e) => e !== existing);
+          shared.push(existing);
+          updateDevice();
+        } else if (action === 'disable') {
           if (inUse(work, existing.pack.id)) throw new Fault('visual_in_use', 409);
           if (!existing.disabled) existing.pack = { ...existing.pack, version: existing.pack.version + 1 };
           existing.disabled = true;
@@ -239,7 +325,13 @@ export function visualWorkshop(work: WorkService, a: Dict, source: Actor | strin
         if (existing) {
           existing.prior = existing.pack;
           existing.pack = pack;
-        } else list.push({ owner: actor?.id ?? (staged && l.actor(staged.sessionId)?.id), pack });
+        } else
+          list.push({
+            owner: actor?.id ?? (staged && l.actor(staged.sessionId)?.id),
+            pack,
+            sourceId: original?.id ?? staged?.sourceId,
+            sourceVersion: original?.version ?? staged?.sourceVersion,
+          });
       }
       if (!isPrivate) {
         persist(store, sharedKey, shared);
@@ -271,12 +363,14 @@ export function visualWorkshop(work: WorkService, a: Dict, source: Actor | strin
       shared: !isPrivate,
       disabled: !!existing?.disabled,
       revision: studio.revision,
+      warnings: themeWarnings(pack),
+      source: syncStatus(),
     };
     if (action !== 'apply') return finish(result);
     if (pack.type === 'theme') {
       desk.selection = { key, theme: pack.target ?? pack.id };
       updateDevice();
-      return finish({ ...result, scheduledOnSource: true });
+      return finish({ ...result, scheduledOnSource: true, source: syncStatus() });
     }
     if (pack.type === 'motion') return finish({ ...result, applied: true });
     const pet =

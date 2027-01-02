@@ -45,10 +45,10 @@
   background: var(--tint);
 }
 .file-add {
-  color: var(--ok);
+  color: var(--bm-addition, var(--ok));
 }
 .file-remove {
-  color: var(--red);
+  color: var(--bm-deletion, var(--red));
 }
 .pdf-page {
   background: var(--soft);

@@ -4112,7 +4112,7 @@ for (const platform of ['ios','android'] as const) {
 }
 
 for (const platform of ['ios','android'] as const) {
-  test(platform+' managed visual workshop previews two drafts and applies a private palette on reconnect', {timeout:45000}, async t=>{
+  test(platform+' managed visual workshop previews two drafts and applies a shared palette locally on reconnect', {timeout:45000}, async t=>{
     const {bear,dusk}=await import('../../server/src/visual-spec.ts');
     const s=await connected(t);
     t.after(()=>s.server.close());
@@ -4135,15 +4135,22 @@ for (const platform of ['ios','android'] as const) {
     await drafts.nth(1).waitFor();
     assert.equal(await drafts.count(),2);
     assert.equal(await drafts.locator('img').count(),16);
-    await panel.getByRole('button',{name:'工作',exact:true}).tap();
-    await drafts.locator('img').evaluateAll(images=>Promise.all(images.map(i=>(i as HTMLImageElement).decode())));
-    assert.ok(await panel.evaluate(el=>el.scrollWidth-el.clientWidth<=1));
+    for (const name of ['工作','待回复','暂停','完成','休息']) {
+      await panel.getByRole('button',{name,exact:true}).tap();
+      await drafts.locator('img').evaluateAll(images=>Promise.all(images.map(i=>(i as HTMLImageElement).decode())));
+      assert.ok(await panel.evaluate(el=>el.scrollWidth-el.clientWidth<=1));
+    }
     assert.notEqual(s.l.appearance(s.l.bot('anna')).kind,bear.id);
     await drafts.nth(1).tap();
     await panel.getByRole('button',{name:'应用',exact:true}).tap();
     await until(()=>s.l.appearance(s.l.bot('anna')).kind==='pack-toffee');
     await panel.locator('textarea').fill(JSON.stringify(dusk));
     await panel.getByRole('button',{name:'预览',exact:true}).tap();
+    await panel.getByText('保存后自动加入共享库').waitFor();
+    const string = panel.locator('.pack-panels code .syntax-string');
+    await string.first().waitFor();
+    assert.deepEqual(await string.evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).color)),
+      ['rgb(8, 121, 96)', 'rgb(147, 236, 210)']);
     await panel.getByRole('button',{name:'应用',exact:true}).tap();
     await page.waitForFunction(()=>document.body.style.getPropertyValue('--bm-custom-code')==='#6C3151');
     assert.equal(await page.evaluate(()=>document.body.style.getPropertyValue('--bm-custom-glow')),'#E7B4CE');
@@ -4153,6 +4160,7 @@ for (const platform of ['ios','android'] as const) {
     await render({action:'undo',theme:true});
     await active(true);
     await page.waitForFunction(()=>document.body.classList.contains('pal-inkrose'));
+    assert.equal(await page.evaluate(()=>document.body.style.getPropertyValue('--bm-syntax-string')),'');
     assert.deepEqual(errors,[]);
     await page.close();
   });

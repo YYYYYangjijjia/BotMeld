@@ -1,4 +1,6 @@
 .chat {
+  background-color: var(--bm-custom-chat, transparent);
+  background-image: var(--bm-custom-gradient, none);
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -523,6 +525,11 @@
 .source {
   position: relative;
 }
+.rich .source pre,
+pre.file-view {
+  background: var(--bm-syntax-background, var(--hover));
+  color: var(--bm-syntax-foreground, var(--bm-custom-code, var(--ink)));
+}
 .source pre {
   padding-right: 38px;
 }
@@ -660,6 +667,7 @@ html:is([data-platform=ios], [data-platform=android]) {
   }
 }
 .rich {
+  color: var(--bm-custom-markdown, inherit);
   min-width: 0;
   max-width: 100%;
   white-space: normal;
@@ -744,7 +752,7 @@ html:is([data-platform=ios], [data-platform=android]) {
   margin: 16px 0;
 }
 .rich blockquote {
-  color: var(--dim);
+  color: var(--bm-custom-quote, var(--dim));
   border-left: 3px solid var(--ring);
   padding: 0 10px;
 }
@@ -763,7 +771,7 @@ html:is([data-platform=ios], [data-platform=android]) {
   box-decoration-break: clone;
 }
 .rich pre code {
-  color: var(--bm-custom-code, inherit);
+  color: inherit;
   background: none;
   padding: 0;
   font: inherit;

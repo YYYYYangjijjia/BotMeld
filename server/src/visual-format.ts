@@ -41,7 +41,46 @@ export type Shape = {
   workerBack: Layer[];
   workerFront: Layer[];
 };
-export type Colors = {
+export const semanticColors = [
+  'sidebar',
+  'panel',
+  'chat',
+  'bot',
+  'userText',
+  'text',
+  'secondary',
+  'link',
+  'border',
+  'focus',
+  'selection',
+  'selectionText',
+  'hover',
+  'markdown',
+  'quote',
+  'addition',
+  'deletion',
+  'gradientStart',
+  'gradientEnd',
+] as const;
+export const syntaxColors = [
+  'foreground',
+  'background',
+  'keyword',
+  'string',
+  'number',
+  'function',
+  'type',
+  'variable',
+  'constant',
+  'comment',
+  'operator',
+  'punctuation',
+  'property',
+] as const;
+export type Syntax = Partial<Record<(typeof syntaxColors)[number], string>>;
+export type PaletteId = (typeof themes)[number][0];
+export type Colors = Partial<Record<(typeof semanticColors)[number], string>> & {
+  syntax?: Syntax;
   accent: string;
   soft: string;
   paper: string;
@@ -58,7 +97,7 @@ export type Pack = {
 } & (
   | { type: 'shape'; target?: string; shape: Shape }
   | { type: 'item'; target?: string; color?: string; layers: Layer[]; workerLayers?: Layer[] }
-  | { type: 'theme'; target?: string; light: Colors; dark: Colors }
+  | { type: 'theme'; base?: PaletteId; target?: string; light: Colors; dark: Colors }
   | { type: 'motion'; target: string; motion: Motion }
 );
 export type FileRef = {
@@ -72,6 +111,7 @@ export type WorkshopNotice = {
   selection?: { key: string; theme: string };
   preview?: { key: string; sessionId: string };
   catalog?: CatalogNotice;
+  extended?: CatalogNotice;
 };
 export type Notice = CatalogNotice & { workshop?: WorkshopNotice };
 export type Manifest = Notice & { files: FileRef[] };
@@ -173,45 +213,62 @@ function layers(value: unknown) {
       );
   }
 }
-function luminance(hex: string) {
+export function luminance(hex: string) {
   const channels = [1, 3, 5]
     .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
     .map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
   return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
 }
+export function contrast(a: string, b: string) {
+  const x = luminance(a),
+    y = luminance(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+export function readableInk(background: string) {
+  return luminance(background) > 0.179 ? '#000000' : '#FFFFFF';
+}
+// Readability is advice, not a publication gate. Never change chosen swatches.
+export function themeWarnings(pack: Pack) {
+  const warnings: { field: string; background: string; suggestion: string }[] = [];
+  if (pack.type === 'theme')
+    for (const mode of ['light', 'dark'] as const) {
+      const c = pack[mode];
+      const check = (field: string, ink: string | undefined, background: string, min = 4.5) => {
+        if (ink && contrast(ink, background) < min)
+          warnings.push({ field: mode + '.' + field, background, suggestion: readableInk(background) });
+      };
+      check('accent', c.accent, c.paper, 3);
+      check('text', c.text, c.paper);
+      check('text', c.text, c.bot ?? c.paper);
+      check('userText', c.userText ?? c.text, c.user);
+      check('code', c.code, c.soft);
+      for (const key of syntaxColors)
+        if (key !== 'background') check('syntax.' + key, c.syntax?.[key], c.syntax?.background ?? c.soft);
+    }
+  return warnings;
+}
 export function validatePack(p: unknown): asserts p is Pack {
   const common = ['id', 'version', 'format', 'type', 'label', 'target'];
-  fields(p, [...common, 'shape', 'light', 'dark', 'motion', 'layers', 'workerLayers', 'color']);
+  fields(p, [...common, 'base', 'shape', 'light', 'dark', 'motion', 'layers', 'workerLayers', 'color']);
   switch (p.type) {
     case 'theme':
-      fields(p, [...common, 'light', 'dark']);
-      for (const [i, c] of [p.light, p.dark].entries()) {
+      fields(p, [...common, 'base', 'light', 'dark']);
+      requireValid(p.base === undefined || themes.some(([k]) => k === p.base), 'invalid_visual_base');
+      for (const c of [p.light, p.dark]) {
         const keys = ['accent', 'soft', 'ground', 'paper', 'user'];
-        fields(c, [...keys, 'code', 'glow']);
+        fields(c, [...keys, 'code', 'glow', 'syntax', ...semanticColors]);
         requireValid(c.glow === undefined || color(c.glow), 'invalid_visual_glow');
         requireValid(c.code === undefined || color(c.code), 'invalid_visual_code');
-        requireValid(
-          keys.every((k) => color(c[k])),
-          'invalid_visual_contrast',
-        );
-        // The base palette supplies fixed light/dark inks for copy and buttons.
-        const accent = luminance(c.accent as string);
-        requireValid(i === 0 ? accent <= 0.18 : accent >= 0.25, 'invalid_visual_contrast');
-        for (const k of keys.slice(1)) {
-          const background = luminance(c[k] as string);
-          if (c.code !== undefined) {
-            const ink = luminance(c.code as string);
-            requireValid(
-              (Math.max(background, ink) + 0.05) / (Math.min(background, ink) + 0.05) >= 4.5,
-              'invalid_visual_code',
-            );
-          }
-          requireValid(i === 0 ? background >= 0.55 : background <= 0.11, 'invalid_visual_contrast');
-          requireValid(
-            (Math.max(background, accent) + 0.05) / (Math.min(background, accent) + 0.05) >= 3,
-            'invalid_visual_contrast',
-          );
+        if (c.syntax !== undefined) {
+          checkField('invalid_visual_syntax', () => {
+            const syntax = c.syntax;
+            fields(syntax, [...syntaxColors]);
+            requireValid(Object.values(syntax).every(color));
+          });
         }
+        for (const key of semanticColors)
+          requireValid(c[key] === undefined || color(c[key]), 'invalid_visual_' + key);
+        for (const key of keys) requireValid(color(c[key]), 'invalid_visual_' + key);
       }
       break;
     case 'item':

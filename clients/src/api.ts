@@ -177,6 +177,7 @@ export type Results = {
   visualPack: { text: string };
   visualReceipt: { revision: string };
   visualEdit: {
+    source?: { revision: string; catalog: 'installed' | 'pending' };
     installed: VisualCard[];
     drafts: VisualCard[];
     pack: import('../../server/src/visual-format.ts').Pack;
