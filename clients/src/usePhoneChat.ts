@@ -132,6 +132,7 @@ export function usePhoneChat(
       animations = [];
     };
     const clearStyles = () => {
+      delete root.dataset.railDrag;
       delete root.dataset.chatMotion;
       stage.style.removeProperty('transform');
       home.style.removeProperty('transform');
@@ -166,7 +167,8 @@ export function usePhoneChat(
         // to expose the entire chat tree before the first settling frame.
         stop();
         stroke = undefined;
-        if (!root.hasAttribute('data-bot-rail')) flushSync(() => setRail('moving'));
+        if (!drawer.firstElementChild) flushSync(() => setRail('moving'));
+        root.dataset.railDrag = '';
         root.dataset.railSettling = '';
       } else {
         reset();
@@ -267,8 +269,12 @@ export function usePhoneChat(
           if (!android) s.width = drawer!.offsetWidth;
           if (!expanded) dismissKeyboard();
           if (!expanded && !reduced()) {
-            if (android && !s.caught && !drawer!.firstElementChild) flushSync(() => setRail('moving'));
-            else setRail('moving');
+            if (android) {
+              // The preview is already mounted. Keep the drag entirely in
+              // the three layers until the drawer reaches its destination.
+              if (!drawer!.firstElementChild) flushSync(() => setRail('moving'));
+              root.dataset.railDrag = '';
+            } else setRail('moving');
           }
         } else {
           setRail(undefined);
@@ -308,9 +314,12 @@ export function usePhoneChat(
         const endX = android ? e.changedTouches?.[0]?.clientX : undefined;
         const dx = endX == null ? s.last : endX - s.x;
         const p = Math.max(0, Math.min(1, -(dx + s.offset) / s.width));
+        // touchend can be far ahead of the last move delivered by WebView.
+        // Use it to decide intent, never to jump the painted surface.
+        const from = android ? Math.max(0, Math.min(1, -(s.last + s.offset) / s.width)) : p;
         const flick = Math.abs(s.last) >= 16 && e.timeStamp - s.at <= 90 && Math.abs(s.speed) >= .38;
         const target = flick ? s.speed < 0 : s.caught ? p >= .5 : expanded ? p > .68 : p >= .32;
-        return settleRail(p, target, flick ? s.speed : 0);
+        return settleRail(from, target, flick ? s.speed : 0);
       }
       const p = progress(s);
       const commit = p >= .32 || (s.last >= 24 && e.timeStamp - s.at <= 90 && s.speed >= .45);

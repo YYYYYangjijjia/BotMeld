@@ -130,7 +130,7 @@ type Drag = {
 
 export function usePhoneSwipe(
   workspace: RefObject<HTMLDivElement | null>,
-  page: HomePage | undefined,
+  tabs: import('./useNavigation.ts').HomeTabs | undefined,
   drawer: boolean,
   select: (page: HomePage) => void,
   toggle: () => void,
@@ -159,7 +159,7 @@ export function usePhoneSwipe(
     const s = drag.current;
     if (!s || s.id !== id) return;
     reset();
-    if (!page || !s.mode || s.mode === 'edge' || document.hidden || document.querySelector('dialog[open]')) return;
+    if (!tabs || !s.mode || s.mode === 'edge' || document.hidden || document.querySelector('dialog[open]')) return;
     // Cancel/lost-capture can report (0, 0). Settle from the last tracked
     // position, never from those coordinates or a timeout while holding.
     const distance = (s.mode === 'close' ? -1 : s.sign) * ((x ?? s.lastX) - s.x);
@@ -172,7 +172,7 @@ export function usePhoneSwipe(
     else select(s.mode);
   }
   useLayoutEffect(() => {
-    if (!page) return;
+    if (!tabs) return;
     const root = workspace.current!;
     // A pan-y scroller may take over a diagonal drag and cancel pointer
     // events. Reserve only deliberate single-finger horizontal gestures.
@@ -193,7 +193,7 @@ export function usePhoneSwipe(
       root.removeEventListener('touchmove', move);
       window.removeEventListener('blur', cancel);
     };
-  }, [workspace, page, drawer]);
+  }, [workspace, tabs, drawer]);
 
   const handlers: HTMLAttributes<HTMLDivElement> = {
     onPointerDownCapture(e) {
@@ -202,7 +202,7 @@ export function usePhoneSwipe(
       swiped.current = false;
       const el = e.target as Element;
       if (
-        !page ||
+        !tabs ||
         e.button !== 0 ||
         el.closest('input,textarea,select,.swipe-buttons,.pocket-touch,.mobile-tabs,.swatches,[role="slider"]')
       )
@@ -231,6 +231,7 @@ export function usePhoneSwipe(
     },
     onPointerMoveCapture(e) {
       const s = drag.current;
+      const page = tabs?.current();
       if (!page || !s || s.id !== e.pointerId) return;
       const dx = e.clientX - s.x;
       if (!s.mode) {
@@ -270,13 +271,18 @@ export function usePhoneSwipe(
             const start = parseFloat(getComputedStyle(panel).getPropertyValue('--rail-progress'));
             // Take ownership of both columns together. A running transition
             // can otherwise override the new drag's first inline style.
-            if (start > 0 && start < 1) for (const a of page.getAnimations({subtree: true})) {
-              if (a instanceof CSSTransition &&
-                (a.transitionProperty === '--rail-progress' || a.transitionProperty === '--row-progress')) a.cancel();
-            }
             const rows = page.querySelector<HTMLElement>('.message-rows')!;
             const tags = rows.querySelectorAll<HTMLElement>('.project-tag, .project-fold, .nested .nav-title small');
-            s.rail = {rows, parts: [panel, ...tags], start};
+            const parts = [panel, ...tags];
+            if (start > 0 && start < 1) {
+              // Snapshot before cancelling so we only read computed styles once.
+              const transitions = [rows, ...parts].flatMap(el => el.getAnimations());
+              for (const a of transitions) {
+                if (a instanceof CSSTransition &&
+                  (a.transitionProperty === '--rail-progress' || a.transitionProperty === '--row-progress')) a.cancel();
+              }
+            }
+            s.rail = {rows, parts, start};
           }
         } else {
           s.mode = pageOrder[pageOrder.indexOf(page) - s.sign] ?? 'edge';

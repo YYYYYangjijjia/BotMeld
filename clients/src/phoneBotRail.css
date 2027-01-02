@@ -25,11 +25,11 @@
     z-index: 7;
     transform: translate3d(100%, 0, 0);
   }
-  &[data-bot-rail] > :is(.bot-rail, .bot-dim) {
+  &:is([data-bot-rail], [data-rail-drag]) > :is(.bot-rail, .bot-dim) {
     visibility: visible;
   }
   &[data-rail-settling] > :is(.bot-rail, .bot-dim) { pointer-events: none; }
-  html[data-platform=android] &[data-bot-rail] {
+  html[data-platform=android] &:is([data-bot-rail], [data-rail-drag]) {
     & > :is(.stage, .bot-rail) { will-change: transform; }
     & > .bot-dim { will-change: opacity; }
   }

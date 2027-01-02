@@ -444,10 +444,11 @@ export function PhoneBotRail(props: Props) {
   const [ready,prepare] = useState(false);
   useEffect(()=>{
     if (window.botmeld?.kind !== 'android') return;
-    if (props.state) { prepare(false); return; }
+    if (ready) return;
+    if (props.state) { prepare(true); return; }
     const id = window.setTimeout(()=>prepare(true),340);
     return ()=>clearTimeout(id);
-  },[props.state]);
+  },[props.state, ready]);
   return (
     <>
       <button

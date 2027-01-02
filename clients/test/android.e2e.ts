@@ -285,6 +285,12 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   // times stay fixed while the project label folds and its icon fades in.
   await page.mouse.move(92,365);
   await page.mouse.down();
+  const rowShape = () => page.locator('.mobile-record').filter({hasText:'Alice'}).first().evaluate(row => ({
+    width:row.getBoundingClientRect().width,
+    preview:row.querySelector('.preview small')!.getBoundingClientRect().width,
+    right:row.querySelector('time')!.getBoundingClientRect().right,
+  }));
+  const wide = await rowShape();
   await page.mouse.move(145,365,{steps:4});
   const mid = await page.evaluate(async () => {
     await new Promise(requestAnimationFrame);
@@ -295,6 +301,9 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
       text:opacity('.project-tag .clip'), icon:opacity('.project-tag svg'),
       team:opacity('.project-fold > .clip')};
   });
+  const partial = await rowShape();
+  assert.ok(Math.abs(wide.width-partial.width-53)<2 && Math.abs(wide.preview-partial.preview-53)<2 &&
+    Math.abs(wide.right-partial.right)<1, JSON.stringify({wide,partial}));
   assert.ok(Math.abs(mid.shift-53)<2 && Math.abs(mid.right)<1, JSON.stringify(mid));
   assert.ok([mid.text, mid.icon, mid.team].every(v=>v>0 && v<1), JSON.stringify(mid));
   await page.mouse.up();
@@ -652,6 +661,29 @@ test('Android boots from Capacitor, pairs, resumes, and unwinds dialogs, rail an
   await back();
   await selection.waitFor({state:'hidden'});
   await page.waitForFunction(()=>!document.querySelector('[data-chat-motion]'));
+  // A fast release may carry a newer coordinate than the last drag frame.
+  // The direction follows the finger but settling starts at the drawn frame.
+  await page.locator('.bot-rail > :first-child').first().waitFor({state:'attached'});
+  const releaseJump = await page.evaluate(() => {
+    const stage = document.querySelector<HTMLElement>('.workspace > .stage')!;
+    const send = (type:string, x:number) => {
+      const event = new Event(type,{bubbles:true,cancelable:true});
+      Object.assign(event,{touches:type==='touchend'?[]:[{clientX:x,clientY:320}],changedTouches:[{clientX:x,clientY:320}]});
+      stage.dispatchEvent(event);
+    };
+    send('touchstart',270);
+    send('touchmove',228);
+    const last = stage.getBoundingClientRect().left;
+    send('touchend',112);
+    const animation = stage.getAnimations().find(a=>a.effect instanceof KeyframeEffect &&
+      a.effect.getKeyframes().some(k=>k.transform))!;
+    animation.currentTime = 0;
+    return Math.abs(stage.getBoundingClientRect().left-last);
+  });
+  assert.ok(releaseJump<1,String(releaseJump));
+  await page.locator('[data-bot-rail=open]').waitFor();
+  await back();
+  await page.waitForFunction(()=>!document.querySelector('[data-bot-rail],[data-rail-drag]'));
   const turns = await page.evaluate(() => {
     const stage = document.querySelector<HTMLElement>('.workspace > .stage')!;
     const root = stage.parentElement!;

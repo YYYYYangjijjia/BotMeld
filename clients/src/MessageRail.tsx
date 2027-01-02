@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { Overview } from './usePhoneSwipe.ts';
 import { Activity } from 'lucide-react';
 import { chatProviders } from './api.ts';
@@ -10,6 +10,7 @@ import { remaining } from './quota.ts';
 import { localMinute, useLocalMinute } from './localMinute.ts';
 import './messageRail.css';
 
+const PinnedMonitors = memo(PhonePins);
 const defaultProvider = [undefined] as const;
 
 function RailBalances({ active }: { active: boolean }) {
@@ -115,7 +116,7 @@ export function MessageRail({ overview, active }: { overview: RefObject<Overview
       <div className="message-rail-track">
         <div className="message-rail" id="message-rail" role="region" aria-label={tr('状态概览')}
           ref={rail} inert={!open} aria-hidden={!open}>
-          <PhonePins />
+          <PinnedMonitors />
           <RailBalances active={active && open} />
         </div>
       </div>

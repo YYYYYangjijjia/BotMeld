@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {arcHeight,departure,landing,gravity,carry,stepPocket} from '../src/pocketPhysics.ts';
+import {arcHeight,departure,landing,gravity,carry,carryFrame,stepPocket} from '../src/pocketPhysics.ts';
 
 test('phone pet crosses tabs with retained momentum, never a centre target',()=>{
   const p={x:112,y:0,vx:-100,vy:0,roll:0};
@@ -180,4 +180,30 @@ test('a moving pet rebounds off the exposed screen edge on its return from the o
     for(let i=0;i<hz/5;i++)carry(p,source,0,360,11,1/hz,{x:0,y:1},()=>{});
     assert.ok((p.x-edge)*sign>12);
   }
+});
+
+test('a deck transition completed between paints already includes the squeeze and return flight',()=>{
+  for(const sign of [-1,1]){
+    const p={x:195,y:8,vx:0,vy:0,roll:0};
+    const lane={min:130,max:260,height:8};
+    const source=departure(lane);
+    const hits:number[]=[];
+    const age=carryFrame(p,source,sign*390,390,11,.245,{x:0,y:1},
+      (axis,side)=>{if(axis==='x')hits.push(side);},false,true,lane);
+    assert.ok(age!==undefined && age>.06);
+    assert.ok(arcHeight(age/.33,24)>10);
+    assert.ok(p.x>60 && p.x<330 && p.vx*sign<0);
+    assert.ok(hits.includes(sign));
+  }
+});
+
+test('delayed drag samples preserve a partial squeeze and allow reversal before release',()=>{
+  const source=departure({min:100,max:290,height:8});
+  const p={x:195,y:8,vx:0,vy:0,roll:0};
+  const tick=(dx:number)=>carryFrame(p,source,dx,390,11,.15,{x:0,y:1},()=>{},false,false);
+  assert.equal(tick(-285),undefined);
+  assert.ok(source.pressure>0 && source.pressure<.22);
+  assert.equal(tick(50),undefined);
+  assert.equal(source.pressure,0);
+  assert.ok(p.x>=11 && p.x<=55);
 });

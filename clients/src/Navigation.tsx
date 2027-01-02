@@ -2,7 +2,7 @@ import { routineIssue, isTimerAlert } from './timeline.ts';
 import { Reveal } from './Reveal.tsx';
 import { CacheSettingsLink } from './LocalPreviews.tsx';
 import { tr,locale } from './locale.ts';
-import { Component, createRef, Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Component, createRef, Fragment, useMemo, useSyncExternalStore, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Empty, Row } from './shared.tsx';
 import { ArchiveUndo, useQuickActions } from './QuickChats.tsx';
 import { assistant, hasDraft, mobileConversations, recentConversations } from './quick.ts';
@@ -424,17 +424,29 @@ function QuickRow({ member: m }: { member: Member }) {
   );
 }
 
-// All visible previews resize together as the rail opens. Finish reading
-// widths before any mask changes can invalidate the next row's measurement.
+// A one-line preview has the same natural width throughout a swipe.
+// Keep native ellipsis and the live flex layout. Only measure again on
+// content change, font resize or after a skipped row becomes visible.
+const previewWidths = new WeakMap<Element, {height:number; width:number}>();
 let previewObserver: ResizeObserver | undefined;
 function observePreview(text: HTMLElement) {
   previewObserver ??= new ResizeObserver(entries => {
-    const overflow = entries.map(({target}) => target.scrollWidth > target.clientWidth);
+    const overflow = entries.map(({target, contentRect: {width, height}}) => {
+      if (!height) { previewWidths.delete(target); return false; }
+      let cached = previewWidths.get(target);
+      if (cached?.height !== height) {
+        const range = document.createRange();
+        range.selectNodeContents(target);
+        cached = {height, width: range.getBoundingClientRect().width};
+        previewWidths.set(target, cached);
+      }
+      return cached.width > width + .5;
+    });
     entries.forEach(({target}, i) => target.toggleAttribute('data-overflow', overflow[i]));
   });
   const observer = previewObserver;
   observer.observe(text);
-  return () => observer.unobserve(text);
+  return () => { observer.unobserve(text); previewWidths.delete(text); };
 }
 
 function MobileContact({ member: m, group, nested, afterPins }: {
@@ -730,18 +742,20 @@ class MessageRows extends Component<{order: string; children: ReactNode}> {
   render() { return <div className="message-rows" ref={this.rows}>{this.props.children}</div>; }
 }
 
-export function MobileHome({ page, selectPage, overview, active, petPaused }: {
+export function MobileHome({ tabs, selectPage, overview, active, petPaused }: {
   petPaused:boolean;
-  page: HomePage; selectPage: (p: HomePage) => void;
+  tabs: import('./useNavigation.ts').HomeTabs; selectPage: (p: HomePage) => void;
   overview: RefObject<Overview>; active: boolean;
 }) {
-  const { members, home, data, open, go, showProject, client } = useUI();
+  const page = useSyncExternalStore(tabs.subscribe, tabs.current);
+  const ui = useUI();
+  const { members, home, data, open, go, showProject, client } = ui;
   const update = useUpdateStatus();
   const hasUpdate = update?.next && ['available','downloading','ready'].includes(update.phase);
   const [directory, setDirectory] = useState(false);
   const positions = useRef(new Map<string, number>());
   const deck = useRef<HTMLDivElement>(null);
-  const {titlePet} = useUI();
+  const {titlePet} = ui;
   const view = page === 'messages' && directory ? 'directory' : page;
   useHomeRefresh(deck, view, client);
   const navigate = (id: HomePage) => {
@@ -753,7 +767,9 @@ export function MobileHome({ page, selectPage, overview, active, petPaused }: {
   }, [page]);
   useLayoutEffect(() => {
     const list = deck.current!.querySelector<HTMLElement>('.mobile-page:not([inert]) > .scroll');
-    if (list) list.scrollTop = positions.current.get(view) ?? 0;
+    // All three lists stay mounted. Only the directory replaces a list.
+    const saved = positions.current.get(view);
+    if (list && saved !== undefined && (view === 'messages' || view === 'directory')) list.scrollTop = saved;
   }, [view]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const foldKey = JSON.stringify(['workerFold', data.account?.instanceId, data.account?.deviceId]);
@@ -761,14 +777,18 @@ export function MobileHome({ page, selectPage, overview, active, petPaused }: {
     const saved = localStorage.getItem(foldKey);
     return new Set<string>(saved ? saved.split(',') : []);
   });
-  const rows = mobileConversations(members, home.projects, data.showQuick);
+  const rows = useMemo(() => mobileConversations(members, home.projects, data.showQuick), [members,home.projects,data.showQuick]);
   const unread = unseen(data.inbox);
   const messageUnread = unread + extraMarks(data.inbox, members);
   const pendingCount = home.counts.total + (data.account?.manage ? home.protectedServices?.pending ?? 0 : 0);
+  // A tab change only moves the viewport. Keep the actual lists and their
+  // callbacks until data, locale, or local expansion state changes.
+  const contents = useMemo(() => pageOrder.map(renderPage), [ui, directory, expanded, openWorkers]);
+  const headers = useMemo(() => pageOrder.map(renderHeader), [ui, directory]);
   return (
     <div className="mobile-home" data-page={view}>
       <div className="mobile-deck" ref={deck}>
-        {pageOrder.map(id => {
+        {pageOrder.map((id, index) => {
           const key = id === 'messages' && directory ? 'directory' : id;
           return (
             <div className="mobile-page" key={id} inert={id !== page} aria-hidden={id !== page} data-view={key}>
@@ -778,10 +798,10 @@ export function MobileHome({ page, selectPage, overview, active, petPaused }: {
                   <span>{tr('正在刷新')}</span>
                 </span>
               )}
-              {renderHeader(id)}
+              {headers[index]}
               {key === 'messages' && <MessageRail overview={overview} active={active && page === 'messages'} />}
               <div className="scroll" key={key} onScroll={e => positions.current.set(key, e.currentTarget.scrollTop)}>
-                {renderPage(id)}
+                {contents[index]}
               </div>
               {id === 'messages' && !directory && (
                 <Icon className="mobile-new" label={tr('新建独立对话')} icon={SquarePen}

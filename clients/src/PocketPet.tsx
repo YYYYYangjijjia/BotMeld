@@ -3,7 +3,7 @@ import {tr} from './locale.ts';
 import {PetBody,PetHeart,PetTether,stretchTether} from './TitlePet.tsx';
 import {clamp,elastic,grab,rebound,releaseSpeed} from './titlePhysics.ts';
 import {impact,clearImpacts,petFlash} from './petImpact.ts';
-import {arcHeight,carry,departure,landing,gravity,screenGravity,stepPocket,type Ball} from './pocketPhysics.ts';
+import {arcHeight,carryFrame,departure,landing,gravity,screenGravity,stepPocket,type Ball} from './pocketPhysics.ts';
 import {onPhoneBackground} from './usePhoneSwipe.ts';
 import './pocketPet.css';
 
@@ -51,7 +51,10 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     if (!paused&&!stopped&&!disposed&&!raf) raf=requestAnimationFrame(frame);
   }
   function measure(){
-    measureUntil=performance.now()+340;
+    const now=performance.now();
+    // Time asleep before the gesture is not part of its trajectory.
+    if(!raf&&!moving&&time)time=Math.max(time,now-1000/60);
+    measureUntil=now+340;
     wake();
   }
   function alert(){
@@ -101,8 +104,15 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     }
     if(source){
       advanced=true;
-      contact=carry(p,source,delta,width,radius,dt,g,strike,time-bounceAt<330);
-      if(contact){source=undefined;detached=true;}
+      const age=carryFrame(p,source,delta,width,radius,dt,g,strike,time-bounceAt<330,
+        dt>.05&&!home.closest('[data-drag]'),travelling?undefined:lane);
+      if(age!==undefined){
+        bounceAt=time-age*1000;
+        direction=-source.side;
+        contact=true;
+        source=undefined;
+        detached=true;
+      }
       else if(!travelling && !delta && (source.pressure<.22 || Math.abs(source.offset)<.5))source=undefined;
     }else if(reduce.matches || (!moving&&!travelling&&!detached&&!p.vx&&!drag)){
       p.x=clamp(p.x,lane.min,lane.max);
@@ -128,12 +138,12 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
   }
   function frame(now:number) {
     raf=0;
-    const dt=time?clamp((now-time)/1000,0,.05):0;
+    const elapsed=time?Math.max(0,(now-time)/1000):0;
+    const dt=Math.min(.05,elapsed);
     time=now;
     advanced=false;
-    const contact=(now<=measureUntil || moving || !width) && bounds(dt);
+    const contact=(now<=measureUntil || moving || !width) && bounds(elapsed);
     if(!fits)return;
-    if(contact){bounceAt=now;direction=Math.sign(p.vx);}
     if(!drag&&!reduce.matches&&!contact){
       if(!moving&&!advanced) stepPocket(p,lane,g,dt,strike,undefined,time-bounceAt<330);
       else if(detached||receiving) stepPocket(p,receiving??{...lane,min:radius,max:width-radius},g,dt,strike,undefined,time-bounceAt<330);
@@ -252,7 +262,7 @@ function attach(deck:HTMLElement, layer:HTMLElement,p:Ball,size:number,tilt:bool
     flash?.cancel();
     clearImpacts(layer);
     p.vx=p.vy=p.roll=dx=dy=raf=time=pressed=0;
-    previous=0;moving=detached=false;source=undefined;bounceAt=-Infinity;
+    width=previous=0;moving=detached=false;source=undefined;bounceAt=-Infinity;
     stopGravity?.();
     stopGravity=undefined;
     window.removeEventListener('deviceorientation',sensor);

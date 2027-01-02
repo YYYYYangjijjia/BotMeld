@@ -275,7 +275,7 @@ function Workspace(props: Props) {
     });
   }, [members, home.projects]);
   const back = () => dismiss(() => changeSheet(stack.slice(0, -1)));
-  const { route, setRoute, bindings, toggleRight, page, lastPage, selectPage, returnsHome, view } = useNavigation(
+  const { route, setRoute, bindings, toggleRight, atHome, tabs, selectPage, returnsHome, view } = useNavigation(
     client,
     home,
     current,
@@ -283,7 +283,7 @@ function Workspace(props: Props) {
     close,
     say,
   );
-  const onHome = phone && !!page;
+  const onHome = phone && atHome;
   const preview = home.visuals?.workshop?.preview;
   useEffect(() => {
     if(!preview || preview.sessionId!==current?.sessionId || !online || onHome ||
@@ -311,7 +311,7 @@ function Workspace(props: Props) {
     data.selected, returnsHome, bindings.navigateBack, !!railBot);
   const { handlers: swipe, overview } = usePhoneSwipe(
     panes.workspace,
-    onHome && !stack.length && panes.drawer !== 'right' ? page : undefined,
+    onHome && !stack.length && panes.drawer !== 'right' ? tabs : undefined,
     panes.drawer === 'left', selectPage, toggleLeft,
   );
   useDevice(client,data,!onHome&&!stack.length&&!panes.drawer&&!panes.expanded&&!rail);
@@ -430,7 +430,7 @@ function Workspace(props: Props) {
       panes.read();
       return true;
     }
-    if (rail) {
+    if (rail || panes.workspace.current?.hasAttribute('data-rail-drag')) {
       closeRail();
       return true;
     }
@@ -538,7 +538,7 @@ function Workspace(props: Props) {
           {phone && (
             <div className="home-layer" inert={!onHome || !!panes.drawer}>
               <PhoneSurface ui={ui} covered={!onHome && !!rail}>
-                <MobileHome page={lastPage} selectPage={selectPage} overview={overview} active={onHome} petPaused={!!stack.length || !!panes.drawer || panes.expanded} />
+                <MobileHome tabs={tabs} selectPage={selectPage} overview={overview} active={onHome} petPaused={!!stack.length || !!panes.drawer || panes.expanded} />
               </PhoneSurface>
               <span className="chat-shade" aria-hidden="true" />
             </div>

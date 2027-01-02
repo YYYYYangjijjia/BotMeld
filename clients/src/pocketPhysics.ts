@@ -77,6 +77,34 @@ export function carry(p:Ball, source:ReturnType<typeof departure>, delta:number,
   return true;
 }
 
+// A CSS page transition can run on the compositor through a missed paint.
+// Advance BOTH the moving stops and the pet on the same clock. Otherwise a
+// completed swipe can start a fresh pinch at the edge of an already still tab.
+// Return the age of the take-off so the visible arc also catches up.
+export function carryFrame(p:Ball, source:ReturnType<typeof departure>, delta:number,
+  width:number,radius:number,seconds:number,g:{x:number;y:number},hit:Hit,
+  airborne:boolean,settling:boolean,arrived?:Lane) {
+  if(seconds<=.05)
+    return carry(p,source,delta,width,radius,seconds,g,hit,airborne) ? 0 : undefined;
+
+  // Bound catch-up to one deck transition. Interpolate between the two
+  // measured offsets, easing only after release. A held drag stays linear.
+  const elapsed=Math.min(seconds,.245);
+  const count=Math.ceil(elapsed*60), dt=elapsed/count;
+  let moved=0;
+  for(let i=1;i<=count;i++){
+    const t=i/count;
+    const next=delta*(settling ? 1-(1-t)**4 : t);
+    if(carry(p,source,next-moved,width,radius,dt,g,hit,airborne)){
+      const age=(count-i)*dt;
+      if(age) stepPocket(p,arrived??{min:radius,max:width-radius,height:source.height},
+        g,age,hit,undefined,true);
+      return age;
+    }
+    moved=next;
+  }
+}
+
 export function arcHeight(phase:number,room:number) {
   return Math.min(23,Math.max(0,room))*4*phase*(1-phase);
 }

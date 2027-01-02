@@ -29,6 +29,26 @@ function panelFor(member: Member, home: Home, tab?: Panel): PanelRoute {
   return { kind: 'bot', id: bot.id, tab: tab ?? 'work', full: true };
 }
 
+// Switching between the three already mounted tabs need only update the
+// deck. Navigation history reads the current tab even between React renders.
+function homeTabs() {
+  let page: HomePage = 'messages';
+  const listeners = new Set<() => void>();
+  return {
+    current: () => page,
+    select(next: HomePage) {
+      if (page === next) return;
+      page = next;
+      for (const notify of listeners) notify();
+    },
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => { listeners.delete(notify); };
+    },
+  };
+}
+export type HomeTabs = ReturnType<typeof homeTabs>;
+
 // Navigation retains only identities and presentation state. Re-resolve members,
 // requests and authorization from the latest workspace on every return.
 export function useNavigation(
@@ -40,8 +60,8 @@ export function useNavigation(
   say: (text: string) => void,
 ) {
   const { phone, narrow } = panes;
-  const [page, setPage] = useState<HomePage | undefined>(() => (phone ? 'messages' : undefined));
-  const [lastPage, retain] = useState<HomePage>('messages');
+  const [atHome, setAtHome] = useState(phone);
+  const [tabs] = useState(homeTabs);
   const [route, setRoute] = useState<PanelRoute>();
   const [requested, request] = useState<{ sid: string; tab: Panel }>();
   const [answer, replyTo] = useState<Issue>();
@@ -68,7 +88,7 @@ export function useNavigation(
     const list = history.current;
     list.push({
       sid: current?.sessionId,
-      page,
+      page: atHome ? tabs.current() : undefined,
       panel: panes.drawer === 'right' ? panel : undefined,
       audience,
       replyId: answer?.requestId,
@@ -81,8 +101,8 @@ export function useNavigation(
     close();
     history.current = [];
     panes.read();
-    setPage(value);
-    retain(value);
+    tabs.select(value);
+    setAtHome(true);
   }
   const resetAfterIdle = useEffectEvent(() => selectPage('messages'));
   useEffect(() => {
@@ -125,10 +145,10 @@ export function useNavigation(
       return;
     }
     setFilter(undefined);
-    if (sid !== current?.sessionId || page || panes.drawer === 'right') remember();
+    if (sid !== current?.sessionId || atHome || panes.drawer === 'right') remember();
     close();
     panes.read();
-    setPage(undefined);
+    setAtHome(false);
     target(undefined);
     if (sid !== current?.sessionId) {
       replyTo(undefined);
@@ -149,7 +169,7 @@ export function useNavigation(
     else if (!narrow) focus();
   }
   function navigateBack() {
-    if (matterId && !panes.drawer && !page) { setFilter(undefined); return; }
+    if (matterId && !panes.drawer && !atHome) { setFilter(undefined); return; }
     if (!phone) {
       panes.read();
       return;
@@ -174,7 +194,8 @@ export function useNavigation(
         ),
     );
     setAudience(prior.audience);
-    setPage(prior.page);
+    if (prior.page) tabs.select(prior.page);
+    setAtHome(!!prior.page);
     if (prior.panel && valid(prior.panel)) {
       setRoute(prior.panel);
       panes.reveal();
@@ -186,12 +207,12 @@ export function useNavigation(
   useEffect(() => {
     if (phone) return;
     history.current = [];
-    setPage(undefined);
+    setAtHome(false);
   }, [phone]);
   function reply(i?: Issue) {
     close();
     if (i) setFilter(undefined);
-    if (i && (!current || !i.path.includes(current.sessionId) || page)) go(i.sessionId);
+    if (i && (!current || !i.path.includes(current.sessionId) || atHome)) go(i.sessionId);
     panes.read();
     replyTo(i);
     focus();
@@ -205,10 +226,13 @@ export function useNavigation(
   }
   const prior = history.current.at(-1);
   return {
-    page,
-    lastPage,
+    atHome,
+    tabs,
     returnsHome: !matterId && (!prior || (!!prior.page && !prior.panel)),
-    selectPage,
+    selectPage: (next: HomePage) => {
+      history.current = [];
+      tabs.select(next);
+    },
     view,
     route: panel,
     setRoute,
