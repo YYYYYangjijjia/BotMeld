@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Maximize, Minimize, RefreshCw } from 'lucide-react';
 import { useUI } from './context.ts';
+import type { RangeReader } from './media-stream.ts';
 import { sizeLabel } from './files.ts';
 import { explain } from './errors.ts';
 import { tr } from './locale.ts';
@@ -71,9 +72,10 @@ export function HtmlReport({text,source}:{text:string;source?:ReportSource}) {
     const showIssue=()=>setMissing(issues.values().next().value ?? '');
     showIssue();
     ask([]);
-    const load=async(url:string)=>{
+    const streams=new Map<string,RangeReader>();
+    const load=async(url:string,stream:boolean)=>{
       const target=publicAsset(url);
-      if (!target) return read(url);
+      if (!target) return read(url,stream?streams:undefined);
       if (++remote>8) throw Error('external_limit');
       const ok=await new Promise<boolean>(decide=>{
         ask(list=>[...list,{url:target,decide}]);
@@ -91,8 +93,15 @@ export function HtmlReport({text,source}:{text:string;source?:ReportSource}) {
       if (!Number.isSafeInteger(msg?.id) || typeof msg.url!=='string') return;
       const id=msg.id;
       try {
+        if (msg.offset !== undefined) {
+          const stream=streams.get(msg.url);
+          if (!stream) throw Error('unavailable_resource');
+          const bytes=await stream.read(msg.offset);
+          if (valid()) channel.port1.postMessage({id,bytes},[bytes]);
+          return;
+        }
         if (++count>128) throw Error('asset_limit');
-        const asset=await load(msg.url);
+        const asset=await load(msg.url,msg.stream===true);
         if (valid()) channel.port1.postMessage({id,...asset});
       } catch (error) {
         if (!valid()) return;

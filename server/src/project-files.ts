@@ -16,7 +16,6 @@ import {
 } from './repositories/paths.ts';
 
 const maxBytes = 256 * 1024;
-const maxDownload = 32 * 1024 * 1024;
 const directory = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 type Child = { name: string; folder: boolean; bytes: number; updatedAt: number; revision?: string };
 export type FileDetail = { item: Child; thumbnail?: string; resolvedPath?: string };
@@ -28,7 +27,7 @@ type Result =
 export const fileRevision = (s: Stats) => digest([identity(s), s.size, s.mtimeMs, s.ctimeMs, s.nlink]);
 
 export async function readFileChunk(child: FileHandle, info: Stats, chunk: ReadChunk) {
-  if (info.size > maxDownload) throw new Fault('project_file_too_large', 409);
+  // Bound each response, not the source file. Players seek without downloading the rest.
   if (fileRevision(info) !== chunk.revision || chunk.offset >= Math.max(1, info.size))
     throw new Fault('project_file_changed', 409);
   const bytes = Buffer.alloc(Math.min(info.size - chunk.offset, maxBytes));

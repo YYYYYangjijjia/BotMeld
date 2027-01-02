@@ -264,6 +264,18 @@ export function filePart(api: Api, location: FileLocation, path: string, revisio
     : api.call('projectFiles', payload);
 }
 
+export async function projectRange(api: Api, location: FileLocation, path: string, item: ProjectEntry, offset: number) {
+  const chunk = await filePart(api, location, path, item.revision, offset);
+  if (!('content' in chunk) || chunk.revision !== item.revision || chunk.bytes !== item.bytes ||
+      chunk.offset !== offset || typeof chunk.content !== 'string' || chunk.content.length > 350000)
+    throw Error('project_file_changed');
+  const binary = atob(chunk.content);
+  if (binary.length !== Math.min(256 * 1024, item.bytes - offset)) throw Error('project_file_changed');
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 export async function readProjectFile(
   api: Api,
   location: FileLocation,
@@ -323,22 +335,10 @@ async function downloadProjectFile(
       if (!valid()) throw new Error('connection_lost');
       const offset = next;
       next += part;
-      const chunk = await filePart(api, location, path, item.revision, offset);
+      const decoded = await projectRange(api, location, path, item, offset);
       if (stopped) return;
       if (!valid()) throw new Error('connection_lost');
-      if (
-        !('content' in chunk) ||
-        chunk.revision !== item.revision ||
-        chunk.bytes !== item.bytes ||
-        chunk.offset !== offset ||
-        typeof chunk.content !== 'string' ||
-        chunk.content.length > 350000
-      )
-        throw new Error('project_file_changed');
-      const decoded = atob(chunk.content);
-      if (decoded.length !== Math.min(part, result.length - offset))
-        throw new Error('project_file_changed');
-      for (let i = 0; i < decoded.length; i++) result[offset + i] = decoded.charCodeAt(i);
+      result.set(decoded, offset);
       received += decoded.length;
       progress(received);
     }

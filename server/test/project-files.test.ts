@@ -16,7 +16,7 @@ import {
 import { join } from 'node:path';
 import { connected, request } from './connected.ts';
 
-test('project reads revalidate every chunk and reject stale, hidden, oversized and linked content', async (t) => {
+test('project reads revalidate every chunk and reject stale, hidden and linked content', async (t) => {
   const { app, cmd, server, pair } = await connected(t);
   t.after(() => server.close());
   const { c } = await pair('windows');
@@ -41,7 +41,12 @@ test('project reads revalidate every chunk and reject stale, hidden, oversized a
   assert.equal(file?.name, 'chart.pdf');
   assert.equal(empty?.name, 'empty');
   assert.equal((await read(empty!.name, empty!.revision)).content, '');
-  await assert.rejects(read(large!.name, large!.revision), /project_file_too_large/);
+  const head = await read(large!.name, large!.revision);
+  assert.equal(Buffer.from(head.content, 'base64').length, 256 * 1024);
+  const tail = await read(large!.name, large!.revision, 32 * 1024 * 1024);
+  assert.equal(tail.content, 'AA==');
+  truncateSync(join(root, 'large'), 1);
+  await assert.rejects(read(large!.name, large!.revision), /project_file_changed/);
   await assert.rejects(read('credentials.json', file!.revision), /invalid_project_path/);
   await assert.rejects(read(file!.name, 'bad'), /invalid_project_path/);
   await assert.rejects(read(file!.name, file!.revision, original.length), /project_file_changed/);

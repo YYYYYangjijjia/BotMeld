@@ -4,6 +4,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <body>
+<!-- player -->
 <script>
 // Only the parent-created, opaque frame receives a port. Never interpret an
 // untrusted HTML string in the application's document or request its URLs there.
@@ -17,18 +18,26 @@ addEventListener('message',async ({source,data,ports:[port]})=>{
   port.postMessage('ready');
   const pending=new Map(), cache=new Map();
   let serial=0;
-  port.onmessage=({data:{id,bytes,type}})=>{
-    pending.get(id)?.(bytes ? {bytes,type} : null);
+  port.onmessage=({data:{id,bytes,type,size}})=>{
+    pending.get(id)?.(bytes ? {bytes,type,size} : null);
     pending.delete(id);
   };
-  function request(url) {
-    if (!cache.has(url)) {
+  function request(url,stream=false) {
+    const key=stream ? [url,'media'].join('\0') : url;
+    if (!cache.has(key)) {
       if (cache.size>=128) return Promise.resolve(null);
-      cache.set(url,new Promise(resolve=>{
+      cache.set(key,new Promise(resolve=>{
         pending.set(++serial,resolve);
-        port.postMessage({url,id:serial});
+        port.postMessage({url,id:serial,stream});
       }).then(file=>{
         if (!file) return null;
+        if (file.size) return {
+          size:file.size,
+          read:offset=>new Promise((resolve,reject)=>{
+            pending.set(++serial,part=>part?resolve(part.bytes):reject(Error('stream_lost')));
+            port.postMessage({url,id:serial,offset});
+          })
+        };
         let src;
         return {
           get src(){return src??=URL.createObjectURL(new Blob([file.bytes],{type:file.type}));},
@@ -37,7 +46,20 @@ addEventListener('message',async ({source,data,ports:[port]})=>{
         };
       }));
     }
-    return cache.get(url);
+    return cache.get(key);
+  }
+  const playing=new Map();
+  function play(player,item,url) {
+    playing.get(player)?.();
+    const stop=BotMeldMedia.attach(player,item,async reason=>{
+      playing.delete(player);
+      if (reason.message==='media_unsupported') {
+        const whole=await request(url);
+        if (whole && !player.hasAttribute('src')) { player.src=whole.src;return; }
+      }
+      player.src='data:,';
+    });
+    playing.set(player,stop);
   }
   const local=/^(?:data:|blob:|#)/i;
   function resolve(base,url) {
@@ -76,9 +98,9 @@ addEventListener('message',async ({source,data,ports:[port]})=>{
         const guard='pendingReport'+key;
         el[guard]=token;
         el.removeAttribute(key);
-        const item=await request(url);
         const media=key==='src' && el.matches('audio,video,source');
         const player=media ? (el.matches('source') ? el.parentElement : el) : null;
+        const item=await request(url,!!player && /\.(mp4|m4v|mov|m4a)(?:[?#]|$)/i.test(url));
         if (!item && player?.matches('audio,video')) {
           const recovered=()=>port.postMessage({replaced:url});
           if (player.readyState>=1 && el.hasAttribute(key)) recovered();
@@ -86,6 +108,7 @@ addEventListener('message',async ({source,data,ports:[port]})=>{
         }
         if (el[guard]!==token || el.hasAttribute(key)) continue;
         if (item) {
+          if (item.size) { play(player,item,url);continue; }
           if (el.matches('track') && /\.srt(?:[?#]|$)/i.test(url)) {
             // Native text tracks consume WebVTT. Preserve cue text and indices.
             const cues=item.text().replace(/(\d{2}:\d{2}:\d{2}),(\d{3})(?=\s*-->|\s*$)/gm,'$1.$2');
@@ -121,7 +144,7 @@ addEventListener('message',async ({source,data,ports:[port]})=>{
       : /\.(mp3|wav|flac|aac|m4a|oga|ogg|opus|weba|caf|aiff)$/i.test(path) ? 'audio'
       : /\.(png|jpe?g|jfif|webp|gif|avif|apng|bmp|ico|tiff?|heic|heif|svg)$/i.test(path) ? 'img' : '';
     if (!kind) return;
-    const item=await request(url);
+    const item=await request(url,kind!=='img');
     if (!item || !link.isConnected) return;
     const dialog=document.createElement('dialog'), media=document.createElement(kind);
     media.style.cssText='max-width:85vw;max-height:75vh;display:block';
@@ -135,10 +158,12 @@ addEventListener('message',async ({source,data,ports:[port]})=>{
       media.controls=true;
       media.playsInline=true;
     }
-    media.src=item.src;
+    if (item.size) play(media,item,url); else media.src=item.src;
     dialog.append(media);
     dialog.onclick=event=>{if (event.target===dialog || kind==='img') dialog.close()};
     dialog.onclose=()=>{
+      playing.get(media)?.();
+      playing.delete(media);
       if (kind!=='img') media.pause();
       dialog.remove();
     };
@@ -186,6 +211,10 @@ addEventListener('message',async ({source,data,ports:[port]})=>{
           if (el.matches(selector)) nodes.add(el);
           for (const child of el.querySelectorAll(selector)) nodes.add(child);
         }
+      }
+      for (const [player,stop] of playing) if (!player.isConnected) {
+        stop();
+        playing.delete(player);
       }
       for (const el of nodes) void update(el);
     }).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style','src','poster']});

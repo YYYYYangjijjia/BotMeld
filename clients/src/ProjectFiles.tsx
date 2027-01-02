@@ -1,3 +1,5 @@
+import { streamable } from './media-range.ts';
+import { StreamPlayer } from './StreamPlayer.tsx';
 import { tr } from './locale.ts';
 import { ArrowLeft, ArrowUpRight, SlidersHorizontal, Download, FileText, Folder, FolderLock, Paperclip, RefreshCw } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -15,7 +17,8 @@ export function Document({ source }: { source: Source }) {
   const { api, client, data, current, audience, say, home } = useUI();
   const { busy, run } = useAction();
   const { name, bytes: size } = source.item;
-  const [load, start] = useState(size <= 8 * 1024 * 1024);
+  const stream=streamable(name,size) && !!source.item.revision;
+  const [load, start] = useState(!stream && size <= 8 * 1024 * 1024);
   const [bytes, loaded] = useState<Uint8Array<ArrayBuffer>>();
   const [error, fail] = useState('');
   const [progress, update] = useState(0);
@@ -42,6 +45,12 @@ export function Document({ source }: { source: Source }) {
       active = false;
     };
   }, [source, size, load, api, client, data.account, data.scopeVersion, data.directoryRevision]);
+  if (stream && !load) return <>
+    <div className="wrap"><small className="push">{tr('流式播放')} · {sizeLabel(size)}</small>
+      {size<=maxFile && <button className="link" onClick={()=>start(true)}>{tr('完整读取')}</button>}
+    </div>
+    <StreamPlayer file={source} fallback={size<=maxFile?()=>start(true):undefined}/>
+  </>;
   if (size > maxFile) return <Empty>{tr('文件超过 32 MiB，暂不支持在这里打开。')}</Empty>;
   if (error) return <Empty>{error}</Empty>;
   if (!load)

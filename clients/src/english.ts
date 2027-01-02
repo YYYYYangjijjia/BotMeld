@@ -1,5 +1,8 @@
 // Only UI copy is translated. Runtime names, prompts and messages keep their original text.
 export const english = {
+  '此设备无法流式播放该文件。':'This device cannot stream this file.',
+  '完整读取':'Load full file',
+  '流式播放':'Stream',
   '请核对日夜两组颜色，强调色与各底色对比度至少为 3∶1。':'Check both palettes. Accent contrast must be at least 3:1 on every surface.',
   '请用六位十六进制代码色，与各底色对比度至少为 4.5∶1。':'Use a six-digit hex code color with at least 4.5:1 contrast on every surface.',
   '请核对路径指令和坐标，轮廓须从 M 开始并以 Z 结束。':'Check path commands and coordinates. Closed outlines start at M and end at Z.',

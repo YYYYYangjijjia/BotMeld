@@ -1,3 +1,5 @@
+import { streamable } from './media-range.ts';
+import { StreamPlayer } from './StreamPlayer.tsx';
 import { LocalCacheLink, LocalPreviews, useHasLocalCache } from './LocalPreviews.tsx';
 import { tr } from './locale.ts';
 import { useEffect, useRef, useState } from 'react';
@@ -165,6 +167,7 @@ export function AttachmentView({ file }: { file: Part }) {
   const item = query.value.items[0];
   if (!item || !item.messageId) return <Empty>{file.name} {tr("· 原件已清理或不可用")}</Empty>;
   const large = item.bytes > maxFile;
+  const stream = streamable(file.name,item.bytes);
   const saving = !large && api.platform.saveFile;
   const source = data.home?.members.find(m => m.sessionId === item.sessionId);
   const projectAsset = data.account?.manage && data.home?.attachmentSave && source?.scope.kind === 'project';
@@ -191,7 +194,8 @@ export function AttachmentView({ file }: { file: Part }) {
           </small>
         </div>
       </div>
-      {large ? <small>{tr('大文件不在客户端展开，仍可交给助手读取。')}</small> : loaded ? (
+      {stream && !loaded && !busy && <StreamPlayer file={{attachment:item}} fallback={!large?()=>load(false):undefined}/>}
+      {large ? !stream && <small>{tr('大文件不在客户端展开，仍可交给助手读取。')}</small> : loaded ? (
         <FilePreview name={file.name} bytes={loaded} />
       ) : busy ? (
         <progress aria-label={tr("正在读取附件")} value={progress} max={file.bytes} />
@@ -199,7 +203,7 @@ export function AttachmentView({ file }: { file: Part }) {
         !mime(file.name) && <small>{tr("此格式可保存到本机查看。Agent 能否读取取决于服务器上的工具和权限。")}</small>
       )}
       <div className="wrap">
-        {!large && !loaded && mime(file.name) && (
+        {!large && !loaded && !stream && mime(file.name) && (
           <button type="button" className="primary" disabled={!online || busy} onClick={() => load(false)}>
             {tr("预览附件")}
           </button>

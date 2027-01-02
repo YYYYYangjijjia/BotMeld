@@ -158,6 +158,7 @@ const errors: Record<string, string> = translated({
   invalid_link: '无法打开此网址。',
   browser_cleanup_failed: '未能清理上次的网页数据。请退出并重新打开应用。',
   project_file_too_large: '此文件超过 32 MiB，暂不支持下载。',
+  media_unsupported: '此设备无法流式播放该文件。',
   preview_unsupported: '只支持预览 256 KiB 以内的 UTF-8 文本。',
   stale_memory: '笔记、来源或整理设置已变化，请刷新后重试。',
   dream_busy: '当前没有可用于整理的空闲引擎名额，请稍后重试。',

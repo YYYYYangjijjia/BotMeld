@@ -1,8 +1,27 @@
 import { defineConfig } from 'vite';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { buildSync } from 'esbuild';
+
+// A sandboxed report has an opaque origin. Bundle the same local player
+// inline so it needs neither network access nor permission to load scripts.
+function report() {
+  const player = buildSync({entryPoints:['src/media-stream.ts'],bundle:true,write:false,
+    minify:true,target:'es2022',format:'iife',globalName:'BotMeldMedia'}).outputFiles[0].text;
+  return readFileSync('public/report.html','utf8').replace('<!-- player -->',()=>'<script>'+player+'</script>');
+}
 export default defineConfig({
   base: './',
   // All targets support WOFF2. Keep fonts local under font-src 'self'.
   plugins: [{
+    name: 'isolated-report-media',
+    configureServer(server) {
+      server.middlewares.use('/report.html',(_req,res)=>{
+        res.setHeader('Content-Type','text/html; charset=utf-8');
+        res.end(report());
+      });
+    },
+    writeBundle() { writeFileSync('build/ui/report.html',report()); },
+  }, {
     name: 'katex-woff2',
     enforce: 'pre',
     transform(css, id) {
