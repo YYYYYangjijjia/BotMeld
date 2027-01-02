@@ -380,6 +380,7 @@
   color: var(--dim);
 }
 .record-rows {
+  overflow-anchor: none;
   max-height: min(33dvh, 288px);
   overflow: auto;
   overscroll-behavior: contain;
@@ -390,12 +391,12 @@
   /* Keep the same scrollport in preview, but let the outer panel scroll. */
   overscroll-behavior-y: auto;
 }
-.record-rows > * + * {
+.record-rows > * + :not([aria-hidden]) {
   border-top: 1px solid var(--line);
 }
 .record-task,
 .record-note {
-  height: 66px;
+  height: var(--record-height);
   width: 100%;
   display: flex;
   gap: 2px;

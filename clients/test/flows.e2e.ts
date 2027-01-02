@@ -5988,6 +5988,8 @@ test('pending deliveries open next to composer, edit removes the original and pr
   await composer.fill('unrelated draft');
   const dock=p.locator('.queue-preview');
   await dock.filter({hasText:'second in line'}).click();
+  await sheet.locator('.queue-source').nth(1).waitFor();
+  assert.deepEqual(await sheet.locator('.queue-source').allTextContents(),['我','我']);
   await sheet.locator('summary').filter({hasText:'second in line'}).click();
   await sheet.locator('.queue-item').filter({hasText:'second in line'}).getByRole('button',{name:'编辑',exact:true}).click();
   await closed();
@@ -6010,4 +6012,24 @@ test('pending deliveries open next to composer, edit removes the original and pr
   await dock.waitFor({state:'hidden'});
   assert.equal(await composer.inputValue(),'unrelated draft');
   assert.equal(state(sid)?.queue.length,0);
+});
+
+test('queue sources distinguish a Bot signal from my message without exposing control text', {timeout:30000}, async t => {
+  const {p,app,sid,send,state,sheet,cmd} = await open(t);
+  const sophia = cmd(sid,'bot',{projectId:'sample',name:'Sophia'});
+  await app.command({kind:'message',sessionId:sid,id:'warmup',text:'hello'});
+  await until(()=>!!state(sid) && !state(sid)?.active && !state(sid)?.queue.length);
+  await app.command({kind:'pause',sessionId:sid,id:'hold'});
+  const q = {kind:'message' as const,id:'transfer',sessionId:sid,text:'private envelope'};
+  app.store.reserve(q.id,sid,q.id);
+  app.messages.accept(app.work.ledger.state(sid)!,q,{id:q.id,sessionId:sid},
+    {...q,senderId:sophia.memberId!,managed:{kind:'board',source:'bot',version:1}});
+  await send('my follow-up');
+  const dock = p.locator('.queue-preview').filter({hasText:'my follow-up'});
+  await dock.waitFor();
+  assert.match(await dock.innerText(),/我/);
+  await dock.click();
+  await sheet.locator('.queue-source').nth(1).waitFor();
+  assert.deepEqual(await sheet.locator('.queue-source').allTextContents(),['Sophia','我']);
+  assert.doesNotMatch(await sheet.innerText(),/private envelope/);
 });

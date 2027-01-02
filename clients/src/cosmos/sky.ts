@@ -27,6 +27,38 @@ function makeStars(seed: number, count: number) {
   });
 }
 const VOL_STARS = makeStars(211, 280);
+// The broad color washes have no moving detail. Rasterize them once per
+// stage and keep projecting their centers and radii with the live camera.
+const layers = new WeakMap<CanvasRenderingContext2D, ReturnType<typeof backdrop>>();
+function backdrop(W: number, H: number, theme: Theme, mode: SkyMode) {
+  const palette = palettes[theme][mode];
+  const base = document.createElement('canvas');
+  base.width = W;
+  base.height = H;
+  const ctx = base.getContext('2d', {alpha:false})!;
+  const bg = ctx.createRadialGradient(W * .5,H * .48,20,W * .5,H * .5,Math.max(W,H)*.82);
+  bg.addColorStop(0,palette.sky0);
+  bg.addColorStop(.55,palette.sky1);
+  bg.addColorStop(1,palette.sky2);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0,0,W,H);
+  function wash(color: string, alpha: number) {
+    const layer = document.createElement('canvas');
+    layer.width = layer.height = 256;
+    const g = layer.getContext('2d')!;
+    const ink = g.createRadialGradient(128,128,2,128,128,128);
+    ink.addColorStop(0,rgba(color,alpha));
+    ink.addColorStop(1,rgba(color,0));
+    g.fillStyle = ink;
+    g.fillRect(0,0,256,256);
+    return layer;
+  }
+  return { base, theme, mode, clouds: [
+    {x:-.62, y:-42, z:.48, r:1.15, image:wash(palette.nebA,palette.isLightSky ? .11 : .14)},
+    {x:.68, y:48, z:-.38, r:1.05, image:wash(palette.nebB,palette.isLightSky ? .09 : .11)},
+  ] };
+}
+
 export function sky(
   ctx: CanvasRenderingContext2D,
   project3D: Projection,
@@ -39,42 +71,18 @@ export function sky(
 ) {
   const th = palettes[theme][mode],
     isLightSky = th.isLightSky;
-  const bg = ctx.createRadialGradient(W * 0.5, H * 0.48, 20, W * 0.5, H * 0.5, Math.max(W, H) * 0.82);
-  bg.addColorStop(0, th.sky0);
-  bg.addColorStop(0.55, th.sky1);
-  bg.addColorStop(1, th.sky2);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
-
-  [
-    {
-      x: -radius * 0.62,
-      y: -42,
-      z: radius * 0.48,
-      col: th.nebA,
-      r: radius * 1.15,
-      a: isLightSky ? 0.11 : 0.14,
-    },
-    {
-      x: radius * 0.68,
-      y: 48,
-      z: -radius * 0.38,
-      col: th.nebB,
-      r: radius * 1.05,
-      a: isLightSky ? 0.09 : 0.11,
-    },
-  ].forEach((nb) => {
-    const pr = project3D(nb.x, nb.y, nb.z);
-    if (!pr) return;
-    const rad = nb.r * pr.scale;
-    const ng = ctx.createRadialGradient(pr.sx, pr.sy, 8, pr.sx, pr.sy, rad);
-    ng.addColorStop(0, rgba(nb.col, nb.a));
-    ng.addColorStop(1, rgba(nb.col, 0));
-    ctx.fillStyle = ng;
-    ctx.beginPath();
-    ctx.arc(pr.sx, pr.sy, rad, 0, Math.PI * 2);
-    ctx.fill();
-  });
+  let layer = layers.get(ctx);
+  if (!layer || layer.theme !== theme || layer.mode !== mode || layer.base.width !== W || layer.base.height !== H) {
+    layer = backdrop(W,H,theme,mode);
+    layers.set(ctx,layer);
+  }
+  ctx.drawImage(layer.base,0,0,W,H);
+  for (const nb of layer.clouds) {
+    const pr = project3D(nb.x * radius, nb.y, nb.z * radius);
+    if (!pr) continue;
+    const rad = nb.r * radius * pr.scale;
+    ctx.drawImage(nb.image,pr.sx-rad,pr.sy-rad,2*rad,2*rad);
+  }
 
   // Volumetric 3D Background Stars:
   // - Dark Cosmos: crisp white/ice-white stars (100% preserved!)

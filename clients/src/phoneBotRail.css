@@ -276,6 +276,11 @@ body.dark .bot-rail {
       font-size: 13px;
       color: var(--ink);
     }
+    & .rail-state {
+      max-width: 50%;
+      min-width: 0;
+      &::before { flex: none; }
+    }
     & .rail-state,
     & small {
       margin-left: auto;
@@ -309,10 +314,6 @@ body.dark .bot-rail {
       gap: 0;
       padding: 1px 8px;
       border-radius: 9px;
-      & .rail-state {
-        max-width: 55%;
-        overflow-wrap: anywhere;
-      }
     }
     & .rail-assignment {
       grid-template-columns: minmax(0,max-content) minmax(35%,1fr);

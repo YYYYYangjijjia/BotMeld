@@ -19,10 +19,15 @@ type Props = {
 };
 
 const previewCount = 1;
+// The scroller is at most 288px high (five rows). Keep a page on each
+// side for momentum scrolling, with the full scroll extent from frame one.
+const rowHeight = 66;
+const pageSize = 6;
 
 export function Records({ mode, selected, tasks, posts, name, focus, leaderId }: Props) {
   const { bot, show, open, phone } = useUI();
   const [filter, tab] = useState(0);
+  const [position, scroll] = useState({ key: '', page: 0 });
   const { full: expanded, ref, toggle: togglePreview } = usePreview();
   const colors = edgeColors[mode];
   const jobs = tasks.filter((t) => !selected || participants(t).includes(selected));
@@ -40,6 +45,12 @@ export function Records({ mode, selected, tasks, posts, name, focus, leaderId }:
   ].sort((a, b) => b.at - a.at);
   if (!counts[0]) return null;
   const preview = !phone && !expanded;
+  const key = index + '/' + (selected ?? '');
+  if (position.key !== key || (preview && position.page !== 0)) scroll({ key, page: 0 });
+  const windowed = !preview && rows.length > 64;
+  const page = position.key === key ? position.page : 0;
+  const start = windowed ? Math.max(0, Math.min((page - 1) * pageSize, rows.length - 3 * pageSize)) : 0;
+  const end = preview ? previewCount : windowed ? Math.min(rows.length, start + 3 * pageSize) : rows.length;
   const toggle = expanded ? tr('收起协作记录') : tr('展开协作记录');
   return (
     <section className="cosmos-records" aria-label={tr('协作记录')}>
@@ -57,8 +68,14 @@ export function Records({ mode, selected, tasks, posts, name, focus, leaderId }:
           </button>
         ))}
       </header>
-      <div ref={ref} className="record-rows" data-preview={preview} key={index + '/' + (selected ?? '')}>
-        {(preview ? rows.slice(0, previewCount) : rows).map((row) => {
+      <div ref={ref} className="record-rows" data-preview={preview} key={key}
+        style={{ '--record-height': rowHeight+'px' } as React.CSSProperties}
+        onScroll={windowed ? event => {
+          const next = Math.floor(Math.max(0, event.currentTarget.scrollTop) / (rowHeight * pageSize));
+          if (page !== next) scroll({ key, page: next });
+        } : undefined}>
+        {start > 0 && <div aria-hidden="true" style={{height:start * rowHeight}} />}
+        {rows.slice(start, end).map((row) => {
           if ('post' in row) {
             const p = row.post;
             return (
@@ -101,6 +118,7 @@ export function Records({ mode, selected, tasks, posts, name, focus, leaderId }:
             </div>
           );
         })}
+        {windowed && end < rows.length && <div aria-hidden="true" style={{height:(rows.length-end) * rowHeight}} />}
       </div>
     </section>
   );

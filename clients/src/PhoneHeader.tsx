@@ -1,3 +1,4 @@
+import { sessionNotices } from './timeline.ts';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, Ellipsis, HardDrive, Search, Settings2 } from 'lucide-react';
 import { providerName, type Member } from './api.ts';
@@ -69,6 +70,7 @@ export function PhoneHeader({ m, route, controls }: {
   const questions = pending.filter(i => i.path.includes(m.sessionId));
   const approvals = questions.filter(i => i.request.kind === 'approval');
   const issue = approvals[0] ?? questions[0];
+  const notices = sessionNotices(data.inbox, m.sessionId).length;
   const working = data.desk?.current.some(t => t.ownerId === m.id && t.status === 'running');
   const profile = () => open({ kind: 'profile', member: m });
   const settings = () => m.quick ? open({ kind: 'quick', sessionId: m.sessionId }) : profile();
@@ -91,6 +93,10 @@ export function PhoneHeader({ m, route, controls }: {
           onClick={() => questions.length > 1 ? openRail() : open({kind:'issue', issue})}>
           {approvals.length && approvals.length !== questions.length ? tr('待处理 {0}',questions.length)
             : approvals.length ? tr('待审批 {0}', approvals.length) : tr('待回复 {0}', questions.length)}
+        </button>}
+        {!(rail && issue) && notices > 0 && <button className="phone-attention"
+          aria-haspopup="dialog" onClick={() => open({kind:'inbox', sessionId:m.sessionId})}>
+          {tr('提醒 {0}', notices)}
         </button>}
       </div>
       <div className="identity">

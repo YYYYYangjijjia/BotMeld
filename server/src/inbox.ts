@@ -411,6 +411,7 @@ export class Inbox {
       needsAction: needsAction(a),
       projectId: a.native?.projectId ?? (task?.scope.kind === 'project' ? task.scope.id : undefined),
       botId,
+      ...(task && !hidden && !a.closed && { taskNumber:task.number, taskOwnerId:task.ownerId }),
       reminder: hidden ? undefined : reminder?.text,
       reminderTitle: hidden ? undefined : reminder?.title,
       sessionId: destination,

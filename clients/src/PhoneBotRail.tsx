@@ -1,3 +1,4 @@
+import { sessionNotices } from './timeline.ts';
 import { MatterIcon } from './MatterIcon.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AlarmClock, BookOpen, ChevronDown, ChevronRight, FolderOpen, Repeat2, RotateCcw, Settings2 } from 'lucide-react';
@@ -155,6 +156,18 @@ function Orbits() {
   );
 }
 
+function Alerts({ member }: { member: Member }) {
+  const { data, open } = useUI();
+  const items = sessionNotices(data.inbox, member.sessionId);
+  if (!items.length) return null;
+  const first = items[0]!;
+  return <button className="rail-topic-heading" aria-haspopup="dialog"
+    onClick={() => open({kind:'inbox', sessionId:member.sessionId})}>
+    {first.kind === 'exception' ? tr('工作需要跟进') : tr('会话提醒')} · {items.length}
+    <span>{first.taskNumber != null && 'T-' + first.taskNumber}</span><ChevronRight size={13}/>
+  </button>;
+}
+
 function Pending({ member }: { member: Member }) {
   const { home, pending, open } = useUI();
   const rows = pending.filter(i => i.path.includes(member.sessionId));
@@ -216,7 +229,8 @@ function WorkerContents({ bot: worker, state, close }: Props) {
           onClick={() => open({kind:'profile', member:worker})}><Settings2 size={17}/></button>
       </div>
       <div className="rail-scroll">
-        <Pending member={worker}/>
+        <Alerts member={worker}/>
+        <Pending member={worker} />
         <MatterPreview member={worker} close={close}/>
         <section>
           <header><span>{tr('工作区')}</span></header>
@@ -311,6 +325,7 @@ function Contents({ bot, state, view, close }: Props) {
       </div>
       <div ref={scroll} className="rail-scroll" data-compact={compact || undefined} data-dense={size<78 || undefined}
         style={size<78 ? {'--preview-height':Math.min(size,56)+'px'} as React.CSSProperties : undefined}>
+        <Alerts member={bot}/>
         <Pending member={bot} />
         <MatterPreview member={bot} close={close}/>
         <Group
@@ -326,7 +341,7 @@ function Contents({ bot, state, view, close }: Props) {
                 <span>
                   <Avatar member={m} activityOrder={order} size={21} />
                   <strong className="clip">{m.name}</strong>
-                  <span className="rail-state">{status}</span>
+                  <span className="rail-state" title={status}><span className="clip">{status}</span></span>
                 </span>
                 <span>
                   <span className="clip">{task?.title || m.title || m.recent?.text || status}</span>
@@ -359,7 +374,7 @@ function Contents({ bot, state, view, close }: Props) {
                 onClick={() => open({kind:'task', botId:bot.id, taskId:task.taskId})}>
                 <span>
                   <strong className="clip">{task.executor!.name}</strong>
-                  <span className="rail-state">{status}</span>
+                  <span className="rail-state" title={status}><span className="clip">{status}</span></span>
                 </span>
                 <span className="rail-assignment">
                   <span className="clip">{tr('负责人 · {0}', memberName(home, task.ownerId))}</span>

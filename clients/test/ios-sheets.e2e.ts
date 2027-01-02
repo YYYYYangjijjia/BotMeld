@@ -3210,7 +3210,8 @@ test('iOS fits all three rail groups without scrolling over the footer', {timeou
   s.w.desk = (...args) => {
     const view = desk(...args);
     if (view.botId===bot.id) view.current=Array.from({length:5},(_,i)=>({
-      ...example,taskId:'delegate'+i,ownerId:other.id,related:true,status:'running',updatedAt:i,
+      ...example,taskId:'delegate'+i,ownerId:other.id,related:true,status:i%2?'submitted':'waiting',updatedAt:i,
+      backgroundJob:i%2?undefined:{status:'running',stopRequestedAt:1},
       executor:{id:'remote'+i,name:'Long worker name '+i},title:'跨项目任务进度 '+i,
     } as typeof view.current[number]));
     return view;
@@ -3263,6 +3264,27 @@ test('iOS fits all three rail groups without scrolling over the footer', {timeou
       assert.deepEqual(errors,[]);
       await page.close();
     }
+  }
+  for (const platform of ['ios','android'] as const) {
+    const launch = platform==='ios' ? phone : await phoneFixture(t,s,platform);
+    const {page,shot,errors}=await launch(375,812,'inkrose',false,'en');
+    await page.locator('.mobile-record').filter({hasText:'Atlas'}).tap();
+    await page.locator('.phone-head .who').tap();
+    await page.locator('[data-bot-rail=open]').waitFor();
+    const group=page.locator('.rail-scroll section:not(.rail-topics)').nth(1);
+    await group.getByText('Delegations · 5').waitFor();
+    await page.waitForFunction(()=>!document.querySelector('.bot-rail')!.getAnimations().length);
+    const badges=group.locator('.rail-state');
+    const labels=await badges.allInnerTexts();
+    assert.ok(labels.includes('Awaiting result') && labels.includes('Owner review'),JSON.stringify(labels));
+    assert.ok(await badges.evaluateAll(els=>els.every(el=>{
+      const row=el.parentElement!, title=row.querySelector('strong')!, text=el.querySelector('span')!;
+      return title.clientWidth>=row.clientWidth*.40 && text.scrollWidth<=text.clientWidth+1 &&
+        row.scrollWidth<=row.clientWidth+1;
+    })));
+    await shot('delegations-en-'+platform);
+    assert.deepEqual(errors,[]);
+    await page.close();
   }
 });
 
@@ -4160,9 +4182,11 @@ for (const platform of ['ios','android'] as const) {
     await page.locator('.mobile-record').filter({hasText:'Alice'}).first().tap();
     const dock=page.locator('.queue-preview');
     await dock.filter({hasText:'准备补充几句'}).waitFor();
+    assert.equal(await dock.locator('.queue-source').innerText(),'我');
     await page.waitForFunction(()=>!document.querySelector('[data-chat-motion]'));
     assert.ok(await dock.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
     await dock.tap();
+    assert.equal(await page.locator('.queue-item .queue-source').innerText(),'我');
     await page.locator('.queue-item').getByRole('button',{name:'编辑',exact:true}).tap();
     await dock.waitFor({state:'hidden'});
     assert.equal(await page.locator('main #message').inputValue(),'准备补充几句');
@@ -4285,6 +4309,43 @@ for (const platform of ['ios','android'] as const) {
     }));
     await display.evaluate(el => { el.scrollLeft = 0; });
     await shot('math-'+platform);
+    assert.deepEqual(errors,[]);
+  });
+}
+
+for (const platform of ['ios','android'] as const) {
+  test(platform+' delegated follow-up stays discoverable after reading chat and opens the exact task', {timeout:40000}, async t => {
+    const s = await connected(t);
+    t.after(()=>s.server.close());
+    const {sessionId} = s.cmd('home','project',{projectId:'work',name:'Work',coordinatorName:'Sophia'});
+    const nova = s.cmd(sessionId,'bot',{projectId:'work',name:'Nova'});
+    await s.chat(sessionId,'hello');
+    await until(()=>s.replies(sessionId).at(-1)?.status==='complete');
+    const taskId = s.task(sessionId,'验证遮挡','research',{ownerId:nova.memberId});
+    await until(()=>s.l.task(taskId).status==='running');
+    const task = s.l.task(taskId);
+    s.store.transaction(()=>s.store.append(nova.sessionId,{type:'task.exception',taskId,version:task.version}));
+    const phone = await phoneFixture(t,s,platform);
+    const {page,errors} = await phone(375,667,'inkrose',false);
+    const row = page.locator('.mobile-record').filter({hasText:'Sophia'}).first();
+    await row.tap();
+    const badge = page.locator('.phone-attention').filter({hasText:'提醒 1'});
+    await badge.waitFor();
+    await page.locator('.phone-head').getByRole('button',{name:'返回',exact:true}).tap();
+    await page.locator('[data-phone-view=home]').waitFor();
+    await row.tap();
+    await badge.waitFor();
+    await page.locator('.phone-head .who').tap();
+    const alert = page.locator('.rail-topic-heading').filter({hasText:'工作需要跟进'});
+    await alert.tap();
+    const sheet = page.locator('dialog[open]');
+    const mail = sheet.locator('.mail');
+    assert.match(await mail.innerText(),new RegExp('T-'+task.number+'.*Nova'));
+    assert.equal(await sheet.locator('.inbox-tools').count(),0);
+    await mail.locator('button').first().tap();
+    await sheet.getByText('验证遮挡',{exact:false}).first().waitFor();
+    await badge.waitFor({state:'hidden'});
+    await alert.waitFor({state:'hidden'});
     assert.deepEqual(errors,[]);
   });
 }

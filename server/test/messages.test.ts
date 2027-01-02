@@ -581,6 +581,7 @@ test('queue details and take-back match the pending revision, never send a corre
   const work = state()!.queueItems!;
   assert.deepEqual(work.map(w=>w.id),['updated','two']);
   assert.deepEqual(work[0]!.ref,{messageId:'one',version:2});
+  assert.deepEqual(work.map(w=>w.origin),Array(2).fill({senderId:'user',source:'user',phase:'input'}));
   assert.equal(app.queuedMessage('alice','updated').message?.text,'changed');
   assert.throws(()=>app.queuedMessage('bob','updated'),{code:'not_queued'});
   await assert.rejects(execute('wrong','withdraw',{messageId:'one',version:2,queueId:'two'}),{code:'not_queued'});
@@ -599,4 +600,24 @@ test('a take-back arriving after delivery cannot turn into another queued instru
   await assert.rejects(execute('late','withdraw',{messageId:'gone',version:1,queueId:'gone'}),{code:'not_queued'});
   assert.deepEqual(state()!.queue,[]);
   assert.equal(message('gone')?.delivery,'delivered');
+});
+
+test('queue provenance follows the input revision across a serialized queue round trip without exposing internal signals', async t => {
+  const { app, submit, state } = scenario(t,{lowMemory:true});
+  await submit('ordinary','hello');
+  const live = app.work.ledger.state('alice')!;
+  for (const source of ['bot','worker'] as const) {
+    const id = 'signal_'+source;
+    const sessionId = 'alice';
+    const text = 'private control envelope';
+    app.store.reserve(id,sessionId,id);
+    app.messages.accept(live,{kind:'message',id,sessionId,text},{id,sessionId},{
+      id,sessionId,text,senderId:'sender_'+source,managed:{kind:'board',version:1,source},
+    });
+    const expected = {senderId:'sender_'+source,source,phase:'board'};
+    assert.deepEqual(state()!.queueItems!.at(-1)?.origin,expected);
+    assert.deepEqual(app.messages.queueOrigin(sessionId,structuredClone(live.queue.at(-1)!)),expected);
+    assert.equal(app.queuedMessage(sessionId,id).message,undefined);
+    assert.doesNotMatch(JSON.stringify(state()!.queueItems),/private control envelope/);
+  }
 });

@@ -12,6 +12,19 @@ const types: Record<string,string> = translated({
   reminder:'定时提醒', subscription:'订阅通知',
 });
 
+function QueueSource({item, mine, session}: {item?: Item; mine: boolean; session: string}) {
+  const {home} = useUI();
+  const origin = item?.origin;
+  const sender = origin && home.members.find(m=>m.id===origin.senderId);
+  const label = mine || origin?.source==='user' ? tr('我') :
+    !origin ? tr('来源未知') :
+    origin.senderId==='BotMeld' ? 'BotMeld' :
+    origin.phase==='reminder' ? tr('定时提醒') :
+    origin.phase==='subscription' && sender?.sessionId===session ? tr('订阅通知') :
+    sender?.name ?? (origin.source==='worker' ? tr('未知 Worker') : tr('未知 Bot'));
+  return <bdi className="queue-source" title={label}>{label}</bdi>;
+}
+
 function useQueue(session?:Session) {
   const {data} = useUI();
   const messages = new Map(data.timeline?.messages.filter(m=>m.sessionId===session?.id).map(m=>[m.id,m]));
@@ -37,12 +50,13 @@ export function QueueButton({session}:{session:Session}) {
   const {id,item,message} = entry;
   const {value} = useItem(session.id,id,item,message);
   const task = tasks.find(t=>t.taskId===item?.taskId);
-  const preview = message?.text || value?.message?.text ||
-    data.outbox.find(o=>o.sessionId===session.id && o.id===id)?.text || task?.title ||
-    types[value?.phase??''] || tr('查看详情');
+  const pending = data.outbox.find(o=>o.sessionId===session.id && o.id===id);
+  const preview = message?.text || value?.message?.text || pending?.text || task?.title ||
+    types[value?.phase??item?.origin?.phase??''] || tr('查看详情');
   return <button type="button" className="queue-preview" onClick={()=>open({kind:'queue',sessionId:session.id})}>
     <ListClock size={16} />
     {!session.recovery && !session.review && <b>{entries.length} {tr('条待投递')}</b>}
+    <QueueSource item={item} session={session.id} mine={!!(message || value?.message || pending)} />
     <span className="clip">{preview.slice(0,180)}</span>
     <ChevronRight size={15}/>
   </button>;
@@ -75,9 +89,11 @@ function QueueRow({sessionId,entry,index,first}:{sessionId:string;entry:ReturnTy
   const task = ui.tasks.find(t=>t.taskId===item?.taskId);
   const editable = m && item && !item.managed && !m.taskId && !m.requestId && !m.withdrawn &&
     !m.needsNotice && m.delivery==='received';
-  const label = types[value?.phase??''] || (item?.taskId ? tr('任务') : tr('系统通知'));
+  const label = types[value?.phase??item?.origin?.phase??''] || (item?.taskId ? tr('任务') : tr('系统通知'));
   return <details className="queue-item" open={expanded} onToggle={e=>set(e.currentTarget.open)}>
-    <summary><span className="clip">{index+1} · {m?.text.slice(0,180) || task?.title || (item ? label : tr('待投递'))}</span>
+    <summary>{index+1}
+      <QueueSource item={item} session={sessionId} mine={!!m} />
+      <span className="clip">{m?.text.slice(0,180) || task?.title || (item ? label : tr('待投递'))}</span>
       {m && <Time at={m.at}/>}</summary>
     {expanded && (m ? <>
       <div className="plain">{m.text}</div>

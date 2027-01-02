@@ -554,8 +554,11 @@ export class Runtime {
           archived,
           followups: state.followups ?? [],
           queue: queue.map((entry) => entry.id),
-          // References only. Reuse the active timeline without growing all-device snapshots by message bodies.
-          ...(queue.length && {queueItems:queue.map(({id,ref,managed,taskId})=>({id,ref,managed,taskId}))}),
+          // Reference and provenance only. Keep bodies out of all-device snapshots.
+          ...(queue.length && {queueItems:queue.map(entry=>({
+            id:entry.id, ref:entry.ref, managed:entry.managed, taskId:entry.taskId,
+            ...(entry.ref && {origin:this.messages.queueOrigin(id,entry)}),
+          }))}),
           loaded: !!s.host,
           watchers: this.views.get(id) ?? 0,
           waiting: s.waiting,

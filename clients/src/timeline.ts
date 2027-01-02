@@ -12,6 +12,12 @@ export function unreadTimers(items: Attention[], sessionId: string) {
   return items.filter(isTimerAlert).filter(i => i.sessionId === sessionId && !i.readAt)
     .sort((a, b) => a.revision - b.revision);
 }
+// A session read acknowledges chat, not a delegated task's notification.
+// Address notices by their delivery session, which may differ from the owner.
+export function sessionNotices(items: Attention[], sessionId: string) {
+  return items.filter(i => i.sessionId === sessionId && !i.closed && !i.readAt &&
+    !i.requestId && i.kind !== 'message' && !isTimerAlert(i));
+}
 export function routineIssue(i: Attention) {
   return i.kind === 'reminder' && !i.closed && (i.reason === 'routine_invalid' || i.reason === 'routine_blocked');
 }

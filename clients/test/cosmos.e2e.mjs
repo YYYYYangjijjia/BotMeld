@@ -22,7 +22,7 @@ const res = await build({
           return `
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {Context, themes} from './context.ts';
+import {Context, themes, activityLookup} from './context.ts';
 import {setLocale} from './locale.ts';
 import {Relationships} from './Relationships.tsx';
 import {imageFor} from './portraits.ts';
@@ -83,13 +83,18 @@ const workers=[...active,...archives,...Array.from({length:8},(_,i)=>member('补
 const members=[...bots,...workers]
 const tasks=workers.map((m,i)=>({taskId:'t'+i,number:101+i,originalRequester:i===0?'Nova':i%2?'Iris':'Alice',ownerId:i===1?'Sophia':m.creatorId,executor:{id:m.id},updatedAt:now-60000*i,title:jobs[i%jobs.length]+' · '+(i+1)}))
 const items=Array.from({length:13},(_,i)=>({messageId:'p'+i,at:now-30000-120000*i,senderId:'user',mentions:[labels[i%6]],text:'请核对近期实验结果并整理报告 '+i}))
-const base={phone:innerWidth<810,members,home:{members,sessions:[]},tasks,data:{board:{items}},go:()=>{},open:()=>{},show:()=>{}}
+const base={memberActivity:activityLookup(members,[],tasks),phone:innerWidth<810,members,home:{members,sessions:[]},tasks,data:{board:{items}},go:()=>{},open:()=>{},show:()=>{}}
 window.render=(theme='mist',dark=false,stars=true,locale='zh-CN')=>{
  setLocale(locale);document.body.className='pal-'+theme+' '+(dark?'dark':'light');
  document.body.toggleAttribute('data-duotone',themes.some(([id,,kind])=>id===theme && kind==='撞色'));
  root.render(<Context.Provider value={{...base,theme,dark}}><div id="stage" style={{margin:'0 auto',width:'100%',background:'var(--paper)',padding:'1px 14px 12px',container:'panel / inline-size',height:'100%',overflow:'auto'}}>
  <Relationships key={String(stars)} stars={stars} leader={bots[3]} group={members}/>
  </div></Context.Provider>)
+}
+window.large=()=>{
+ base.tasks=Array.from({length:148},(_,i)=>({...tasks[i%tasks.length],taskId:'big-'+i,number:i+1,updatedAt:now-60000*i}))
+ base.data={board:{items:Array.from({length:263},(_,i)=>({...items[i%items.length],messageId:'m'+i,at:now-30000-120000*i,text:'mention '+i}))}}
+ window.render()
 }
 window.render()
 `;
@@ -606,6 +611,22 @@ try {
       }
     await page.keyboard.press('Space');
     await frames();
+    if (mobile) {
+      await page.evaluate(() => window.large());
+      await frames();
+      assert.deepEqual(await filter.locator('small').allTextContents(), ['411', '148', '263']);
+      const list = records.locator('.record-rows');
+      const mounted = await list.locator('.record-task, .record-note').count();
+      assert.ok(mounted > 0 && mounted <= 18);
+      await list.evaluate(el => el.scrollTop = el.scrollHeight);
+      await list.getByText('mention 262', {exact:true}).waitFor();
+      await click(filter.nth(1));
+      await frames();
+      assert.equal(await list.evaluate(el => el.scrollTop), 0);
+      assert.equal(await list.locator('.record-note').count(), 0);
+      await list.evaluate(el => el.scrollTop = el.scrollHeight);
+      await list.getByText('T-148', {exact:true}).waitFor();
+    }
     await page.close();
     console.log(width, 'ring bounds, search, record tabs, archive jump, org, motion, keyboard ok');
   }

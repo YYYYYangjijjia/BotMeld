@@ -199,6 +199,20 @@ export class Messages {
     return { ...message, text, references };
   }
 
+  // A queue entry refers to one immutable input revision. Cache only its
+  // provenance, never the hidden prompt or the sender's (editable) name.
+  private readonly origins = new WeakMap<Work, Pick<Message, 'senderId' | 'source' | 'phase'>>();
+  queueOrigin(session: string, work: Work) {
+    const cached = this.origins.get(work);
+    if (cached || !work.ref) return cached;
+    const message = this.get(session, work.ref.messageId, work.ref.version)?.message;
+    if (!message) return;
+    const { senderId, source, phase } = message;
+    const origin = { senderId, source, phase };
+    this.origins.set(work, origin);
+    return origin;
+  }
+
   queued(session: string, work: Work) {
     const row = work.ref && this.get(session,work.ref.messageId,work.ref.version);
     const m = row?.message;

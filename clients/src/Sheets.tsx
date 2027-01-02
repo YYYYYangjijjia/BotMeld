@@ -1,5 +1,5 @@
 import { isMobile } from './platform.ts';
-import { alertTarget, isTimerAlert, routineIssue } from './timeline.ts';
+import { alertTarget, isTimerAlert, routineIssue, sessionNotices } from './timeline.ts';
 import { ContextDetails } from './NativeContext.tsx';
 import { QueueDetails } from './Queued.tsx';
 import { tr, translated } from './locale.ts';
@@ -127,6 +127,7 @@ const titles: Record<Sheet['kind'], string> = translated({
   attachment: '附件详情',
 });
 function title(page: Sheet) {
+  if (page.kind === 'inbox' && page.sessionId) return tr('会话提醒');
   if (page.kind === 'search' && page.sessionId) return tr('搜索本会话');
   if (page.kind === 'workerList' && page.delegated) return tr('委派协作');
   if (page.kind === 'routines' && page.routineId) return tr('周期任务');
@@ -288,6 +289,7 @@ const labels: Record<Attention['kind'], string> = translated({
 });
 function Mail({ item: i }: { item: Attention }) {
   const { go, jump, members, open, client, home } = useUI();
+  const owner = i.taskOwnerId && members.find(member => member.id === i.taskOwnerId);
   const external = nativeTarget(i);
   const reason = i.reason && (i.kind === 'review' || i.kind === 'quota' || i.kind === 'exception')
     ? knownReason(i.reason) : i.reason;
@@ -313,6 +315,8 @@ function Mail({ item: i }: { item: Attention }) {
               : i.monitorId ? monitor?.name ?? tr('监控目标')
               : [inboxScope(home, i.sessionId, i.projectId), m?.name].filter(Boolean).join(' · ')} · <Time at={i.at} />
             {i.reason === 'routine_invalid' ? tr(' · 来源或项目授权已变更') : reason && !i.monitorId && !external ? ' · ' + reason : ''}
+            {i.taskNumber != null && ' · T-' + i.taskNumber}
+            {owner && owner !== m && ' · ' + tr('负责人') + ' ' + owner.name}
             {i.reminderTitle && i.reminderTitle !== i.reminder && i.reminder && ' · ' + i.reminder}
           </>
         }
@@ -640,8 +644,12 @@ function View({ page }: { page: Sheet }) {
       return <Cache sid={page.sid} />;
     case 'attachment':
       return <AttachmentView file={page.file} />;
-    case 'inbox':
-      return <Inbox />;
+    case 'inbox': {
+      if (!page.sessionId) return <Inbox />;
+      const items = sessionNotices(data.inbox, page.sessionId);
+      return items.length ? <>{items.map(i => <Mail item={i} key={i.id}/>)}</> :
+        <Empty>{tr('没有待处理的消息')}</Empty>;
+    }
     case 'settings':
       return <Settings />;
     case 'voice':

@@ -1,3 +1,4 @@
+import { sessionNotices } from './timeline.ts';
 import { QueueButton } from './Queued.tsx';
 import { AttributesLine } from './BoardFields.tsx';
 import { fitComposer } from './fitComposer.ts';
@@ -263,6 +264,7 @@ function Header({ toggleLeft, toggleRight, panelOpen }: PaneControls) {
   );
   if (phone) return <PhoneHeader key={m.sessionId} {...{ m, controls }}
     route={project && assistant && <ProjectRoute project={project} />} />;
+  const notices = sessionNotices(ui.data.inbox, m.sessionId).length;
   return (
     <header className={'chat-head conversation-head' + (assistant ? ' pet-head' : '')}>
       <div className="head-tools">
@@ -312,6 +314,8 @@ function Header({ toggleLeft, toggleRight, panelOpen }: PaneControls) {
         </div>
       </div>
       <div className="head-tools">
+        {notices > 0 && <button className="link" aria-haspopup="dialog"
+          onClick={() => open({kind:'inbox', sessionId:m.sessionId})}>{tr('提醒 {0}', notices)}</button>}
         {controls}
         {assistant && ambient && <AmbientPicker key={m.sessionId} {...ambient} />}
         {m.quick ? (
