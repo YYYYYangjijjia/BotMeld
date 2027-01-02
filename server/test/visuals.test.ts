@@ -116,7 +116,7 @@ test('hot reload and restart retain the last valid collection across invalid wri
           accent: '#FFFFFF',
           paper: '#FFFFFF',
           ground: '#FFFFFF',
-          user: '#FFFFFF',
+          user: 'invalid-color',
           soft: '#FFFFFF',
         },
       },

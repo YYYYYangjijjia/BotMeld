@@ -1,4 +1,4 @@
-import type { Pack } from './visual-format.ts';
+import { semanticColors, syntaxColors, type Pack } from './visual-format.ts';
 
 // Returned as ordinary editable data. The templates do not reserve IDs.
 const ears = [
@@ -37,6 +37,7 @@ export const dusk: Pack = {
     user: '#F6DEEA',
     code: '#6C3151',
     glow: '#E7B4CE',
+    syntax: { string: '#087960', keyword: '#7B3D85' },
   },
   dark: {
     accent: '#EBA4BF',
@@ -46,6 +47,7 @@ export const dusk: Pack = {
     user: '#38242F',
     code: '#FFC7DA',
     glow: '#753F59',
+    syntax: { string: '#93ECD2', keyword: '#F6B6DB' },
   },
 };
 export const visualSpec = {
@@ -65,8 +67,13 @@ export const visualSpec = {
     'See template. Optional face and workerBody closed paths. Optional expression layers replace default facial expressions. mounts maps accessory IDs to [dx,dy,scale], offsets ±30, scale 0.5–1.5. Default face, eyes, tools and states are automatic.',
   item: 'layers (required), workerLayers, color (#RRGGBB)',
   motion: 'target = own custom shape ID, motion = {style:float|bob|sway,ms:1200–15000}',
-  theme:
-    'See template. code (4.5:1) and glow optional. accent contrast >=3 against all surfaces. Luminance light surfaces >=0.55 and accent <=0.18, dark surfaces <=0.11 and accent >=0.25. #RRGGBB. Device-local unless explicitly shared.',
+  theme: {
+    required: ['accent', 'soft', 'paper', 'ground', 'user'],
+    optional: ['code', 'glow', ...semanticColors],
+    syntax: syntaxColors,
+    instructions:
+      'Use #RRGGBB in light and dark. Syntax colors are optional keys in light.syntax and dark.syntax. Read pack-base-inkrose for the built-in pink/black palette. Submit the edited pack as-is to fork a custom copy automatically. Low contrast returns advisory warnings.',
+  },
   actions:
-    'preview with pack stages only on source device. apply with pack installs and applies in one step. save installs only. read with id returns draft or installed pack. apply by id reuses it. restore with id and version reverts an edit or enables; undo reverses the last outfit (theme=true reverses device theme).',
+    'preview stages only on source device. apply with pack saves and applies in one step. save installs only. New themes are shared. Only the requesting device switches. For a specific device supply device=phone|ios|android|windows to verify the source. list shows sync status, not live selection. For a legacy private theme share with id and version only when requested. read returns draft or installed pack. apply by id reuses it. restore with id and version reverts an edit or enables. undo reverses the last outfit (theme=true reverses device theme).',
 };

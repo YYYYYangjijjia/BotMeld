@@ -1,3 +1,4 @@
+import { SyntaxCode } from './SyntaxCode.tsx';
 import { tr } from './locale.ts';
 import { Children, lazy, Suspense, memo, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
@@ -102,12 +103,14 @@ const components: Components = {
   ),
   pre: ({ children, node }) => {
     const element = node?.children[0];
+    const classes = element?.type === 'element' ? element.properties?.className : undefined;
+    const language = Array.isArray(classes) ? classes.map(String).find((s) => s.startsWith('language-'))?.slice(9) : undefined;
     const first = element?.type === 'element' ? element.children[0] : undefined;
     const text = first?.type === 'text' ? first.value : '';
     return (
       <div className="source">
         {text && <CopyButton text={text} label={tr("复制代码")} />}
-        <pre>{children}</pre>
+        <pre>{language && text ? <code><SyntaxCode source={text} language={language} /></code> : children}</pre>
       </div>
     );
   },

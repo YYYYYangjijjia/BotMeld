@@ -3,6 +3,9 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import {
   byteLimit,
+  contrast,
+  luminance,
+  type Colors,
   manifestData,
   size,
   validateCatalog,
@@ -53,10 +56,17 @@ function catalog(input: unknown) {
   };
 }
 
-export type Edition = { pack: Pack; prior?: Pack; owner?: string; disabled?: boolean };
+export type Edition = {
+  pack: Pack;
+  sourceId?: string;
+  sourceVersion?: number;
+  prior?: Pack;
+  owner?: string;
+  disabled?: boolean;
+};
 export type Personal = Omit<WorkshopNotice, 'catalog'> & {
   themes: Edition[];
-  drafts: { pack: Pack; sessionId: string }[];
+  drafts: { pack: Pack; sessionId: string; sourceId?: string; sourceVersion?: number }[];
 };
 export const personalKey = (device: string) => 'visual_device:' + device;
 export const sharedKey = 'visual_shared';
@@ -78,24 +88,54 @@ export function distribution(store: Store) {
   return stored<Pack[]>(store, 'visual_distribution', []);
 }
 
-// Format 1 clients before 0.11 reject extra fields. Keep their manifest byte-compatible.
-function legacy(p: Pack): Pack {
+// 0.9/0.10 reject code and glow. 0.11 accepts them, but still rejects
+// low contrast and any unknown field. Only project the wire representations.
+// Stored originals, including prior revisions, are never rewritten.
+function compatibleColors(c: Colors, dark: boolean, workshop: boolean): Colors {
+  const { accent, paper, ground, soft, user } = c;
+  const surfaces = [paper, ground, soft, user];
+  const valid =
+    (dark ? luminance(accent) >= 0.25 : luminance(accent) <= 0.18) &&
+    surfaces.every((s) => (dark ? luminance(s) <= 0.11 : luminance(s) >= 0.55) && contrast(s, accent) >= 3);
+  if (!valid)
+    return dark
+      ? { accent: '#EBA4BF', paper: '#201D21', ground: '#161517', soft: '#422D36', user: '#38242F' }
+      : { accent: '#8C3C60', paper: '#FFF9FB', ground: '#F3EBEF', soft: '#F7E7EF', user: '#F6DEEA' };
+  const keys = ['accent', 'paper', 'ground', 'soft', 'user'];
+  if (workshop) {
+    keys.push('glow');
+    if (c.code && surfaces.every((s) => contrast(s, c.code!) >= 4.5)) keys.push('code');
+  }
+  return Object.fromEntries(Object.entries(c).filter(([k]) => keys.includes(k))) as Colors;
+}
+function compatiblePack(p: Pack, workshop = false): Pack {
   if (p.type !== 'theme') return p;
-  const colors = ({ code, glow, ...base }: typeof p.light) => base;
-  return { ...p, light: colors(p.light), dark: colors(p.dark) };
+  const { base: _, ...core } = p;
+  return {
+    ...core,
+    light: compatibleColors(p.light, false, workshop),
+    dark: compatibleColors(p.dark, true, workshop),
+  };
+}
+function previousView(view: typeof studio) {
+  return catalog(view.files.map((f) => compatiblePack(JSON.parse(f.text), true)));
 }
 export let studio = catalog([]);
-let full = studio;
-let devices = new Map<string, { store: Store; view: typeof studio; notice: WorkshopNotice }>();
+let full = studio,
+  previousClient = studio;
+let devices = new Map<
+  string,
+  { store: Store; view: typeof studio; prior: typeof studio; notice: WorkshopNotice }
+>();
 export function invalidateVisualDevice(device: string) {
   devices.delete(device);
 }
 export function visualTransaction<T>(store: Store, fn: () => T): T {
-  const before = { studio, full, devices };
+  const before = { studio, full, previousClient, devices };
   try {
     return store.transaction(fn);
   } catch (e) {
-    ({ studio, full, devices } = before);
+    ({ studio, full, previousClient, devices } = before);
     throw e;
   }
 }
@@ -116,7 +156,7 @@ export function publishVisuals(store: Store, input: unknown) {
     if (themes.length) validateCatalog([...merged, ...enabled(themes)], petCatalog.kinds, petCatalog.items);
   }
   const next = catalog(merged);
-  const compatible = catalog(merged.map(legacy));
+  const compatible = catalog(merged.map((p) => compatiblePack(p)));
   const old = store.db.prepare("SELECT value FROM meta WHERE key='visual_revision'").get()?.value;
   visualTransaction(store, () => {
     if (old !== next.revision && (old || next.files.length)) {
@@ -129,6 +169,7 @@ export function publishVisuals(store: Store, input: unknown) {
     persist(store, 'visual_distribution', input);
     studio = compatible;
     full = next;
+    previousClient = previousView(full);
     devices = new Map();
   });
 }
@@ -138,13 +179,14 @@ export function watchVisuals(
 ) {
   // A damaged or missing replacement must not erase the last good catalog on restart.
   const previous = store.db.prepare("SELECT value FROM meta WHERE key='visual_collection'").get()?.value;
-  studio = full = catalog([]);
+  studio = full = previousClient = catalog([]);
   devices.clear();
   if (typeof previous === 'string') {
     try {
       const active = JSON.parse(previous);
       full = catalog(active);
-      studio = catalog(active.map(legacy));
+      studio = catalog(full.files.map((f) => compatiblePack(JSON.parse(f.text))));
+      previousClient = previousView(full);
     } catch {
       console.warn('Stored visual catalog is invalid. Using the built-in collection.');
     }
@@ -182,12 +224,13 @@ function deviceCatalog(store: Store, device: string) {
   const { themes, selection, preview } = personal(store, device);
   const extra = enabled(themes);
   const view = extra.length ? catalog([...full.files.map((f) => JSON.parse(f.text)), ...extra]) : full;
-  const entry = { store, view, notice: { selection, preview } };
+  const prior = extra.length ? previousView(view) : previousClient;
+  const entry = { store, view, prior, notice: { selection, preview } };
   devices.set(device, entry);
   return entry;
 }
 export function visualManifest(store: Store, device: string): Notice {
-  const { view, notice } = deviceCatalog(store, device);
+  const { view, prior, notice } = deviceCatalog(store, device);
   const last = store.db.prepare('SELECT value FROM meta WHERE key=?').get(receipt(device))?.value;
   const received =
     (!studio.refs.length && !store.db.prepare("SELECT 1 FROM meta WHERE key='visual_revision'").get()) ||
@@ -198,22 +241,28 @@ export function visualManifest(store: Store, device: string): Notice {
     received,
     workshop: {
       ...notice,
-      ...(view.revision !== studio.revision && {
-        catalog: { format: 1, revision: view.revision, received: last === view.revision },
+      ...(prior.revision !== studio.revision && {
+        catalog: { format: 1, revision: prior.revision, received: last === prior.revision },
+      }),
+      ...(view.revision !== prior.revision && {
+        extended: { format: 1, revision: view.revision, received: last === view.revision },
       }),
     },
   };
 }
 export function visualFiles(revision: string | null, store?: Store, device?: string) {
   if (revision === studio.revision) return { files: studio.refs };
-  const current = store && device && deviceCatalog(store, device).view;
-  if (!current || revision !== current.revision) throw new Fault('stale_visual', 409);
-  return { files: current.refs };
+  if (store && device) {
+    const { view, prior } = deviceCatalog(store, device);
+    for (const v of [view, prior]) if (v.revision === revision) return { files: v.refs };
+  }
+  throw new Fault('stale_visual', 409);
 }
 export function readVisual(id: string | null, hash: string | null, store?: Store, device?: string) {
   const matches = (f: (typeof studio.files)[number]) => f.id === id && f.hash === hash;
+  const current = store && device ? deviceCatalog(store, device) : undefined;
   const file =
-    studio.files.find(matches) ?? (store && device && deviceCatalog(store, device).view.files.find(matches));
+    studio.files.find(matches) ?? current?.view.files.find(matches) ?? current?.prior.files.find(matches);
   if (!file) throw new Fault('stale_visual', 409);
   return { text: file.text };
 }
@@ -221,7 +270,9 @@ export function acknowledgeVisuals(store: Store, device: string, input: unknown)
   if (
     !record(input) ||
     Object.keys(input).length !== 1 ||
-    (input.revision !== studio.revision && input.revision !== deviceCatalog(store, device).view.revision)
+    (input.revision !== studio.revision &&
+      input.revision !== deviceCatalog(store, device).view.revision &&
+      input.revision !== deviceCatalog(store, device).prior.revision)
   )
     throw new Fault('stale_visual', 409);
   store.db

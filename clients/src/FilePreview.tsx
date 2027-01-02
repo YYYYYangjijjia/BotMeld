@@ -1,3 +1,4 @@
+import { SyntaxCode } from './SyntaxCode.tsx';
 import { tr } from './locale.ts';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Empty, Loading } from './shared.tsx';
@@ -62,7 +63,7 @@ function TextPreview({ name, text, clipped, source }: { source?:ReportSource; na
     if (/\.html?$/i.test(name)) return !clipped && <HtmlReport text={text} source={source} />;
     if (/\.json$/i.test(name) && !clipped) {
       const formatted = formatJson(text);
-      if (formatted) return <pre className="file-view scroll">{formatted}</pre>;
+      if (formatted) return <pre className="file-view scroll"><SyntaxCode source={formatted} language="json" /></pre>;
     }
     if (/\.(diff|patch)$/i.test(name)) {
       const lines = text.split('\n', 1501);
@@ -90,7 +91,9 @@ function TextPreview({ name, text, clipped, source }: { source?:ReportSource; na
           {raw ? tr('返回预览') : tr('查看原文')}
         </button>
       )}
-      {display && !raw ? display : <pre className="file-view scroll">{text || tr('空文件')}</pre>}
+      {display && !raw ? display : <pre className="file-view scroll">
+        {text && !raw ? <SyntaxCode source={text} language={name.split('.').at(-1) ?? ''} /> : text || tr('空文件')}
+      </pre>}
       {clipped && <small>{tr("仅显示开头 256 KiB，保存副本可查看全文。")}</small>}
     </>
   );

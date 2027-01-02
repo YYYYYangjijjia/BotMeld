@@ -35,11 +35,23 @@ Server 读取 [shared/visual-packs.json](../shared/visual-packs.json)，发行�
 - `item` 描述配饰图层。可用 `workerLayers` 单独指定 Worker 图层，省略时复用 Bot 图层，空数组表示在 Worker 上隐藏。路径使用绝对坐标的 M、L、Q、C、T、S、Z，每条指令一组参数。配饰的 `color` 提供默认色。图层的填充与描边可以使用六位十六进制颜色、`none` 和固定的颜色标记。毛色对应 `coat`、`coatGloss` 和 `edge`，配饰色对应 `trim`、`trimLight`、`trimDark` 和 `trimGloss`，另有 `ink`、`cream` 和 `mouth`。图层可设置描边、透明度、镜像和适用状态。形象图层的 `follow` 可让原色随毛色色相转动，数值为目标饱和度倍率（0 到 1），接近黑白灰时平滑恢复原色。
 - `shape.expression` 提供自定义 Bot 表情图层，`when` 选择对应工作状态，`blink` 标记允许眨眼的图层。Worker 沿用统一的眼睛和工具。`shape.mounts` 按配饰 ID 指定横向偏移、纵向偏移和缩放比例，坐标基于 100 × 100 画布。
 - `motion` 为指定形象配置空闲动画 `float`、`bob` 或 `sway`，周期 1200 至 15000 毫秒。保留工作、待回复等状态提示与减少动态效果偏好。
-- `theme` 以雾蓝为基础，分别提供日间和夜间的强调色、浅底色、纸张、背景、本人气泡五种颜色。还可用 `code` 指定代码前景、`glow` 指定环境光。强调色与各底色对比度至少 3∶1，指定的代码色至少 4.5∶1。危险操作等语义色固定。
+- `theme` 默认以雾蓝为基础，也可用 `base` 保留某个内置主题的未覆盖样式。`light` 和 `dark` 各有五个必填色 `accent`、`soft`、`paper`、`ground`、`user`。所有颜色均为 `#RRGGBB`。普通对比度问题只给修正建议。危险操作等关键提示沿用内置语义色。系统强制配色或要求高对比度时保留所选主题，显示内置基底。
+
+#### 可选颜色
+
+| 区域 | 字段 |
+| --- | --- |
+| 侧栏、面板、对话区与渐变 | `sidebar`、`panel`、`chat`、`gradientStart`、`gradientEnd` |
+| Bot 气泡、本人气泡文字、正文、次要文字 | `bot`、`userText`、`text`、`secondary` |
+| 链接、边框、焦点、选中背景和文字、悬浮 | `link`、`border`、`focus`、`selection`、`selectionText`、`hover` |
+| Markdown、引用、代码、差异与环境光 | `markdown`、`quote`、`code`、`addition`、`deletion`、`glow` |
+| `syntax` 对象 | `foreground`、`background`、`keyword`、`string`、`number`、`function`、`type`、`variable`、`constant`、`comment`、`operator`、`punctuation`、`property` |
+
+例如[暮粉](../server/examples/visual-packs/pack-dusk.json)在浅深模式分别指定字符串和关键字颜色。聊天代码块按语言标识、文件按扩展名识别。客户端按需载入[分词器](../clients/src/syntax.ts)，流式输出短暂停顿后再着色。没有覆盖的类别沿用代码前景或内置语义色。未知语言、组件加载失败、超长片段和分词过多时保留完整纯文本。
 
 ### 覆盖内置资源
 
-`shape`、`item`、`theme` 省略 `target` 时新增一项，填写时替换相应的内置项。包 ID 用于传输和缓存，成员、个人预设、Bot 工具、配饰引用、动效目标和本机主题选择仍使用原 ID。原有顺序不变，不会出现两个同名入口。显式设置的毛色和配饰保持不变，未指定配饰时跟随当前外形的默认值。
+`shape`、`item`、`theme` 在官方发行目录中省略 `target` 时新增一项，填写时替换相应的内置项。用户和 Bot 编辑发行包会自动创建独立副本。包 ID 用于传输和缓存，成员、个人预设、Bot 工具、配饰引用、动效目标和本机主题选择仍使用原 ID。原有顺序不变，不会出现两个同名入口。显式设置的毛色和配饰保持不变，未指定配饰时跟随当前外形的默认值。
 
 - 可覆盖[内置目录](../server/src/work/companions.ts)中全部 24 款外形及 12 件配饰，含眼镜、耳机、眉月等特殊绘制。系统未知身份图和 `none` 永远保留。
 - [10 种配色](../server/src/visual-format.ts)都支持按原 ID 覆盖日夜两组颜色，沿用本机明暗偏好。原有主题的布局、对比色结构和安全提示继续由本机提供。

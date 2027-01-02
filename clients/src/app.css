@@ -74,7 +74,7 @@ body.dark {
   color: var(--bm-selection-ink, inherit);
 }
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--bm-custom-focus, var(--accent));
   outline-offset: 1px;
 }
 .scroll,
@@ -190,6 +190,7 @@ a,
   color: var(--bm-small-accent, var(--accent));
 }
 a {
+  color: var(--bm-custom-link, var(--bm-small-accent, var(--accent)));
   cursor: pointer;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;

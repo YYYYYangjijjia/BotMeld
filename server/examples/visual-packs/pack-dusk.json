@@ -11,7 +11,8 @@
     "ground": "#F3EBEF",
     "user": "#F6DEEA",
     "code": "#6C3151",
-    "glow": "#E7B4CE"
+    "glow": "#E7B4CE",
+    "syntax": { "string": "#087960", "keyword": "#7B3D85" }
   },
   "dark": {
     "accent": "#EBA4BF",
@@ -20,6 +21,7 @@
     "ground": "#161517",
     "user": "#38242F",
     "code": "#FFC7DA",
-    "glow": "#753F59"
+    "glow": "#753F59",
+    "syntax": { "string": "#93ECD2", "keyword": "#F6B6DB" }
   }
 }

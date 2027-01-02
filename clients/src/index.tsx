@@ -1,3 +1,4 @@
+import { themeTokens } from './themeTokens.ts';
 import { AndroidChoice } from './AndroidChoice.tsx';
 import { isMobile } from './platform.ts';
 import { alertTarget, isTimerAlert, routineIssue } from './timeline.ts';
@@ -63,16 +64,23 @@ function App({ client }: { client: Client }) {
   // Keep the built-in preference as the offline fallback. A downloaded theme
   // is opt-in and belongs to just this Server on this installation.
   useLayoutEffect(() => localStorage.setItem('palette', theme), [theme]);
-  const paletteKey = 'bm:palette:' + data.account?.instanceId;
+  const legacyKey = 'bm:palette:' + data.account?.instanceId;
+  const paletteKey = legacyKey + ':device:' + data.account?.deviceId;
+  useLayoutEffect(() => {
+    const legacy = localStorage.getItem(legacyKey);
+    if (!data.account || !legacy) return;
+    if (!localStorage.getItem(paletteKey)) localStorage.setItem(paletteKey, legacy);
+    localStorage.removeItem(legacyKey);
+  }, [legacyKey, paletteKey, data.account]);
   const [selection, select] = useState<{ key: string; id: string }>();
-  const selected = useMemo(() => selection?.key === paletteKey ? selection.id : localStorage.getItem(paletteKey),
-    [selection, paletteKey]);
+  const selected = useMemo(() => selection?.key === paletteKey ? selection.id : localStorage.getItem(paletteKey) ?? localStorage.getItem(legacyKey),
+    [selection, paletteKey, legacyKey]);
   const custom = packs.find(p => p.type === 'theme' && !p.target && p.id === selected);
   const active = custom ?? packs.find(p => p.type === 'theme' && p.target === theme);
   const palette = custom?.id ?? theme;
   const workshop = data.home?.visuals?.workshop;
   const intent = workshop?.selection;
-  const appliedKey = paletteKey + ':request:' + data.account?.deviceId;
+  const appliedKey = legacyKey + ':request:' + data.account?.deviceId;
   const setTheme = (id: Theme | PackId) => {
     // A later manual choice also supersedes an in-flight download.
     if (intent) localStorage.setItem(appliedKey, intent.key);
@@ -88,7 +96,7 @@ function App({ client }: { client: Client }) {
     const previous = appliedKey + ':prior';
     const next = intent.theme === 'undo' ? localStorage.getItem(previous) ?? theme : intent.theme;
     if (!themes.some(([id])=>id===next) &&
-        (visualRevision!==(workshop?.catalog??data.home?.visuals)?.revision ||
+        (visualRevision!==(workshop?.extended??workshop?.catalog??data.home?.visuals)?.revision ||
           !packs.some(p=>p.type==='theme'&&p.id===next))) return;
     localStorage.setItem(previous,palette);
     setTheme(next as Theme|PackId);
@@ -111,23 +119,23 @@ function App({ client }: { client: Client }) {
     system.addEventListener('change', sync);
     return () => system.removeEventListener('change', sync);
   }, []);
+  const contrast = useMemo(() => matchMedia('(forced-colors: active), (prefers-contrast: more)'), []);
+  const [accessible, setAccessible] = useState(contrast.matches);
+  useEffect(() => {
+    const sync = () => setAccessible(contrast.matches);
+    contrast.addEventListener('change', sync);
+    return () => contrast.removeEventListener('change', sync);
+  }, [contrast]);
   useLayoutEffect(() => {
-    const tint = active?.type === 'theme' ? active[dark ? 'dark' : 'light'] : undefined;
-    for (const [token, color] of Object.entries({
-      'custom-code': tint?.code, 'custom-glow': tint?.glow,
-      accent: tint?.accent, 'accent-soft': tint?.soft, 'user-bg': tint?.user,
-      paper: tint?.paper, ground: tint?.ground, sidebar: tint?.ground,
-      'accent-ring': tint && tint.accent + '40',
-      // Duotone palettes can otherwise keep the old button and bubble colours.
-      'text-button': tint?.accent, 'small-accent': tint?.accent,
-      'phone-action': tint?.accent, 'phone-action-ink': tint && (dark ? '#091322' : '#FFFFFF'),
-      'user-bubble': tint?.user, 'accent-ink': tint && (dark ? '#091322' : '#FFFFFF'),
-    })) {
+    const tint = !accessible && active?.type === 'theme' ? active[dark ? 'dark' : 'light'] : undefined;
+    const base = custom?.type === 'theme' ? custom.base ?? 'mist' : theme;
+    for (const [token, color] of Object.entries(themeTokens(tint))) {
       if (color) document.body.style.setProperty('--bm-' + token, color);
       else document.body.style.removeProperty('--bm-' + token);
     }
-    document.body.className = `pal-${custom ? 'mist' : theme} ${dark ? 'dark' : 'light'}`;
-    document.body.toggleAttribute('data-duotone', !custom && themes.some(([key, , kind]) => key === theme && kind === '撞色'));
+    document.body.className = `pal-${base} ${dark ? 'dark' : 'light'}`;
+    document.body.toggleAttribute('data-duotone', themes.some(([key, , kind]) => key === base && kind === '撞色'));
+    document.body.toggleAttribute('data-custom-theme', !!tint);
     const colors = getComputedStyle(document.body);
     if (isMobile(client.api.platform.kind)) {
       // The keyboard can pan the scroll view before WebKit paints the new viewport.
@@ -142,7 +150,7 @@ function App({ client }: { client: Client }) {
       colors.getPropertyValue('--side').trim(),
       colors.getPropertyValue('--ink').trim(),
     );
-  }, [theme, custom, active, dark, darkChoice, client]);
+  }, [theme, custom, active, dark, darkChoice, client, accessible]);
   if (!data.home) return <Connect data={data} client={client} />;
   return (
     <Workspace

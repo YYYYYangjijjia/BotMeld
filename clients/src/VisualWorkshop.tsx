@@ -1,5 +1,14 @@
+import { SyntaxCode } from './SyntaxCode.tsx';
+import { themeTokens } from './themeTokens.ts';
 import { useMemo, useState, useSyncExternalStore } from 'react';
-import { VisualIssue, validateCatalog, type Pack, size } from '../../server/src/visual-format.ts';
+import {
+  themeWarnings,
+  readableInk,
+  VisualIssue,
+  validateCatalog,
+  type Pack,
+  size,
+} from '../../server/src/visual-format.ts';
 import { petCatalog } from '../../server/src/work/companions.ts';
 import { operationId, type VisualCard } from './api.ts';
 import { copyText } from './platform.ts';
@@ -23,10 +32,28 @@ function Preview({ pack, mood }: { pack: Pack; mood: Mood }) {
     return (
       <div className="pack-panels">
         {[pack.light, pack.dark].map((t, i) => (
-          <div key={i} style={{ background: t.paper, color: t.accent }}>
+          <div
+            key={i}
+            style={{
+              ...Object.fromEntries(
+                Object.entries(themeTokens(t)).map(([key, color]) => ['--bm-' + key, color ?? 'initial']),
+              ),
+              background: t.paper,
+              color: t.accent,
+            }}
+          >
             <strong>{i ? tr('夜间') : tr('日间')}</strong>
-            <span style={{ background: t.user }}>{tr('消息')}</span>
-            <code style={{ color: t.code ?? t.accent, background: t.soft }}>const n = 2</code>
+            <span style={{ background: t.user, color: t.userText ?? t.text ?? readableInk(t.user) }}>
+              {tr('消息')}
+            </span>
+            <code
+              style={{
+                color: t.syntax?.foreground ?? t.code ?? t.text ?? readableInk(t.soft),
+                background: t.syntax?.background ?? t.soft,
+              }}
+            >
+              <SyntaxCode source={'const n = "Hi"'} language="js" />
+            </code>
           </div>
         ))}
       </div>
@@ -77,10 +104,9 @@ function Draft({
 }
 
 export function VisualWorkshop({ sessionId }: { sessionId?: string }) {
-  const { members, current, home, api, online, notifyError, say } = useUI();
+  const { palette, members, current, home, api, online, notifyError, say } = useUI();
   const [draft, show] = useState<Pack>();
   const [draftSession, fromSession] = useState<string>();
-  const [shared, share] = useState(false);
   const [mood, pose] = useState<Mood>('idle');
   const [text, edit] = useState('');
   const [message, note] = useState('');
@@ -93,7 +119,7 @@ export function VisualWorkshop({ sessionId }: { sessionId?: string }) {
   const packs = useSyncExternalStore(onVisualChange, visualSnapshot);
   const stamp = home.visuals?.workshop;
   const { value, error, retry } = useRead(
-    'packs:' + stamp?.preview?.key + ':' + (stamp?.catalog ?? home.visuals)?.revision,
+    'packs:' + stamp?.preview?.key + ':' + (stamp?.extended ?? stamp?.catalog ?? home.visuals)?.revision,
     () => api.call('visualEdit', { action: 'list' }),
   );
   const staged = value?.drafts.filter((p) => !sessionId || p.sessionId === sessionId);
@@ -110,7 +136,6 @@ export function VisualWorkshop({ sessionId }: { sessionId?: string }) {
     fromSession(session);
     show(pack);
     note('');
-    share(false);
   }
   function parse(s: string) {
     try {
@@ -133,7 +158,7 @@ export function VisualWorkshop({ sessionId }: { sessionId?: string }) {
       }
       const args = p
         ? { id: p.id, version: p.version, draft: false }
-        : { pack: ready, shared, memberId: member?.id, draft: !!draftSession, draftSession };
+        : { pack: ready, shared: true, memberId: member?.id, draft: !!draftSession, draftSession };
       await api.call('visualEdit', { action, key: operationId(), ...args });
       show(undefined);
       edit('');
@@ -160,12 +185,12 @@ export function VisualWorkshop({ sessionId }: { sessionId?: string }) {
           <Preview pack={ready} mood={mood} />
           {ready.type === 'theme' ? (
             <>
-              {!installed && (
-                <label>
-                  <input type="checkbox" checked={shared} onChange={(e) => share(e.target.checked)} />{' '}
-                  {tr('将主题加入共享库')}
-                </label>
-              )}
+              {!installed && <small>{tr('保存后自动加入共享库')}</small>}
+              {themeWarnings(ready).map(({ field, suggestion }, i) => (
+                <small key={i}>
+                  {field} · {tr('对比度偏低，建议使用')} {suggestion}
+                </small>
+              ))}
               <small>{tr('主题选择只影响此设备')}</small>
             </>
           ) : (
@@ -257,6 +282,12 @@ export function VisualWorkshop({ sessionId }: { sessionId?: string }) {
                   {p.label} · v{p.version}
                 </button>
                 <small>{p.shared ? tr('共享') : tr('仅此设备')}</small>
+                {palette === p.id && <small>{tr('本机已选')}</small>}
+                {value.source && !p.shared && p.type === 'theme' && (
+                  <button type="button" className="link" disabled={!enabled} onClick={() => act('share', p)}>
+                    {tr('将主题加入共享库')}
+                  </button>
+                )}
                 {(p.disabled || p.previous) && (
                   <button
                     type="button"
