@@ -37,11 +37,16 @@ test('Windows caption, client and pin with two overlapping applications', {
     win.show();
     const trace: string[] = [];
     (globalThis as any).trace = trace;
-    for (const id of [0x20, 0x201, 0x202, 0xa2, 0x46, 0x47, 0x231, 0x232, 0x112, 0x6]) {
+    for (const id of [0x84, 0x210, 0x24, 0x215, 0x1f, 0xa3, 0xa0, 0x2a2, 0x2a3, 0x86, 0x20, 0x201, 0x202, 0xa2, 0x46, 0x47, 0x231, 0x232, 0x112, 0x6]) {
       win.hookWindowMessage(id,(a,b) => {
-        if (id !== 0x20 || b.readUInt16LE(2)!==0x200) trace.push(id.toString(16)+'/'+a.readUInt16LE(0)+'/'+b.readUInt16LE(0)+'/'+b.readUInt16LE(2));
+        trace.push(id.toString(16)+'/'+a.readUInt16LE(0)+'/'+b.readUInt16LE(2));
       });
     }
+    win.unhookWindowMessage(0xa1);
+    win.hookWindowMessage(0xa1, (hit) => {
+      trace.push('ncl/'+hit.readUInt16LE(0)+'/'+win.isEnabled());
+      if (hit.readUInt16LE(0)===2) win.moveTop();
+    });
     const move = win.moveTop.bind(win);
     win.moveTop = () => { trace.push('moveTop'); move(); };
     win.webContents.on('before-mouse-event', (_,mouse) => {if(mouse.type==='mouseDown') trace.push('webDown');});
