@@ -2,7 +2,7 @@ import type { BrowserWindow } from 'electron';
 
 // Windows asks an inactive window how to handle the first click before
 // Chromium sees it. A draggable caption may never emit a DOM mouse event.
-const WM_MOUSEACTIVATE = 0x21;
+const WM_MOUSEACTIVATE = 0x21, WM_PARENTNOTIFY = 0x210;
 const WM_LBUTTONDOWN = 0x201, WM_NCLBUTTONDOWN = 0xa1;
 const HTCLIENT = 1, HTCAPTION = 2;
 
@@ -42,7 +42,12 @@ export function activateOnClick(win: BrowserWindow) {
   win.hookWindowMessage(WM_NCLBUTTONDOWN, hit => {
     if (hit.readUInt16LE(0) === HTCAPTION) raise();
   });
+  // Chromium's child HWND gets the click on an app-region:drag strip.
+  // Its parent may receive only WM_PARENTNOTIFY, even on the caption.
+  win.hookWindowMessage(WM_PARENTNOTIFY, event => {
+    if (event.readUInt16LE(0) === WM_LBUTTONDOWN) raise();
+  });
   win.webContents.on('before-mouse-event', (_, mouse) => {
-    if (mouse.type === 'mouseDown' && mouse.button === 'left') raise();
+    if (mouse.type === 'mouseDown' && mouse.button === 'left' && !win.isFocused()) raise();
   });
 }

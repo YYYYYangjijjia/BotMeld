@@ -5,12 +5,17 @@ import { activateOnClick, windowPin } from '../electron/windowActivation.ts';
 
 function fixture() {
   let activate!: (unused: Buffer, param: Buffer) => void;
+  let child!: (message: Buffer) => void;
   let caption!: (hit: Buffer) => void;
   let renderer!: (event: object, mouse: { type: string; button: string }) => void;
   const calls: string[] = [];
   const state = { focused: false, visible: true, minimized: false, enabled: true };
   activateOnClick({
     hookWindowMessage(type: number, listener: typeof activate) {
+      if (type === 0x210) {
+        child = message => listener(message, Buffer.alloc(8));
+        return;
+      }
       if (type === 0xa1) {
         caption = hit => listener(hit, Buffer.alloc(8));
         return;
@@ -37,6 +42,12 @@ function fixture() {
       p.writeUInt16LE(hit);
       p.writeUInt16LE(button, 2);
       activate(Buffer.alloc(8), p);
+    },
+    child(message: number) {
+      const p = Buffer.alloc(8);
+      p.writeUInt16LE(message);
+      p.writeUInt16LE(17, 2);
+      child(p);
     },
     caption(hit = 2) { caption(Buffer.from([hit, 0])); },
     content(type = 'mouseDown', button = 'left') { renderer({}, { type, button }); },
@@ -83,7 +94,12 @@ test('a covered but focused window receives no activation message on a fresh cli
   w.state.focused = true;
   w.caption(20);
   w.caption();
+  w.child(1);
+  w.child(0x204);
+  w.child(0x201);
   w.content();
+  w.state.enabled = false;
+  w.child(0x201);
   assert.deepEqual(w.calls, ['raise', 'raise']);
 });
 
