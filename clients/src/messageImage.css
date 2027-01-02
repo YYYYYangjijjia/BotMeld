@@ -82,7 +82,7 @@
 }
 .message-print .message .bubble { width: 100%; max-width: none; }
 .message-print .rich pre { max-height: none; overflow: visible; padding-right: 12px; }
-.message-print .table-scroll { overflow: visible; }
+.message-print .table-scroll, .message-print .formula { overflow: visible; }
 .message-print .file-link .clip { white-space: normal; }
 .message-print .chat-thumb .clip { white-space: normal; }
 .message-export {

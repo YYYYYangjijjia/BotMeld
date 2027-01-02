@@ -78,3 +78,35 @@ test('single-line pane resizing and phone controls keep the live conversation', 
   await p.keyboard.press('Escape');
   assert.equal(await composer.inputValue(),'先从入组标准开始。');
 });
+
+test('desktop chat copies a typeset LaTeX expression once with its original delimiters', {timeout:40000}, async t => {
+  const { formulaReply, objective } = await import('./formula-fixture.ts');
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const { sessionId } = s.cmd('home','project',{projectId:'paper',name:'Study',coordinatorName:'Alice'});
+  await formulaReply(s, sessionId);
+  await until(() => s.replies(sessionId).at(-1)?.status === 'complete');
+  const d = await desktop();
+  t.after(d.close);
+  const p = d.page;
+  await d.size(1280,860);
+  await pair(p,s.server.port,await s.invite(s.admin,true));
+  const formula = p.locator('main .theirs .display-formula').first();
+  await formula.locator('.katex-html').waitFor();
+  await p.evaluate(() => document.fonts.ready);
+  await d.shot('chat-math');
+  const point = await formula.evaluate(el => {
+    const range = document.createRange();
+    range.selectNode(el);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    const box = el.getBoundingClientRect();
+    return { x:box.x+box.width/2,y:box.y+box.height/2 };
+  });
+  await p.keyboard.press('Control+c');
+  assert.equal(await d.instance.evaluate(({ clipboard }) => clipboard.readText()), objective);
+  await d.instance.evaluate(({ clipboard }) => clipboard.clear());
+  await p.mouse.click(point.x,point.y,{button:'right'});
+  await p.locator('.excerpt-menu').getByText('复制',{exact:true}).click();
+  assert.equal(await d.instance.evaluate(({ clipboard }) => clipboard.readText()), objective);
+});

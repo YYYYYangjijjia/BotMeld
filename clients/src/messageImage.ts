@@ -48,7 +48,7 @@ export async function renderMessage(source: HTMLElement, plainText: string | und
   try {
     await document.fonts.ready;
     await Promise.all([...bubble.querySelectorAll('img')].map(img => img.decode()));
-    const extra = Math.max(0, ...Array.from(bubble.querySelectorAll('.table-scroll'), el => el.scrollWidth - el.clientWidth));
+    const extra = Math.max(0, ...Array.from(bubble.querySelectorAll('.table-scroll, .formula'), el => el.scrollWidth - el.clientWidth));
     if (extra) row.style.width = row.offsetWidth + extra + 'px';
     const { offsetWidth: width, offsetHeight: height } = card;
     const scale = imageScale(width, height);

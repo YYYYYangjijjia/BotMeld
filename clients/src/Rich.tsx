@@ -1,6 +1,7 @@
 import { tr } from './locale.ts';
-import { Children, memo, type ReactNode } from 'react';
+import { Children, lazy, Suspense, memo, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
+import { chatMath } from './math.ts';
 import remarkGfm from 'remark-gfm';
 import { ExternalLink, FileText, Globe } from 'lucide-react';
 import { address, isLocal } from './browser.ts';
@@ -63,9 +64,18 @@ function cellText(child: ReactNode) {
   return parts.map((part, i) => i % 2 ? <span key={i} className="cell-unit">{part}</span> : part);
 }
 
+const Formula = lazy(() => import('./Formula.tsx'));
 const components: Components = {
   a: External,
   span: ({ node, children }) => {
+    const source = node?.properties['data-formula'];
+    if (typeof source === 'string') {
+      const display = source.startsWith('[') || source.startsWith('$$') || source.startsWith('\\[');
+      const className = display ? 'formula display-formula' : 'formula';
+      return <Suspense fallback={<span className={className + ' formula-loading'}>{source}</span>}>
+        <Formula source={source} display={display} className={className} />
+      </Suspense>;
+    }
     const raw = node?.properties['data-bm-files'] ?? node?.properties.dataBmFiles;
     if (typeof raw !== 'string') return <span>{children}</span>;
     const group: LinkTarget[] = JSON.parse(raw);
@@ -102,9 +112,9 @@ const components: Components = {
     );
   },
 };
-const plugins = [remarkGfm];
-const withFiles = [remarkGfm, fileLinks];
-const chatFiles = [remarkGfm, () => fileLinks({ chat: true })];
+const plugins = [remarkGfm, chatMath];
+const withFiles = [remarkGfm, chatMath, fileLinks];
+const chatFiles = [remarkGfm, chatMath, () => fileLinks({ chat: true })];
 export const Rich = memo(function Rich({ text, links = false, speaker }: { text: string; links?: boolean; speaker?: Member }) {
   return (
     <div className="rich">

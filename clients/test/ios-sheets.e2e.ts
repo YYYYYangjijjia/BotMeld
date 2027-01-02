@@ -4257,3 +4257,34 @@ for (const platform of ['ios','android'] as const) {
     assert.deepEqual(errors,[]);
   });
 }
+
+for (const platform of ['ios','android'] as const) {
+  test(platform+' chat typesets LaTeX offline without widening narrow bubbles', {timeout:45000}, async t => {
+    const { formulaReply, objective } = await import('./formula-fixture.ts');
+    const s = await connected(t);
+    t.after(() => s.server.close());
+    const { sessionId } = s.cmd('home','project',{projectId:'paper',name:'Study',coordinatorName:'Alice'});
+    await formulaReply(s, sessionId);
+    await until(() => s.replies(sessionId).at(-1)?.status === 'complete');
+    const phone = await phoneFixture(t,s,platform);
+    const { page, errors, shot } = await phone(375,667,'inkrose',platform === 'ios');
+    await page.locator('.mobile-record').filter({hasText:'Alice'}).first().tap();
+    const bubble = page.locator('main .theirs .bubble').last();
+    await bubble.locator('.katex-html').nth(3).waitFor();
+    await page.waitForFunction(() => !document.querySelector('[data-chat-motion]'));
+    await page.evaluate(() => document.fonts.ready);
+    const display = bubble.locator('.display-formula').last();
+    assert.equal(await bubble.locator('.display-formula').first().getAttribute('data-tex'),objective);
+    assert.equal(await bubble.locator('code').innerText(),'$a$');
+    assert.match(await bubble.innerText(),/\$5 至 \$10。\\\(\\badCommand/);
+    assert.ok(await bubble.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    assert.ok(await display.evaluate(el => {
+      if (el.scrollWidth <= el.clientWidth) return false;
+      el.scrollLeft = 100;
+      return el.scrollLeft > 0 && document.fonts.check('16px KaTeX_Main');
+    }));
+    await display.evaluate(el => { el.scrollLeft = 0; });
+    await shot('math-'+platform);
+    assert.deepEqual(errors,[]);
+  });
+}

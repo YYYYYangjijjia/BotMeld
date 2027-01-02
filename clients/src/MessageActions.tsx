@@ -8,7 +8,7 @@ import { useUI } from './context.ts';
 import { explain } from './errors.ts';
 import { useUrl } from './FilePreview.tsx';
 import { locale, tr } from './locale.ts';
-import { desktopExcerpt, DesktopExcerptMenu, MessageSelection, pressedWord } from './MessageSelection.tsx';
+import { copyFormulaSelection, desktopExcerpt, DesktopExcerptMenu, MessageSelection, pressedWord } from './MessageSelection.tsx';
 import { renderMessage } from './messageImage.ts';
 import { copyText } from './platform.ts';
 import { assistant } from './quick.ts';
@@ -136,6 +136,9 @@ export function useMessageMenu(id: string, version: number, removed = false, quo
     show({ id, version, word });
   };
   const events: HTMLAttributes<HTMLDivElement> = {
+    onCopy(e) {
+      if (copyFormulaSelection(e.currentTarget, e.clipboardData)) e.preventDefault();
+    },
     onPointerDown(e) {
       if (!e.isPrimary || e.button !== 0 || removed ||
         (e.pointerType === 'mouse' && innerWidth >= 810) ||

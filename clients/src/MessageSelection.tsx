@@ -47,7 +47,14 @@ export function pressedWord(source: HTMLElement, point?: { x: number; y: number 
 // Copy the rendered text, preserving paragraphs and table cells, without
 // copying toolbar labels or putting a selection into WKWebView.
 function selectedText(range: Range) {
+  // Treat a typeset formula as one unit, including partial selections.
+  range = range.cloneRange();
+  const start = range.startContainer.parentElement?.closest('[data-tex]');
+  const end = range.endContainer.parentElement?.closest('[data-tex]');
+  if (start) range.setStartBefore(start);
+  if (end) range.setEndAfter(end);
   const fragment = range.cloneContents();
+  fragment.querySelectorAll<HTMLElement>('[data-tex]').forEach(el => el.replaceWith(el.dataset.tex!));
   fragment.querySelectorAll(excluded).forEach((el) => el.remove());
   fragment.querySelectorAll('p, li, br, tr, pre, h1, h2, h3, h4, h5, h6').forEach((el) => el.after('\n'));
   fragment.querySelectorAll('td:not(:last-child), th:not(:last-child)').forEach((el) => el.after('\t'));
@@ -207,6 +214,16 @@ export function MessageSelection({
     </div>,
     source.closest('dialog') ?? document.body,
   );
+}
+
+export function copyFormulaSelection(source: HTMLElement, clipboard: DataTransfer) {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return false;
+  const range = selection.getRangeAt(0);
+  if (!source.contains(range.commonAncestorContainer) ||
+      !Array.from(source.querySelectorAll('[data-tex]')).some(node => range.intersectsNode(node))) return false;
+  clipboard.setData('text/plain', selectedText(range));
+  return true;
 }
 
 // Read the native selection before the menu moves focus. A quote must resolve
