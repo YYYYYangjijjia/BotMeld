@@ -73,6 +73,7 @@ const examples: Record<string, RegExp> = {
     /提醒|定时|追踪|跟进|盯着|订阅|每次.{0,24}(发布|结果|复核|交)|等.{0,15}(出来|发|完成|回复)|when(ever)?.{0,36}(finish|post|result|publish)|remind|follow up|subscribe/i,
   'bm-portrait': /形象|头像|换装|眼镜|毛色|配饰|小熊|角色包|avatar|mascot|accessor|glasses/i,
   'bm-theme': /主题|配色|粉黑|低饱和|高亮|深色|浅色|theme|highlight|colou?r scheme/i,
+  'bm-monitor-designer': /监控卡|显卡|GPU|卡数|七日消费|余额|各项目|统计卡|dashboard|monitor card/i,
   'bm-services':
     /监控|健康状态|连不上|服务连接|不报状态|服务.{0,8}(断|检查|保护|配置)|monitor|health check|connection/i,
   [guideId]:

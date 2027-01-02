@@ -299,6 +299,15 @@ export class Connections {
         (!selected || c.scope === 'global' || (c.scope === 'project' && selected.has(c.ownerId!))),
     );
   }
+  // Display existing catalog health only. Do not discover or call remote tools.
+  monitorRows(member?: Member, projectId?: string) {
+    const list = member ? this.visible(member) : this.configs();
+    return list.filter(c => !projectId || c.scope === 'global' || (c.scope === 'project' && c.ownerId === projectId))
+      .map(c=>({service:c.serviceId, name:c.name,
+        state:c.issue?'error':c.draft?'draft':!c.checkedAt?'untested':c.enabled?'ready':'disabled',
+        checkedAt:c.checkedAt, tools:c.allowed.length,
+      }));
+  }
   unavailable(m: Member) {
     if (m.role !== 'bot') return [];
     return this.visible(m)
