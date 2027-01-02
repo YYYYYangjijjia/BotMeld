@@ -511,3 +511,35 @@
   background: var(--line2);
 }
 .mon-resize:is(:hover,:focus-visible,[data-dragging])::before { background:var(--accent); }
+
+/* Custom cards share the existing dock grid and gesture hit targets. */
+.mon-grid[data-mobile] > .mon-cell[data-kind='custom']:nth-child(n) {
+  aspect-ratio: auto;
+}
+.mon-cell[data-kind='custom'] .mon-card { overflow: hidden; }
+.mc-display, .mc-row, .mc-widget { display: grid; min-width: 0; gap: 6px; }
+.mc-display { gap: 10px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.mc-display[data-detail] { padding: 6px 2px; gap: 16px; }
+.mc-display[data-detail] .mc-widget { gap: 8px; }
+.mc-widget { align-content: start; }
+.mc-widget[data-tone='ok'], .mc-summary [data-tone='ok'] { color: var(--ok); }
+.mc-widget[data-tone='accent'], .mc-summary [data-tone='accent'] { color: var(--accent); }
+.mc-widget[data-tone='warn'], .mc-summary [data-tone='warn'] { color: var(--warn); }
+.mc-widget[data-tone='red'], .mc-summary [data-tone='red'] { color: var(--red); }
+.mc-widget[data-tone='dim'], .mc-summary [data-tone='dim'] { color: var(--dim); }
+.mc-value { display: flex; gap: 3px 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
+.mc-value > span:first-child { flex: 1 1 auto; }
+.mc-value .mon-track { flex: 1 0 100%; }
+.mc-value .mon-track, .mc-ring, .mc-spark { color: var(--accent); }
+[data-tone] .mc-value .mon-track, [data-tone] .mc-ring, [data-tone] .mc-spark { color: inherit; }
+.mc-ring { width: 24px; height: 24px; border-radius: 50%; mask: radial-gradient(circle, transparent 43%, black 46%); }
+.mc-spark { width: 100%; height: 32px; }
+.mc-divider { height: 1px; background: var(--line); }
+.mc-summary { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 2px 6px; font-size: 12px; }
+.mc-summary > span { display: flex; gap: 3px; align-items: baseline; overflow: hidden; }
+.mc-summary > span:only-child { grid-column: 1/-1; }
+.mc-summary b { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; flex-shrink: 0; max-width: 100%; }
+@container pin (height < 72px) {
+  .mon-mini [data-kind='custom'] .mon-card { padding-block: 2px; gap: 1px; }
+  .mc-summary { line-height: 1.05; font-size: 11px; gap: 1px 4px; }
+}

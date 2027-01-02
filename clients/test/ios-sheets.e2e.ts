@@ -2317,6 +2317,32 @@ test('iOS board mentions loop on one line above the keyboard without stealing th
   }
 });
 
+test('iOS custom monitor adapts one layout to the overview and detail, retaining device pins', {timeout:30000}, async t => {
+  const s = await connected(t);
+  t.after(() => s.server.close());
+  const row = (label:string) => ({type:'metric', label, query:{ source:'host', field:'cpu' }});
+  const spec = { format:1, name:'Metrics', layouts:{ standard:[
+    { type:'grid', children:['A', 'B', 'C', 'D'].map(row) },
+    { type:'text', label:'Sampled on the server.' },
+  ]}};
+  s.app.monitors.cards.importCard({enabled:true,version:1,spec},{id:'custom'});
+  const phone = await phoneFixture(t,s);
+  const {page,errors} = await phone(375,667,'inkrose',false,'zh-CN');
+  await page.locator('.mobile-tabs button').last().tap();
+  await page.locator('.account-status').tap();
+  const card = page.locator('dialog[open] .mon-grid .mon-cell[data-kind=custom]');
+  await card.getByText('Sampled on the server.').waitFor();
+  assert.ok(await card.locator('.mon-card').evaluate(el => el.scrollWidth <= el.clientWidth+1 && el.scrollHeight <= el.clientHeight+1));
+  await card.locator('.mon-pin').tap();
+  await card.locator('.mon-pin[aria-pressed=true]').waitFor();
+  await card.locator('.mon-name b').tap();
+  const detail = page.locator('dialog.sheet-monitorDetail[open] .monitor-detail');
+  await detail.getByText('Sampled on the server.').waitFor();
+  assert.equal(await detail.locator('.mc-widget').count(),5);
+  await detail.locator('.mon-pin[aria-pressed=true]').waitFor();
+  assert.deepEqual(errors,[]);
+});
+
 test('iOS monitor overview pairs cards below 760px and separates pins from detail taps', {timeout:60000}, async t => {
   const s = await connected(t);
   t.after(() => s.server.close());

@@ -1,5 +1,9 @@
 // Only UI copy is translated. Runtime names, prompts and messages keep their original text.
 export const english = {
+  '没有匹配数据':'No matches',
+  '暂无可比历史':'No history yet',
+  '当前无可见读数':'Reading restricted',
+  '无法显示此组件':'Unsupported display',
   '此设备无法流式播放该文件。':'This device cannot stream this file.',
   '完整读取':'Load full file',
   '流式播放':'Stream',
