@@ -132,8 +132,8 @@ export type RegistryPage = {
 const invalid = () => new Fault('invalid_extension_package', 400);
 // Native JSON bridges can reorder object fields. Hash sorted keys, preserving
 // array order (including tool lists and the author's file order).
-function canonical(value: unknown, depth = 0): unknown {
-  if (depth > 6) throw invalid();
+export function canonical(value: unknown, depth = 0): unknown {
+  if (depth > 16) throw invalid();
   if (Array.isArray(value)) return value.map((v) => canonical(v, depth + 1));
   if (record(value))
     return Object.fromEntries(

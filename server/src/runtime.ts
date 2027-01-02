@@ -1,3 +1,4 @@
+import { resourceTool } from './resources.ts';
 import { Protection } from './protected-services.ts';
 import { inspectOperation } from './service-host.ts';
 import { serviceTools, previouslyApproved, captureInstruction } from './service-tools.ts';
@@ -2583,6 +2584,7 @@ export class Runtime {
         managedTools.push(this.work.proposals.bindingTool(state, direct));
       if(this.work.library)managedTools.push(...this.work.library.tools(state,direct,verify));
       if(this.work.connections)managedTools.push(...this.work.connections.tools(state,direct,verify));
+      if (this.work.connections && member.role === 'bot') managedTools.push(resourceTool(this,state,direct));
     }
     if (member && independent)
       managedTools.push(

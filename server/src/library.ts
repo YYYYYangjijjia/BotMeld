@@ -528,18 +528,22 @@ export class Library {
     return { content, files, body: content.slice(front(r.packageName ?? r.name, r.description).length) };
   }
   *portable() {
+    for (const { entry } of this.transferable()) yield entry;
+  }
+  *transferable(actor?: Member) {
+    const view = this.view(actor);
     for (const row of this.l.db.prepare('SELECT data FROM library_current ORDER BY skill').iterate()) {
       const r = JSON.parse(String(row.data)) as Revision;
-      if (r.deleted || !this.access(r, {})) continue;
+      if (r.deleted || this.access(r, view) !== 'read') continue;
       const { body, files } = this.read(r);
       const references = r.refs.map((id) => {
         const ref = this.at(id);
-        return ref && !ref.deleted && this.access(ref, {}) ? (ref.packageName ?? ref.name) : 'unresolved';
+        return ref && !ref.deleted && this.access(ref, view) === 'read' ? (ref.packageName ?? ref.name) : 'unresolved';
       });
       // Service IDs and native references are local. Preserve a requirement
       // for the receiver to rebind them instead of borrowing another service.
       const requires = r.requires.map((name) => name.replace(/^svc_[a-z0-9]+:/i, 'unbound:'));
-      yield packed<SkillPackage>({
+      const entry = packed<SkillPackage>({
         name: r.packageName ?? r.name,
         group: r.group,
         description: r.description,
@@ -550,6 +554,8 @@ export class Library {
         requires,
         references,
       });
+      yield { entry, id:r.skillId, scope:r.scope, ownerId:r.ownerId, version:r.version,
+        origin:r.author?.origin ?? 'admin', maintainer:r.maintainer };
     }
   }
   importPackage(input: Dict) {

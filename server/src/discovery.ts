@@ -55,6 +55,7 @@ const purposes: Record<string, string> = {
   monitor_list: '服务器监控 服务状态 monitor',
   gpu_usage: 'GPU 显卡 显存 计算资源 用户名 实验 项目占用 调度 GPU usage compute node',
   quick_search: '独立对话 independent chat',
+  resource_bundle: '打包 导入 导出 自定义资源 迁移 依赖 换机 import export migrate custom resources',
   service_manage: '服务连接 MCP 配置 connection',
   skill_manage: '技能管理 保存工作方法 skill',
   project_visit: '访问项目 project access',

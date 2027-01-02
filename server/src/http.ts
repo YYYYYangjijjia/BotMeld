@@ -1,3 +1,4 @@
+import { resourceTransfer } from './resources.ts';
 import { visualWorkshop } from './visual-workshop.ts';
 import { acknowledgeVisuals, readVisual, visualFiles } from './visuals.ts';
 import { homedir } from 'node:os';
@@ -56,15 +57,15 @@ function reject(response: ServerResponse, error: unknown) {
   if (!response.headersSent) json(response, fault.status, { error: fault.code });
   else response.destroy();
 }
-async function body(request: IncomingMessage) {
+async function body(request: IncomingMessage, limit = maxBody) {
   if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json')
     throw new Fault('json_required', 415);
-  if (Number(request.headers['content-length']) > maxBody) throw new Fault('body_too_large', 413);
+  if (Number(request.headers['content-length']) > limit) throw new Fault('body_too_large', 413);
   const parts: Buffer[] = [];
   let bytes = 0;
   for await (const part of request.iterator({ destroyOnReturn: false })) {
     bytes += part.length;
-    if (bytes > maxBody) throw new Fault('body_too_large', 413);
+    if (bytes > limit) throw new Fault('body_too_large', 413);
     parts.push(part);
   }
   try {
@@ -307,7 +308,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         ...workspace(app, peer.id),
           serverHome: pairedOwner(peer) && config.folders ? homedir() : undefined,
           serverFileMode: pairedOwner(peer) && config.folders ? 'manage' : peer.manage && config.folders?.enabled ? 'read' : undefined,
-          extensionPackages:peer.manage&&!!app.work.connections&&!!app.work.library, serviceMonitors:true, webSearchCn:peer.manage&&!!app.work.connections, connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, fileLinks: true, generatedImages: true, serverFolders: peer.manage && !!config.folders && (config.folders.enabled || pairedOwner(peer)),
+          resourceBundles:peer.manage&&!!app.work.connections&&!!app.work.library, extensionPackages:peer.manage&&!!app.work.connections&&!!app.work.library, serviceMonitors:true, webSearchCn:peer.manage&&!!app.work.connections, connections:peer.manage&&!!app.work.connections,library:peer.manage&&!!app.work.library, directoryAccess: peer.manage && !!app.directories, memberFiles: true, fileLinks: true, generatedImages: true, serverFolders: peer.manage && !!config.folders && (config.folders.enabled || pairedOwner(peer)),
       });
       if (pathname === '/v1/attachments')
         return json(
@@ -343,7 +344,7 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
       }
     }
     if (request.method === 'POST') {
-      const data = await body(request);
+      const data = await body(request, pathname === '/v1/extensions' ? 20 * 1024 * 1024 : maxBody);
       // A revoke may race a slow upload. Do not trust the check before await.
       recheck();
       if (pathname === '/v1/matters') {
@@ -423,6 +424,8 @@ export async function listen(app: Runtime, config: { token: string; publicOrigin
         recheck();
         return json(response, 200, result);
       }
+      if(pathname==='/v1/extensions' && record(data) && data.action === 'resources')
+        return json(response,200,resourceTransfer(app, data, recheck().id));
       if(pathname==='/v1/extensions'&&app.work.connections)
         return json(response,200,app.work.connections.registry(data));
       if(pathname==='/v1/connections'&&app.work.connections){

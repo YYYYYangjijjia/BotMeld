@@ -771,6 +771,23 @@ export class Connections {
       audience: row.audience ? (JSON.parse(String(row.audience)) as Audience) : undefined,
     };
   }
+  *transferable(actor?:Member) {
+    for (const row of this.db.prepare('SELECT sha256,creator,author FROM extension_packages').iterate()) {
+      if (actor && row.creator !== actor.id) continue;
+      const {data,sha256} = this.source(String(row.sha256));
+      yield {data,sha256,origin:(JSON.parse(String(row.author)) as Author).origin};
+    }
+  }
+  importInert(data:McpPackage,actor?:Member,replace?:string) {
+    if (replace) {
+      const current = this.source(replace);
+      if (actor && current.creator !== actor.id) denied();
+      if (this.db.prepare("SELECT 1 FROM connections WHERE json_extract(data,'$.packageHash')=?").get(replace))
+        throw new Fault('extension_duplicate',409);
+      this.db.prepare('DELETE FROM extension_packages WHERE sha256=?').run(replace);
+    }
+    return this.stage(data,actor);
+  }
   registry(input: unknown): RegistryPage {
     fields(input, ['action', 'entry', 'sha256', 'url', 'scope', 'ownerId', 'id']);
     const action = oneOf(input.action, [
