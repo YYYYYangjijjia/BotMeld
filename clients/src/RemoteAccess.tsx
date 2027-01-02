@@ -49,7 +49,7 @@ export function RemoteApproval({ plan, live }: { plan: Scope; live: boolean }) {
       {plan.readOnly && (
         <small>{tr('将限制该 Bot 和它派出的 Worker 在此范围内通过远程文件工具写入和清理。')}</small>
       )}
-      {plan.delegate && <small>{tr('允许该 Bot 按任务分给 Worker，不能扩大范围。')}</small>}
+      {plan.delegate && <small>{tr('该 Bot 可按任务分享给执行 Worker。同项目接单方可为该 Worker 请求只读访问。')}</small>}
       {plan.files && (
         <>
           <details>

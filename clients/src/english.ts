@@ -553,7 +553,7 @@ export const english = {
   "权限条件已变化": "Access conditions changed",
   "尚未确认生效": "Not confirmed",
   "已核实": "Verified",
-  "允许该 Bot 按任务分给 Worker，不能扩大范围。": "The Bot may share this access with a Worker for a specific task within this scope.",
+  "该 Bot 可按任务分享给执行 Worker。同项目接单方可为该 Worker 请求只读访问。": "Task Workers can receive this access. A receiving Bot in the same project can request read access for its Worker.",
   "查看 {0} 个文件": "Review {0} files",
   "将永久删除清单中复核通过的文件。文件被占用或已变化时跳过。恢复需另有副本。": "Permanently deletes verified files on this list. Changed or busy files are skipped. Restoring them requires a separate copy.",
   "请在 {0} 前确认": "Confirm by {0}",

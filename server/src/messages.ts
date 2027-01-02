@@ -14,6 +14,7 @@ export type Signal = {
   text: string;
   references?: Ref[];
   managed?: {
+    updatedRequest?: boolean;
     kind: DeliveryKind | 'board' | 'reminder' | 'subscription';
     source: Role | 'user';
     version: number;
@@ -475,7 +476,7 @@ export class Messages {
       ref: { messageId: id, version },
       automatic:
         !attachments &&
-        (automatic || signal?.managed?.kind === 'supplement' || signal?.managed?.kind === 'correction'),
+        (automatic || signal?.managed?.updatedRequest || signal?.managed?.kind === 'supplement' || signal?.managed?.kind === 'correction'),
       taskId,
       managed: signal?.managed || c.managedAnswer ? true : undefined,
     };

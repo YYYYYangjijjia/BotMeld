@@ -1182,3 +1182,15 @@ test('resident Worker refusals cover only the same operation and turn, a borrowe
   assert.deepEqual(review.answer, { decision: 'accept' });
   assert.equal(l.task(loan).commandPolicy, undefined);
 });
+
+test('a newer brief retires only the pending command and reaches the receiving Bot',async t=>{
+  const {a,b,bob,l,task,control,pending,state,app} = project(t);
+  const id = task(a,'new brief','first',{ownerId:bob.memberId});
+  await until(()=>pending().length===1);
+  const prior = pending()[0]!;
+  control(a,id,'add','use the new brief');
+  await until(()=>l.task(id).status==='accepted');
+  assert.equal(app.decisions.get(prior.requestId)?.phase,'expired');
+  assert.equal(state(b)?.review,undefined);
+  assert.equal(l.task(id).directBy,bob.memberId);
+});

@@ -967,7 +967,7 @@ export class WorkService {
             if (c.forwardTo !== undefined || c.summary !== undefined || c.markdown !== undefined) {
               const incoming = caller && l.delivery(caller.turnId);
               if (!incoming || incoming.kind !== 'request' || incoming.taskId !== t.id ||
-                  incoming.targetId !== m.id || t.run || t.executorId || incoming.version !== t.version ||
+                  incoming.targetId !== m.id || t.run || t.executorId || (incoming.version !== t.version && l.deliveredVersion(incoming,caller.turnId)!==t.version) ||
                   !this.eligible(incoming,t)) throw new Fault('cannot_assign',409);
               if (c.forwardTo !== undefined) {
                 check('taskId','version','forwardTo');
@@ -1592,6 +1592,10 @@ export class WorkService {
         t.status = 'requested';
         l.post(t, 'request', t.ownerId, t.origin.botId);
       }
+    } else if (action === 'add' && t.status === 'requested') {
+      // A receiving Bot can be working before it has assigned a Worker.
+      // Deliver the changed brief to that Bot on the existing request.
+      l.post(t, 'request', t.ownerId, m.id, {reason:'updated_request'});
     } else if (w && ['running', 'waiting'].includes(t.status)) {
       l.post(t, 'supplement', w.id, 'user');
     }
@@ -1855,7 +1859,13 @@ export class WorkService {
     if (d.accessEpoch !== undefined && l.grant(target.id, t.scope.id).epoch !== d.accessEpoch) return false;
     switch (d.kind) {
       case 'request':
-        return t.status === 'requested' && t.ownerId === target.id;
+        if (t.status !== 'requested' || t.ownerId !== target.id) return false;
+        if (d.reason !== 'updated_request') return true;
+        // A not-yet-started request picks up the latest brief at dispatch.
+        return d.version === t.version && !l.db.prepare(`
+          SELECT 1 FROM dispatches WHERE task=? AND session=? AND id<>? AND status='delivered'
+          AND json_extract(data,'$.run')=? AND json_extract(data,'$.version')>=?
+        `).get(t.id,d.sessionId,d.id,t.run,t.version);
       case 'brief':
         return t.status === 'queued' && t.executorId === target.id;
       case 'supplement':
@@ -1925,6 +1935,7 @@ export class WorkService {
       references: refs,
       managed: {
         kind: d.kind,
+        ...(d.reason === 'updated_request' && {updatedRequest:true}),
         version: t.version,
         source: d.senderId === 'user' ? 'user' : this.ledger.member(d.senderId).role,
       },
@@ -2071,6 +2082,13 @@ export class WorkService {
         );
     }
   }
+  updatedRequest(id: string, turnId: string) {
+    const d = this.ledger.delivery(id);
+    if (d?.reason !== 'updated_request') return false;
+    const parent = this.ledger.delivery(turnId);
+    return parent?.kind === 'request' && d.taskId === parent.taskId && d.run === parent.run &&
+      d.sessionId === parent.sessionId;
+  }
   canSupplement(id: string, turnId: string) {
     const l = this.ledger;
     const d = l.delivery(id),
@@ -2194,7 +2212,7 @@ export class WorkService {
       if (d.reason === 'command_review' && d.requestId && ['superseded','cancelled','uncertain'].includes(delivery) &&
           this.decisions.commandFor(d.requestId, sessionId))
         this.decisions.records.manual(d.requestId, 'owner_unavailable');
-      if ((d.kind !== 'brief' && d.kind !== 'supplement') || d.requestId) return;
+      if (!['brief','supplement','request'].includes(d.kind) || d.requestId) return;
       const t = l.task(d.taskId);
       if (t.run !== d.run || t.stale || t.stop || terminal(t)) return;
       if (delivery === 'delivered') {

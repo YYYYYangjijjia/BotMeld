@@ -3099,6 +3099,8 @@ export class Runtime {
       (state.role === 'bot' ||
         (state.queue[0]?.managed && this.work.canSupplement(state.queue[0].id, state.active.turnId))) &&
       state.queue[0]?.automatic &&
+      (!state.queue[0].managed || this.work.ledger.delivery(state.queue[0].id)?.reason !== 'updated_request' ||
+        this.work.updatedRequest(state.queue[0].id, state.active.turnId)) &&
       (!state.queue[0].ref || state.queue[0].managed ||
         !this.matters.separate(state.id,state.active.turnId,state.queue[0].ref)) &&
       !state.paused &&
@@ -3295,6 +3297,20 @@ export class Runtime {
           try {
             const q = this.decisions.records.get(requestId);
             if (q?.phase !== 'open' || !state.active.questions.some(item => item.requestId === requestId)) return;
+            // An add can overtake a native approval before steer is observed.
+            // Decline only the stale, still-blocked call so the engine can
+            // continue with the latest instructions. Never accept or replay it.
+            if (q.via === 'native' && q.request.kind === 'approval' && q.request.choices.includes('decline') &&
+                q.taskId && q.taskVersion && s.host && state.active.phase === 'running') {
+              const task = l.task(q.taskId);
+              if (task.run === q.run && task.version > q.taskVersion && !task.stop && !task.stale &&
+                  task.interventions.at(-1)?.action === 'add' &&
+                  ['requested','running','waiting'].includes(task.status)) {
+                this.decisions.records.expire(requestId);
+                s.host.answer(requestId, {decision:'decline'});
+                return;
+              }
+            }
             // Only our own still-blocked tools can be refused without touching
             // the rest of the turn. Never replay an uncertain native operation.
             if (q.via === 'botmeld_ask' && q.request.kind === 'approval' &&

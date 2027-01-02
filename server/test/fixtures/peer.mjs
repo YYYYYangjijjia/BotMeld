@@ -416,6 +416,7 @@ for await (const line of input) {
       }
       continue;
     }
+    if (id === 'prior-op' && value?.decision === 'decline') continue;
     if (id === 'direct-approval' && value?.decision === 'decline') {
       send({ id: 'direct-retry', method: 'item/commandExecution/requestApproval',
         params: { threadId, turnId, itemId: 'direct-retry', cwd: process.cwd(), command: 'node --test',
@@ -802,6 +803,12 @@ for await (const line of input) {
       }
       if (text.startsWith('A colleague requests help.')) {
         const { taskId, version, title } = JSON.parse(text.slice(text.indexOf('{')));
+        if (title === 'new brief' && version === 1) {
+          assignment = { taskId, version, title };
+          send({id:'prior-op',method:'item/commandExecution/requestApproval',
+            params:{threadId,turnId,itemId:'input',command:'echo test',availableDecisions:['accept','decline']}});
+          break;
+        }
         if (title === 'direct answer' || (version === 1 && title.startsWith('forward:'))) {
           call('reviewed','work_assign',{key:'take',taskId,version,...(title === 'direct answer'
             ? {summary:'ready',markdown:'direct evidence'} : {forwardTo:title.slice(8)})});
@@ -1186,6 +1193,14 @@ for await (const line of input) {
       if (p.input[0].text === 'timeout') break;
       if (p.input[0].text === 'ack-only') {
         result(id, { turnId });
+        break;
+      }
+      if (assignment?.title === 'new brief') {
+        const update=JSON.parse(p.input[0].text.slice(p.input[0].text.indexOf('{')));
+        observed(p);
+        result(id,{turnId});
+        if (update.version===2 && update.changes?.[0]?.text==='use the new brief')
+          call('reviewed','work_assign',{key:'take',taskId:update.taskId,version:update.version,summary:'ready',markdown:'updated evidence'});
         break;
       }
       if (assignment?.brief === 'consult-before-steer') {

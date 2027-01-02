@@ -654,3 +654,28 @@ test('a delegable directory permits an owner decision on the same folder but not
   await until(() => app.decisions.list().items.some((x) => x.taskId === second));
   assert.equal(app.decisions.records.recent(second).length, 0);
 });
+
+test('same-project sender shares an attached root with one Worker, including a pull by the receiving Bot',async t=>{
+  const {open,admin,wait,root,io,sid,cmd,script,task,l,worker,access}=await setup(t);
+  const path=join(root,'external');
+  mkdirSync(path);
+  writeFileSync(join(path,'model.txt'),'sample');
+  const params={nodeId:node.nodeId,path,mode:'read'};
+  const {grant,body}=await open({...params,scope:'bot',attach:true,delegate:true});
+  await request(admin,'/commands',body);
+  await wait();
+  const other=cmd(sid,'bot',{name:'Other',projectId:'study'});
+  const id=task(sid,'research','research',{ownerId:other.memberId});
+  await until(()=>l.task(id).status==='running');
+  const tool=access.remote.tool(l.state(worker(id).sessionId)!);
+  const list=()=>tool.run({nodeId:node.nodeId,path,action:'list'},new AbortController().signal);
+  const pull={...params,taskId:id,action:'request_share'};
+  assert.match(await script(other.sessionId!, 'remote_files',pull),/authorized/);
+  assert.match(await list(),/model.txt/);
+  assert.match(await io({...params,action:'share',grantId:grant.id,taskId:id}),/authorized/);
+  assert.match(await script(other.sessionId!, 'remote_files',{...pull,mode:'write'}),/remote_delegation_denied/);
+  assert.doesNotMatch(await script(other.sessionId!, 'remote_files',{nodeId:node.nodeId,path,action:'list'}),/model.txt/);
+  await request(admin,'/directories',{kind:'revokeRemote',grantId:grant.id});
+  assert.doesNotMatch(await list(),/model.txt/);
+  assert.match(await script(other.sessionId!, 'remote_files',pull),/delegable_read_missing/);
+});
