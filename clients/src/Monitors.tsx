@@ -1,3 +1,5 @@
+import { MonitorDisplay, cardIcons } from './MonitorDisplay.tsx';
+import type { CustomCard } from './monitorState.tsx';
 import { Reveal } from './Reveal.tsx';
 import { GPUReading } from './Compute.tsx';
 import { currency, health, searchMetrics, speechQuota, speechTime, summary } from './serviceHealth.ts';
@@ -32,7 +34,8 @@ import { DeviceVoiceLink, VoiceLink } from './VoiceSettings.tsx';
 import { ConnectionLink, ConnectionPin, SearchUsage } from './Connections.tsx';
 import { usePinOrder } from './usePinOrder.ts';
 
-const monitorName=(m: Pick<Monitor,'id'|'name'|'provider'>) =>
+type CardTitle = { id:string; name:string; provider?:Monitor['provider'] };
+const monitorName=(m: CardTitle) =>
   m.id==='host' ? tr('服务器') : m.provider==='doubao-search' && m.name==='豆包搜索' ? tr('豆包搜索')
     : m.provider==='doubao' && m.name==='豆包语音' ? tr('豆包语音') : m.name;
 const icons = { service:Cloud, host: Server, https: Globe, gpu: Cpu };
@@ -68,7 +71,7 @@ function Bar({ percent, level }: { percent: number; level?: string }) {
     </span>
   );
 }
-function PinButton({ item: m, mobile = false }: { item: Monitor; mobile?: boolean }) {
+function PinButton({ item: m, mobile = false }: { item: CardTitle; mobile?: boolean }) {
   const { prefs, setPrefs } = useMonitors();
   const { say } = useUI();
   const pinned = prefs.pins.includes(m.id);
@@ -215,10 +218,25 @@ function Card({ item: m, compact = false, mobile = false }: { item: Monitor; com
 const gridHeight = (rows: number, rowHeight: number) => rows * rowHeight + (rows - 1) * 6 + 4;
 const minRow = 54;
 
+function DisplayCard({ item, compact, mobile }: {item:CustomCard;compact?:boolean;mobile?:boolean}) {
+  const {open}=useUI();
+  const {error}=useMonitors();
+  const Glyph=item.icon&&Object.hasOwn(cardIcons,item.icon)?cardIcons[item.icon]:Activity;
+  return <div className="mon-cell" data-kind="custom">
+    <button className="mon-card" type="button" aria-label={tr('查看监控详情 · ')+item.name}
+      onClick={()=>open({kind:'monitorDetail',id:item.id})}>
+      <span className="mon-name"><Glyph size={compact?14:17}/><b className="clip">{item.name}</b></span>
+      {error?<small>{error}</small>:<MonitorDisplay language={locale()} card={item} size={compact?'compact':'standard'}/>}
+    </button>
+    {!compact&&<PinButton item={item} mobile={mobile}/>}
+  </div>;
+}
+
 function usePinnedCards() {
-  const { items, services, prefs } = useMonitors();
+  const { items, services, prefs, cards } = useMonitors();
   const pins = items.filter((m) => m.settings && prefs.pins.includes(m.id));
   const pinnedCards = new Map([
+    ...cards.filter(c=>prefs.pins.includes(c.id)).map(c=>[c.id,<DisplayCard item={c} key={c.id} compact/>] as const),
     ...pins.map(m => [m.id, <Card key={m.id} item={m} compact />] as const),
     ...services.map(s => {
       const id = connectionPinKey(s.serviceId);
@@ -441,7 +459,7 @@ export function MonitorCenter({ connections = false }: { connections?: boolean }
   const { open, phone } = useUI();
   // The monitor grid switches to desktop columns before the navigation does.
   const mobile = phone && window.innerWidth < 760;
-  const { items, ready, manage, error } = useMonitors();
+  const { items, ready, manage, error, cards } = useMonitors();
   const [services, switchTo] = useState(connections);
   const overview = !services && ready && !error;
   const live = items.filter((m) => m.settings);
@@ -460,7 +478,7 @@ export function MonitorCenter({ connections = false }: { connections?: boolean }
           {ready && <>
             <div className="row">
               <h3 className="fill">
-                {tr("监控项")} <small>{live.length}</small>
+                {tr("监控项")} <small>{live.length+cards.length}</small>
                 <SyncStatus />
               </h3>
               {manage && (
@@ -471,10 +489,11 @@ export function MonitorCenter({ connections = false }: { connections?: boolean }
               )}
               <SyncButton />
             </div>
-            <div className="mon-grid" data-count={Math.min(4, live.length)} data-mobile={mobile || undefined}>
+            <div className="mon-grid" data-count={Math.min(4, live.length+cards.length)} data-mobile={mobile || undefined}>
               {live.map((m) => (
                 <Card item={m} key={m.id} mobile={mobile} />
               ))}
+              {cards.map(item=><DisplayCard key={item.id} item={item} mobile={mobile}/>)}
             </div>
             <Concurrency />
             <small>{mobile ? tr('在「消息」页右滑查看置顶项，仅在本机生效。') : tr('图钉只影响此设备的左栏显示。')}
@@ -856,11 +875,17 @@ function Editor({ m, proposal, initial }: { m: Monitor; proposal?: Proposal; ini
 }
 
 export function MonitorDetail({ id }: { id: string }) {
-  const { items, ready, error, manage } = useMonitors();
-  const { open, home } = useUI();
+  const { items, ready, error, manage, cards } = useMonitors();
+  const { open, home, phone } = useUI();
   const [picked, pick] = useState<string>();
   const entry = items.find(i => i.id === id);
   if (!ready || error) return <Problem />;
+  const custom=cards.find(c=>c.id===id);
+  if(custom) return <div className="form monitor-detail">
+    <div className="row"><h3 className="fill">{custom.name}</h3><PinButton item={custom} mobile={phone}/><SyncButton /></div>
+    {custom.sampledAt!==undefined&&<small><Time at={custom.sampledAt} /></small>}
+    <div className="scroll form"><MonitorDisplay language={locale()} card={custom} size="detail"/></div>
+  </div>;
   if (!entry?.settings) return <Empty>{tr("该监控已移除")}</Empty>;
   const paired = entry.provider === 'doubao' || entry.provider === 'doubao-search';
   const voice = paired ? items.find(i => i.settings && i.provider === 'doubao') : undefined;

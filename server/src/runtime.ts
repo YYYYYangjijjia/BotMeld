@@ -2552,7 +2552,7 @@ export class Runtime {
       managedTools.push(...nativeTools(this.native, member, state));
     if (member?.role === 'bot' && !member.quick && member.scope.kind === 'private')
       managedTools.push(...this.monitors.tools(state));
-    if (member && !member.quick) managedTools.push(...this.monitors.gpuTools(state));
+    if (member && !member.quick) managedTools.push(...this.monitors.gpuTools(state), this.monitors.cards.tool(state));
     const independent = !provider || (provider === 'claude' && !member?.quick);
     const checkChange = async (data:Dict, signal:AbortSignal, policy:string) => {
       if (!independent || !s.host || s.generation !== generation) throw new Fault('explicit_intent_required', 403);
@@ -2635,7 +2635,7 @@ export class Runtime {
       this.directories && member && !member.quick && !policy?.account &&
         'For local server directories outside this workspace use only directory_files and directory_inspect (read-only sizing, disk space and metadata) with catalog paths. For ask access call directory_request for the narrowest exact directory. Never use a shell or other tools to bypass this policy. A grant is limited to these tools and does not change your workspace.',
       member?.role === 'bot' && !member.quick && member.scope.kind === 'private' &&
-        'Use available BotMeld tools for requested settings, never edit server configuration directly. For monitoring use monitor_list then monitor_propose. A draft needs confirmation on a management device.',
+        'Use available BotMeld tools for requested settings, never edit server configuration directly. Design or apply monitoring displays with monitor_card. Only use monitor_list and monitor_propose for collection settings, whose drafts need a management device.',
       member && supportsMatters(member) && matterRule + (member.scope.kind==='project'
         ? ' Here tracking is off unless the current input has a BotMeld tracking-on or matter context header.' : ''),
       member?.role === 'bot' && !member.quick && historyRule,

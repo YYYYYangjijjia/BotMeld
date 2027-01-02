@@ -7,7 +7,7 @@ import type { State } from './store.ts';
 import type { LocalTool } from './codex/requests.ts';
 
 const tracked = new Set(
-  'capability_search skills_list skill_info skill_read skill_manage tool_search tool_info tool_call service_manage memory_index memory_read memory_write profile_read profile_update board_directory board_read board_ack work_list work_read board_post board_subscribe board_incident work_assign work_delegate work_control work_submit work_remind work_routine work_configure_bot work_configure_worker bot_appearance visual_pack matter_track monitor_list monitor_propose'.split(
+  'capability_search skills_list skill_info skill_read skill_manage tool_search tool_info tool_call service_manage memory_index memory_read memory_write profile_read profile_update board_directory board_read board_ack work_list work_read board_post board_subscribe board_incident work_assign work_delegate work_control work_submit work_remind work_routine work_configure_bot work_configure_worker bot_appearance visual_pack matter_track monitor_list monitor_propose monitor_card'.split(
     ' ',
   ),
 );

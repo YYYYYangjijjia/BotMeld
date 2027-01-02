@@ -1,3 +1,4 @@
+import { MonitorCards } from './cards.ts';
 import type { Provider, ServiceReading, SpeechPlan } from './accounts.ts';
 import { randomBytes } from 'node:crypto';
 import { digest, Fault, record, safeId, type Dict } from '../common.ts';
@@ -80,6 +81,7 @@ function descriptor(t: Target) {
 // Readings are short-lived and shared across devices. Only config changes and
 // incident edges enter the journal, never the periodic samples themselves.
 export class Monitors {
+  readonly cards: MonitorCards;
   private readonly work: WorkService;
   private readonly clock: () => number;
   private readonly probe: Probe;
@@ -123,12 +125,16 @@ export class Monitors {
       CREATE TABLE IF NOT EXISTS monitor_config(id TEXT PRIMARY KEY, signature TEXT NOT NULL, data TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS monitor_proposals(id TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL) STRICT;
     `);
+    this.cards = new MonitorCards(work, () => Array.from(this.targets.values())
+      .filter(t => t.kind !== 'service' || t.provider !== 'doubao-search' || this.work.connections?.hasSearch)
+      .map(t => this.describe(t, { manage:false })), clock);
     this.store.transaction(() => {
       for (const row of db.prepare('SELECT * FROM monitor_config').all()) {
         const id = String(row.id),
           t = this.targets.get(id);
         // A changed destination requires fresh consent, even if its ID was reused.
         if (t && row.signature === digest(t)) continue;
+        this.cards.data.clear(id);
         this.alert(id, 'closed');
         db.prepare('DELETE FROM monitor_config WHERE id=?').run(id);
       }
@@ -229,6 +235,7 @@ export class Monitors {
       if (t.kind !== 'service' || t.provider !== provider) continue;
       this.checks.get(t.id)?.pending?.abort();
       this.checks.delete(t.id);
+      this.cards.data.clear(t.id);
     }
   }
   private describe(t: Target, device?: { manage: boolean; projectId?: string; jobs?: Binding[] }) {
@@ -281,6 +288,7 @@ export class Monitors {
     const jobs = targets.some(t => t.kind === 'gpu') ? this.jobBindings?.() : undefined;
     this.watchingUntil = this.clock() + 60_000;
     this.tick();
+    const items = targets.map(t => this.describe(t, { manage: peer.manage, projectId, jobs }));
     return {
       version: 1 as const,
       now: this.clock(),
@@ -288,7 +296,8 @@ export class Monitors {
       ...(projectId === undefined && this.scheduler && {
         concurrency: { limit: this.scheduler.limit, revision: this.scheduler.revision, ...this.scheduler.usage() },
       }),
-      items: targets.map((t) => this.describe(t, { manage: peer.manage, projectId, jobs })),
+      items,
+      cards: projectId === undefined && includeServices ? this.cards.page(items, peer.manage) : undefined,
       proposals: peer.manage && !projectId
         ? this.drafts().filter((p) => includeServices || this.targets.get(p.target)?.kind !== 'service')
         : [],
@@ -308,6 +317,7 @@ export class Monitors {
     if (check !== this.checks.get(id) || !plan) throw new Fault('stale_monitor', 409);
     // Updating the bill must not renew a health check or start another voice session.
     check.reading = { ...check.reading, speechPlan: plan };
+    this.cards.data.recordBill(id, plan);
     return { ok: true };
   }
 
@@ -409,6 +419,7 @@ export class Monitors {
     if (changed && kind !== 'dismiss') {
       this.checks.get(target)?.pending?.abort();
       this.checks.delete(target);
+      if (kind === 'remove') this.cards.data.clear(target);
       this.tick();
     }
     return { ok: true };
@@ -612,6 +623,7 @@ export class Monitors {
     const failures = issue ? check.failures + 1 : 0;
     const due = at + settings.interval * 1000 * 2 ** Math.min(2, Math.max(0, failures - 1));
     this.checks.set(t.id, { at, failures, due, expiresAt: reading ? expiresAt : undefined, reading, issue });
+    if (reading) this.cards.data.record(this.describe(t, { manage:true }));
     if (!settings.notify) return;
     const config = this.config(t.id);
     // Observed tool failures affect alerts, not the probe backoff or subsequent live observations.

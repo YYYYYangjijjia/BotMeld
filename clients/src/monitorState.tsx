@@ -6,12 +6,14 @@ import type { Message, Results } from './api.ts';
 export type Monitor = Results['monitors']['items'][number];
 export type Proposal = Results['monitors']['proposals'][number];
 type Page = Results['monitors'];
+export type CustomCard = NonNullable<Page['cards']>[number];
 type Sync = { busy: boolean; before: Monitor[] };
 const feedbackMs = 2000;
 type Preferences = { pins: string[]; collapsed: boolean; height?: number };
 export const connectionPinKey = (id: string) => 'connection:' + id;
 const MonitorContext = createContext<{
   items: Monitor[];
+  cards: CustomCard[];
   services: Results['connections']['services'];
   error?: string;
   ready: boolean;
@@ -142,6 +144,7 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
     const deadlines = page.items.flatMap((m) =>
       m.reading && m.expiresAt !== undefined ? [m.expiresAt] : [],
     );
+    for(const card of page.cards??[]) if(card.expiresAt!==undefined) deadlines.push(card.expiresAt);
     if (!deadlines.length) return;
     const now = () => page.now + performance.now() - page.checked;
     const timer = window.setTimeout(
@@ -151,6 +154,9 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
             ? old
             : {
                 ...page,
+                cards:page.cards?.map(c=>c.expiresAt!==undefined&&c.expiresAt<=now()?{...c,
+                  expiresAt:undefined,hash:'stale',layouts:{standard:[{type:'status',issue:'stale'}]},
+                }:c),
                 items: page.items.map((m) =>
                   m.reading && m.expiresAt !== undefined && m.expiresAt <= now()
                     ? { ...m, reading: undefined, issue: 'stale' as const }
@@ -168,6 +174,7 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
     <MonitorContext
       value={{
         items: items ?? [],
+        cards: page?.cards ?? [],
         services: showServices && connections
           ? connections.services.filter(s => prefs.pins.includes(connectionPinKey(s.serviceId))) : [],
         ready: !!page,

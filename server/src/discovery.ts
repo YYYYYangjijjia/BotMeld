@@ -52,6 +52,7 @@ const purposes: Record<string, string> = {
   directory_inspect: '磁盘空间 目录容量 文件大小 大文件 元数据 disk usage storage metadata',
   attachment_read: '阅读附件 图片 提取 PDF 文本 extract document image',
   attachment_search: '查找附件 以前的文件 find earlier attachments',
+  monitor_card: '监控卡片 自定义布局 节点 GPU 空闲卡 占用 余额 七日消费 各项目成员 Worker 待处理任务 dashboard monitor card metrics',
   monitor_list: '服务器监控 服务状态 monitor',
   gpu_usage: 'GPU 显卡 显存 计算资源 用户名 实验 项目占用 调度 GPU usage compute node',
   quick_search: '独立对话 independent chat',

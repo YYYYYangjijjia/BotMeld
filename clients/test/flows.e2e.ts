@@ -1899,6 +1899,33 @@ test('server concurrency is view-only for regular devices and optional on older 
   assert.equal(await button('调整').count(), 0);
 });
 
+test('custom monitor uses standard, compact and detail projections in the shared dock', async t => {
+  const { app, sheet, button, close, closed, p } = await open(t);
+  const query = { source:'host', field:'cpu' };
+  const spec = { format:1, name:'Metrics', layouts:{
+    compact:[{type:'metric',label:'CPU',query}],
+    standard:[{type:'progress',label:'Server CPU',query}],
+    detail:[{type:'text',label:'CPU demo'}, {type:'ring',query}],
+  }};
+  app.monitors.cards.importCard({enabled:true,version:1,spec},{id:'custom'});
+  await button('打开状态概览').click();
+  await sheet.getByText('Server CPU').waitFor();
+  await sheet.getByRole('button',{name:'置顶到左栏 · Metrics'}).click();
+  await sheet.getByRole('button',{name:'查看监控详情 · Metrics'}).click();
+  await sheet.getByText('CPU demo').waitFor();
+  await sheet.locator('[data-widget="ring"]').waitFor();
+  await close();
+  await closed();
+  await p.locator('.mon-mini .mc-summary').getByText('CPU').waitFor();
+  await button('查看监控详情 · Metrics').click();
+  await sheet.getByText('CPU demo').waitFor();
+  await button('取消置顶 · Metrics').click();
+  await close();
+  await closed();
+  await p.locator('.mon-mini .mc-summary').waitFor({state:'hidden'});
+  assert.equal(app.monitors.cards.exports()[0]!.enabled,true);
+});
+
 test('manual monitor sync shares reads, reports unchanged and failed reads, and unlocks retry',
   { timeout: 30000 }, async t => {
     const { app, sheet, button, close, closed, shot } = await open(t);
