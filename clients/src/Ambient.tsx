@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Palette } from 'lucide-react';
 import { tr } from './locale.ts';
 import { Icon } from './shared.tsx';
@@ -7,25 +7,28 @@ const names = { plain: '纯色', still: '静态环境光', motion: '动态环境
 type Mode = keyof typeof names;
 const storageKey = 'botmeld.chat.ambient.v1';
 
-export function useAmbient(desktop: boolean, notify: (text: string) => void) {
+export function useAmbient(desktop: boolean, notify: (text: string) => void,
+  workspace: RefObject<HTMLDivElement | null>, covered: boolean) {
   const [mode, setMode] = useState<Mode>(() => {
     const saved = localStorage.getItem(storageKey);
     return saved === 'plain' || saved === 'motion' ? saved : 'still';
   });
-  const [paused, pause] = useState(false);
-  useEffect(() => {
-    if (!desktop || mode !== 'motion') return;
-    const sync = () => pause(document.hidden || !document.hasFocus());
+  // Pausing the backdrop must not re-render every conversation on Alt+Tab.
+  useLayoutEffect(() => {
+    const el = workspace.current;
+    if (!desktop || mode !== 'motion' || !el) return;
+    const sync = () => el.toggleAttribute('data-paused', covered || document.hidden || !document.hasFocus());
     sync();
     window.addEventListener('focus', sync);
     window.addEventListener('blur', sync);
     document.addEventListener('visibilitychange', sync);
     return () => {
+      el.removeAttribute('data-paused');
       window.removeEventListener('focus', sync);
       window.removeEventListener('blur', sync);
       document.removeEventListener('visibilitychange', sync);
     };
-  }, [desktop, mode]);
+  }, [desktop, mode, workspace, covered]);
   function select(next: Mode) {
     setMode(next);
     try {
@@ -34,7 +37,7 @@ export function useAmbient(desktop: boolean, notify: (text: string) => void) {
       notify(tr('无法保存聊天背景，本次更改仅在当前窗口生效。'));
     }
   }
-  return desktop ? { mode, select, paused } : undefined;
+  return desktop ? { mode, select } : undefined;
 }
 
 type Preference = NonNullable<ReturnType<typeof useAmbient>>;

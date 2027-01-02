@@ -955,6 +955,8 @@ export const english = {
   '小宠只在主页活动。若系统需要授权，轻点小宠开启重力感应。': 'The pet stays on home tabs. Tap it to grant motion access if required.',
   '无法保存顶栏偏好，本次更改仅在当前窗口生效。': 'Could not save the title bar preference. It will only apply to this window.',
   '点一下唤醒，拖动后松手甩出': 'Click to wake or drag and release to fling',
+  '窗口已置顶': 'Always on top enabled',
+  '已取消窗口置顶': 'Always on top disabled',
   '将 BotMeld 窗口置顶': 'Keep BotMeld on top',
   '取消 BotMeld 窗口置顶': 'Turn off Always on Top for BotMeld',
   '无法更改窗口置顶状态。': 'Could not change the window pin.',

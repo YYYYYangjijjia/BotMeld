@@ -13,6 +13,13 @@ function WindowPin() {
     say,
   } = useUI();
   const [pinned, setPinned] = useState<boolean>();
+  const [changing, setChanging] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = setTimeout(() => setFeedback(''), 1500);
+    return () => clearTimeout(timer);
+  }, [feedback]);
   useEffect(() => {
     let initial = true;
     const off = platform.onWindowPin?.((value) => {
@@ -27,21 +34,35 @@ function WindowPin() {
       off?.();
     };
   }, [platform]);
-  return (
+  return (<>
     <Icon
       className="window-pin"
       label={pinned ? tr('取消 BotMeld 窗口置顶') : tr('将 BotMeld 窗口置顶')}
       aria-pressed={!!pinned}
-      disabled={pinned === undefined}
+      aria-busy={changing}
+      disabled={changing}
       icon={Pin}
       size={14}
       onClick={async () => {
-        const reply = await platform.windowPin!('toggle');
-        if (reply.ok) setPinned(reply.data);
-        else say(tr('无法更改窗口置顶状态。'));
+        setChanging(true);
+        setFeedback('');
+        try {
+          const reply = await platform.windowPin!('toggle');
+          if (!reply.ok || reply.data === pinned) {
+            say(tr('无法更改窗口置顶状态。'));
+            return;
+          }
+          setPinned(reply.data);
+          setFeedback(reply.data ? tr('窗口已置顶') : tr('已取消窗口置顶'));
+        } catch {
+          say(tr('无法更改窗口置顶状态。'));
+        } finally {
+          setChanging(false);
+        }
       }}
     />
-  );
+    {feedback && <span className="pin-feedback" role="status">{feedback}</span>}
+  </>);
 }
 
 const preference = 'botmeld.captionView';

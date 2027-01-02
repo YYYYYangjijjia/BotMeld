@@ -1607,3 +1607,31 @@ test('rapid pins and shared edits show the last intent, coalesce, and reconcile 
   assert.equal(await edit('stale'),false);
   assert.equal(client.snapshot().presets.roles[0]?.name,'last');
 });
+
+test('Windows focus changes update presence immediately but defer the native shortcut check', async t => {
+  const { bridge, grant } = await setup(t);
+  let checks = 0;
+  const states: boolean[] = [];
+  const client = new Client({
+    ...bridge,
+    kind: 'windows',
+    notificationPermission: async () => ({ ok: true, data: ++checks === 1 ? 'granted' : 'denied' }),
+    call: async (key, params) => {
+      if (key === 'operation' && params?.kind === 'register') states.push(params.foreground as boolean);
+      return bridge.call(key, params);
+    },
+  });
+  const stop = client.start();
+  t.after(stop);
+  await until(() => client.snapshot().status === 'pair');
+  await client.connect(grant);
+  await until(() => client.snapshot().systemPermission === 'granted');
+  const before = client.snapshot();
+  states.length = 0;
+  for (const focus of [false, true, false, true]) client.focused(focus);
+  assert.deepEqual(states, [false, true, false, true]);
+  assert.equal(checks, 1);
+  assert.equal(client.snapshot(), before);
+  await until(() => client.snapshot().systemPermission === 'denied');
+  assert.equal(checks, 2);
+});

@@ -5419,9 +5419,11 @@ test(
     await p.locator('.window-pin[aria-pressed=true]').waitFor();
     assert.equal(await pin.getAttribute('aria-label'), '取消 BotMeld 窗口置顶');
     assert.ok(await pin.locator('svg').evaluate(el => getComputedStyle(el).fill === getComputedStyle(el).color));
+    assert.equal(await p.locator('.pin-feedback').textContent(), '窗口已置顶');
     await shot('caption-pin');
     await pin.click();
     await p.locator('.window-pin[aria-pressed=false]').waitFor();
+    assert.equal(await p.locator('.pin-feedback').textContent(), '已取消窗口置顶');
     assert.equal(await pin.getAttribute('aria-label'), '将 BotMeld 窗口置顶');
     assert.equal(await pinned(), false);
     await size(979, 700);
@@ -5596,6 +5598,22 @@ test('caption pet stretches past the rail without moving the hit target or firin
   await p.waitForTimeout(140);
   await p.mouse.up();
   await p.waitForFunction(x=>document.querySelector('.title-pet')!.getBoundingClientRect().x < x-30,wall.x);
+  await p.waitForFunction(() => !document.querySelector('.title-pet[data-pulled],.title-pet[data-crossing]'));
+  await p.waitForTimeout(1000);
+  await pet.hover();
+  await p.mouse.down();
+  // A burst in a single frame must leave the transform alone until the next paint.
+  assert.ok(await pet.evaluate(el => {
+    const original = el.getAttribute('style');
+    for (let i = 0; i < 60; i++)
+      window.dispatchEvent(new PointerEvent('pointermove', {pointerId: 1, clientX: 800 + i, clientY: 140}));
+    return original === el.getAttribute('style');
+  }));
+  await p.mouse.move(middle, 140);
+  await p.locator('.title-pet[data-held][data-pulled]').waitFor();
+  await p.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await p.waitForFunction(() => !document.querySelector('.title-pet[data-held], .title-pet[data-pulled]'));
+  await p.mouse.up();
   await p.emulateMedia({ reducedMotion: 'reduce' });
   await p.waitForFunction(() => !document.querySelector('.pet-impact, .title-pet[data-pulled]'));
 });

@@ -214,7 +214,7 @@ function Workspace(props: Props) {
     });
   }, [data.issues, data.status]);
   const api = client.api;
-  const ambient = useAmbient(phone || api.platform.kind === 'windows', say);
+  const ambient = useAmbient(phone || api.platform.kind === 'windows', say, panes.workspace, panes.expanded || !!panes.drawer);
   const desktop = !!api.platform.windowPin && !phone;
   const directory = useDirectoryOrder(api.platform.windowPin && data.account
     ? 'directory:' + data.account.instanceId + ':' + data.account.deviceId : undefined, say);
@@ -531,7 +531,6 @@ function Workspace(props: Props) {
           data-phone-panel={panelOpen || undefined}
           data-bot-rail={rail}
           data-ambient={ambient?.mode}
-          data-paused={ambient && (ambient.paused || panes.expanded || !!panes.drawer || undefined)}
         >
           {desktop && <TitleBar collapsed={!panes.left} toggleLeft={toggleLeft} />}
           {desktop && banner}

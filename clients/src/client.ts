@@ -1140,12 +1140,14 @@ export class Client {
             counts.sessions[i.sessionId] = (counts.sessions[i.sessionId] ?? 0) + 1;
             if (i.projectId) counts.projects[i.projectId] = (counts.projects[i.projectId] ?? 0) + 1;
           }
+          if (issues.cursor === home.counts.cursor && !counts.total && !home.counts.total &&
+              !issues.items.length && !this.data.issues.length) return;
           this.patch({ issues: issues.items, home: this.withCounts(home,counts) }, true);
         }),
         this.loadInbox(this.data.home?.openInbox, stale),
       ]);
       if (stale()) return;
-      this.patch({ inbox }, true);
+      if (inbox.length || this.confirmedInbox.length) this.patch({ inbox }, true);
       this.notifications(this.data.inbox);
     } catch (error) {
       if (stale()) return;
@@ -1348,7 +1350,19 @@ export class Client {
     if (active === this.foreground) return;
     this.foreground = active;
     if (active) this.scheduleAttention();
-    if (!this.suspended && this.data.status === 'ready' && this.data.notificationSettings) void this.register();
+    if (!this.suspended && this.data.status === 'ready' && this.data.notificationSettings) {
+      // Windows reads the Start Menu shortcut synchronously in Electron. Report
+      // presence immediately, recheck the shortcut only after focus settles.
+      const reuse = this.bridge.kind === 'windows' && this.data.systemPermission !== undefined;
+      void this.register(reuse ? 'presence' : 'full');
+      if (reuse && active) {
+        const id = this.registering;
+        const generation = this.generation;
+        setTimeout(() => {
+          if (this.foreground && generation === this.generation && id === this.registering) void this.register('recheck');
+        }, 1000);
+      }
+    }
   }
   hasNotificationTarget() {
     return !!(this.queuedOpen || this.data.openItem);
@@ -1419,15 +1433,17 @@ export class Client {
       }
     }
   }
-  private async register() {
+  private async register(mode: 'full' | 'presence' | 'recheck' = 'full') {
     if (this.suspended || !this.data.notificationSettings || this.data.status !== 'ready') return;
     const g = this.generation;
     const id = (this.registering = operationId());
     try {
-      const reply = await this.bridge.notificationPermission?.();
+      const reuse = mode === 'presence';
+      const reply = reuse ? undefined : await this.bridge.notificationPermission?.();
       if (g !== this.generation || this.registering !== id) return;
-      const permission = reply?.ok ? reply.data : 'unknown';
-      this.patch({ systemPermission: permission });
+      const permission = reuse ? this.data.systemPermission! : reply?.ok ? reply.data : 'unknown';
+      if (this.data.systemPermission !== permission) this.patch({ systemPermission: permission });
+      else if (mode === 'recheck') return;
       await registerDevice(this.api, this.foreground, permission);
       if (g === this.generation) this.checkActions();
     } catch (e) {

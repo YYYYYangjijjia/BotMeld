@@ -150,6 +150,7 @@ function attach(
     origin = 0,
     top = 0,
     frame = 0,
+    dragFrame = 0,
     gaze = 0,
     nap = 0,
     last = 0;
@@ -305,8 +306,8 @@ function attach(
       dy = snap.dy * k;
       if (t >= .4) snap = undefined;
     }
-    const more = advance(p, bounds, clamp((now - last) / 1000, 0.001, 0.032), boost, strike) || !!snap;
-    last = now;
+    const more = advance(p, bounds, clamp((now - last) / 1000, 0, 0.12), boost, strike) || !!snap;
+    last = Math.max(last, now);
     paint();
     frame = more ? requestAnimationFrame(step) : 0;
     if (!more) settle();
@@ -358,13 +359,19 @@ function attach(
     mouse = { x: e.clientX, y: e.clientY };
     if (drag?.id === e.pointerId) {
       p.tilt = clamp(sample(e).vx * 0.025, -20, 20);
-      paint();
+      // Keep every velocity sample, but mutate the SVG at most once per display frame.
+      if (!dragFrame) dragFrame = requestAnimationFrame(() => {
+        dragFrame = 0;
+        paint();
+      });
     } else if (!gaze && !frame) gaze = requestAnimationFrame(look);
   }
-  function release(e: PointerEvent) {
-    if (drag?.id !== e.pointerId) return;
-    const speed = e.type === 'pointerup' ? sample(e) : undefined;
-    const tap = !drag.moved && e.type === 'pointerup';
+  function release(e?: PointerEvent) {
+    if (!drag || (e && drag.id !== e.pointerId)) return;
+    const speed = e?.type === 'pointerup' ? sample(e) : undefined;
+    cancelAnimationFrame(dragFrame);
+    dragFrame = 0;
+    const tap = !drag.moved && e?.type === 'pointerup';
     if (tap) p.x = drag.x;
     drag = undefined;
     pet.removeAttribute('data-held');
@@ -372,6 +379,12 @@ function attach(
     if (dx || dy) snap = { dx, dy, start: performance.now() };
     if (speed) fling(p, speed.vx, dx, dy, speed.vy);
     launch();
+  }
+  function interrupted() {
+    if (!drag) return;
+    const id = drag.id;
+    release();
+    if (pet.hasPointerCapture(id)) pet.releasePointerCapture(id);
   }
   function activate(e: MouseEvent) {
     if (reduced || !e.detail) click();
@@ -382,6 +395,7 @@ function attach(
   workspace.addEventListener('transitionrun', onTransition);
   workspace.addEventListener('transitionend', onTransition);
   measure();
+  window.addEventListener('blur', interrupted);
   pet.addEventListener('pointerdown', down);
   pet.addEventListener('pointerup', release);
   pet.addEventListener('pointercancel', release);
@@ -389,6 +403,8 @@ function attach(
   pet.addEventListener('click', activate);
   return () => {
     observer.disconnect();
+    window.removeEventListener('blur', interrupted);
+    cancelAnimationFrame(dragFrame);
     workspace.removeEventListener('transitionrun', onTransition);
     workspace.removeEventListener('transitionend', onTransition);
     pet.removeEventListener('pointerdown', down);

@@ -89,7 +89,21 @@
   top: 4px;
   right: calc(var(--native-controls) + 4px);
   z-index: 3;
+  & > * { pointer-events: none; }
+  &[aria-busy='true'], &[aria-pressed='true'] { background:var(--tint); color:var(--accent); opacity:1; }
   &[aria-pressed='true'] svg { fill: currentColor; }
+}
+.title-bar .pin-feedback {
+  position: absolute;
+  z-index: 5;
+  top: 36px;
+  right: calc(var(--native-controls) + 4px);
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--side);
+  pointer-events: none;
 }
 /* The title bar starts where the first grid track ends. Its complement is
    the actual left rail width, even mid-transition or during a reversal. */
@@ -286,6 +300,7 @@
   touch-action: none;
   transition: none;
   & > * { pointer-events: none; }
+  &[data-awake], &[data-avoiding] { will-change: transform; }
   &[data-held] { cursor: grabbing; }
   &:not([style]) { visibility: hidden; }
   &[hidden] { display: none; }
