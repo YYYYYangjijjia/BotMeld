@@ -247,14 +247,14 @@ export function mapSources(spec: CardSpec, map: (id: string) => string) {
   return result;
 }
 
-type Measurement = Pick<Display, 'values' | 'unit' | 'issue'>;
+type Measurement = Pick<Display, 'values' | 'unit' | 'issue'> & { groups?: string[] };
 const money = (u?: string) => !!u && /^[A-Z]{3}$/.test(u) && !['MiB', 'GiB'].includes(u);
 function measure(q: Query, s: Source): Measurement {
-  if (s.restricted && [q.field, q.groupBy, ...Object.keys(q.where ?? {})].some((k) => k && k !== 'state'))
-    return { issue: 'restricted' };
   if ([q.field, q.groupBy, ...Object.keys(q.where ?? {})].some((k) => k && !Object.hasOwn(s.fields, k)))
     throw new Fault('unknown_card_field', 400);
   if (s.status !== 'ok') return { issue: s.status };
+  if (s.restricted && [q.field, q.groupBy, ...Object.keys(q.where ?? {})].some((k) => k && k !== 'state'))
+    return { issue: 'restricted' };
   const rows = s.rows.filter((row) => Object.entries(q.where ?? {}).every(([k, v]) => row[k] === v));
   const groups = new Map<string, Row[]>();
   if (!q.groupBy) groups.set('', rows);
@@ -267,8 +267,9 @@ function measure(q: Query, s: Source): Measurement {
       groups.set(String(key), list);
     }
   const values: NonNullable<Display['values']> = [];
+  const keys: string[] = [];
   const unit = q.op === 'count' ? '' : (s.fields[q.field!] ?? '');
-  if ((money(unit) && (q.unit || q.scale)) || (q.exchange && !money(unit)) || money(q.unit))
+  if ((money(unit) && (q.unit || q.scale !== undefined)) || (q.exchange && !money(unit)) || money(q.unit))
     throw new Fault('invalid_card_exchange', 400);
   for (const [key, list] of groups) {
     const data = list.map((row) => row[q.field!]);
@@ -288,13 +289,16 @@ function measure(q: Query, s: Source): Measurement {
     if (typeof value === 'number') value = number(value * (q.scale ?? 1) * (q.exchange?.rate ?? 1));
     if (value === undefined) return { issue: 'unknown' };
     const label = q.groupBy === 'project' || q.groupBy === 'service' ? list[0]?.name : undefined;
+    keys.push(key);
     values.push({
       label: label === undefined ? key || undefined : String(label),
       value,
     });
     if (values.length >= 64) break;
   }
-  return !values.length ? { issue: 'empty' } : { unit: q.exchange?.currency ?? q.unit ?? unit, values };
+  return !values.length
+    ? { issue: 'empty' }
+    : { unit: q.exchange?.currency ?? q.unit ?? unit, values, groups: keys };
 }
 
 export function evaluate(
@@ -306,7 +310,8 @@ export function evaluate(
   const read = (q: Query): Measurement => {
     const source = get(q.source);
     if (!source) return { issue: 'missing' };
-    if (source.expiresAt !== undefined) expiresAt = Math.min(source.expiresAt, expiresAt ?? Infinity);
+    if (source.status === 'ok' && source.expiresAt !== undefined)
+      expiresAt = Math.min(source.expiresAt, expiresAt ?? Infinity);
     if (source.sampledAt !== undefined) sampledAt = Math.min(source.sampledAt, sampledAt ?? Infinity);
     return measure(q, source);
   };
@@ -326,8 +331,11 @@ export function evaluate(
       if (!other.values) return { ...style, issue: other.issue };
       if (result.unit !== other.unit) throw new Fault('incompatible_card_units', 400);
       if (other.values.length !== result.values.length) return { ...style, issue: 'missing' };
-      for (const row of result.values) {
-        const right = other.values.find((v) => v.label === row.label)?.value;
+      // Join by the original group key. Distinct projects can have the same
+      // display name, and source rows can arrive in a different order.
+      const byKey = new Map(other.groups?.map((key, i) => [key, other.values![i]!.value]));
+      for (const [i, row] of result.values.entries()) {
+        const right = byKey.get(result.groups![i]!);
         if (typeof row.value !== 'number' || typeof right !== 'number') return { ...style, issue: 'unknown' };
         if (term === divideBy && !right) return { ...style, issue: 'unknown' };
         row.value = number(term === divideBy ? (row.value / right) * 100 : row.value + right);
@@ -336,7 +344,7 @@ export function evaluate(
     }
     if (threshold && result.values.some((v) => typeof v.value === 'number' && v.value >= threshold.at))
       style.tone = threshold.tone;
-    return { ...style, ...result };
+    return { ...style, unit: result.unit, values: result.values };
   }
   const layouts: Partial<Record<Size, Display[]>> = {};
   for (const size of sizes) if (spec.layouts[size]) layouts[size] = spec.layouts[size]!.map(widget);

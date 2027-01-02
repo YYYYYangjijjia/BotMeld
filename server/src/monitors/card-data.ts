@@ -16,7 +16,8 @@ export type Snapshot = {
   issue?: string;
   reading?: Exclude<Reading, { kind: 'gpu' }> | PublicSample;
 };
-const day = 86_400_000;
+const hour = 3_600_000;
+const day = 24 * hour;
 const projectFields = {
   project: '',
   name: '',
@@ -99,28 +100,30 @@ export class CardData {
   constructor(work: WorkService, clock: () => number) {
     this.work = work;
     this.clock = clock;
-    work.ledger.db.exec(`CREATE TABLE IF NOT EXISTS monitor_daily(
-      id TEXT NOT NULL, day INTEGER NOT NULL, period TEXT NOT NULL, at INTEGER NOT NULL, payable REAL NOT NULL,
-      PRIMARY KEY(id,day)) STRICT;`);
+    work.ledger.db.exec(`CREATE TABLE IF NOT EXISTS monitor_hourly(
+      id TEXT NOT NULL, hour INTEGER NOT NULL, period TEXT NOT NULL, at INTEGER NOT NULL, payable REAL NOT NULL,
+      PRIMARY KEY(id,hour)) STRICT;`);
   }
   clear(id: string) {
     this.history.delete(id);
-    this.work.ledger.db.prepare('DELETE FROM monitor_daily WHERE id=?').run(id);
+    this.work.ledger.db.prepare('DELETE FROM monitor_hourly WHERE id=?').run(id);
   }
-  // One recent scalar per day. No balance subtraction (credits, refunds and
+  // Keep the latest observation in each hour, so later readings on the same
+  // day cannot erase the comparable value for an earlier hour.
+  // No balance subtraction (credits, refunds and
   // top-ups cannot establish spend), and never infer across billing periods.
   recordBill(id: string, plan: SpeechPlan) {
     if (plan.payable === undefined) return;
-    const n = Math.floor(plan.checkedAt / day);
+    const n = Math.floor(plan.checkedAt / hour);
     const { db } = this.work.ledger;
-    db.prepare('INSERT OR REPLACE INTO monitor_daily VALUES(?,?,?,?,?)').run(
+    db.prepare('INSERT OR REPLACE INTO monitor_hourly VALUES(?,?,?,?,?)').run(
       id,
       n,
       plan.month,
       plan.checkedAt,
       plan.payable,
     );
-    db.prepare('DELETE FROM monitor_daily WHERE id=? AND day<?').run(id, n - 8);
+    db.prepare('DELETE FROM monitor_hourly WHERE id=? AND hour<?').run(id, n - 8 * 24);
   }
   record(s: Snapshot) {
     if (!s.reading) return;
@@ -264,10 +267,10 @@ export class CardData {
           if (plan?.payable !== undefined) {
             const before = this.work.ledger.db
               .prepare(
-                `SELECT payable FROM monitor_daily
+                `SELECT payable FROM monitor_hourly
               WHERE id=? AND period=? AND abs(at-?)<=? ORDER BY abs(at-?) LIMIT 1`,
               )
-              .get(m.id, plan.month, plan.checkedAt - 7 * day, 3600_000, plan.checkedAt - 7 * day);
+              .get(m.id, plan.month, plan.checkedAt - 7 * day, hour, plan.checkedAt - 7 * day);
             if (before && plan.payable >= Number(before.payable))
               row.spend7d = plan.payable - Number(before.payable);
           }

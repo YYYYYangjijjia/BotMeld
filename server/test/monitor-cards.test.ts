@@ -174,7 +174,7 @@ test('ordinary project and global Bots preview, publish, fork, update and recove
 test('account metrics never re-probe; separate currencies, seven-day evidence and access', async (t) => {
   const { app } = team(t);
   const cards = app.monitors.cards;
-  const now = Date.now();
+  const now = Date.parse('2026-12-12T03:00:00Z');
   const plan = { month: '2026-12', checkedAt: now, payable: 14 };
   const speech = {
     id: 'speech',
@@ -226,6 +226,11 @@ test('account metrics never re-probe; separate currencies, seven-day evidence an
     checkedAt: now - 7 * 86_400_000,
     payable: 5,
   });
+  cards.data.recordBill('speech', {
+    ...plan,
+    checkedAt: now - 7 * 86_400_000 + 4 * 3600_000,
+    payable: 7,
+  });
   assert.equal(show(list)[1]!.values![0]!.value, 9);
   const total = { ...list[0], plus: [list[2]!.query] };
   assert.throws(() => show([total]), /incompatible_card_units/);
@@ -245,4 +250,53 @@ test('validates nested cards and rejects embedded scripts or invalid layout befo
   assert.throws(() => cardSpec(example('x', { type: 'script', label: 'run' })));
   assert.throws(() => cardSpec(example('x', { ...metric('host', 'cpu'), command: 'run' })));
   assert.throws(() => cardSpec(example('x', { type: 'text', label: 'text', style: 'css' })));
+});
+
+test('matches combined grouped queries by ID even when project names collide', () => {
+  const source = {
+    id: '$projects',
+    name: 'Projects',
+    kind: 'projects',
+    status: 'ok' as const,
+    fields: { project: '', bots: '', workers: '', name: '' },
+    rows: [
+      { project: 'a', name: 'Study', bots: 1, workers: 4 },
+      { project: 'b', name: 'Study', bots: 2, workers: 8 },
+    ],
+  };
+  const q = { source: source.id, groupBy: 'project' };
+  const spec = cardSpec(
+    example('Work', {
+      type: 'bars',
+      query: { ...q, field: 'bots' },
+      plus: [{ ...q, field: 'workers' }],
+      threshold: { at: 9, tone: 'warn' },
+    }),
+  );
+  const bar = evaluate(
+    spec,
+    () => source,
+    () => [],
+  ).layouts.standard![0]!;
+  assert.deepEqual(
+    bar.values?.map((row) => row.value),
+    [5, 10],
+  );
+  assert.equal(bar.tone, 'warn');
+});
+
+test('malformed or incompatible stored layouts fall back locally and stay recoverable', (t) => {
+  const { app, store } = team(t);
+  const cards = app.monitors.cards;
+  cards.importCard(added(example('healthy', metric('host', 'cpu'))), { id: 'healthy' });
+  const insert = store.db.prepare('INSERT INTO monitor_cards VALUES(?,1,1,?)');
+  insert.run('broken', '{');
+  insert.run('future', JSON.stringify({ ...added({ format: 2 }), missing: [] }));
+  const projections = app.monitors.page(administrator).cards!;
+  assert.equal(projections.filter((c) => c.hash === 'invalid').length, 2);
+  assert.equal(projections.find((c) => c.name === 'healthy')!.layouts.standard![0]!.type, 'metric');
+  assert.equal(
+    store.db.prepare("SELECT definition FROM monitor_cards WHERE id='broken'").get()!.definition,
+    '{',
+  );
 });
