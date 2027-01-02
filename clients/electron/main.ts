@@ -27,6 +27,7 @@ import { LocalVault } from './vault.ts';
 import { sshProfile } from './ssh.ts';
 import { desktopUpdates } from './desktop-updates.ts';
 import { windowsTray } from './tray.ts';
+import { activateOnClick } from './windowActivation.ts';
 import type { Frame, PreviewCommand, UpdateCommand } from '../src/platform.ts';
 import type { VoiceInput } from '../src/speech.ts';
 import { Browser } from './browser.ts';
@@ -281,6 +282,7 @@ async function launch() {
       },
     }));
     tray?.attach(w);
+    if (process.platform === 'win32') activateOnClick(w);
     w.on('always-on-top-changed', (_, pinned) => {
       if (!w.webContents.isDestroyed() && w.webContents.getURL() === home)
         w.webContents.send('bm:window-pin-changed', pinned);
