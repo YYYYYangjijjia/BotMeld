@@ -853,6 +853,14 @@ html:is([data-platform=ios], [data-platform=android]) {
   flex-direction: column;
   gap: 10px;
 }
+/* The native thin scrollbar on a masked, scrollable log makes Electron
+   composite the chat again during unrelated caption animations. Both
+   properties must use auto for the existing WebKit thumb styles to apply. */
+html[data-platform=windows] .chat .bubbles {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+  &::-webkit-scrollbar { width: 9px; }
+}
 /* Use the existing margins for the thin gutters and keep both columns
    centered under the chat header, even when just one of them overflows. */
 @media (min-width: 810px) {

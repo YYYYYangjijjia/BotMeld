@@ -693,9 +693,16 @@ test(
           (await p.locator('main').evaluate((el) => el.getBoundingClientRect().x + el.clientWidth / 2)),
       ) < 2,
     );
-    const mask = await log.evaluate((el) => getComputedStyle(el).maskImage);
-    assert.match(mask, /radial-gradient/);
-    assert.match(mask, /18px/);
+    const mask = await log.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { image: style.maskImage, width: style.scrollbarWidth, color: style.scrollbarColor,
+        thumb: getComputedStyle(el, '::-webkit-scrollbar').width };
+    });
+    assert.equal(mask.width, 'auto');
+    assert.equal(mask.color, 'auto');
+    assert.equal(mask.thumb, '9px');
+    assert.match(mask.image, /radial-gradient/);
+    assert.match(mask.image, /18px/);
     await p.waitForTimeout(500);
     const still = await light();
     assert.equal(still.name, 'none');

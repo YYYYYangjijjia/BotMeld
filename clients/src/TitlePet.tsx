@@ -1,7 +1,7 @@
-import { useId, useEffect, useRef, type RefObject } from 'react';
+import { memo, useId, useEffect, useRef, useSyncExternalStore, type RefObject } from 'react';
 import { impact, clearImpacts, petFlash } from './petImpact.ts';
-import { tr } from './locale.ts';
-import { advance, clamp, fling, grab, hop, motion, overlaps, park, pull, rebound, sidestep, type Track } from './titlePhysics.ts';
+import { locale, onLocaleChange, tr } from './locale.ts';
+import { advance, clamp, flightClock, fling, grab, hop, motion, overlaps, park, pull, pullLimit, rebound, sidestep, type Track } from './titlePhysics.ts';
 
 export function PetHeart() {
   return <svg width="10" height="10" viewBox="0 0 16 16" fill="#f472b6">
@@ -75,7 +75,10 @@ export function PetBody() {
   );
 }
 
-export function TitlePet({ bar, island }: Props) {
+// The caption refreshes with conversation state, but the pet only needs
+// stable layout refs and localized accessibility labels.
+export const TitlePet = memo(function TitlePet({ bar, island }: Props) {
+  useSyncExternalStore(onLocaleChange, locale);
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const wide = matchMedia('(min-width: 980px)');
@@ -110,8 +113,12 @@ export function TitlePet({ bar, island }: Props) {
         data-hint=""
       >
         <span className="pet-trail" />
-        <PetTether />
-        <PetBody />
+        <span className="pet-tether" aria-hidden="true">
+          <svg width="40" height="8">
+            <path fill="var(--pet-color)" d="M0 0 Q20 3.6 40 0 V8 Q20 4.4 0 8Z" />
+          </svg>
+        </span>
+        <span className="pet-pose"><PetBody /></span>
         <span className="pet-zzz" aria-hidden="true">
           zZz
         </span>
@@ -124,7 +131,7 @@ export function TitlePet({ bar, island }: Props) {
       </button>
     </div>
   );
-}
+});
 
 // Keep animation and pointer samples local to the title bar, outside React updates.
 function attach(
@@ -134,9 +141,9 @@ function attach(
   reduced: boolean,
   position?: number,
 ) {
-  const body = pet.querySelector<SVGElement>('.pet-body')!;
+  const body = pet.querySelector<HTMLElement>('.pet-pose')!;
   const lane = pet.parentElement!;
-  const tether = pet.querySelector<SVGPathElement>('.pet-tether path')!;
+  const tether = pet.querySelector<HTMLElement>('.pet-tether')!;
   const pupils = pet.querySelector<SVGGElement>('.pet-pupils')!;
   const pop = pet.querySelector<HTMLElement>('.pet-pop')!;
   const pin = bar.querySelector<HTMLElement>('.window-pin')!;
@@ -152,17 +159,17 @@ function attach(
     frame = 0,
     dragFrame = 0,
     gaze = 0,
-    nap = 0,
-    last = 0;
+    nap = 0;
+  let tick: ReturnType<typeof flightClock>;
   let mouse: { x: number; y: number } | undefined;
   let drag: ReturnType<typeof grab> | undefined;
   let dx = 0, dy = 0, lastHit = -Infinity;
-  let snap: { dx: number; dy: number; start: number } | undefined;
+  let snap: { dx: number; dy: number; elapsed: number } | undefined;
   let flash: Animation | undefined, kick: Animation | undefined;
 
   function look() {
     gaze = 0;
-    if (!mouse) return;
+    if (!mouse || pet.hasAttribute('data-squeeze')) return;
     const dx = mouse.x - origin - p.x,
       dy = mouse.y - (top + 21) + p.y;
     const ratio = 5.4 / Math.max(35, Math.hypot(dx, dy));
@@ -184,7 +191,7 @@ function attach(
       const angle = Math.atan2(dy, dx);
       body.style.transform = 'translate(' + dx + 'px,' + dy + 'px) rotate(' + angle + 'rad) scale(' +
         (1 + stretch) + ',' + (1 - stretch * .44) + ') rotate(' + -angle + 'rad) ' + pose;
-      stretchTether(tether, length, angle);
+      tether.style.transform = 'rotate(' + angle + 'rad) scaleX(' + length / 40 + ')';
     } else body.style.transform = pose;
     pet.toggleAttribute('data-avoiding', !!avoid);
     pet.toggleAttribute('data-crossing', !avoid && (!!p.boost || (!drag && overlaps(p.x, bounds))));
@@ -204,7 +211,10 @@ function attach(
       right = rect.right - origin;
     const min = Number(getComputedStyle(relay).opacity) > 0
       ? relay.getBoundingClientRect().right - origin + 16 : 24;
-    const max = pin.getBoundingClientRect().left - origin - 14;
+    // Windows draws the native controls above all web content. Leave room
+    // for the full tether and the rotated, stretched face before that edge.
+    const pinRect = pin.getBoundingClientRect();
+    const max = pinRect.right - origin - pullLimit - 20;
     bounds = { min, max, left, right };
     if (drag) return;
     const previous = target;
@@ -217,9 +227,14 @@ function attach(
       const work = workspace.classList.contains('expanded') ? 0 : column('right');
       const endMax = max + width - base.width;
       const safeEdge = parseFloat(getComputedStyle(bar).getPropertyValue('--relay-safe'));
-      const endLeft = clamp((width - work - rect.width) / 2, safeEdge, endMax + 4 - rect.width);
+      const islandStop = pinRect.left - origin - 10 + width - base.width;
+      const endLeft = clamp((width - work - rect.width) / 2, safeEdge, islandStop - rect.width);
       target = { min: Math.max(24, safeEdge + 6), max: endMax, left: endLeft, right: endLeft + rect.width };
     }
+    // ResizeObserver also fires for stage height changes. A chat refresh
+    // must not turn a flight through the island into a parking manoeuvre.
+    if (frame && !avoid && previous && previous.min === target.min && previous.max === target.max &&
+        previous.left === target.left && previous.right === target.right) return;
     const start = previous ? (avoid?.to ?? p.x) : (position ?? right + (max - right) * 0.48);
     const safe = park(start, target, previous);
     pet.hidden = safe === undefined;
@@ -299,21 +314,21 @@ function attach(
       paint();
       return;
     }
+    const elapsed = tick(now);
     if (snap) {
-      const t = Math.max(0, now - snap.start) / 1000;
-      const k = rebound(t);
+      snap.elapsed += elapsed;
+      const k = rebound(snap.elapsed);
       dx = snap.dx * k;
       dy = snap.dy * k;
-      if (t >= .4) snap = undefined;
+      if (snap.elapsed >= .4) snap = undefined;
     }
-    const more = advance(p, bounds, clamp((now - last) / 1000, 0, 0.12), boost, strike) || !!snap;
-    last = Math.max(last, now);
+    const more = advance(p, bounds, elapsed, boost, strike) || !!snap;
     paint();
     frame = more ? requestAnimationFrame(step) : 0;
     if (!more) settle();
   }
   function launch() {
-    last = performance.now();
+    tick = flightClock(performance.now());
     paint();
     frame = requestAnimationFrame(step);
   }
@@ -376,7 +391,7 @@ function attach(
     drag = undefined;
     pet.removeAttribute('data-held');
     if (tap) return click();
-    if (dx || dy) snap = { dx, dy, start: performance.now() };
+    if (dx || dy) snap = { dx, dy, elapsed: 0 };
     if (speed) fling(p, speed.vx, dx, dy, speed.vy);
     launch();
   }

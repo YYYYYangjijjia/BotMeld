@@ -89,15 +89,28 @@ export function fling(p: Motion, speed: number, dx = 0, dy = 0, vertical = 0) {
   p.vy = dy ? -releaseSpeed(dy, vertical, 3.4, 140) : Math.min(125, 55 + Math.abs(p.vx) * 0.08);
 }
 
+export const pullLimit = 38;
+
 // The hit target stays inside the bar. Only the drawing can cross a stop.
 export function pull(x: number, y: number, b: Track, top = 0) {
   const center = clamp(x, b.min, b.max);
-  const limit = 38;
-  return { center, dx: elastic(x - center, limit), dy: elastic(y, limit, y < 0 ? top + 10 : Infinity) };
+  return { center, dx: elastic(x - center, pullLimit), dy: elastic(y, pullLimit, y < 0 ? top + 10 : Infinity) };
 }
 
 export function rebound(seconds: number) {
   return seconds >= .4 ? 0 : Math.exp(-14 * seconds) * Math.cos(21 * seconds);
+}
+
+// Only displayed frames advance the desktop pet. Learn the display cadence
+// from regular frames, never turn a main-thread stall into a burst of speed.
+export function flightClock(start: number) {
+  let last = start, period = 1000 / 60;
+  return (now: number) => {
+    const elapsed = Math.max(0, now - last);
+    last = Math.max(last, now);
+    if (elapsed >= 4 && elapsed <= 34) period += (elapsed - period) * .2;
+    return Math.min(elapsed, period * 1.25, 32) / 1000;
+  };
 }
 
 // Subdivide long frames so the contact tests and click height are refresh-rate independent.

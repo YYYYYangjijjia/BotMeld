@@ -5563,6 +5563,45 @@ test('caption moves its sleeping pet clear of the island, relay and pin through 
     await verify();
   });
 
+test('caption pulls paint over both corners and stop before native controls', async t => {
+  const { p, size, button } = await open(t);
+  const pet = p.locator('.title-pet');
+  for (const width of [1440, 1020]) {
+    await size(width, 800);
+    await p.waitForFunction(() => !document.querySelector('.title-pet[data-avoiding]'));
+    await pet.hover();
+    await p.mouse.down();
+    for (const side of ['left', 'right']) {
+      await p.mouse.move(side === 'left' ? 36 : width - 40, 20);
+      await p.waitForFunction(side => {
+        const el = document.querySelector('.title-pet')!;
+        const face = el.querySelector('.pet-body')!.getBoundingClientRect();
+        const hit = el.getBoundingClientRect();
+        const offset = face.left + face.width / 2 - (hit.left + hit.width / 2);
+        return el.hasAttribute('data-pulled') && (side === 'left' ? -offset : offset) > 34;
+      }, side);
+      const layout = await pet.evaluate(el => {
+        const pin = document.querySelector('.window-pin')!;
+        const corner = document.querySelector('.bar-corner')!;
+        const z = (node: Element) => Number(getComputedStyle(node).zIndex);
+        const r = pin.getBoundingClientRect();
+        return {
+          above: z(el.parentElement!) > Math.max(z(pin), z(corner)),
+          clear: el.querySelector('.pet-body')!.getBoundingClientRect().right <= r.right,
+          clickable: document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === pin,
+        };
+      });
+      assert.deepEqual(layout, { above: true, clear: true, clickable: true });
+    }
+    await p.mouse.up();
+    await p.emulateMedia({ reducedMotion: 'reduce' });
+    await p.locator('.title-pet:not([data-held]):not([data-pulled])').waitFor();
+    await p.emulateMedia({ reducedMotion: 'no-preference' });
+    await button('切换导航').click();
+    await p.waitForFunction(() => !document.querySelector('.workspace')!.getAnimations().length);
+  }
+});
+
 test('caption pet stretches past the rail without moving the hit target or firing a tap', async t => {
   const { p } = await open(t);
   const pet = p.locator('.title-pet');
@@ -5695,6 +5734,17 @@ test(
     await p.mouse.up();
     await p.locator('.title-pet[data-crossing][data-squeeze]').waitFor({ state: 'attached' });
     assert.equal(await pet.evaluate((el) => getComputedStyle(el).pointerEvents), 'none');
+    // A change in chat height alone must not interrupt an island crossing.
+    const uninterrupted = await p.evaluate(async () => {
+      const stage = document.querySelector<HTMLElement>('main.stage')!;
+      const pet = document.querySelector('.title-pet')!;
+      const previous = stage.style.marginBottom;
+      stage.style.marginBottom = '12px';
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      stage.style.marginBottom = previous;
+      return !pet.hasAttribute('data-avoiding');
+    });
+    assert.ok(uninterrupted);
     await snap('pet-kick', clip);
     await asleep();
     const end = (await pet.boundingBox())!;

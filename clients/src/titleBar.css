@@ -281,7 +281,9 @@
   z-index: 2;
   overflow: hidden;
 }
-.pet-lane:has([data-pulled]) { overflow: visible; }
+/* Draw the stretch above the corner controls and pin, but never move
+   the actual hit target over them. */
+.pet-lane:has([data-pulled]) { overflow: visible; z-index: 6; }
 .title-bar:has([data-avoiding]) .bar-center { z-index: 3; }
 .title-bar .title-pet {
   position: absolute;
@@ -305,10 +307,22 @@
   &:not([style]) { visibility: hidden; }
   &[hidden] { display: none; }
   &[data-crossing], &[data-avoiding] { pointer-events: none; }
-  & .pet-body { display: block; transform-origin: center bottom; }
-  & .pet-tether { display:none; position:absolute; inset:0; overflow:visible; }
+  /* Keep the vector drawing stable. Animate its HTML layer instead. */
+  & .pet-body, & .pet-pose { display: block; }
+  & .pet-pose { transform-origin: center bottom; }
+  &[data-awake] .pet-pose { will-change: transform; }
+  /* Transform a fixed ribbon rather than laying out a new SVG path per sample. */
+  & .pet-tether {
+    display:none; position:absolute; left:10px; top:6px;
+    width:40px; height:8px; transform-origin:left center; will-change:transform;
+    & svg { display:block; }
+  }
+  &[data-pulled]::before {
+    content:''; position:absolute; left:6px; top:6px;
+    width:8px; height:8px; border-radius:50%; background:var(--pet-color); pointer-events:none;
+  }
   &[data-pulled] .pet-tether { display:block; }
-  &[data-pulled] .pet-body { transform-origin:center; }
+  &[data-pulled] .pet-pose { transform-origin:center; }
   & .pet-trail {
     position: absolute;
     inset: 2px -8px;

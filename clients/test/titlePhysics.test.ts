@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advance, elastic, fling, grab, hop, motion, overlaps, park, pull, rebound, sidestep, type Track } from '../src/titlePhysics.ts';
+import { advance, elastic, flightClock, fling, grab, hop, motion, overlaps, park, pull, rebound, sidestep, type Track } from '../src/titlePhysics.ts';
 
 const track = { min: 24, max: 980, left: 315, right: 475 };
 test('layout shifts preserve clear resting places, push ahead or evacuate a closing lane', () => {
@@ -198,4 +198,24 @@ test('grab keeps displacement across many small events, reversals and a stationa
   assert.ok(drag.sample(event(10,1120)).vx<0);
   assert.deepEqual(drag.sample(event(10,1300)),{x:300,y:7,vx:0,vy:0});
   assert.ok(drag.moved);
+});
+
+test('a desktop fling keeps normal refresh cadence and never repays a stalled frame in one jump', () => {
+  for (const hz of [60, 90, 120, 144, 240]) {
+    const tick = flightClock(10);
+    const period = 1000 / hz;
+    assert.equal(tick(9), 0);
+    let now = 10;
+    for (let i = 0; i < hz; i++) {
+      now += period;
+      assert.ok(Math.abs(tick(now) * hz - 1) < .001);
+    }
+    const p = motion(760);
+    fling(p, -1000);
+    const dt = tick(now += 120);
+    assert.ok(dt > 0 && dt * hz <= 1.26);
+    advance(p, track, dt, () => assert.fail('should still be on the right'));
+    assert.ok(760 - p.x <= 920 * dt);
+    assert.ok(Math.abs(tick(now + period) * hz - 1) < .001);
+  }
 });
