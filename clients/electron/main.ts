@@ -27,7 +27,7 @@ import { LocalVault } from './vault.ts';
 import { sshProfile } from './ssh.ts';
 import { desktopUpdates } from './desktop-updates.ts';
 import { windowsTray } from './tray.ts';
-import { activateOnClick } from './windowActivation.ts';
+import { activateOnClick, windowPin } from './windowActivation.ts';
 import type { Frame, PreviewCommand, UpdateCommand } from '../src/platform.ts';
 import type { VoiceInput } from '../src/speech.ts';
 import { Browser } from './browser.ts';
@@ -115,11 +115,7 @@ async function launch() {
     bind('close-to-tray', tray.preference);
   }
   bind('restore', () => link.restore());
-  bind('window-pin', (action: 'read' | 'toggle') => {
-    const w = win!;
-    if (action === 'toggle') w.setAlwaysOnTop(!w.isAlwaysOnTop());
-    return w.isAlwaysOnTop();
-  });
+  bind('window-pin', (action: 'read' | boolean) => windowPin(win!, action));
   const update = desktopUpdates((state) => {
     if (win && !win.isDestroyed() && win.webContents.getURL() === home)
       win.webContents.send('bm:update-status', state);
@@ -283,10 +279,14 @@ async function launch() {
     }));
     tray?.attach(w);
     if (process.platform === 'win32') activateOnClick(w);
-    w.on('always-on-top-changed', (_, pinned) => {
+    // Electron reports the requested level in the change event. Read back
+    // the effective level instead, including after external window changes.
+    const syncPin = () => {
       if (!w.webContents.isDestroyed() && w.webContents.getURL() === home)
-        w.webContents.send('bm:window-pin-changed', pinned);
-    });
+        w.webContents.send('bm:window-pin-changed', w.isAlwaysOnTop());
+    };
+    w.on('always-on-top-changed', syncPin);
+    w.on('focus', syncPin);
     browser = new Browser(w, (page) => {
       if (!w.isDestroyed() && !w.webContents.isDestroyed() && w.webContents.getURL() === home)
         w.webContents.send('bm:browser-state', page);

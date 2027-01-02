@@ -90,7 +90,7 @@
   right: calc(var(--native-controls) + 4px);
   z-index: 3;
   & > * { pointer-events: none; }
-  &[aria-busy='true'], &[aria-pressed='true'] { background:var(--tint); color:var(--accent); opacity:1; }
+  &[aria-pressed='true'] { background:var(--tint); color:var(--accent); opacity:1; }
   &[aria-pressed='true'] svg { fill: currentColor; }
 }
 .title-bar .pin-feedback {

@@ -160,7 +160,7 @@ export interface Platform {
   historyCache?(command: PreviewCommand, deviceId: string, instanceId: string): Promise<Reply<PreviewResult>>;
   kind?: 'windows' | 'ios' | 'android';
   closeToTray?(enabled?: boolean): Promise<Reply<boolean>>;
-  windowPin?(action: 'read' | 'toggle'): Promise<Reply<boolean>>;
+  windowPin?(action: 'read' | boolean): Promise<Reply<boolean>>;
   onWindowPin?(listen: (pinned: boolean) => void): () => void;
   notificationPermission?(): Promise<Reply<SystemPermission>>;
   dismiss?(item: string): void;

@@ -47,12 +47,13 @@ function WindowPin() {
         setChanging(true);
         setFeedback('');
         try {
-          const reply = await platform.windowPin!('toggle');
-          if (!reply.ok || reply.data === pinned) {
+          const target = !pinned;
+          const reply = await platform.windowPin!(target);
+          if (reply.ok) setPinned(reply.data);
+          if (!reply.ok || reply.data !== target) {
             say(tr('无法更改窗口置顶状态。'));
             return;
           }
-          setPinned(reply.data);
           setFeedback(reply.data ? tr('窗口已置顶') : tr('已取消窗口置顶'));
         } catch {
           say(tr('无法更改窗口置顶状态。'));

@@ -82,9 +82,28 @@ jobs:
           BM_ISOLATED_XVFB: '1'
         run: xvfb-run -a --server-args="-screen 0 1640x1100x24" npm run test:desktop --prefix clients
 
+  overlap:
+    if: ${{ !inputs.verify_published }}
+    runs-on: windows-2025
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: clients
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24.20.0
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run build
+      - run: node --test test/windows-overlap.e2e.ts
+
   windows:
     if: (github.event_name == 'workflow_dispatch' && !inputs.verify_published) || (github.event_name == 'push' && github.ref_type == 'tag')
-    needs: test
+    needs: [test, overlap]
     runs-on: windows-2025
     timeout-minutes: 25
     defaults:

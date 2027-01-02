@@ -1,15 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { BrowserWindow } from 'electron';
-import { activateOnClick } from '../electron/windowActivation.ts';
+import { activateOnClick, windowPin } from '../electron/windowActivation.ts';
 
 function fixture() {
   let activate!: (unused: Buffer, param: Buffer) => void;
+  let caption!: (hit: Buffer) => void;
   let renderer!: (event: object, mouse: { type: string; button: string }) => void;
   const calls: string[] = [];
   const state = { focused: false, visible: true, minimized: false, enabled: true };
   activateOnClick({
     hookWindowMessage(type: number, listener: typeof activate) {
+      if (type === 0xa1) {
+        caption = hit => listener(hit, Buffer.alloc(8));
+        return;
+      }
       assert.equal(type, 0x21);
       activate = listener;
     },
@@ -33,6 +38,7 @@ function fixture() {
       p.writeUInt16LE(button, 2);
       activate(Buffer.alloc(8), p);
     },
+    caption(hit = 2) { caption(Buffer.from([hit, 0])); },
     content(type = 'mouseDown', button = 'left') { renderer({}, { type, button }); },
   };
 }
@@ -41,7 +47,6 @@ test('one click raises the Windows caption or content without waiting for drag o
   for (const [hit, message] of [[1, 0x201], [2, 0xa1], [2, 0x201]]) {
     const w = fixture();
     w.native(hit, message);
-    w.content();
     assert.deepEqual(w.calls, ['focus', 'raise']);
   }
   const w = fixture();
@@ -50,7 +55,7 @@ test('one click raises the Windows caption or content without waiting for drag o
   assert.deepEqual(w.calls, ['raise']);
 });
 
-test('renderer fallback raises once and ignores hover, other buttons, system controls and modal owners', () => {
+test('renderer fallback raises on click and ignores hover, other buttons, system controls and modal owners', () => {
   const w = fixture();
   w.native(8, 0xa1);
   w.native(9, 0xa1);
@@ -70,6 +75,39 @@ test('renderer fallback raises once and ignores hover, other buttons, system con
   assert.deepEqual(w.calls, []);
   w.state.minimized = false;
   w.content();
-  w.content();
   assert.deepEqual(w.calls, ['focus', 'raise']);
+});
+
+test('a covered but focused window receives no activation message on a fresh click', () => {
+  const w = fixture();
+  w.state.focused = true;
+  w.caption(20);
+  w.caption();
+  w.content();
+  assert.deepEqual(w.calls, ['raise', 'raise']);
+});
+
+test('pin bypasses floating placement, verifies the result and preserves foreground on unpin', () => {
+  const calls: string[] = [];
+  let top = false, focused = true, reject = false;
+  const win = {
+    isDestroyed: () => false, isVisible: () => true, isMinimized: () => false,
+    isEnabled: () => true, isFocused: () => focused,
+    setAlwaysOnTop(value: boolean, level?: string) {
+      calls.push(level ?? String(value));
+      if (!reject) top = value && level === 'pop-up-menu';
+    },
+    isAlwaysOnTop: () => top,
+    moveTop() { calls.push('raise'); },
+  } as unknown as BrowserWindow;
+  assert.equal(windowPin(win, 'read', true), false);
+  assert.equal(windowPin(win, true, true), true);
+  assert.equal(windowPin(win, true, true), true);
+  assert.equal(windowPin(win, false, true), false);
+  assert.deepEqual(calls, ['pop-up-menu', 'raise', 'pop-up-menu', 'raise', 'false', 'raise']);
+  calls.length = 0;
+  focused = false;
+  reject = true;
+  assert.equal(windowPin(win, true, true), false);
+  assert.deepEqual(calls, ['pop-up-menu']);
 });
