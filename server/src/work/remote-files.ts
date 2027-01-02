@@ -716,7 +716,7 @@ export class RemoteFiles {
       this.busy.delete(g.id);
     }
   }
-  private async shareFolder(a:Actor,t:Task,g:Grant,n:Node,path:string,mode:'read'|'write',signal:AbortSignal,active:()=>boolean) {
+  private async shareFolder(a:Actor,t:Task,g:Grant,n:Node,path:string,mode:'read'|'write',signal:AbortSignal,active:()=>boolean,expectedFolder?:string) {
     const l=this.app.work.ledger;
     const worker=l.member(t.executorId!);
     const owner=l.bot(t.ownerId);
@@ -737,7 +737,7 @@ export class RemoteFiles {
     const v=await this.call(g.extraRoot?{...n,root:g.extraRoot}:n,{action:'probe',path,...identity(g)},signal);
     const live=this.get(g.id);
     check(live);
-    if (v.path!==path || !v.folderIdentity) throw new Fault('remote_changed');
+    if (v.path!==path || !v.folderIdentity || (expectedFolder && expectedFolder!==v.folderIdentity)) throw new Fault('remote_changed');
     live.shares=[...(live.shares??[]).filter(y=>y.taskId!==t.id),
       {...assignment(t),path,folderIdentity:v.folderIdentity,mode}];
     this.save(live);
@@ -883,7 +883,7 @@ export class RemoteFiles {
       const origin=this.app.work.ledger.bot(t.origin.botId);
       const node=this.node(a,x.nodeId);
       const grant=this.grants(origin.id).find(g=>g.delegate && g.scope==='bot' &&
-        g.nodeVersion===node.version && g.mode!=='delete' && within(path,g.path) && this.status(g)==='authorized');
+        g.nodeId===node.nodeId && g.nodeVersion===node.version && g.mode!=='delete' && within(path,g.path) && this.status(g)==='authorized');
       if (!grant) return {status:'delegable_read_missing',next:'No matching delegable access from the task sender. Check the path and the original grant.'};
       return this.shareFolder(a,t,grant,node,path,'read',signal,()=>s.active?.turnId===turn);
     }
@@ -1106,7 +1106,7 @@ export class RemoteFiles {
         return { ...info, worker: worker.id, taskId: t.id, mode, grantId: g.id };
       }
       if (!grant) throw new Fault('remote_delegation_denied', 403);
-      return this.shareFolder(a,t,grant,base,p.path,mode,signal,()=>s.active?.turnId===turn);
+      return this.shareFolder(a,t,grant,base,p.path,mode,signal,()=>s.active?.turnId===turn,p.folderIdentity);
     }
     if (action === 'prepare') {
       fields(x, [

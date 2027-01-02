@@ -364,3 +364,7 @@ Claude Code Bash 和 Antigravity execute 最长支持 32,768 个 UTF-16 代码�
 主要参考 T3 Code 的 `ProviderRuntimeRecoveryService.ts` 和 `ScheduledTaskService.ts` 对未确认停止与执行结果的区分。Agentix 的 `swarmd/src/board.ts` 和 `runner/runner.py` 提供了主动停止、恢复上限和排队去重的参考。OpenMausBot 的 `server/runtime-coordinator.ts` 有等待与继续处理的先例。共享界面参考 Matrix Rust SDK 的 `sync_service.rs`，从同一份服务端状态恢复展示。沿用 BotMeld 的 SQLite 任务账本、审批、回执、共享板和派工机制。不同节点的进程身份校验、落盘作业回执和升级检查需要单独实现。
 
 回归测试位于 `server/test/resumable.test.ts`、`server/test/recovery.test.ts` 和 `clients/test/flows.e2e.ts`。扩展阅读包括[追加要求与引擎回执](engine-steering.md)、[引擎用量](engine-usage.md)和[升级已有服务](../server/README.md#升级已有服务)。
+
+### 委派任务使用已有目录授权
+
+同项目内，原委派方可以对已分配的任务共享目录。接单 Bot 也可以用 `remote_files` 的 `request_share`，提供原任务 ID、节点、绝对目录和只读模式。Server 核对原委派 Bot 当前可转授的授权、节点和目录身份、执行者与本次分配。符合条件时直接让该 Worker 使用，无需唤醒委派方或再次请用户确认。缺少授权时返回缺项。撤销、重新分配或变更目录后须重新核实，其他 Worker 不继承。补充说明不会自动重放已中断的命令。

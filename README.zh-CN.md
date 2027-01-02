@@ -165,6 +165,7 @@ Alice 可以[跨引擎派工](docs/server-work.md)，让三位 Worker 分别审�
 <details>
 <summary>更多功能与使用指南</summary>
 
+- [自定义资源](docs/extension-packages.md)　在 Server 间迁移 Skill、主题、形象和监控卡片，每台设备保留自己的选择。
 - [Skill 与 MCP](docs/capability-discovery.md)　按需查找团队共享的工作方法、已授权的工具和擅长这项工作的成员。
 - [任务授权与验收](docs/server-work.md)　负责人可在授权范围内代批。遇到需要你确认的操作，Worker 可提前申请，先做不依赖授权的部分。已阻塞的原生调用仍需等待。
 - [受保护服务](docs/protected-services.md)　让 Bot 查清服务器上的重要服务和依赖，在管理设备上核对并批准清单。日常查询服务状态无需额外授权。

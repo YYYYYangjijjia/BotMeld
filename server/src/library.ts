@@ -1031,7 +1031,7 @@ export class Library {
     )
       throw new Fault('extension_duplicate', 409);
   }
-  private checkRefs(refs:string[], v: View, self?:string) {
+  private checkRefs(refs:string[], v: View, self?:string, dormant=false) {
     const visited=new Set<string>();
     const visiting=new Set<string>();
     const visit=(id:string)=>{
@@ -1044,7 +1044,7 @@ export class Library {
       } else {
         const target=this.at(id);
         if(!target || target.deleted || this.access(target,v)!=='read' ||
-            (v.actor && this.present(target,v)?.status!=='unverified'))
+            (v.actor && !(dormant && !target.enabled && target.maintainer===v.actor.id) && this.present(target,v)?.status!=='unverified'))
           throw new Fault('skill_dependency_missing',409);
         visiting.add(id);
         for(const dep of target.refs) visit(dep);
@@ -1150,7 +1150,7 @@ export class Library {
     const compatible = tags(input.engines ?? current?.engines ?? [...engines]).map((e) => oneOf(e, engines));
     if (!compatible.length) throw invalid();
     const refs = identifiers(input.refs ?? current?.refs);
-    this.checkRefs(refs, v, current?.skillId);
+    this.checkRefs(refs, v, current?.skillId, !enabled);
     const old = current && this.read(current);
     if (
       input.audience !== undefined &&

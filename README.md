@@ -165,6 +165,7 @@ Run an overnight experiment as an [independent background job](docs/server-work.
 <details>
 <summary>More features and guides</summary>
 
+- [Custom resources](docs/extension-packages.md) · Move Skills, themes, characters and monitor cards between Servers. Keep each device’s choices.
 - [Skills and MCP](docs/capability-discovery.md) · Find a shared method, an authorized tool or a teammate with the right expertise.
 - [Task permissions](docs/server-work.md) · A Bot can approve actions within its authority. Workers can ask in advance and continue independent work. A blocked native tool call still has to wait.
 - [Protected services](docs/protected-services.md) · Ask a Bot to identify critical services and their dependencies on your server. Review the changes on a management device. Read-only status checks stay available.

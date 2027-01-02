@@ -3580,6 +3580,13 @@ test('extension management uses the real Skill library, verified MCP grants and 
   await close();
   await closed();
   await button('设置').click();
+  await sheet.getByText('自定义资源',{exact:true}).click();
+  await sheet.getByText(/study-review/).first().waitFor();
+  await button('清空选择').click();
+  assert.ok(await sheet.getByRole('button',{name:/导出所选/}).isDisabled());
+  await close();
+  await closed();
+  await button('设置').click();
   await sheet.getByRole('button',{name:/服务与状态/}).click();
   await button('服务连接').click();
   await sheet.getByText('MCP 服务',{exact:true}).click();

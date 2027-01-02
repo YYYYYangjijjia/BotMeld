@@ -3124,8 +3124,23 @@ test('iOS manager chooses one Skill from the combined extension bundle', async (
     await until(() =>
       s.w.connections!.registry({ action: 'export' }).bundle!.skills.some((i) => i.data.name === name),
     );
-    assert.deepEqual(errors, []);
     await page.close();
+    const second = await phone(width, height, 'inkrose', width === 393);
+    const settings = second.page;
+    await settings.locator('.mobile-tabs button').last().tap();
+    await settings.locator('.mobile-options').getByRole('button',{name:'设置',exact:true}).tap();
+    await settings.getByText('自定义资源',{exact:true}).tap();
+    const resources = settings.locator('dialog[open] .form').filter({hasText:'只迁移自定义内容'});
+    await resources.getByText(new RegExp(name)).first().waitFor();
+    await resources.locator('input[type=file]').setInputFiles({
+      name:'demo.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(bundle)),
+    });
+    await resources.getByRole('button',{name:/导入所选/}).waitFor();
+    assert.ok(await resources.evaluate(el=>el.scrollWidth <= el.clientWidth+1));
+    assert.deepEqual(second.errors, []);
+    await settings.close();
+    assert.deepEqual(errors, []);
+
   }
 });
 

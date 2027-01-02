@@ -1,3 +1,4 @@
+import { attachments } from './skill-files.ts';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Fault, digest, record, safeId, inputText, type Dict } from './common.ts';
@@ -116,6 +117,7 @@ function checked(data: unknown): Entry[] {
       }),
       ...data.skills.map((s) => {
         const pkg = unpack(s) as SkillPackage;
+        attachments({ files: pkg.files });
         return entry(
           {
             kind: 'skill',
@@ -178,6 +180,7 @@ function checked(data: unknown): Entry[] {
     const payload = raw.data;
     checkPortable(payload);
     if (kind === 'skill') {
+      attachments(payload);
       fields(payload, [
         'name',
         'description',
@@ -200,7 +203,7 @@ function checked(data: unknown): Entry[] {
     } else if (kind === 'service') {
       if (name !== mcpPackage(payload).name) throw invalid();
     } else if (kind === 'card') {
-      if (id !== payload.id || name !== payload.name || payload.projectId !== scope?.id) throw invalid();
+      if ((scope && scope.kind !== 'project') || id !== payload.id || name !== payload.name || payload.projectId !== scope?.id) throw invalid();
     } else {
       validatePack(payload);
       if (
@@ -322,7 +325,7 @@ function install(app: Runtime, entries: Entry[], input: Dict, device?: string, a
   };
   const sources = Object.fromEntries(
     Object.entries(mapping)
-      .filter(([k]) => k.startsWith('source:'))
+      .filter(([k, v]) => k.startsWith('source:') && v !== '')
       .map(([k, v]) => [k.slice(7), safeId(v)]),
   );
   const list = inventory(app, device, actor);
@@ -336,7 +339,7 @@ function install(app: Runtime, entries: Entry[], input: Dict, device?: string, a
   const results: Imported[] = [];
   for (const e of entries) {
     const suffix = hash([key(e), e.sha256]).slice(0, 10);
-    const prior = list.find((p) => p.kind === e.kind && (p.id === e.id || p.name === e.name));
+    const prior = list.find((p) => key(p) === key(e)) ?? list.find((p) => p.kind === e.kind && p.name === e.name);
     if (e.depends.some((k) => blocked.has(k))) {
       results.push({ id: key(e), status: 'dependency_skipped' });
       blocked.add(key(e));
@@ -470,9 +473,8 @@ function install(app: Runtime, entries: Entry[], input: Dict, device?: string, a
           Object.entries(pack.shape.mounts).map(([k, v]) => [item(k), v]),
         );
     }
-    let old = values.find(
-      (v) => v.pack.id === pack.id || (v.pack.type === pack.type && v.pack.label === pack.label),
-    );
+    let old = values.find((v) => v.pack.id === pack.id) ??
+      values.find((v) => v.pack.type === pack.type && v.pack.label === pack.label);
     const equal = () =>
       old && hash({ ...pack, id: old.pack.id, version: old.pack.version }) === hash(old.pack);
     if (!equal() && (official.some((v) => v.id === pack.id) || (old && policy === 'copy'))) {
@@ -578,6 +580,7 @@ export function resourceTool(
       const path = app.work.files.workspace(actor.scope);
       return withDirectory(path, directory(path), (fd) => {
         if (input.op === 'export') {
+          if (!app.work.files.writable(actor.scope)) throw new Fault('invalid_attachment_target', 403);
           const { bundle, items } = transfer();
           const name = 'resources-' + bundle!.sha256.slice(0, 16) + '.json';
           const file = join(fd, name);
