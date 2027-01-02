@@ -27,7 +27,7 @@ type Entry = {
   spec: CardSpec;
   missing: string[];
 };
-type Revision = Entry & { author?: string; copiedFrom?: string };
+type Revision = Entry & { author?: string; copiedFrom?: string; invalid?: boolean };
 type ImportOptions = {
   id: string;
   projectId?: string;
@@ -103,16 +103,37 @@ export class MonitorCards {
   private get ledger() {
     return this.work.ledger;
   }
-  private all(visibleOnly = false, actor?: Member) {
+  private all(visibleOnly = false, actor?: Member, exporting = false) {
     const rows = this.ledger.db
       .prepare(
-        `SELECT definition FROM monitor_cards
+        `SELECT id,version,definition FROM monitor_cards
       JOIN (SELECT id,max(version) version FROM monitor_cards GROUP BY id) USING(id,version)
       WHERE enabled>=? ORDER BY id`,
       )
       .all(Number(visibleOnly));
     return rows
-      .map((r): Revision => JSON.parse(String(r.definition)))
+      .map((r): Revision => {
+        // An unreadable row must never take down the status endpoint. Keep
+        // the original record intact for recovery, project no values from it.
+        try {
+          const c: Revision = JSON.parse(String(r.definition));
+          if (!c || !Array.isArray(c.missing)) throw new Fault('invalid_card');
+          cardSpec(c.spec);
+          return c;
+        } catch (error) {
+          if (!(error instanceof SyntaxError || error instanceof Fault)) throw error;
+          if (exporting) throw new Fault('invalid_card', 400);
+          return {
+            id: String(r.id),
+            version: Number(r.version),
+            enabled: true,
+            missing: [],
+            invalid: true,
+            spec: { format: 1, name: String(r.id), layouts: {} },
+          };
+        }
+      })
+      .filter((c) => visibleOnly || !c.invalid)
       .filter((c) =>
         c.projectId
           ? !this.ledger.removed(c.projectId) && (!actor || projectVisible(this.work, actor, c.projectId))
@@ -131,7 +152,7 @@ export class MonitorCards {
     return row ? (JSON.parse(String(row.definition)) as Revision) : undefined;
   }
   exports(actor?: Member) {
-    return this.all(false, actor).map(portable);
+    return this.all(false, actor, true).map(portable);
   }
   private access(actor: Member | undefined, projectId?: string, prior?: Revision) {
     if (projectId) this.ledger.project(safeId(projectId));
@@ -248,6 +269,7 @@ export class MonitorCards {
         name: c.spec.name,
       };
       try {
+        if (c.invalid) throw new Fault('invalid_card');
         const source = (id: string) => (c.missing.includes(id) ? undefined : get(id, c.projectId));
         const view = evaluate(c.spec, source, (id) => this.data.recent(source(id), manage));
         return { ...base, ...view, hash: digest(view.layouts) };
