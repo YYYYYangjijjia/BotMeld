@@ -1,17 +1,27 @@
 {
   "name": "BotMeld",
   "identifier": "app.botmeld.mobile.source",
-  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.11.4/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.12.0/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
   "website": "https://github.com/YYYYYangjijjia/BotMeld",
   "apps": [
     {
       "name": "BotMeld",
       "bundleIdentifier": "app.botmeld.mobile",
       "developerName": "YYYYYangjijjia",
-      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.11.4/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "iconURL": "https://raw.githubusercontent.com/YYYYYangjijjia/BotMeld/ios-v0.12.0/clients/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "subtitle": "个人助手、团队与项目",
       "localizedDescription": "连接你自己的 BotMeld Server，查看消息、跟进任务和处理请求。",
       "versions": [
+        {
+          "version": "0.12.0",
+          "buildVersion": "151",
+          "minOSVersion": "15.0",
+          "date": "2027-01-02T15:26:21Z",
+          "localizedDescription": "Build 151 为未签名的 iPhoneOS IPA，需按原有方式签名安装。",
+          "downloadURL": "https://github.com/YYYYYangjijjia/BotMeld/releases/download/ios-v0.12.0/BotMeld-0.12.0-151-iphoneos-unsigned.ipa",
+          "size": 2265911,
+          "sha256": "8afefc92219a5e2296c9573f0d58e3c41047c5a9439de5c8025d20e7346b6662"
+        },
         {
           "version": "0.11.4",
           "buildVersion": "149",
