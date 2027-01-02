@@ -22,6 +22,12 @@ public static class Order {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] public static extern int GetWindowLongW(IntPtr h, int index);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, int flags);
+  [StructLayout(LayoutKind.Sequential)] public struct Point { public int x,y; }
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref Point point);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, int mode);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
   [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h, int msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
@@ -42,6 +48,20 @@ function Get-CoverCount {
   }
   return $n
 }
+function Invoke-TestClick([int]$y) {
+  $pt = New-Object Order+Point
+  $pt.x = 130
+  $pt.y = $y
+  if (![Order]::ClientToScreen($Target,[ref]$pt) -or ![Order]::SetCursorPos($pt.x,$pt.y)) {
+    throw 'Test desktop has no cursor'
+  }
+  Start-Sleep -Milliseconds 60
+  if ([Order]::GetAncestor([Order]::WindowFromPoint($pt),2).ToInt64() -ne $Target) {
+    throw 'Expected exposed BotMeld window'
+  }
+  [Order]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+  [Order]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+}
 while ($line = [Console]::ReadLine()) {
   Assert-Window $Target $Owner
   Assert-Window $Left $PeerOne
@@ -53,6 +73,13 @@ while ($line = [Console]::ReadLine()) {
         [void][Order]::SetForegroundWindow($h)
       }
     }
+    'obscure' {
+      foreach ($h in @($Left,$Right)) {
+        if (![Order]::SetWindowPos($h,0,0,0,0,0,19)) { throw 'Cannot cover without activating' }
+      }
+    }
+    'clickCaption' { Invoke-TestClick 17 }
+    'clickClient' { Invoke-TestClick 150 }
     'behind' {
       # Same placement as floating behind a non-topmost shell anchor.
       # Use only the test's own ordinary window, never the real taskbar.

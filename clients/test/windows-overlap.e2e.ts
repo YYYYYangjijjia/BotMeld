@@ -45,6 +45,7 @@ test('Windows caption, client and pin with two overlapping applications', {
     console.log(command, state);
     assert.equal(state.covered, covered);
     assert.equal(state.pinned, pinned);
+    assert.equal(state.foreground, command !== 'cover');
     assert.deepEqual(await page.evaluate(() => window.botmeld!.windowPin!('read')), {ok:true, data:pinned});
   }
   async function pin(target: boolean) {
@@ -68,5 +69,25 @@ test('Windows caption, client and pin with two overlapping applications', {
     await check(click, 0, true);
     await pin(false);
   }
+  // Exercise OS hit testing too, including the case where focus never left.
+  // The unpaired app has the same draggable title and native activation hooks.
+  await page.evaluate(() => {
+    const button = document.createElement('button');
+    button.style.cssText = 'position:fixed;inset:100px auto auto 60px;width:160px;height:100px;z-index:99999';
+    button.id = 'first-click';
+    button.onclick = () => { button.textContent += 'x'; };
+    document.body.append(button);
+  });
+  for (const cover of ['cover', 'obscure']) {
+    for (const click of ['clickCaption', 'clickClient']) {
+      await check(cover, 2, false);
+      await check(click, 0, false);
+      await pin(true);
+      await check('cover', 0, true);
+      await check('clickCaption', 0, true);
+      await pin(false);
+    }
+  }
+  assert.equal(await page.locator('#first-click').textContent(), 'xx');
   await check('cover', 2, false);
 });
