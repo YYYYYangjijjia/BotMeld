@@ -4006,9 +4006,11 @@ for (const platform of ['ios','android'] as const) {
     writeFileSync(join(root,'图片','a.png'),readFileSync(new URL('../../docs/images/gpu-zh.png',import.meta.url)));
     writeFileSync(join(folder,'style.css'),'output {color:rgb(40, 50, 60)}');
     writeFileSync(join(folder,'data.json'),'{"frame":95}');
+    writeFileSync(join(folder,'movie.webm'),testClip);
+    writeFileSync(join(folder,'captions.srt'),'1\n00:00:00,100 --> 00:00:01,000\nFirst frame\n');
     writeFileSync(join(folder,'show.js'),'fetch("data.json").then(r=>r.json()).then(d=>show(d.frame))');
     writeFileSync(join(folder,'demo.html'), '<link rel="stylesheet" href="style.css"><output></output><button onclick="show(96)">Next</button>'+
-      '<video muted playsinline></video><input type=file hidden><button id=choose>Choose</button><span id=state>Checking</span>'+
+      '<a href="movie.webm">Movie</a><video muted playsinline><track default kind="captions" src="captions.srt"></video><input type=file hidden><button id=choose>Choose</button><span id=state>Checking</span>'+
       '<script>const video=document.querySelector("video"),file=document.querySelector("input"),label=document.querySelector("#state");'+
       'file.onchange=()=>{const url=URL.createObjectURL(file.files[0]);label.textContent="Selected";'+
       'if(video.canPlayType(file.files[0].type)){video.src=url;video.load()}};'+
@@ -4034,6 +4036,7 @@ for (const platform of ['ios','android'] as const) {
     await page.getByText('demo.html',{exact:true}).tap();
     const report=page.frameLocator('.html-report iframe');
     await report.getByText('95',{exact:true}).waitFor();
+    await report.locator('track[src^="blob:"]').waitFor({state:'attached'});
     await report.getByText('Missing',{exact:true}).waitFor();
     await page.getByText('找不到或无法读取 missing.mp4').waitFor();
     const [chooser]=await Promise.all([page.waitForEvent('filechooser'),report.getByText('Choose').tap()]);
@@ -4061,6 +4064,16 @@ for (const platform of ['ios','android'] as const) {
     await report.locator('img').evaluate(el=>(el as HTMLImageElement).decode());
     assert.equal(requests,1);
     await report.getByText('Next').tap();
+    await report.getByText('Movie').tap();
+    const linked=report.locator('dialog video[controls][src^="blob:"]');
+    await linked.waitFor({state:'attached'});
+    if (playable) await linked.evaluate(async (el:HTMLVideoElement)=>{
+      el.muted=true;
+      await el.play();
+    });
+    await report.locator('dialog button').tap();
+    await linked.waitFor({state:'detached'});
+    await report.getByText('96',{exact:true}).waitFor();
     await page.getByText('全屏预览').tap();
     await page.setViewportSize({width:667,height:375});
     await report.getByText('96',{exact:true}).waitFor();

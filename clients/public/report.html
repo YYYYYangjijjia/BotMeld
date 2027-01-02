@@ -67,7 +67,7 @@ addEventListener('message',async ({source,data,ports:[port]})=>{
       const next=await rewrite(style);
       if (style!==next && el.getAttribute('style')===style) el.setAttribute('style',next);
     }
-    if (el.matches('img,video,audio,source')) {
+    if (el.matches('img,video,audio,source,track')) {
       for (const key of ['src','poster']) {
         const url=el.getAttribute(key);
         if (!url || local.test(url)) continue;
@@ -86,7 +86,11 @@ addEventListener('message',async ({source,data,ports:[port]})=>{
         }
         if (el[guard]!==token || el.hasAttribute(key)) continue;
         if (item) {
-          el.setAttribute(key,item.src);
+          if (el.matches('track') && /\.srt(?:[?#]|$)/i.test(url)) {
+            // Native text tracks consume WebVTT. Preserve cue text and indices.
+            const cues=item.text().replace(/(\d{2}:\d{2}:\d{2}),(\d{3})(?=\s*-->|\s*$)/gm,'$1.$2');
+            el.setAttribute(key,URL.createObjectURL(new Blob(['WEBVTT\n\n',cues],{type:'text/vtt'})));
+          } else el.setAttribute(key,item.src);
           if (el.matches('source')) el.parentElement?.load?.();
         } else if (media) {
           // Removal alone leaves error null, even with a synthetic error
@@ -112,15 +116,32 @@ addEventListener('message',async ({source,data,ports:[port]})=>{
     const url=link.getAttribute('href');
     if (url.startsWith('#')) return;
     e.preventDefault();
-    if (!/\.(png|jpe?g|webp|gif|avif)([?#]|$)/i.test(url)) return;
+    const path=url.split(/[?#]/,1)[0];
+    const kind=/\.(mp4|m4v|mov|webm|ogv|mkv|3gp)$/i.test(path) ? 'video'
+      : /\.(mp3|wav|flac|aac|m4a|oga|ogg|opus|weba|caf|aiff)$/i.test(path) ? 'audio'
+      : /\.(png|jpe?g|jfif|webp|gif|avif|apng|bmp|ico|tiff?|heic|heif|svg)$/i.test(path) ? 'img' : '';
+    if (!kind) return;
     const item=await request(url);
-    if (!item) return;
-    const dialog=document.createElement('dialog'), image=new Image();
-    image.src=item.src;
-    image.style.cssText='max-width:85vw;max-height:85vh;display:block';
-    dialog.append(image);
-    dialog.onclick=()=>dialog.close();
-    dialog.onclose=()=>dialog.remove();
+    if (!item || !link.isConnected) return;
+    const dialog=document.createElement('dialog'), media=document.createElement(kind);
+    media.style.cssText='max-width:85vw;max-height:75vh;display:block';
+    if (kind!=='img') {
+      const close=document.createElement('button');
+      close.type='button';
+      close.textContent='×';
+      close.style.cssText='display:block;margin-left:auto;font-size:24px;min-width:40px;min-height:40px';
+      close.onclick=()=>dialog.close();
+      dialog.append(close);
+      media.controls=true;
+      media.playsInline=true;
+    }
+    media.src=item.src;
+    dialog.append(media);
+    dialog.onclick=event=>{if (event.target===dialog || kind==='img') dialog.close()};
+    dialog.onclose=()=>{
+      if (kind!=='img') media.pause();
+      dialog.remove();
+    };
     document.body.append(dialog);
     dialog.showModal();
   },true);
@@ -145,7 +166,7 @@ addEventListener('message',async ({source,data,ports:[port]})=>{
       link.replaceWith(style);
     }));
     doc.querySelectorAll('[srcset]').forEach(el=>el.removeAttribute('srcset'));
-    const selector='style,[style],img,video,audio,source';
+    const selector='style,[style],img,video,audio,source,track';
     for (const el of doc.querySelectorAll(selector)) {
       if (el.matches('style')) await update(el);
       else void update(el);

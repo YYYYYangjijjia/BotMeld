@@ -93,10 +93,12 @@ BOTMELD_FILE_EXCLUDES=/srv/reports/ops-backups:/srv/private
 
 ## 预览能力
 
+媒体预览使用设备解码器，也能识别 APNG、JFIF、ICO、HEIC、HEIF、TIFF、CAF、AIFF 和 3GP。实际支持取决于设备和文件编码。
+
 - 常用位图在本机解码。PDF 使用随安装包分发的 [PDF.js](https://mozilla.github.io/pdf.js/examples/)，独立 Worker 按页绘制到画布，支持翻页和放大。关闭注释交互、XFA 和外部资源获取。加密文件、特殊字体或编码的页面可能无法正确显示，可保存原件另行查看。
 - UTF-8 文本最多展示开头 256 KiB。短 Markdown 复用消息渲染，支持表格和代码块。CSV、TSV 提供表格与原文切换，支持引号、分号和跨行字段。表格限制为 300 行、40 列，约 3,000 个单元格。JSON 可格式化，补丁区分增删。保留原文供核对。
-- 打开 8 MiB 以内的 UTF-8 HTML 即可操作报告，支持内联脚本、样式、逐帧滑块、全屏和查看原文。横竖屏切换及退出全屏保留当前帧。切回原文会结束脚本，再次预览会重新加载。更大的 HTML 只显示开头，避免运行不完整的脚本。
-- 项目或 Bot 工作区内的报告可以按相对路径读取本工作区的图片、音视频、字体、CSS、JS、JSON、CSV 和 TSV。可用 ../ 引用相邻目录，不能越过工作区根目录。附件和服务器文件系统中的报告只使用内嵌资源和获准的外链。每次预览最多请求 128 个资源，工作区资源合计不超过 64 MiB，单文件仍受 32 MiB 限制。
+- 支持 32 MiB 以内的完整 UTF-8 HTML 交互报告，支持内联脚本、样式、逐帧滑块、全屏和查看原文。横竖屏切换及退出全屏保留当前帧。切回原文会结束脚本，再次预览会重新加载。超过 8 MiB 的项目文件可点按读取。
+- 项目或 Bot 工作区内的报告可以按相对路径读取本工作区的图片、音视频、VTT 和 SRT 字幕、字体、CSS、JS、JSON、GeoJSON、JSONL、CSV、TSV、XML、Markdown 和纯文本。点按报告里的图片、视频或音频文件链接可直接预览，关闭后保留报告的浏览位置。较大资源显示文件名及已读字节数。带版本的项目文件最多并发读取三段，按原始位置拼接。可用 ../ 引用相邻目录，不能越过工作区根目录。附件和服务器文件系统中的报告只使用内嵌资源和获准的外链。每次预览最多请求 128 个资源，工作区资源合计不超过 64 MiB，单文件仍受 32 MiB 限制。
 - 报告中自带的选片按钮可以调用系统文件选择器。选择的文件对报告脚本可读，BotMeld 不会将它作为附件发送或写入工作区。只在可信报告中选择文件。缺少同目录视频时，预览提示文件名，报告可通过媒体错误事件显示备用入口。
 - 报告在独立的沙箱框架运行，不授予同源、弹窗、表单提交或顶层导航权限。请只打开可信报告。外部 HTTPS 资源逐个显示网址，确认后单次读取，不带登录凭据，不跟随重定向。每次预览最多 8 个外部资源，每个不超过 8 MiB。目标站需允许跨域读取。外部脚本也能读取报告内容，无法核实来源时请跳过。
 - 面向自包含报告，支持常用相对路径、脚本设置的背景图以及使用字符串路径的 fetch 读取。依赖网站登录、动态模块、远程服务或复杂脚本加载顺序的完整应用可能无法运行。SVG 文件单独打开仍显示原文。
@@ -115,7 +117,7 @@ BOTMELD_FILE_EXCLUDES=/srv/reports/ops-backups:/srv/private
 
 目录管理主参考 T3 Code 的移动项目页，沿用服务器选目录、输入路径的交互。Agentix 的工作目录随成员或工作树配置，OpenMausBot 的借用目录涉及副本同步。主目录过滤参考其 `outside-file-guard.ts` 对隐藏项和敏感名称的限制。BotMeld 直接使用服务端原目录，复用已有的目录选择器和逐次鉴权。Matrix Rust SDK 的房间权限不负责文件系统授权。目录绑定、磁盘身份和多端并发校验由 BotMeld 实现。`server/test/home-directory.test.ts` 覆盖 Owner 权限、敏感路径、双入口授权、重启恢复和目录替换。
 
-审查固定版本源码，未运行参考应用。主参考 OpenMausBot 的 `FilePreviewPanel.tsx` 和 `file-viewers/PdfViewer.tsx`，沿用同一入口按类型分派、按需加载 PDF 的体验。其通用预览器与宿主文件服务相连，BotMeld 的项目目录通过已授权 Server 读取，HTML 只给静态摘录。T3 Code 的 `packages/shared/src/filePreview.ts` 提供类型选择和大小限制的思路。Agentix 的 `FileViewer.swift` 与 `Web/fileview.js` 有利于切换表格与原文，原生 Quick Look 和本机绝对路径无法直接用于远程 Windows 工作栏。
+审查固定版本源码，未运行参考应用。主参考 OpenMausBot 的 `FilePreviewPanel.tsx` 和 `file-viewers/PdfViewer.tsx`，沿用同一入口按类型分派、按需加载 PDF 的体验。其通用预览器与宿主文件服务相连，BotMeld 的项目目录通过已授权 Server 读取，HTML 在隔离的报告框架中运行。T3 Code 的 `packages/shared/src/filePreview.ts` 提供类型选择和大小限制的思路。Agentix 的 `FileViewer.swift` 与 `Web/fileview.js` 有利于切换表格与原文，原生 Quick Look 和本机绝对路径无法直接用于远程 Windows 工作栏。
 
 `server/test/project-files.test.ts` 覆盖已配对读写边界、并发替换和链接。客户端 `test/file-types.test.ts` 覆盖文本与表格边界，`test/flows.e2e.ts` 使用 Electron 实际打开两页 PDF、表格、含脚本的 HTML 和另一个服务器目录中的 Markdown，核对下载字节及草稿未提前上传。
 

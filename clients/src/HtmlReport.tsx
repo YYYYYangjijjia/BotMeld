@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Maximize, Minimize, RefreshCw } from 'lucide-react';
 import { useUI } from './context.ts';
+import { sizeLabel } from './files.ts';
+import { explain } from './errors.ts';
 import { tr } from './locale.ts';
 import { publicAsset, reportAsset, reportReader, type ReportSource } from './report-assets.ts';
 
@@ -38,6 +40,7 @@ export function HtmlReport({text,source}:{text:string;source?:ReportSource}) {
   const [reload,retry]=useState(0);
   const [failed,fail]=useState(false);
   const [missing,setMissing]=useState('');
+  const [transfer,setTransfer]=useState('');
   const [pending,ask]=useState<Permission[]>([]);
   const scope=JSON.stringify(source && [source.location,source.path]);
   const {account,directoryRevision,scopeVersion}=data;
@@ -47,7 +50,15 @@ export function HtmlReport({text,source}:{text:string;source?:ReportSource}) {
     const {signal}=controller;
     const valid=()=>!signal.aborted && client.snapshot().account===account &&
       client.snapshot().directoryRevision===directoryRevision && client.snapshot().scopeVersion===scopeVersion;
-    const read=reportReader(api,source,valid);
+    const loading=new Map<string,string>();
+    setTransfer('');
+    const read=reportReader(api,source,valid,(url,received,total,name)=>{
+      if (!total) loading.delete(url);
+      else {
+        loading.set(url,tr('正在读取 {0} · {1} / {2}',name,sizeLabel(received),sizeLabel(total)));
+      }
+      setTransfer(loading.values().next().value ?? '');
+    });
     const frame=document.createElement('iframe');
     frame.title=tr('交互式报告');
     frame.sandbox.add('allow-scripts');
@@ -90,6 +101,9 @@ export function HtmlReport({text,source}:{text:string;source?:ReportSource}) {
           issues.set(msg.url,tr('找不到或无法读取 {0}',asset.name));
         else if (asset && error instanceof Error && error.message==='project_file_too_large')
           issues.set(msg.url,tr('{0} 超过 32 MiB，无法自动加载',asset.name));
+        else if (asset && error instanceof Error && error.message==='asset_limit')
+          issues.set(msg.url,tr('报告资源已达加载上限，未读取 {0}',asset.name));
+        else if (asset) issues.set(msg.url,asset.name+' · '+explain(error));
         else fail(true);
         showIssue();
         channel.port1.postMessage({id});
@@ -124,6 +138,7 @@ export function HtmlReport({text,source}:{text:string;source?:ReportSource}) {
       <button type="button" className="link" onClick={()=>setWide(!wide)}>
         {wide ? <Minimize size={15}/> : <Maximize size={15}/>}{wide?tr('退出全屏'):tr('全屏预览')}</button>
     </div>
+    {transfer && <small className="clip" title={transfer}>{transfer}</small>}
     {missing && <small role="status" style={{overflowWrap:'anywhere'}}>{missing}</small>}
     {choice && <div className="report-permission">
       <span>{tr('仅本次加载此外部资源？外部脚本可读取报告内容。')}</span>

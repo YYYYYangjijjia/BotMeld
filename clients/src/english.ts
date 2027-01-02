@@ -1620,6 +1620,8 @@ export const english = {
   '引号未闭合，请切换到原文核对。': 'Unclosed quote. Check the source text.',
   '找不到或无法读取 {0}':'Cannot find or read {0}',
   '{0} 超过 32 MiB，无法自动加载':'{0} exceeds 32 MiB and cannot load automatically',
+  '正在读取 {0} · {1} / {2}':'Reading {0} · {1} / {2}',
+  '报告资源已达加载上限，未读取 {0}':'Report limit reached before loading {0}',
   '交互式报告':'Interactive report',
   '部分内容未加载，重试':'Some content failed · Retry',
   '全屏预览':'Full screen',

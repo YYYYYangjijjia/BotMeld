@@ -6,6 +6,8 @@ export type ReportSource = {location: FileLocation; path: string};
 const types: Record<string,string> = {
   css:'text/css', js:'text/javascript', mjs:'text/javascript', json:'application/json',
   csv:'text/csv', tsv:'text/tab-separated-values', svg:'image/svg+xml',
+  vtt:'text/vtt',srt:'application/x-subrip',txt:'text/plain',xml:'application/xml',
+  md:'text/markdown',geojson:'application/geo+json',jsonl:'application/x-ndjson',
   woff:'font/woff', woff2:'font/woff2', ttf:'font/ttf', otf:'font/otf',
 };
 
@@ -44,7 +46,8 @@ export function publicAsset(reference:string) {
   } catch { return; }
 }
 
-export function reportReader(api:Api, source:ReportSource|undefined, valid:()=>boolean) {
+export function reportReader(api:Api, source:ReportSource|undefined, valid:()=>boolean,
+  progress?:(url:string, received:number, total:number, name:string)=>void) {
   let left=64*1024*1024;
   return async (url:string) => {
     if (!valid() || !source || 'server' in source.location) throw Error('no_workspace');
@@ -58,8 +61,15 @@ export function reportReader(api:Api, source:ReportSource|undefined, valid:()=>b
     if (entry.bytes>maxFile) throw Error('project_file_too_large');
     if (entry.bytes>left) throw Error('asset_limit');
     left-=entry.bytes;
-    const bytes=await readProjectFile(api,source.location,directory ? directory+'/'+name : name,
-      entry,valid,()=>{},{resolvedLink:true});
-    return {bytes,type};
+    const show=entry.bytes>=256*1024;
+    const update=(n:number)=>{ if (show && valid()) progress?.(url,n,entry.bytes,name); };
+    update(0);
+    try {
+      const bytes=await readProjectFile(api,source.location,directory ? directory+'/'+name : name,
+        entry,valid,update,{resolvedLink:true});
+      return {bytes,type};
+    } finally {
+      if (show && valid()) progress?.(url,0,0,name);
+    }
   };
 }

@@ -314,27 +314,41 @@ async function downloadProjectFile(
   progress: (n: number) => void,
 ) {
   const result = new Uint8Array(item.bytes);
-  let offset = 0;
-  do {
-    if (!valid()) throw new Error('connection_lost');
-    const chunk = await filePart(api, location, path, item.revision, offset);
-    if (!valid()) throw new Error('connection_lost');
-    if (
-      !('content' in chunk) ||
-      chunk.revision !== item.revision ||
-      chunk.bytes !== item.bytes ||
-      chunk.offset !== offset ||
-      typeof chunk.content !== 'string' ||
-      chunk.content.length > 350000
-    )
-      throw new Error('project_file_changed');
-    const decoded = atob(chunk.content);
-    if (decoded.length !== Math.min(256 * 1024, result.length - offset))
-      throw new Error('project_file_changed');
-    for (let i = 0; i < decoded.length; i++) result[offset + i] = decoded.charCodeAt(i);
-    offset += decoded.length;
-    progress(offset);
-  } while (offset < result.length);
+  // Each read is pinned to one revision. Keep several offsets in flight
+  // to avoid a full network round trip between successive chunks.
+  const part = 256 * 1024;
+  let next = 0, received = 0, stopped = false;
+  const pump = async () => {
+    while (!stopped && next < Math.max(1, item.bytes)) {
+      if (!valid()) throw new Error('connection_lost');
+      const offset = next;
+      next += part;
+      const chunk = await filePart(api, location, path, item.revision, offset);
+      if (stopped) return;
+      if (!valid()) throw new Error('connection_lost');
+      if (
+        !('content' in chunk) ||
+        chunk.revision !== item.revision ||
+        chunk.bytes !== item.bytes ||
+        chunk.offset !== offset ||
+        typeof chunk.content !== 'string' ||
+        chunk.content.length > 350000
+      )
+        throw new Error('project_file_changed');
+      const decoded = atob(chunk.content);
+      if (decoded.length !== Math.min(part, result.length - offset))
+        throw new Error('project_file_changed');
+      for (let i = 0; i < decoded.length; i++) result[offset + i] = decoded.charCodeAt(i);
+      received += decoded.length;
+      progress(received);
+    }
+  };
+  try {
+    const slots = item.revision ? Math.min(3, Math.ceil(item.bytes / part)) : 1;
+    await Promise.all(Array.from({length: Math.max(1, slots)}, pump));
+  } finally {
+    stopped = true;
+  }
   if (!valid()) throw new Error('connection_lost');
   return result;
 }

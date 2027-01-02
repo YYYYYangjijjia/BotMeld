@@ -4,6 +4,7 @@ import { Empty, Loading } from './shared.tsx';
 import { PicturePreview } from './PhotoViewer.tsx';
 import { Rich } from './Rich.tsx';
 import { decodeText, formatJson, mime, tablePreview, textLimit } from './file-types.ts';
+import { maxFile } from './files.ts';
 import { HtmlReport } from './HtmlReport.tsx';
 import type { ReportSource } from './report-assets.ts';
 import './file-preview.css';
@@ -102,6 +103,11 @@ export function FilePreview({ name, bytes, source }: { source?:ReportSource; nam
     () => (type && /^(image|video|audio)\//.test(type) ? new Blob([bytes], { type }) : undefined),
     [type, bytes],
   );
+  const report = /\.html?$/i.test(name) && bytes.length <= maxFile;
+  const text = useMemo(() => {
+    if (report) return new TextDecoder().decode(bytes);
+    if (!type || type === 'text/plain') return decodeText(bytes);
+  }, [report, type, bytes]);
   const url = useUrl(image);
   const [broken, fail] = useState(false);
   if (/\.(xlsx|docx|pptx|zip)$/i.test(name))
@@ -119,8 +125,6 @@ export function FilePreview({ name, bytes, source }: { source?:ReportSource; nam
         <PdfPreview bytes={bytes} />
       </Suspense>
     );
-  const report=/\.html?$/i.test(name) && bytes.length<=8*1024*1024;
-  const text = report ? new TextDecoder().decode(bytes) : !type || type === 'text/plain' ? decodeText(bytes) : undefined;
   if (text !== undefined)
     return (
       <div className="file-preview">
