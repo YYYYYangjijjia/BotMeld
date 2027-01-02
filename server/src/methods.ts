@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, watchFile, unwatchFile } from 'node:fs';
+import { readFileSync, readdirSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Fault, inputText } from './common.ts';
@@ -51,16 +51,24 @@ export function readDistribution(path: string): string[] {
 
 // Validate the whole replacement off the message path. Retain the last good snapshot.
 export function watchDistribution(path: string, publish: (items: ReturnType<typeof distribution>) => void) {
+  // An asynchronous first stat can miss a pack written immediately after startup.
+  let stamp: string | undefined;
   const reload = () => {
     try {
+      const st = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      const current = st ? [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':') : 'missing';
+      if (stamp === current) return;
       publish(distribution(readDistribution(path)));
+      stamp = current;
     } catch {
+      if (stamp === 'invalid') return;
+      stamp = 'invalid';
       console.warn('Invalid method pack. Keeping the last valid library.');
     }
   };
-  watchFile(path, { persistent: false, interval: 2000 }, reload);
   reload();
-  return () => unwatchFile(path, reload);
+  const timer = setInterval(reload, 2000).unref();
+  return () => clearInterval(timer);
 }
 
 // These are ranking signals only. They neither gate access nor invoke an action.

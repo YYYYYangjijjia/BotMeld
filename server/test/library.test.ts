@@ -459,10 +459,10 @@ test('built-in method upgrades and rollback cannot replace a user method or star
 
 test('independent updates reindex on a running server and keep the last valid edition on corruption',async t=>{
   const {lib,alice,root}=setup(t);
-  const stop=lib.watchMethods();t.after(stop);
   const path=join(root,'library','builtin-methods.json');
   const file=detail(lib.request({action:'read',skillId:'bm-team'},alice)).content!;
   const current=()=>detail(lib.request({action:'read',skillId:'bm-team'},alice)).skill.version;
+  const stop=lib.watchMethods();t.after(stop);
   writeFileSync(path,JSON.stringify([file.replace('version: 1','version: 2')]));
   await until(()=>current()===2,5500);
   writeFileSync(path,'{}');
