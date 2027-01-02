@@ -1,0 +1,26 @@
+name: Windows activation smoke
+on:
+  push:
+    branches: [codex/windows-focus-probe-0115]
+permissions:
+  contents: read
+jobs:
+  activation:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: clients
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd7f7a06ab68
+        with:
+          node-version: 24.20.0
+          package-manager-cache: false
+      - run: npm ci
+      - run: |
+          ./node_modules/.bin/esbuild electron/windowActivation.ts --platform=node --format=cjs --outfile=focus.cjs
+          ./node_modules/.bin/electron ./test/focus-probe.cjs
+          if ($LASTEXITCODE) { throw 'Window smoke failed' }
