@@ -97,6 +97,7 @@ jobs:
         with:
           node-version: 24.20.0
           package-manager-cache: false
+      - run: npm ci --prefix ../server
       - run: npm ci
       - run: npm run build
       - run: node --test test/windows-overlap.e2e.ts
