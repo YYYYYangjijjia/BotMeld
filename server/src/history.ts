@@ -155,6 +155,7 @@ export class History {
           'memory_read',
           'tool_call',
           'skill_read',
+          'skill_materialize',
           'capability_search',
           'tool_info',
           'skills_list',

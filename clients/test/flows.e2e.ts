@@ -3541,6 +3541,15 @@ test('extension management uses the real Skill library, verified MCP grants and 
   await sheet.getByText('study-review',{exact:true}).first().waitFor();
   const list=w.library!.request({action:'list'});
   assert.ok(list.kind==='list'&&list.items.some(v=>v.name==='study-review'));
+  await sheet.getByLabel('全部来源').selectOption('builtin');
+  await sheet.getByText('bm-team',{exact:true}).first().click();
+  await button('定制副本').click();
+  await sheet.locator('textarea[name="body"]').fill('Custom team method.');
+  await button('保存副本').click();
+  await sheet.getByLabel('全部来源').selectOption('managed');
+  await sheet.getByText('bm-team-custom',{exact:true}).first().waitFor();
+  const builtin=w.library!.request({action:'read',skillId:'bm-team'});
+  assert.ok(builtin.kind==='detail' && builtin.body!=='Custom team method.');
   await close();
   await closed();
   await button('设置').click();
@@ -3551,7 +3560,7 @@ test('extension management uses the real Skill library, verified MCP grants and 
   await packages.locator(':scope > summary').click();
   await button('导出全部扩展').waitFor();
   const bundle=w.connections!.registry({action:'export'}).bundle!;
-  assert.equal(bundle.skills[0]?.data.name,'bm-study-review');
+  assert.ok(bundle.skills.some(s=>s.data.name==='bm-study-review'));
   await packages.locator('input[type=file]').setInputFiles({name:'demo.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(bundle))});
   await packages.getByText('Skill · bm-study-review').waitFor();
   await packages.locator(':scope > summary').click();

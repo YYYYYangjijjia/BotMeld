@@ -42,16 +42,17 @@ Bot 开发扩展时可用 `capability_search` 或 `skills_list` 搜索「开发�
 | --- | --- |
 | `capability_search({query, offset?})` | 每页至多 6 条，给出类型、ID、简述、使用方式及必要版本或所属成员。可返回直接调用、按需加载、委派、需授权、缺依赖、不兼容及原生待核实。禁止跨作用域检索。模板不充当可用连接 |
 | `skills_list`、`skill_info`、`skill_read` | 查询索引、单项元数据、按需读取已授权正文或附属文本。委派型只返回公开描述和负责人。原生条目交给原 Harness，发现文件不等于插件已加载 |
+| `skill_materialize` | 按当前会话的 Skill 授权准备指定版本的临时文件树，脚本执行沿用原生引擎授权 |
 | `skill_manage` | 直接人类要求下创建、更新或撤销自己维护的方法。用 `share` 提议变更归属或共享，传入原版本、目标范围、可见性和可选成员 ID，等待管理设备决定。收到 pending 不能声称已共享 |
 | `service_manage` | 查模板、连接、自己的调用统计。guide 读取规范，validate 预检，register 登记源码，share 调整自己作品的受众。可据直接要求新增草稿、测试或停用自己的服务、撤销允许的配置修改。仅运维明确预授权的精确地址和工具集合支持自动启用。未知第三方需要管理设备配置，不能在聊天中索要凭据 |
 | `tool_search`、`tool_info`、`tool_call` | 查授权目录、只取单个工具的 Schema，最后用 toolId、version、key、arguments 调用。操作键在该会话该轮内去重。工具数据不授予新权限。禁止把旧结果当执行授权 |
 | `work_capabilities`、`work_delegate`、`work_assign` | 按需核实引擎、模型与强度。指定 ownerId 可交给已有同事。skillIds 和 toolIds 只给自己的执行成员，不能随跨 Bot 请求转授。执行者需满足当前任务绑定。服务版本变化时旧任务授权立即失效 |
 
-聊天中直接修改 Skill 或连接配置时，Codex 和 Claude Code 会另起无工具核验，确认本次人类要求。该步骤可能消耗模型额度，仅在要求修改时发生。Antigravity 当前缺少等价的隔离核验，可检索、加载、委派和执行已授权工具，需核验的配置修改请在管理设备完成。分享提议始终由管理设备决定。原生扩展的开关和受管 MCP 的工具授权分别管理，停用其中一条路径后还应检查另一条路径。
+受管 Skill 的创建、更新、启停与回退按本轮真实用户来源、作用范围、维护者和版本处理，三种引擎均不调用额外模型做裁决。修改连接配置时，Codex 和 Claude Code 会另起无工具核验，确认本次人类要求。该步骤可能消耗模型额度，仅在要求修改时发生。Antigravity 当前缺少等价的隔离核验，可检索、加载、委派和执行已授权工具，需核验的配置修改请在管理设备完成。分享提议始终由管理设备决定。原生扩展的开关和受管 MCP 的工具授权分别管理，停用其中一条路径后还应检查另一条路径。
 
 ### 存储和失效
 
-- 一个受管方法对应私有状态目录下的版本化 SKILL.md，可附加 references、scripts、assets 下至多 12 个文本文件。文件按摘要核对，脚本只作文本保存。SQLite 记录当前版本、版本历史、引用、归属、维护者和来源。更新要求匹配当前版本，撤销生成新版本。仅被允许读取的正文参与有限的后备匹配。方法可按 ID 引用其他方法，读取每个目标时重新校验。共享方法不连带共享工具、文件或凭据。
+- 一个受管方法对应私有状态目录下的版本化 SKILL.md，可附加 references、scripts、assets 及 subskills 下至多 64 个 UTF-8 文件。文件按摘要核对，安装不执行脚本。详见[创作、导入与运行](skill-authoring.md)。SQLite 记录当前版本、版本历史、引用、归属、维护者和来源。更新要求匹配当前版本，撤销生成新版本。仅被允许读取的正文参与有限的后备匹配。方法可按 ID 引用其他方法，读取每个目标时重新校验。共享方法不连带共享工具、文件或凭据。
 - 项目内已有技能和运行账户的原生技能只读发现。只扫描支持的普通目录、普通文件及简单的 frontmatter。忽略符号链接。不会把受管内容同步写入任何原生全局目录。原生 MCP 和插件显示注册来源及可能的重复。已授权 Codex 扩展可作为原生候选。其他引擎的原生扩展实际可用性仍由引擎确认。
 - 连接分全局、项目、Bot 范围。显式禁用优先。任务中的 Worker 需要负责人仍有权使用、任务仍在执行并且授权的工具和版本均匹配。停用和改配会取消在途等待，已到达外部系统的操作不保证能撤销。重新测试时，名称相同而定义变化的工具需要重授。撤销配置后保持停用。
 - 管理设备使用 `POST /v1/library` 执行 list、info、read、create、update、delete、undo、approve、dismiss。分享确认绑定原会话、输入 ID 与修订、成员资格和 Skill 版本。旧卡片遇到撤回、并发修改或重复处理会失效。独立的原生探测接口 `GET /v1/skills` 保持原约定。
@@ -84,7 +85,7 @@ Bot 开发扩展时可用 `capability_search` 或 `skills_list` 搜索「开发�
 
 ### 方法库
 
-在 Skill 库筛选「内置」，或调用 `skills_list` 选择 `source=builtin`。内置方法包括 [使用](../server/src/skills/bm-use/SKILL.md)、[团队](../server/src/skills/bm-team/SKILL.md)、[知识](../server/src/skills/bm-knowledge/SKILL.md)、[跟进](../server/src/skills/bm-follow/SKILL.md)、[角色](../server/src/skills/bm-portrait/SKILL.md)、[主题](../server/src/skills/bm-theme/SKILL.md)、[监控](../server/src/skills/bm-services/SKILL.md)和[扩展](../server/src/skills/bm-extension-guide/SKILL.md)。正文按需读取，版本和来源可查。内置方法与个人历史分开，导入不执行代码，不启动服务，不授予权限。
+在 Skill 库筛选「内置」，或调用 `skills_list` 选择 `source=builtin`。内置方法包括 [使用](../server/src/skills/bm-use/SKILL.md)、[团队](../server/src/skills/bm-team/SKILL.md)、[知识](../server/src/skills/bm-knowledge/SKILL.md)、[跟进](../server/src/skills/bm-follow/SKILL.md)、[角色](../server/src/skills/bm-portrait/SKILL.md)、[主题](../server/src/skills/bm-theme/SKILL.md)、[监控](../server/src/skills/bm-services/SKILL.md)、[Skill 创作](../server/src/skills/bm-skill-creator/SKILL.md)和[扩展](../server/src/skills/bm-extension-guide/SKILL.md)。正文按需读取，版本和来源可查。内置方法与个人历史分开，导入不执行代码，不启动服务，不授予权限。
 
 在 Server 根目录的上一级运行以下命令。STATE 是现有数据库所在目录。以任一内置 SKILL.md 为例，保留三行文件头的次序，递增整数 version，或用新的 bm- 名称。仅静态文本。check 不替换库，install 一次提交整批更新，undo 切回上一份本地覆盖。每次写入前校验全包和版本，较新的发行内置版本优先。运行时约两秒重新读取，损坏更新保留内存中最后可用版本，冷启动时可用发行内置版本。已开始的任务不会自动重跑。
 

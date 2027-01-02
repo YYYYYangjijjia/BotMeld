@@ -2581,7 +2581,7 @@ export class Runtime {
         managedTools.push(this.notes.writer(state, () => this.independent.direct(state, 'memory')));
       if (this.native && member.role === 'bot' && member.scope.kind === 'project')
         managedTools.push(this.work.proposals.bindingTool(state, direct));
-      if(this.work.library)managedTools.push(...this.work.library.tools(state,direct,verify));
+      if(this.work.library)managedTools.push(...this.work.library.tools(state,()=>this.independent.directReference(state)));
       if(this.work.connections)managedTools.push(...this.work.connections.tools(state,direct,verify));
     }
     if (member && independent)
@@ -2662,7 +2662,8 @@ export class Runtime {
         member && !member.quick && policy
           ? {
               attachmentPath: (path) =>
-                this.uploads.copies.permits(state.id, state.active?.turnId, path),
+                this.uploads.copies.permits(state.id, state.active?.turnId, path) ||
+                !!this.work.library?.copies.permits(state.id,state.active?.turnId,path),
               outstandingReport:
                 member.role === 'worker'
                   ? () => {

@@ -39,7 +39,7 @@ const caption = (skill: Skill) =>
     statuses[skill.status],
     skill.missing?.join(', '),
     skill.engines.map((e) => providerName(e)).join(' / '),
-    new Date(skill.updatedAt).toLocaleDateString(locale()),
+    skill.updatedAt ? new Date(skill.updatedAt).toLocaleDateString(locale()) : 'v' + skill.version,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -81,7 +81,7 @@ export function LibraryPanel({ memberId, projectId, skillId }: Target) {
         {selected === 'new' ? (
           <Editor key="new" target={target} done={back} />
         ) : (
-          <ReadSkill key={selected} skillId={selected} done={back} />
+          <ReadSkill key={selected} skillId={selected} target={target} done={back} />
         )}
       </section>
     );
@@ -172,13 +172,16 @@ export function LibraryPanel({ memberId, projectId, skillId }: Target) {
   );
 }
 
-function ReadSkill({ skillId, done }: { skillId: string; done: () => void }) {
+function ReadSkill({ skillId, target, done }: { skillId: string; target: Target; done: () => void }) {
+  const [copy, setCopy] = useState(false);
   const { api } = useUI();
   const { value, error, retry } = useRead('library:read:' + skillId, () =>
     api.post('library', { action: 'read', skillId }),
   );
   if (error || !value || value.kind !== 'detail') return <Loading error={error} retry={retry} />;
   const skill = value.skill;
+  if (copy && skill.origin === 'builtin')
+    return <Editor key={skill.version} target={target} detail={value} done={done} />;
   return (
     <>
       <div>
@@ -189,7 +192,14 @@ function ReadSkill({ skillId, done }: { skillId: string; done: () => void }) {
           <CopyButton text={skillId} />
         </div>
       </div>
-      {skill.origin === 'builtin' ? <pre>{value.content}</pre> : skill.source === 'native' ? (
+      {skill.origin === 'builtin' ? (
+        <>
+          {value.body && (
+            <button className="secondary" onClick={() => setCopy(true)}>{tr('定制副本')}</button>
+          )}
+          <pre>{value.content}</pre>
+        </>
+      ) : skill.source === 'native' ? (
         <>
           <small>{tr('原生内容由引擎管理。此处仅展示只读文件。')}</small>
           <code>{skill.nativeFolder}/SKILL.md</code>
@@ -205,7 +215,8 @@ function ReadSkill({ skillId, done }: { skillId: string; done: () => void }) {
 function Editor({ target, detail, done }: { target: Target; detail?: Detail; done: () => void }) {
   const { api, home, online } = useUI();
   const { busy, run } = useAction();
-  const skill = detail?.skill;
+  const template = detail?.skill.origin === 'builtin' ? detail.skill : undefined;
+  const skill = template ? undefined : detail?.skill;
   const members = home.members.filter(
     (m) => m.role === 'bot' && !m.quick && !m.archived && !m.departure && !m.direct,
   );
@@ -244,7 +255,7 @@ function Editor({ target, detail, done }: { target: Target; detail?: Detail; don
     !online || busy || !compatible.length || !ownerId || (isShared && restricted && !selected.length);
   const change = (action: string, payload = {}) =>
     run(async () => {
-      await api.post('library', { action, skillId: skill?.skillId, version: skill?.version, ...payload });
+      await api.post('library', { action, skillId: detail?.skill.skillId, version: detail?.skill.version, ...payload });
       done();
     }, tr('技能库已更新'));
   const choose = (id: string) => {
@@ -264,7 +275,7 @@ function Editor({ target, detail, done }: { target: Target; detail?: Detail; don
         if (expanded && confirm !== 'update') return ask('update');
         const form = new FormData(event.currentTarget);
         const items = (name: string) => split(String(form.get(name) ?? ''));
-        void change(skill ? 'update' : 'create', {
+        void change(detail ? 'update' : 'create', {
           scope,
           ownerId,
           visibility: scope === 'bot' ? access : 'shared',
@@ -423,12 +434,12 @@ function Editor({ target, detail, done }: { target: Target; detail?: Detail; don
               name="name"
               pattern="[a-z0-9]+(-[a-z0-9]+)*"
               maxLength={64}
-              defaultValue={skill?.name}
+              defaultValue={template ? template.name.slice(0, 54).replace(/-$/, '') + '-custom' : skill?.name}
               placeholder="paper-review"
             />
           </Field>
           <Field label={tr('简短功能描述')}>
-            <input name="description" required maxLength={320} defaultValue={skill?.description} />
+            <input name="description" required maxLength={1024} defaultValue={detail?.skill.description} />
           </Field>
           <Field
             label={tr('使用方法')}
@@ -486,10 +497,9 @@ function Editor({ target, detail, done }: { target: Target; detail?: Detail; don
                     </button>
                   </div>
                   <textarea
-                    required
                     rows={3}
                     aria-label={tr('附属文件内容')}
-                    maxLength={32000}
+                    maxLength={96000}
                     value={file.text}
                     onChange={(e) =>
                       attach(files.map((f, i) => (i === index ? { ...f, text: e.target.value } : f)))
@@ -500,12 +510,12 @@ function Editor({ target, detail, done }: { target: Target; detail?: Detail; don
               <button
                 className="secondary"
                 type="button"
-                disabled={files.length >= 12}
+                disabled={files.length >= 64}
                 onClick={() => attach([...files, { path: '', text: '' }])}
               >
                 {tr('添加文本文件')}
               </button>
-              <small>{tr('支持 references/、scripts/ 和 assets/。脚本只保存为文本。')}</small>
+              <small>{tr('支持 references/、scripts/、assets/ 和 subskills/。最多 64 个文本附件，共 256 KiB。安装时不执行脚本。')}</small>
             </div>
           </details>
           <label className="check">
@@ -551,7 +561,7 @@ function Editor({ target, detail, done }: { target: Target; detail?: Detail; don
         )}
         {!deleted && (
           <button className="primary" disabled={disabled} type="submit">
-            {confirm === 'update' ? tr('确认修改') : tr('保存')}
+            {template ? tr('保存副本') : confirm === 'update' ? tr('确认修改') : tr('保存')}
           </button>
         )}
       </footer>

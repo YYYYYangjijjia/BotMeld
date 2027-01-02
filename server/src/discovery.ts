@@ -56,6 +56,7 @@ const purposes: Record<string, string> = {
   gpu_usage: 'GPU 显卡 显存 计算资源 用户名 实验 项目占用 调度 GPU usage compute node',
   quick_search: '独立对话 independent chat',
   service_manage: '服务连接 MCP 配置 connection',
+  skill_materialize: '准备工作副本 脚本 附件 materialize scripts',
   skill_manage: '技能管理 保存工作方法 skill',
   project_visit: '访问项目 project access',
 };

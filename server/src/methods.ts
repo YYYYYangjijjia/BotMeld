@@ -66,6 +66,7 @@ export function watchDistribution(path: string, publish: (items: ReturnType<type
 // These are ranking signals only. They neither gate access nor invoke an action.
 const examples: Record<string, RegExp> = {
   'bm-use': /怎么用|能帮.{0,6}(什么|啥|干嘛)|哪里看|怎么找|从哪开始|入门|getting started|what can you do/i,
+  'bm-skill-creator': /(?:复用|做成|保存|创建|编写|安装|调试|更新|导入).{0,20}(?:流程|方法|技能|skill)|(?:流程|方法).{0,20}(?:复用|做成|保存)|reusable workflow|(?:create|install|edit|test) (?:a )?skill/i,
   'bm-team': /组队|分工|安排.{0,12}(做|负责)|派.{0,8}(做|完成)|团队|招人|组建|常驻|team|delegat|staffing/i,
   'bm-knowledge':
     /记住|别忘|喜欢|偏好|习惯|长期|记忆|撤回.{0,6}(约定|规则)|以后.{0,28}(按|遵守|要求|都要|别再|优先)|knowledg|preference|remember|from now on|always use/i,
